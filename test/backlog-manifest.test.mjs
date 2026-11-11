@@ -159,3 +159,24 @@ test('manifest dispatch, help, dry run and the one-time rule', () => {
   assert.equal(statusOf(p, 'WP-0002').claim.actor.id, 'claude:worker');
   assert.match(task(p, ['migrate', '--manifest', manifest({ schema: 1, tasks: [item('WP-0001')] })], { as: 'claude:coord', fail: true }), /migrate runs once/);
 });
+
+// DH-711: migrate takes no person's words, so an agent imports no agent as owner and passes over no owner default.
+test('migrate: an agent imports no agent owner and passes over no owner default, in either form; a person may', () => {
+  const agentOwned = item('WP-0001');
+  agentOwned.meta.owner = 'claude:coord';
+  agentOwned.legacyStage = 'READY';
+  const p = setup();
+  assert.match(migrate(p, [agentOwned], { fail: true }), /claude:coord may not make claude:coord the owner of WP-0001: the owner is a person/);
+  task(p, ['migrate', '--manifest', manifest({ schema: 1, tasks: [agentOwned] })], { as: 'human:robert' });
+  assert.equal(showOf(p, 'WP-0001').meta.owner, 'claude:coord');
+
+  const q = setup();
+  task(q, ['role-default', 'owner=human:ann'], { as: 'human:ann' });
+  const markdown = path.join(DIR, 'legacy.md');
+  fs.writeFileSync(markdown, '## WP-1: Old work\n\n**Outcome:** done\n');
+  assert.match(task(q, ['migrate', markdown, '--stage', 'WP-1=IDEA', '--po', 'human:bob'], { as: 'claude:coord', fail: true }), /may not change the owner of <the imported tasks> \(human:ann\)/);
+  assert.match(migrate(q, [item('WP-0001')], { fail: true }), /may not change the owner of WP-0001 \(human:ann\)/);
+  // With no owner named, the default stands.
+  task(q, ['migrate', markdown, '--stage', 'WP-1=IDEA'], { as: 'claude:coord' });
+  assert.deepEqual([showOf(q, 'WP-1').meta.owner, showOf(q, 'WP-1').owner], ['', 'human:ann']);
+});

@@ -4,7 +4,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fixtures, git, ledgerTip, link, refine, run, snapshot, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, fixtures, git, ledgerTip, link, makeProject, makeReady, refine, run, snapshot, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { armRace, second } from './backlog-optimisation-helpers.mjs';
 
 const CO = 'claude:coord';
@@ -324,6 +324,44 @@ describe('acceptance on the task page', () => {
     // The child falls back to REFINING (its PO approval is gone), and the parent follows it.
     assert.equal(status(p.project, 'DH-1').stage, 'REFINING');
     assert.equal(status(p.project, 'DH-2').stage, 'REFINING');
+  });
+
+  // DH-711: a task with an empty owner field takes the project's owner default. Each decision stays judged by the owner
+  // in force when it was made; a hand-over of the default applies only to what is not decided yet.
+  test('the default owner sees and accepts an empty-owner task with ticks; a hand-over leaves earlier decisions standing', () => {
+    const p = makeProject();
+    const { project } = p;
+    task(project, ['init', '--prefix', 'DH'], { as: CO });
+    for (const id of ['DH-1', 'DH-2', 'DH-3']) {
+      task(project, ['new', `Task ${id}`], { as: CO });
+      refine(project, id, CO, { owner: '' });
+    }
+    for (const [id, as] of [['DH-1', 'codex:w1'], ['DH-2', 'codex:w2'], ['DH-3', 'codex:w3']]) {
+      makeReady(project, id);
+      task(project, ['claim', id], { as });
+      advance(project, id, 'ACCEPTANCE');
+    }
+    task(project, ['role-default', 'owner=human:ann', '--channel', 'chat: "I accept, as ann"'], { as: 'human:ann' });
+    const start = (as) => JSON.parse(run(project, ['start', '--as', as, '--json']).stdout);
+    const ann = start('human:ann');
+    assert.deepEqual([ann.roles.owner, ann.next?.stage], [3, 'ACCEPTANCE']);
+    task(project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: 'human:ann' });
+    assert.ok(ticked(onLedger(p, 'DH-1')) && onLedger(p, 'DH-1').includes('accepted by: human:ann (owner)'));
+    task(project, ['reject', 'DH-2', '--to', 'VERIFY', '--reason', 'not yet', '--channel', 'chat: no'], { as: 'human:ann' });
+    task(project, ['role-default', 'owner=human:bob', '--channel', 'chat: "bob accepts from now on"'], { as: 'human:ann' });
+    // ann's acceptance and rejection stand; a later write keeps DH-1's ticks.
+    assert.deepEqual(['DH-1', 'DH-2', 'DH-3'].map((id) => status(project, id).stage), ['DONE', 'VERIFY', 'ACCEPTANCE']);
+    task(project, ['delegate', 'DH-1', '--role', 'po', '--delegate', 'human:pat', '--channel', 'chat: x'], { as: ROBERT });
+    assert.ok(ticked(onLedger(p, 'DH-1')));
+    // What is not decided waits for bob: ann's acceptance no longer counts there.
+    run(project, ['accept', 'DH-3', '--channel', 'chat: ok'], { as: 'human:ann' });
+    assert.equal(status(project, 'DH-3').stage, 'ACCEPTANCE');
+    assert.equal(start('human:bob').next?.task, 'DH-3');
+    // bob makes an agent the owner, through the coordinator with his words; that agent accepts what another agent built.
+    task(project, ['role-default', 'owner=claude:accepter', '--channel', 'chat: "claude:accepter accepts for me", said bob'], { as: CO });
+    task(project, ['accept', 'DH-3', '--channel', 'my check of the integrated result'], { as: 'claude:accepter' });
+    assert.equal(status(project, 'DH-3').stage, 'DONE');
+    assert.ok(onLedger(p, 'DH-3').includes('accepted by: claude:accepter (owner)'));
   });
 });
 

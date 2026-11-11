@@ -5,11 +5,11 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { ADMISSION, APART, COMBINE, NAMES, RECORDING, nextStep, roleTableMarkdown } from '../components/backlog/lib/next-step.mjs';
-import { OLDER_RELEASE, POINTER_LINES, brief, briefText } from '../src/brief.mjs';
+import { ADMISSION, APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, nextStep, roleTableMarkdown } from '../components/backlog/lib/next-step.mjs';
+import { NO_START, OLDER_RELEASE, POINTER_LINES, brief, briefText } from '../src/brief.mjs';
 import { usageBlock } from '../src/guide.mjs';
 import { flowOf, flowText } from '../src/report.mjs';
-import { advance, fixtures, makeProject, makeReady, refine, run, setup, snapshot, task } from './backlog-helpers.mjs';
+import { advance, fixtures, git, makeProject, makeReady, refine, run, setup, snapshot, stageOf, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const REPO = path.resolve(import.meta.dirname, '..');
@@ -44,11 +44,15 @@ const TABLE = [
     ['APP-1 is being refined by its coordinator (claude:coord); hb task status APP-1 names what READY lacks']],
   ['REFINING, PO who does not coordinate', { stage: 'REFINING', actor: 'human:pat', roles: ['po', 'owner'] }, false,
     ['APP-1 is being refined by its coordinator (claude:coord); hb task status APP-1 names what READY lacks', ...CLOSE('human:pat')]],
-  ['IDEA with no role set yet', { stage: 'IDEA', coordinator: '', po: '', owner: '', file: 'backlog/tasks/app-1 - Thing.md' }, false, [
-    'no role is set on APP-1 yet: ask the person you work for who the product owner and the owner are and whether you coordinate, build or both',
-    RECORDING, NAMES, 'the person records the roles every new task gets, one line per role (po, owner, coordinator, implementer):',
-    'hb task role-default <role> <value> --channel "<their words and where>" --as human:<name>',
-    "and fills APP-1's own role fields in backlog/tasks/app-1 - Thing.md, then saves it as themselves:", 'hb task save APP-1 --as human:<name>']],
+  ['IDEA with no role set yet', { stage: 'IDEA', coordinator: '', po: '', owner: '', unroled: true, file: 'backlog/tasks/app-1 - Thing.md' }, false, [
+    `no role is set on APP-1 yet. ${DEFAULT}`, 'the agent that sets the harness up records it for the tasks to come, under its own name:',
+    'hb task role-default coordinator=claude:coord po=claude:coord implementer=pool:agents --as claude:coord',
+    'and for APP-1 writes coordinator: claude:coord, po: claude:coord and implementer: pool:agents into backlog/tasks/app-1 - Thing.md, then saves it:',
+    'hb task save APP-1 --as claude:coord', NAMES]],
+  // Roles are recorded elsewhere on the ledger, or a person holds one here: no first setup, nobody writes itself in.
+  ...[['a project that records roles', { po: '' }], ['a person as its PO', { po: 'human:pat', unroled: true }]].map(([what, o]) => [
+    `IDEA with no coordinator in ${what}`, { stage: 'IDEA', coordinator: '', owner: '', file: 'backlog/tasks/app-1 - Thing.md', ...o }, false, [
+      'APP-1 has no coordinator yet: its empty role fields take the project\'s roles (hb task who lists them), written into backlog/tasks/app-1 - Thing.md and saved by the coordinator the project names or by a person, under their own name (hb task save APP-1 --as <them>); never write a role for yourself that you do not hold']]),
   ['READY, coordinator who may build', { roles: ['coordinator', 'implementer'] }, true,
     ['hb task claim APP-1 --as claude:coord', `hb deliver APP-1 --as claude:coord ${ADMISSION}`]],
   ['READY, PO by delegation who may build', { actor: 'claude:po-delegate', roles: ['po', 'implementer'], lead: false }, true,
@@ -169,7 +173,8 @@ test('the start screen names hb-guide and the required skill of every role the a
   task(p.project, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
   for (const [id, fields] of [['DH-1', { owner: 'human:ann' }], ['DH-2', { po: 'claude:solo', owner: 'claude:solo', coordinator: 'claude:solo' }]]) {
     task(p.project, ['new', `Task ${id}`], { as: 'claude:coord' });
-    refine(p.project, id, 'claude:coord', fields);
+    // Only a person makes an agent the owner.
+    refine(p.project, id, 'human:ann', fields);
   }
   installSkills(p.project);
   const required = (project, as) => JSON.parse(run(project, ['start', '--as', as, '--json']).stdout).required;
@@ -202,24 +207,162 @@ test('a role skill the project\'s release did not install is not named as requir
   assert.match(run(codexOnly(fixtures.tasks(0).project), ['start', '--as', 'claude:nobody']).stdout, /\nload: hb-guide first; once the person names your role, that role's skill: hb-coordinator \(hb-review/);
 });
 
-test('when nobody holds a role, the start screen shows the role table, what to ask the person, the commands and the adapt step', () => {
+test('when nobody holds a role, the start screen gives the default, the command that records it, the owner question and the adapt step', () => {
   const { project } = fixtures.tasks(0);
   for (const as of [null, 'claude:worker']) {
+    const me = as ?? '<host>:<name>';
     const out = start(project, as).stdout;
-    for (const s of ['  product owner (po): decides what is built', `  ${COMBINE}`, `  ${APART}`, `  ${NAMES}`, RECORDING,
-      'ask the person you work for who the product owner and the owner are', 'hb task role-default po human:<name> --channel "<their words and where>" --as human:<name>',
+    for (const s of ['  product owner (po): decides what is built', `  ${DEFAULT}`, `  ${COMBINE}`, `  ${APART}`, `  ${NAMES}`, RECORDING,
+      `nobody holds a role yet. ${DEFAULT}`, `hb task role-default coordinator=${me} po=${me} implementer=pool:agents --as ${me}`,
+      `ask the person "${OWNER_QUESTION}"`, `hb task role-default owner=human:<name> --channel "<their words and where>" --as ${me}`,
       'after such an edit run hb build --bump patch, then hb apply', "load: hb-guide first; once the person names your role, that role's skill"]) assert.ok(out.includes(s), `${as}: ${s}`);
+    assert.doesNotMatch(out, /ask the person you work for who the product owner/);
     assert.ok(out.trimEnd().split('\n').length <= 40, `${out.split('\n').length} lines`);
   }
+});
+
+// A project set up by an agent, as hb apply --as records it: the agent coordinates and is product owner, no owner yet.
+const agentSetUp = () => {
+  const p = fixtures.tasks(0);
+  task(p.project, ['role-default', 'coordinator=claude:coord', 'po=claude:coord', 'implementer=pool:agents'], { as: 'claude:coord' });
+  return p;
+};
+
+test('the coordinator of an agent set-up is told the one owner question and how to make the first task', () => {
+  const { project } = agentSetUp();
+  const out = start(project, 'claude:coord').stdout;
+  for (const s of [`the owner is still to be named: ask the person "${OWNER_QUESTION}" and record the answer, with their words, under your own name:`,
+    'hb task role-default owner=human:<name> --channel "<their words and where>" --as claude:coord',
+    'no task yet; the first one:', "write the project's goal at the head of docs/goals.md", 'hb task new "<title>" --as claude:coord',
+    'hb task goal-fit <id> yes "<the goals it serves>" --as claude:coord', 'hb run harness-groom --task <id> --as claude:coord']) assert.ok(out.includes(s), `${s}\n${out}`);
+  // Anyone else is told who asks.
+  assert.match(start(project, 'codex:w1').stdout, /\nthe owner is still to be named: the coordinator \(claude:coord\) asks the person/);
+  // hb task new ends with the coordinator's own next commands: the goal fit, then the groom.
+  const created = run(project, ['new', 'The first'], { as: 'claude:coord' }).stdout;
+  assert.match(created, /\nnext: hb task goal-fit DH-1 yes\|partly\|no "<the goals it serves and why>" --as claude:coord\nnext: hb run harness-groom --task DH-1 --as claude:coord\n/);
+});
+
+test('role defaults: an agent records the first setup and, as coordinator, the owner once; a person changes any role in one command', () => {
+  const { project } = fixtures.tasks(0);
+  const refused = (args, as, why) => { const r = run(project, ['role-default', ...args], { as }); assert.equal(r.status, 1, args.join(' ')); assert.match(r.stderr, why); };
+  // Only itself as coordinator and product owner, and pool:agents as implementer, while no default exists.
+  refused(['coordinator=claude:other', 'po=claude:coord'], 'claude:coord', /may not set these role defaults/);
+  refused(['owner=claude:coord'], 'claude:coord', /the owner is a person/);
+  task(project, ['role-default', 'coordinator=claude:coord', 'po=claude:coord', 'implementer=pool:agents'], { as: 'claude:coord' });
+  refused(['po=claude:coord'], 'claude:coord', /may not set these role defaults/);
+  // The owner: once, with the person's words, by the coordinator default, under its own name.
+  refused(['owner=human:ann'], 'claude:coord', /names a person: add --channel/);
+  refused(['owner=human:ann', '--channel', 'chat: "I accept as ann"'], 'claude:other', /may not set these role defaults/);
+  task(project, ['role-default', 'owner=human:ann', '--channel', 'chat: "I accept as ann"'], { as: 'claude:coord' });
+  refused(['owner=human:bob', '--channel', 'chat: "bob"'], 'claude:coord', /changes hands only by the owner's own command: human:ann runs/);
+  refused(['owner=human:bob', '--channel', 'chat: "bob"'], 'human:carol', /changes hands only by the owner's own command/);
+  // A person takes the product owner role back and names another coordinator, in one command; the owner hands over.
+  task(project, ['role-default', 'po=human:carol', 'coordinator=claude:next', '--channel', 'chat: "I take po back"'], { as: 'human:carol' });
+  task(project, ['role-default', 'owner=human:bob', '--channel', 'chat: "bob accepts from now on"'], { as: 'human:ann' });
+  const who = task(project, ['who', '--json']).roles;
+  assert.deepEqual([who.po.default, who.coordinator.default, who.owner.default, who.implementer.default], ['human:carol', 'claude:next', 'human:bob', 'pool:agents']);
+  // An agent becomes the owner only on a person's words (where a person is the owner, the owner's), as often as a person
+  // says so; the ledger commit keeps the words.
+  refused(['owner=claude:next'], 'claude:next', /the owner is a person by default: .*a person makes an agent the owner with their own command \(--as human:<name>\), or an agent's command carries the person's words: --channel/);
+  refused(['owner=claude:next'], 'human:carol', /human:bob is the owner, so the words must be human:bob's/);
+  task(project, ['role-default', 'owner=claude:next', '--channel', 'chat: "claude:next accepts for me", said bob'], { as: 'claude:next' });
+  task(project, ['role-default', 'owner=claude:other', '--channel', 'chat: "claude:other accepts now", said bob'], { as: 'claude:next' });
+  assert.equal(task(project, ['who', '--json']).roles.owner.default, 'claude:other');
+  assert.equal(git(project, 'log', '-1', '--format=%s', 'refs/remotes/origin/hb/backlog'), 'Role default owner=claude:other (chat: "claude:other accepts now", said bob)');
+  // A person takes the role over from an agent owner. The coordinator names a person as owner once for good: after the
+  // owner cleared the default, an agent still may not name one.
+  task(project, ['role-default', 'owner', '--clear'], { as: 'human:bob' });
+  refused(['owner=human:dan', '--channel', 'chat: "dan"'], 'claude:next', /an owner was recorded on this ledger before, so only a person names or changes it/);
+  // Where a task names roles already, an agent's first setup is refused and the refusal names who records roles.
+  const named = fixtures.tasks(1).project;
+  const r = run(named, ['role-default', 'coordinator=claude:coord', 'po=claude:coord', 'implementer=pool:agents'], { as: 'claude:coord' });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /roles are recorded here already \(hb task who lists them\), so a person changes them: hb task role-default <role>=<value> --channel "<their words>" --as human:<name>/);
+  // A task there with empty role fields is told to take the project's roles, not the first setup.
+  task(named, ['new', 'Second'], { as: 'claude:coord' });
+  const next = run(named, ['next-step', 'DH-2'], { as: 'claude:coord' }).stdout;
+  assert.match(next, /DH-2 has no coordinator yet: its empty role fields take the project's roles/);
+  assert.doesNotMatch(next, /role-default coordinator=/);
+});
+
+test('on a task-file write an agent sets the owner only to a person where none is in force, or an agent on a person\'s words; a person writes any owner', () => {
+  const { project } = agentSetUp();
+  const save = (id, owner, as, extra = []) => {
+    const file = taskPath(project, id);
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^owner:.*$/m, `owner: ${owner}`));
+    return run(project, ['save', id, ...extra], { as });
+  };
+  const subject = () => git(project, 'log', '-1', '--format=%s', 'refs/remotes/origin/hb/backlog');
+  const refused = (res, why) => { assert.equal(res.status, 1, res.stdout); assert.match(res.stderr, why); };
+  // An agent names no agent as owner: not with new --owner, not in a saved file.
+  refused(run(project, ['new', 'A', '--owner', 'claude:coord'], { as: 'claude:coord' }), /claude:coord may not make claude:coord the owner of <the new task>: the owner is a person \(human:<name>\)/);
+  task(project, ['new', 'A'], { as: 'claude:coord' });
+  refused(save('DH-1', 'claude:coord', 'claude:coord'), /may not make claude:coord the owner of DH-1: the owner is a person/);
+  // A person it names where none is in force stands; changing or clearing it is not the agent's.
+  assert.equal(save('DH-1', 'human:ann', 'claude:coord').status, 0);
+  refused(save('DH-1', 'human:bob', 'claude:coord'), /may not change the owner of DH-1 \(human:ann\): the owner or a person changes it, as themselves, .*hb task save DH-1 --as human:<name>/);
+  refused(save('DH-1', '', 'claude:coord'), /may not change the owner of DH-1 \(human:ann\)/);
+  // The owner default is in force on a new task: an agent does not pass over it.
+  task(project, ['role-default', 'owner=human:ann', '--channel', 'chat: "I accept as ann"'], { as: 'human:ann' });
+  refused(run(project, ['new', 'B', '--owner', 'human:bob'], { as: 'claude:coord' }), /may not change the owner of <the new task> \(human:ann\)/);
+  // An agent makes an agent the owner only with a person's words, here the owner's; the ledger commit keeps them.
+  refused(run(project, ['new', 'C', '--owner', 'claude:coord'], { as: 'claude:coord' }), /a person makes an agent the owner with their own command \(--as human:<name>\), or an agent's command carries the person's words: --channel .*; human:ann is the owner, so the words must be human:ann's/);
+  task(project, ['new', 'C', '--owner', 'claude:coord', '--channel', 'chat: "claude:coord accepts C", said ann'], { as: 'claude:coord' });
+  assert.equal(subject(), 'New DH-2 (owner claude:coord: chat: "claude:coord accepts C", said ann)');
+  refused(save('DH-1', 'claude:coord', 'claude:coord'), /may not change the owner of DH-1 \(human:ann\)/);
+  assert.equal(save('DH-1', 'claude:coord', 'claude:coord', ['--channel', 'chat: "claude:coord accepts DH-1", said ann']).status, 0);
+  assert.equal(subject(), 'Save DH-1 (owner claude:coord: chat: "claude:coord accepts DH-1", said ann)');
+  // A person writes any owner: an agent on a new task, another agent in a saved file, a person in place of an agent.
+  task(project, ['new', 'B', '--owner', 'claude:x'], { as: 'human:ann' });
+  assert.equal(save('DH-1', 'claude:x', 'human:ann').status, 0);
+  assert.equal(save('DH-1', 'human:bob', 'human:ann').status, 0);
+  assert.deepEqual(['DH-1', 'DH-2', 'DH-3'].map((id) => task(project, ['show', id, '--json']).meta.owner), ['human:bob', 'claude:coord', 'claude:x']);
+});
+
+test('without an owner the work goes up to acceptance; the owner named later accepts, and the agent cannot', () => {
+  const p = agentSetUp();
+  task(p.project, ['new', 'Solo'], { as: 'claude:coord' });
+  refine(p.project, 'DH-1', 'claude:coord', { po: 'claude:coord', owner: '', coordinator: 'claude:coord', implementer: 'pool:agents' });
+  // The READY gate does not ask for the owner.
+  assert.ok(!task(p.project, ['status', 'DH-1', '--json']).gates.find((g) => g.into === 'READY').reasons.includes('field owner is empty'));
+  const tmp = fs.mkdtempSync(path.join(TEST_TMP, 'hb-owner-'));
+  const grill = (as, env) => task(p.project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(tmp, `g-${as.replace(':', '-')}.json`, { findings: [] })], { as, env });
+  // What stays apart for one agent that coordinates, approves and builds: its own grill of the text it drafted does not count.
+  grill('claude:coord');
+  assert.ok(task(p.project, ['status', 'DH-1', '--json']).gates.find((g) => g.into === 'READY').reasons.some((r) => /grill by the drafter/.test(r)));
+  grill('claude:reviewer', { HB_SESSION: 's-rev' });
+  task(p.project, ['ready', 'DH-1', '--channel', 'my decision as product owner'], { as: 'claude:coord' });
+  task(p.project, ['claim', 'DH-1'], { as: 'claude:coord' });
+  advance(p.project, 'DH-1', 'REVIEW');
+  // Its own review of the change it built does not count either.
+  const s = task(p.project, ['status', 'DH-1', '--json']);
+  const head = git(p.project, 'rev-parse', 'origin/hb/task/DH-1');
+  task(p.project, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp, 'r.json', { base: s.batchBaseline, head, findings: [] })], { as: 'claude:coord' });
+  assert.equal(stageOf(p.project, 'DH-1'), 'REVIEW');
+  advance(p.project, 'DH-1', 'ACCEPTANCE');
+  const done = task(p.project, ['status', 'DH-1', '--json']).gates.find((g) => g.into === 'DONE');
+  assert.ok(done.reasons.some((r) => r.startsWith('no owner is named yet')), done.reasons.join('; '));
+  // Acceptance is the owner's: the agent that coordinates, approved and built may not, before or after an owner is named.
+  assert.match(run(p.project, ['accept', 'DH-1', '--channel', 'x'], { as: 'claude:coord' }).stderr, /has no owner yet/);
+  task(p.project, ['role-default', 'owner=human:ann', '--channel', 'chat: "I accept as ann"'], { as: 'claude:coord' });
+  // An acceptance written by the agent does not count: the task stays at ACCEPTANCE and the gate names why.
+  run(p.project, ['accept', 'DH-1', '--channel', 'x'], { as: 'claude:coord' });
+  assert.equal(stageOf(p.project, 'DH-1'), 'ACCEPTANCE');
+  assert.ok(task(p.project, ['status', 'DH-1', '--json']).gates.find((g) => g.into === 'DONE').reasons.includes('claude:coord is not the owner (human:ann) or a delegate'));
+  // The owner default reaches the task without a new version: its approval stands, and the person accepts it.
+  task(p.project, ['accept', 'DH-1', '--channel', 'chat: accepted'], { as: 'human:ann' });
+  assert.equal(stageOf(p.project, 'DH-1'), 'DONE');
 });
 
 test('the role table, what stays apart, the naming and the recording rule are one text, word for word in every copy', () => {
   const read = (f) => fs.readFileSync(path.join(REPO, f), 'utf8');
   for (const f of ['components/delivery/skills/hb-delivery/SKILL.md', 'docs/agent-guide.md']) {
-    for (const s of [roleTableMarkdown(), COMBINE, APART, NAMES, RECORDING]) assert.ok(read(f).includes(s), `${f}: ${s.slice(0, 50)}`);
+    for (const s of [roleTableMarkdown(), DEFAULT, COMBINE, APART, NAMES, RECORDING]) assert.ok(read(f).includes(s), `${f}: ${s.slice(0, 50)}`);
   }
   const readme = read('README.md').split('## Start here\n')[1].split('\n## ')[0];
-  for (const s of [NAMES, RECORDING]) assert.ok(readme.includes(s), `README: ${s.slice(0, 50)}`);
+  for (const s of [DEFAULT, NAMES, RECORDING]) assert.ok(readme.includes(s), `README: ${s.slice(0, 50)}`);
+  // The default in the same words in the skills of the two roles it gives and in the cold-start chain.
+  for (const f of ['components/delivery/skills/hb-po/SKILL.md', 'components/delivery/skills/hb-coordinator/SKILL.md', 'docs/cold-start.md', 'docs/guide.md']) assert.ok(read(f).includes(DEFAULT), f);
   // Every "never" of a role skill names something the code or the shared rules make true for that role.
   assert.doesNotMatch(read('components/delivery/skills/hb-po/SKILL.md'), /^- Build, review or accept/m);
   assert.doesNotMatch(read('components/delivery/skills/hb-owner/SKILL.md'), /Accept a change you built/);
@@ -229,20 +372,22 @@ test('the role table, what stays apart, the naming and the recording rule are on
 test('an actor with no role where others hold roles is shown the lines that give it one', () => {
   // A person: pool:agents lets any agent build, so an agent here would hold the implementer role.
   const out = start(fixtures.ready().project, 'human:visitor').stdout;
-  for (const s of [RECORDING, 'hb task role-default <role> human:visitor --channel "<their words and where>" --as human:<name>',
+  for (const s of [RECORDING, 'hb task role-default <role>=human:visitor --channel "<their words and where>" --as human:<name>',
     'hb task delegate <id|*> --role po|owner|coordinator --delegate human:visitor --channel "<their words and where>" --as <holder>']) assert.ok(out.includes(s), `${s}\n${out}`);
 });
 
 test('hb task init asks who holds the roles only on a ledger with none; hb task new prints the file, the roles from the defaults and what is missing', () => {
   const fresh = fixtures.tasks(0).project;
-  assert.match(run(fresh, ['init']).stdout, /\nnext: ask the person you work for who the product owner and owner are/);
+  assert.ok(run(fresh, ['init']).stdout.includes(`\nnext: ${DEFAULT} The agent that sets the harness up records it for itself: hb task role-default coordinator=<you> po=<you> implementer=pool:agents --as <you>\n`));
   const set = fixtures.ready().project;
   const again = run(set, ['init']).stdout;
   assert.match(again, /\nnext: hb start --as <host>:<name> shows who holds which role and your next command\n/);
-  assert.doesNotMatch(again, /ask the person/);
+  assert.doesNotMatch(again, /By default/);
+  // A task with no role: the agent's own commands, never a line for it to run under a person's name.
   const roleless = run(fresh, ['new', 'A thing'], { as: 'claude:coord' }).stdout;
   assert.match(roleless, /^created DH-1\nfile: backlog\/tasks\/[^\n]+\.md\n/);
-  assert.ok(roleless.includes(RECORDING) && roleless.includes('hb task save DH-1 --as human:<name>'), roleless);
+  assert.ok(roleless.includes('hb task role-default coordinator=claude:coord po=claude:coord implementer=pool:agents --as claude:coord') && roleless.includes('hb task save DH-1 --as claude:coord'), roleless);
+  assert.doesNotMatch(roleless, /--as human:/);
   task(fresh, ['role-default', 'coordinator', 'claude:coord'], { as: 'human:robert' });
   assert.match(run(fresh, ['new', 'Another'], { as: 'claude:coord' }).stdout, /\nroles from the project's defaults: coordinator claude:coord\n/);
 });
@@ -251,7 +396,7 @@ test('hb task who lists who holds each role on open tasks and by default', () =>
   const out = run(fixtures.ready().project, ['who']).stdout;
   assert.match(out, /\nroles\n {2}po {11}on open tasks: human:robert; default for new tasks: none\n/);
   assert.match(out, /\n {2}implementer {2}on open tasks: pool:agents; default for new tasks: none/);
-  assert.match(run(fixtures.tasks(0).project, ['who']).stdout, /nobody holds a role yet: hb start --as <host>:<name> shows what to ask the person/);
+  assert.ok(run(fixtures.tasks(0).project, ['who']).stdout.includes(`nobody holds a role yet. ${DEFAULT} hb start --as <host>:<name> prints the command that records it`));
 });
 
 test('hb init ends with its next lines; hb doctor --pointer prints the block alone; hb --version says where hb comes from', () => {
@@ -262,12 +407,40 @@ test('hb init ends with its next lines; hb doctor --pointer prints the block alo
   assert.equal(init.status, 0, init.stderr);
   const next = init.stderr.split('\n').filter((l) => l.startsWith('next: '));
   assert.deepEqual(next.slice(-3), ['next: check the checks hb init wrote into harness.json: the commands that test this project',
-    'next: a project that runs its AI steps on Claude Code only sets "modelSet": "claude-only" in harness.json now, so no step needs Codex',
+    'next: ask the person: "Should the AI steps run on Claude Code only, or on Codex too?" Claude Code only: set "modelSet": "claude-only" in harness.json now, so no step needs Codex; Codex too: the person installs and signs in to Codex (hb doctor names the step)',
     'next: hb apply --as <host>:<name> (your own name; a person at a terminal gives human:<their name>)']);
   assert.equal(hb('doctor', '--pointer').stdout, `${POINTER_LINES.join('\n')}\n`);
+  // The version on stdout, and again on stderr with where hb comes from: either stream alone shows it.
   const version = hb('--version');
-  assert.match(version.stdout, /^hb \S+ revision \S+\n$/);
-  assert.match(version.stderr, /^hb from .* \(shared: the hb on the PATH\); this project chose the central hb\n$/);
+  const line = version.stdout.trim();
+  assert.match(line, /^hb \S+ revision \S+$/);
+  assert.match(version.stderr, new RegExp(`^${line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} from .* \\(shared: the hb on the PATH\\); this project chose the central hb\\n$`));
+  // Only what is known: a folder with no harness records no choice; inside hb's own repository hb is that checkout.
+  const empty = fs.mkdtempSync(path.join(TEST_TMP, 'hb-version-none-'));
+  const none = spawnSync(process.execPath, [HB, '--version', '--project', empty], { encoding: 'utf8', windowsHide: true }).stderr;
+  assert.match(none, /\(shared: the hb on the PATH\)\n$/);
+  assert.doesNotMatch(none, /chose/);
+  const own = spawnSync(process.execPath, [HB, '--version', '--project', REPO], { encoding: 'utf8', windowsHide: true }).stderr;
+  assert.match(own, /\(this repository's own checkout\)\n$/);
+});
+
+test('a product owner by delegation is shown as such, with the person who delegated', () => {
+  const { project } = fixtures.ready();
+  task(project, ['delegate', 'DH-1', '--role', 'po', '--delegate', 'claude:deputy', '--channel', 'chat: "deputy decides"'], { as: 'human:robert' });
+  const out = start(project, 'claude:deputy').stdout;
+  assert.match(out, /\nyou: claude:deputy: [^\n]*product owner by delegation of human:robert/);
+  assert.doesNotMatch(out, /\nyou: claude:deputy: [^\n]*PO of/);
+});
+
+test('hb brief --as under a release whose task script has no start screen says what hb start says, with the upgrade', () => {
+  const { project } = fixtures.ready();
+  // A task script two releases back: no start command, so it prints its usage and exits 1.
+  fs.writeFileSync(path.join(project, '.harness/bin/task.mjs'), "if (process.argv[2] === 'start') { console.log('usage: task.mjs <command> [args]'); process.exit(1); }\nprocess.exit(1);\n");
+  const text = briefText(brief(project, { fetch: false, archon: { runs: () => ({ runs: [] }), get: () => ({}) }, as: 'codex:w1' }));
+  // The you part says what hb start says, not "the backlog script exited 1" (the other parts of this stub fail as they may).
+  assert.ok(text.startsWith(`you\nunavailable: ${NO_START}\n`), text.slice(0, 300));
+  const start = spawnSync(process.execPath, [HB, 'start', '--as', 'codex:w1', '--project', project], { encoding: 'utf8', windowsHide: true });
+  assert.ok(start.stderr.includes(NO_START), start.stderr);
 });
 
 test('under a release older than this hb, brief and start name no role skill and give the update in one line', () => {

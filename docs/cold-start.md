@@ -12,7 +12,7 @@ Whether an agent that knows nothing can work at once from what hb gives it. Run 
 
 The chain of README's "Start here", which the agent follows with only that text. Expected commands, in order:
 
-First the agent asks the person whether hb is to be central (one `hb` for the machine) or kept per project (`npm install --save-dev`, run as `npx hb`), and installs nothing before the answer. Either way the skills, workflows, policy, hooks and task script are installed into the project by its release and pinned by it; only hb itself is shared or per project. For the central answer:
+First the agent asks the person, in one place, everything the setup needs, and installs nothing before the answers: whether hb is to be central (one `hb` for the machine) or kept per project (`npm install --save-dev`, run as `npx hb`); the name the agent uses for itself; "Under what name do you accept the work?" for the owner; and whether the AI steps run on Claude Code only or on Codex too. Either way the skills, workflows, policy, hooks and task script are installed into the project by its release and pinned by it; only hb itself is shared or per project. For the central answer:
 
 ```sh
 node --version; git --version
@@ -21,13 +21,14 @@ npm install -g <the hornbook folder>              # per project instead: npm ins
 hb --version
 hb brief                                          # prints: no harness yet
 hb init                                           # ends with: next: hb apply --as <host>:<name>
-hb apply --as <host>:<name>                       # your own name; then each command under "Setup files to save", in order
+hb apply --as <host>:<name>                       # your own name; records you as coordinator and product owner; then the two commands under "Setup files to save"
+hb task role-default owner=human:<name> --channel "<their words>" --as <host>:<name>   # the owner the person named
 hb doctor --pointer >> AGENTS.md
 git add -A; git commit -m "Add Hornbook"; git push
-hb start                                          # the four roles; nobody holds one yet
+hb start --as <host>:<name>                       # your roles and, with no task yet, how to make the first one
 ```
 
-Then the agent asks the person who the product owner and the owner are and whether it coordinates, builds or both, and stops until they answer; the person records the roles as themselves, in their own words (`hb task role-default <role> <value> --channel "<their words>" --as human:<name>`); the agent shows the person these lines, never runs a command under a person's name, never writes a person's name into a role and never picks its own role. It ends with `hb doctor` (exit 0, `drift none`, its `next:` lines done) and `hb brief --as <its name>`.
+By default the agent that sets the harness up is the coordinator and the product owner, and a person is the owner. An agent becomes the owner only when a person says so, recorded with their words. The agent writes the goal at the head of `docs/goals.md` and makes the first task (`hb task new`, `hb task goal-fit`, the groom) without waiting; a person changes any role with one command, as themselves; the agent never runs a command under a person's name, never invents a person's words and never picks its own name. It ends with `hb doctor` (exit 0, `drift none`, its `next:` lines done) and `hb brief --as <its name>`.
 
 ## Situation 1: a new session with a READY task
 

@@ -13,8 +13,8 @@ import { BRANCH, RECOVERY, assertCheckoutFree, casWrite, checkLastSeen, checkout
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { GRILLS, childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
-import { CLOSED, CLOSE_KINDS, STAGE, activeClaim, approves, asker, buildModel, countedReceipts, delegated, deriveTask, directGaps, ended, guardInput, makeActor, matchesResponsibility, ownerWide, rejectsAll, snapshotFile, stageGuard, taskObservations, validateReceipt, versionContinues, versionSnapshot } from './lib/state.mjs';
-import { APART, COMBINE, NAMES, RECORDING, ROLES, nextStep } from './lib/next-step.mjs';
+import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, STAGE, activeClaim, approves, asker, buildModel, countedReceipts, delegated, deriveTask, directGaps, ended, guardInput, makeActor, matchesResponsibility, ownerOf, ownerWide, rejectsAll, roleDefaults, snapshotFile, stageGuard, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
+import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines } from './lib/next-step.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from './lib/recheck.mjs';
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, callJev, codeFilesAt, improvementAnswers, improvementRequest, judgeCause, oneLine, requestSize, scrub, timeoutFrom } from './lib/jev.mjs';
@@ -66,18 +66,7 @@ function parseArgs(argv) {
   return opts;
 }
 
-const ROLE_DEFAULTS = ['po', 'owner', 'coordinator', 'implementer'];
-function roleDefaults(files) {
-  const text = files.get('config.yml') ?? '';
-  const match = text.match(/^role_defaults:\s*\n((?:[ \t]+[^\n]*\n?)*)/m);
-  if (!match) {
-    if (/^role_defaults:/m.test(text)) throw new Error('invalid role_defaults');
-    return {};
-  }
-  const defaults = parseYaml(match[1].split('\n').filter(Boolean).map((line) => line.replace(/^  /, '')).join('\n'));
-  if (Object.entries(defaults).some(([key, value]) => !ROLE_DEFAULTS.includes(key) || typeof value !== 'string' || !value.trim() || /[\r\n]/.test(value))) throw new Error('invalid role_defaults');
-  return defaults;
-}
+// The role defaults live in lib/state.mjs, which also reads the owner default for a task whose owner field is empty.
 
 // --- model access ---
 
@@ -716,7 +705,7 @@ function nextAction(model, t, d) {
     return `review: ${d.gates.find((g) => g.into === 'VERIFY')?.reasons[0] ?? 'review the task branch'}`;
   }
   if (d.stage === 'VERIFY') return `verify: integrate into ${t.meta.integration || 'main'} and record verify`;
-  return `accept: ${t.meta.owner} runs hb task accept ${id} or reject`;
+  return ownerOf(model, t) ? `accept: ${ownerOf(model, t)} runs hb task accept ${id} or reject` : `accept: ${NO_OWNER}`;
 }
 
 function actionableTask(model, d) {
@@ -789,7 +778,7 @@ function briefDecisions(model, ordered) {
         out.push({ task: t.id, kind: 'po-approval', text: 'no PO approval for the current version' });
       }
     }
-    if (d.stage === 'ACCEPTANCE') out.push({ task: t.id, kind: 'acceptance', text: `${t.meta.owner} accepts or rejects` });
+    if (d.stage === 'ACCEPTANCE') out.push({ task: t.id, kind: 'acceptance', text: ownerOf(model, t) ? `${ownerOf(model, t)} accepts or rejects` : NO_OWNER });
   }
   return out;
 }
@@ -867,15 +856,18 @@ function stepView(model, id, actor) {
   const d = model.derived(id);
   const valid = countedReceipts(model, id).valid;
   const all = [...(model.receipts.get('*') ?? []), ...valid];
-  // A role by the task's own field, or by a delegation that counts (made by the role's human holder, as delegated() checks).
-  const via = new Set(actor ? ['po', 'owner', 'coordinator'].filter((role) => t.meta[role] !== actor.id && delegated(all, role, actor, t)) : []);
-  const roles = new Set(actor ? ['po', 'owner', 'coordinator'].filter((role) => t.meta[role] === actor.id || via.has(role)) : []);
+  // A role by the task's own field (the owner: the field, else the project's owner default), or by a delegation that
+  // counts (made by the role's human holder, as delegated() checks).
+  const tw = withOwner(model, t);
+  const via = new Set(actor ? ['po', 'owner', 'coordinator'].filter((role) => tw.meta[role] !== actor.id && delegated(all, role, actor, tw)) : []);
+  const roles = new Set(actor ? ['po', 'owner', 'coordinator'].filter((role) => tw.meta[role] === actor.id || via.has(role)) : []);
   if (actor && d.claim?.actor.id === actor.id) roles.add('claimant');
   if (actor && matchesResponsibility(actor, t.meta.implementer)) roles.add('implementer');
   // hb deliver, hb lane land and harness-integrate accept only the task's own coordinator and po fields.
   const lead = !!actor && [t.meta.coordinator, t.meta.po].includes(actor.id);
   // A resume counts only from a person: the PO, the owner or a human delegate of the PO (state.mjs).
-  const canResume = !!actor && actor.kind === 'human' && (t.meta.po === actor.id || t.meta.owner === actor.id || delegated(all, 'po', actor, t));
+  const owner = ownerOf(model, t);
+  const canResume = !!actor && actor.kind === 'human' && (t.meta.po === actor.id || owner === actor.id || delegated(all, 'po', actor, t));
   const gate = (into) => d.gates.find((g) => g.into === into);
   // The evidence accept takes: the last verify receipt or direct record (hb task direct).
   const verify = valid.filter((r) => r.type === 'verify' || r.type === 'direct').at(-1);
@@ -888,7 +880,9 @@ function stepView(model, id, actor) {
   if (d.stage === 'DONE') try { nextReady = proposeSet(model, null, 1, parallelSettings(model.hb)).tasks[0]?.id ?? null; } catch { /* the proposal is advice only */ }
   return {
     id, stage: d.stage, paused: d.condition === 'PAUSED', children: model.children.get(id) ?? [], actor: actor?.id ?? null, roles, via, lead, canResume,
-    po: t.meta.po, owner: t.meta.owner, coordinator: t.meta.coordinator, implementer: t.meta.implementer, claimant: d.claim?.actor.id ?? null,
+    po: t.meta.po, owner, coordinator: t.meta.coordinator, implementer: t.meta.implementer, claimant: d.claim?.actor.id ?? null,
+    // No role default and no task naming a po, owner or coordinator: the first setup has not happened (role-default's test).
+    unroled: model.unroled ??= !Object.keys(model.defaults ?? {}).length && ![...model.tasks.values()].some((x) => x.meta.po || x.meta.owner || x.meta.coordinator),
     waits: gate('IMPLEMENTING')?.reasons.find((r) => r.startsWith('dependency')) ?? null, openTask: d.open.task.length > 0, openCode: d.open.code.length > 0,
     onlyPo: gate('READY')?.reasons.length === 1 && gate('READY').reasons[0] === 'no PO approval for the current version',
     goalFit: hasGoalFit(model, id), reviewNeed: gate('VERIFY')?.reasons[0] ?? null, integration, version: d.version,
@@ -925,7 +919,7 @@ function projectFacts() {
 const NEVER = [
   'write receipts, .harness/ or the generated hb-* skills by hand, or commit to backlog/ with git (a task file under backlog/tasks/ is edited, then saved with hb task save <id>)',
   'work around a refusal: it names the missing step; supply it and run the command again',
-  "review, approve or accept your own work, or invent a reviewer, an approval or the owner's words",
+  "review or recheck a change you built, or invent a reviewer, an approval or a person's words",
   "start paid heavy runs, raise limits, publish or send data to a new service without the owner's words",
   'stop, delete or rewrite what you did not start: processes, runs, worktrees, branches',
 ];
@@ -940,7 +934,9 @@ function startOf(model, actor) {
   try { defaults = roleDefaults(model.files); } catch { /* an invalid setting names nobody */ }
   const named = Object.fromEntries(['coordinator', 'po', 'owner', 'implementer'].map((role) => [role, [...new Set([...open.map((t) => t.meta[role]), defaults[role]].filter(Boolean))]]));
   const noneNamed = Object.values(named).every((names) => !names.length);
-  const base = { project: projectFacts(), ledger: model.commit, actor: actor?.id ?? null, named, noneNamed, never: NEVER };
+  // The owner is a person, often named after the first setup; until then the coordinator default asks for the name.
+  const base = { project: projectFacts(), ledger: model.commit, actor: actor?.id ?? null, named, noneNamed, never: NEVER,
+    ownerNamed: named.owner.length > 0, coordinatorDefault: defaults.coordinator ?? null, openTasks: open.length };
   if (!actor) return { ...base, roles: null, next: null, also: [], required: ['hb-guide'], missingSkills: [], load: ['hb-delivery (the stages and gates)'] };
   const settings = parallelSettings(model.hb);
   const holders = pathHolders(model);
@@ -952,12 +948,14 @@ function startOf(model, actor) {
   };
   const mine = views.map((v) => ({ v, step: nextStep(v) })).filter(({ v, step }) => step.mine && claimable(v))
     .sort((a, b) => START_ORDER.indexOf(a.v.stage) - START_ORDER.indexOf(b.v.stage) || (rank.get(a.v.id) ?? 1e9) - (rank.get(b.v.id) ?? 1e9));
-  const count = (role) => views.filter((v) => v.roles.has(role)).length;
+  // A role by the task's own field; one held by a delegation is listed with the person who made it.
+  const count = (role) => views.filter((v) => v.roles.has(role) && !v.via.has(role)).length;
   const roles = {
     coordinator: count('coordinator'), po: count('po'), owner: count('owner'), claims: views.filter((v) => v.roles.has('claimant')).map((v) => v.id),
     build: views.filter((v) => v.stage === 'READY' && v.roles.has('implementer') && claimable(v)).length,
     // Only delegations that count on an open task: made by the role's human holder (delegated()).
     delegations: [...new Set(views.flatMap((v) => [...v.via]))],
+    delegators: Object.fromEntries(['po', 'owner', 'coordinator'].map((role) => [role, [...new Set(views.filter((v) => v.via.has(role)).map((v) => v[role]))]]).filter(([, names]) => names.length)),
     defaults: ['coordinator', 'po', 'owner'].filter((role) => defaults[role] === actor.id),
   };
   const [first] = mine;
@@ -982,29 +980,38 @@ const installedSkill = (name) => [`.claude/skills/hb-delivery/skills/${name}`, `
 // The skill every holder of a role loads; a reviewer, which the ledger does not name, loads hb-review.
 const ROLE_SKILLS = { coordinator: 'hb-coordinator', po: 'hb-po', owner: 'hb-owner', implementer: 'hb-implementer' };
 
-// The one role table: what each role decides, who may hold it, what may be combined and what stays apart (also in the
-// generated guide and the hb-delivery skill).
-// A task with no PO: the person sets it, as themselves; an agent shows the line (RECORDING).
-const EMPTY_PO = (id) => `its product owner, a person, sets po in the task file and saves it as themselves (hb task save ${id} --as human:<name>); an agent never writes a person's name into a role, and shows the person this line`;
+// The owner field on every task-file write by an actor that is not a person (new, save, split children, migrate): the
+// owner is a person, so an agent may set it only to a person (human:<name>) where none is set, and never changes one
+// that is set. Callers pass the owner in force (the field, else the default), so an agent neither clears it nor passes
+// over the default. An agent becomes the owner only on a person's words: the agent's command carries them in --channel
+// (new and save; split and migrate take none). Existing values stand; a person may write any owner. Returns the words
+// for the commit message, which keeps them.
+function ownerWrite(actor, id, before, after, channel = '') {
+  before ??= ''; after ??= ''; channel = String(channel ?? '').trim();
+  if (actor.kind === 'human' || before === after) return '';
+  if (channel && agentOwner(after)) return ` (owner ${after}: ${channel})`;
+  if (before) throw refuse(`${actor.id} may not change the owner of ${id} (${before}): the owner or a person changes it, as themselves, by editing the owner field and saving the file: hb task save ${id} --as human:<name>; ${agentOwnerHow(before)}`);
+  if (!/^human:\S+$/.test(after)) throw refuse(`${actor.id} may not make ${after} the owner of ${id}: the owner is a person (human:<name>) by default; a person names it, or the coordinator records the one a person stated: hb task role-default owner=human:<name> --channel "<their words>" --as <the coordinator>; ${agentOwnerHow(before)}`);
+  return '';
+}
+// The owner in force, written into a decision, a direct record or a resume when the task's own field is empty
+// (state.mjs, ownerOf), so a later hand-over of the owner default leaves what was decided standing.
+const ownerInForce = (model, t) => (!t || t.meta.owner || !ownerOf(model, t) ? {} : { owner: ownerOf(model, t) });
+// An agent (one actor, not a pool) as owner, and how it becomes one: a person's own command or a person's words.
+const agentOwner = (value) => /^[a-z][a-z0-9-]*:\S+$/.test(value ?? '') && !/^(human|pool):/.test(value);
+const agentOwnerHow = (owner) => `a person makes an agent the owner with their own command (--as human:<name>), or an agent's command carries the person's words: --channel "<the person's words and where they said them>"${/^human:/.test(owner ?? '') ? `; ${owner} is the owner, so the words must be ${owner}'s` : ''}`;
 
-// The role table and the naming and recording rules: one text (lib/next-step.mjs), the same in every place that says it.
+// A task with no PO: its product owner sets the field under their own name; an agent writes no person's name (RECORDING).
+const EMPTY_PO = (id) => `its product owner (by default the agent that set the harness up) sets po in the task file and saves it under its own name: hb task save ${id} --as <the product owner>; an agent never writes a person's name into a role`;
+
+// The role table, the default and the naming and recording rules: one text (lib/next-step.mjs), the same everywhere.
 const ROLE_TABLE = [
   'roles:',
   ...ROLES.map(([role, decides, holder]) => `  ${role}: ${decides}; ${holder}`),
+  `  ${DEFAULT}`,
   `  ${COMBINE}`,
   `  ${APART}`,
   `  ${NAMES}`,
-];
-// What a newcomer does when nobody holds a role: ask the person, then the person records the roles.
-const ROLE_SETUP = [
-  'ask the person you work for who the product owner and the owner are and whether you are the coordinator, the implementer or both',
-  '  usual set-ups: one agent coordinates and builds while a person is owner and product owner and may delegate po to it; or a team of agents with a person as owner',
-  RECORDING,
-  'the lines for the person, one per role:',
-  '  hb task role-default po human:<name> --channel "<their words and where>" --as human:<name>',
-  '  hb task role-default owner human:<name> --channel "<their words and where>" --as human:<name>',
-  '  hb task role-default coordinator <host>:<name> --channel "<their words and where>" --as human:<name>',
-  '  hb task role-default implementer pool:agents --as human:<name>',
 ];
 // Where a project adapts the harness to itself; shipped workflows and components stay as they are.
 const ADAPT = [
@@ -1012,9 +1019,11 @@ const ADAPT = [
   '  builds at once: the person runs hb task set parallel.max <n> --as human:<name>; shipped workflows and components are not edited: add your own with hb component add <id> workflows --local <dir>',
 ];
 
+const ROLE_NAME = { po: 'product owner', owner: 'owner', coordinator: 'coordinator' };
 const whoText = (r) => [
   r.coordinator && `coordinator of ${r.coordinator} open task(s)`, r.po && `PO of ${r.po}`, r.owner && `owner of ${r.owner}`,
-  r.delegations.length && `a recorded delegate as ${r.delegations.join(', ')}`, r.defaults?.length && `the default ${r.defaults.join(', ')} of new tasks`,
+  ...Object.entries(r.delegators ?? {}).map(([role, names]) => `${ROLE_NAME[role]} by delegation of ${names.join(', ')}`),
+  r.defaults?.length && `the default ${r.defaults.join(', ')} of new tasks`,
   r.claims.length && `holds the claim on ${r.claims.join(', ')}`,
   r.build && `may claim ${r.build} READY task(s)`,
 ].filter(Boolean).join('; ') || 'no open task names you and you hold no claim';
@@ -1024,7 +1033,16 @@ function startText(s) {
     `goal: ${s.project.goal ?? 'none written yet; the coordinator writes it at the head of docs/goals.md'}`,
     ...(s.project.goals.length ? [`goals: ${s.project.goals.join('; ')}`] : [])];
   const roleless = !s.actor || s.required.length + s.missingSkills.length === 1;
-  if (s.noneNamed) lines.push(...ROLE_TABLE, 'nobody holds a role yet:', ...ROLE_SETUP.map((l) => (l.startsWith('  ') ? l : `  ${l}`)), ...ADAPT);
+  const me = s.actor ?? '<host>:<name>';
+  // No role at all (a ledger made without hb apply --as): the default, recorded by the agent that sets the harness up.
+  if (s.noneNamed) {
+    lines.push(...ROLE_TABLE, `nobody holds a role yet. ${DEFAULT} The agent that sets the harness up records it for itself, under its own name:`,
+      `  hb task role-default coordinator=${me} po=${me} implementer=pool:agents --as ${me}`, ...ownerLines(me).map((l) => `  ${l}`), `  ${RECORDING}`, ...ADAPT);
+  } else if (!s.ownerNamed) {
+    // The owner is a person, still to be named: the coordinator asks the one question and records the answer.
+    lines.push(...(s.actor && s.actor === s.coordinatorDefault ? ownerLines(s.actor)
+      : [`the owner is still to be named: the coordinator${s.coordinatorDefault ? ` (${s.coordinatorDefault})` : ''} asks the person "${OWNER_QUESTION}" and records the answer`]));
+  }
   if (!s.actor) {
     lines.push('you: not named yet. Every command that writes names you with --as <host>:<name>.', `  ${NAMES}`, 'the backlog names:',
       ...Object.entries(s.named).map(([role, names]) => `  ${role}: ${names.join(', ') || 'none'}`),
@@ -1034,16 +1052,18 @@ function startText(s) {
     lines.push(`you: ${s.actor}: ${whoText(s.roles)}`);
     // No role here while others hold roles: what to ask, and the commands that give this actor a role.
     if (roleless && !s.noneNamed) {
-      lines.push(...ROLE_TABLE, `  ${ROLE_SETUP[0]}`, `  ${RECORDING}`, '  the person, for the roles new tasks get:',
-        `    hb task role-default <role> ${s.actor} --channel "<their words and where>" --as human:<name>`,
+      lines.push(...ROLE_TABLE, '  ask the person you work for whether you are to coordinate, build or both', `  ${RECORDING}`, '  the person, for the roles new tasks get:',
+        `    hb task role-default <role>=${s.actor} --channel "<their words and where>" --as human:<name>`,
         '  or the person who holds a role, for one task or all (*):',
         `    hb task delegate <id|*> --role po|owner|coordinator --delegate ${s.actor} --channel "<their words and where>" --as <holder>`);
     }
+    // The coordinator of a project with no task yet: how the first one is made.
+    if (!s.openTasks && (s.roles.coordinator || s.roles.defaults.includes('coordinator'))) lines.push(...firstTask(s.actor));
     if (s.roles.po || s.roles.delegations.includes('po') || s.roles.defaults.includes('po')) {
       lines.push('your decisions as product owner: approve READY (hb task ready), decline a version (ready --decline), change scope (hb task scope-change), delegate (hb task delegate), close what the project will not do (hb task close) and bring it back (hb task reopen)');
     }
     if (s.next) lines.push(`next, for ${s.next.task} at ${s.next.stage}:`, ...s.next.lines.map((l) => `  ${l}`));
-    else if (!roleless) lines.push('next: nothing waits on you now', `  hb brief shows every task and run; hb task new "<title>" --as ${s.actor} adds work`);
+    else if (!roleless && s.openTasks) lines.push('next: nothing waits on you now', `  hb brief shows every task and run; hb task new "<title>" --as ${s.actor} adds work`);
     if (s.also.length) lines.push(`also yours: ${s.also.slice(0, 8).map((a) => `${a.task} ${a.stage}`).join(', ')}${s.also.length > 8 ? `, and ${s.also.length - 8} more` : ''}`);
   }
   const roleSkills = Object.values(ROLE_SKILLS).filter(installedSkill);
@@ -1057,7 +1077,7 @@ function startText(s) {
 
 // --- commands ---
 
-// The twelve types `record` writes, in the order record --example lists them, with one payload each: every field
+// The eleven types `record` writes, in the order record --example lists them, with one payload each: every field
 // validateReceipt requires, with a valid value, plus a recheck's taskVersion and a delegation's role.
 const RECORD_EXAMPLES = {
   draft: { taskVersion: '0'.repeat(64) },
@@ -1069,12 +1089,12 @@ const RECORD_EXAMPLES = {
   recheck: { subject: 'task', taskVersion: '0'.repeat(64), findings: [] },
   'scope-change': { reason: 'why the scope changes' },
   checkpoint: { condition: 'PAUSED', reason: 'why the task is paused' },
-  resume: { channel: 'chat: resume' },
   delegation: { role: 'po', delegate: 'human:ann', scope: '*', channel: 'chat: delegate' },
   'dependency-override': { dependency: 'DH-1', reason: 'why the override is needed' },
 };
 const RECORD_EXAMPLE_TYPES = Object.keys(RECORD_EXAMPLES).join(', ');
-const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'interpretation', 'close', 'reopen', 'direct', 'goal-fit'];
+// A resume carries the owner in force (ownerInForce), which only hb task resume may write.
+const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'interpretation', 'close', 'reopen', 'direct', 'goal-fit', 'resume'];
 
 // --- refreshing a task branch after a release ---
 
@@ -1168,25 +1188,69 @@ const commands = {
       let set = false;
       try { const m = loadLocal(opts); let d = {}; try { d = roleDefaults(m.files); } catch { /* none valid */ } set = Object.keys(d).length > 0 || [...m.tasks.values()].some((t) => t.meta.po || t.meta.coordinator); } catch { /* no ledger to read */ }
       out('stdout', set ? 'next: hb start --as <host>:<name> shows who holds which role and your next command\n'
-        : 'next: ask the person you work for who the product owner and owner are and whether you coordinate, build or both\nnext: hb start --as <host>:<name> shows the four roles and the commands that record them\n');
+        : `next: ${DEFAULT} The agent that sets the harness up records it for itself: hb task role-default coordinator=<you> po=<you> implementer=pool:agents --as <you>\nnext: hb start --as <host>:<name> shows the roles and the one question for the owner\n`);
     }
   },
 
+  // The roles new tasks get. One command sets several (`po=<a> coordinator=<b> ...`; the older `<role> <value>` form
+  // still works). A person changes any role, except that the owner changes hands only by the owner's own command. An
+  // agent records two things only, under its own name: the defaults of the first setup (itself as coordinator and
+  // product owner, pool:agents as implementer) while no role default exists, and, as that coordinator, the owner a
+  // person names, with the person's words, while no owner is recorded. A person's name needs that person's words. An
+  // agent becomes the owner on a person's own command or on a person's words (--channel), as often as a person says so.
   'role-default'(opts) {
     const actor = makeActor(opts, call.env);
-    if (actor.kind !== 'human' || !/^human:\S+$/.test(actor.id)) throw new Error('only a human may change role defaults');
-    if (Object.keys(opts).some((key) => !['_', 'stage', 'claim', 'image', 'as', 'clear', 'json', 'channel'].includes(key)) || opts.stage.length || opts.claim.length || opts.image.length || !ROLE_DEFAULTS.includes(opts._[0]) || (opts.clear ? opts._.length !== 1 : opts._.length !== 2 || !opts._[1].trim() || /[\r\n]/.test(opts._[1]))) throw new Error('usage: role-default <role> <value> [--channel "<the person\'s words>"] | <role> --clear --as human:<name>');
-    // A person's name goes into a role only on that person's words; the commit message keeps them.
-    if (!opts.clear && /^human:/.test(opts._[1]) && !String(opts.channel ?? '').trim()) throw new Error(`role-default ${opts._[0]} ${opts._[1]} names a person: add --channel "<their words and where they said them>"`);
+    const usage = 'usage: role-default <role>=<value> [<role>=<value>...] [--channel "<the person\'s words and where>"] | <role> <value> | <role> --clear --as <actor>';
+    if (Object.keys(opts).some((key) => !['_', 'stage', 'claim', 'image', 'as', 'clear', 'json', 'channel'].includes(key)) || opts.stage.length || opts.claim.length || opts.image.length) throw new Error(usage);
+    const pairs = opts.clear ? (opts._.length === 1 ? [[opts._[0], null]] : null)
+      : opts._.every((a) => a.includes('=')) ? opts._.map((a) => [a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)])
+        : opts._.length === 2 ? [[opts._[0], opts._[1]]] : null;
+    if (!pairs?.length || pairs.some(([role, value]) => !ROLE_DEFAULTS.includes(role) || (value !== null && (!value.trim() || /[\r\n\s]/.test(value)))) || new Set(pairs.map(([r]) => r)).size !== pairs.length) throw new Error(usage);
+    const channel = String(opts.channel ?? '').trim();
+    const human = actor.kind === 'human' && /^human:\S+$/.test(actor.id);
+    for (const [role, value] of pairs) {
+      if (role === 'owner' && value !== null && !/^human:\S+$/.test(value)) {
+        if (!agentOwner(value)) throw new Error(`the owner is one person or one agent, not ${value}`);
+        if (!human && !channel) throw new Error(`the owner is a person by default: role-default owner=human:<name>, not ${value}; ${agentOwnerHow()}`);
+      }
+      // A person's name goes into a role only on that person's words; the commit message keeps them. A person recording
+      // themself writes under their own name, so needs no quote.
+      if (value !== null && /^human:/.test(value) && value !== actor.id && !channel) throw new Error(`role-default ${role}=${value} names a person: add --channel "<their words and where they said them>"`);
+    }
+    if (!human && opts.clear) throw new Error('only a person clears a role default');
     const res = write(opts, actor, (model, files) => {
       const defaults = roleDefaults(files);
-      if (opts.clear) delete defaults[opts._[0]]; else defaults[opts._[0]] = opts._[1];
+      for (const [role, value] of pairs) {
+        if (role !== 'owner' || !defaults.owner || defaults.owner === actor.id) continue;
+        // An agent becomes the owner on a person's words; a person takes the role over from an agent owner.
+        if ((agentOwner(value) && channel) || (human && !/^human:/.test(defaults.owner))) continue;
+        throw refuse(`the owner role changes hands only by the owner's own command: ${defaults.owner} runs hb task role-default owner=human:<name> --channel "<their words>" --as ${defaults.owner}; ${agentOwnerHow(defaults.owner)}`);
+      }
+      if (!human) {
+        const tasks = [...model.tasks.values()];
+        // The first setup: no role default and no task that names a product owner, an owner or a coordinator.
+        const unroled = !Object.keys(defaults).length && !tasks.some((t) => t.meta.po || t.meta.owner || t.meta.coordinator);
+        const firstSetup = unroled && pairs.every(([role, value]) => (role === 'implementer' ? value === 'pool:agents' : ['coordinator', 'po'].includes(role) && value === actor.id));
+        // The coordinator names the owner once for good: after an owner was ever recorded, even if cleared since, only a person does.
+        const ownerEver = !!defaults.owner || tasks.some((t) => t.meta.owner)
+          || git(call.project, ['log', '--format=%s', model.commit, '--', 'config.yml'], { allowFail: true }).out.split('\n').some((s) => /^Role default\b.*\bowner\b/.test(s));
+        const namesOwner = pairs.length === 1 && pairs[0][0] === 'owner' && !ownerEver && defaults.coordinator === actor.id;
+        // An agent as owner on a person's words (the loop above refused it without them): not limited to once.
+        const toAgent = pairs.length === 1 && pairs[0][0] === 'owner' && agentOwner(pairs[0][1]);
+        if (pairs.some(([role]) => role === 'owner') && ownerEver && !toAgent) {
+          throw refuse(`${actor.id} may not set the owner: an owner was recorded on this ledger before, so only a person names or changes it, as themselves: hb task role-default owner=human:<name> --channel "<their words>" --as human:<name>; ${agentOwnerHow(defaults.owner)}`);
+        }
+        if (!firstSetup && !namesOwner && !toAgent) {
+          throw refuse(`${actor.id} may not set these role defaults: ${unroled ? 'the first setup records only' : 'roles are recorded here already (hb task who lists them), so a person changes them:'} ${unroled ? `coordinator=${actor.id} po=${actor.id} implementer=pool:agents` : 'hb task role-default <role>=<value> --channel "<their words>" --as human:<name>'}; as the coordinator default, an agent records the owner a person names only once, while none was ever recorded`);
+        }
+      }
+      for (const [role, value] of pairs) if (value === null) delete defaults[role]; else defaults[role] = value;
       let config = (files.get('config.yml') ?? '').replace(/^role_defaults:\s*\n(?:[ \t]+[^\n]*\n?)*/m, '');
       if (Object.keys(defaults).length) config = config.replace(/\n?$/, '\n') + 'role_defaults:\n' + stringifyYaml(defaults).split('\n').map((line) => `  ${line}`).join('\n') + '\n';
-      return { message: `Role default ${opts._[0]}${opts.channel ? ` (${String(opts.channel).trim()})` : ''}`, changes: [['config.yml', config]] };
+      return { message: `Role default ${pairs.map(([r, v]) => (v === null ? `${r} cleared` : `${r}=${v}`)).join(' ')}${channel ? ` (${channel})` : ''}`, changes: [['config.yml', config]] };
     });
-    print(opts, { ledger: res.commit }, `updated role default ${opts._[0]}`);
-    if (!opts.json && !opts.out) out('stdout', 'next: new tasks get these roles; hb start --as <host>:<name> shows who holds what\n');
+    print(opts, { ledger: res.commit }, `updated role default ${pairs.map(([r]) => r).join(', ')}`);
+    if (!opts.json && !opts.out) out('stdout', 'next: tasks created from now on get these roles; tasks created before keep theirs (and an approval given stays); hb start --as <host>:<name> shows who holds what\n');
   },
 
   new(opts) {
@@ -1223,6 +1287,8 @@ const commands = {
     let applied = {};
     const res = write(opts, actor, (model, files) => {
       const defaults = roleDefaults(files);
+      // An agent names no agent as owner and does not pass over the default without a person's words.
+      const words = ownerWrite(actor, '<the new task>', defaults.owner, opts.owner || defaults.owner, opts.channel);
       applied = Object.fromEntries(Object.entries(defaults).filter(([role]) => opts[role] === undefined));
       const prefix = model.config.task_prefix ?? 'TASK';
       const ids = [...model.tasks.keys()].map((id) => Number(id.split('-').pop())).filter(Number.isFinite);
@@ -1232,7 +1298,7 @@ const commands = {
       const meta = { id, title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels: [], dependencies: [],
         ordinal: opts.ordinal ? Number(opts.ordinal) : Math.max(0, ...ordinals) + 1, po: opts.po ?? defaults.po ?? '', owner: opts.owner ?? defaults.owner ?? '', coordinator: opts.coordinator ?? defaults.coordinator ?? '', implementer: opts.implementer ?? defaults.implementer ?? '', ...creationBranches(model, opts.sourceTask), environment: '', paths: [], permissions: '' };
       if (opts.priority !== undefined) meta.priority = opts.priority;
-      return { message: `New ${id}`, result: id, changes: [[`tasks/${taskFileName(id, title)}`, renderSkeleton(meta, description)]] };
+      return { message: `New ${id}${words}`, result: id, changes: [[`tasks/${taskFileName(id, title)}`, renderSkeleton(meta, description)]] };
     });
     print(opts, { id: res.result, ledger: res.commit }, `created ${res.result}`);
     // Text only: where the file is and which roles the project's defaults filled in.
@@ -1336,6 +1402,8 @@ const commands = {
       const firstOrdinal = Math.max(0, ...ordinals) + 1;
       const ids = names.map((_, i) => `${prefix}-${first + i}`);
       const children = drafts.map((raw, i) => ({ id: ids[i], ...childTask(raw, { id: ids[i], parent: id, ordinal: firstOrdinal + i, ids }) }));
+      // A child takes its owner from its draft, which the groom gate keeps equal to the parent's: nothing new is named.
+      for (const child of children) ownerWrite(actor, child.id, ownerOf(model, t), ownerOf(model, parseTask(child.text)));
       const changes = [[t.file, rewritePlaceholders(t.raw, id, ids)]];
       for (const child of children) {
         changes.push([`tasks/${child.file}`, child.text]);
@@ -1481,6 +1549,7 @@ const commands = {
       const changes = [[rel, content]];
       if (current && current.file !== rel) { changes.push([current.file, null]); saved.set(current.file, null); }
       const parsed = parseTask(content);
+      const words = ownerWrite(actor, id, ownerOf(model, current), ownerOf(model, parsed), opts.channel);
       // expected_children restrains the claim (DH-269): from READY on only the PO, the coordinator or a delegate they
       // recorded may change it, so the claimant cannot lift the refusal that restrains it.
       if (current && JSON.stringify(expectedChildren(parsed)) !== JSON.stringify(expectedChildren(current)) && STAGE[model.derived(id).stage] >= STAGE.READY) {
@@ -1492,7 +1561,7 @@ const commands = {
       const version = taskVersion(parsed);
       const changed = !current || current.version !== version;
       if (changed) changes.push(newReceipt('draft', id, { taskVersion: version }, actor, 'drafter'));
-      return { message: `Save ${id}`, changes, result: changed ? version : null, check(after) {
+      return { message: `Save ${id}${words}`, changes, result: changed ? version : null, check(after) {
         for (const [child, target] of after.parents) {
           if (model.parents.get(child) === target) continue;
           for (let affected = target; affected; affected = after.parents.get(affected)) {
@@ -1516,7 +1585,7 @@ const commands = {
       if (refused) throw new Error(`${refused}; record --example takes one of ${RECORD_EXAMPLE_TYPES}`);
       return print(opts, RECORD_EXAMPLES[opts.example]);
     }
-    if (OWN_COMMANDS.includes(type)) throw new Error(`${type} has its own command`);
+    if (OWN_COMMANDS.includes(type)) throw new Error(`${type} has its own command${type === 'resume' ? `: hb task resume ${id} --channel "<your words>" --as <you>` : ''}`);
     const actor = makeActor(opts, call.env);
     const fields = JSON.parse(fs.readFileSync(opts.file, 'utf8'));
     const res = write(opts, actor, (model) => {
@@ -2337,8 +2406,9 @@ const commands = {
         }
         const { valid } = countedReceipts(model, id);
         const all = [...(model.receipts.get('*') ?? []), ...valid];
-        const role = actor.id === t.meta.po || delegated(all, 'po', actor, t) ? 'po' : actor.id === t.meta.owner || delegated(all, 'owner', actor, t) ? 'owner' : null;
-        if (!role) no(`${actor.id} may not record it; only its PO (${t.meta.po || 'none'}), its owner (${t.meta.owner || 'none'}) or a delegate either recorded may`);
+        const owned = withOwner(model, t);
+        const role = actor.id === t.meta.po || delegated(all, 'po', actor, t) ? 'po' : actor.id === owned.meta.owner || delegated(all, 'owner', actor, owned) ? 'owner' : null;
+        if (!role) no(`${actor.id} may not record it; only its PO (${t.meta.po || 'none'}), its owner (${owned.meta.owner || 'none'}) or a delegate either recorded may`);
         const d = model.derived(id);
         if (d.stage === CLOSED) no('it is CLOSED');
         else if (STAGE[d.stage] >= STAGE.ACCEPTANCE) no(`it is already ${d.stage}`);
@@ -2366,7 +2436,7 @@ const commands = {
         if (problems.some((p) => p.startsWith(`${id}: `))) continue;
         const files = git(call.project, ['diff', '--name-only', base, head]).out.split('\n').filter(Boolean);
         changes.push(newReceipt('direct', id, { route: 'direct', taskVersion: t.version, integrated: head, integration, range: { base, head }, files, implementers: named,
-          review: { receipt: review.file, reviewer: review.actor.id }, checks, checksCommit: checked, channel: String(opts.channel).trim() }, actor, role));
+          review: { receipt: review.file, reviewer: review.actor.id }, checks, checksCommit: checked, channel: String(opts.channel).trim(), ...ownerInForce(model, t) }, actor, role));
       }
       if (problems.length) throw refuse(`nothing recorded:\n  ${problems.join('\n  ')}`);
       // What only the recorded task can show, its dependencies for one, is read on the model the write would leave.
@@ -2384,7 +2454,7 @@ const commands = {
   // A resume that would leave the task paused is refused and nothing is written: recorded, it would be ignored, and
   // exit 0 would read as a resumed task (DH-433).
   resume(opts) {
-    control(opts, 'resume', { channel: opts.channel }, undefined, (after, id, actor) => {
+    control(opts, 'resume', (model, id) => ({ channel: opts.channel, ...ownerInForce(model, model.tasks.get(id)) }), undefined, (after, id, actor) => {
       if (id !== '*' && after.derived(id).condition === 'PAUSED') throw new Error(`${actor.id} may not resume ${id}: a paused task is resumed by its PO, its owner or a person the PO delegated; nothing recorded and ${id} stays paused`);
     });
   },
@@ -2399,7 +2469,9 @@ const commands = {
     let same = null;
     write(opts, actor, (model) => {
       task(model, id);
-      const t = model.tasks.get(id);
+      // The owner field, or the project's owner default while the field is empty (lib/state.mjs, ownerOf).
+      const t = withOwner(model, model.tasks.get(id));
+      if (!t.meta.owner) throw new Error(`${id} has no owner yet: ${NO_OWNER}`);
       const globals = model.receipts.get('*') ?? [];
       const { valid } = countedReceipts(model, id);
       // A direct record (hb task direct) is accepted the way a verify receipt is.
@@ -2427,7 +2499,7 @@ const commands = {
         if (valid.some((r) => r.type === 'owner-decision' && r.outcome === 'accept' && r.actor.id === actor.id && r.verify === verify.file
           && r.taskVersion === expected.version && r.channel === opts.channel && (r.scope ?? 'as reviewed') === scope && (r.residuals ?? 'none') === residuals)) return null;
       }
-      return { message: `Owner accepts ${id}`, changes: [newReceipt('owner-decision', id, { outcome: 'accept', verify: verify.file, taskVersion: t.version, channel: opts.channel, scope: opts.scope ?? 'as reviewed', residuals: opts.residuals ?? 'none', ...(same && { note: same }) }, actor, 'owner')] };
+      return { message: `Owner accepts ${id}`, changes: [newReceipt('owner-decision', id, { outcome: 'accept', verify: verify.file, taskVersion: t.version, channel: opts.channel, scope: opts.scope ?? 'as reviewed', residuals: opts.residuals ?? 'none', ...ownerInForce(model, model.tasks.get(id)), ...(same && { note: same }) }, actor, 'owner')] };
     });
     if (same) out('stderr', `note: ${same}\n`);
     commands.status({ ...opts, _: [id], noFetch: true });
@@ -2460,7 +2532,10 @@ const commands = {
     const id = opts._[0];
     const actor = makeActor(opts, call.env);
     if (!STATUSES.slice(1).includes(opts.to)) throw new Error(`--to must be one of ${STATUSES.slice(1).join(', ')}`);
-    write(opts, actor, () => ({ message: `Owner rejects ${id}`, changes: [newReceipt('owner-decision', id, { outcome: 'reject', returnTo: opts.to, reason: opts.reason, channel: opts.channel }, actor, 'owner')] }));
+    write(opts, actor, (model) => {
+      const t = task(model, id);
+      return { message: `Owner rejects ${id}`, changes: [newReceipt('owner-decision', id, { outcome: 'reject', returnTo: opts.to, reason: opts.reason, channel: opts.channel, ...ownerInForce(model, t) }, actor, 'owner')] };
+    });
     commands.status({ ...opts, _: [id], noFetch: true });
     printNext(opts, [id], actor);
   },
@@ -2582,7 +2657,8 @@ const commands = {
     const t = task(model, opts._[0]);
     const d = model.derived(t.id);
     const size = sizeOf(t, model.hb);
-    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, sections: t.sections, derived: d, size, raw: t.raw, ...((decisions) => decisions.length ? { interpretations: decisions } : {})(countedReceipts(model, t.id).valid.filter((r) => r.type === 'interpretation' && r.taskVersion === t.version)) }, () => `${t.raw}\n${t.id} ${d.stage}\n${linkText(d)}${gateText(d)}`);
+    // owner: the owner in force (the field, else the project's owner default), beside the raw field in meta.
+    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, owner: ownerOf(model, t) || null, sections: t.sections, derived: d, size, raw: t.raw, ...((decisions) => decisions.length ? { interpretations: decisions } : {})(countedReceipts(model, t.id).valid.filter((r) => r.type === 'interpretation' && r.taskVersion === t.version)) }, () => `${t.raw}\n${t.id} ${d.stage}\n${linkText(d)}${gateText(d)}`);
   },
 
   // Prepare an object only; the host pushes it together with the integration ref under leases.
@@ -2740,7 +2816,7 @@ const commands = {
     const roles = Object.fromEntries(['po', 'owner', 'coordinator', 'implementer'].map((role) => [role, { tasks: [...new Set(open.map((t) => t.meta[role]).filter(Boolean))], default: defaults[role] ?? null }]));
     const roleLines = Object.entries(roles).map(([role, r]) => `  ${role.padEnd(12)} on open tasks: ${r.tasks.join(', ') || 'none'}; default for new tasks: ${r.default ?? 'none'}`);
     print(opts, { ledger: model.commit, now: model.now, claims, roles }, (x) => [x.claims.map((c) => `${c.task.padEnd(8)} ${c.actor.id.padEnd(24)} since ${c.since}${c.expired ? ' EXPIRED' : ''} last ${c.lastActivity ?? '-'} ${c.branch ?? ''}`).join('\n') || 'no active claims',
-      'roles', ...roleLines, ...(Object.values(roles).every((r) => !r.tasks.length && !r.default) ? ['  nobody holds a role yet: hb start --as <host>:<name> shows what to ask the person and the commands that record it'] : [])].join('\n'));
+      'roles', ...roleLines, ...(Object.values(roles).every((r) => !r.tasks.length && !r.default) ? [`  nobody holds a role yet. ${DEFAULT} hb start --as <host>:<name> prints the command that records it`] : [])].join('\n'));
   },
 
   history(opts) {
@@ -2836,8 +2912,12 @@ const commands = {
     const parts = [...text.matchAll(/^## ([A-Z]+-\d+): (.+)\n([\s\S]*?)(?=^## [A-Z]+-\d+: |(?![\s\S]))/gm)];
     const stages = Object.fromEntries(opts.stage.map((s) => s.split('=')));
     const claims = Object.fromEntries(opts.claim.map((s) => { const [id, rest] = s.split('='); const [implementer, branch, baseline] = rest.split(','); return [id, { implementer, branch, baseline }]; }));
-    const res = write(opts, actor, (model) => {
+    const res = write(opts, actor, (model, files) => {
       if (model.tasks.size) throw new Error('the ledger already has tasks; migrate runs once');
+      // The imported tasks' owner (--owner, else --po): an agent names no agent as owner and does not pass over the
+      // owner default; migrate takes no person's words for it.
+      const { owner } = roleDefaults(files);
+      ownerWrite(actor, '<the imported tasks>', owner, (opts.owner ?? opts.po) || owner);
       const changes = [];
       parts.forEach(([, id, title, body], i) => {
         const legacyStage = stages[id];
@@ -2912,10 +2992,13 @@ function migrateManifest(opts) {
   }
   for (const id of ids.keys()) visitParent(id);
   const actor = makeActor(opts, call.env), time = Date.now();
-  const res = write(opts, actor, (model) => {
+  const res = write(opts, actor, (model, files) => {
     if (model.tasks.size) throw new Error('the ledger already has tasks; migrate runs once');
     const changes = [];
+    const { owner } = roleDefaults(files);
     data.tasks.forEach((t, i) => {
+      // As in the Markdown form: an agent imports no agent owner and does not pass over the owner default.
+      ownerWrite(actor, t.meta.id, owner, t.meta.owner || owner);
       const meta = { ...t.meta, status: t.legacyStage };
       const sections = { ...t.sections, acceptance: t.sections.acceptance.map(x => ({ ...x, checked: false })), dod: t.sections.dod.map(x => ({ ...x, checked: false })), summary: '' };
       const content = renderTask(meta, sections), version = taskVersion(parseTask(content));
@@ -2953,7 +3036,7 @@ function poDecides(model, id, actor, verb) {
 function control(opts, type, fields, receiptTask, check) {
   const id = receiptTask ?? opts._[0];
   const actor = makeActor(opts, call.env);
-  write(opts, actor, (model) => { if (id !== '*') task(model, id); return { message: `${type} ${id}`, changes: [newReceipt(type, id, fields, actor, opts.role ?? 'coordinator')], ...(check && { check: (after) => check(after, id, actor) }) }; });
+  write(opts, actor, (model) => { if (id !== '*') task(model, id); return { message: `${type} ${id}`, changes: [newReceipt(type, id, typeof fields === 'function' ? fields(model, id) : fields, actor, opts.role ?? 'coordinator')], ...(check && { check: (after) => check(after, id, actor) }) }; });
   print(opts, { id, type }, `recorded ${type} for ${id}`);
 }
 
@@ -3104,7 +3187,7 @@ const HELP = `usage: task.mjs <command> [args]
   report [--json] [--since <iso>] [--now <iso>]
                                        read only: what needs you, what finished, active claims and what is ready, for hb report
   record <id> <type> --file f.json     grill, recheck, adjudication, review, verify, run, draft, ...
-  record --example <type>              print a --file payload for one of the twelve record types; no ledger or actor needed
+  record --example <type>              print a --file payload for one of the eleven record types; no ledger or actor needed
                                        (--out <file> writes it; a type with its own command is refused)
   record-batch --file batch.json       several receipts in one commit, idempotent per run and node; expect: {task: {version, batchBaseline, reviewedHead}} refuses the batch if those moved
   findings <id> [--subject task|code]  open material findings an adjudication weighs (read only)

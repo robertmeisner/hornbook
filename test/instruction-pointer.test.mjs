@@ -123,7 +123,7 @@ test('hb brief --as names the role from the ledger: the coordinator, no role, an
     '  claude:coord: you are the coordinator of this project and an implementer who may claim READY tasks; load (required for your role): hb-guide, hb-coordinator, hb-implementer',
     '  next, for DH-1: hb task claim DH-1 --as claude:coord']);
   assert.deepEqual(you(project, 'human:visitor').slice(1, 3), ['  human:visitor: you hold no role here; load hb-guide first',
-    `  ask the person you work for who the product owner and the owner are and whether you are the coordinator, the implementer or both. ${RECORDING} hb start --as <host>:<name> prints the lines`]);
+    `  ask the person you work for whether you are to coordinate, build or both. ${RECORDING} hb start --as <host>:<name> prints the lines`]);
   assert.deepEqual(you(project, null).slice(1, 4), [`  not named: run hb brief --as <host>:<name>. ${NAMES} The backlog names: coordinator claude:coord; po human:robert; owner human:robert; implementer pool:agents.`,
     '  load hb-guide first, then the skill of your role once you know it', '  a bounded step (a workflow step, a subagent, a reviewer) needs no brief: it does its one assignment']);
   assert.equal(brief(project, { fetch: false, archon: emptyArchon }).you, undefined);

@@ -354,7 +354,8 @@ export async function deliver(project, id, actor, {
         .filter((r) => r.type === 'review' || r.subject === 'code')
         .map((r) => ({ receipt: r.receipt, type: r.type, actor: r.actor?.id ?? null, at: r.at ?? null, base: r.base ?? null, head: r.head ?? null, findings: (r.findings ?? []).map((f) => ({ severity: f.severity ?? null, text: f.text ?? null })) }));
       const delegations = [...rows, ...globals.history].filter((r) => r.type === 'delegation' && !ignored.has(r.receipt)).map((r) => receipt(h.ledger, r));
-      const owner = show.meta.owner ?? null;
+      // The owner in force (hb task show's owner: the field, else the owner default); an empty field is no owner.
+      const owner = show.owner || show.meta.owner || null;
       const delegation = delegations.filter((d) => d.role === 'owner' && d.delegate === actor && (d.scope === '*' || d.scope === id) && d.actor?.kind === 'human' && d.actor?.id === owner).at(-1) ?? null;
       const canDecide = !!owner && (actor === owner || !!delegation);
       const version = show.version;

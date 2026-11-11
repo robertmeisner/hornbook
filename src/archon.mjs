@@ -960,12 +960,12 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     message += `\n\nClaim baseline: ${status.claim.baseline ?? 'unavailable'}`;
     base = `hb/task/${task}`;
   } else if (task && workflow === 'harness-groom') {
-    // A groom proposal must keep the task's po and owner, so a task without them can never settle: refuse before any model step.
+    // A groom proposal must keep the task's po, so a task without one can never settle: refuse before any model step. The
+    // owner may still be unnamed; acceptance waits for it, the groom does not.
     const shown = taskScript(project, ['show', task, '--json']);
     // A closed task takes no groom until its PO reopens it.
     if (shown.derived?.stage === 'CLOSED') throw refused(`${task} is closed; nothing to groom. Its PO reopens it with hb task reopen ${task} --channel "<words>" --as <po>`, 'task-closed');
-    const missing = ['po', 'owner'].filter((k) => !shown.meta?.[k]);
-    if (missing.length) throw refused(`${task} has no ${missing.join(' or ')}; a groom proposal must keep them. Set po, owner, coordinator and implementer in the task's front matter under backlog/tasks/, run hb task save ${task} --as <you>, then run again`, 'roles-missing');
+    if (!shown.meta?.po) throw refused(`${task} has no product owner yet, and a groom proposal must keep the one it has; hb task next-step ${task} names who fills its role fields, then run again`, 'roles-missing');
     // A groom changes the task version a claim was made for, so a claimed task is groomed only on the explicit word of
     // its coordinator or PO; the result is then applied and noted on the task. Refused here, before any model step.
     const claimant = shown.derived?.claim?.actor?.id;

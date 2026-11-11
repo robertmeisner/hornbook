@@ -36,7 +36,7 @@ function prepareParent(project, id) {
 
 // Writes one settled groom run's artifacts and its .harness/runs.jsonl line. `mutate` changes the artifacts after the
 // run record and evidence are written, to prove the command rechecks them.
-function writeRun(project, id, { drafts = 2, version, status = 'completed', verdict = 'passed', problems = [], taskId = id, workflow = 'harness-groom', mutate } = {}) {
+function writeRun(project, id, { drafts = 2, version, status = 'completed', verdict = 'passed', problems = [], taskId = id, workflow = 'harness-groom', mutate, owner } = {}) {
   const run = runId();
   const artifacts = tmp();
   const round = path.join(artifacts, 'rounds', '1');
@@ -48,7 +48,7 @@ function writeRun(project, id, { drafts = 2, version, status = 'completed', verd
   fs.writeFileSync(path.join(round, 'proposal.md'), parentRaw);
   const texts = Array.from({ length: drafts }, (_, i) => {
     const k = i + 1;
-    const meta = { ...parent.meta, id: `${id}.${k}`, title: `Child ${id}.${k}`, status: 'TO DO', dependencies: k === 1 ? [] : [`${id}.${k - 1}`] };
+    const meta = { ...parent.meta, id: `${id}.${k}`, title: `Child ${id}.${k}`, status: 'TO DO', dependencies: k === 1 ? [] : [`${id}.${k - 1}`], ...(owner !== undefined && { owner }) };
     return renderTask(meta, parent.sections);
   });
   const names = texts.map((text, i) => `${i + 1}.md`);
@@ -159,6 +159,19 @@ test('split creates one child per draft in one commit, rewrites every placeholde
 
   // A parent with children refuses a second split.
   refuses(p.project, ['split', 'DH-1', '--run', runId], /already has children/);
+});
+
+// DH-711: split takes no person's words, so an agent's split keeps the parent's owner; a person's may name another.
+test('split children keep the parent\'s owner when an agent splits; a person may name another', () => {
+  const p = setup(2);
+  const version = (id) => task(p.project, ['status', id, '--json']).version;
+  const other = writeRun(p.project, 'DH-1', { version: version('DH-1'), owner: 'claude:other' });
+  const before = ledgerTip(p.remote);
+  assert.match(task(p.project, ['split', 'DH-1', '--run', other.run], { as: COORD, fail: true }), /claude:coord may not change the owner of DH-3 \(human:robert\)/);
+  assert.equal(ledgerTip(p.remote), before);
+  task(p.project, ['split', 'DH-1', '--run', writeRun(p.project, 'DH-1', { version: version('DH-1') }).run], { as: COORD });
+  task(p.project, ['split', 'DH-2', '--run', writeRun(p.project, 'DH-2', { version: version('DH-2'), owner: 'claude:other' }).run], { as: PO });
+  assert.deepEqual(['DH-3', 'DH-4', 'DH-5', 'DH-6'].map((id) => task(p.project, ['show', id, '--json']).meta.owner), ['human:robert', 'human:robert', 'claude:other', 'claude:other']);
 });
 
 test('split refuses an ineligible run, changed evidence, a moved parent and an unauthorized actor, writing nothing', () => {

@@ -7,7 +7,7 @@ import { readActive, releasePath, verify } from './project.mjs';
 import { parseNodes } from './models.mjs';
 import { exists, git, readJson, run, writeJsonAtomic } from './util.mjs';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
-import { NAMES, RECORDING } from '../components/backlog/lib/next-step.mjs';
+import { DEFAULT, NAMES, RECORDING } from '../components/backlog/lib/next-step.mjs';
 
 const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
 
@@ -39,8 +39,12 @@ function backlogScript(project) {
   return script;
 }
 
+// What hb start says too when the project's release is older than the start screen (its task script prints usage).
+export const NO_START = 'the active release has no start screen; build and activate a release with this builder (hb upgrade --bump patch)';
+
 function taskJson(project, args, env) {
   const res = run(process.execPath, [backlogScript(project), ...args], { cwd: project, allowFail: true, ...(env && { env }) });
+  if (!res.ok && args[0] === 'start' && String(res.stdout).startsWith('usage: task.mjs')) throw new Error(NO_START);
   if (!res.ok) throw new Error(firstLine(res.stderr) || `the backlog script exited ${res.status}`);
   try { return JSON.parse(res.stdout); } catch { throw new Error('the backlog script printed no JSON'); }
 }
@@ -338,8 +342,10 @@ function youOf(project, as) {
 // Said when the project's release is older than this hb and its start screen does not say which role skills it has.
 export const OLDER_RELEASE = "this project's release is older than this hb and does not name the role skills: load hb-guide and the skill of each role you hold that the project has (.claude/skills or .agents/skills); the coordinator moves the project with hb upgrade --bump patch";
 
-// What a newcomer does when it holds no role: ask the person; it never writes a person's name or picks its own.
-const ASK = `  ask the person you work for who the product owner and the owner are and whether you are the coordinator, the implementer or both. ${RECORDING} hb start --as <host>:<name> prints the lines`;
+// What a newcomer does when it holds no role while others do: ask the person; it never writes a person's name.
+const ASK = `  ask the person you work for whether you are to coordinate, build or both. ${RECORDING} hb start --as <host>:<name> prints the lines`;
+// Where nobody holds a role yet: the default, which the agent that sets the harness up records for itself.
+const NONE = `  nobody holds a role yet. ${DEFAULT} hb start --as <host>:<name> prints the command that records it and the one question for the owner`;
 
 function youRows(you) {
   const unavailable = unavailableRows(you);
@@ -348,7 +354,7 @@ function youRows(you) {
   if (!you.actor) {
     const named = Object.entries(you.named).map(([role, names]) => `${role} ${names.join(', ') || 'none'}`).join('; ');
     return [`  not named: run hb brief --as <host>:<name>. ${NAMES} The backlog names: ${named}.`,
-      ...(you.noneNamed ? [ASK] : []), '  load hb-guide first, then the skill of your role once you know it',
+      ...(you.noneNamed ? [NONE] : []), '  load hb-guide first, then the skill of your role once you know it',
       '  a bounded step (a workflow step, a subagent, a reviewer) needs no brief: it does its one assignment', ...changes];
   }
   const r = you.roles;
@@ -360,7 +366,7 @@ function youRows(you) {
     claims.length ? `the implementer of ${claims.join(', ')}` : (r.implementer ?? r.build > 0) && 'an implementer who may claim READY tasks'].filter(Boolean);
   // One answer everywhere: hb-guide first, then the required skill of every role held (the task script's start screen).
   return [...changes, titles.length ? `  ${you.actor}: you are ${titles.join(' and ')}; load (required for your role): ${(you.required ?? ['hb-guide']).join(', ')}`
-    : `  ${you.actor}: you hold no role here; load hb-guide first`, ...(titles.length ? [] : [ASK]),
+    : `  ${you.actor}: you hold no role here; load hb-guide first`, ...(titles.length ? [] : [you.noneNamed ? NONE : ASK]),
   ...(you.required ? [] : [`  ${OLDER_RELEASE}`]),
   // The skills of the actor's roles that this project's release has not installed; the CLI may know more than it.
   ...(you.missingSkills.length ? [`  this project's release does not have ${you.missingSkills.join(', ')} yet: the coordinator gets ${you.missingSkills.length > 1 ? 'them' : 'it'} with hb upgrade --bump patch`] : []),

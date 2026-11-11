@@ -1,20 +1,28 @@
-// DH-453: record --example prints, without a ledger, actor or --file, one payload for each of the twelve types record
+// DH-453: record --example prints, without a ledger, actor or --file, one payload for each of the eleven types record
 // writes; --out writes the printed bytes, and a type with its own command or an unknown one is refused.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { validateReceipt } from '../components/backlog/lib/state.mjs';
-import { makeProject, run, tmp } from './backlog-helpers.mjs';
+import { fixtures, makeProject, run, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 // The required keys validateReceipt lists for each type; REQUIRED is not exported, so the test spells them out.
-const TYPES = ['draft', 'grill', 'run', 'review', 'verify', 'adjudication', 'recheck', 'scope-change', 'checkpoint', 'resume', 'delegation', 'dependency-override'];
+const TYPES = ['draft', 'grill', 'run', 'review', 'verify', 'adjudication', 'recheck', 'scope-change', 'checkpoint', 'delegation', 'dependency-override'];
 const REQUIRED = {
   draft: ['taskVersion'], grill: ['taskVersion', 'findings'], run: ['run', 'head', 'verdict'], review: ['base', 'head', 'findings'],
   verify: ['integrated', 'integration', 'range', 'reviewedHead', 'checks'], adjudication: ['subject', 'dispositions'],
-  recheck: ['subject', 'findings'], 'scope-change': ['reason'], checkpoint: ['condition', 'reason'], resume: ['channel'],
+  recheck: ['subject', 'findings'], 'scope-change': ['reason'], checkpoint: ['condition', 'reason'],
   delegation: ['role', 'delegate', 'scope', 'channel'], 'dependency-override': ['dependency', 'reason'],
 };
+
+// DH-711: a resume carries the owner in force, so only hb task resume writes one; record refuses it and names the command.
+test('record refuses a resume receipt and names hb task resume', () => {
+  const { project } = fixtures.ready();
+  const res = run(project, ['record', 'DH-1', 'resume', '--file', writeJsonFile(tmp(), 'r.json', { channel: 'chat: go', owner: 'human:x' })], { as: 'human:x' });
+  assert.equal(res.status, 1);
+  assert.equal(res.stderr, 'task: resume has its own command: hb task resume DH-1 --channel "<your words>" --as <you>\n');
+});
 const receipt = (type, payload) => ({
   at: '2026-11-10T00:00:00.000Z', harness: 'test', task: 'DH-1', type,
   actor: { id: 'claude:me', kind: 'agent', host: 'claude', session: 's', model: 'm' }, role: 'reviewer', ...payload,

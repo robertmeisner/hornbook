@@ -33,7 +33,8 @@ const hintsOf = (s, m) => s.lines.slice(0, s.lines.indexOf(begin(m))).filter(Boo
 const reasonsOf = (p, id) => task(p.project, ['status', id, '--json']).gates.find((g) => g.into === 'READY').reasons;
 const EMPTY = [
   'section Description is empty', 'section Scope is empty', 'section Excluded is empty', 'section Acceptance Criteria is empty',
-  'section Definition of Done is empty', 'section Implementation Plan is empty', 'field po is empty', 'field owner is empty',
+  // The owner is not asked at READY: it is a person often named later, and acceptance waits for it (DONE's gate).
+  'section Definition of Done is empty', 'section Implementation Plan is empty', 'field po is empty',
   'field coordinator is empty', 'field implementer is empty',
   'field environment is empty', 'field permissions is empty', 'field paths is empty', 'no grill receipt',
 ];
@@ -53,12 +54,16 @@ describe('hb task new writes the full form', () => {
 
   test('human role defaults apply to new tasks and explicit flags override them', () => {
     const p = fixtures.tasks(0);
-    // A person's name goes into a role only with that person's words.
-    assert.match(task(p.project, ['role-default', 'po', 'human:ann'], { as: 'human:ann', fail: true }), /names a person: add --channel/);
+    // Another person's name goes into a role only with that person's words; a person records themself without a quote.
+    assert.match(task(p.project, ['role-default', 'po', 'human:ann'], { as: 'human:bob', fail: true }), /names a person: add --channel/);
+    task(p.project, ['role-default', 'po', 'human:ada'], { as: 'human:ada' });
+    assert.match(task(p.project, ['who']), /human:ada/);
     for (const [role, value] of Object.entries({ po: 'human:ann', owner: 'human:bob', coordinator: 'claude:c', implementer: 'pool:agents' })) {
       task(p.project, ['role-default', role, value, ...(value.startsWith('human:') ? ['--channel', 'chat: "make it so"'] : [])], { as: 'human:ann' });
     }
-    const meta = parseTask(file(p, newTask(p, 'Defaults', ['--owner', 'human:override']))).meta;
+    // A person overrides the owner default; an agent may not pass over it (DH-711).
+    assert.match(task(p.project, ['new', 'Passed over', '--owner', 'human:override'], { as: CO, fail: true }), /may not change the owner of <the new task> \(human:bob\)/);
+    const meta = parseTask(file(p, task(p.project, ['new', 'Defaults', '--owner', 'human:override', '--json'], { as: 'human:ann' }).id)).meta;
     assert.deepEqual([meta.po, meta.owner, meta.coordinator, meta.implementer], ['human:ann', 'human:override', 'claude:c', 'pool:agents']);
     for (const args of [['po', ''], ['invalid', 'x'], ['po', 'a\nb'], ['po', 'x', '--clear']]) {
       assert.equal(run(p.project, ['role-default', ...args], { as: 'human:ann' }).status, 1);

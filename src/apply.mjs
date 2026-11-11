@@ -10,6 +10,7 @@ import { readRuns } from './evidence.mjs';
 import { loadManifest } from './manifest.mjs';
 import { forcedLines, install, readActive, readLedger, readPending, readRelease, skipAdvice, syncLocal, verify } from './project.mjs';
 import { exists, git, readJson, run, walk, writeJson } from './util.mjs';
+import { gitVersion } from './git-version.mjs';
 import { toolInstalled } from './tools.mjs';
 
 export function adoptBacklog(dir) {
@@ -85,13 +86,29 @@ function payloadChanged(project, rel, changed) {
 const SHELL_SAFE = /^[A-Za-z0-9_./@+=,:-]+$/;
 const shellArg = (arg) => (SHELL_SAFE.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`);
 
-// A literal pathspec, so a `*`, `?`, `[` or leading `:` in a project path never widens the staging command.
-function stagingCommands(paths, ignored, release) {
+// A literal pathspec, so a `*`, `?`, `[` or leading `:` in a project path never widens the staging command. The paths
+// go into a file in the git folder (machine-local, never staged), one NUL-separated literal pathspec each, so the
+// command stays short enough for any shell or wrapper and stages exactly the listed set; hb apply --json lists them.
+// The release folder alone is forced by name, as before.
+function stagingCommands(project, paths, ignored, release, version = gitVersion()) {
   const literal = (rel) => `:(literal)${rel}`;
+  // --pathspec-from-file came with Git 2.26; an older or unreadable Git gets the long commands with every path.
+  const [major, minor] = String(version ?? '0.0').split('.').map(Number);
+  if (major < 2 || (major === 2 && minor < 26)) {
+    const forced = [...ignored, ...(release ? [release] : [])];
+    return [...(paths.length ? [`git add -A -- ${paths.map((rel) => shellArg(literal(rel))).join(' ')}`] : []),
+      ...(forced.length ? [`git add -f -- ${forced.map((rel) => shellArg(literal(rel))).join(' ')}`] : [])];
+  }
+  const gitDir = git(project, 'rev-parse', '--absolute-git-dir').stdout.trim();
+  const fromFile = (mode, list, name) => {
+    const file = path.join(gitDir, name);
+    fs.writeFileSync(file, list.map(literal).join('\0'));
+    return `git add ${mode} --pathspec-from-file=${shellArg(file)} --pathspec-file-nul`;
+  };
   const commands = [];
-  if (paths.length) commands.push(`git add -A -- ${paths.map((rel) => shellArg(literal(rel))).join(' ')}`);
-  const forced = [...ignored, ...(release ? [release] : [])];
-  if (forced.length) commands.push(`git add -f -- ${forced.map((rel) => shellArg(literal(rel))).join(' ')}`);
+  if (paths.length) commands.push(fromFile('-A', paths, 'hb-setup-paths'));
+  if (ignored.length) commands.push(fromFile('-f', [...ignored, ...(release ? [release] : [])], 'hb-setup-paths-forced'));
+  else if (release) commands.push(`git add -f -- ${shellArg(literal(release))}`);
   return commands;
 }
 
@@ -124,7 +141,7 @@ function applySetup(project) {
     removals: [...removals].sort(),
     ignored: [...ignored].sort(),
     release,
-    commands: stagingCommands(addable, [...ignored].sort(), release),
+    commands: stagingCommands(project, addable, [...ignored].sort(), release),
   };
 }
 
@@ -163,7 +180,9 @@ export async function applyProject(project, { force, actor, ignoreUnreadableRuns
   if (!Object.keys(manifest.checks ?? {}).length) throw new Error('no checks; set checks in harness.json');
   // The backlog init after activation refuses this folder; refuse it now, before anything is written.
   if (Object.values(manifest.components ?? {}).some((c) => c.kind === 'backlog' && c.enabled !== false)) foreignBacklog();
-  if (unnamed && createsLedger(project)) throw noName();
+  // The apply that creates the ledger also records the roles of the first setup (below), under the name it was given.
+  const creating = createsLedger(project);
+  if (unnamed && creating) throw noName();
   // --force replaces harness files edited after activation (docs/guide.md, "drift modified"); without it apply refuses.
   const modified = verify(project).filter((p) => p.startsWith('modified:'));
   if (modified.length && !force) throw new Error(`apply refused, nothing written:\n  ${modified.join('\n  ')}\n  hb apply --force replaces them with the release's copies`);
@@ -208,23 +227,39 @@ export async function applyProject(project, { force, actor, ignoreUnreadableRuns
     if (res.status !== 0) throw new Error(`backlog init failed: ${res.stderr.trim()}`);
     backlog = JSON.parse(res.stdout);
   }
+  const roles = creating && exists(script) ? firstRoles(project, script, actor ?? process.env.HB_ACTOR) : null;
   const report = doctor(project);
   const { manual, nextSteps, nextStepsNote } = report;
   const restartWarning = warning();
   if (record.pending) { delete record.pending; writeJson(state, record); }
   const noop = Boolean(activation.noop && !missingTools && registeredBefore === record.registered.length && previousLocal === fs.readFileSync(localFile, 'utf8') && (hadBacklog || !exists(script)));
   const setup = applySetup(project);
-  return { ...activation, noop, replaced, tools, providers: release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : []), local, backlog, restartWarning, manual, nextSteps, nextStepsNote, setup };
+  return { ...activation, noop, replaced, tools, providers: release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : []), local, backlog, roles, restartWarning, manual, nextSteps, nextStepsNote, setup };
+}
+
+// The roles of the first setup, recorded by the apply that created the ledger, under the name it was given. By default
+// the agent that sets the harness up is the coordinator and the product owner, and a person is the owner: an agent
+// records itself and pool:agents as implementer, and the owner stays for the person to name. A person who sets the
+// harness up is product owner and owner, and names the coordinator. Returns { recorded, lines } for the output.
+function firstRoles(project, script, name) {
+  const person = /^human:\S+$/.test(name);
+  const values = person ? { po: name, owner: name, implementer: 'pool:agents' } : { coordinator: name, po: name, implementer: 'pool:agents' };
+  const args = ['role-default', ...Object.entries(values).map(([r, v]) => `${r}=${v}`), ...(person ? ['--channel', `hb apply --as ${name}: this person set the harness up`] : []), '--as', name, '--json'];
+  const res = spawnSync(process.execPath, [script, ...args], { cwd: project, encoding: 'utf8', windowsHide: true });
+  if (res.status !== 0) return { recorded: null, lines: [`Roles: not recorded (${res.stderr.trim().split('\n')[0]}); hb start --as ${name} shows how to record them`] };
+  const change = 'a person changes any role with one command: hb task role-default po=<value> coordinator=<value> --channel "<their words and where>" --as human:<name>';
+  return { recorded: values, lines: person
+    ? [`Roles for new tasks: product owner and owner ${name}, implementer pool:agents; name the coordinator: hb task role-default coordinator=<host>:<name> --as ${name}.`, `Then ${change}.`]
+    : [`Roles for new tasks: coordinator and product owner ${name}, implementer pool:agents. The owner is a person, still to be named: ask "Under what name do you accept the work?" and record the answer: hb task role-default owner=human:<name> --channel "<their words and where>" --as ${name}.`, `Then ${change}.`] };
 }
 
 function printSetup(setup) {
   const where = setup.detached ? 'detached HEAD' : `branch ${setup.branch}`;
   if (!setup.paths.length && !setup.release) return console.log(`Setup files to save (${where}): none.`);
-  console.log(`Setup files to save (${where}):`);
-  const removed = new Set(setup.removals);
-  const ignored = new Set(setup.ignored ?? []);
-  for (const rel of setup.paths) console.log(`  ${removed.has(rel) ? 'removed ' : ''}${rel}${ignored.has(rel) ? ' (ignored; needs -f)' : ''}`);
-  if (setup.release) console.log(`  ${setup.release} (ignored; needs -f)`);
+  // The counts here; every path in hb apply --json, which can run to hundreds.
+  const removals = setup.removals.length ? `, ${setup.removals.length} of them removals` : '';
+  const ignored = setup.ignored?.length ? `, ${setup.ignored.length} the project's .gitignore hides (forced)` : '';
+  console.log(`Setup files to save (${where}): ${setup.paths.length} path(s)${removals}${ignored}${setup.release ? `, and the release folder ${setup.release} (forced)` : ''}; hb apply --json lists them. Stage them with:`);
   for (const command of setup.commands) console.log(`  ${command}`);
 }
 
@@ -238,6 +273,7 @@ export function printApply(result) {
   if (result.replaced) console.log(`Replaced never-activated ${result.replaced}.`);
   console.log(result.noop ? 'Nothing added or changed.' : `Activated ${result.id}.`);
   for (const line of forcedLines(result.forced)) console.log(line);
+  for (const line of result.roles?.lines ?? []) console.log(line);
   if (!result.noop) {
     console.log(`Tools: ${Object.keys(result.tools).join(', ') || 'none'}`);
     console.log(`Providers: ${result.providers.join(', ') || 'none'}`);

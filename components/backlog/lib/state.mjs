@@ -145,8 +145,39 @@ export function buildModel(files, order) {
     }
   }
   for (const list of receipts.values()) list.sort((a, b) => a.order - b.order);
-  return { tasks, receipts, errors, taskErrors, newer, versions, versionRaw, config, hb, ...linkTasks(tasks) };
+  let defaults = {};
+  try { defaults = roleDefaults(files); } catch { /* an invalid setting names nobody */ }
+  return { tasks, receipts, errors, taskErrors, newer, versions, versionRaw, config, hb, defaults, ...linkTasks(tasks) };
 }
+
+// Why a task at ACCEPTANCE cannot be accepted yet: no person is named to accept it.
+export const NO_OWNER = 'no owner is named yet: the coordinator asks the person "Under what name do you accept the work?" and records it once: hb task role-default owner=human:<name> --channel "<their words and where>" --as <the coordinator>';
+
+// The roles new tasks get, from config.yml's role_defaults.
+export const ROLE_DEFAULTS = ['po', 'owner', 'coordinator', 'implementer'];
+export function roleDefaults(files) {
+  const text = files.get('config.yml') ?? '';
+  const match = text.match(/^role_defaults:\s*\n((?:[ \t]+[^\n]*\n?)*)/m);
+  if (!match) {
+    if (/^role_defaults:/m.test(text)) throw new Error('invalid role_defaults');
+    return {};
+  }
+  const defaults = parseYaml(match[1].split('\n').filter(Boolean).map((line) => line.replace(/^  /, '')).join('\n'));
+  if (Object.entries(defaults).some(([key, value]) => !ROLE_DEFAULTS.includes(key) || typeof value !== 'string' || !value.trim() || /[\r\n]/.test(value))) throw new Error('invalid role_defaults');
+  return defaults;
+}
+
+// A task's owner: its owner field, or, while that is empty, the owner the project records for new tasks. The owner is
+// a person often named after the first tasks exist; reading the default here spares those tasks a new version (the
+// owner field is normative) and keeps their approvals. Used for authority only; the task file is never rewritten.
+// A decision of the owner stays judged by the owner in force when it was made: hb task accept and reject write that
+// owner into the receipt (`owner`) when the task's field is empty, so a later hand-over of the default applies only to
+// what is not decided yet. A receipt without it (written before, or for a task whose field is set) reads as today.
+export const ownerOf = (model, task, receipt = null) => receipt?.owner || task?.meta?.owner || model?.defaults?.owner || '';
+export const withOwner = (model, task, receipt = null) => {
+  const owner = ownerOf(model, task, receipt);
+  return task && owner !== (task.meta.owner ?? '') ? { ...task, meta: { ...task.meta, owner } } : task;
+};
 
 // Parent links from `parent_task_id`. A link to a missing task, a link on a parent loop and a link into one are dropped,
 // so loop members stay leaves; each is a problem for groom. `parentLoops` maps every task of a strongly connected
@@ -270,7 +301,11 @@ export function validReceipts(list, task, globals = [], { finished = () => false
   const ignored = [];
   const meta = task?.meta ?? {};
   const delegations = () => [...globals, ...valid].filter((r) => r.type === 'delegation');
-  const holds = (role, r) => r.actor.id === meta[role] || delegated(delegations(), role, r.actor, task ?? { id: null, meta });
+  // An owner decision is judged by the owner its receipt names, when it names one (ownerOf).
+  const holds = (role, r) => {
+    const t = role === 'owner' && r.owner ? { ...(task ?? { id: null }), meta: { ...meta, owner: r.owner } } : task ?? { id: null, meta };
+    return r.actor.id === t.meta[role] || delegated(delegations(), role, r.actor, t);
+  };
   const drop = (stage) => { if (legacy && STAGE[legacy.legacyStage] >= STAGE[stage]) legacy = { ...legacy, legacyStage: STATUSES[STAGE[stage] - 1] }; };
   const skip = (r, reason) => ignored.push({ receipt: r.file, reason });
   for (const r of list) {
@@ -286,8 +321,9 @@ export function validReceipts(list, task, globals = [], { finished = () => false
     }
     if (closed && r.type !== 'delegation') { skip(r, 'written while the task was closed'); continue; }
     if (r.type === 'resume') {
-      // Only a person may lift a pause: the PO, the owner, or a human delegate of the PO.
-      if (r.actor.kind !== 'human' || !(r.actor.id === meta.po || r.actor.id === meta.owner || holds('po', r))) { skip(r, `${r.actor.id} may not resume`); continue; }
+      // Only a person may lift a pause: the PO, the owner (the one in force when it was written, as for a decision), or a
+      // human delegate of the PO.
+      if (r.actor.kind !== 'human' || !(r.actor.id === meta.po || r.actor.id === (r.owner || meta.owner) || holds('po', r))) { skip(r, `${r.actor.id} may not resume`); continue; }
       paused = false;
     // A release only ends the claim and the pause stays, so a stopped claimant cannot hold a paused task for ever.
     } else if (paused && !['checkpoint', 'delegation', 'release'].includes(r.type)) { skip(r, 'written while the task was paused'); continue; }
@@ -350,7 +386,7 @@ function classifyRelease(model, id, release) {
 
 // The receipts that count for one task, with each release classified. Needs no repository.
 export function countedReceipts(model, id) {
-  const res = validReceipts(model.receipts.get(id) ?? [], model.tasks.get(id), model.receipts.get('*') ?? [], { finished: (r) => classifyRelease(model, id, r), pumpConfirm: model.hb?.pumpConfirm === true });
+  const res = validReceipts(model.receipts.get(id) ?? [], withOwner(model, model.tasks.get(id)), model.receipts.get('*') ?? [], { finished: (r) => classifyRelease(model, id, r), pumpConfirm: model.hb?.pumpConfirm === true });
   return { ...res, finished: new Set(res.valid.filter((r) => r.finished).map((r) => r.file)) };
 }
 
@@ -705,7 +741,8 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       const v = task.sections[k];
       if (SECTIONS[k].list ? !v.length : !v) reasons.push(`section ${SECTIONS[k].title} is empty`);
     }
-    for (const k of ['po', 'owner', 'coordinator', 'implementer', 'baseline', 'integration', 'environment', 'permissions']) if (!task.meta[k]) reasons.push(`field ${k} is empty`);
+    // The owner is not asked here: the work up to acceptance goes on while the person who accepts is still to be named.
+    for (const k of ['po', 'coordinator', 'implementer', 'baseline', 'integration', 'environment', 'permissions']) if (!task.meta[k]) reasons.push(`field ${k} is empty`);
     if (!task.meta.paths?.length) reasons.push('field paths is empty');
     const material = openQuestions(task).filter((q) => q.material);
     if (material.length) reasons.push(`${material.length} material question(s) open`);
@@ -901,11 +938,14 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     else {
       const reasons = [];
       const decision = last(of('owner-decision', (r) => r.outcome === 'accept'));
+      // The decision's own owner when its receipt names one; otherwise the owner in force now.
+      const judge = withOwner(model, task, decision);
+      if (!judge.meta.owner) reasons.push(NO_OWNER);
       if (!decision) reasons.push('no owner acceptance');
       else {
         if (decision.order <= verify?.order) reasons.push('the acceptance must follow its verify receipt');
         if (decision.verify !== verify?.file) reasons.push('the acceptance does not bind the current verify receipt');
-        if (decision.actor.id !== task.meta.owner && !delegated(delegations, 'owner', decision.actor, task)) reasons.push(`${decision.actor.id} is not the owner (${task.meta.owner}) or a delegate`);
+        if (decision.actor.id !== judge.meta.owner && !delegated(delegations, 'owner', decision.actor, judge)) reasons.push(`${decision.actor.id} is not the owner (${judge.meta.owner || 'none named'}) or a delegate`);
       }
       ok = gate('DONE', reasons);
     }
@@ -931,13 +971,14 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   if (directed) {
     for (const s of ['READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE']) gates.push({ into: s, ok: true, reasons: [], direct: true });
     const decision = last(of('owner-decision', (r) => r.outcome === 'accept'));
-    const reasons = !decision ? ['no owner acceptance'] : [
+    const judge = withOwner(model, task, decision);
+    const reasons = [...(judge.meta.owner ? [] : [NO_OWNER]), ...(!decision ? ['no owner acceptance'] : [
       ...(decision.order <= direct.order ? ['the acceptance must follow its direct record'] : []),
       ...(decision.verify !== direct.file ? ['the acceptance does not bind the current direct record'] : []),
-      ...(decision.actor.id !== task.meta.owner && !delegated(delegations, 'owner', decision.actor, task) ? [`${decision.actor.id} is not the owner (${task.meta.owner}) or a delegate`] : []),
+      ...(decision.actor.id !== judge.meta.owner && !delegated(delegations, 'owner', decision.actor, judge) ? [`${decision.actor.id} is not the owner (${judge.meta.owner || 'none named'}) or a delegate`] : []),
       // Who recorded the delivery accepts it only as the owner or the owner's ledger-wide delegate.
-      ...(decision.actor.id === direct.actor.id && decision.actor.id !== task.meta.owner && !ownerWide(delegations, decision.actor, task) ? [`${decision.actor.id} recorded the direct delivery and may not also accept it`] : []),
-    ];
+      ...(decision.actor.id === direct.actor.id && decision.actor.id !== judge.meta.owner && !ownerWide(delegations, decision.actor, judge) ? [`${decision.actor.id} recorded the direct delivery and may not also accept it`] : []),
+    ])];
     gates.push({ into: 'DONE', ok: !reasons.length, reasons, direct: true });
   }
 

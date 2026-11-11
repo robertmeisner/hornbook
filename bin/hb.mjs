@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util';
 import { archonJson, checkRun, runArtifacts, proposalRouteLine, serve, installTools, preflightReport, taskScript, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { listRuns, pump } from '../src/pump.mjs';
-import { brief, briefText, noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT, OLDER_RELEASE, POINTER_LINES, recentRuns, recentText } from '../src/brief.mjs';
+import { brief, briefText, noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT, NO_START, OLDER_RELEASE, POINTER_LINES, recentRuns, recentText } from '../src/brief.mjs';
 import { changesText, hbId, projectsList, projectsText, releaseChanges, thisHb, touchProject } from '../src/changes.mjs';
 import { activatedAt, agentSession, lastMark, markOriented, orientation, readSession, readsOnly, releaseGate, wayOut } from '../src/session.mjs';
 import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
@@ -18,7 +18,7 @@ import { report, formatReport } from '../src/runs.mjs';
 import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine } from '../src/build.mjs';
 import { addComponent, initProject, setComponent } from '../src/edit.mjs';
 import { cleanPlan, cleanRemove, formatClean, retireRun } from '../src/clean.mjs';
-import { agentAuth, doctor, hbOrigin, nextSteps, originLine, printDoctor, printNextSteps } from '../src/doctor.mjs';
+import { CODEX_QUESTION, agentAuth, doctor, hbOrigin, nextSteps, originLine, printDoctor, printNextSteps } from '../src/doctor.mjs';
 import { diffReleases, printDiff } from '../src/diff.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
@@ -473,7 +473,7 @@ const commands = {
     printNextSteps(items, note, toStderr);
     // After the JSON, so a clipped screen still shows them.
     toStderr('next: check the checks hb init wrote into harness.json: the commands that test this project');
-    toStderr('next: a project that runs its AI steps on Claude Code only sets "modelSet": "claude-only" in harness.json now, so no step needs Codex');
+    toStderr(`next: ${CODEX_QUESTION.before}`);
     // The ledger's first commit carries this name: an agent its own, a person at a terminal theirs.
     toStderr('next: hb apply --as <host>:<name> (your own name; a person at a terminal gives human:<their name>)');
   },
@@ -809,7 +809,7 @@ const commands = {
     if (!exists(script)) throw new Error('this project has no backlog component; add it to harness.json and activate');
     const res = spawnSync(process.execPath, [script, 'start', ...(opts.as ? ['--as', opts.as] : []), ...(opts['no-fetch'] ? ['--no-fetch'] : []), ...(opts.json ? ['--json'] : [])],
       { cwd: project, encoding: 'utf8', env: { ...process.env, HB_PROJECT: project }, windowsHide: true });
-    if (res.status !== 0 && String(res.stdout).startsWith('usage: task.mjs')) throw new Error('the active release has no start screen; build and activate a release with this builder (hb upgrade --bump patch)');
+    if (res.status !== 0 && String(res.stdout).startsWith('usage: task.mjs')) throw new Error(NO_START);
     // The first line says which hb ran: the project's own or the shared one, and which the project chose.
     const origin = hbOrigin(project);
     if (!opts.json) console.log(`${versionLine(builderIdentity())}; ${originLine(origin)}${origin.warning ? `\nwarning: ${origin.warning}` : ''}`);
@@ -830,7 +830,9 @@ const commands = {
 const asked = opts.help || cmd === 'help';
 const helpFor = cmd === 'help' ? args[0] : cmd;
 // --version keeps its one line on stdout; where this hb comes from goes to stderr.
-const handler = asked ? undefined : opts.version ? () => { console.log(versionLine(builderIdentity())); toStderr(originLine(hbOrigin(project))); } : commands[cmd];
+// The version line on stdout; on stderr the same version with where hb comes from, so a shell or wrapper that keeps only
+// one of the two streams still shows the version.
+const handler = asked ? undefined : opts.version ? () => { const line = versionLine(builderIdentity()); console.log(line); toStderr(`${line} ${originLine(hbOrigin(project)).replace(/^hb /, '')}`); } : commands[cmd];
 if (asked) {
   const script = path.join(project, '.harness/bin/task.mjs');
   if (!helpFor) { console.log(USAGE); process.exitCode = 0; }

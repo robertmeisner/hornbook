@@ -674,23 +674,34 @@ export function printDoctor(r) {
 
 // Which hb runs and which kind the project chose: its own (a hornbook dependency in package.json, run from the
 // project's node_modules) or the shared one on the PATH. argv1 is the path the hb command was started as.
+// The person's choice between Claude Code alone and Codex too, as one question with its two answers: before hb apply
+// (hb init's next line) and after it (doctor, while a Codex step is open).
+export const CODEX_QUESTION = {
+  before: 'ask the person: "Should the AI steps run on Claude Code only, or on Codex too?" Claude Code only: set "modelSet": "claude-only" in harness.json now, so no step needs Codex; Codex too: the person installs and signs in to Codex (hb doctor names the step)',
+  after: 'ask the person: "Should the AI steps run on Claude Code only, or on Codex too?" Claude Code only: set "modelSet": "claude-only" in harness.json, then hb build --bump patch and hb apply, and the Codex step above is gone; Codex too: the Codex step above is the person\'s (install and sign in)',
+};
+
+// Only what is known is said: hb run from inside its own repository is that checkout (no choice to report); a folder
+// with neither a harness nor a hornbook entry in package.json has recorded no choice yet.
 export function hbOrigin(project, argv1 = process.argv[1]) {
   const self = path.resolve(argv1 ?? '');
-  const kind = self.startsWith(path.join(path.resolve(project), 'node_modules') + path.sep) ? 'project' : 'shared';
+  const here = path.resolve(project);
+  const inside = (dir, root) => dir === root || dir.startsWith(root + path.sep);
+  const kind = inside(here, builderRoot) ? 'self' : self.startsWith(path.join(here, 'node_modules') + path.sep) ? 'project' : 'shared';
   let pinned = null;
   try { const pkg = JSON.parse(fs.readFileSync(path.join(project, 'package.json'), 'utf8')); pinned = pkg.devDependencies?.hornbook ?? pkg.dependencies?.hornbook ?? null; } catch { /* no package.json: the central route */ }
-  const chosen = pinned ? 'project' : 'central';
+  const chosen = kind === 'self' ? null : pinned ? 'project' : exists(path.join(project, 'harness.json')) ? 'central' : null;
   const warning = chosen === 'project' && kind === 'shared'
     ? `this project keeps its own hb (package.json: hornbook ${pinned}), but the shared hb at ${builderRoot} ran; run the project's own: npx hb <command> (or ./node_modules/.bin/hb)` : null;
   return { path: builderRoot, kind, chosen, pinned, warning };
 }
-export const originLine = (o) => `hb from ${o.path} (${o.kind === 'project' ? "this project's own" : 'shared: the hb on the PATH'}); this project chose ${o.chosen === 'project' ? `its own hb (package.json: hornbook ${o.pinned})` : 'the central hb'}`;
+export const originLine = (o) => `hb from ${o.path} (${{ self: "this repository's own checkout", project: "this project's own", shared: 'shared: the hb on the PATH' }[o.kind]})${o.chosen === 'project' ? `; this project chose its own hb (package.json: hornbook ${o.pinned})` : o.chosen === 'central' ? '; this project chose the central hb' : ''}`;
 
 // What an agent runs next after doctor: each agent step, the command behind each warning that has one, and otherwise
 // the start screen. A person's step stays under "you:" above.
 export function doctorNext(r) {
   const out = (r.nextSteps ?? []).filter((i) => i.actor !== 'person').map((i) => i.step);
-  if ((r.nextSteps ?? []).some((i) => ['codex-cli', 'codex-login'].includes(i.id))) out.push('a project that runs on Claude Code only: set "modelSet": "claude-only" in harness.json, then hb build --bump patch and hb apply (the Codex step above is then gone); otherwise pass the Codex step to the person');
+  if ((r.nextSteps ?? []).some((i) => ['codex-cli', 'codex-login'].includes(i.id))) out.push(CODEX_QUESTION.after);
   for (const w of r.warnings ?? []) {
     if (w.startsWith('no project instruction file') || /^(no AGENTS\.md is committed|AGENTS\.md does not name hb)/.test(w)) out.push('hb doctor --pointer >> AGENTS.md, then git add AGENTS.md and commit it');
     else if (w.startsWith('CLAUDE.md neither names hb')) out.push('add the line @AGENTS.md to CLAUDE.md, then commit it');

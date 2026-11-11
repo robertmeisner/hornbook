@@ -1410,9 +1410,9 @@ async function loadTask(outDir, args) {
   if (res.status !== 0) die(`cannot load ${id}: ${res.stderr.trim()}`);
   fs.writeFileSync(path.join(outDir, 'task.json'), res.stdout);
   const task = JSON.parse(res.stdout);
-  // A proposal must keep the task's po and owner, so a task without them can never settle: stop before any model step.
-  const missing = ['po', 'owner'].filter((k) => !task.meta?.[k]);
-  if (missing.length) die(`${id} has no ${missing.join(' or ')}; a groom proposal must keep them. Set po, owner, coordinator and implementer in the task's front matter, save it with hb task save ${id}, then run again`);
+  // A proposal must keep the task's po, so a task without one can never settle: stop before any model step. The owner
+  // may still be unnamed (acceptance waits for it, not the groom); the proposal keeps the field as it is.
+  if (!task.meta?.po) die(`${id} has no product owner yet, and a groom proposal must keep the one it has; hb task next-step ${id} names who fills its role fields, then run again`);
   console.log(`${id} version ${task.version.slice(0, 12)} at ledger ${task.ledger.slice(0, 12)}`);
   carryOpenFindings(outDir, task);
 }

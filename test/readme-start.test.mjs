@@ -16,7 +16,11 @@ const hbCommands = new Set([...hbUsage.matchAll(/^ {2}([a-z]+)\b/gm)].map((m) =>
 test('README opens with the start-here section, in the order a new agent needs it', () => {
   assert.match(readme, /^# Hornbook\n\n## Start here\n/);
   const section = readme.split('## Start here\n')[1].split('\n## ')[0];
-  const order = ['node --version', 'npm install -g', 'hb init', 'hb apply', 'git add -f -- .harness/releases', 'hb doctor --pointer >> AGENTS.md', 'git push', 'hb task role-default', 'hb build --bump patch', 'hb sync', 'hb doctor', 'hb start', 'hb brief'];
+  // Everything the person answers comes first, in one step, before the first command that needs it: the install mode,
+  // the agent's own name (hb apply --as), the owner, and Codex or Claude Code only.
+  const order = ['node --version', 'What name should I use for myself', 'Under what name do you accept the work?', 'Should the AI steps run on Claude Code only, or on Codex too?',
+    'npm install -g', 'hb init', 'hb apply', 'git add -f -- .harness/releases', 'hb task role-default owner=', 'hb doctor --pointer >> AGENTS.md', 'git push',
+    'hb task new', 'hb task goal-fit', 'hb run harness-groom', 'hb build --bump patch', 'hb sync', 'hb doctor', 'hb start', 'hb brief'];
   // The last three are found in their own steps: the final check, then every session's first commands (hb start first,
   // which marks the agent session as knowing this hb and release).
   const from = { 'hb doctor': '**Verify.**', 'hb brief': '**Every session.**', 'hb start': '**Every session.**' };

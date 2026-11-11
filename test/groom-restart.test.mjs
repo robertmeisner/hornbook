@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { setup, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { refine, setup, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { buildBatch, roundProblems } from '../src/archon.mjs';
 import { expandRounds } from '../src/build.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
@@ -138,15 +138,26 @@ test('an approved task carries its undecided findings for the reviewers, but non
   assert.match(res.stdout, /\ncarried 1 finding\(s\) from earlier reviews, 0 open now\n$/);
 });
 
-test('load-task stops a task with no po or owner before any model step', () => {
+test('load-task stops a task with no po before any model step, and tells no agent to write a role for itself', () => {
   const p = setup(1);
   task(p.project, ['new', 'No roles yet'], { as: 'claude:coord' });
   const art = path.join(tmp(), 'art');
   fs.mkdirSync(art);
   const res = gate(p.project, ['load-task', art, 'DH-2']);
   assert.equal(res.status, 1, res.stdout);
-  assert.match(res.stderr, /^GATE FAILED: DH-2 has no po or owner; a groom proposal must keep them\. Set po, owner, coordinator and implementer in the task's front matter, save it with hb task save DH-2, then run again$/m);
+  assert.match(res.stderr, /^GATE FAILED: DH-2 has no product owner yet, and a groom proposal must keep the one it has; hb task next-step DH-2 names who fills its role fields, then run again$/m);
   assert.ok(!fs.existsSync(path.join(art, 'synthesis.json')));
+});
+
+test('load-task grooms a task whose owner is not named yet: acceptance waits for the owner, the groom does not', () => {
+  const p = setup(1);
+  task(p.project, ['new', 'Owner later'], { as: 'claude:coord' });
+  refine(p.project, 'DH-2', 'claude:coord', { owner: '' });
+  const art = path.join(tmp(), 'art');
+  fs.mkdirSync(art);
+  const res = gate(p.project, ['load-task', art, 'DH-2']);
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /^DH-2 version [0-9a-f]{12} at ledger /m);
 });
 
 // --- the synthesis route ---

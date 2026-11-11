@@ -73,6 +73,8 @@ test('apply creates and repairs setup, refuses edits, and remembers provider pro
   assert.match(hook.command, /rtk.*hook codex/);
   assert.match(JSON.stringify(readJson(path.join(project, '.codex/hooks.json'))), /hook codex/);
   assert.deepEqual(first.providers, ['codex', 'claude']);
+  // A person who sets the harness up is product owner and owner, and names the coordinator.
+  assert.deepEqual(first.roles.recorded, { po: 'human:test', owner: 'human:test', implementer: 'pool:agents' });
   assert.match(first.restartWarning, /3090/);
   // hb apply ends with its next steps: the setup to save when there is some, then hb doctor.
   assert.deepEqual(applyNext(first), [...(first.setup?.commands?.length ? ['next: save the setup: run the commands listed under "Setup files to save", in order'] : []), 'next: hb doctor']);
@@ -258,13 +260,14 @@ test('apply names the setup files to stage, with removals and the ignored releas
     assert.ok(first.setup.paths.includes(rel), rel);
   }
   for (const unrelated of ['notes.txt', 'src/app.mjs', '.harness/local.json']) assert.ok(!first.setup.paths.includes(unrelated), unrelated);
-  assert.match(first.setup.commands[0], /^git add -A -- /);
-  assert.match(first.setup.commands[1], /^git add -f -- /);
-  assert.ok(first.setup.commands[0].includes(`':(literal).agents/skills/spa ce $x/SKILL.md'`));
-  assert.ok(first.setup.commands[0].includes(`':(literal).agents/skills/-dash/SKILL.md'`));
-  assert.ok(first.setup.commands[1].endsWith(`':(literal).harness/releases/${id}'`));
+  // Short commands any shell or wrapper passes: the paths are in a file in the git folder, one literal pathspec each.
+  assert.match(first.setup.commands[0], /^git add -A --pathspec-from-file=\S*hb-setup-paths --pathspec-file-nul$/);
+  assert.equal(first.setup.commands[1], `git add -f -- ':(literal).harness/releases/${id}'`);
+  const listed = fs.readFileSync(path.join(dir, '.git/hb-setup-paths'), 'utf8').split('\0');
+  assert.ok(listed.includes(':(literal).agents/skills/spa ce $x/SKILL.md') && listed.includes(':(literal).agents/skills/-dash/SKILL.md'));
+  assert.ok(first.setup.commands.every((c) => c.length < 200), first.setup.commands.join('\n'));
   const firstText = applyLines(first);
-  assert.match(firstText, /Setup files to save \(branch main\):/);
+  assert.match(firstText, /Setup files to save \(branch main\): \d+ path\(s\), and the release folder \.harness\/releases\/\S+ \(forced\); hb apply --json lists them\. Stage them with:/);
   assert.ok(!firstText.includes('notes.txt'));
   assert.ok(!firstText.includes('src/app.mjs'));
   assert.ok(firstText.includes(`git add -f -- ':(literal).harness/releases/${id}'`));
@@ -303,7 +306,7 @@ test('apply names the setup files to stage, with removals and the ignored releas
   assert.ok(next.setup.paths.includes('.agents/skills/other/SKILL.md'));
   assert.ok(next.setup.paths.includes('harness.json'));
   const nextText = applyLines(next);
-  assert.match(nextText, /removed \.agents\/skills\/sample\/SKILL\.md/);
+  assert.match(nextText, new RegExp(`, ${next.setup.removals.length} of them removals`));
   assert.match(nextText, /git add -f -- ':\(literal\)\.harness\/releases\/staging-1\.0\.1'/);
 
   git(dir, 'add', '-A', '--', '.agents/skills/sample/SKILL.md', '.claude/skills/sample/SKILL.md');
@@ -311,7 +314,7 @@ test('apply names the setup files to stage, with removals and the ignored releas
   assert.equal(again.noop, true);
   assert.ok(again.setup.paths.includes('.agents/skills/sample/SKILL.md'));
   assert.ok(again.setup.removals.includes('.agents/skills/sample/SKILL.md'));
-  assert.match(applyLines(again), /removed \.agents\/skills\/sample\/SKILL\.md/);
+  assert.match(applyLines(again), /of them removals/);
 
   if (process.platform !== 'win32') stage(dir, again.setup.commands);
   else { git(dir, 'add', '-A'); git(dir, 'add', '-f', path.join('.harness', 'releases', 'staging-1.0.1')); }
@@ -329,6 +332,29 @@ test('apply names the setup files to stage, with removals and the ignored releas
   assert.match(applyLines(detached), /Setup files to save \(detached HEAD\): none\./);
 });
 
+test('the apply that creates the ledger records the roles of the first setup: an agent coordinates and is product owner', async () => {
+  const dir = stagingFixture('agent-roles');
+  // A person's own file beside the harness files: the short staging command must leave it alone.
+  writeFile(path.join(dir, '.claude/settings.local.json'), '{"personal": true}\n');
+  const first = await applyProject(dir, { installTools: fakeTools, doctor: fakeDoctor, actor: 'claude:setup' });
+  assert.deepEqual(first.roles.recorded, { coordinator: 'claude:setup', po: 'claude:setup', implementer: 'pool:agents' });
+  const text = applyLines(first);
+  assert.match(text, /\nRoles for new tasks: coordinator and product owner claude:setup, implementer pool:agents\. The owner is a person, still to be named: ask "Under what name do you accept the work\?" and record the answer: hb task role-default owner=human:<name> --channel "<their words and where>" --as claude:setup\.\n/);
+  assert.match(text, /\nThen a person changes any role with one command: hb task role-default po=<value> coordinator=<value> --channel "<their words and where>" --as human:<name>\.\n/);
+  const config = git(dir, 'show', 'origin/hb/backlog:config.yml');
+  for (const line of ["  coordinator: 'claude:setup'", "  po: 'claude:setup'", "  implementer: 'pool:agents'"]) assert.ok(config.includes(line), config);
+  assert.doesNotMatch(config, /owner:/);
+  if (process.platform !== 'win32') {
+    stage(dir, first.setup.commands);
+    const staged = git(dir, 'diff', '--cached', '--name-only', '-z').split('\0').filter(Boolean);
+    assert.ok(staged.includes('.harness/ledger.json') && staged.includes(`.harness/releases/${first.id}/release.json`));
+    assert.ok(!staged.includes('.claude/settings.local.json'), 'a person\'s own file is not staged');
+    assert.deepEqual(staged.filter((rel) => !rel.startsWith(`.harness/releases/${first.id}/`)).sort(), [...first.setup.paths].filter((rel) => !first.setup.removals.includes(rel)).sort());
+  }
+  // An apply on the existing ledger records nothing.
+  assert.equal((await applyProject(dir, { installTools: fakeTools, doctor: fakeDoctor, actor: 'claude:setup' })).roles, null);
+});
+
 test('apply force-adds activation-owned files a project .gitignore hides', async () => {
   const dir = stagingFixture('staging-ignored');
   // A non-ASCII name: Git C-quotes it unless every path is read and written NUL-separated.
@@ -337,15 +363,16 @@ test('apply force-adds activation-owned files a project .gitignore hides', async
   const options = { installTools: fakeTools, doctor: fakeDoctor, actor: 'human:test' };
 
   const first = await applyProject(dir, options);
+  const listed = (name) => fs.readFileSync(path.join(dir, '.git', name), 'utf8').split('\0');
   for (const rel of ['.claude/skills/sample/SKILL.md', '.agents/skills/sample/SKILL.md', '.claude/skills/sämple/SKILL.md', '.agents/skills/sämple/SKILL.md']) {
     assert.ok(first.setup.paths.includes(rel), rel);
     assert.ok(first.setup.ignored.includes(rel), rel);
-    assert.ok(!first.setup.commands[0].includes(`:(literal)${rel}`), rel);
-    assert.ok(first.setup.commands[1].includes(`':(literal)${rel}'`), rel);
+    assert.ok(!listed('hb-setup-paths').includes(`:(literal)${rel}`), rel);
+    assert.ok(listed('hb-setup-paths-forced').includes(`:(literal)${rel}`), rel);
   }
-  assert.ok(first.setup.commands[1].includes(`':(literal).harness/releases/${first.id}'`));
-  assert.match(applyLines(first), /\.claude\/skills\/sample\/SKILL\.md \(ignored; needs -f\)/);
-  assert.match(applyLines(first), /\.claude\/skills\/sämple\/SKILL\.md \(ignored; needs -f\)/);
+  assert.match(first.setup.commands[1], /^git add -f --pathspec-from-file=\S*hb-setup-paths-forced --pathspec-file-nul$/);
+  assert.ok(listed('hb-setup-paths-forced').includes(`:(literal).harness/releases/${first.id}`));
+  assert.match(applyLines(first), new RegExp(`, ${first.setup.ignored.length} the project's \\.gitignore hides \\(forced\\)`));
 
   // The force-add command stages the hidden harness files, so a clone gets them; a later no-op apply has nothing to save.
   if (process.platform !== 'win32') {

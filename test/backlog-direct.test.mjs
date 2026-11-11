@@ -40,6 +40,26 @@ const range = (p, i, j = i - 1) => ['--range', `${p.commits[j]}..${p.commits[i]}
 const line = (p, i) => `DH-${i} ${p.commits[i - 1]} ${p.commits[i]} ${BUILDER}`;
 const ledgerCommits = (p) => { git(p.project, 'fetch', '-q', 'origin'); return Number(git(p.project, 'rev-list', '--count', 'origin/hb/backlog')); };
 
+// DH-711: a direct record and a resume by the owner the project default names are judged by that owner, so they still
+// count after the default changes hands (the owner in force goes into each receipt).
+test('a direct record and a resume by the default owner stand after the owner default changes hands', () => {
+  const p = project(1);
+  refine(p.project, 'DH-1', OWNER, { owner: '' });
+  task(p.project, ['role-default', 'owner=human:ann'], { as: 'human:ann' });
+  p.review('DH-1', 1);
+  const r = direct(p, ['DH-1', ...range(p, 1)], { as: 'human:ann' });
+  assert.equal(r.status, 0, r.stderr);
+  task(p.project, ['pause', 'DH-1', '--reason', 'hold'], { as: 'human:ann' });
+  assert.equal(task(p.project, ['status', 'DH-1', '--json']).condition, 'PAUSED');
+  task(p.project, ['resume', 'DH-1', '--channel', 'chat: go on'], { as: 'human:ann' });
+  task(p.project, ['role-default', 'owner=human:bob', '--channel', 'chat: "bob accepts from now on"'], { as: 'human:ann' });
+  const s = task(p.project, ['status', 'DH-1', '--json']);
+  assert.equal(s.stage, 'ACCEPTANCE');
+  assert.notEqual(s.condition, 'PAUSED');
+  const history = task(p.project, ['history', 'DH-1', '--json']).history;
+  for (const type of ['direct', 'resume']) assert.equal(JSON.parse(git(p.project, 'show', `origin/hb/backlog:${history.find((x) => x.type === type).receipt}`)).owner, 'human:ann', type);
+});
+
 test('direct records each task with its range, ledger review and checks in one write, marked direct; its recorder accepts only as the owner or the owner\'s delegate', () => {
   const p = project(2);
   p.review('DH-1', 1);

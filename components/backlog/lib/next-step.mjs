@@ -17,15 +17,23 @@ export const ADMISSION = '--admission "<the instruction you follow and your capa
 // The roles and who records them: one text, printed by hb start and hb task new, and copied word for word into the
 // hb-delivery skill, docs/agent-guide.md and README (test/next-step.test.mjs keeps the copies equal).
 export const ROLES = [
-  ['product owner (po)', 'decides what is built: approves READY, declines a version, changes scope, closes what will not be done', 'a person, or an agent the person delegated'],
-  ['owner', 'accepts or rejects the integrated result', 'a person, or an actor the owner delegated'],
-  ['coordinator', 'refines tasks, weighs findings, integrates', 'an agent or a person the project names'],
+  ['product owner (po)', 'decides what is built: approves READY, declines a version, changes scope, closes what will not be done', 'by default the agent that set the harness up; a person can take it back'],
+  ['owner', 'accepts or rejects the integrated result', 'a person, an agent a person names, or the owner\'s delegate'],
+  ['coordinator', 'refines tasks, weighs findings, integrates', 'by default the agent that set the harness up; or an agent or a person the project names'],
   ['implementer', 'claims and builds', 'the actors the task names, or pool:agents for any agent'],
 ];
-export const COMBINE = 'One actor may hold several roles: often one person is product owner and owner, and one agent coordinates and builds.';
-export const APART = 'Whatever the roles, these stay apart: a review or recheck by whoever built the change does not count, a task text is grilled by someone other than its drafter, and a fast-lane diff is attested only by the coordinator or PO after a review by someone who did not build it.';
+export const DEFAULT = 'By default the agent that sets the harness up is the coordinator and the product owner, and a person is the owner. An agent becomes the owner only when a person says so, recorded with their words.';
+export const COMBINE = 'One actor may hold several roles: by default one agent coordinates, approves READY and builds, and a person accepts.';
+export const APART = 'Whatever the roles, these stay apart: a task text is grilled by someone other than its drafter; a review or recheck by whoever built the change does not count; acceptance is the owner\'s decision, or a delegate the owner recorded; and a fast-lane diff is attested only by the coordinator or PO after a review by someone who did not build it.';
 export const NAMES = 'Names: a person is human:<name>; an agent is <host>:<name>, its host its own program (claude, codex) and its name given by the person or the project (a pool builder\'s name by whoever starts it); never pick your own name or role.';
-export const RECORDING = 'Roles are the person\'s to give: the person records them, as themselves and in their own words, with hb task role-default <role> <value> --channel "<their words and where>" --as human:<name>; an agent asks, shows the person these lines, and never writes a person\'s name into a role or runs a command under a person\'s name. A recorded delegate acts for the person under its own name, with its delegation, never under the person\'s.';
+export const RECORDING = 'A person changes any role with one command, as themselves and in their own words: hb task role-default po=<value> coordinator=<value> implementer=<value> --channel "<their words and where>" --as human:<name>; the owner changes hands only by the owner\'s own command or words, and a person who takes the product owner role back gets every task created after it, while approvals already given stay as they were. An agent never runs a command under a person\'s name, never invents a person\'s words and never names an owner the person did not state: it records the roles of the first setup for itself, once the owner a person names, and an agent as owner whenever a person says so, each with that person\'s words, under its own name. A recorded delegate acts for the person under its own name, with its delegation, never under the person\'s.';
+export const OWNER_QUESTION = 'Under what name do you accept the work?';
+// The coordinator's one question while no owner is named, and the command that records the answer under its own name.
+export const ownerLines = (as) => [`the owner is still to be named: ask the person "${OWNER_QUESTION}" and record the answer, with their words, under your own name:`,
+  `hb task role-default owner=human:<name> --channel "<their words and where>" --as ${as}`];
+// How the first task is made, for a coordinator with none.
+export const firstTask = (as) => ['no task yet; the first one:', '  write the project\'s goal at the head of docs/goals.md', `  hb task new "<title>" --as ${as}`,
+  `  hb task goal-fit <id> yes "<the goals it serves>" --as ${as}`, `  hb run harness-groom --task <id> --as ${as}`];
 export const roleTableMarkdown = () => ['| Role | Decides | Who may hold it |', '| --- | --- | --- |', ...ROLES.map((r) => `| ${r.join(' | ')} |`)].join('\n');
 
 // The commands a delegate may not run, said plainly with the names that may.
@@ -48,15 +56,20 @@ const adjudicate = (id, subject, as) => [`hb run harness-adjudicate --task ${id}
 const closeLines = (id, as) => ['or, if the project will not do it, close it (kind declined, duplicate with --of <id>, obsolete or not-a-fit; hb task reopen brings it back):',
   `hb task close ${id} --kind declined --reason "<one sentence>" --as ${as}`];
 
-// When nobody holds a role yet, the agent asks the person, and the person records the roles (RECORDING).
-const noRoles = (v) => [
-  `no role is set on ${v.id} yet: ask the person you work for who the product owner and the owner are and whether you coordinate, build or both`,
-  RECORDING,
-  NAMES,
-  `the person records the roles every new task gets, one line per role (po, owner, coordinator, implementer):`,
-  'hb task role-default <role> <value> --channel "<their words and where>" --as human:<name>',
-  `and fills ${v.id}'s own role fields in ${v.file ?? `its file under backlog/tasks/`}, then saves it as themselves:`,
-  `hb task save ${v.id} --as human:<name>`];
+// A task with no role yet (a ledger made without hb apply --as): the default, recorded by the agent that sets the
+// harness up for the tasks to come, and filled into this task under its own name; the owner stays for the person.
+const noRoles = (v, as) => [
+  `no role is set on ${v.id} yet. ${DEFAULT}`,
+  `the agent that sets the harness up records it for the tasks to come, under its own name:`,
+  `hb task role-default coordinator=${as} po=${as} implementer=pool:agents --as ${as}`,
+  `and for ${v.id} writes coordinator: ${as}, po: ${as} and implementer: pool:agents into ${v.file ?? 'its file under backlog/tasks/'}, then saves it:`,
+  `hb task save ${v.id} --as ${as}`,
+  NAMES];
+
+// A task with no coordinator in a project that records roles already: its empty fields take those roles, written by
+// whoever holds them or a person; nobody writes a role for itself that it does not hold.
+const fillRoles = (v) => [
+  `${v.id} has no coordinator yet: its empty role fields take the project's roles (hb task who lists them), written into ${v.file ?? 'its file under backlog/tasks/'} and saved by the coordinator the project names or by a person, under their own name (hb task save ${v.id} --as <them>); never write a role for yourself that you do not hold`];
 
 export function nextStep(v) {
   const step = stepFor(v);
@@ -88,7 +101,8 @@ function stepFor(v) {
     case 'IDEA':
     case 'REFINING':
       // No role holds the task yet: whoever created it names them; the start screen offers it to nobody.
-      if (!v.coordinator) return wait(...noRoles(v, as));
+      // The first setup only where nothing names a role yet; otherwise the task's empty fields take the project's roles.
+      if (!v.coordinator) return wait(...(v.unroled && !v.po && !v.owner ? noRoles(v, as) : fillRoles(v)));
       if (v.openTask) {
         return has('coordinator') ? mine(...adjudicate(id, 'task', as))
           : wait(`${id} has open grill findings; its coordinator (${v.coordinator}) weighs them`);

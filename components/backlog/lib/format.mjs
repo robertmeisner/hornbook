@@ -351,3 +351,22 @@ export function taskSize(task, hb = {}) {
   const fits = (c) => chars <= c.chars && criteria <= c.criteria && steps <= c.steps && paths <= c.paths;
   return { chars, budget, over: chars > budget, largest, criteria, steps, paths, class: SIZE_CLASSES.find(fits)?.name ?? 'XL' };
 }
+
+// Mechanical checklist limits apply independently of the size class and run budget.
+export function taskCheckFinding(task, hb = {}) {
+  const limit = (key, fallback) => {
+    const value = hb[key] === undefined ? fallback : hb[key];
+    if (value !== null && (!Number.isInteger(value) || value <= 0)) throw new Error(`hb.json ${key} must be a positive integer or null`);
+    return value;
+  };
+  const criteriaLimit = limit('maxTaskCriteria', 5), checksLimit = limit('maxTaskChecks', 10);
+  const enforcement = hb.taskSizeEnforcement === undefined ? 'warn' : hb.taskSizeEnforcement;
+  if (!['warn', 'refuse'].includes(enforcement)) throw new Error('hb.json taskSizeEnforcement must be warn or refuse');
+  const criteria = task.sections.acceptance.length;
+  const checks = [task.sections.scope, ...task.sections.acceptance.map((item) => item.text)].flatMap((entry) => entry.split(/\r?\n/))
+    .flatMap((line) => line.replace(/^\s*(?:(?:[-+*]|\d+[.)])\s+)(?:\[[ xX]\]\s*)?/, '').split(/;|[.!?]+(?=\s|$)/))
+    .filter((fragment) => fragment.trim()).length;
+  const message = (criteriaLimit !== null && criteria > criteriaLimit) || (checksLimit !== null && checks > checksLimit)
+    ? `${criteria} criteria, ${checks} checks; consider splitting into child tasks` : null;
+  return { criteria, checks, message, enforcement };
+}

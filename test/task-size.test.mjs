@@ -399,7 +399,7 @@ test('sizes lists each DONE task with its estimate and delivered size, and print
   const ledger = git(p.project, 'rev-parse', 'origin/hb/backlog');
   assert.deepEqual(out, {
     ledger,
-    tasks: [{ id: 'DH-1', chars: out.tasks[0].chars, class: 'S', criteria: 1, steps: 1, paths: 1, files: 1, lines: { code: 1, tests: 0, docs: 0 }, groomRounds: 0, reviewRounds: null }],
+    tasks: [{ id: 'DH-1', chars: out.tasks[0].chars, class: 'S', criteria: 1, checks: out.tasks[0].checks, finding: null, steps: 1, paths: 1, files: 1, lines: { code: 1, tests: 0, docs: 0 }, groomRounds: 0, reviewRounds: null }],
   });
   assert.equal(out.tasks[0].chars, task(p.project, ['show', 'DH-1', '--json']).size.chars);
   const text = run(p.project, ['sizes']).stdout;
@@ -509,4 +509,36 @@ test('sizes counts only the latest receipt of a retried run', () => {
   task(p.project, ['record', 'DH-1', 'run', '--file', writeJsonFile(dir, 'pushed.json', { ...common, delivery: { branch: 'hb/task/DH-1', from: head, to: head, outcome: 'unchanged' } })], { as: 'codex:w1' });
   const [t] = task(p.project, ['sizes', '--json']).tasks;
   assert.equal(t.reviewRounds, 1);
+});
+
+test('mechanical task checks and configurable limits', async () => {
+  const { taskCheckFinding } = await import('../components/backlog/lib/format.mjs');
+  const t = { sections: { scope: '- First; second. Third\n* src/a.mjs 1.5 e.g. next', acceptance: [{ text: 'One! Two?' }, { text: '' }] } };
+  assert.equal(taskCheckFinding(t, {}).checks, 7);
+  assert.match(taskCheckFinding(t, { maxTaskChecks: 6 }).message, /2 criteria, 7 checks.*split/);
+  assert.equal(taskCheckFinding(t, { maxTaskChecks: null, maxTaskCriteria: null }).message, null);
+  assert.equal(taskCheckFinding({ sections: { scope: '', acceptance: [] } }, {}).checks, 0);
+  for (const key of ['maxTaskCriteria', 'maxTaskChecks']) for (const value of [0, -1, 1.5, '5']) assert.throws(() => taskCheckFinding(t, { [key]: value }), /positive integer or null/);
+  assert.throws(() => taskCheckFinding(t, { taskSizeEnforcement: null }), /warn or refuse/);
+  assert.equal(taskCheckFinding({ sections: { scope: '', acceptance: Array(6).fill({ text: 'check' }) } }, {}).checks, 6);
+  assert.match(taskCheckFinding({ sections: { scope: '', acceptance: Array(6).fill({ text: 'check' }) } }, {}).message, /6 criteria/);
+});
+
+test('check limit finding reaches groom, READY and finished sizes', () => {
+  const p = fixtures.tasks(1);
+  editHb(p, { maxTaskChecks: 1, taskSizeEnforcement: 'refuse' });
+  const finding = task(p.project, ['groom', '--json']).findings.find((f) => f.rule === 'task-checks');
+  assert.match(finding.message, /1 criteria, \d+ checks.*split/);
+  assert.match(run(p.project, ['groom']).stdout, /checks.*split/);
+  assert.match(task(p.project, ['ready', 'DH-1', ...CHANNEL], { as: 'human:robert', fail: true }), /checks.*split/);
+  editHb(p, { taskSizeEnforcement: 'warn' });
+  task(p.project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [] })], { as: 'codex:rev', env: { HB_SESSION: 'r' } });
+  const ready = run(p.project, ['ready', 'DH-1', ...CHANNEL], { as: 'human:robert' });
+  assert.equal(ready.status, 0);
+  assert.match(ready.stderr, /warning:.*checks.*split/);
+  task(p.project, ['claim', 'DH-1'], { as: 'codex:w1' });
+  advance(p.project, 'DH-1', 'DONE');
+  assert.equal(task(p.project, ['sizes', '--json']).tasks[0].finding, finding.message);
+  assert.match(run(p.project, ['sizes']).stdout, /checks.*split/);
+  assert.equal(task(p.project, ['groom', '--json']).findings.some((f) => f.rule === 'task-checks'), false);
 });

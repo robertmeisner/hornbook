@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { ACTIVE, archonJson, deliveryLines, runWorkflow, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
@@ -12,23 +13,101 @@ const receiptAt = (project, ledger, file) => {
   return JSON.parse(res.stdout);
 };
 
+// True only when this process cannot check the holder. A valid pid is live on success or EPERM and gone on ESRCH;
+// any other answer stays a refusal, so an unknown holder is never removed.
+const liveness = (pid) => {
+  try { process.kill(pid, 0); return 'live'; } catch (e) {
+    if (e.code === 'ESRCH') return 'dead';
+    return e.code === 'EPERM' ? 'live' : 'unknown';
+  }
+};
+
+// The lock names its holder: host, process id, process start time and task. Only a lock written by this format, on this
+// machine, whose process is gone, is taken over. A taker first claims a marker beside the lock, so only one process may
+// rename a given stale holder, and it re-reads the lock under that claim to rename only the holder it inspected. A rename
+// that finds no file goes back to the normal create, so two processes never both take over.
+function acquireDeliveryLock(lock, id, actor, body, beforeTakeover = null) {
+  const manual = (why) => ({
+    outcome: 'blocked', task: id,
+    reason: `${why}; if no delivery is running, remove ${lock} by hand (rm "${lock}") and run hb deliver ${id} --as ${actor} again`,
+    nextAction: `if no delivery is running, remove ${lock} by hand (rm "${lock}"), then run hb deliver ${id} --as ${actor}`,
+  });
+  let pending = null;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    try { fs.writeFileSync(lock, body, { flag: 'wx' }); return { tookOver: pending }; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+    pending = null;
+    let raw;
+    try { raw = fs.readFileSync(lock, 'utf8'); } catch (e) {
+      if (e.code === 'ENOENT') continue;
+      return { blocked: manual(`the delivery lock ${lock} is unreadable`) };
+    }
+    if (/^\s*pid\s+\d+\s*$/.test(raw)) return { blocked: manual(`the delivery lock ${lock} records no host name (the older format), so this process cannot check its holder`) };
+    let held;
+    try { held = JSON.parse(raw); } catch { return { blocked: manual(`the delivery lock ${lock} is unreadable`) }; }
+    if (held?.host !== os.hostname()) return { blocked: manual(held?.host
+      ? `the delivery lock ${lock} belongs to host ${held.host} (process ${held.pid ?? 'unknown'}, task ${held.task ?? 'unknown'}), which this process cannot check`
+      : `the delivery lock ${lock} records no host name (the older format), so this process cannot check its holder`) };
+    if (!Number.isInteger(held.pid) || held.pid <= 0) return { blocked: manual(`the delivery lock ${lock} records no readable process id`) };
+    const state = liveness(held.pid);
+    if (state === 'live') return { blocked: {
+      outcome: 'blocked', task: id,
+      reason: `delivery lock held by process ${held.pid} on ${held.host} for task ${held.task ?? 'unknown'}; inspect it with hb task status ${held.task ?? id} --json`,
+      nextAction: `wait for that delivery to finish; if process ${held.pid} is stuck, end it yourself, then run hb deliver ${id} --as ${actor} again`,
+    } };
+    if (state === 'unknown') return { blocked: manual(`cannot determine whether delivery process ${held.pid} on ${held.host} still exists`) };
+    // The holder is gone, but another delivery may finish its own takeover before this process renames it. The claim lets
+    // only one taker rename this holder, and the re-read below guards the bytes that are actually renamed.
+    beforeTakeover?.();
+    const claim = `${lock}.${held.pid}.takeover`;
+    try { fs.writeFileSync(claim, JSON.stringify({ pid: process.pid, task: id }), { flag: 'wx' }); } catch (e) {
+      if (e.code !== 'EEXIST') return { blocked: manual(`a takeover claim for the stale delivery lock ${lock} could not be created (${e.code ?? e.message})`) };
+      let claimant = null;
+      try { claimant = JSON.parse(fs.readFileSync(claim, 'utf8')); } catch { /* an unreadable claim is named by its path */ }
+      return { blocked: {
+        outcome: 'blocked', task: id,
+        reason: `another delivery${claimant?.pid ? ` (process ${claimant.pid})` : ''} is taking over the stale delivery lock ${lock} for task ${held.task ?? 'unknown'}; wait for it to finish, then run hb deliver ${id} --as ${actor} again`,
+        nextAction: `wait for that delivery, then run hb deliver ${id} --as ${actor}; if its process is gone, remove ${claim} and ${lock} by hand (rm "${claim}"; rm "${lock}"), then run hb deliver ${id} --as ${actor} again`,
+      } };
+    }
+    try {
+      let now = null;
+      try { now = fs.readFileSync(lock, 'utf8'); } catch (e) {
+        if (e.code !== 'ENOENT') return { blocked: manual(`the delivery lock ${lock} is unreadable`) };
+      }
+      if (now !== raw) continue;
+      const stale = `${lock}.${process.pid}.stale`;
+      try { fs.renameSync(lock, stale); } catch (e) {
+        if (e.code === 'ENOENT') continue;
+        return { blocked: manual(`the stale delivery lock ${lock} from process ${held.pid} could not be taken over (${e.code ?? e.message})`) };
+      }
+      try { fs.rmSync(stale, { force: true }); } catch { /* a leftover stale file blocks nothing */ }
+      pending = held;
+    } finally {
+      try { fs.rmSync(claim, { force: true }); } catch { /* a leftover claim blocks only later takeovers, which say so */ }
+    }
+  }
+  return { blocked: manual(`the delivery lock ${lock} kept changing while it was being acquired`) };
+}
+
 // One task through the real workflows: implement and review, integrate and verify, then either resume a known attempt of
 // this delivery or start the next one. It never repeats an unrecorded attempt, guesses an identity, or decides acceptance.
 export async function deliver(project, id, actor, {
   task = taskScript, runs = archonJson, launch = runWorkflow, readJournals = journals,
   resume = waitRun, recover = recoverLaunch, readReceipt = receiptAt, deliveryRuns = deliveryLines,
-  admission, recordAdmission = writeDeliveryLine, sayAdmission = (entry) => console.error(`hb: admission ${JSON.stringify(entry)}`), now = () => new Date().toISOString(),
+  admission, recordAdmission = writeDeliveryLine, sayAdmission = (entry) => console.error(`hb: admission ${JSON.stringify(entry)}`),
+  sayLock = (line) => console.error(line), now = () => new Date().toISOString(), beforeTakeover = null,
 } = {}) {
   if (!id || !/^[a-z]+:\S+$/.test(actor ?? '')) throw new Error('deliver needs a task id and --as <host>:<name>');
   const common = commonDir(project);
   if (!common) throw new Error('cannot identify the project Git common directory; nothing launched');
   const lock = path.join(common, 'hb', 'delivery.lock');
   fs.mkdirSync(path.dirname(lock), { recursive: true });
-  try {
-    fs.writeFileSync(lock, `pid ${process.pid}\n`, { flag: 'wx' });
-  } catch (e) {
-    if (e.code === 'EEXIST') return { outcome: 'blocked', task: id, reason: `delivery already running or its lock needs inspection: ${lock}` };
-    throw e;
+  const lockBody = JSON.stringify({ host: os.hostname(), pid: process.pid, started: new Date(Date.now() - process.uptime() * 1000).toISOString(), task: id });
+  const acquired = acquireDeliveryLock(lock, id, actor, lockBody, beforeTakeover);
+  if (acquired.blocked) return acquired.blocked;
+  if (acquired.tookOver) {
+    const prior = acquired.tookOver;
+    sayLock(`hb: took over the delivery lock from process ${prior.pid} on host ${prior.host} for task ${prior.task ?? 'unknown'} (started ${prior.started ?? 'unknown'}); continuing delivery`);
   }
   try {
     const read = () => {
@@ -37,7 +116,12 @@ export async function deliver(project, id, actor, {
       if (show.ledger !== status.ledger || show.version !== status.version) throw new Error(`${id} changed while reading it; inspect its status`);
       return { show, status };
     };
-    const stop = (reason, state, extra = {}) => ({ outcome: 'blocked', task: id, reason, status: state.status, ...extra });
+    // Every stop names a command, so the CLI's last line is actionable for a person and for a script.
+    const stop = (reason, state, extra = {}) => ({
+      outcome: 'blocked', task: id, reason, status: state.status,
+      nextAction: `run hb task status ${id} --json, fix what it reports, then run hb deliver ${id} --as ${actor} again`,
+      ...extra,
+    });
     const listing = () => {
       for (let limit = 1000; limit <= 100000; limit *= 10) {
         const res = runs(project, ['workflow', 'runs', '--limit', String(limit)]);
@@ -272,6 +356,11 @@ export async function deliver(project, id, actor, {
     const result = packet();
     return { outcome: 'acceptance-required', task: id, source, integration, status: state.status, taskDetails: state.show, packet: result, nextAction: result.nextAction };
   } finally {
-    fs.unlinkSync(lock);
+    // Release only the lock this process wrote; a lock another delivery installed meanwhile is left alone.
+    try {
+      if (fs.readFileSync(lock, 'utf8') === lockBody) fs.unlinkSync(lock);
+    } catch (e) {
+      if (e.code !== 'ENOENT') throw e;
+    }
   }
 }

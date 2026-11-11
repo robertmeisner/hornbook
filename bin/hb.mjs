@@ -314,7 +314,10 @@ const commands = {
     if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
     const result = await deliver(project, args[0], opts.as ?? process.env.HB_ACTOR, { admission: opts.admission });
     show(result);
-    if (result.outcome === 'blocked') process.exitCode = 1;
+    if (result.outcome === 'blocked') {
+      process.exitCode = 1;
+      console.error(`hb: blocked: ${result.reason}; next: ${result.nextAction ?? `run hb deliver ${args[0]} --as <host>:name again from a terminal that can see the stop`}`);
+    }
   },
   async run() {
     const actor = opts.as ?? process.env.HB_ACTOR;

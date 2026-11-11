@@ -911,6 +911,24 @@ It is a fixed list, not a sandbox: it sees only the forms above. The whole comma
 
 It is off by default, so an ordinary release does not turn it on. A project enables it with `hb component enable shell-guard`, switches it off again with `hb component disable shell-guard`, and then builds and activates a new release; the plugin loads, or stops loading, with the release that includes or leaves it out.
 
+### The coordinator's duties
+
+The `hb-coordinator` skill ships to Claude Code and Codex beside `hb-delivery`. It is for the session that coordinates a project, and no workflow step gets it. It lists what the coordinator answers for, each duty with its reason: the structure, the look and the ease of use of what the project builds; whether each task fits the project's goals; a backlog worth working from, with the tasks that do not fit put to the product owner in groups to be declined or closed; more builds than grooms in flight; full build and groom places; integration in batches; removing the cause when a tool's route is the bottleneck; and treating another session's account of the owner's decision as a report, not as the decision. The shipped policy and the `hb-delivery` skill each point at it in one line.
+
+### Goals and goal fit
+
+A project writes its goals as a short numbered list in `docs/goals.md`. `hb brief` ends with a `goals` part: the first eight non-empty lines of that file, or a line saying that the file is missing, and then the number of tasks at REFINING or READY that have no goal-fit line.
+
+The coordinator records whether a task fits the goals, when the task is created and again before READY:
+
+```bash
+hb task goal-fit APP-1 yes "G1 and G3: agents wait less for a build" --as claude:coord
+```
+
+The answer is `yes`, `partly` or `no`, followed by the reason. `partly` and `no` are valid answers and a reason to lower or close the task. The command adds one dated line to the task's Implementation Notes, for example `- 2026-11-11: Goal fit (coordinator): yes, G1 and G3: agents wait less for a build`, and leaves the task's version, grill and approval as they are, the way `hb task lesson` does. The line stays valid when the task's version changes, so the coordinator reads it again before READY and adds a new line when the task no longer fits as written. Only the actor in the task's `coordinator` field, or a delegate recorded for that role, may write it; a task whose `coordinator` field is still empty takes it from any writer. A task that is DONE refuses the command, because an assessment after delivery changes nothing. `hb task list --json` gives each task a `goalFit` field, `true` or `false`.
+
+`hb task ready` approves a task without the line and prints a warning on stderr that names the task and the command. A project that wants the line on every approved task sets `hb task set goalFit required --as human:<name>`: `ready` then refuses such a task, names the command and writes nothing. `hb task set goalFit warn --as human:<name>` goes back to the warning, which is also what a ledger without the setting does. Only a person may change the setting. A decline (`--decline`) needs no line.
+
 ### The optimisation log
 
 At least daily and after each batch of acceptances, the coordinator runs `hb runs report`, compares it with the previous period, records each change worth acting on with evidence, proposes and tests adjustments to model sets and effort per step, test selection, parallelism, workflow steps or a new workflow, and measures each against the report before keeping it.
@@ -1101,6 +1119,7 @@ By default, every AI step of every workflow runs on the provider, model and effo
 - `openai-only` runs every AI step on `codex/gpt-6.1-sol`. It runs no step with the Claude plugins, so no step gets the policy at session start or the read guard; see [What guards a Codex step](#what-guards-a-codex-step) below.
 - `deepseek-only` runs every AI step on `claude/deepseek-flash`, DeepSeek V4.1 Flash; see **DeepSeek** below.
 - `terra-haiku` runs every AI step on `codex/gpt-6.1-terra`, except the `harness-groom` draft, which runs on `claude/haiku` at medium with its skills. It is a fallback for a project whose first provider is out of credit or quota: set `"modelSet": "terra-haiku"` and `archon` to `codex`, `gpt-6.1-terra` and the effort you want, then build and apply.
+- `sonnet-only` runs every AI step on `claude/sonnet` at high effort: Claude Sonnet through Claude Code, which must be installed and signed in. Set `archon` to `claude`, `sonnet` and `high` with it, because the loop step of `harness-task` takes its effort from `archon.effort` and `hb build` refuses the set when that is not `high`. `sonnet` is Claude Code's own name for its current Sonnet model, so the installed Claude Code decides which model a run uses; Claude Code 2.1.322 resolves it to `claude-sonnet-5-5`.
 - `mix` splits the default workflows: Codex `gpt-6.1-sol` for `harness-task` review, `harness-groom` grill-risk and grill-structure, `harness-adjudicate` propose and `harness-recheck` review, Claude `opus` for every other AI step.
 
 The sets live in the builder's `model-sets/` folder, use the same syntax and get the same checks as the file. An error names the set instead of the file, for example `model set openai-only:2: default maps it to codex`. A set without an effort uses `archon.effort`, so loop steps keep their effort in any project. `mix` names the default workflows, so a project with other workflows gets a `no workflow` or `matches no AI node` error and writes its own file. `terra-haiku` names the `harness-groom` draft step, so it needs that workflow in the same way. A project's workflow-models.yaml wins over `modelSet`; `hb build` then prints `modelSet <name> ignored: workflow-models.yaml takes precedence` to stderr. `hb build` reports where the mapping came from as `modelSource`, `set:<name>` or `workflow-models.yaml`, and `release.json` (`archon.modelSource`) and the run record keep it, so runs can be compared per set. Changing the source gives the release a new content hash. `modelSet` is inherited from an `extends` profile, and `null` clears it.

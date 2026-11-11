@@ -49,11 +49,9 @@ function backlogOf(project, { fetch, now }) {
   return data;
 }
 
-// Every task's stage, for the snapshot: the counts of the backlog part cannot tell which task moved.
-function stagesOf(project) {
-  const data = taskJson(project, ['list', '--json', '--no-fetch']);
-  return Object.fromEntries((data.tasks ?? []).map((t) => [t.id, t.stage]));
-}
+// Every task's row, read once: the stages for the snapshot (the counts of the backlog part cannot tell which task
+// moved) and the goal-fit count.
+const tasksOf = (project) => taskJson(project, ['list', '--json', '--no-fetch']).tasks ?? [];
 
 // --- release ---
 
@@ -304,6 +302,16 @@ function rulesOf(project, backlog) {
   };
 }
 
+// The project's goals: the first lines of docs/goals.md, and how many tasks not yet built say nothing about them.
+// missingFit is null when the list could not be read or its script is older than the goalFit field.
+const GOALS_FILE = 'docs/goals.md';
+function goalsOf(project, tasks) {
+  const file = path.join(project, GOALS_FILE);
+  const lines = exists(file) ? fs.readFileSync(file, 'utf8').split('\n').map((l) => l.trimEnd()).filter(Boolean).slice(0, 8) : null;
+  const known = !tasks.unavailable && tasks.every((t) => typeof t.goalFit === 'boolean');
+  return { file: GOALS_FILE, lines, missingFit: known ? tasks.filter((t) => ['REFINING', 'READY'].includes(t.stage) && !t.goalFit).length : null };
+}
+
 // --- the default Archon client ---
 
 function defaultArchon(project) {
@@ -345,7 +353,8 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   };
   let staleBranches = backlog.unavailable ? { unavailable: backlog.unavailable } : part(() => staleOf(project, backlog, active));
   if (fetchErr && Array.isArray(staleBranches)) staleBranches = { entries: staleBranches, unavailable: fetchErr };
-  const stages = part(() => stagesOf(project));
+  const tasks = part(() => tasksOf(project));
+  const stages = tasks.unavailable ? tasks : Object.fromEntries(tasks.map((t) => [t.id, t.stage]));
   const changed = part(() => changedOf(project, {
     at: now, ledger: backlog.unavailable ? null : backlog.ledger, stages: stages.unavailable ? null : stages,
     runs: listErr ? null : runMapOf(listing),
@@ -358,6 +367,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     implementGuidance: part(() => implementGuidance(project)),
     spend: part(() => spendOf(project)),
     rules: part(() => rulesOf(project, backlog)),
+    goals: part(() => goalsOf(project, tasks)),
   };
 }
 
@@ -420,6 +430,13 @@ function rulesRows(rules) {
     `  policy.append ${rules.policyAppend}`, `  delegations ${rules.delegations ?? 'unknown'}`, `  read them with ${rules.where}`];
 }
 
+function goalsRows(goals) {
+  const unavailable = unavailableRows(goals);
+  if (unavailable) return unavailable;
+  return [...(goals.lines ? goals.lines.map((l) => `  ${l}`) : [`  no ${goals.file}; write the project's goals there as a short numbered list`]),
+    `  tasks at REFINING or READY without a goal-fit line: ${goals.missingFit ?? 'unknown'}`];
+}
+
 export function briefText(result) {
   if (result.noHarness) return result.text;
   const lines = [];
@@ -433,5 +450,6 @@ export function briefText(result) {
   section(lines, 'changed', changedRows(result.changed));
   section(lines, 'spend', spendRows(result.spend));
   section(lines, 'rules', rulesRows(result.rules));
+  section(lines, 'goals', goalsRows(result.goals));
   return lines.join('\n');
 }

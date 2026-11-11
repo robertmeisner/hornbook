@@ -65,6 +65,7 @@ These steps follow this release’s claim baseline. A fresh claim without its ow
 - `hb-delivery`: taking, refining, implementing, reviewing, verifying and accepting a task.
 - `hb-testing`: writing fast, focused tests.
 - `hb-archon`: creating, changing and validating workflows.
+- `hb-coordinator`: the coordinator's duties; for coordinating sessions only.
 - `hb task help` lists every backlog command, and `hb` with no arguments prints the top-level commands.
 
 Open `hb-delivery` and follow its coordinator playbook link.

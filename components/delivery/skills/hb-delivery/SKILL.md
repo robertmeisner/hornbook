@@ -33,6 +33,8 @@ Run commands as `hb task <command>`, which first checks that the task script mat
 
 Run `hb brief` first, before anything else. It prints, read only: the active release and its drift; the runs in progress and those finished but not yet recorded; task branches of unfinished tasks that hold another release; the backlog's stage counts, claims, next action per task, what to claim, run in parallel and refine next, decisions waiting for people and delegations; what changed since the last brief in this checkout; spend from `docs/costs.md`; and where the rules are recorded. Act on it: record the finished runs it lists with `hb run --check <run> --as <you>`, bring the stale task branches of unfinished tasks up to date as the note says, then continue with the backlog. A part that cannot be read says `unavailable: <reason>` and the rest still prints. `hb brief --json` gives the same parts as JSON. A workflow node does not run it.
 
+A coordinating session also loads the `hb-coordinator` skill, which holds the coordinator's duties; a workflow node does not load it.
+
 ## The backlog
 
 - `list`, `show <id>`, `status <id>`, `who`, `history`, `groom` read it. Add `--json` for exact output, and `--out <file>` to save it; do not use shell redirection, which some shells re-encode.

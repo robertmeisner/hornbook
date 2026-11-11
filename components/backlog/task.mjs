@@ -537,6 +537,11 @@ function appendNote(raw, line) {
   return `${before}${before.endsWith('\n') ? '' : '\n'}${line}\n${text.slice(b)}`;
 }
 
+// The coordinator's goal-fit line in a task's Implementation Notes, as `goal-fit` writes it; a line typed by hand may
+// lack the date.
+const hasGoalFit = (t) => /^(?:- \d{4}-\d{2}-\d{2}: )?Goal fit \(coordinator\): /m.test(t.sections.notes ?? '');
+const goalFitHow = (id) => `hb task goal-fit ${id} yes|partly|no "<reason>" --as <coordinator>`;
+
 // Test seam, unset in every real run: HB_JEV_HOLD lists the points where a command stops ("lease", before it publishes its
 // lease; "ask", before it calls Jev). At each listed point it says so on stderr and blocks reading its stdin until a newline
 // or the end of stdin, so a test releases each call at a point it has seen. Nothing here waits on time.
@@ -1175,6 +1180,25 @@ const commands = {
     print(opts, { id, version: res.result, ledger: res.commit }, `noted on ${id}`);
   },
 
+  // Whether a task fits the project's goals, by its coordinator: one dated line in its Implementation Notes, written
+  // the way a lesson is, so the version, the grill and the approval stay.
+  'goal-fit'(opts) {
+    const [id, verdict, ...words] = opts._;
+    const reason = scrub(words.join(' ')).replace(/\s+/g, ' ').trim();
+    if (!id || !['yes', 'partly', 'no'].includes(verdict) || !reason) throw new Error('usage: goal-fit <id> yes|partly|no "<reason>" --as <coordinator>');
+    const actor = makeActor(opts, call.env);
+    const date = (opts.now ?? new Date().toISOString()).slice(0, 10);
+    const res = write(opts, actor, (model) => {
+      const t = task(model, id);
+      if (model.derived(id).stage === 'DONE') throw refuse(`${id} is DONE; a goal-fit line is for a task not yet delivered`);
+      // A task that names no coordinator yet, such as a new idea, takes the line from any writer.
+      const valid = [...(model.receipts.get('*') ?? []), ...countedReceipts(model, id).valid];
+      if (t.meta.coordinator && actor.id !== t.meta.coordinator && !delegated(valid, 'coordinator', actor, t)) throw refuse(`${actor.id} may not assess ${id}; only its coordinator (${t.meta.coordinator}) or a delegate recorded for that role may`);
+      return { message: `Goal fit for ${id}`, result: t.version, changes: [[t.file, appendNote(t.raw, `- ${date}: Goal fit (coordinator): ${verdict}, ${reason}`)]] };
+    });
+    print(opts, { id, verdict, version: res.result, ledger: res.commit }, `goal fit noted on ${id}`);
+  },
+
   save(opts) {
     const id = opts._[0];
     const actor = makeActor(opts, call.env);
@@ -1655,7 +1679,7 @@ const commands = {
     const id = opts._[0];
     const actor = makeActor(opts, call.env);
     if (!opts.channel) throw new Error('ready needs --channel with the PO\'s words and where they were said');
-    let sizeWarning;
+    let sizeWarning, goalFitMissing;
     const res = write(opts, actor, (model) => {
       const t = task(model, id);
       // A refused decision writes nothing. The order: a parent, the actor, a paused task, then the run-text budget.
@@ -1674,6 +1698,9 @@ const commands = {
       const finding = taskCheckFinding(t, model.hb);
       if (!opts.decline && finding.message && finding.enforcement === 'refuse') throw refuse(`${id} ${finding.message}`);
       if (!opts.decline) sizeWarning = finding.message;
+      // An approval without the coordinator's goal-fit line is warned about, or refused when hb.json says goalFit "required".
+      goalFitMissing = !opts.decline && !hasGoalFit(t);
+      if (goalFitMissing && model.hb.goalFit === 'required') throw refuse(`${id} has no goal-fit line; its coordinator records one with: ${goalFitHow(id)}`);
       // An approval must leave the task READY; the check reads the gate on the model the write would produce.
       const check = opts.decline ? undefined : (after) => {
         const gate = after.derived(id).gates.find((g) => g.into === 'READY');
@@ -1682,6 +1709,7 @@ const commands = {
       return { message: `PO decision on ${id}`, check, changes: [newReceipt('po-decision', id, { outcome: opts.decline ? 'decline' : 'approve', taskVersion: t.version, channel: opts.channel }, actor, 'po')] };
     });
     if (sizeWarning) out('stderr', `warning: ${id} ${sizeWarning}\n`);
+    if (goalFitMissing) out('stderr', `warning: ${id} has no goal-fit line; its coordinator records one with: ${goalFitHow(id)}\n`);
     commands.status({ ...opts, _: [id], noFetch: true, ledgerCommit: res.commit });
   },
 
@@ -1746,14 +1774,15 @@ const commands = {
     // fastLane alone may also be set by the project's coordinator (owner decision 2026-11-11); the check is in the write below.
     if (!person && key !== 'fastLane') throw new Error('only a person may change backlog settings');
     let value;
-    if (key === 'integration' && !raw.startsWith('"')) value = raw;
+    if (['integration', 'goalFit'].includes(key) && !raw.startsWith('"')) value = raw;
     else try { value = JSON.parse(raw); } catch { throw new Error(`${key} needs a JSON value, not ${raw}`); }
     if (key === 'integration' && (typeof value !== 'string' || !value || value.startsWith('-') || !git(call.project, ['check-ref-format', '--branch', value], { allowFail: true }).ok || !git(call.project, ['check-ref-format', `refs/heads/${value}`], { allowFail: true }).ok)) throw new Error('integration needs a valid nonempty Git branch name');
+    if (key === 'goalFit' && !['warn', 'required'].includes(value)) throw new Error('goalFit must be warn or required');
     const sub = key.split('.')[1];
     const res = write(opts, actor, (model) => {
-      if (key === 'integration') {
-        if (model.hb.integration === value) return null;
-        return { message: `Set ${key}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, integration: value }, null, 2)}\n`]] };
+      if (key === 'integration' || key === 'goalFit') {
+        if (model.hb[key] === value) return null;
+        return { message: `Set ${key}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, [key]: value }, null, 2)}\n`]] };
       }
       if (key === 'fastLane') {
         // The coordinator is an agent to whom a person has delegated a role for the whole ledger (scope "*").
@@ -2006,7 +2035,7 @@ const commands = {
     const row = (t, depth) => {
       const d = model.derived(t.id);
       return { id: t.id, title: t.meta.title, stage: d.stage, condition: d.condition, ordinal: t.meta.ordinal ?? null, claimant: d.claim?.actor.id ?? null,
-        parent: d.parent, children: d.children.map((c) => c.id), depth, done: d.children.filter((c) => c.stage === 'DONE').length };
+        parent: d.parent, children: d.children.map((c) => c.id), goalFit: hasGoalFit(t), depth, done: d.children.filter((c) => c.stage === 'DONE').length };
     };
     // Without --status: top-level tasks by ordinal, each parent followed by its children. With it: leaf tasks only, flat.
     const tree = (t, depth) => [row(t, depth), ...(model.children.get(t.id) ?? []).flatMap((c) => tree(model.tasks.get(c), depth + 1))];
@@ -2477,7 +2506,7 @@ function control(opts, type, fields, receiptTask) {
   print(opts, { id, type }, `recorded ${type} for ${id}`);
 }
 
-const SETTINGS = ['parallel.max', 'parallel.exclusive', 'integration', 'fastLane'];
+const SETTINGS = ['parallel.max', 'parallel.exclusive', 'integration', 'fastLane', 'goalFit'];
 
 // One stderr note per other task a successful claim shares exact files with.
 function sharedNotes(id, shared) {
@@ -2597,6 +2626,8 @@ const HELP = `usage: task.mjs <command> [args]
   role-default <role> <value> | <role> --clear  set or clear a default as a human
   lesson <text> [--task ID] [--source-task ID] add a dated line to a task's Implementation Notes (version and stage stay),
                                        or, without --task, create an IDEA labelled improvement
+  goal-fit <id> yes|partly|no "<reason>"  the coordinator's dated goal-fit line in the task's Implementation Notes
+                                       (version and stage stay); ready warns about a task without one
   improvement --title T --body FILE --cause C [--run IDS] [--source-task ID] [--judge]
                                        file an improvement IDEA unless one with that cause or title is open
   list | show <id> | status <id>       read; add --json for deterministic output, --now <iso>, --ref <ref>
@@ -2640,6 +2671,7 @@ const HELP = `usage: task.mjs <command> [args]
                                        inspect the reviewed diff, then attest its eligible contents and exact digest
   set parallel.max|parallel.exclusive|integration|fastLane <value>
                                        backlog-wide settings including integration in the ledger's hb.json (a person only)
+  set goalFit warn|required            whether ready warns about or refuses a task without a goal-fit line (a person only)
   accept <id> --channel C [--expect-version V --expect-verify FILE|SHA [--expect-integrated SHA]]
     --expect-verify takes the current receipt path or its full integrated commit; use the path if the commit is ambiguous.
                                        accept; the bound form refuses if the task, verify or integrated result moved

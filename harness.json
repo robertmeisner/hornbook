@@ -11,8 +11,8 @@
   },
   "archon": {
     "provider": "claude",
-    "model": "deepseek-flash",
-    "effort": "max"
+    "model": "sonnet",
+    "effort": "high"
   },
   "components": {
     "ds": {
@@ -24,7 +24,7 @@
     "file_to": "project",
     "suggestions": "keep"
   },
-  "modelSet": "deepseek-only",
+  "modelSet": "sonnet-only",
   "jev": true,
   "limits": {
     "dayTokens": 4000000000,

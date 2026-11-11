@@ -356,6 +356,23 @@ export function integrationReuse(record, { tree, head, release, checks, executio
   return record.checks.map((c) => ({ name: c.name, command: c.command, exitCode: 0, reused: true, sourceRun: record.run, sourceHead: head, tree, key }));
 }
 
+// The execution contract recorded with each host check (DH-678): the runtime and the release's check limit, by the same
+// check-limit.json/test-budget.json rule sourceChecks() applies, so a groom gate can hold a reused check to it.
+export function checkExecution(project, release) {
+  const shared = path.join(releasePath(project, release), 'archon/harness/.shared');
+  const limitFile = path.join(shared, 'check-limit.json');
+  const budget = readJson(path.join(shared, 'test-budget.json'), {});
+  const seconds = exists(limitFile) ? readJson(limitFile).seconds : Math.max(3600, 15 * (Number.isFinite(budget.suiteSeconds) && budget.suiteSeconds > 0 ? budget.suiteSeconds : 0));
+  return Number.isFinite(seconds) && seconds > 0 ? { node: process.version, platform: process.platform, arch: process.arch, limitSeconds: seconds } : null;
+}
+
+// One host check's record, written identically into the integration journal and the verify receipt (DH-678).
+export const hostCheckRecord = (fields) => ({
+  name: fields.name, command: fields.command, candidate: fields.candidate, exitCode: fields.exitCode,
+  durationMs: fields.durationMs, loadAverage: fields.loadAverage, outputSha256: fields.outputSha256,
+  output: fields.output, execution: fields.execution,
+});
+
 function sourceChecks(project, j, candidate) {
   if (!j.fastLaneDigest) return null;
   try {
@@ -374,11 +391,9 @@ function sourceChecks(project, j, candidate) {
       if (!String(record.provenance?.task ?? '').startsWith(`Backlog task ${j.task} `)) continue;
       const wtHead = record.workingPath && git(record.workingPath, 'rev-parse', 'HEAD');
       if (!wtHead?.ok || wtHead.stdout.trim() !== j.reviewedHead) continue;
-      const limitFile = path.join(shared, 'check-limit.json');
-      const budget = readJson(path.join(shared, 'test-budget.json'), {});
-      const seconds = exists(limitFile) ? readJson(limitFile).seconds : Math.max(3600, 15 * (Number.isFinite(budget.suiteSeconds) && budget.suiteSeconds > 0 ? budget.suiteSeconds : 0));
-      if (!Number.isFinite(seconds) || seconds <= 0) return null;
-      return integrationReuse(record, { tree, head: j.reviewedHead, release: j.release, checks: j.checks, execution: { node: process.version, platform: process.platform, arch: process.arch, limitSeconds: seconds } });
+      const execution = checkExecution(project, j.release);
+      if (!execution) return null;
+      return integrationReuse(record, { tree, head: j.reviewedHead, release: j.release, checks: j.checks, execution });
     }
   } catch { /* No trusted matching evidence: run the candidate checks. */ }
   return null;
@@ -432,6 +447,7 @@ function hostChecks(project, at, candidate) {
   const { j } = at;
   if (!Object.keys(j.checks).length) refuse('no-checks', `release ${j.release} configures no checks`, at);
   if (JSON.stringify(checksOf(project, j.release)) !== JSON.stringify(j.checks)) refuse('checks-altered', `the checks of release ${j.release} differ from the ones pinned at launch`, at);
+  const execution = checkExecution(project, j.release);
   const wt = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-integrate-')), 'wt');
   const added = git(project, 'worktree', 'add', '-q', '--detach', wt, candidate);
   if (!added.ok) refuse('check-failed', `cannot check out the candidate: ${added.stderr.trim()}`, at);
@@ -443,7 +459,7 @@ function hostChecks(project, at, candidate) {
       const id = randomBytes(16).toString('hex');
       const output = `.harness/integration/host-checks/${j.run}/${id}.log`;
       fs.writeFileSync(path.join(project, output), outputBytes, { flag: 'wx' });
-      const record = { name, command, candidate, exitCode, durationMs, loadAverage, outputSha256, output };
+      const record = hostCheckRecord({ name, command, candidate, execution, exitCode, durationMs, loadAverage, outputSha256, output });
       fs.writeFileSync(path.join(folder, `${id}.json`), `${JSON.stringify(record, null, 2)}\n`, { flag: 'wx' });
       return record;
     });

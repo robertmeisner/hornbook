@@ -11,6 +11,7 @@ import { readRuns, rtkExercised, workflowEvidence } from './evidence.mjs';
 import { launcher } from '../components/backlog/lib/jev.mjs';
 import { spendLine } from './limits.mjs';
 import { loadManifest } from './manifest.mjs';
+import { PROVIDER_CLI } from './provider-cli.mjs';
 import { deepseekRelease, onDeepseek, readModelSet, readModels } from './models.mjs';
 import { JEV_MARKER, liveSkips, readActive, readLedger, readLocal, releasePath, trackedCodexHook, verify } from './project.mjs';
 import { toolInstalled, toolPath } from './tools.mjs';
@@ -376,10 +377,10 @@ export function cliStep(running) {
 function providerSteps({ providers, deepseek, probe, env }) {
   const items = [];
   const has = (p) => providers.includes(p);
-  if (has('claude') && !probe.onPath('claude')) items.push(nextStep('claude-cli', 'Claude Code CLI is not installed', 'the project runs AI steps on Claude Code', 'person', 'npm install -g @anthropic-ai/claude-code', 'claude --version'));
+  if (has('claude') && !probe.onPath('claude')) items.push(nextStep('claude-cli', PROVIDER_CLI.claude.title, 'the project runs AI steps on Claude Code', 'person', PROVIDER_CLI.claude.install, 'claude --version'));
   // A Claude-only project needs no Codex: its agent sets the model set instead of asking the person to install it.
   const codexWhy = 'the project runs AI steps on Codex (a project that runs on Claude Code only sets "modelSet": "claude-only" in harness.json instead, then hb build --bump patch and hb apply)';
-  if (has('codex') && !probe.onPath('codex')) items.push(nextStep('codex-cli', 'Codex CLI is not installed', codexWhy, 'person', 'npm install -g @openai/codex', 'codex --version'));
+  if (has('codex') && !probe.onPath('codex')) items.push(nextStep('codex-cli', PROVIDER_CLI.codex.title, codexWhy, 'person', PROVIDER_CLI.codex.install, 'codex --version'));
   if (has('claude') && !deepseek && probe.onPath('claude') && !probe.auth().claude) items.push(nextStep('claude-login', 'Claude Code is not signed in', 'the project runs AI steps on Claude Code', 'person', 'claude auth login', 'claude auth status reports "loggedIn": true'));
   if (has('codex') && probe.onPath('codex') && !probe.auth().codex) items.push(nextStep('codex-login', 'Codex is not signed in', codexWhy, 'person', 'codex login', 'codex login status reports logged in'));
   if (deepseek && !(env.DEEPSEEK_API_KEY ?? '').trim()) items.push(nextStep('deepseek-key', 'DEEPSEEK_API_KEY is not set', 'every AI step is mapped to DeepSeek', 'person', 'set DEEPSEEK_API_KEY in the shell profile or the system environment, not in a file', 'hb doctor reports no deepseek-key'));

@@ -1420,10 +1420,17 @@ export const finalRun = (record) => record.status === 'completed' || record.stat
 
 // The one path that verifies a finished run and records its receipts, for hb run, --check and --wait. It runs under the
 // run's record lock, so concurrent calls record once: the second one verifies and writes a batch that adds nothing.
-async function verifyAndRecord(project, runId, workflow, { actor, trustedId, message, records = true, digest, lock, filingExec } = {}) {
+async function verifyAndRecord(project, runId, workflow, opts = {}) {
+  const pieces = await recordPieces(project, runId, workflow, opts);
+  return finishRecord(project, pieces, opts.filingExec);
+}
+
+// The recording pass alone: verify, write the receipts and collect suggestions under the run's record lock. The
+// retrospective is not part of it, so a caller that takes the lock around a status read can release it before the
+// retrospective's filing call, which may take minutes.
+async function recordPieces(project, runId, workflow, { actor, trustedId, message, records = true, digest, lock, filingExec } = {}) {
   // Suggestions share the record lock so concurrent checks cannot file or note the same item twice.
-  // The retrospective runs after release, including for confirmed adjudications but not inspections.
-  const { result, record, retro, stepsError, suggestions } = await withRecordLock(project, runId, () => {
+  return withRecordLock(project, runId, () => {
     const record = verifyRun(project, runId, workflow, { actor });
     if (workflow === ADJUDICATE) {
       if (digest === undefined) return { result: { ...record, recorded: null, proposal: inspectProposal(record) }, record, retro: false };
@@ -1435,8 +1442,12 @@ async function verifyAndRecord(project, runId, workflow, { actor, trustedId, mes
     return { result: { ...record, recorded }, record, retro: true, stepsError: stepRows(project, record),
         suggestions: finalRun(record) ? fileSuggestions(project, record, { runTask: filer(project, filingExec) }) : null };
   }, lock);
-  // A step row that could not be written is the retrospective's failure; the verdict and receipts above stand.
-  // Suggestions follow the same rule: only a final run is read, and their failure never changes the verdict.
+}
+
+// The retrospective runs after release, including for confirmed adjudications but not inspections. A step row that could
+// not be written is the retrospective's failure; the verdict and receipts above stand. Suggestions follow the same rule:
+// only a final run is read, and their failure never changes the verdict.
+function finishRecord(project, { result, record, retro, stepsError, suggestions }, filingExec) {
   return retro ? {
     ...result,
     retrospective: stepsError ? failedRetrospective(stepsError) : afterRun(project, { record, runTask: filer(project, filingExec) }),
@@ -1463,9 +1474,10 @@ async function settle(project, runId, ms = 60000) {
 
 // Re-checks a settled run; a running run is reported without recording anything. The status is re-read under the run's
 // record lock, the lock recovery also takes: a check cannot record a run while a continuation is starting, and a
-// continuation cannot start under a check that is recording.
+// continuation cannot start under a check that is recording. The retrospective runs after the lock is released, so its
+// filing call never holds up a recovery.
 export async function checkRun(project, runId, actor, { digest, reconcile, close, lock, filingExec } = {}) {
-  return withRecordLock(project, runId, async () => {
+  const settled = await withRecordLock(project, runId, async () => {
     const detail = archonJson(project, ['workflow', 'get', runId], STATUS_READ_MS);
     if (reconcile && detail.workflow_name !== INTEGRATE) throw new Error(`--reconcile applies only to ${INTEGRATE} runs; ${runId} is ${detail.workflow_name}`);
     if (close && detail.workflow_name !== INTEGRATE) throw new Error(`--close applies only to ${INTEGRATE} runs; ${runId} is ${detail.workflow_name}`);
@@ -1474,20 +1486,21 @@ export async function checkRun(project, runId, actor, { digest, reconcile, close
       if (detail.workflow_name === INTEGRATE) throw new Refusal('digest-refused', `--digest confirms only ${ADJUDICATE} runs; ${runId} is ${INTEGRATE}; nothing finished`);
       throw new Error(`--digest confirms only ${ADJUDICATE} runs; ${runId} is ${detail.workflow_name}`);
     }
-    if (close) return closeIntegrate(project, runId, actor);
-    if (ACTIVE.includes(detail.status)) return { run: runId, status: detail.status, workflow: detail.workflow_name, verdict: 'running', problems: [], recorded: null };
+    if (close) return { result: await closeIntegrate(project, runId, actor) };
+    if (ACTIVE.includes(detail.status)) return { result: { run: runId, status: detail.status, workflow: detail.workflow_name, verdict: 'running', problems: [], recorded: null } };
     // An ownerless source run that a later run adopted is history: its continuation is checked, not recorded again.
     const continuation = detail.workflow_name === 'harness-task' ? continuationOf(project, runId) : null;
     if (continuation?.recovery === 'adopt' && continuation.continuedBy) {
-      return { run: runId, status: detail.status, workflow: detail.workflow_name, verdict: 'continued', continuedBy: continuation.continuedBy,
+      return { result: { run: runId, status: detail.status, workflow: detail.workflow_name, verdict: 'continued', continuedBy: continuation.continuedBy,
         problems: [], recorded: null,
-        message: `hb: run ${runId} was adopted by run ${continuation.continuedBy}; check that run with: hb run --check ${continuation.continuedBy} --as ${actor}` };
+        message: `hb: run ${runId} was adopted by run ${continuation.continuedBy}; check that run with: hb run --check ${continuation.continuedBy} --as ${actor}` } };
     }
-    if (detail.workflow_name === INTEGRATE) return finishIntegrate(project, runId, actor, { reconcile });
+    if (detail.workflow_name === INTEGRATE) return { result: await finishIntegrate(project, runId, actor, { reconcile }) };
     // The task to deliver comes from Archon's record of the run message hb built, not from a file inside the run.
     const trustedId = String(detail.user_message ?? '').trim().match(/^Backlog task (\S+) /)?.[1] ?? null;
-    return verifyAndRecord(project, runId, detail.workflow_name, { actor, trustedId, message: detail.user_message, digest, lock, filingExec });
+    return { pieces: await recordPieces(project, runId, detail.workflow_name, { actor, trustedId, message: detail.user_message, digest, lock, filingExec }) };
   }, lock);
+  return settled.pieces ? finishRecord(project, settled.pieces, filingExec) : settled.result;
 }
 
 // The launch line hb run --detach wrote for a run (or for a launch), from .harness/runs.jsonl: the last one that matches.

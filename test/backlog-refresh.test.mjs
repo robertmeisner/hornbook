@@ -1,0 +1,403 @@
+// DH-644: hb task refresh brings a stale task branch up to origin's task-specific integration target after a release.
+// Every remote here is a disposable local repository; none of these tests reaches the project's own origin.
+import { after, describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { advance, fixtures, git, ledgerTip, makeReady, refine, setup, snapshot, task } from './backlog-helpers.mjs';
+
+const ID = 'DH-1';
+const BRANCH = `hb/task/${ID}`;
+const LEDGER = '.harness/ledger.json';
+const ACTIVE = '.harness/active.json';
+
+function writeRelease(dir, release) {
+  fs.mkdirSync(path.join(dir, '.harness'), { recursive: true });
+  fs.writeFileSync(path.join(dir, LEDGER), `${JSON.stringify({ release, files: {} })}\n`);
+}
+
+function commitAll(dir, message) {
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-qm', message);
+  return git(dir, 'rev-parse', 'HEAD');
+}
+
+// The release this checkout activates; excluded so a later commit -a on main does not carry it.
+function setActive(project, release) {
+  const exclude = path.join(project, '.git/info/exclude');
+  fs.mkdirSync(path.dirname(exclude), { recursive: true });
+  fs.appendFileSync(exclude, `${ACTIVE}\n`);
+  fs.writeFileSync(path.join(project, ACTIVE), `${JSON.stringify({ release, history: [] })}\n`);
+}
+
+// A commit of its own on the task branch, the way an implementer's work arrives.
+function commitWork(project, file = 'work.txt') {
+  git(project, 'fetch', '-q', 'origin');
+  git(project, 'checkout', '-q', '-B', 'work', `origin/${BRANCH}`);
+  fs.writeFileSync(path.join(project, file), 'task work\n');
+  commitAll(project, 'task work');
+  git(project, 'push', '-q', 'origin', `HEAD:refs/heads/${BRANCH}`);
+  git(project, 'checkout', '-q', 'main');
+}
+
+// The task branch and main hold rel-1, the branch has its own commit, main has moved to rel-2, and rel-2 is active.
+function buildStale() {
+  const p = fixtures.claimed();
+  const { project } = p;
+  writeRelease(project, 'rel-1');
+  commitAll(project, 'release rel-1');
+  git(project, 'push', '-q', 'origin', 'main');
+  git(project, 'push', '-q', 'origin', `main:refs/heads/${BRANCH}`);
+  commitWork(project);
+  writeRelease(project, 'rel-2');
+  commitAll(project, 'release rel-2');
+  git(project, 'push', '-q', 'origin', 'main');
+  git(project, 'fetch', '-q', 'origin');
+  setActive(project, 'rel-2');
+  return p;
+}
+const stale = () => snapshot('refresh stale', buildStale);
+
+// main never reaches rel-2: the target lacks the active release.
+function buildStaleTarget() {
+  const p = fixtures.claimed();
+  const { project } = p;
+  writeRelease(project, 'rel-1');
+  commitAll(project, 'release rel-1');
+  git(project, 'push', '-q', 'origin', 'main');
+  git(project, 'push', '-q', 'origin', `main:refs/heads/${BRANCH}`);
+  commitWork(project);
+  git(project, 'fetch', '-q', 'origin');
+  setActive(project, 'rel-2');
+  return p;
+}
+const staleTarget = () => snapshot('refresh stale target', buildStaleTarget);
+
+// The task's integration is the non-default branch "release": main stays at rel-1 while release moves to rel-2.
+function buildOtherTarget() {
+  const p = setup();
+  const { project } = p;
+  git(project, 'push', '-q', 'origin', 'main:refs/heads/release');
+  refine(project, ID, 'claude:coord', { integration: 'release' });
+  makeReady(project, ID);
+  task(project, ['claim', ID], { as: 'codex:w1' });
+  writeRelease(project, 'rel-1');
+  commitAll(project, 'release rel-1');
+  for (const ref of ['main', 'release', `refs/heads/${BRANCH}`]) git(project, 'push', '-q', 'origin', `main:${ref}`);
+  commitWork(project);
+  git(project, 'checkout', '-q', '-B', 'release', 'origin/release');
+  writeRelease(project, 'rel-2');
+  commitAll(project, 'release rel-2');
+  git(project, 'push', '-q', 'origin', 'release');
+  git(project, 'checkout', '-q', 'main');
+  git(project, 'fetch', '-q', 'origin');
+  setActive(project, 'rel-2');
+  return p;
+}
+const otherTarget = () => snapshot('refresh other target', buildOtherTarget);
+
+// A claim taken after rel-1: the branch is still at rel-1 with no work of its own, so the task stays IMPLEMENTING.
+function buildJustClaimed() {
+  const p = fixtures.ready();
+  const { project } = p;
+  writeRelease(project, 'rel-1');
+  commitAll(project, 'release rel-1');
+  git(project, 'push', '-q', 'origin', 'main');
+  task(project, ['claim', ID], { as: 'codex:w1' });
+  writeRelease(project, 'rel-2');
+  commitAll(project, 'release rel-2');
+  git(project, 'push', '-q', 'origin', 'main');
+  git(project, 'fetch', '-q', 'origin');
+  setActive(project, 'rel-2');
+  return p;
+}
+const justClaimed = () => snapshot('refresh just claimed', buildJustClaimed);
+
+// The branch already names the active release: there is nothing to refresh.
+function buildFresh() {
+  const p = fixtures.claimed();
+  const { project } = p;
+  writeRelease(project, 'rel-2');
+  commitAll(project, 'release rel-2');
+  git(project, 'push', '-q', 'origin', 'main');
+  git(project, 'push', '-q', 'origin', `main:refs/heads/${BRANCH}`);
+  git(project, 'fetch', '-q', 'origin');
+  setActive(project, 'rel-2');
+  return p;
+}
+const fresh = () => snapshot('refresh fresh', buildFresh);
+
+// Both sides change app.txt after rel-1: the merge conflicts and no branch may move.
+function buildConflict() {
+  const p = fixtures.claimed();
+  const { project } = p;
+  writeRelease(project, 'rel-1');
+  commitAll(project, 'release rel-1');
+  git(project, 'push', '-q', 'origin', 'main');
+  git(project, 'push', '-q', 'origin', `main:refs/heads/${BRANCH}`);
+  commitWork(project, 'app.txt');
+  fs.appendFileSync(path.join(project, 'app.txt'), 'release edit\n');
+  writeRelease(project, 'rel-2');
+  commitAll(project, 'release rel-2');
+  git(project, 'push', '-q', 'origin', 'main');
+  git(project, 'fetch', '-q', 'origin');
+  setActive(project, 'rel-2');
+  return p;
+}
+const conflict = () => snapshot('refresh conflict', buildConflict);
+
+// A branch cut before any release commit has no ledger to compare.
+function buildNoBranchLedger() {
+  const p = fixtures.claimed();
+  const { project } = p;
+  writeRelease(project, 'rel-1');
+  commitAll(project, 'release rel-1');
+  git(project, 'push', '-q', 'origin', 'main');
+  commitWork(project);
+  writeRelease(project, 'rel-2');
+  commitAll(project, 'release rel-2');
+  git(project, 'push', '-q', 'origin', 'main');
+  git(project, 'fetch', '-q', 'origin');
+  setActive(project, 'rel-2');
+  return p;
+}
+const noBranchLedger = () => snapshot('refresh no branch ledger', buildNoBranchLedger);
+
+// A task taken through integration first; main then moves to the next release.
+function buildAt(stage) {
+  const p = fixtures.claimed();
+  const { project } = p;
+  writeRelease(project, 'rel-1');
+  commitAll(project, 'release rel-1');
+  git(project, 'push', '-q', 'origin', 'main');
+  advance(project, ID, stage);
+  git(project, 'checkout', '-q', 'main');
+  writeRelease(project, 'rel-2');
+  commitAll(project, 'release rel-2');
+  git(project, 'push', '-q', 'origin', 'main');
+  git(project, 'fetch', '-q', 'origin');
+  setActive(project, 'rel-2');
+  return p;
+}
+const atVerify = () => snapshot('refresh verify', () => buildAt('VERIFY'));
+const atAcceptance = () => snapshot('refresh acceptance', () => buildAt('ACCEPTANCE'));
+const atDone = () => snapshot('refresh done', () => buildAt('DONE'));
+
+// The temporary worktrees this test process's refreshes create, named hb-refresh-<id>-<pid>-<hex>.
+const refreshDirs = () => fs.readdirSync(os.tmpdir())
+  .filter((name) => name.startsWith('hb-refresh-') && name.includes(`-${process.pid}-`))
+  .map((name) => path.join(os.tmpdir(), name));
+after(() => { for (const dir of refreshDirs()) fs.rmSync(dir, { recursive: true, force: true }); });
+
+const branches = (p) => ({
+  branch: git(p.project, 'branch', '--show-current'),
+  head: git(p.project, 'rev-parse', 'HEAD'),
+  status: git(p.project, 'status', '--porcelain'),
+  worktrees: git(p.project, 'worktree', 'list', '--porcelain'),
+  ledger: ledgerTip(p.remote),
+});
+const originHead = (p) => git(p.project, 'rev-parse', `origin/${BRANCH}`);
+const releaseOn = (p, ref) => JSON.parse(git(p.project, 'show', `${ref}:${LEDGER}`)).release;
+
+describe('hb task refresh', () => {
+  test('merges the integration target into a stale task branch and pushes it without force, preserving the caller', () => {
+    const p = stale();
+    const { project } = p;
+    fs.appendFileSync(path.join(project, 'app.txt'), 'uncommitted edit\n');
+    const before = branches(p);
+    const baseline = task(project, ['status', ID, '--json', '--no-fetch']).claim.baseline;
+    const oldHead = originHead(p);
+
+    const out = task(project, ['refresh', ID, '--json'], { as: 'codex:w1' });
+
+    assert.equal(out.stage, 'REVIEW');
+    assert.equal(out.outcome, 'pushed');
+    assert.deepEqual(out.release, { from: 'rel-1', to: 'rel-2' });
+    assert.equal(out.from, oldHead);
+    const newHead = originHead(p);
+    assert.notEqual(newHead, oldHead);
+    assert.doesNotThrow(() => git(project, 'merge-base', '--is-ancestor', oldHead, newHead));
+    assert.equal(out.to, newHead);
+    assert.equal(releaseOn(p, `origin/${BRANCH}`), 'rel-2');
+    assert.equal(git(project, 'show', `origin/${BRANCH}:work.txt`), 'task work');
+
+    // The caller's checkout, working tree, worktrees and ledger are exactly as they were.
+    assert.deepEqual(branches(p), before);
+    assert.equal(task(project, ['status', ID, '--json', '--no-fetch']).claim.baseline, baseline);
+    assert.deepEqual(refreshDirs(), []);
+  });
+
+  test('fast-forwards a claimed branch with no work yet (IMPLEMENTING)', () => {
+    const p = justClaimed();
+    const oldHead = originHead(p);
+    const out = task(p.project, ['refresh', ID, '--json'], { as: 'codex:w1' });
+
+    assert.equal(out.stage, 'IMPLEMENTING');
+    assert.equal(out.outcome, 'pushed');
+    assert.deepEqual(out.release, { from: 'rel-1', to: 'rel-2' });
+    assert.equal(originHead(p), out.to);
+    assert.equal(releaseOn(p, `origin/${BRANCH}`), 'rel-2');
+    assert.doesNotThrow(() => git(p.project, 'merge-base', '--is-ancestor', oldHead, out.to));
+  });
+
+  test('uses the task integration branch rather than main', () => {
+    const p = otherTarget();
+    const mainHead = git(p.project, 'rev-parse', 'origin/main');
+    const out = task(p.project, ['refresh', ID, '--json'], { as: 'codex:w1' });
+
+    assert.equal(out.outcome, 'pushed');
+    assert.equal(out.integration, 'release');
+    assert.equal(releaseOn(p, `origin/${BRANCH}`), 'rel-2');
+    assert.doesNotThrow(() => git(p.project, 'merge-base', '--is-ancestor', 'origin/release', `origin/${BRANCH}`));
+    // main never held rel-2, so a refresh that used main would have refused; it is untouched either way.
+    assert.equal(git(p.project, 'rev-parse', 'origin/main'), mainHead);
+  });
+
+  test('refuses with guidance when the target lacks the active release', () => {
+    const p = staleTarget();
+    const head = originHead(p);
+    const err = task(p.project, ['refresh', ID], { as: 'codex:w1', fail: true });
+
+    assert.match(err, /origin\/main names rel-1/);
+    assert.match(err, /active release is rel-2/);
+    assert.match(err, /nothing was merged/);
+    assert.equal(originHead(p), head);
+    assert.deepEqual(refreshDirs(), []);
+  });
+
+  test('reports a branch that already names the active release as a no-op', () => {
+    const p = fresh();
+    const head = originHead(p);
+    const out = task(p.project, ['refresh', ID, '--json'], { as: 'codex:w1' });
+
+    assert.equal(out.outcome, 'no-op');
+    assert.equal(out.release, 'rel-2');
+    assert.equal(out.head, head);
+    assert.equal(originHead(p), head);
+    assert.deepEqual(refreshDirs(), []);
+  });
+
+  test('refuses an actor who is neither the claimant, the coordinator nor the PO', () => {
+    const p = stale();
+    const before = branches(p);
+    const head = originHead(p);
+    const err = task(p.project, ['refresh', ID], { as: 'claude:other', fail: true });
+
+    assert.match(err, /claude:other may not push hb\/task\/DH-1/);
+    assert.match(err, /codex:w1/);
+    assert.match(err, /claude:coord/);
+    assert.match(err, /human:robert/);
+    assert.match(err, /--no-push/);
+    assert.equal(originHead(p), head);
+    assert.deepEqual(branches(p), before);
+    assert.deepEqual(refreshDirs(), []);
+  });
+
+  test('a conflict changes no branch and names the files and the manual route', () => {
+    const p = conflict();
+    const before = branches(p);
+    const err = task(p.project, ['refresh', ID], { as: 'codex:w1', fail: true });
+
+    assert.match(err, /conflicts in app\.txt/);
+    assert.match(err, /nothing was pushed and hb\/task\/DH-1 is unchanged/);
+    assert.match(err, /git worktree add --detach/);
+    assert.match(err, /merge --no-edit origin\/main/);
+    assert.match(err, /resolve the conflicting files/);
+    assert.match(err, /push origin HEAD:refs\/heads\/hb\/task\/DH-1/);
+    assert.deepEqual(branches(p), before);
+    assert.deepEqual(refreshDirs(), []);
+  });
+
+  test('a target that cannot be fetched is reported and changes nothing', () => {
+    const p = otherTarget();
+    const head = originHead(p);
+    // A ref file naming a commit the remote does not have: ls-remote lists it, the fetch refuses it.
+    fs.writeFileSync(path.join(p.remote, 'refs/heads/release'), `${'1'.repeat(40)}\n`);
+    const err = task(p.project, ['refresh', ID], { as: 'codex:w1', fail: true });
+
+    assert.match(err, /cannot fetch release from origin/);
+    assert.match(err, /nothing was merged/);
+    assert.equal(originHead(p), head);
+    assert.deepEqual(refreshDirs(), []);
+  });
+
+  test('a push failure leaves origin unchanged and keeps the merged worktree', () => {
+    const p = stale();
+    const head = originHead(p);
+    const lock = path.join(p.remote, 'refs/heads', `${BRANCH}.lock`);
+    fs.mkdirSync(path.dirname(lock), { recursive: true });
+    fs.writeFileSync(lock, '');
+    try {
+      const err = task(p.project, ['refresh', ID], { as: 'codex:w1', fail: true });
+
+      assert.match(err, /pushed nothing/);
+      assert.match(err, /origin\/hb\/task\/DH-1 is unchanged/);
+      assert.match(err, /push origin HEAD:refs\/heads\/hb\/task\/DH-1/);
+      assert.equal(originHead(p), head);
+      const kept = refreshDirs();
+      assert.equal(kept.length, 1);
+      assert.ok(err.includes(kept[0]));
+      assert.equal(JSON.parse(fs.readFileSync(path.join(kept[0], LEDGER), 'utf8')).release, 'rel-2');
+      // Remove it the way the message says to, so the fixture is not left with a registered worktree.
+      git(p.project, 'worktree', 'remove', '--force', kept[0]);
+      assert.deepEqual(refreshDirs(), []);
+    } finally {
+      fs.rmSync(lock, { force: true });
+    }
+  });
+
+  test('missing release data is reported without a merge', () => {
+    const noActive = stale();
+    fs.rmSync(path.join(noActive.project, ACTIVE));
+    const head = originHead(noActive);
+    const missingActive = task(noActive.project, ['refresh', ID], { as: 'codex:w1', fail: true });
+    assert.match(missingActive, /cannot read the active release/);
+    assert.equal(originHead(noActive), head);
+
+    const noLedger = noBranchLedger();
+    const noLedgerHead = originHead(noLedger);
+    const missingLedger = task(noLedger.project, ['refresh', ID], { as: 'codex:w1', fail: true });
+    assert.match(missingLedger, /has no readable \.harness\/ledger\.json/);
+    assert.equal(originHead(noLedger), noLedgerHead);
+    assert.deepEqual(refreshDirs(), []);
+  });
+
+  test('--no-push keeps the merge, changes origin and prints the push command', () => {
+    const p = stale();
+    const head = originHead(p);
+    const text = task(p.project, ['refresh', ID, '--no-push'], { as: 'codex:w1' });
+
+    assert.match(text, /nothing was pushed/);
+    assert.match(text, /git -C ".*" push origin HEAD:refs\/heads\/hb\/task\/DH-1/);
+    assert.equal(originHead(p), head);
+    const kept = refreshDirs();
+    assert.equal(kept.length, 1);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(kept[0], LEDGER), 'utf8')).release, 'rel-2');
+    assert.equal(fs.readFileSync(path.join(kept[0], 'work.txt'), 'utf8').trim(), 'task work');
+    git(p.project, 'worktree', 'remove', '--force', kept[0]);
+    assert.deepEqual(refreshDirs(), []);
+  });
+
+  for (const [stage, build] of [['VERIFY', atVerify], ['ACCEPTANCE', atAcceptance], ['DONE', atDone]]) {
+    test(`a task at ${stage} is unchanged and reported as integrating as it is`, () => {
+      const p = build();
+      const before = branches(p);
+      const text = task(p.project, ['refresh', ID], { as: 'codex:w1' });
+
+      assert.match(text, new RegExp(`${ID} is ${stage}; it integrates as it is`));
+      assert.match(text, /A merge would send it back to REVIEW/);
+      assert.deepEqual(branches(p), before);
+      assert.deepEqual(refreshDirs(), []);
+    });
+  }
+
+  test('an ineligible stage is reported without a merge', () => {
+    const p = fixtures.ready();
+    const text = task(p.project, ['refresh', ID], { as: 'codex:w1' });
+
+    assert.match(text, /is READY; a task branch is refreshed only at IMPLEMENTING or REVIEW/);
+    assert.match(text, /nothing was merged/);
+    assert.deepEqual(refreshDirs(), []);
+  });
+});

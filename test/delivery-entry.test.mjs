@@ -32,6 +32,7 @@ function fixture({
   stage = 'IMPLEMENTING', claim = 'codex:worker', coordinator = 'codex:worker', owner = 'human:owner',
   journals = [], active = [], sourceOutcome = 'pushed', sourceVerdict = 'passed', finalStage = 'ACCEPTANCE',
   history, delegated = true, receipts = {}, deliveryRuns = [], fastLane = null, resume: resumeResult, recover: recoverResult, admission = 'coordinator confirmed the project instruction and capacity',
+  status: derived = {},
 } = {}) {
   const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-'));
   fs.mkdirSync(path.join(project, '.git'));
@@ -47,7 +48,7 @@ function fixture({
     task: (_project, args) => {
       if (args[0] === 'show') return { ledger: LEDGER, version: 'v', meta: { coordinator, po: 'human:po', owner }, sections: { acceptance: 'criteria' } };
       if (args[0] === 'history') return { ledger: LEDGER, history: args[args.indexOf('--task') + 1] === '*' ? globalRows : rows };
-      return { ledger: LEDGER, version: 'v', stage: current, fastLane, claim: claim && { actor: { id: claim } }, open: { task: [], code: [] }, children: [] };
+      return { ledger: LEDGER, version: 'v', stage: current, fastLane, claim: claim && { actor: { id: claim } }, open: { task: [], code: [] }, children: [], ...derived };
     },
     runs: () => ({ runs: active, total: active.length }),
     readJournals: () => journals,
@@ -1041,4 +1042,83 @@ test('a passing fast lane review with advice directs the coordinator to adjudica
   const again = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.match(again.reason, /hb run harness-adjudicate/);
   assert.deepEqual(f.calls, ['harness-task']);
+});
+
+const batchBaseline = 'b'.repeat(40);
+const reviewStatus = (reason = `no review covering the batch from ${batchBaseline}`) => ({
+  batchBaseline, reviewedHead: null, gates: [{ into: 'VERIFY', ok: false, reasons: [reason] }],
+});
+
+test('a REVIEW task whose batch has no independent review names the harness-task next command', async () => {
+  const f = fixture({ stage: 'REVIEW', status: reviewStatus() });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, new RegExp(`hb run harness-task --task DH-1 --as codex:worker`));
+  assert.equal(result.nextAction, 'hb run harness-task --task DH-1 --as codex:worker');
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(f.resumed, []);
+});
+
+test('a REVIEW task with an unsettled source attempt directs recovery and suggests no new run', async () => {
+  const runReceipt = 'receipts/DH-1/run/blocked.json';
+  const cases = [
+    { name: 'active', config: { active: [{ id: 'active-run', status: 'running', workflow_name: 'harness-task', user_message: 'Backlog task DH-1 (version v): task' }] }, run: 'active-run' },
+    { name: 'paused', config: { active: [{ id: 'paused-run', status: 'paused', workflow_name: 'harness-task', user_message: 'Backlog task DH-1 (version v): task' }] }, run: 'paused-run' },
+    { name: 'unrecorded', config: { active: [{ id: 'lost-run', status: 'completed', workflow_name: 'harness-task', user_message: 'Backlog task DH-1 (version v): task' }] }, run: 'lost-run' },
+    { name: 'blocked', config: {
+      deliveryRuns: [{ run: 'blocked-run', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-1' } }],
+      history: [{ task: 'DH-1', type: 'run', receipt: runReceipt }],
+      receipts: { [runReceipt]: { task: 'DH-1', type: 'run', run: 'blocked-run', verdict: 'blocked', delivery: { outcome: 'refused', reason: 'review found a blocker' } } },
+    }, run: 'blocked-run' },
+  ];
+  for (const { name, config, run } of cases) {
+    const f = fixture({ stage: 'REVIEW', status: reviewStatus(), ...config });
+    const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+    assert.equal(result.outcome, 'blocked', name);
+    assert.match(result.reason, new RegExp(`unresolved source attempt .*${run}`), name);
+    assert.doesNotMatch(result.reason, /hb run harness-task --task DH-1/, name);
+    assert.deepEqual(f.calls, [], name);
+    assert.deepEqual(f.resumed, [], name);
+  }
+});
+
+test('a REVIEW task with an unfinished integration directs its journal recovery, not a new run', async () => {
+  const f = fixture({ stage: 'REVIEW', status: reviewStatus(),
+    journals: [{ j: { task: 'DH-1', phase: 'checked', run: 'int-1', launch: 'l1', integration: 'main' } }] });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /unfinished integration: int-1/);
+  assert.doesNotMatch(result.reason, /hb run harness-task --task DH-1/);
+  assert.deepEqual(f.calls, []);
+});
+
+test('a REVIEW task resumes its one recorded source attempt before naming a new review run', async () => {
+  const f = fixture({ stage: 'REVIEW', status: reviewStatus(),
+    deliveryRuns: [{ run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }],
+    resume: (runId) => ({ run: runId, verdict: 'running', status: 'running' }) });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /hb run --wait run-8 --as codex:worker/);
+  assert.doesNotMatch(result.reason, /hb run harness-task --task DH-1/);
+  assert.deepEqual(f.resumed, ['run-8']);
+  assert.deepEqual(f.calls, []);
+});
+
+test('other REVIEW blocks and separately claimed work keep their refusal', async () => {
+  const otherReason = fixture({ stage: 'REVIEW', status: reviewStatus('accepted findings need independent repair evidence: receipts/DH-1/review/01.json#F1') });
+  const untouched = await deliver(otherReason.project, 'DH-1', 'codex:worker', otherReason.deps);
+  assert.equal(untouched.outcome, 'blocked');
+  assert.equal(untouched.reason, 'task needs a different action before delivery');
+  assert.equal(untouched.nextAction, undefined);
+  assert.deepEqual(otherReason.calls, []);
+
+  const claimed = fixture({ stage: 'REVIEW', status: reviewStatus(), claim: 'codex:other' });
+  const claimResult = await deliver(claimed.project, 'DH-1', 'codex:worker', claimed.deps);
+  assert.match(claimResult.reason, /actor does not hold the task claim/);
+  assert.deepEqual(claimed.calls, []);
+
+  const authority = fixture({ stage: 'REVIEW', status: reviewStatus(), coordinator: 'codex:other' });
+  const authorityResult = await deliver(authority.project, 'DH-1', 'codex:worker', authority.deps);
+  assert.match(authorityResult.reason, /actor is not the task coordinator or PO/);
+  assert.deepEqual(authority.calls, []);
 });

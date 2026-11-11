@@ -9,7 +9,7 @@ import { initProject } from './edit.mjs';
 import { readRuns } from './evidence.mjs';
 import { loadManifest } from './manifest.mjs';
 import { install, readActive, readLedger, readPending, readRelease, syncLocal, verify } from './project.mjs';
-import { exists, git, readJson, writeJson } from './util.mjs';
+import { exists, git, readJson, walk, writeJson } from './util.mjs';
 import { toolInstalled } from './tools.mjs';
 
 export function adoptBacklog(dir) {
@@ -35,6 +35,82 @@ function neverActivated(project, id) {
     const runs = readRuns(path.join(project, '.harness/runs.jsonl'));
     return runs.malformed === 0 && !runs.lines.some((line) => line?.release === id);
   } catch { return false; }
+}
+
+// The state files a later apply or a fresh worktree reads, besides the release's own files in the ledger.
+const SETUP_STATE = ['harness.json', 'harness.lock.json', '.harness/.gitignore', '.harness/active.json', '.harness/ledger.json'];
+
+// Repo-relative paths Git reports as changed against HEAD or the index, staged and unstaged, each untracked file
+// under its own name, mapped to its two status letters. With -z Git never quotes a path, so spaces, metacharacters
+// and leading dashes survive.
+function changedPaths(project) {
+  const res = git(project, 'status', '--porcelain', '-z', '--untracked-files=all');
+  if (!res.ok) return new Map();
+  const parts = res.stdout.split('\0');
+  const out = new Map();
+  for (let i = 0; i < parts.length; i++) {
+    const entry = parts[i];
+    if (entry.length < 4) continue;
+    const xy = entry.slice(0, 2);
+    out.set(entry.slice(3), xy);
+    // A rename or copy names its source in the next entry. A renamed source is gone, so it stages like a deletion.
+    if (/^[RC]/.test(xy)) out.set(parts[++i], xy[0] === 'R' ? 'D ' : xy);
+  }
+  return out;
+}
+
+// The paths a ledger names, from a commit or the index; an absent or unreadable ledger names nothing.
+function ledgerPaths(project, ref) {
+  const res = git(project, 'show', `${ref}:.harness/ledger.json`);
+  if (!res.ok) return [];
+  try { return Object.keys(JSON.parse(res.stdout).files ?? {}); } catch { return []; }
+}
+
+// The active release payload is ignored by `.harness/.gitignore`, so it is outstanding until force-added and committed.
+function payloadChanged(project, rel, changed) {
+  const tracked = new Set(git(project, 'ls-files', '-z', '--', `:(literal)${rel}`).stdout.split('\0').filter(Boolean));
+  return walk(path.join(project, rel)).some((f) => !tracked.has(`${rel}/${f}`) || changed.has(`${rel}/${f}`));
+}
+
+const SHELL_SAFE = /^[A-Za-z0-9_./@+=,:-]+$/;
+const shellArg = (arg) => (SHELL_SAFE.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`);
+
+// A literal pathspec, so a `*`, `?`, `[` or leading `:` in a project path never widens the staging command.
+function stagingCommands(paths, release) {
+  const literal = (rel) => `:(literal)${rel}`;
+  const commands = [];
+  if (paths.length) commands.push(`git add -A -- ${paths.map((rel) => shellArg(literal(rel))).join(' ')}`);
+  if (release) commands.push(`git add -f -- ${shellArg(literal(release))}`);
+  return commands;
+}
+
+// What a fresh worktree needs from this checkout: the release's files, the state apply writes, the active release
+// payload, and the removals an earlier activation made. HEAD and index ledgers still name a removal after a no-op.
+function applySetup(project) {
+  const id = readActive(project).release;
+  const owned = new Set(Object.keys(readLedger(project).files ?? {}));
+  const changed = changedPaths(project);
+  const paths = new Set([...owned, ...SETUP_STATE].filter((rel) => changed.has(rel)));
+  const removals = new Set();
+  for (const rel of [...ledgerPaths(project, 'HEAD'), ...ledgerPaths(project, ':0')]) {
+    if (owned.has(rel) || exists(path.join(project, rel)) || !changed.has(rel)) continue;
+    paths.add(rel);
+    removals.add(rel);
+  }
+  const payload = id && `.harness/releases/${id}`;
+  const release = payload && exists(path.join(project, payload)) && payloadChanged(project, payload, changed) ? payload : null;
+  const branch = git(project, 'symbolic-ref', '--quiet', '--short', 'HEAD');
+  const sorted = [...paths].sort();
+  // A removal already staged has nothing left to add, and Git refuses an explicit path that matches no file.
+  const addable = sorted.filter((rel) => !(removals.has(rel) && changed.get(rel) === 'D '));
+  return {
+    branch: branch.ok ? branch.stdout.trim() : null,
+    detached: !branch.ok,
+    paths: sorted,
+    removals: [...removals].sort(),
+    release,
+    commands: stagingCommands(addable, release),
+  };
 }
 
 export async function applyProject(project, { force, actor, installTools = installPinnedTools, doctor = inspect } = {}) {
@@ -91,7 +167,18 @@ export async function applyProject(project, { force, actor, installTools = insta
   const restartWarning = warning();
   if (record.pending) { delete record.pending; writeJson(state, record); }
   const noop = Boolean(activation.noop && !missingTools && registeredBefore === record.registered.length && previousLocal === fs.readFileSync(localFile, 'utf8') && (hadBacklog || !exists(script)));
-  return { ...activation, noop, replaced, tools, providers: release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : []), local, backlog, restartWarning, manual, nextSteps, nextStepsNote };
+  const setup = applySetup(project);
+  return { ...activation, noop, replaced, tools, providers: release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : []), local, backlog, restartWarning, manual, nextSteps, nextStepsNote, setup };
+}
+
+function printSetup(setup) {
+  const where = setup.detached ? 'detached HEAD' : `branch ${setup.branch}`;
+  if (!setup.paths.length && !setup.release) return console.log(`Setup files to save (${where}): none.`);
+  console.log(`Setup files to save (${where}):`);
+  const removed = new Set(setup.removals);
+  for (const rel of setup.paths) console.log(`  ${removed.has(rel) ? 'removed ' : ''}${rel}`);
+  if (setup.release) console.log(`  ${setup.release} (ignored; needs -f)`);
+  for (const command of setup.commands) console.log(`  ${command}`);
 }
 
 export function printApply(result) {
@@ -105,4 +192,5 @@ export function printApply(result) {
   if (result.restartWarning) console.log(result.restartWarning);
   console.log('Manual steps:');
   for (const step of result.manual ?? []) console.log(`  ${step}`);
+  printSetup(result.setup);
 }

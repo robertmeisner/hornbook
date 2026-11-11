@@ -60,7 +60,7 @@ Node 22+, Git and Git Bash on Windows. The programs Hornbook starts run without 
 
 - **Using either agent CLI as an editor is optional.** The harness installs the same skills and policy into Claude Code and Codex, so either may be your editor.
 - **Running workflows needs the provider the active mapping names.** The shipped default runs its AI steps on Codex, so it needs Codex installed and signed in. A DeepSeek mapping, such as `deepseek-only`, needs `DEEPSEEK_API_KEY` in your environment instead of a Codex login.
-- **`hb validate` needs Claude Code**, which checks a candidate release.
+- **`hb validate` needs Claude Code**, which checks a candidate release. When `claude` cannot be started, `hb upgrade` and `hb validate` name the missing program and the fix (install it, or run `hb` from a shell that has it on the PATH); `hb upgrade` prints that cause once with the failed steps listed under it, while `hb validate` prints JSON with a `cause` field per step. A failed `hb upgrade` leaves every tracked file, including `.harness/.gitignore`, as it was.
 - Archon and RTK are pinned downloads handled by `hb apply`, `hb sync` or `hb tools`.
 
 Install `hb` once on a machine:

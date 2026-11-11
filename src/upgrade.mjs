@@ -62,7 +62,7 @@ async function checkLedger(project, active, candidate) {
 export async function upgrade(project, { only = [], bump = 'minor', activateNow = true, validate = validateRelease, locked = false, health, ignoreUnreadableRuns } = {}) {
   if (locked && only.length) throw new Error('--locked cannot be combined with component updates');
   const active = readActive(project);
-  const saved = Object.fromEntries([MANIFEST, LOCK].map((f) => [f, exists(path.join(project, f)) ? fs.readFileSync(path.join(project, f)) : null]));
+  const saved = Object.fromEntries([MANIFEST, LOCK, '.harness/.gitignore'].map((f) => [f, exists(path.join(project, f)) ? fs.readFileSync(path.join(project, f)) : null]));
   const restore = () => { for (const [f, data] of Object.entries(saved)) if (data) fs.writeFileSync(path.join(project, f), data); else fs.rmSync(path.join(project, f), { force: true }); };
   try {
     const { diff } = await lockProject(project, { refresh: !locked, only, locked });
@@ -87,7 +87,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
       restore();
       const ui = await observeUi(project, { health });
       return { release: built.id, lockDiff: diff, activated: false, failed, active: ui.active, pin: ui.pin, ui,
-        message: `${built.id} failed validation; nothing was activated, ${active.release ?? 'no release'} stays active, and harness.json and the lock are unchanged` };
+        message: `${built.id} failed validation; nothing was activated, ${active.release ?? 'no release'} stays active, and harness.json, the lock and .harness/.gitignore are unchanged` };
     }
     await checkLedger(project, active, built.dir);
     const result = install(project, built.dir, { activateNow, ignoreUnreadableRuns });
@@ -112,7 +112,10 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
 export function formatUpgrade(result) {
   const lines = [];
   for (const line of result.lockDiff ?? []) lines.push(`  ${line}`);
-  for (const f of result.failed ?? []) lines.push(`  FAIL ${f.name}: ${f.detail}`);
+  const failed = result.failed ?? [];
+  const shared = new Set(failed.map((f) => f.cause).filter((c, i, all) => c && all.indexOf(c) !== i));
+  for (const f of failed) if (!shared.has(f.cause)) lines.push(`  FAIL ${f.name}: ${f.detail}`);
+  for (const cause of shared) lines.push(`  FAIL ${cause}`, `    steps: ${failed.filter((f) => f.cause === cause).map((f) => f.name).join(', ')}`);
   lines.push(`active release: ${result.active ?? 'none'}`);
   lines.push(`pinned Archon CLI: ${result.pin ?? 'none'}`);
   if (result.planned) lines.push(`planned release: ${result.planned.release} with Archon ${result.planned.pin ?? 'none'} (installed, not active)`);

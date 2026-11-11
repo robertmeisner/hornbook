@@ -86,7 +86,7 @@ export function run(cmd, args, opts = {}) {
   if (res.status !== 0 && !allowFail) {
     throw new Error(`${cmd} ${args.join(' ')} exited ${res.status}: ${(res.stderr ?? '').trim().slice(-800)}`);
   }
-  return { ok: res.status === 0, status: res.status, stdout: res.stdout ?? '', stderr: res.stderr ?? '' };
+  return { ok: res.status === 0, status: res.status, stdout: res.stdout ?? '', stderr: res.stderr ?? '', error: res.error };
 }
 
 export const git = (cwd, ...args) => run('git', args, { cwd, allowFail: true });

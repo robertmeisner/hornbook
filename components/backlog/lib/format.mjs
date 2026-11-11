@@ -363,7 +363,14 @@ export function taskCheckFinding(task, hb = {}) {
   const enforcement = hb.taskSizeEnforcement === undefined ? 'warn' : hb.taskSizeEnforcement;
   if (!['warn', 'refuse'].includes(enforcement)) throw new Error('hb.json taskSizeEnforcement must be warn or refuse');
   const criteria = task.sections.acceptance.length;
-  const checks = [task.sections.scope, ...task.sections.acceptance.map((item) => item.text)].flatMap((entry) => entry.split(/\r?\n/))
+  const block = task.body?.match(/<!-- AC:BEGIN -->([\s\S]*?)<!-- AC:END -->/)?.[1];
+  const entries = block === undefined ? task.sections.acceptance.map((item) => item.text) : [];
+  if (block !== undefined) for (const line of block.split('\n')) {
+    const match = line.match(CHECKLIST);
+    if (match) entries.push(match[2]);
+    else if (entries.length) entries[entries.length - 1] += `\n${line}`;
+  }
+  const checks = [task.sections.scope, ...entries].flatMap((entry) => entry.split(/\r?\n/))
     .flatMap((line) => line.replace(/^\s*(?:(?:[-+*]|\d+[.)])\s+)(?:\[[ xX]\]\s*)?/, '').split(/;|[.!?]+(?=\s|$)/))
     .filter((fragment) => fragment.trim()).length;
   const message = (criteriaLimit !== null && criteria > criteriaLimit) || (checksLimit !== null && checks > checksLimit)

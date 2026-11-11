@@ -542,3 +542,12 @@ test('check limit finding reaches groom, READY and finished sizes', () => {
   assert.match(run(p.project, ['sizes']).stdout, /checks.*split/);
   assert.equal(task(p.project, ['groom', '--json']).findings.some((f) => f.rule === 'task-checks'), false);
 });
+
+test('parsed multiline acceptance criteria count each continuation line', async () => {
+  const { parseTask, taskCheckFinding } = await import('../components/backlog/lib/format.mjs');
+  const parsed = parseTask('---\nid: DH-1\n---\n<!-- AC:BEGIN -->\n- [ ] #1 First\n  Second; third. Fourth\n- [ ] #2 Fifth\n  Sixth\n<!-- AC:END -->\n');
+  const finding = taskCheckFinding(parsed, { maxTaskChecks: 5 });
+  assert.equal(finding.criteria, 2);
+  assert.equal(finding.checks, 6);
+  assert.match(finding.message, /2 criteria, 6 checks/);
+});

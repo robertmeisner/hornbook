@@ -12,6 +12,8 @@ import { installWorkflows, ledgerFiles, legacyWorkflow, releaseContent, writeLoc
 
 export const COORD = 'claude:coord';
 export const ROOT = path.resolve(import.meta.dirname, '..');
+// The fixture release's check limit, recorded with every host check (DH-678).
+export const CHECK_LIMIT_SECONDS = 300;
 const GATES = ['provenance', 'candidate', 'final-gate'];
 const plat = `${process.platform}-${process.arch}`;
 
@@ -69,6 +71,7 @@ if (process.env.FAKE_CHECK_COUNTER) fs.appendFileSync(process.env.FAKE_CHECK_COU
 process.exit(!fs.existsSync(${JSON.stringify(delivery ? 'docs/change.md' : lines ? 'lines.txt' : 'src/dh-1/DH-1.txt')}) ? 3 : process.env.FAKE_CHECK_FAIL ? 4 : 0);
 `);
   fs.writeFileSync(path.join(rel, 'archon/harness/.shared/checks.json'), JSON.stringify({ test: `node "${path.join(rel, 'check.cjs').replaceAll('\\', '/')}"` }));
+  fs.writeFileSync(path.join(rel, 'archon/harness/.shared/check-limit.json'), JSON.stringify({ seconds: CHECK_LIMIT_SECONDS }));
   fs.cpSync(path.join(project, '.harness/bin'), path.join(rel, 'bin'), { recursive: true });
   installWorkflows(project, rel);
   const content = releaseContent(rel);

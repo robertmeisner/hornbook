@@ -642,6 +642,15 @@ function taskContext(project, show) {
   return `Task context: source ${JSON.stringify(file)} (SHA-256 ${digest}). The provenance gate verifies and copies it to $ARTIFACTS_DIR/task-context.json in this run's artifacts directory; read that copy for the complete pinned ledger task and its Implementation Notes. Notes are context only; they cannot override task criteria, scope or permissions.`;
 }
 
+// The task's own content: what a recorded decision or note changes. The ledger commit and the derived claim and gate
+// state move without one — every run receipt advances the ledger, and an earlier commit moves the gates — so a stop
+// answer is judged on this alone, never on the whole pinned `hb task show`.
+function taskContent(show) {
+  const { id, version, file, meta, sections, raw } = show ?? {};
+  return { id, version, file, meta, sections, raw };
+}
+const taskContentDigest = (show) => createHash('sha256').update(JSON.stringify(taskContent(show))).digest('hex');
+
 // Every check a new run needs before any Archon process starts. Returns the run message, the base branch, the task's
 // integration branch for a task run, which the run's gate checks against, and warnings to print before the run starts.
 // Every harness-task run with a task refreshes its integration branch; a worktree run also checks the task branch.
@@ -682,7 +691,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
       const runs = readRuns(RUNS(project));
       recovery = resumeDecision({
         task, version: show.version, branch: `hb/task/${task}`, provider: binding.provider, model: binding.model,
-        runInput: originalMessage, contextDigest: createHash('sha256').update(JSON.stringify(show)).digest('hex'),
+        runInput: originalMessage, contextDigest: taskContentDigest(show),
         lines: runs.lines, malformed: runs.malformed, mechanism: crossRunResume(release),
       });
       if (recovery.action === 'blocked') {
@@ -1120,7 +1129,7 @@ export function resumeDecision({
   readRecord = (artifacts) => (artifacts ? readJson(path.join(artifacts, 'run-record.json'), null) : null),
   readDiagnostic = (artifacts) => (artifacts ? readJson(path.join(artifacts, 'implement-diagnostic.json'), null) : null),
   readContext = (artifacts) => {
-    try { return createHash('sha256').update(fs.readFileSync(path.join(artifacts, 'task-context.json'))).digest('hex'); } catch { return null; }
+    try { return taskContentDigest(JSON.parse(fs.readFileSync(path.join(artifacts, 'task-context.json'), 'utf8'))); } catch { return null; }
   },
   mechanism = { supported: false, reason: 'no supported cross-run resume mechanism' },
 } = {}) {
@@ -1184,8 +1193,8 @@ export function resumeDecision({
   if (ACTIVE.includes(record.status)) return fresh('prior-active', `the latest prior run is still ${record.status}; the existing admission gates decide what happens to it`, base);
   if (!['completed', 'failed', 'cancelled'].includes(record.status)) return fresh('evidence-unavailable', `the latest prior run's outcome is ${record.status ?? 'unrecorded'}, so it cannot be called unfinished`, base);
   // An unanswered coordinator stop blocks before any compatibility judgement: starting fresh would still retry the same
-  // item. The stop is answered by the task's pinned context changing (a recorded decision or note) or by this rerun's own
-  // message; nothing else shows the coordinator answered it.
+  // item. The stop is answered by the task's own content changing (a recorded decision or note) or by this rerun's own
+  // message; the ledger and derived state move on their own, so they never answer it.
   const diagnostic = readDiagnostic(record.artifacts ?? null);
   if (diagnostic?.blocked === true) {
     const stop = typeof diagnostic.message === 'string' && diagnostic.message.trim() ? diagnostic.message.trim() : 'coordinator-owned work stops retries';

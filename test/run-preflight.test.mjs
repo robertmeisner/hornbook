@@ -228,9 +228,18 @@ test('an unanswered coordinator stop refuses the managed rerun before Archon sta
     stopped: null,
   }));
   fs.writeFileSync(path.join(artifacts, 'implement-diagnostic.json'), JSON.stringify({ ok: false, blocked: true, message: 'coordinator-owned work stops retries; choose the storage shape', count: 1, checks: [] }));
-  // The task context the prior run pinned is byte-identical to this project's, so nothing has answered the stop.
-  const show = JSON.parse(fs.readFileSync(path.join(fx.project, '.harness/stub.json'), 'utf8')).show;
-  fs.writeFileSync(path.join(artifacts, 'task-context.json'), JSON.stringify(show));
+  // The prior run's receipt advanced the ledger and its commit moved the derived gates after it pinned its context, so
+  // the pinned whole `hb task show` differs from the current one; the task's own content is unchanged and nothing has
+  // answered the stop, which must still refuse.
+  const stubFile = path.join(fx.project, '.harness/stub.json');
+  const stub = JSON.parse(fs.readFileSync(stubFile, 'utf8'));
+  stub.show.ledger = 'c'.repeat(40);
+  stub.show.raw = `# ${ID} Stub task\n`;
+  fs.writeFileSync(stubFile, JSON.stringify(stub));
+  const show = stub.show;
+  fs.writeFileSync(path.join(artifacts, 'task-context.json'), JSON.stringify({
+    ...show, ledger: 'b'.repeat(40), derived: { ...show.derived, gates: [{ into: 'IMPLEMENTING', ok: true, reasons: ['pinned before the stop'] }] },
+  }));
   // The delivery launch line hb writes at launch comes before the verdict line it appends when the run is recorded.
   fs.writeFileSync(path.join(fx.project, '.harness/runs.jsonl'), [
     { run: 'prior-run', workflow: 'harness-task', deliveryLaunch: { task: ID, branch: 'hb/harness-task-9', taskBranch: BRANCH } },
@@ -239,6 +248,14 @@ test('an unanswered coordinator stop refuses the managed rerun before Archon sta
   const refused = refusal(() => preflightRun(fx.project, 'harness-task', '', { task: ID, actor: ACTOR }));
   assert.match(refused, /coordinator-owned work stops retries; choose the storage shape/);
   assert.match(refused, new RegExp(`hb task save ${ID}`));
+  // A decision recorded in the task's own content answers the stop with no rerun message. Implementation Notes are
+  // outside the task version, so only comparing the content itself sees it.
+  stub.show.sections = { ...stub.show.sections, notes: 'Use the flat storage shape for the new store.' };
+  fs.writeFileSync(stubFile, JSON.stringify(stub));
+  const answered = preflightRun(fx.project, 'harness-task', '', { task: ID, actor: ACTOR });
+  assert.equal(answered.recovery.action, 'fresh');
+  assert.equal(answered.recovery.code, 'unsupported');
+  assert.equal(answered.recovery.source.kind, 'coordinator-stop');
   // An answer in the run message lets the rerun start, and its launch records the source and the reason it starts fresh
   // on the pinned Archon (no cross-run resume mechanism).
   const saved = { HB_HOME: process.env.HB_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS };

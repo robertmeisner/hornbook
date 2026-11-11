@@ -1276,7 +1276,7 @@ const commands = {
           throw refuse(`${actor.id} may not set the owner: an owner was recorded on this ledger before, so only a person names or changes it, as themselves: hb task role-default owner=human:<name> --channel "<their words>" --as human:<name>; ${agentOwnerHow(defaults.owner)}`);
         }
         if (!firstSetup && !namesOwner && !toAgent) {
-          throw refuse(`${actor.id} may not set these role defaults: ${unroled ? 'the first setup records only' : 'roles are recorded here already (hb task who lists them), so a person changes them:'} ${unroled ? `coordinator=${actor.id} po=${actor.id} implementer=pool:agents` : 'hb task role-default <role>=<value> --channel "<their words>" --as human:<name>'}; as the coordinator default, an agent records the owner a person names only once, while none was ever recorded`);
+          throw refuse(`${actor.id} may not set these role defaults: ${unroled ? 'the first setup records only' : `roles are recorded here already (hb task who lists them), so they are changed by a person, the owner (${defaults.owner || 'none named'}) or a ledger-wide owner delegate:`} ${unroled ? `coordinator=${actor.id} po=${actor.id} implementer=pool:agents` : 'hb task role-default <role>=<value> --channel "<why>" --as <one of them>'}; as the coordinator default, an agent records the owner a person names only once, while none was ever recorded`);
         }
       }
       for (const [role, value] of pairs) if (value === null) delete defaults[role]; else defaults[role] = value;

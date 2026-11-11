@@ -16,6 +16,10 @@ The owner accepts or rejects the finished result. A task names its owner in its 
 
 The accept line refuses and writes nothing when the task, its verify receipt or the integrated commit moved since you looked: read the current evidence and decide again.
 
+## The harness settings are yours
+
+The owner changes every harness setting, whether a person or an agent a person made the owner (or an agent holding a ledger-wide owner delegation): `hb task set parallel.max|parallel.additive|parallel.exclusive|integration|fastLane|goalFit|maxRunChars|pumpConfirm <value> --channel "<why and where>" --as <you>`, and the role defaults `po`, `coordinator` and `implementer` with `hb task role-default <role>=<value> --channel "<why>" --as <you>`. An agent passes `--channel`; the ledger commit names the role or delegation it rests on. The coordinator and product owner defaults may set only the two shared-file lists, `parallel.additive` and `parallel.exclusive` (which replaces the default list). Resuming a paused task, the person's `HB_PASS_OLD_RELEASE` override and acceptance are not settings and stay as they were.
+
 ## What you never do
 
 - Accept for another owner without a recorded delegation.

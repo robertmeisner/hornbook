@@ -277,7 +277,7 @@ test('role defaults: an agent records the first setup and, as coordinator, the o
   const named = fixtures.tasks(1).project;
   const r = run(named, ['role-default', 'coordinator=claude:coord', 'po=claude:coord', 'implementer=pool:agents'], { as: 'claude:coord' });
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /roles are recorded here already \(hb task who lists them\), so a person changes them: hb task role-default <role>=<value> --channel "<their words>" --as human:<name>/);
+  assert.match(r.stderr, /roles are recorded here already \(hb task who lists them\), so they are changed by a person, the owner \(none named\) or a ledger-wide owner delegate: hb task role-default <role>=<value> --channel "<why>" --as <one of them>/);
   // A task there with empty role fields is told to take the project's roles, not the first setup.
   task(named, ['new', 'Second'], { as: 'claude:coord' });
   const next = run(named, ['next-step', 'DH-2'], { as: 'claude:coord' }).stdout;

@@ -1,0 +1,111 @@
+// DH-714: the owner (a person, an agent made the owner, or a ledger-wide owner delegate) changes every harness setting;
+// the coordinator and PO defaults also list the shared files. An agent passes --channel and the commit names its basis.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { git, ledgerTip, run, setup, task } from './backlog-helpers.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const message = (remote) => git(remote, 'log', '-1', '--format=%B', 'refs/heads/hb/backlog');
+const hb = (remote) => JSON.parse(git(remote, 'show', 'refs/heads/hb/backlog:hb.json'));
+const OWNER = 'claude:owner';
+
+// One project with the coordinator and PO defaults named, a person's owner, then an agent made the owner.
+function project() {
+  const p = setup(1);
+  task(p.project, ['role-default', 'coordinator=claude:coord', 'po=claude:po', 'implementer=pool:agents'], { as: 'human:robert', });
+  task(p.project, ['role-default', `owner=${OWNER}`], { as: 'human:robert' });
+  return p;
+}
+
+test('an agent that is the owner default sets parallel.max with --channel; the commit names the role and the channel', () => {
+  const { project: pr, remote } = project();
+  task(pr, ['set', 'parallel.max', '5', '--channel', 'chat: "run five at once"'], { as: OWNER });
+  assert.equal(hb(remote).parallel.max, 5);
+  assert.match(message(remote), /Set parallel\.max \(as the owner default; channel: chat: "run five at once"\)/);
+});
+
+test('a ledger-wide owner delegate sets parallel.max and pumpConfirm, and the commit names the delegation receipt', () => {
+  const { project: pr, remote } = project();
+  task(pr, ['delegate', '*', '--role', 'owner', '--delegate', 'codex:deputy', '--channel', 'chat: deputy'], { as: 'human:robert' });
+  const receipt = task(pr, ['history', '--json']).history.find((r) => r.type === 'delegation').receipt;
+  for (const [key, value] of [['parallel.max', '4'], ['pumpConfirm', 'true']]) {
+    task(pr, ['set', key, value, '--channel', `chat: ${key}`], { as: 'codex:deputy' });
+    assert.match(message(remote), new RegExp(`Set ${key.replace('.', '\\.')}.*by delegation .*${receipt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*channel: chat: ${key.replace('.', '\\.')}`), key);
+  }
+  assert.deepEqual([hb(remote).parallel.max, hb(remote).pumpConfirm], [4, true]);
+});
+
+test('the coordinator and PO defaults set the shared-file lists, and are refused for parallel.max with the owner and the command named', () => {
+  const { project: pr, remote } = project();
+  for (const as of ['claude:coord', 'claude:po']) {
+    task(pr, ['set', 'parallel.additive', '["CHANGELOG.md"]', '--channel', 'chat: additive'], { as });
+    task(pr, ['set', 'parallel.exclusive', '["package.json"]', '--channel', 'chat: exclusive'], { as });
+    const refused = task(pr, ['set', 'parallel.max', '9', '--channel', 'chat: more'], { as, fail: true });
+    assert.match(refused, new RegExp(`${as} may not change parallel\\.max: it is changed by a person, the owner \\(${OWNER}\\)`), as);
+    assert.match(refused, /hb task set parallel\.max <value> --channel/, as);
+  }
+  assert.deepEqual(hb(remote).parallel, { additive: ['CHANGELOG.md'], exclusive: ['package.json'] });
+});
+
+test('an agent that may set a key but omits --channel writes nothing; an implementer is refused for every key', () => {
+  const { project: pr, remote } = project();
+  const tip = ledgerTip(remote);
+  assert.match(task(pr, ['set', 'parallel.max', '5'], { as: OWNER, fail: true }), /add --channel/);
+  assert.match(task(pr, ['set', 'parallel.additive', '["a.md"]', '--channel', ' '], { as: 'claude:coord', fail: true }), /add --channel/);
+  assert.equal(ledgerTip(remote), tip);
+  const values = { 'parallel.max': '2', 'parallel.exclusive': '["a"]', 'parallel.additive': '["a.md"]', integration: 'main', fastLane: '{"enabled":true}', goalFit: 'warn', maxRunChars: '30000', pumpConfirm: 'true' };
+  for (const [key, value] of Object.entries(values)) {
+    const refused = task(pr, ['set', key, value, '--channel', 'chat: x'], { as: 'codex:impl', fail: true });
+    assert.match(refused, new RegExp(`codex:impl may not change ${key.replace('.', '\\.')}: it is changed by a person, the owner \\(${OWNER}\\)`), key);
+  }
+  assert.equal(ledgerTip(remote), tip);
+});
+
+test('a person needs no channel, and every setting key is open to the owner agent', () => {
+  const { project: pr, remote } = project();
+  task(pr, ['set', 'parallel.max', '6'], { as: 'human:robert' });
+  const values = { 'parallel.exclusive': '["a"]', integration: 'main', fastLane: '{"enabled":true}', goalFit: 'required', maxRunChars: '30000', pumpConfirm: 'true' };
+  for (const [key, value] of Object.entries(values)) task(pr, ['set', key, value, '--channel', 'chat: x'], { as: OWNER });
+  assert.deepEqual([hb(remote).goalFit, hb(remote).maxRunChars, hb(remote).pumpConfirm], ['required', 30000, true]);
+});
+
+test('parallel.exclusive says the list replaces the defaults, prints the resulting list and names the four defaults it drops', () => {
+  const { project: pr } = project();
+  const text = task(pr, ['set', 'parallel.exclusive', '["x"]', '--channel', 'chat: x'], { as: 'claude:coord' });
+  assert.match(text, /replaces the default list; the resulting list is \["x"\]; it drops the defaults package\.json, package-lock\.json, harness\.json, harness\.lock\.json/);
+  const json = task(pr, ['set', 'parallel.exclusive', '["x","package.json"]', '--json', '--channel', 'chat: y'], { as: 'claude:coord' });
+  assert.deepEqual(json.dropped, ['package-lock.json', 'harness.json', 'harness.lock.json']);
+});
+
+test('the owner agent changes and clears the po, coordinator and implementer defaults; an implementer agent and a missing channel are refused', () => {
+  const { project: pr, remote } = project();
+  const defaults = () => fs.readFileSync(path.join(pr, 'backlog/config.yml'), 'utf8');
+  task(pr, ['role-default', 'po=claude:po2', 'coordinator=claude:coord2', '--channel', 'chat: new roles'], { as: OWNER });
+  assert.match(message(remote), /Role default po=claude:po2 coordinator=claude:coord2 \(as the owner default; channel: chat: new roles\)/);
+  assert.match(defaults(), /po: 'claude:po2'/);
+  assert.match(task(pr, ['role-default', 'implementer=pool:any'], { as: OWNER, fail: true }), /add --channel/);
+  task(pr, ['role-default', 'implementer', '--clear', '--channel', 'chat: none'], { as: OWNER });
+  assert.doesNotMatch(defaults(), /implementer:/);
+  assert.match(task(pr, ['role-default', 'po=codex:impl', '--channel', 'chat: x'], { as: 'codex:impl', fail: true }), new RegExp(`codex:impl may not set these role defaults: .*changed by a person, the owner \\(${OWNER}\\)`));
+  assert.match(task(pr, ['role-default', 'implementer', '--clear', '--channel', 'chat: x'], { as: 'codex:impl', fail: true }), /codex:impl may not change a role default: it is changed by a person, the owner/);
+  // The owner role itself keeps its own rules: an agent owner does not hand it over or clear it by this path.
+  assert.match(task(pr, ['role-default', 'owner', '--clear', '--channel', 'chat: x'], { as: OWNER, fail: true }), /may not change a role default/);
+});
+
+// Criterion 7: no user-visible text still says that only a person may change a setting the owner may now change.
+test('the help, the guide, the README and the skills do not say a person alone changes a setting', () => {
+  const helpText = run(setup(0).project, ['help'], {}).stdout;
+  const files = ['docs/guide.md', 'README.md', 'components/delivery/skills/hb-coordinator/SKILL.md', 'components/delivery/skills/hb-owner/SKILL.md',
+    'components/delivery/skills/hb-batch/SKILL.md', 'components/delivery/skills/hb-delivery/SKILL.md', 'components/delivery/skills/hb-delivery/backlog.md'];
+  const stale = /only a person may (change|set)|(only|alone) a person (changes|sets)|(\(|—|, )a person only\)?|only a person changes it|the person runs `hb task set|person runs hb task set/i;
+  for (const [name, text] of [['hb task help', helpText], ...files.map((f) => [f, fs.readFileSync(path.join(ROOT, f), 'utf8')])]) {
+    assert.equal(text.match(stale)?.[0], undefined, name);
+  }
+  for (const f of ['docs/guide.md', 'README.md', 'components/delivery/skills/hb-coordinator/SKILL.md', 'components/delivery/skills/hb-owner/SKILL.md']) {
+    assert.match(fs.readFileSync(path.join(ROOT, f), 'utf8'), /parallel\.additive/, `${f} says who may change the settings`);
+  }
+  assert.match(helpText, /parallel\.exclusive.*REPLACES the defaults/s);
+});

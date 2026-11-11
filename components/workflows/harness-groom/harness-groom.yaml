@@ -1,5 +1,5 @@
 name: harness-groom
-description: Draft and review a task in bounded rounds; adjudicate, then PO uses hb task ready. Message is the task ID, e.g. "DH-3".
+description: Draft and review in rounds; adjudicate, then PO decides READY. Message is the task ID, e.g. "DH-3".
 provider: {{provider}}
 model: {{model}}
 effort: {{effort}}
@@ -16,9 +16,15 @@ nodes:
       set -euo pipefail
       node .archon/workflows/harness/.shared/gate.mjs load-task "$ARTIFACTS_DIR" "$ARGUMENTS"
 
+  - id: baseline-check # hb:gate
+    depends_on: [load]
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/harness/.shared/gate.mjs groom-baseline "$ARTIFACTS_DIR"
+
   # Draft, grill and synthesize until no material finding remains; hb build unrolls the rounds and the limit fails the run.
   - id: refine-cycle
-    depends_on: [load]
+    depends_on: [baseline-check]
     hb_rounds:
       max: 3
       until_bash: node .archon/workflows/harness/.shared/gate.mjs settled "$ARTIFACTS_DIR"
@@ -78,13 +84,25 @@ nodes:
                     text: { type: string }
                   required: [id, severity, text]
                   additionalProperties: false
-            required: [findings]
+              observations:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    criterion: { type: string }
+                    intent: { type: string, enum: [change, prerequisite] }
+                    result: { type: string, enum: [pass, fail, untestable] }
+                    evidence: { type: string }
+                  required: [criterion, intent, result, evidence]
+                  additionalProperties: false
+            required: [findings, observations]
             additionalProperties: false
           prompt: |
             You have no earlier context and did not write this task. Read .archon/workflows/harness/.shared/task-fields.md, .archon/workflows/harness/.shared/egm/structural.md and .archon/workflows/harness/.shared/egm/design_critic.md, and apply them in review mode, read-only, to the task in $ARTIFACTS_DIR/proposal.md and the code it references.
 
             If $ARTIFACTS_DIR/synthesis.json does not exist, this is the first round: find missing or contradictory scope, unobservable acceptance criteria, unstated assumptions and an unclear outcome. A Description that does not open with a plain summary a person without context understands is a should finding. Missing meaningful checks for the outcome is a should finding; missing filenames from the advisory path list alone is not.
             Check that a task with more than 6 criteria or more than 6 plan steps has a parent and complete inline-list child drafts, unless Implementation Notes record a coordinator decision to keep it whole. If it exists, this is a recheck: for each blocker or should finding in it, decide whether the new proposal resolves it, and report only the unresolved ones, keeping their original id and severity. Add a new finding only if it is a blocker.
+            Test mechanical criteria against the baseline commit in $ARTIFACTS_DIR/groom-baseline/results.json, using read-only commands or file inspection of that commit. Distinguish an expected pre-change failure from a contradicted prerequisite or invariant, and flag already-passing work as potentially delivered. For each observation give the criterion, command or file and line, and result. Put each observation in observations: criterion, intent (change or prerequisite), result (pass, fail or untestable), and evidence (command or file and line with its result, or why it is untestable); identify untestable criteria without inventing evidence. The save step records an expected pre-change failure, a contradicted prerequisite or invariant, or already-passing work as potentially delivered as findings. In a recheck return only observations needed for unresolved findings or new blockers.
             Check the size budget and split rule, including parent criteria naming children, definition of done and ordered delivery plan. Flag material contradictions between scope, criteria and plan, and steps requiring another task coordinator or unavailable resources; cite evidence. Never report a question the proposal already lists as an owner question. Give new findings an id starting with S. Do not edit anything.
 
         - id: grill-risk
@@ -105,13 +123,25 @@ nodes:
                     text: { type: string }
                   required: [id, severity, text]
                   additionalProperties: false
-            required: [findings]
+              observations:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    criterion: { type: string }
+                    intent: { type: string, enum: [change, prerequisite] }
+                    result: { type: string, enum: [pass, fail, untestable] }
+                    evidence: { type: string }
+                  required: [criterion, intent, result, evidence]
+                  additionalProperties: false
+            required: [findings, observations]
             additionalProperties: false
           prompt: |
             You have no earlier context and did not write this task. Read .archon/workflows/harness/.shared/task-fields.md, .archon/workflows/harness/.shared/egm/implementation_readiness.md and .archon/workflows/harness/.shared/egm/codebase_details.md, and apply them in review mode, read-only, to the task in $ARTIFACTS_DIR/proposal.md against the actual code.
 
             If $ARTIFACTS_DIR/synthesis.json does not exist, this is the first round: find what an implementer would have to guess, such as ownership, paths, dependencies, permissions, risky interactions and missing checks. Search for affected tests and documentation; a missing meaningful check is a should finding, not a filename absent from the advisory path list.
             If it exists, this is a recheck: for each blocker or should finding in it, decide whether the new proposal resolves it, and report only the unresolved ones, keeping their original id and severity. Add a new finding only if it is a blocker.
+            Test mechanical criteria against the baseline commit in $ARTIFACTS_DIR/groom-baseline/results.json, using read-only commands or file inspection of that commit. Distinguish an expected pre-change failure from a contradicted prerequisite or invariant, and flag already-passing work as potentially delivered. For each observation give the criterion, command or file and line, and result. Put each observation in observations: criterion, intent (change or prerequisite), result (pass, fail or untestable), and evidence (command or file and line with its result, or why it is untestable); identify untestable criteria without inventing evidence. The save step records an expected pre-change failure, a contradicted prerequisite or invariant, or already-passing work as potentially delivered as findings. In a recheck return only observations needed for unresolved findings or new blockers.
             Compare criteria with integration-branch code and tests; cite conflicts and identify intentional changes to existing behavior. Estimate proposed test states, operations and runtime against enabled limits in .archon/workflows/harness/.shared/test-budget.json; missing or disabled limits impose no numeric threshold. Flag unbounded or impractical exponential workloads with evidence. Apply the size budget and split rules. Never report a question the proposal already lists as an owner question. Give new findings an id starting with R. Do not edit anything.
 
         - id: save-grills
@@ -170,3 +200,4 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/harness/.shared/gate.mjs settled "$ARTIFACTS_DIR"
+      node .archon/workflows/harness/.shared/gate.mjs groom-baseline-report "$ARTIFACTS_DIR"

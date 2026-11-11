@@ -115,11 +115,14 @@ test('built harness-groom and harness-task pass each gate call its round number,
     assert.match(node(task, `save-review-r${r}`), new RegExp(`gate\\.mjs save-review "\\$ARTIFACTS_DIR" ${r} defects-only-v1 >&2\\n[^]*gate\\.mjs fix-route "\\$ARTIFACTS_DIR" ${r}\\n`));
   }
   assert.match(node(groom, 'draft-r1'), /Do not run the scripts in \.archon\/workflows\/harness\/\.shared\//);
-  // Sessions: drafts and re-reviews continue their previous round, fixes continue the implementer, judges stay fresh.
+  // Sessions: the groom drafter, both reviewers and the synthesis continue their own previous round, and so do the
+  // build's re-reviews; fixes continue the implementer. Round 1 of every loop node starts fresh.
   const context = (yaml, id) => node(yaml, id).match(/^    context: (.*)$/m)?.[1];
   const contexts = (yaml, ids) => Object.fromEntries(ids.map((id) => [id, context(yaml, id)]));
-  assert.deepEqual(contexts(groom, ['draft-r1', 'draft-r2', 'draft-r3']), { 'draft-r1': 'fresh', 'draft-r2': '{ resume: draft-r1 }', 'draft-r3': '{ resume: draft-r2 }' });
-  for (const r of [1, 2, 3]) for (const id of ['grill-structure', 'grill-risk', 'synthesize']) assert.equal(context(groom, `${id}-r${r}`), 'fresh', `${id}-r${r}`);
+  const ownPrevious = (id) => ({ [`${id}-r1`]: 'fresh', [`${id}-r2`]: `{ resume: ${id}-r1 }`, [`${id}-r3`]: `{ resume: ${id}-r2 }` });
+  const groomContexts = Object.assign(ownPrevious('draft'), ...['grill-structure', 'grill-risk', 'synthesize'].map(ownPrevious));
+  assert.deepEqual(contexts(groom, Object.keys(groomContexts)), groomContexts);
+  assert.equal([...groom.matchAll(/^    context:/gm)].length, Object.keys(groomContexts).length, 'no other groom node declares a context');
   assert.deepEqual(contexts(task, ['implement', 'review-r1', 'review-r2', 'review-r3', 'fix-r1', 'fix-r2', 'fix-r3']), {
     implement: undefined, 'review-r1': 'fresh', 'review-r2': '{ resume: review-r1 }', 'review-r3': '{ resume: review-r2 }',
     'fix-r1': '{ resume: implement }', 'fix-r2': '{ resume: implement }', 'fix-r3': '{ resume: implement }',

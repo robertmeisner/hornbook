@@ -699,6 +699,22 @@ test('the harness-groom drafter and synthesis prompts state the size budget and 
     'Write the split drafts again in every round that still splits; the previous round\'s are in $ARTIFACTS_DIR/rounds/<n-1>/split/',
   ]) assert.ok(draftPrompt.includes(s), s);
   assert.ok(synthPrompt.includes('A finding that needs more text in the task says what can be shortened or replaced.'));
+  // A reviewer and the synthesis continue their own previous round; round 1 is the only fresh one.
+  const structurePrompt = yaml.slice(yaml.indexOf('- id: grill-structure'), yaml.indexOf('- id: grill-risk'));
+  const riskPrompt = yaml.slice(yaml.indexOf('- id: grill-risk'), yaml.indexOf('- id: save-grills'));
+  for (const prompt of [structurePrompt, riskPrompt]) {
+    for (const s of [
+      'In round 1 you start fresh; a later round continues its own previous round.',
+      'recheck each blocker and should finding you reported earlier against the new draft',
+      'report only the unresolved ones with their original ids and severities',
+      'add a new finding only if it is a blocker',
+    ]) assert.ok(prompt.includes(s), s);
+  }
+  for (const s of [
+    'In round 1 you start fresh; a later round continues its own previous round.',
+    "Merge only this round's two files",
+    'do not carry forward a finding from your earlier synthesis that neither file reports',
+  ]) assert.ok(synthPrompt.includes(s), s);
 });
 
 test('groom asks for meaningful checks without treating the path inventory as exhaustive', () => {

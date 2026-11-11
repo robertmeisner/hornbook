@@ -68,7 +68,7 @@ nodes:
 
         - id: grill-structure
           depends_on: [check-proposal]
-          context: fresh
+          hb_resume: previous
           mutates_checkout: false
           systemPrompt: {{policy}}
           output_format:
@@ -98,16 +98,16 @@ nodes:
             required: [findings, observations]
             additionalProperties: false
           prompt: |
-            You have no earlier context and did not write this task. Read .archon/workflows/harness/.shared/task-fields.md, .archon/workflows/harness/.shared/egm/structural.md and .archon/workflows/harness/.shared/egm/design_critic.md, and apply them in review mode, read-only, to the task in $ARTIFACTS_DIR/proposal.md and the code it references.
+            You did not write this task. In round 1 you start fresh; a later round continues its own previous round. If this conversation holds your earlier review of this task, read $ARTIFACTS_DIR/proposal.md and recheck each blocker and should finding you reported earlier against the new draft, report only the unresolved ones with their original ids and severities, and add a new finding only if it is a blocker. Otherwise read .archon/workflows/harness/.shared/task-fields.md, .archon/workflows/harness/.shared/egm/structural.md and .archon/workflows/harness/.shared/egm/design_critic.md, and apply them in review mode, read-only, to the task in $ARTIFACTS_DIR/proposal.md and the code it references.
 
-            If $ARTIFACTS_DIR/synthesis.json does not exist, this is the first round: find missing or contradictory scope, unobservable acceptance criteria, unstated assumptions and an unclear outcome. A Description that does not open with a plain summary a person without context understands is a should finding. Missing meaningful checks for the outcome is a should finding; missing filenames from the advisory path list alone is not.
-            Check that a task with more than 6 criteria or more than 6 plan steps has a parent and complete inline-list child drafts, unless Implementation Notes record a coordinator decision to keep it whole or the task is itself the child of a split, which is shortened and never split again. If it exists, this is a recheck: for each blocker or should finding in it, decide whether the new proposal resolves it, and report only the unresolved ones, keeping their original id and severity. Add a new finding only if it is a blocker.
+            If this is round 1, find missing or contradictory scope, unobservable acceptance criteria, unstated assumptions and an unclear outcome. A Description that does not open with a plain summary a person without context understands is a should finding. Missing meaningful checks for the outcome is a should finding; missing filenames from the advisory path list alone is not.
+            Check that a task with more than 6 criteria or more than 6 plan steps has a parent and complete inline-list child drafts, unless Implementation Notes record a coordinator decision to keep it whole or the task is itself the child of a split, which is shortened and never split again.
             Test mechanical criteria against the baseline commit in $ARTIFACTS_DIR/groom-baseline/results.json, using read-only commands or file inspection of that commit. Distinguish an expected pre-change failure from a contradicted prerequisite or invariant, and flag already-passing work as potentially delivered. For each observation give the criterion, command or file and line, and result. Put each observation in observations: criterion, intent (change or prerequisite), result (pass, fail or untestable), and evidence (command or file and line with its result, or why it is untestable); identify untestable criteria without inventing evidence. The save step records an expected pre-change failure, a contradicted prerequisite or invariant, or already-passing work as potentially delivered as findings. In a recheck return only observations needed for unresolved findings or new blockers.
             Check the size budget and split rule, including parent criteria naming children, definition of done and ordered delivery plan. Severity blocker or should is for a defect that would make the build fail, be unsafe or leave the builder to guess a decision; a wish for more detail, more cases or more evidence than the outcome needs is a nit. A task with more than about 10 separate checks in its acceptance criteria and Scope together is a should finding that asks for a split or a shorter task, never for more text, and for a task that is itself the child of a split it asks for a shorter task only, as such a child is not split again whatever its count of criteria or plan steps; a path that names a whole tree for a task that writes a few files is a should finding. Flag material contradictions between scope, criteria and plan, and steps requiring another task coordinator or unavailable resources; cite evidence. Never report a question the proposal already lists as an owner question. Give new findings an id starting with S. Do not edit anything.
 
         - id: grill-risk
           depends_on: [check-proposal]
-          context: fresh
+          hb_resume: previous
           mutates_checkout: false
           systemPrompt: {{policy}}
           output_format:
@@ -137,10 +137,9 @@ nodes:
             required: [findings, observations]
             additionalProperties: false
           prompt: |
-            You have no earlier context and did not write this task. Read .archon/workflows/harness/.shared/task-fields.md, .archon/workflows/harness/.shared/egm/implementation_readiness.md and .archon/workflows/harness/.shared/egm/codebase_details.md, and apply them in review mode, read-only, to the task in $ARTIFACTS_DIR/proposal.md against the actual code.
+            You did not write this task. In round 1 you start fresh; a later round continues its own previous round. If this conversation holds your earlier review of this task, read $ARTIFACTS_DIR/proposal.md and recheck each blocker and should finding you reported earlier against the new draft, report only the unresolved ones with their original ids and severities, and add a new finding only if it is a blocker. Otherwise read .archon/workflows/harness/.shared/task-fields.md, .archon/workflows/harness/.shared/egm/implementation_readiness.md and .archon/workflows/harness/.shared/egm/codebase_details.md, and apply them in review mode, read-only, to the task in $ARTIFACTS_DIR/proposal.md against the actual code.
 
-            If $ARTIFACTS_DIR/synthesis.json does not exist, this is the first round: find what an implementer would have to guess, such as ownership, paths, dependencies, permissions, risky interactions and missing checks. Search for affected tests and documentation; a missing meaningful check is a should finding, not a filename absent from the advisory path list.
-            If it exists, this is a recheck: for each blocker or should finding in it, decide whether the new proposal resolves it, and report only the unresolved ones, keeping their original id and severity. Add a new finding only if it is a blocker.
+            If this is round 1, find what an implementer would have to guess, such as ownership, paths, dependencies, permissions, risky interactions and missing checks. Search for affected tests and documentation; a missing meaningful check is a should finding, not a filename absent from the advisory path list.
             Test mechanical criteria against the baseline commit in $ARTIFACTS_DIR/groom-baseline/results.json, using read-only commands or file inspection of that commit. Distinguish an expected pre-change failure from a contradicted prerequisite or invariant, and flag already-passing work as potentially delivered. For each observation give the criterion, command or file and line, and result. Put each observation in observations: criterion, intent (change or prerequisite), result (pass, fail or untestable), and evidence (command or file and line with its result, or why it is untestable); identify untestable criteria without inventing evidence. The save step records an expected pre-change failure, a contradicted prerequisite or invariant, or already-passing work as potentially delivered as findings. In a recheck return only observations needed for unresolved findings or new blockers.
             Compare criteria with integration-branch code and tests; cite conflicts and identify intentional changes to existing behavior. Estimate proposed test states, operations and runtime against enabled limits in .archon/workflows/harness/.shared/test-budget.json; missing or disabled limits impose no numeric threshold. Flag unbounded or impractical exponential workloads with evidence. Apply the size budget and split rules. Severity blocker or should is for a defect that would make the build fail, be unsafe or leave the builder to guess a decision; a wish for more detail, more cases or more evidence than the outcome needs is a nit. Never report a question the proposal already lists as an owner question. Give new findings an id starting with R. Do not edit anything.
 
@@ -155,7 +154,7 @@ nodes:
 
         - id: synthesize
           depends_on: [save-grills]
-          context: fresh
+          hb_resume: previous
           mutates_checkout: false
           systemPrompt: {{policy}}
           output_format:
@@ -174,7 +173,7 @@ nodes:
             required: [findings]
             additionalProperties: false
           prompt: |
-            You have no earlier context. Read .archon/workflows/harness/.shared/egm/synthesizer.md. Merge and deduplicate the reviewer findings in $ARTIFACTS_DIR/round/grill-structure.json and $ARTIFACTS_DIR/round/grill-risk.json. Keep each finding's strongest severity and reference the original ids in the text. A finding that needs more text in the task says what can be shortened or replaced. A finding that concerns the task file's format names the section markers exactly: <!-- SECTION:DESCRIPTION:BEGIN -->, <!-- SECTION:DESCRIPTION:END -->, <!-- SECTION:HB_SCOPE:BEGIN -->, <!-- SECTION:HB_SCOPE:END -->, <!-- SECTION:HB_EXCLUDED:BEGIN -->, <!-- SECTION:HB_EXCLUDED:END -->, <!-- AC:BEGIN -->, <!-- AC:END -->, <!-- DOD:BEGIN -->, <!-- DOD:END -->, <!-- SECTION:PLAN:BEGIN -->, <!-- SECTION:PLAN:END -->, <!-- SECTION:HB_QUESTIONS:BEGIN -->, <!-- SECTION:HB_QUESTIONS:END -->, <!-- SECTION:NOTES:BEGIN -->, <!-- SECTION:NOTES:END -->, <!-- SECTION:FINAL_SUMMARY:BEGIN --> and <!-- SECTION:FINAL_SUMMARY:END -->. Do not add findings of your own, and do not decide dispositions. Do not edit anything.
+            In round 1 you start fresh; a later round continues its own previous round. Read .archon/workflows/harness/.shared/egm/synthesizer.md. Merge only this round's two files, $ARTIFACTS_DIR/round/grill-structure.json and $ARTIFACTS_DIR/round/grill-risk.json, and deduplicate their findings; do not carry forward a finding from your earlier synthesis that neither file reports. Keep each finding's strongest severity and reference the original ids in the text. A finding that needs more text in the task says what can be shortened or replaced. A finding that concerns the task file's format names the section markers exactly: <!-- SECTION:DESCRIPTION:BEGIN -->, <!-- SECTION:DESCRIPTION:END -->, <!-- SECTION:HB_SCOPE:BEGIN -->, <!-- SECTION:HB_SCOPE:END -->, <!-- SECTION:HB_EXCLUDED:BEGIN -->, <!-- SECTION:HB_EXCLUDED:END -->, <!-- AC:BEGIN -->, <!-- AC:END -->, <!-- DOD:BEGIN -->, <!-- DOD:END -->, <!-- SECTION:PLAN:BEGIN -->, <!-- SECTION:PLAN:END -->, <!-- SECTION:HB_QUESTIONS:BEGIN -->, <!-- SECTION:HB_QUESTIONS:END -->, <!-- SECTION:NOTES:BEGIN -->, <!-- SECTION:NOTES:END -->, <!-- SECTION:FINAL_SUMMARY:BEGIN --> and <!-- SECTION:FINAL_SUMMARY:END -->. Do not add findings of your own, and do not decide dispositions. Do not edit anything.
 
         - id: save-synthesis
           depends_on: [synthesize]

@@ -55,7 +55,8 @@ function whenTrue(when, output) {
 }
 
 // Archon's rules, applied in the expanded order: a dependency that failed or was skipped skips the node unless it is
-// all_done; a false when skips it; a run node takes its outcome from run().
+// all_done; a false when skips it; a continuation whose source did not complete fails; a run node takes its outcome
+// from run(), which also sees the states so far.
 function simulate(graph, run, after = () => {}) {
   const state = new Map();
   const output = new Map();
@@ -63,7 +64,9 @@ function simulate(graph, run, after = () => {}) {
   for (const [id, node] of graph) {
     if (node.rule !== 'all_done' && node.deps.some((d) => state.get(d) !== 'completed')) { state.set(id, 'skipped'); continue; }
     if (node.when && !whenTrue(node.when, output)) { state.set(id, 'skipped'); continue; }
-    const res = run(id, node);
+    const resumed = node.body.match(/^    context: \{ resume: ([\w-]+) \}$/m)?.[1];
+    if (resumed && state.get(resumed) !== 'completed') { state.set(id, 'failed'); output.set(id, ''); continue; }
+    const res = run(id, node, state);
     state.set(id, res.state);
     output.set(id, res.output ?? '');
     log.set(id, res);
@@ -428,22 +431,39 @@ test('harness-groom settles in round 2 without a round 3, or fails at its limit 
   assert.ok(!parseNodes(GROOM).has('draft-r4'), 'no round past the limit exists');
 });
 
-test('groom continues after a proposal refusal and stops after three refusals', () => {
+test('a refused proposal ends the run at the next round\'s reviewer continuation', () => {
   const graph = parseNodes(GROOM);
   assert.match(graph.get('check-proposal-r1').body, /proposal-refusal\.txt/);
-  const run = (refuseThrough) => simulate(graph, (id) => {
+  const run = (refuseThrough) => simulate(graph, (id, node, state) => {
     const check = id.match(/^check-proposal-r(\d+)$/);
     if (check && Number(check[1]) <= refuseThrough) return { state: 'failed' };
     const cycle = id.match(/^refine-cycle-check-r(\d+)$/);
-    if (cycle) return { state: 'completed', output: Number(cycle[1]) > refuseThrough ? 'settled' : 'open' };
-    if (id === 'refine-cycle' || id === 'final-gate') return { state: refuseThrough === 3 ? 'failed' : 'completed' };
+    if (cycle) {
+      // Only a round whose synthesis saved holds a proposal the gate can call settled.
+      const saved = state.get(`save-synthesis-r${cycle[1]}`) === 'completed';
+      return { state: 'completed', output: saved ? 'settled' : 'open' };
+    }
+    if (id === 'refine-cycle') {
+      const settled = state.get('refine-cycle-check-r3').output === 'settled';
+      return { state: settled ? 'completed' : 'failed', output: settled ? 'refine-cycle settled' : 'refine-cycle reached its limit of 3 rounds without settling' };
+    }
+    if (id === 'final-gate') return { state: state.get('refine-cycle-check-r3').output === 'settled' ? 'completed' : 'failed' };
     return { state: 'completed' };
   });
-  const repaired = run(1);
-  assert.equal(repaired.state.get('grill-risk-r1'), 'skipped');
-  assert.equal(repaired.state.get('draft-r2'), 'completed');
-  assert.equal(repaired.state.get('grill-risk-r2'), 'completed');
-  assert.equal(repaired.state.get('final-gate'), 'completed');
+  // The refused round saved no reviewers' session, so the next round's reviewer continuations fail.
+  const refusedOnce = run(1);
+  assert.equal(refusedOnce.state.get('grill-structure-r1'), 'skipped');
+  assert.equal(refusedOnce.state.get('grill-structure-r2'), 'failed');
+  assert.equal(refusedOnce.state.get('grill-risk-r2'), 'failed');
+  assert.equal(refusedOnce.state.get('save-grills-r2'), 'skipped');
+  assert.equal(refusedOnce.state.get('synthesize-r2'), 'skipped');
+  assert.equal(refusedOnce.state.get('draft-r3'), 'completed');
+  assert.equal(refusedOnce.state.get('grill-structure-r3'), 'failed');
+  assert.equal(refusedOnce.output.get('refine-cycle-check-r2'), 'open');
+  assert.equal(refusedOnce.output.get('refine-cycle-check-r3'), 'open');
+  assert.equal(refusedOnce.state.get('refine-cycle'), 'failed');
+  assert.equal(refusedOnce.output.get('refine-cycle'), 'refine-cycle reached its limit of 3 rounds without settling');
+  assert.equal(refusedOnce.state.get('final-gate'), 'failed');
   const exhausted = run(3);
   for (const n of [1, 2, 3]) assert.equal(exhausted.state.get(`check-proposal-r${n}`), 'failed');
   assert.equal(exhausted.state.get('final-gate'), 'failed');

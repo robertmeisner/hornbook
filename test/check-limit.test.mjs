@@ -10,7 +10,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { checkLimitSeconds, loadManifest } from '../src/manifest.mjs';
-import { acquireHeavyCheck, heavyCheckSettings, identityGone, loadAverage, lockDirectory, processStart, slotName, WAIT_LIMIT_MS } from '../components/workflows/.shared/heavy-checks.mjs';
+import { acquireHeavyCheck, groupGone, heavyCheckSettings, identityGone, loadAverage, lockDirectory, processStart, slotName, WAIT_LIMIT_MS } from '../components/workflows/.shared/heavy-checks.mjs';
 import { runHostCheck } from '../src/integrate.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -111,9 +111,11 @@ function stoppableScript(repo, file) {
     `import fs from 'node:fs';`,
     `const file = ${JSON.stringify(file)};`,
     `const mark = (kind) => fs.appendFileSync(file, kind + ' ' + Date.now() + '\\n');`,
-    `mark('started');`,
+    // The mark means the check is ready to record a stop, so the handlers exist before it is written: a test that
+    // signals the moment it sees "started" must not race the handler registration.
     `process.on('SIGTERM', () => { mark('stopped'); process.exit(0); });`,
     `process.on('SIGINT', () => { mark('stopped'); process.exit(0); });`,
+    `mark('started');`,
     `setInterval(() => {}, 1000);`,
   ].join('\n'));
   return withNode('stoppable.mjs');
@@ -155,6 +157,14 @@ async function waitFor(check, label, ms = 15000) {
 
 const evidence = (out) => JSON.parse(fs.readFileSync(path.join(out, 'checks.json'), 'utf8'));
 const lockDir = (home) => lockDirectory({ HB_HOME: home });
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; } };
+// The process group Linux reports for a pid; null when it is gone.
+function pgid(pid) {
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+    return Number(stat.slice(stat.lastIndexOf(')') + 2).trim().split(/\s+/)[2]);
+  } catch { return null; }
+}
 
 test('heavy check settings: default, machine.json, the override, invalid values, and zero disables the limit', async () => {
   const home = heavyHome('settings');
@@ -446,4 +456,94 @@ test('a host integration check waits for a heavy slot and records its duration a
     assert.ok(marks(path.join(b.repo, 'b.log')).start >= marks(path.join(a.repo, 'a.log')).end);
     assert.deepEqual(fs.readdirSync(lockDir(home)), []);
   } finally { stop(ga.child); }
+});
+
+// B1: the supervisor the slot records must lead the check's process group. When the host and the supervisor are
+// killed, the check keeps that group alive, so no contender may reclaim the slot beside it; once the group is gone,
+// the slot is reclaimed.
+test('a host check keeps its slot while its tree lives, after the host and supervisor are killed', { skip: process.platform !== 'linux' && 'Linux process groups' }, async () => {
+  const home = heavyHome('host-death');
+  const a = gateProject('host-death');
+  const marker = path.join(a.repo, 'host-check.log');
+  fs.writeFileSync(path.join(a.repo, 'hold.mjs'), [
+    `import fs from 'node:fs';`,
+    `fs.appendFileSync(${JSON.stringify(marker)}, 'started ' + process.pid + '\\n');`,
+    `process.on('SIGTERM', () => {});`,
+    `setInterval(() => {}, 1000);`,
+  ].join('\n'));
+  const command = withNode('hold.mjs');
+  // The host is a process of its own, so it can be killed while its synchronous runHostCheck waits for the check.
+  const host = path.join(a.dir, 'host.mjs');
+  fs.writeFileSync(host, [
+    `import { runHostCheck } from ${JSON.stringify(path.join(root, 'src/integrate.mjs'))};`,
+    `const [command, cwd] = process.argv.slice(2);`,
+    `runHostCheck(command, { cwd, project: cwd, run: 'real-run', env: process.env });`,
+  ].join('\n'));
+  const child = spawn(process.execPath, [host, command, a.repo], { cwd: a.repo, env: heavyEnv(home, 'real-run'), stdio: 'ignore', windowsHide: true });
+  let check = null;
+  let supervisor = null;
+  try {
+    await waitFor(() => fs.existsSync(marker), 'the host check to start');
+    const lockFile = path.join(lockDir(home), slotName(1));
+    supervisor = await waitFor(() => {
+      try { const s = JSON.parse(fs.readFileSync(lockFile, 'utf8')).supervisor; return s?.pid > 0 ? s : null; } catch { return null; }
+    }, 'the supervisor to be recorded');
+    check = Number(/^started (\d+)$/m.exec(fs.readFileSync(marker, 'utf8'))[1]);
+    assert.equal(pgid(supervisor.pid), supervisor.pid, 'the recorded supervisor leads its check group');
+    assert.equal(pgid(check), supervisor.pid, "the check runs in the supervisor's group");
+    child.kill('SIGKILL');
+    process.kill(supervisor.pid, 'SIGKILL');
+    await waitFor(() => !alive(supervisor.pid), 'the supervisor to die');
+    assert.ok(alive(check), 'the check survived the host and the supervisor');
+    // The slot still names the dead supervisor, whose group is alive: a contender waits and runs without the slot.
+    const c = gateProject('host-death-contender');
+    c.write('checks.json', { ok: `"${process.execPath}" -e 0` });
+    const waited = runGate(c.repo, c.out, heavyEnv(home, 'run-c', { HB_TEST_HEAVY_CHECK_WAIT_MS: '1200' }));
+    assert.equal(waited.status, 0, waited.stderr);
+    assert.match(waited.stderr, /still waiting after 1200 ms; running without a slot/);
+    assert.doesNotMatch(waited.stderr, /reclaimed slot 1/);
+    assert.ok(fs.existsSync(lockFile), 'the slot is kept while the check tree lives');
+    assert.ok(alive(check), 'the check was never reclaimed beside');
+    // Ending the check ends the group; only then may the next contender reclaim the slot.
+    process.kill(check, 'SIGKILL');
+    await waitFor(() => groupGone(supervisor.pid), 'the check group to end');
+    const d = gateProject('host-death-reclaimer');
+    d.write('checks.json', { ok: `"${process.execPath}" -e 0` });
+    const reclaimed = runGate(d.repo, d.out, heavyEnv(home, 'run-d', { HB_TEST_HEAVY_CHECK_WAIT_MS: '10000' }));
+    assert.equal(reclaimed.status, 0, reclaimed.stderr);
+    assert.match(reclaimed.stderr, /reclaimed slot 1 from .* \(run real-run\)/);
+    assert.deepEqual(fs.readdirSync(lockDir(home)), []);
+  } finally {
+    stop(child);
+    if (supervisor) { try { process.kill(supervisor.pid, 'SIGKILL'); } catch {} }
+    if (check) { try { process.kill(check, 'SIGKILL'); } catch {} }
+  }
+});
+
+// B1: a check must never start under a slot this run still holds but cannot record the supervisor in. When the slot
+// itself cannot be removed either, the runner refuses to start the check.
+test('a host check is not started when its slot cannot record the supervisor', { skip: process.platform === 'win32' ? 'POSIX folder permissions' : (process.getuid?.() === 0 ? 'root ignores folder permissions' : false) }, () => {
+  const home = heavyHome('no-record');
+  const p = gateProject('no-record');
+  const marker = path.join(p.repo, 'check.log');
+  const command = timingScript(p.repo, marker, 0);
+  const dir = lockDir(home);
+  fs.mkdirSync(dir, { recursive: true });
+  const lockFile = path.join(dir, slotName(1));
+  const start = processStart(process.pid);
+  fs.writeFileSync(lockFile, JSON.stringify({ version: 1, slot: 1, pid: process.pid, start, project: p.repo, run: 'host-run', at: new Date().toISOString() }));
+  const handoff = path.join(p.dir, 'handoff.json');
+  fs.chmodSync(dir, 0o555);
+  try {
+    const runner = path.join(root, 'components/backlog/lib/heavy-check-run.mjs');
+    const res = spawnSync(process.execPath, [runner, lockFile, JSON.stringify({ pid: process.pid, start, slot: 1 }), handoff, command], { encoding: 'utf8', windowsHide: true });
+    assert.equal(res.status, 1, res.stderr);
+    const sample = JSON.parse(fs.readFileSync(handoff, 'utf8'));
+    assert.match(sample.note, /cannot record the check supervisor in slot 1/);
+    assert.match(sample.note, /the check was not started/);
+    assert.ok(!fs.existsSync(marker), 'the check did not start');
+    assert.ok(fs.existsSync(lockFile), 'the unrecorded slot is left in place, never freed beside a check');
+  } finally {
+    fs.chmodSync(dir, 0o755);
+  }
 });

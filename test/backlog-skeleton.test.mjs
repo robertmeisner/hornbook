@@ -58,6 +58,23 @@ describe('hb task new writes the full form', () => {
     assert.match(front, /^status: IDEA$/m);
   });
 
+  test('the role flags write their fields, and an empty or multiline value is refused and writes nothing', () => {
+    const p = fixtures.tasks(0);
+    const id = newTask(p, 'Roles', ['--po', 'human:ann', '--owner', 'human:ann', '--coordinator', 'claude:c', '--implementer', 'pool:agents']);
+    const meta = parseTask(file(p, id)).meta;
+    assert.deepEqual([meta.po, meta.owner, meta.coordinator, meta.implementer], ['human:ann', 'human:ann', 'claude:c', 'pool:agents']);
+    // AC 4: a role given without a value on one line is refused before anything is written.
+    const tip = ledgerTip(p.remote);
+    const count = fs.readdirSync(path.join(p.project, 'backlog/tasks')).length;
+    for (const [flag, value] of [['--po', ''], ['--owner', ''], ['--coordinator', 'a\nb'], ['--implementer', 'a\rb']]) {
+      const res = run(p.project, ['new', 'Refused', flag, value], { as: CO });
+      assert.equal(res.status, 1, flag);
+      assert.equal(res.stderr, `task: ${flag} needs a non-empty value on one line\n`, flag);
+    }
+    assert.equal(ledgerTip(p.remote), tip);
+    assert.equal(fs.readdirSync(path.join(p.project, 'backlog/tasks')).length, count);
+  });
+
   test('each section has its heading, one hint line and its marker lines, in form order, with no Final Summary', () => {
     const { p, id } = form;
     const text = file(p, id);

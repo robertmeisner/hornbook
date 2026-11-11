@@ -7,7 +7,9 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { actorOf, archonJson, fetchBranch, gone, taskScript, verifyRun } from './archon.mjs';
+import { fileURLToPath } from 'node:url';
+import { acquireHeavyCheckSync } from '../components/backlog/lib/heavy-checks.mjs';
+import { actorOf, archonJson, checksKey, fetchBranch, gone, taskScript, verifyRun } from './archon.mjs';
 import { readActive, releasePath } from './project.mjs';
 import { exists, git, readJson, sha256 } from './util.mjs';
 
@@ -17,11 +19,12 @@ export const INTEGRATE = 'harness-integrate';
 // Codes in KEEP are refused without writing the journal: another process may own it, or nothing changed.
 export const REFUSALS = {
   'no-task': 'final', 'not-authorized': 'final', 'wrong-stage': 'final', 'no-claim-baseline': 'final', 'reviewed-head-mismatch': 'final',
-  'no-integration': 'final', 'no-origin-target': 'final', 'no-worktree': 'final', 'no-checks': 'final', 'run-unfinished': 'final', 'base-failed': 'final',
+  'fast-lane-ineligible': 'final', 'no-integration': 'final', 'no-origin-target': 'final', 'no-worktree': 'final', 'no-checks': 'final', 'run-unfinished': 'final', 'base-failed': 'final',
   'no-run': 'final', 'ambiguous-launch': 'hold', 'no-journal': 'final', 'wrong-actor': 'retry', 'run-failed': 'final', 'run-mismatch': 'final',
   'fast-forward': 'final', 'already-integrated': 'final', 'candidate-parents': 'final', 'candidate-tree': 'final', 'candidate-dirty': 'final',
   'candidate-changed': 'final', 'evidence-missing': 'final', 'checks-altered': 'final', 'check-failed': 'retry', 'release-changed': 'final',
   'task-changed': 'final', 'target-moved': 'final', 'range-differs': 'retry', permission: 'retry', 'lock-held': 'retry', 'push-failed': 'retry',
+  'bad-merge-suffix': 'final',
   'ambiguous-update': 'hold', 'not-contained': 'hold', 'receipt-refused': 'hold', 'reconciled-already': 'final', 'no-reconcile-window': 'retry',
   'acceptance-blocked': 'retry', 'ledger-unreadable': 'retry', 'run-active': 'retry', 'digest-refused': 'final', 'already-finished': 'final', 'close-refused': 'final',
   closed: 'final',
@@ -124,6 +127,24 @@ export function permission(project, commit, branch, actor) {
   return { ok: true, reason: `integration.allow names ${actor} for ${branch}` };
 }
 
+// The optional subject suffix for the integration merge, read from harness.json at the pinned target commit beside
+// integration.allow. The value is opaque text; absent, null or empty means none. A missing or unparsable file yields
+// none too, so the permission read decides that launch. A present value must be a short string whose percent-encoding
+// keeps it one token of the run message.
+export function mergeSuffix(project, commit) {
+  const shown = git(project, 'show', `${commit}:harness.json`);
+  if (!shown.ok) return { ok: true, suffix: '' };
+  let value;
+  try { value = JSON.parse(shown.stdout)?.integration?.mergeMessageSuffix; } catch { return { ok: true, suffix: '' }; }
+  if (value === undefined || value === null || value === '') return { ok: true, suffix: '' };
+  const bad = (reason) => ({ ok: false, reason });
+  if (typeof value !== 'string') return bad('integration.mergeMessageSuffix is not a string');
+  if (/[\u0000-\u001f\u007f]/.test(value)) return bad('integration.mergeMessageSuffix contains a control character');
+  if (value.length > 200) return bad('integration.mergeMessageSuffix is longer than 200 characters');
+  try { encodeURIComponent(value); } catch { return bad('integration.mergeMessageSuffix cannot be percent-encoded'); }
+  return { ok: true, suffix: value };
+}
+
 // The task facts a launch pins and a finish requires unchanged.
 function facts(show) {
   const d = show.derived;
@@ -141,9 +162,10 @@ const throwRefusal = (code, message) => { throw new Refusal(code, message); };
 
 const checksOf = (project, release) => readJson(path.join(releasePath(project, release), 'archon/harness/.shared/checks.json'), {});
 
-// The run message Archon records for a launch; gate.mjs parses the same shape. The launch actor is in it, so the run
-// itself says who launched it, whatever the journal holds.
-const runMessage = ({ task, target, reviewed, launch, actor }) => `${task} target=${target} reviewed=${reviewed} launch=${launch} actor=${actor}`;
+// The run message Archon records for a launch; gate.mjs parses the same shape. The optional suffix is percent-encoded,
+// so the field stays one token. The launch actor is in it, so the run itself says who launched it, whatever the
+// journal holds.
+const runMessage = ({ task, target, reviewed, launch, actor, suffix = '' }) => `${task} target=${target} reviewed=${reviewed} launch=${launch}${suffix ? ` suffix=${encodeURIComponent(suffix)}` : ''} actor=${actor}`;
 const messageActor = (message) => message.match(/ actor=(\S+)$/)?.[1] ?? null;
 
 // --- launch ---
@@ -159,6 +181,7 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns }) 
     const roles = [meta.coordinator, meta.po].filter((r) => r && r !== 'pool:agents');
     if (actor === 'pool:agents' || !roles.includes(actor)) throw new Refusal('not-authorized', `${actor} is not the coordinator (${meta.coordinator || 'none'}) or PO (${meta.po || 'none'}) of ${task}`);
     if (d.stage !== 'VERIFY') throw new Refusal('wrong-stage', `${task} is at ${d.stage}, not VERIFY`);
+    if (d.fastLane && !d.fastLane.eligible) throw new Refusal('fast-lane-ineligible', `${d.fastLane.reason}; use hb task fast-lane ${task} --full --as <coordinator-or-po> and hb deliver ${task} for the full route`);
     const pinned = facts(show);
     if (!pinned.claimBaseline) throw new Refusal('no-claim-baseline', `${task} has no claim baseline`);
     if (!d.reviewedHead || d.reviewedHead !== d.inputs?.taskBranch) throw new Refusal('reviewed-head-mismatch', `the reviewed head ${d.reviewedHead ?? 'none'} is not the task branch head ${d.inputs?.taskBranch ?? 'none'}`);
@@ -167,7 +190,8 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns }) 
     if (!fetched.ref) throw new Refusal('no-origin-target', `origin has no readable ${meta.integration}${fetched.error ? `: ${fetched.error}` : ''}`);
     const open = journals(project).find((x) => x.j.task === task && blocking(x.j));
     // An unbound journal blocks new launches until its run can be identified.
-    const stuck = open?.j.phase === 'launching' ? `; recover it with hb run --recover-launch ${open.j.launch} --as ${open.j.actor}` : '';
+    const stuck = open?.j.phase === 'launching' ? `; recover it with hb run --recover-launch ${open.j.launch} --as ${open.j.actor}`
+      : open?.j.run ? `; finish it with hb run --check ${open.j.run} --as ${open.j.actor}${open.j.refusal && PHASES.includes(open.j.refusal.from) && PHASES.indexOf(open.j.refusal.from) < PHASES.indexOf('intent') ? `, or close the refused attempt with hb run --check ${open.j.run} --as ${open.j.actor} --close` : ''}` : '';
     if (open) throw new Refusal('run-unfinished', `${task} has an unfinished integration ${open.j.run ?? open.j.launch} at ${open.j.phase}${open.j.refusal ? ` (${open.j.refusal.code})` : ''}${stuck}`, open.file);
     const active = (listRuns().runs ?? []).filter((r) => r.workflow_name === INTEGRATE && UNFINISHED_RUN.includes(r.status) && String(r.user_message ?? '').trim().split(' ')[0] === task);
     if (active.length) throw new Refusal('run-unfinished', `Archon has an unfinished ${INTEGRATE} run for ${task}: ${active.map((r) => r.id).join(', ')}`);
@@ -175,10 +199,13 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns }) 
     const release = readActive(project).release;
     const checks = checksOf(project, release);
     if (!Object.keys(checks).length) throw new Refusal('no-checks', `release ${release} configures no checks; the host has nothing to re-run before it updates ${meta.integration}`);
+    const suffix = mergeSuffix(project, target);
+    if (!suffix.ok) throw new Refusal('bad-merge-suffix', suffix.reason);
     const launch = `${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
     const j = {
-      v: 1, launch, run: null, message: runMessage({ task, target, reviewed: d.reviewedHead, launch, actor }), actor, task, ...pinned,
-      ledger: show.ledger, integration: meta.integration, target, release, workflow: INTEGRATE, checks,
+      v: 1, launch, run: null, message: runMessage({ task, target, reviewed: d.reviewedHead, launch, actor, suffix: suffix.suffix }), actor, task, ...pinned,
+      ledger: show.ledger, integration: meta.integration, target, release, workflow: INTEGRATE, checks, fastLaneDigest: d.fastLane?.digest ?? null,
+      ...(suffix.suffix && { mergeSuffix: suffix.suffix }),
       base: `hb/integrate-base/${launch}`, permissionAtLaunch: permission(project, target, meta.integration, actor),
       phase: 'launching', refusal: null, candidate: null, evidence: null, hostChecks: [], intent: null, pushProof: null, reconciled: false, receipt: null, at: now(),
     };
@@ -319,6 +346,85 @@ const hook = (point, cwd) => {
   if (cmd) spawnSync(cmd, { shell: true, cwd, stdio: 'ignore', windowsHide: true });
 };
 
+// A host-verified source run can supply checks only for the reviewed tree and the same execution contract.
+export function integrationReuse(record, { tree, head, release, checks, execution, readable = (file) => { try { fs.accessSync(file, fs.constants.R_OK); return fs.statSync(file).isFile(); } catch { return false; } } }) {
+  const list = Object.entries(checks ?? {}), key = checksKey(tree, checks, release);
+  if (record?.verdict !== 'passed' || record.provenance?.release !== release || record.nodes?.['final-gate'] !== 'completed' || !String(record.outputs?.['final-gate'] ?? '').split(/\r?\n/).some((line) => line.startsWith(`checks key ${key} reused from `)) || !list.length || !Array.isArray(record.checks) || record.checks.length !== list.length) return null;
+  if (!record.checks.every((c, i) => c.name === list[i][0] && c.command === list[i][1] && c.exitCode === 0 && c.reused === true && !c.timedOut && c.head === head && c.tree === tree && c.key === key && ['node', 'platform', 'arch', 'limitSeconds'].every((k) => c.execution?.[k] === execution[k]) && readable(c.log))) return null;
+  return record.checks.map((c) => ({ name: c.name, command: c.command, exitCode: 0, reused: true, sourceRun: record.run, sourceHead: head, tree, key }));
+}
+
+function sourceChecks(project, j, candidate) {
+  if (!j.fastLaneDigest) return null;
+  try {
+    const release = releasePath(project, j.release);
+    const shared = path.join(release, 'archon/harness/.shared');
+    if (exists(path.join(shared, 'check-tiers.json'))) return null;
+    const tree = git(project, 'rev-parse', `${candidate}^{tree}`).stdout.trim();
+    if (!tree || tree !== git(project, 'rev-parse', `${j.reviewedHead}^{tree}`).stdout.trim()) return null;
+    const history = taskScript(project, ['history', '--task', j.task, '--json'], { env: { ...process.env, HB_FETCH_WINDOW: '0' } });
+    for (const row of [...history.history].reverse().filter((r) => r.type === 'review')) {
+      const value = git(project, 'show', `${history.ledger}:${row.receipt}`);
+      if (!value.ok) continue;
+      const review = JSON.parse(value.stdout);
+      if (review.head !== j.reviewedHead || review.base !== j.batchBaseline || !review.run) continue;
+      const record = verifyRun(project, review.run, 'harness-task');
+      if (!String(record.provenance?.task ?? '').startsWith(`Backlog task ${j.task} `)) continue;
+      const wtHead = record.workingPath && git(record.workingPath, 'rev-parse', 'HEAD');
+      if (!wtHead?.ok || wtHead.stdout.trim() !== j.reviewedHead) continue;
+      const limitFile = path.join(shared, 'check-limit.json');
+      const budget = readJson(path.join(shared, 'test-budget.json'), {});
+      const seconds = exists(limitFile) ? readJson(limitFile).seconds : Math.max(3600, 15 * (Number.isFinite(budget.suiteSeconds) && budget.suiteSeconds > 0 ? budget.suiteSeconds : 0));
+      if (!Number.isFinite(seconds) || seconds <= 0) return null;
+      return integrationReuse(record, { tree, head: j.reviewedHead, release: j.release, checks: j.checks, execution: { node: process.version, platform: process.platform, arch: process.arch, limitSeconds: seconds } });
+    }
+  } catch { /* No trusted matching evidence: run the candidate checks. */ }
+  return null;
+}
+
+// The host check supervisor ships beside the builder's host files, so it exists in the host snapshot this runs from.
+const HEAVY_RUN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'components/backlog/lib/heavy-check-run.mjs');
+
+// One host check, admitted to the shared heavy-check limit and run under a supervisor that outlives this host when it
+// is killed (DH-636). Admission waits before the check starts, so the wait is outside the recorded duration; the load
+// is sampled by the supervisor immediately before the check starts.
+export function runHostCheck(command, { cwd, project, run, env = process.env }) {
+  const holder = acquireHeavyCheckSync({ project, run, env });
+  const file = path.join(os.tmpdir(), `hb-heavy-${process.pid}-${randomBytes(6).toString('hex')}`);
+  const handoff = `${file}.json`;
+  const t = performance.now();
+  let status = 1;
+  try {
+    const fd = fs.openSync(file, 'w');
+    try {
+      const held = holder.file ? JSON.stringify({ pid: holder.pid, start: holder.start, slot: holder.slot }) : '';
+      // The supervisor leads the check's process group, so the identity the slot records names the whole tree even
+      // after this host is killed (DH-636).
+      const res = spawnSync(process.execPath, [HEAVY_RUN, holder.file ?? '', held, handoff, command], { cwd, stdio: ['ignore', fd, fd], windowsHide: true, detached: process.platform !== 'win32', env });
+      status = res.status ?? 1;
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    status = 1;
+  }
+  const durationMs = Math.round(performance.now() - t);
+  let text = '';
+  try { text = fs.readFileSync(file, 'utf8'); } catch { /* the check wrote nothing */ }
+  let loadAverage = null;
+  let note = null;
+  try {
+    const sample = JSON.parse(fs.readFileSync(handoff, 'utf8'));
+    if (Number.isFinite(sample?.loadAverage)) loadAverage = sample.loadAverage;
+    if (typeof sample?.note === 'string' && sample.note) note = sample.note;
+  } catch { /* no sample: null, as when the platform reports none */ }
+  fs.rmSync(file, { force: true });
+  fs.rmSync(handoff, { force: true });
+  holder.releaseSync();
+  if (note) console.error(`heavy checks: ${note}`);
+  return { exitCode: status, durationMs, loadAverage, outputSha256: sha256(text), output: text };
+}
+
 // The release's checks, run by the host in a fresh detached worktree at the candidate.
 function hostChecks(project, at, candidate) {
   const { j } = at;
@@ -329,9 +435,8 @@ function hostChecks(project, at, candidate) {
   if (!added.ok) refuse('check-failed', `cannot check out the candidate: ${added.stderr.trim()}`, at);
   try {
     return Object.entries(j.checks).map(([name, command]) => {
-      const t = performance.now();
-      const res = spawnSync(command, { shell: true, cwd: wt, encoding: 'utf8', maxBuffer: 1 << 28, windowsHide: true });
-      return { name, command, exitCode: res.status ?? 1, durationMs: Math.round(performance.now() - t), outputSha256: sha256(`${res.stdout ?? ''}${res.stderr ?? ''}`) };
+      const { exitCode, durationMs, loadAverage, outputSha256 } = runHostCheck(command, { cwd: wt, project, run: j.run });
+      return { name, command, exitCode, durationMs, loadAverage, outputSha256 };
     });
   } finally {
     git(project, 'worktree', 'remove', '--force', wt);
@@ -423,7 +528,7 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     const progress = (phase, extra = {}) => { Object.assign(j, extra, { phase: PHASES.indexOf(phase) < PHASES.indexOf(from) ? from : phase, refusal: null, at: now() }); save(at.file, j); };
     const tipNow = () => (fetchBranch(project, j.integration).ref ? rev(project, `refs/remotes/origin/${j.integration}`) : null);
     progress('prepared', { candidate, evidence });
-    const checks = hostChecks(project, at, candidate);
+    const checks = sourceChecks(project, j, candidate) ?? hostChecks(project, at, candidate);
     progress('checked', { hostChecks: checks });
     const failed = checks.filter((c) => c.exitCode !== 0);
     if (failed.length) fail('check-failed', `check ${failed.map((c) => `${c.name} exited ${c.exitCode}`).join(', ')}`);
@@ -445,6 +550,7 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     const show = freshRead(project, ['show', j.task, '--json'], fail);
     // Authority is re-read from the ledger at every finish: the launch actor must still be the task's coordinator or PO.
     if (j.actor === 'pool:agents' || ![show.meta.coordinator, show.meta.po].includes(j.actor)) fail('not-authorized', `${j.actor} is no longer the coordinator or PO of ${j.task}`);
+    if ((show.derived.fastLane?.digest ?? null) !== (j.fastLaneDigest ?? null) || (show.derived.fastLane && !show.derived.fastLane.eligible)) fail('fast-lane-ineligible', `fast lane evidence changed or is missing; use hb task fast-lane ${j.task} --full --as <coordinator-or-po> and hb deliver ${j.task} for the full route`);
     if (show.meta.integration !== j.integration) fail('task-changed', `${j.task} integrates into ${show.meta.integration}, not the pinned ${j.integration}`);
     const changed = Object.entries(facts(show)).filter(([k, v]) => v !== j[k]).map(([k, v]) => `${k} ${v} (pinned ${j[k]})`);
     if (changed.length) fail('task-changed', `${j.task} changed since launch: ${changed.join(', ')}`);

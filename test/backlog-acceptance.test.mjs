@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fixtures, git, ledgerTip, link, refine, run, snapshot, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { armRace, second } from './backlog-optimisation-helpers.mjs';
 
 const CO = 'claude:coord';
 const ROBERT = 'human:robert';
@@ -323,5 +324,166 @@ describe('acceptance on the task page', () => {
     // The child falls back to REFINING (its PO approval is gone), and the parent follows it.
     assert.equal(status(p.project, 'DH-1').stage, 'REFINING');
     assert.equal(status(p.project, 'DH-2').stage, 'REFINING');
+  });
+});
+
+// DH-395: the delegated acceptance an authorized agent records itself binds the exact task version, verify receipt and
+// integrated head it assessed, inside the ledger's own compare-and-swap. A refusal writes nothing.
+describe('a bound owner decision', () => {
+  const expectedOf = (p, id = 'DH-1') => {
+    const verify = lastOf(p.project, id, 'verify').receipt;
+    return { version: show(p.project, id).version, verify, integrated: verifyFields(p, id).integrated };
+  };
+  const acceptArgs = (id, { version, verify, integrated }, channel = 'chat: yes') => ['accept', id, '--channel', channel, '--expect-version', version, '--expect-verify', verify, '--expect-integrated', integrated];
+  const refusal = (p, args, match, as = ROBERT) => {
+    const before = { tip: ledgerTip(p.remote), count: history(p.project).length, text: onLedger(p, 'DH-1') };
+    const err = task(p.project, args, { as, fail: true });
+    assert.match(err, match);
+    assert.equal(ledgerTip(p.remote), before.tip, 'a refused decision moved the ledger');
+    assert.equal(history(p.project).length, before.count, 'a refused decision wrote a receipt');
+    assert.equal(onLedger(p, 'DH-1'), before.text, 'a refused decision changed the task page');
+  };
+
+  test('accepts when the task, verify and integrated head all match, and the decision names the verify it assessed', () => {
+    const p = leafVerify();
+    const expected = expectedOf(p);
+    task(p.project, acceptArgs('DH-1', expected), { as: ROBERT });
+    const decision = lastOf(p.project, 'DH-1', 'owner-decision');
+    const stored = JSON.parse(fs.readFileSync(path.join(p.project, 'backlog', decision.receipt), 'utf8'));
+    assert.equal(stored.verify, expected.verify);
+    assert.equal(stored.taskVersion, expected.version);
+    assert.equal(status(p.project).stage, 'DONE');
+    assert.ok(ticked(onLedger(p, 'DH-1')));
+  });
+
+  test('accepts when the acting actor is a current owner delegate, and an identical retry writes nothing twice', () => {
+    const p = leafVerify();
+    task(p.project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', 'human:deputy', '--channel', 'chat: away'], { as: ROBERT });
+    const expected = expectedOf(p);
+    task(p.project, acceptArgs('DH-1', expected), { as: 'human:deputy' });
+    assert.equal(status(p.project).stage, 'DONE');
+    assert.equal(lastOf(p.project, 'DH-1', 'owner-decision').actor.id, 'human:deputy');
+    const tip = ledgerTip(p.remote);
+    const count = history(p.project).length;
+    task(p.project, acceptArgs('DH-1', expected), { as: 'human:deputy' });
+    assert.equal(ledgerTip(p.remote), tip);
+    assert.equal(history(p.project).length, count);
+  });
+
+  test('refuses a changed task version, verify, and integrated head, and an actor with no authority', () => {
+    const p = leafVerify();
+    const expected = expectedOf(p);
+    refusal(p, acceptArgs('DH-1', { ...expected, version: '0'.repeat(64) }), /is at version .*not the expected/);
+    refusal(p, acceptArgs('DH-1', { ...expected, verify: 'receipts/DH-1/not-the-verify.json' }), /the verify to accept is .*not the expected/);
+    refusal(p, acceptArgs('DH-1', { ...expected, integrated: 'f'.repeat(40) }), /the integrated result is .*not the expected/);
+    refusal(p, acceptArgs('DH-1', expected), /may not decide DH-1/, 'claude:stranger');
+    assert.equal(status(p.project).stage, 'ACCEPTANCE');
+  });
+
+  test('refuses while the task is paused, so a decision waits for the resume', () => {
+    const p = leafVerify();
+    task(p.project, ['pause', 'DH-1', '--reason', 'away'], { as: CO });
+    refusal(p, acceptArgs('DH-1', expectedOf(p)), /is paused; an owner decision counts only after the task is resumed/);
+    assert.equal(status(p.project).stage, 'ACCEPTANCE');
+  });
+
+  test('a new verify recorded before the decision refuses the stale bound values', () => {
+    const p = leafVerify();
+    const expected = expectedOf(p);
+    const next = verifyFields(p, 'DH-1');
+    task(p.project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(tmp(), 'v3.json', {
+      integrated: next.integrated, integration: next.integration, range: next.range, reviewedHead: next.reviewedHead, checks: [{ name: 'ci', exitCode: 0 }],
+    })], { as: CO });
+    refusal(p, acceptArgs('DH-1', expected), /the verify to accept is .*not the expected/);
+  });
+
+  test('a concurrent ledger advance during the accept retries its write and refuses on the new verify', () => {
+    const p = leafVerify();
+    const expected = expectedOf(p);
+    const other = second(p, 'other');
+    task(other.project, ['list', '--json']);
+    const next = verifyFields(p, 'DH-1');
+    const file = writeJsonFile(tmp(), 'v-race.json', { ...next, checks: [{ name: 'test', exitCode: 0 }, { name: 'ci', exitCode: 0 }] });
+    armRace(other, p, ['record', 'DH-1', 'verify', '--file', file, '--as', CO]);
+    const res = run(p.project, acceptArgs('DH-1', expected), { as: ROBERT });
+    assert.equal(res.status, 1, res.stderr);
+    assert.match(res.stderr, /the verify to accept is .*not the expected/);
+    // The competing verify is the last one, and no decision for it was written.
+    const after = task(other.project, ['history', '--task', 'DH-1', '--json']);
+    assert.equal(after.history.filter((r) => r.type === 'owner-decision').length, 0);
+    assert.notEqual(after.history.filter((r) => r.type === 'verify').at(-1).receipt, expected.verify);
+    assert.equal(status(p.project).stage, 'ACCEPTANCE');
+  });
+});
+
+// DH-629: the latest authorized rejection stays in the derived status, with its receipt, return stage and reason, until
+// a later valid acceptance clears it, so the next harness-task run can carry it into the rework and its review.
+describe('the outstanding rejection', () => {
+  const rejectNote = (p) => status(p.project).rejection;
+  const rejection = (p) => history(p.project).filter((r) => r.type === 'owner-decision' && r.outcome === 'reject').at(-1);
+  const reject = (p, to, ...extra) => task(p.project, ['reject', 'DH-1', '--to', to, '--channel', 'chat: no', ...extra], { as: ROBERT });
+
+  test('is absent before any rejection, then names the latest rejection receipt, return stage and reason', () => {
+    const p = leafVerify();
+    assert.equal('rejection' in status(p.project), false);
+    reject(p, 'REVIEW', '--reason', 'The export still truncates names');
+    assert.deepEqual(rejectNote(p), { receipt: rejection(p).receipt, returnTo: 'REVIEW', reason: 'The export still truncates names' });
+    // The receipt keeps the reason whole.
+    assert.equal(JSON.parse(fs.readFileSync(path.join(p.project, 'backlog', rejection(p).receipt), 'utf8')).reason, 'The export still truncates names');
+    // A later rejection replaces the earlier one.
+    reject(p, 'REVIEW', '--reason', 'The import drops a row');
+    assert.deepEqual(rejectNote(p), { receipt: rejection(p).receipt, returnTo: 'REVIEW', reason: 'The import drops a row' });
+  });
+
+  test('records an omitted reason as null, and a later authorized owner or delegate acceptance clears it', () => {
+    const p = leafVerify();
+    reject(p, 'ACCEPTANCE');
+    assert.deepEqual(rejectNote(p), { receipt: rejection(p).receipt, returnTo: 'ACCEPTANCE', reason: null });
+    task(p.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: ROBERT });
+    assert.equal('rejection' in status(p.project), false);
+    assert.equal(status(p.project).stage, 'DONE');
+
+    const d = leafVerify();
+    task(d.project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', 'human:deputy', '--channel', 'chat: away'], { as: ROBERT });
+    reject(d, 'ACCEPTANCE', '--reason', 'Fix the header');
+    task(d.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: 'human:deputy' });
+    assert.equal('rejection' in status(d.project), false);
+    assert.equal(status(d.project).stage, 'DONE');
+  });
+
+  test('an unauthorized or stale acceptance does not clear it', () => {
+    const p = leafVerify();
+    reject(p, 'ACCEPTANCE', '--reason', 'Fix the header');
+    // A stranger's acceptance is recorded but cannot finish the task, so it cannot clear the rejection either.
+    task(p.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: 'claude:stranger' });
+    assert.equal(status(p.project).stage, 'ACCEPTANCE');
+    assert.equal(rejectNote(p).reason, 'Fix the header');
+    task(p.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: ROBERT });
+    assert.equal('rejection' in status(p.project), false);
+
+    // An acceptance that names an older verify is stale: a newer verify exists, so the task stays in ACCEPTANCE.
+    const s = leafVerify();
+    reject(s, 'ACCEPTANCE', '--reason', 'Fix the footer');
+    const oldVerify = lastOf(s.project, 'DH-1', 'verify').receipt;
+    const next = verifyFields(s, 'DH-1');
+    task(s.project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(tmp(), 'v2.json', { ...next, checks: [{ name: 'ci', exitCode: 0 }] })], { as: CO });
+    ledgerCommit(s, receiptFile('DH-1', 'owner-decision', receipt('DH-1', 'owner-decision', { outcome: 'accept', verify: oldVerify, taskVersion: show(s.project).version, channel: 'chat: ok' })), 'stale accept');
+    const fetched = task(s.project, ['status', 'DH-1', '--json']);
+    assert.equal(fetched.stage, 'ACCEPTANCE');
+    assert.equal(fetched.rejection.reason, 'Fix the footer');
+    task(s.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: ROBERT });
+    assert.equal('rejection' in status(s.project), false);
+    assert.equal(status(s.project).stage, 'DONE');
+  });
+
+  test('a scope change and an unfinished release do not lose it', () => {
+    const p = leafVerify();
+    reject(p, 'REVIEW', '--reason', 'Rework the export');
+    assert.equal(rejectNote(p).reason, 'Rework the export');
+    // The release is unfinished because the task is below VERIFY at it: it ends the claim and keeps the rejection.
+    task(p.project, ['release', 'DH-1', '--reason', 'stopping for now'], { as: ROBERT });
+    assert.equal(rejectNote(p).reason, 'Rework the export');
+    task(p.project, ['scope-change', 'DH-1', '--reason', 'narrow the scope', '--channel', 'chat: yes'], { as: ROBERT });
+    assert.equal(rejectNote(p).reason, 'Rework the export');
   });
 });

@@ -52,6 +52,8 @@ test('improvementConfig gives the defaults for a missing or unknown setting', ()
   assert.deepEqual(improvementConfig(null), { retrospective: 'blocked-only', file_to: 'project' });
   assert.deepEqual(improvementConfig({ improvement: { retrospective: 'sometimes', file_to: 'both' } }), { retrospective: 'blocked-only', file_to: 'both' });
   assert.deepEqual(improvementConfig({ improvement: { retrospective: 'always' } }), { retrospective: 'always', file_to: 'project' });
+  assert.deepEqual(improvementConfig({ improvement: { suggestions: 'keep' } }), { retrospective: 'blocked-only', file_to: 'project', suggestions: 'keep' });
+  assert.deepEqual(improvementConfig({ improvement: { suggestions: 'file' } }), { retrospective: 'blocked-only', file_to: 'project' });
 });
 
 function fixture(improvement, jev) {

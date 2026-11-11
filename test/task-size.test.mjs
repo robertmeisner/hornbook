@@ -48,7 +48,7 @@ test('task-bound runs retain multiline input and ordered accepted repairs', () =
   const { project, status } = stubProject();
   const note = '  first\nBacklog task DH-2\nAcceptance criteria:\nDefinition of done:\n';
   const repair = { receipt: 'r', finding: 'f', severity: 'blocker', head: 'abc', text: 'repair this' };
-  fs.writeFileSync(path.join(project, '.harness/stub.json'), JSON.stringify({ status, show: { ...STUB, derived: { ...status, version: STUB.version, gates: [{ into: 'IMPLEMENTING', ok: true }], repairs: [repair] } } }));
+  fs.writeFileSync(path.join(project, '.harness/stub.json'), JSON.stringify({ status, show: { ...STUB, meta: { ...STUB.meta, po: 'human:po', owner: 'human:po' }, derived: { ...status, version: STUB.version, gates: [{ into: 'IMPLEMENTING', ok: true }], repairs: [repair] } } }));
   const decode = (message) => JSON.parse(Buffer.from(message.match(/^Run input: (.+)$/m)[1], 'base64').toString());
   assert.deepEqual(decode(preflightRun(project, 'harness-groom', note, { task: STUB.id, actor: ACTOR }).message), [note]);
   assert.deepEqual(decode(preflightRun(project, 'harness-groom', '', { task: STUB.id, actor: ACTOR }).message), []);
@@ -66,7 +66,7 @@ test('the harness-task run message includes the claim baseline, with and without
   for (const notes of ['coordinator says hi', '', undefined]) {
     const { message } = preflightRun(project, 'harness-task', notes, { task: STUB.id, actor: ACTOR, noWorktree: true });
     const expected = oldTaskMessage(STUB, status);
-    assert.ok(message.startsWith(`${expected}\n\nTask context: `), String(notes));
+    assert.ok(message.startsWith(`${expected}\nPrior task-branch merges (review walk): unavailable; comparison could not be read\n\nTask context: `), String(notes));
     assert.ok(message.endsWith(`\n\nClaim baseline: ${status.claim.baseline}`), String(notes));
     assert.deepEqual(JSON.parse(Buffer.from(message.match(/^Run input: (.+)$/m)[1], 'base64').toString()), notes ? [notes] : []);
   }
@@ -119,8 +119,8 @@ test('the shared execution message points to the complete pinned task without gr
     const at = yaml.indexOf(`id: ${id}\n`);
     assert.ok(at >= 0, `${id} exists in the direct build workflow`);
     const node = yaml.slice(at);
-    assert.match(node.slice(0, node.indexOf('prompt: |') + 1000), /Task: \$ARGUMENTS|against this task: \$ARGUMENTS/, id);
-    assert.match(node.slice(0, node.indexOf('prompt: |') + 1500), /run-input\.json.*conflict/i, id);
+    assert.match(node.slice(0, node.indexOf('prompt: |') + 1700), /Task: \$ARGUMENTS|against this task: \$ARGUMENTS/, id);
+    assert.match(node.slice(0, node.indexOf('prompt: |') + 2200), /run-input\.json.*conflict/i, id);
   }
   fs.writeFileSync(stubFile, JSON.stringify({ status, show: { ...task, derived: { ...task.derived, gates: [{ into: 'IMPLEMENTING', ok: false }] } } }));
   assert.throws(() => preflightRun(project, 'harness-task', '', { task: task.id, actor: ACTOR, noWorktree: true }), /claim is not authorized for the current task version/);

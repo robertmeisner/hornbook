@@ -13,7 +13,7 @@ import { exists, readJson, writeFile, writeJson } from './util.mjs';
 export const DEFAULT_IMPROVEMENT = { retrospective: 'blocked-only', file_to: 'project' };
 export const MODES = ['off', 'blocked-only', 'always'];
 export const TARGETS = ['project', 'upstream', 'both'];
-export const ALLOWED = { retrospective: MODES, file_to: TARGETS };
+export const ALLOWED = { retrospective: MODES, file_to: TARGETS, suggestions: ['file', 'keep'] };
 
 // The harness-task review cycle runs this many rounds: hb_rounds max in components/workflows/harness-task/harness-task.yaml.
 // A test reads that file and fails when the two differ.
@@ -30,7 +30,9 @@ const STEPS = (p) => path.join(p, '.harness/steps.jsonl');
 
 export function improvementConfig(release) {
   const own = release?.improvement ?? {};
-  return Object.fromEntries(Object.entries(DEFAULT_IMPROVEMENT).map(([k, d]) => [k, ALLOWED[k].includes(own[k]) ? own[k] : d]));
+  const config = Object.fromEntries(Object.entries(DEFAULT_IMPROVEMENT).map(([k, d]) => [k, ALLOWED[k].includes(own[k]) ? own[k] : d]));
+  // Optional: "keep" leaves step suggestions in the run's artifacts instead of filing each one as an idea.
+  return own.suggestions === 'keep' ? { ...config, suggestions: 'keep' } : config;
 }
 
 export const normalizeCause = (s) => String(s ?? '').toLowerCase().replace(/[0-9]/g, 'n').replace(/[^a-z]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 120).replace(/-+$/, '');
@@ -62,6 +64,7 @@ const REFUSAL_REPRO = {
   'actor-missing': 'Start a --task run without --as and without HB_ACTOR. hb refuses the run before any paid work.',
   'claim-missing': 'Start a --task run of a task that has no claim, or whose claim another actor holds. hb refuses the run before any paid work.',
   'message-too-long': 'Start a run whose message is longer than 24000 characters, for example with a 24001-character message argument. hb refuses the run before any paid work.',
+  'stop-unanswered': 'Let a managed harness-task run stop on a coordinator: item, then start the same task again without answering it in the task notes or in the rerun message. hb refuses the rerun before any paid work.',
 };
 
 // [{ detector, cause, title, summary, detail, repro }] for one finished run. Every free-text value passes oneLine first,

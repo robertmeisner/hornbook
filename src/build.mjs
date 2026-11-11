@@ -122,12 +122,14 @@ function mergePatch(target, patch) {
 }
 
 // Local adapters stay out of upstream content: overlays are recorded in the manifest.
-function copyComponent({ root, files }, dest, overlay = {}) {
+function copyComponent({ root, files }, dest, overlay) {
   for (const f of files) copyFile(path.join(root, f), path.join(dest, f));
-  for (const [f, patch] of Object.entries(overlay)) {
+  for (const [f, patch] of Object.entries(overlay ?? {})) {
     writeJson(path.join(dest, f), mergePatch(readJson(path.join(dest, f)), patch));
   }
 }
+
+export const releaseId = (manifest) => `${manifest.name}-${manifest.version}`;
 
 function coreDigest(releaseDir) {
   const entries = [];
@@ -495,7 +497,7 @@ export async function buildRelease(dir, { bump, outDir, recovery = false, legacy
   if (bump) { loadManifest(dir); bumpVersion(dir, bump); }
   const { manifest, lock, diff } = await lockProject(dir, { write: !recovery });
   const limits = resolveLimits(manifest.limits);
-  const id = `${manifest.name}-${manifest.version}`;
+  const id = releaseId(manifest);
   const out = path.resolve(outDir ?? path.join(dir, '.harness/build'), id);
   const tmp = `${out}.tmp`;
   fs.rmSync(tmp, { recursive: true, force: true });
@@ -608,7 +610,7 @@ export async function buildRelease(dir, { bump, outDir, recovery = false, legacy
     });
     ({ gates, models, sessions, sessionFallbacks, descriptions } = renderWorkflows(manifest, tmp, {
       provider: manifest.archon.provider, model: manifest.archon.model, effort: manifest.archon.effort,
-      implementMaxTries: manifest.implementMaxTries ?? 5, releaseId: id, coreDigest: coreDigest(tmp), policy: JSON.stringify(policy),
+      implementMaxTries: manifest.implementMaxTries ?? 20, releaseId: id, coreDigest: coreDigest(tmp), policy: JSON.stringify(policy),
     }, mapping, agents, limits.stepUsd));
   }
 

@@ -38,8 +38,9 @@ export async function cancelDetached(project, run) {
       clearTimeout(timer);
       try {
         const result = JSON.parse(response);
-        if (result.proof !== proof(token, challenge, result.status) || result.status !== 'cancelled') throw new Error('cancellation was not confirmed');
-        resolve({ run, status: result.status });
+        if (result.proof !== proof(token, challenge, result.status)) throw new Error('cancellation was not confirmed');
+        if (result.status !== 'cancelled') throw new Error(`Archon reports ${result.status ?? 'no status'}; process cleanup unconfirmed; check run ${run}`);
+        resolve({ run, status: result.status, cleanup: 'unknown' });
       } catch (err) { reject(new Error(`cannot confirm supervisor cancellation: ${err.message}`)); }
     });
   });
@@ -101,8 +102,9 @@ export async function launchDetached(project, workflow, message, opts = {}) {
   }
   for (;;) {
     const remaining = deadline - performance.now();
-    if (remaining <= 0) return fail(`no confirmation within 60 seconds: run ${line.run} was named but its status was not read in time`, line.run);
-    const detail = archonTry(prep.bin, project, ['workflow', 'get', line.run, '--json'], Math.min(timing.readMs, remaining), prep.plain);
+    const timeout = Math.floor(Math.min(timing.readMs, remaining));
+    if (timeout < 1) return fail(`no confirmation within 60 seconds: run ${line.run} was named but its status was not read in time`, line.run);
+    const detail = archonTry(prep.bin, project, ['workflow', 'get', line.run, '--json'], timeout, prep.plain);
     if (detail) {
       if (detail.workflow_name !== workflow) return fail(`the run named is a different workflow (${detail.workflow_name}, not ${workflow})`, line.run);
       if (prep.launch && detail.user_message !== prep.message) return fail('the integration run does not carry the pinned launch message', line.run);
@@ -223,7 +225,7 @@ export async function supervise() {
     // The run is cancelled once the Archon process tree has ended, so Archon never sees a live process of this run's.
     await ending;
     const status = (limited || clients.length) && runId ? cancelRun(bin, project, runId, plain, timing.readMs) : null;
-    if (limited) out(`hb: run ${runId} cancelled after its spend stop; Archon reports it ${status ?? 'without a status'}\n`);
+    if (limited) out(`hb: spend stop requested for run ${runId}; Archon reports it ${status ?? 'without a status'}; process cleanup unconfirmed\n`);
     server.close();
     if (!['win32', 'linux'].includes(process.platform)) { try { fs.unlinkSync(endpoint(token)); } catch {} }
     const deadline = setTimeout(() => process.exit(code ?? 1), 2000);

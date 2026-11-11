@@ -6,6 +6,8 @@ These are the rules for the Hornbook repository. The shipped policy (`components
 
 Every task is refined with `hb run harness-groom --task <id>`, and every code change, including review repairs, goes through a claimed task and `hb run harness-task`. Outside workflows the coordinator only adjudicates findings, integrates branches, verifies results, builds and activates releases (see Release and use), pushes and publishes (see Publishing), records decisions (including task notes and new tasks for a new binding rule), updates `docs/costs.md`, and updates the optimisation log after each batch of acceptances (see Optimisation log). A new coordinator session runs `hb brief` first and acts on it, then continues from there. A broken workflow is reported and recorded in the task, never silently bypassed. Enforced or tracked by DH-18 and DH-19.
 
+Eligible tasks may use the owner-approved fast lane in place of the full groom; approval, independent review and owner acceptance remain required. All other tasks use the mandatory workflows above.
+
 ## Workflow nodes are bounded
 
 Inside a workflow node an agent performs only that node's assignment, once. It does not start workflow runs, claims or backlog writes because of the rules in this file; these rules address the coordinator and interactive sessions, as the Orchestration line of the shipped policy says.
@@ -36,7 +38,9 @@ The coordinator makes design decisions and records the reasoning in the task. RE
 
 ## Editing a READY task
 
-For a task at READY or later, added context goes into Implementation Notes. Editing Description, Scope, Excluded, Acceptance Criteria, Definition of Done, Implementation Plan or another normative field changes its version and drops its grill and approval. Tracked by DH-2.
+For a task at READY or later, added context goes into Implementation Notes. Apart from the path-only change below, editing Description, Scope, Excluded, Acceptance Criteria, Definition of Done, Implementation Plan or another normative field changes its version and drops its grill and approval. Tracked by DH-2.
+
+A wrong path can be corrected without re-grooming: `hb task paths <id> <path...> --as <coordinator or PO>` replaces only the paths of a groomed, READY or claimed task and records one `path-change` receipt binding the `from` and `to` versions. Only the coordinator, the PO or a delegate they recorded on the ledger may run it, and a parent, IDEA, DONE or paused task, or one with no saved grooming, is refused. The gates count earlier grills, rechecks, adjudications, READY approvals and the active claim across a verified chain of path-only changes, so the stage and the claim stay. An unrelated edit, or a hand edit of the paths through `hb task save`, still records an ordinary new version and drops the grill and approval. On a claimed task a blocking overlap with another claim refuses the change without writing and names every blocking task and path, while a shared exact file is allowed and named. A fast-lane task keeps its lane, and a migrated task its imported stage, across the change; an exact-diff attestation stays bound to its task version, so it is attested again for the new version. Tracked by DH-642.
 
 ## Costs
 
@@ -73,3 +77,7 @@ The owner reserves authorization for public pushes, publication and upstream sub
 ## Update check supersession (DH-177)
 
 The earlier automatic doctor-line and acceptance-batch update rule is superseded: At least once a week, run the explicit read-only `hb outdated` check and check Hornbook builder and base updates through the ordinary source update procedure. Read release notes, create or use an applicable tracked normal task, run its checks, and activate after active runs drain. Agents read the relevant update delta and changelog; record the date and outcome in existing task Implementation Notes. Recorded spend limits and publication or new-recipient authority stay binding; never automatically change pins or install global host software.
+
+## Documentation
+
+A change people can see updates `docs/guide.md` and the README in the same change. The shipped documentation duty is project-neutral. Tracked by DH-624.

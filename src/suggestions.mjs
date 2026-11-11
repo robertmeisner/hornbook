@@ -11,7 +11,7 @@ import { exists, readJson, writeFile, writeJsonAtomic } from './util.mjs';
 export const SUGGESTION_KINDS = ['harness', 'process', 'project', 'task'];
 const MAX_ITEMS = 3;
 const MAX_CHARS = 600;
-const done = (s) => typeof s === 'string' && (s === 'filed' || s === 'alreadyOpen');
+const done = (s) => typeof s === 'string' && (s === 'filed' || s === 'alreadyOpen' || s === 'kept');
 const oneLine = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 // One line, and no comment opener that could start a ledger marker.
 const normalize = (s) => String(s).replace(/\s+/g, ' ').trim().replaceAll('<!--', '< !--');
@@ -126,7 +126,9 @@ export function fileSuggestions(project, record, { runTask }) {
     rows.forEach(({ kind, entry, item }, i) => {
       const cause = suggestionCause(item);
       if (!done(entry.status)) {
-        try {
+        // improvement.suggestions "keep": the item stays in the run's artifacts and nothing is filed.
+        if (record.settings?.improvement?.suggestions === 'keep') entry.status = 'kept';
+        else try {
           const bodyFile = path.join(record.artifacts, 'suggestion-bodies', `${i + 1}-${safeCause(cause)}.md`);
           writeFile(bodyFile, suggestionBody(item, record.run));
           const out = runTask(['improvement', '--title', suggestionTitle(item), '--body', bodyFile, '--cause', cause,

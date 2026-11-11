@@ -26,7 +26,7 @@
   "modelSet": "deepseek-only",
   "jev": true,
   "limits": {
-    "dayTokens": 2500000000,
+    "dayTokens": 4000000000,
     "runUsd": 50
   },
   "implementMaxTries": 15,

@@ -5,11 +5,12 @@ import { readJson } from './util.mjs';
 
 // From Archon's record for dev-harness on 2026-11-04: the largest run $16.59 and 29.3M tokens, the largest capped step
 // $3.17, the heaviest day at least $272.68 and 348.6M tokens. Run limits about 2x, stepUsd about 3x, day limits 3-4x.
-// 2026-11-11 (owner decision): the run token limit was raised from 60M to 200M. Tokens here are input plus output and
+// 2026-11-11 (owner decision): the token limits were raised, a run from 60M to 400M and a day from 1.5B to 4B. Tokens here are input plus output and
 // input holds the cache reads in full; an implement step that works through a whole task in one run re-reads its
 // context from the cache on every call (a consumer run: 137M tokens, 99.6% of them cache reads, stopped after its work
-// was done). The day token limit and the money limits are unchanged; the money limits stay the bound on spend.
-export const DEFAULT_LIMITS = { runUsd: 30, runTokens: 200000000, stepUsd: 10, dayUsd: 1000, dayTokens: 1500000000 };
+// was done). The money limits are unchanged and stay the bound on spend. Counting cache reads at their real weight
+// is the proper fix and has its own task.
+export const DEFAULT_LIMITS = { runUsd: 30, runTokens: 400000000, stepUsd: 10, dayUsd: 1000, dayTokens: 4000000000 };
 export const LIMITS_FILE = 'archon/harness/.shared/limits.json';
 
 // The defaults with a project's own limits on top; every message names the key.

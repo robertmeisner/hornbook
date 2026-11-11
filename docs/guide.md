@@ -622,10 +622,10 @@ Set the limits under `limits` in `harness.json`, for example `"limits": { "runUs
 | Key | Default | What it limits |
 |---|---|---|
 | `runUsd` | 30 | USD one run may use |
-| `runTokens` | 200000000 | tokens one run may use (input, which holds the cache reads in full, plus output) |
+| `runTokens` | 400000000 | tokens one run may use (input, which holds the cache reads in full, plus output) |
 | `stepUsd` | 10 | USD one Claude prompt step may use |
 | `dayUsd` | 1000 | USD this project's runs may use in one local day |
-| `dayTokens` | 1500000000 | tokens this project's runs may use in one local day |
+| `dayTokens` | 4000000000 | tokens this project's runs may use in one local day |
 
 The defaults come from Archon's own record of the dev-harness runs, read on 2026-11-04. The largest run cost $16.59 (b9676e43), and the most tokens in one run were 29.3M (14842127). The largest capped step, a non-loop AI step, cost $3.17 (18c1d83c, draft-r1). The heaviest day, 2026-11-04, used at least $272.68 and 348.6M tokens across 84 runs. The run limits sit about twice above the largest run, `stepUsd` about three times above the largest capped step, and the day limits three to four times above the heaviest day.
 

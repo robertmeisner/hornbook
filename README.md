@@ -310,10 +310,10 @@ Every run stops at a spending limit, and a project stops starting new runs once 
 | Key | Default |
 |---|---|
 | `runUsd` | 30 |
-| `runTokens` | 200000000 |
+| `runTokens` | 400000000 |
 | `stepUsd` | 10 (at most `runUsd`) |
 | `dayUsd` | 1000 |
-| `dayTokens` | 1500000000 |
+| `dayTokens` | 4000000000 |
 
 The defaults come from Archon's record of the dev-harness runs on 2026-11-04: the largest run cost $16.59 (b9676e43), the most tokens in one run were 29.3M (14842127), the largest capped (non-loop) step cost $3.17 (18c1d83c, draft-r1), and the heaviest day used at least $272.68 and 348.6M tokens across 84 runs. The run limits sit about twice above the largest run, `stepUsd` about three times above the largest capped step, and the day limits three to four times above the heaviest day.
 

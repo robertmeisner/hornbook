@@ -115,7 +115,7 @@ const gate = { nodeId: 'gate', state: 'completed' };
 
 describe('limits', () => {
   test('defaults, merge over them and validation that names the key', () => {
-    assert.deepEqual(DEFAULT_LIMITS, { runUsd: 30, runTokens: 200000000, stepUsd: 10, dayUsd: 1000, dayTokens: 1500000000 });
+    assert.deepEqual(DEFAULT_LIMITS, { runUsd: 30, runTokens: 400000000, stepUsd: 10, dayUsd: 1000, dayTokens: 4000000000 });
     assert.deepEqual(resolveLimits(), DEFAULT_LIMITS);
     assert.deepEqual(resolveLimits({ runUsd: 12.5 }), { ...DEFAULT_LIMITS, runUsd: 12.5 });
     for (const v of [0, -1, '10', null, Infinity, NaN, true]) {
@@ -164,17 +164,17 @@ describe('limits', () => {
     const run = (usd, tokens, last = 'x') => ({ usd, tokens, last });
     assert.equal(overLimit({ run: run(29.99, 0) }, L), null);
     assert.equal(overLimit({ run: run(30, 0) }, L), 'run limit $30.00 of $30.00 reached after step x');
-    assert.equal(overLimit({ run: run(1, 199999999) }, L), null);
-    assert.equal(overLimit({ run: run(1, 200000000) }, L), 'run limit 200000000 of 200000000 tokens reached after step x');
+    assert.equal(overLimit({ run: run(1, 399999999) }, L), null);
+    assert.equal(overLimit({ run: run(1, 400000000) }, L), 'run limit 400000000 of 400000000 tokens reached after step x');
     const dayBefore = { usd: 990, tokens: 0 };
     assert.equal(overLimit({ run: run(10, 0), dayBefore }, L), 'daily limit $1000.00 of $1000.00 reached after step x');
     assert.equal(overLimit({ run: run(10, 0), dayBefore }, L, { day: false }), null);
-    assert.equal(overLimit({ run: run(0, 1), dayBefore: { usd: 0, tokens: 1499999999 } }, L), 'daily limit 1500000000 of 1500000000 tokens reached after step x');
+    assert.equal(overLimit({ run: run(0, 1), dayBefore: { usd: 0, tokens: 3999999999 } }, L), 'daily limit 4000000000 of 4000000000 tokens reached after step x');
     assert.equal(capStop([agent('a', 1, 1, { state: 'failed', error: 'Claude stopped: exceeded cost cap of $0.02.' })]), 'step a reached its $0.02 cap');
     assert.equal(capStop([agent('a', 1, 1, { state: 'failed', error: 'other' })]), null);
     assert.equal(dayRefusal({ usd: 999.99, tokens: 0, runs: 2 }, L), null);
-    assert.match(dayRefusal({ usd: 0, tokens: 1500000000, runs: 2 }, L), /1500000000 of 1500000000 tokens, across 2 runs/);
-    assert.equal(spendLine({ usd: 0, tokens: 0, runs: 0 }, L), 'spend today $0.00 of $1000.00, 0 of 1500000000 tokens, 0 runs');
+    assert.match(dayRefusal({ usd: 0, tokens: 4000000000, runs: 2 }, L), /4000000000 of 4000000000 tokens, across 2 runs/);
+    assert.equal(spendLine({ usd: 0, tokens: 0, runs: 0 }, L), 'spend today $0.00 of $1000.00, 0 of 4000000000 tokens, 0 runs');
   });
 });
 
@@ -210,7 +210,7 @@ describe('builds beside runs', { concurrency: true }, () => {
   describe('the release copy of the limits', { concurrency: false }, () => {
     test('a release has the defaults, or the base profile and the project merged key by key', async () => {
       const plain = await buildRelease(tiny());
-      assert.deepEqual(readJson(path.join(plain.dir, LIMITS_FILE)), { runUsd: 30, runTokens: 200000000, stepUsd: 10, dayUsd: 1000, dayTokens: 1500000000 });
+      assert.deepEqual(readJson(path.join(plain.dir, LIMITS_FILE)), { runUsd: 30, runTokens: 400000000, stepUsd: 10, dayUsd: 1000, dayTokens: 4000000000 });
       const profile = fs.mkdtempSync(path.join(root, 'profile-'));
       writeJson(path.join(profile, 'harness.json'), { name: 'base', version: '0.1.0', limits: { dayUsd: 100 }, components: {} });
       const merged = await buildRelease(tiny({ extend: profile, limits: { runUsd: 10 } }));
@@ -570,13 +570,13 @@ describe('builds beside runs', { concurrency: true }, () => {
     });
 
     describe('the daily limit at start', () => {
-      for (const [what, run] of [['dayUsd', today('a', 1000)], ['dayTokens', today('a', 0, 1500000000)]]) {
+      for (const [what, run] of [['dayUsd', today('a', 1000)], ['dayTokens', today('a', 0, 4000000000)]]) {
         test(`hb run refuses before any workflow run once today reaches ${what}`, () => {
           put('listing.json', { runs: [run, { ...today('old', 5000), started_at: new Date(Date.now() - 86400000 * 2).toISOString() }] });
           const r = hb(['run', 'w', 'x', '--no-worktree', '--project', p], p);
           assert.equal(r.status, 1, r.stderr);
           assert.equal(calls('run').length, 0);
-          for (const s of [what === 'dayUsd' ? '$1000.00 of $1000.00' : '1500000000 of 1500000000 tokens', 'across 1 runs', 'after local midnight', 'limits.dayUsd or limits.dayTokens', 'hb build --bump patch and hb apply']) {
+          for (const s of [what === 'dayUsd' ? '$1000.00 of $1000.00' : '4000000000 of 4000000000 tokens', 'across 1 runs', 'after local midnight', 'limits.dayUsd or limits.dayTokens', 'hb build --bump patch and hb apply']) {
             assert.ok(r.stderr.includes(s), `${s}: ${r.stderr}`);
           }
         });
@@ -606,14 +606,14 @@ describe('builds beside runs', { concurrency: true }, () => {
         put('details.json', { b: { nodes: [agent('x', 0.75, 200)] } });
         useLimits({ dayUsd: 50 });
         const spend = todaySpend(p);
-        assert.deepEqual(spend, { usd: 2, tokens: 500, runs: 2, dayUsd: 50, dayTokens: 1500000000 });
+        assert.deepEqual(spend, { usd: 2, tokens: 500, runs: 2, dayUsd: 50, dayTokens: 4000000000 });
         const out = [];
         t.mock.method(console, 'log', (m) => out.push(String(m)));
         const report = { project: p, active: 'test', previous: null, backlog: { state: 'not installed' }, claimReleases: { state: 'unavailable', reason: 'backlog unavailable', guidance: '', claims: [] }, components: [], warnings: [], drift: [] };
         printDoctor({ ...report, spend });
         printDoctor({ ...report, spend: { unavailable: 'Archon is not installed; run: hb tools' } });
         t.mock.restoreAll();
-        assert.ok(out.includes('spend today $2.00 of $50.00, 500 of 1500000000 tokens, 2 runs'), out.join('\n'));
+        assert.ok(out.includes('spend today $2.00 of $50.00, 500 of 4000000000 tokens, 2 runs'), out.join('\n'));
         assert.ok(out.includes('spend unavailable: Archon is not installed; run: hb tools'));
       });
 

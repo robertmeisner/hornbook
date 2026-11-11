@@ -80,7 +80,8 @@ const live = (items) => (items ?? []).filter((i) => i.id !== 'unavailable').leng
 // AC #2: the counts of Running, Needs you and Next; unavailable items are never counted, but any of them
 // (in any block) keeps the line from claiming the project is quiet.
 export function statusOf({ needsYou = [], done = [], running = [], next = [], numbers = [] } = {}) {
-  const [runningCount, needsCount, readyCount] = [live(running), live(needsYou), live(next)];
+  // A claim row is ownership, not a run: only the runs Archon has in flight count as running (DH-383).
+  const [runningCount, needsCount, readyCount] = [live(running.filter((i) => !String(i.outcome ?? '').startsWith('claim '))), live(needsYou), live(next)];
   if (runningCount || needsCount || readyCount) return `${runningCount} running · ${needsCount} need you · ${readyCount} ready`;
   return [needsYou, done, running, next, numbers].flat().some((i) => i.id === 'unavailable') ? '0 running · 0 need you · 0 ready' : 'All quiet — nothing needs you';
 }

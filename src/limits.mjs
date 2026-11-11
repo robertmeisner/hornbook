@@ -8,9 +8,20 @@ import { readJson } from './util.mjs';
 // 2026-11-11 (owner decision): the token limits were raised, a run from 60M to 400M and a day from 1.5B to 4B. Tokens here are input plus output and
 // input holds the cache reads in full; an implement step that works through a whole task in one run re-reads its
 // context from the cache on every call (a consumer run: 137M tokens, 99.6% of them cache reads, stopped after its work
-// was done). The money limits are unchanged and stay the bound on spend. Counting cache reads at their real weight
-// is the proper fix and has its own task.
+// was done). The money limits are unchanged and stay the bound on spend. Since DH-655 the run's token limit counts a
+// cache read at CACHE_READ_WEIGHT, so that run would have counted about 14M; the day's token limit counts raw tokens.
 export const DEFAULT_LIMITS = { runUsd: 30, runTokens: 400000000, stepUsd: 10, dayUsd: 1000, dayTokens: 4000000000 };
+// What one token read from the cache counts toward a run's token limit. The providers in use bill a cache read at
+// about a tenth of fresh input, so a tenth keeps that limit in step with what a run costs.
+export const CACHE_READ_WEIGHT = 0.1;
+
+// The tokens the run limit counts: input plus output, with the cache reads inside the input at their weight. A cache count
+// that is absent or impossible (negative, or above the input) is not trusted, and the whole input counts.
+export function weighedTokens(input, cacheRead, output) {
+  const all = Number(input) || 0;
+  const cached = Number.isFinite(cacheRead) && cacheRead > 0 && cacheRead <= all ? cacheRead : 0;
+  return Math.round(all - cached + cached * CACHE_READ_WEIGHT + (Number(output) || 0));
+}
 export const LIMITS_FILE = 'archon/harness/.shared/limits.json';
 
 // The defaults with a project's own limits on top; every message names the key.
@@ -58,8 +69,20 @@ export function runSpend(detail) {
   return spend;
 }
 
+// The tokens of one run as its token limit counts them: the AI nodes runSpend counts, each weighed by its cache reads.
+// runSpend's own tokens stay raw, and so do the records that carry them.
+export function weighedRunTokens(detail) {
+  let sum = 0;
+  for (const n of detail?.nodes ?? []) {
+    const t = AI.has(n.execution?.node?.kind) ? n.execution.spend?.tokens : null;
+    if (t?.source === 'provider') sum += weighedTokens(t.value?.input, t.value?.cacheRead, t.value?.output);
+  }
+  return sum;
+}
+
 // This project's runs that started on the local calendar day of now. A run with recorded totals uses them; any other
 // run (running, cancelled, failed early) is summed from its nodes. A scope fallback lists other projects' runs: none count.
+// The day counts raw tokens: its limit is not weighed.
 export function daySpend(listing, getDetail, now = new Date()) {
   const day = { usd: 0, tokens: 0, runs: 0 };
   if (listing?.scopeFallback) return day;
@@ -84,10 +107,13 @@ const usd = (x) => `$${x.toFixed(2)}`;
 const tokens = (x) => String(Math.round(x));
 
 // The reason a run must stop, or null. A limit is reached at >=; the day limits count today's earlier runs too.
-export function overLimit({ run, dayBefore = { usd: 0, tokens: 0 } }, limits, { day = true } = {}) {
+// `weighed` is the run's weighedRunTokens: the run's token limit counts it when the caller gives it, and says so when
+// it differs from the raw count. The day's limits always count raw tokens.
+export function overLimit({ run, dayBefore = { usd: 0, tokens: 0 }, weighed }, limits, { day = true } = {}) {
   const after = run.last ? ` after step ${run.last}` : '';
   if (run.usd >= limits.runUsd) return `run limit ${usd(run.usd)} of ${usd(limits.runUsd)} reached${after}`;
-  if (run.tokens >= limits.runTokens) return `run limit ${tokens(run.tokens)} of ${tokens(limits.runTokens)} tokens reached${after}`;
+  const counted = weighed ?? run.tokens;
+  if (counted >= limits.runTokens) return `run limit ${tokens(counted)} of ${tokens(limits.runTokens)} tokens reached${after}${counted === run.tokens ? '' : ` (cache reads count ${CACHE_READ_WEIGHT}; ${tokens(run.tokens)} tokens in all)`}`;
   if (!day) return null;
   const u = dayBefore.usd + run.usd;
   const t = dayBefore.tokens + run.tokens;

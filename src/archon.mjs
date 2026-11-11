@@ -9,7 +9,7 @@ import { canonical, parseTask, runMessage, taskVersion } from '../components/bac
 import { harnessGitConfig, personalFiles, precheck } from './archon-gitconfig.mjs';
 import { timeoutFrom } from '../components/backlog/lib/jev.mjs';
 import { DETACHED, STOP_SIGNALS, endTree } from '../components/backlog/lib/process-tree.mjs';
-import { capStop, dayRefusal, daySpend, overLimit, releaseLimits, runSpend } from './limits.mjs';
+import { capStop, dayRefusal, daySpend, overLimit, releaseLimits, runSpend, weighedRunTokens } from './limits.mjs';
 import { accounting, checkRunList, renderCosts } from './costs.mjs';
 import { readRuns } from './evidence.mjs';
 import { DEEPSEEK, deepseekRelease, onDeepseek, parseNodes } from './models.mjs';
@@ -18,6 +18,7 @@ import { afterRun, failedRetrospective, improvementConfig, recordRefusal, record
 import { fileSuggestions } from './suggestions.mjs';
 import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, settleLaunch } from './integrate.mjs';
 import { installTool, toolDownload, toolInstalled, toolPath, toolSize } from './tools.mjs';
+import { agentCliProblem, stepEnv } from './node-env.mjs';
 import { exists, git, hashFile, readJson, run, writeJson, writeJsonAtomic } from './util.mjs';
 
 export function activeRelease(project) {
@@ -49,7 +50,8 @@ export function runEnv(release, env) {
 }
 
 function archonBinFor(release) {
-  const { archon } = release.tools;
+  const archon = release.tools?.archon;
+  if (!archon) throw new Error('Archon is not installed: the active release pins no Archon tool');
   if (!toolInstalled('archon', archon)) throw new Error('Archon is not installed; run: hb tools');
   return toolPath('archon', archon);
 }
@@ -420,7 +422,7 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor } =
   // against the run's own release limits; an untrusted release is already blocked, so its limits are not read.
   const spend = runSpend(detail);
   const limits = release ? releaseLimits(releasePath(project, started.id)) : null;
-  const stopped = recordedStop(project, runId) ?? capStop(detail.nodes) ?? (limits && overLimit({ run: spend }, limits, { day: false }));
+  const stopped = recordedStop(project, runId) ?? capStop(detail.nodes) ?? (limits && overLimit({ run: spend, weighed: weighedRunTokens(detail) }, limits, { day: false }));
   if (stopped) problems.push(`spend limit: ${stopped}`);
   // A groom run that stopped at its round limit keeps its final round, but only when Archon's record and the artifacts
   // show a clean, complete run; the host re-checks the worktree because a run node's evidence is not enough.
@@ -511,6 +513,8 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor } =
     checks: readJson(path.join(artifacts, 'checks.json'), null),
     tokens, costUsd: tokens.run.costUsd, startedAt: detail.started_at, completedAt: detail.completed_at,
     spend: { usd: spend.usd, tokens: spend.tokens, nodes: spend.nodes, unmetered: spend.unmetered }, limits, stopped: stopped || null,
+    // What the run's token limit counted: cache reads at their weight. spend.tokens stays the raw count.
+    weighedTokens: weighedRunTokens(detail),
     // The retrospective follows the setting of the release the run started on. Without a starting release that provenance
     // names and the baseline confirms, the setting is null and the retrospective writes nothing for the run.
     settings: release && typeof provenance?.release === 'string' && started.problems.length === 0
@@ -1167,6 +1171,11 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
   // A release that binds no model to harness-integrate runs it with the plain Archon environment.
   const env = launch && !Object.keys(activeRelease(project).archon?.models?.[INTEGRATE] ?? {}).length ? plain : runEnv(activeRelease(project), plain);
   const bin = archonBin(project);
+  // A workflow hb cannot read names no agent CLI, so nothing is asked for it.
+  let aiSteps = [];
+  try { aiSteps = workflowSteps(project, workflow); } catch { /* not a rendered harness workflow */ }
+  const brokenCli = agentCliProblem(aiSteps);
+  if (brokenCli) throw new Error(brokenCli);
   for (const s of staleRuns(project, { timeout: queryTimeout, env: plain })) {
     console.error(`hb: run ${s.id} (${s.workflow}) is marked running but its owner, process ${s.pid} on this machine, has gone; release it with: "${bin}" workflow abandon ${s.id}`);
   }
@@ -1203,7 +1212,7 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
       baseline, release: readActive(project).release ?? null,
       messageHash: createHash('sha256').update(launchMessage).digest('hex') };
   }
-  const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: runChildEnv(env, origin, pre.integration), gitConfig,
+  const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: stepEnv(runChildEnv(env, origin, pre.integration)), gitConfig,
     limits, dayBefore, where, before, ledgerBefore: ledgerTip(project), deliveryLaunch, warnings: pre.warnings ?? [] };
   // Both foreground and detached launchers use this preparation. Persist before
   // either can start a supervisor or Archon.
@@ -1262,6 +1271,8 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         if (!runId && (runId = text.match(RUN_ID)?.[1] ?? null)) {
           if (launch) { try { bindLaunch(project, launch, runId); } catch (e) { bindingError = e; } }
           if (prep.deliveryLaunch) writeDeliveryLine(project, { run: runId, workflow, deliveryLaunch: prep.deliveryLaunch });
+          // Any other run given a task says so too, so the task counts as having a run until its verdict is recorded (DH-383).
+          else if (task && !launch) writeDeliveryLine(project, { run: runId, workflow, task });
           console.error(`hb: run ${runId} started`);
         }
         for (const line of d.toString().split('\n')) if (/^\[[\w-]+\] (Started|Completed|Failed|Skipped)/.test(line)) console.log(line);
@@ -1510,7 +1521,7 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   return {
     mode, runId, actor, originalActor: proof.actor, task, message, messageText, workingPath, branch,
     proof, adoptProof, artifacts, detail, release: current.id, bin, plain, env,
-    envForRun: runChildEnv(env, origin, integration), gitConfig: harnessGitConfig(process.env),
+    envForRun: stepEnv(runChildEnv(env, origin, integration)), gitConfig: harnessGitConfig(process.env),
     limits, dayBefore, ledgerBefore: ledgerTip(project),
     before: {
       status: detail.status, completedAt: detail.completed_at ?? null, startedAt: detail.started_at ?? null,
@@ -1534,7 +1545,7 @@ export function cancelRun(bin, project, id, env, timeout) {
 // The spend check both launch paths share: the reason a run has reached a limit, or null. The reason goes to runs.jsonl
 // first, so the verdict (and hb run --check) reads it from there.
 export function checkSpend(project, { runId, workflow, detail, limits, dayBefore }) {
-  const reason = overLimit({ run: runSpend(detail), dayBefore }, limits);
+  const reason = overLimit({ run: runSpend(detail), dayBefore, weighed: weighedRunTokens(detail) }, limits);
   if (reason) appendRunsLine(project, { run: runId, workflow, stopped: reason, at: new Date().toISOString() });
   return reason;
 }

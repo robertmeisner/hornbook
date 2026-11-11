@@ -128,6 +128,14 @@ test('Jev answers become the agent proposal shape and the jev-check rows', () =>
 test('the launcher is HB_JEV_LAUNCHER, else the shared install under LOCALAPPDATA', () => {
   assert.equal(launcher({ HB_JEV_LAUNCHER: '/tmp/stub.mjs' }), '/tmp/stub.mjs');
   assert.equal(launcher({ LOCALAPPDATA: 'C:/Local' }), path.join('C:/Local', 'Jev', 'bin', 'jev.mjs'));
+  // DH-202: unset and empty settings name no launcher, never a path relative to the working directory.
+  assert.equal(launcher({ HB_JEV_LAUNCHER: '', LOCALAPPDATA: 'C:/Local' }), path.join('C:/Local', 'Jev', 'bin', 'jev.mjs'));
+  for (const env of [{}, { HB_JEV_LAUNCHER: '', LOCALAPPDATA: '' }]) {
+    assert.equal(launcher(env), null);
+    const unset = callJev('decide', path.join(TEST_TMP, 'no-request.json'), env);
+    assert.deepEqual([unset.ok, unset.started], [false, false]);
+    assert.match(unset.cause, /^Jev launcher is not configured: set HB_JEV_LAUNCHER/);
+  }
   assert.equal(timeoutFrom({}), 120_000);
   assert.equal(timeoutFrom({ HB_JEV_TIMEOUT_MS: '250' }), 250);
   assert.throws(() => timeoutFrom({ HB_JEV_TIMEOUT_MS: '0' }), /HB_JEV_TIMEOUT_MS must be a positive whole number/);

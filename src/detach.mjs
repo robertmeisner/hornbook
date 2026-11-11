@@ -43,11 +43,21 @@ export async function cancelDetached(project, run) {
       try {
         const result = JSON.parse(response);
         if (result.proof !== proof(token, challenge, result.status)) throw new Error('cancellation was not confirmed');
-        if (result.status !== 'cancelled') throw new Error(`Archon reports ${result.status ?? 'no status'}; process cleanup unconfirmed; check run ${run}`);
-        resolve({ run, status: result.status, cleanup: 'unknown' });
-      } catch (err) { reject(new Error(`cannot confirm supervisor cancellation: ${err.message}`)); }
+        resolve(cancelOutcome(run, result.status));
+      } catch (err) { reject(err.ended ? err : new Error(`cannot confirm supervisor cancellation: ${err.message}`)); }
     });
   });
+}
+// What a proven supervisor answer means (DH-660). Only `cancelled` is a confirmed cancellation. `failed` or `completed`
+// is a run that had ended under another name; the command still fails, because nothing here confirms the process
+// cleanup, but its message says what is true (the `ended` mark keeps it from being worded as an unconfirmed
+// cancellation). A run Archon still reports active, or no status at all, is the unconfirmed case.
+export function cancelOutcome(run, status) {
+  if (status === 'cancelled') return { run, status, cleanup: 'unknown' };
+  if (status === 'failed' || status === 'completed') {
+    throw Object.assign(new Error(`the run had already ended as ${status}: Archon reports run ${run} ${status}, not cancelled; process cleanup unconfirmed`), { ended: true });
+  }
+  throw new Error(`Archon reports ${status ?? 'no status'}; process cleanup unconfirmed; check run ${run}`);
 }
 // The timing of the supervisor and the confirmation; the tests shorten them.
 const TIMING = { confirmMs: CONFIRM_MS, pollMs: 250, heartbeatMs: 30000, spendMs: 15000, readMs: 60000 };
@@ -75,7 +85,8 @@ export async function launchDetached(project, workflow, message, opts = {}) {
   const token = randomBytes(12).toString('hex');
   const log = path.join(project, '.harness', `last-run-${launch}.log`);
   const spec = {
-    launch, token, host: os.hostname(), project, bin: prep.bin, workflow, args: [...prep.where, prep.message],
+    // The task the launch was given goes into the run's launch line, so hb's records say which task a run works on.
+    launch, token, host: os.hostname(), project, bin: prep.bin, workflow, task: opts.task, args: [...prep.where, prep.message],
     limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, deliveryLaunch: prep.deliveryLaunch, log, timing,
     // The supervisor owns the run message folder once it starts; it removes the folder when Archon exits.
     ...(prep.messageFile && { messageDir: prep.messageFile.dir }),
@@ -201,7 +212,8 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
   try {
     const fd = fs.openSync(log, 'a');
     try {
-      child = spawn(process.execPath, [HERE, '--supervise'], { cwd: project, env: { ...prep.env, HB_RUN_GIT_CONFIG_GLOBAL: prep.gitConfig }, detached: true, windowsHide: true, stdio: ['pipe', fd, fd] });
+      // A continued run gets what a new run gets: the read-only backlog, HB_CLI and hb on PATH (envForRun).
+      child = spawn(process.execPath, [HERE, '--supervise'], { cwd: project, env: { ...(prep.envForRun ?? prep.env), HB_RUN_GIT_CONFIG_GLOBAL: prep.gitConfig }, detached: true, windowsHide: true, stdio: ['pipe', fd, fd] });
     } finally { fs.closeSync(fd); }
   } catch (e) {
     removeMessageFile(messageFile?.dir);
@@ -309,7 +321,7 @@ const readStdin = () => new Promise((resolve, reject) => {
 // exits when Archon exits. Its log is the only place the wait reads from; nothing here writes a verdict.
 export async function supervise() {
   const spec = JSON.parse(await readStdin());
-  const { project, bin, token, launch, workflow, args, argv, expectedRun, continuation, log, limits, dayBefore, ledgerBefore, deliveryLaunch, messageDir, timing } = spec;
+  const { project, bin, token, launch, workflow, task, args, argv, expectedRun, continuation, log, limits, dayBefore, ledgerBefore, deliveryLaunch, messageDir, timing } = spec;
   // The detached launcher created the run message folder and hands it to this supervisor, which removes it after Archon
   // has exited, on every exit path the supervisor itself takes.
   if (messageDir) process.on('exit', () => removeMessageFile(messageDir));
@@ -356,7 +368,7 @@ export async function supervise() {
     carry = seen.slice(-120);
     runId = seen.match(RUN_ID)?.[1] ?? null;
     if (runId) appendRunsLine(project, { launch, run: runId, workflow, host: os.hostname(), token, log, ledger: ledgerBefore,
-      ...(deliveryLaunch && { deliveryLaunch }),
+      ...(task && { task }), ...(deliveryLaunch && { deliveryLaunch }),
       ...(continuation && { recovery: continuation.mode, attempt: continuation.attempt, actor: continuation.actor, originalActor: continuation.originalActor, ...(continuation.sourceRun && { sourceRun: continuation.sourceRun }) }),
       at: new Date().toISOString() });
   };

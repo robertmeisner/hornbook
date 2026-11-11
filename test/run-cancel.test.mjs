@@ -503,7 +503,7 @@ test('a stale endpoint cannot impersonate a supervisor acknowledgement', async (
 });
 
 
-test('an authenticated failed backend is reported as failed, with cleanup unconfirmed', async (t) => {
+test('a proven failed or completed status says the run had ended, and still exits nonzero: cleanup is not confirmed (DH-660)', async (t) => {
   const token = randomBytes(12).toString('hex');
   const address = process.platform === 'win32' ? `\\\\.\\pipe\\hb-${token}` : process.platform === 'linux' ? `\0hb-${token}` : path.join(os.tmpdir(), `hb-${token}.sock`);
   const fake = net.createServer((socket) => { socket.on('data', (data) => {
@@ -514,8 +514,15 @@ test('an authenticated failed backend is reported as failed, with cleanup unconf
   await new Promise((resolve, reject) => { fake.once('error', reject); fake.listen(address, resolve); });
   t.after(() => fake.close());
   fs.writeFileSync(path.join(p, '.harness/runs.jsonl'), JSON.stringify({ launch: 'owned', run: UUID, host: os.hostname(), token }) + '\n');
-  const { cancelDetached } = await import('../src/detach.mjs');
-  await assert.rejects(cancelDetached(p, UUID), /Archon reports failed; process cleanup unconfirmed/);
+  const { cancelDetached, cancelOutcome } = await import('../src/detach.mjs');
+  // The command still fails, but with what is true: not "cannot confirm supervisor cancellation".
+  await assert.rejects(cancelDetached(p, UUID), (err) => {
+    assert.equal(err.message, `the run had already ended as failed: Archon reports run ${UUID} failed, not cancelled; process cleanup unconfirmed`);
+    return true;
+  });
+  assert.deepEqual(cancelOutcome(UUID, 'cancelled'), { run: UUID, status: 'cancelled', cleanup: 'unknown' });
+  assert.throws(() => cancelOutcome(UUID, 'completed'), /^Error: the run had already ended as completed: /);
+  for (const status of ['running', 'pending', 'paused', null]) assert.throws(() => cancelOutcome(UUID, status), /^Error: Archon reports .*process cleanup unconfirmed; check run/);
 });
 
 test('a signal before the run id is printed saves the generated task branch proof', async () => {

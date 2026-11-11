@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CHECKLIST, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, assertCheckoutFree, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, gitPath, isLockRace, lockRetry, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
-import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, withId } from './lib/groom.mjs';
+import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withId } from './lib/groom.mjs';
 import { GRILLS, childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
 import { CLOSED, CLOSE_KINDS, STAGE, activeClaim, asker, buildModel, countedReceipts, delegated, deriveTask, ended, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt, versionContinues, versionSnapshot } from './lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
@@ -1967,7 +1967,13 @@ const commands = {
   },
 
   pause(opts) { control(opts, 'checkpoint', { condition: 'PAUSED', reason: opts.reason }); },
-  resume(opts) { control(opts, 'resume', { channel: opts.channel }); },
+  // A resume that would leave the task paused is refused and nothing is written: recorded, it would be ignored, and
+  // exit 0 would read as a resumed task (DH-433).
+  resume(opts) {
+    control(opts, 'resume', { channel: opts.channel }, undefined, (after, id, actor) => {
+      if (id !== '*' && after.derived(id).condition === 'PAUSED') throw new Error(`${actor.id} may not resume ${id}: a paused task is resumed by its PO, its owner or a person the PO delegated; nothing recorded and ${id} stays paused`);
+    });
+  },
 
   accept(opts) {
     const id = opts._[0];
@@ -2506,10 +2512,10 @@ function poDecides(model, id, actor, verb) {
   return model.derived(id);
 }
 
-function control(opts, type, fields, receiptTask) {
+function control(opts, type, fields, receiptTask, check) {
   const id = receiptTask ?? opts._[0];
   const actor = makeActor(opts, call.env);
-  write(opts, actor, (model) => { if (id !== '*') task(model, id); return { message: `${type} ${id}`, changes: [newReceipt(type, id, fields, actor, opts.role ?? 'coordinator')] }; });
+  write(opts, actor, (model) => { if (id !== '*') task(model, id); return { message: `${type} ${id}`, changes: [newReceipt(type, id, fields, actor, opts.role ?? 'coordinator')], ...(check && { check: (after) => check(after, id, actor) }) }; });
   print(opts, { id, type }, `recorded ${type} for ${id}`);
 }
 
@@ -2538,7 +2544,12 @@ function proposeParallel(opts) {
   const model = load(opts);
   const settings = parallelSettings(model.hb);
   const actor = opts.as || call.env.HB_ACTOR ? makeActor(opts, call.env) : null;
-  const { max, inFlight, free, reason, tasks, skipped } = proposeSet(model, actor, n, settings);
+  // The runs in progress are read here from hb's own run records, kept in the main checkout's .harness folder (a linked
+  // worktree has none); never from the environment, which can be stale or forged.
+  const common = commonDir(call.project);
+  const running = runningTasks(common && path.basename(common) === '.git' ? path.dirname(common) : call.project);
+  const { max, inFlight, noRun, free, reason, tasks, skipped } = proposeSet(model, actor, n, { ...settings, running });
+  for (const c of noRun ?? []) out('stderr', `note: ${c.id} claimed by ${c.actor}, no run, quiet for ${c.quietMinutes} min${c.holds ? '' : ' (over 6 hours, so it holds no build place; its claim and paths stay)'}: heartbeat, resume or release it\n`);
   if (n > free) out('stderr', `note: --parallel ${n} exceeds the ${free} free slots (parallel.max ${max}; in flight: ${inFlight.join(', ') || 'none'})\n`);
   // The line says why the task is proposed: what it unblocks, its written priority and the size of its run text.
   const mismatches = tasks.flatMap((p) => branchMismatches(model, model.tasks.get(p.id)));
@@ -2546,7 +2557,7 @@ function proposeParallel(opts) {
   // Nothing proposed: the reason, then why each task was passed over; a task that only missed the cap reads "has no free slot".
   const text = tasks.length ? [...lines, ...mismatches.map(mismatchText), 'claim each task under its own --as name: hb task claim <id> --as <host>:<name>'].join('\n')
     : [reason, ...skipped.map((s) => (s.reason === 'no free slot' ? `${s.id} has no free slot` : s.reason))].join('\n');
-  print(opts, { ledger: model.commit, max, inFlight, free, reason, tasks, skipped, ...(mismatches.length && { mismatches }) }, text);
+  print(opts, { ledger: model.commit, max, inFlight, ...(noRun && { noRun }), free, reason, tasks, skipped, ...(mismatches.length && { mismatches }) }, text);
 }
 
 function claimPlan(model, id, actor, settings) {

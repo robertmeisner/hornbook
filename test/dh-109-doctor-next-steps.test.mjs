@@ -270,10 +270,23 @@ test('AC 7: the Claude and Codex trust and RTK hook steps name their doctor outp
   const claudeHook = report(world(release({ components: rtkComponents, tools: { rtk: rtkTool } })), probe({ claudeHook: () => null, plugins: () => [], onPath: (cmd) => cmd !== 'rtk' }));
   assert.deepEqual(ids(claudeHook), ['claude-rtk-hook']);
   assert.equal(claudeHook.nextSteps[0].actor, 'person');
-  assert.ok(claudeHook.nextSteps[0].step.includes(`"${toolPath('rtk', rtkTool, ENV)}" hook claude`));
+  assert.equal(claudeHook.nextSteps[0].step, `"${toolPath('rtk', rtkTool, ENV)}" init -g --auto-patch`);
   assert.ok(claudeHook.nextSteps[0].check.includes('claude: no hook'));
   const onPathHook = report(world(release({ components: rtkComponents, tools: { rtk: rtkTool } })), probe({ claudeHook: () => null, plugins: () => [] }));
-  assert.equal(onPathHook.nextSteps[0].step, 'rtk hook claude');
+  assert.equal(onPathHook.nextSteps[0].step, 'rtk init -g --auto-patch');
+  // DH-627: a hook that runs another rtk than the pinned one gets a step that names the pinned binary.
+  const oldRtk = report(world(release({ components: rtkComponents, tools: { rtk: rtkTool } })), probe({ plugins: () => [], claudeHook: () => ({ exe: 'rtk', bare: true, version: '0.48.0' }) }));
+  assert.deepEqual(ids(oldRtk), ['claude-rtk-version']);
+  assert.ok(oldRtk.nextSteps[0].what.includes('runs rtk 0.48.0, not the pinned 1.1.0'));
+  assert.ok(oldRtk.nextSteps[0].step.includes(`"${toolPath('rtk', rtkTool, ENV)}" hook claude`));
+  // DH-627: a project that tracks its own .codex/hooks.json is not sent to hb sync, which cannot change that file.
+  const trackedRelease = () => world(codexRelease({ components: rtkComponents, tools: { rtk: rtkTool } }));
+  const trackedMissing = report(trackedRelease(), probe({ codexHookTracked: () => ({ present: false }) }));
+  assert.deepEqual(ids(trackedMissing), ['codex-rtk-hook']);
+  assert.notEqual(trackedMissing.nextSteps[0].step, 'hb sync');
+  assert.ok(trackedMissing.nextSteps[0].step.includes('"command":"rtk hook codex"'));
+  assert.ok(trackedMissing.nextSteps[0].check.includes('no longer lists codex-rtk-hook'));
+  assert.deepEqual(ids(report(trackedRelease(), probe({ codexHookTracked: () => ({ present: true }) }))), []);
   assert.deepEqual(ids(report(world(release({ components: rtkComponents, tools: { rtk: rtkTool } })), probe({ plugins: () => [] }))), []);
   const notInstalled = report(world(release({ components: rtkComponents, tools: { rtk: rtkTool } })), probe({ toolInstalled: () => false, claudeHook: () => null }));
   assert.equal(ids(notInstalled).includes('claude-rtk-hook'), false);

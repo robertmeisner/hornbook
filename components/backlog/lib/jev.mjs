@@ -23,12 +23,15 @@ const DISPOSITIONS = {
   deferred: 'the finding cannot be settled now; a deferred finding keeps blocking the next gate',
 };
 
-// The launcher is a machine-local program holding the key; the harness never reads or copies it.
+// The launcher is a machine-local program holding the key; the harness never reads or copies it. HB_JEV_LAUNCHER
+// names it; otherwise it is the shared install under LOCALAPPDATA. With neither set there is no launcher: null, never
+// a path that depends on the working directory (DH-202).
 export function launcher(env = process.env) {
-  const own = env.HB_JEV_LAUNCHER;
-  if (own) return own;
-  return path.join(env.LOCALAPPDATA ?? '', 'Jev', 'bin', 'jev.mjs');
+  if (env.HB_JEV_LAUNCHER) return env.HB_JEV_LAUNCHER;
+  return env.LOCALAPPDATA ? path.join(env.LOCALAPPDATA, 'Jev', 'bin', 'jev.mjs') : null;
 }
+const NO_LAUNCHER = 'Jev launcher is not configured: set HB_JEV_LAUNCHER to the full path of the launcher file (jev.mjs); where LOCALAPPDATA is set the default is Jev/bin/jev.mjs under it';
+const launcherProblem = (file) => (!file ? NO_LAUNCHER : fs.existsSync(file) ? null : `Jev launcher not found at ${file}`);
 
 // HB_JEV_TIMEOUT_MS shortens the wait for tests and for a machine whose launcher hangs.
 export function timeoutFrom(env = process.env) {
@@ -43,7 +46,8 @@ export function timeoutFrom(env = process.env) {
 // `started` is false only when no process was spawned, so a missing launcher is not a call.
 export function callJev(route, requestFile, env = process.env, { timeout = timeoutFrom(env), cwd } = {}) {
   const file = launcher(env);
-  if (!fs.existsSync(file)) return { ok: false, started: false, cause: `Jev launcher not found at ${file}` };
+  const missing = launcherProblem(file);
+  if (missing) return { ok: false, started: false, cause: missing };
   // The timeout ends the launcher and what it started (DH-154). A gate stops its launcher through callJevAsync instead.
   const res = runTimed(process.execPath, [file, route, path.resolve(requestFile), '--live'], {
     cwd, env, encoding: 'utf8', timeout, maxBuffer: 1 << 28, windowsHide: true,
@@ -56,7 +60,8 @@ export function callJev(route, requestFile, env = process.env, { timeout = timeo
 // descendants still hold open; output over the cap is an ENOBUFS error, as runTimed reports it.
 export function callJevAsync(route, requestFile, env = process.env, { timeout = timeoutFrom(env), cwd, track = () => {} } = {}) {
   const file = launcher(env);
-  if (!fs.existsSync(file)) return Promise.resolve({ ok: false, started: false, cause: `Jev launcher not found at ${file}` });
+  const missing = launcherProblem(file);
+  if (missing) return Promise.resolve({ ok: false, started: false, cause: missing });
   return new Promise((resolve) => {
     const c = spawn(process.execPath, [file, route, path.resolve(requestFile), '--live'], { cwd, env, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, detached: DETACHED });
     const out = [];

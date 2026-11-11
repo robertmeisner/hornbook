@@ -11,7 +11,7 @@ import { launcher } from '../components/backlog/lib/jev.mjs';
 import { spendLine } from './limits.mjs';
 import { loadManifest } from './manifest.mjs';
 import { deepseekRelease, onDeepseek, readModelSet, readModels } from './models.mjs';
-import { JEV_MARKER, liveSkips, readActive, readLedger, readLocal, releasePath, verify } from './project.mjs';
+import { JEV_MARKER, liveSkips, readActive, readLedger, readLocal, releasePath, trackedCodexHook, verify } from './project.mjs';
 import { toolInstalled, toolPath } from './tools.mjs';
 import { exists, git, hashFile, readJson, run, treeHash, userHome } from './util.mjs';
 import { gitVersion } from './git-version.mjs';
@@ -348,9 +348,14 @@ export function doctorProbe(project, env = process.env, { home = userHome(env), 
     claudeHook: once(() => claudeRtk(home, versionOf)),
     local: once(() => readLocal(project)),
     toolInstalled: (name, tool) => toolInstalled(name, tool, env),
-    jevLauncher: once(() => { const file = launcher(env); return exists(file) ? file : null; }),
+    jevLauncher: once(() => { const file = launcher(env); return file && exists(file) ? file : null; }),
+    codexHookTracked: once(() => trackedCodexHook(project)),
   };
 }
+
+// The entry a project adds to its own tracked .codex/hooks.json. It names rtk on PATH: a tracked file is shared, so it
+// must not hold this machine's tool path.
+const CODEX_HOOK_ENTRY = '{"matcher":"Bash","hooks":[{"type":"command","command":"rtk hook codex"}]}';
 
 const NOT_INSTALLED_NOTE = 'No provider CLI this release needs is installed. These still work: the backlog commands (hb task ...), hb build, hb install and hb activate, and the project\'s own checks. Every workflow run (hb run) fails. Do the provider and agent steps below to enable runs.';
 const nextStep = (id, what, why, actor, step, check) => ({ id, what, why, actor, step, check });
@@ -385,7 +390,7 @@ function noteFor(providers, probe) {
 
 function jevStep(jev, probe) {
   return jev && !probe.jevLauncher()
-    ? nextStep('jev-launcher', 'the shared Jev launcher is not installed', 'Jev is on for this project', 'person', 'install the shared launcher at HB_JEV_LAUNCHER or %LOCALAPPDATA%\\Jev\\bin\\jev.mjs', 'the launcher file exists and hb doctor shows no jev-launcher')
+    ? nextStep('jev-launcher', 'the Jev launcher is not configured or its file is missing', 'Jev is on for this project; without a launcher every Jev decision falls back to the agent', 'person', 'set HB_JEV_LAUNCHER to the full path of the launcher file (jev.mjs), or install the shared launcher at %LOCALAPPDATA%\\Jev\\bin\\jev.mjs, the default where LOCALAPPDATA is set', 'the launcher file exists and hb doctor shows no jev-launcher')
     : null;
 }
 
@@ -404,12 +409,23 @@ function releaseSteps(release, { tools, agents, plugins, jev, probe, env }) {
     }
   }
   const rtk = tools.find(([id]) => id === 'rtk')?.[1];
-  if (agents.includes('claude') && rtk && probe.toolInstalled('rtk', rtk) && !probe.claudeHook()) {
-    const step = probe.onPath('rtk') ? 'rtk hook claude' : `"${toolPath('rtk', rtk, env)}" hook claude`;
-    items.push(nextStep('claude-rtk-hook', 'the Claude Code user hook for RTK is missing', 'the release pins RTK and expects Claude commands to run through it', 'person', step, 'the rtk row no longer says "claude: no hook" and names the installed rtk'));
+  if (agents.includes('claude') && rtk && probe.toolInstalled('rtk', rtk)) {
+    const hook = probe.claudeHook();
+    const pinned = `"${toolPath('rtk', rtk, env)}"`;
+    if (!hook) {
+      // `rtk init` installs the hook; `rtk hook claude` is only the command the installed hook then runs.
+      const step = `${probe.onPath('rtk') ? 'rtk' : pinned} init -g --auto-patch`;
+      items.push(nextStep('claude-rtk-hook', 'the Claude Code user hook for RTK is missing', 'the release pins RTK and expects Claude commands to run through it', 'person', step, 'the rtk row no longer says "claude: no hook" and names the installed rtk'));
+    } else if (hook.version && rtk.version && hook.version !== rtk.version) {
+      items.push(nextStep('claude-rtk-version', `the Claude Code user hook runs rtk ${hook.version}, not the pinned ${rtk.version}`, 'the release pins RTK, and Claude commands should run through that version', 'person', `in the user Claude settings (.claude/settings.json in your home folder) change the RTK hook command to: ${pinned} hook claude (written inside a JSON string, each quote is \\")`, 'hb doctor no longer warns that the Claude hook runs another rtk'));
+    }
   }
   if (agents.includes('codex') && rtk && !probe.local().entries.some((e) => e.kind === 'codex-hook')) {
-    items.push(nextStep('codex-rtk-hook', 'the Codex project hook for RTK is missing', 'the release pins RTK and expects Codex commands to run through it', 'agent', 'hb sync', 'the rtk row says "codex: project hook"'));
+    // hb sync never writes a file the project tracks, so there the step is the project's own edit, and the check
+    // passes once the tracked file holds the entry.
+    const tracked = probe.codexHookTracked?.() ?? null;
+    if (!tracked) items.push(nextStep('codex-rtk-hook', 'the Codex project hook for RTK is missing', 'the release pins RTK and expects Codex commands to run through it', 'agent', 'hb sync', 'the rtk row says "codex: project hook"'));
+    else if (!tracked.present) items.push(nextStep('codex-rtk-hook', 'the Codex project hook for RTK is missing', 'the release pins RTK and expects Codex commands to run through it; the project tracks its own .codex/hooks.json, which hb sync never changes', 'agent', `add ${CODEX_HOOK_ENTRY} to the hooks.PreToolUse list of the project's .codex/hooks.json and commit it (rtk must be on PATH)`, 'hb doctor no longer lists codex-rtk-hook'));
   }
   if (agents.includes('codex') && probe.onPath('codex') && !probe.codexTrusted()) {
     items.push(nextStep('codex-trust', 'the project is not trusted by Codex', 'without trust Codex does not load the project policy or run its hooks', 'person', 'accept the Codex trust prompt and approve the hooks with /hooks', 'the policy row says "codex: config block"'));

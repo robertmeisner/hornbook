@@ -128,7 +128,7 @@ function applySetup(project) {
   };
 }
 
-export async function applyProject(project, { force, actor, installTools = installPinnedTools, doctor = inspect } = {}) {
+export async function applyProject(project, { force, actor, ignoreUnreadableRuns, installTools = installPinnedTools, doctor = inspect } = {}) {
   if (!exists(path.join(project, 'harness.json'))) initProject(project, {});
   const workTree = git(project, 'rev-parse', '--is-inside-work-tree');
   if (!workTree.ok || workTree.stdout.trim() !== 'true') throw new Error('not a git work tree; run git init, then hb init --local-remote');
@@ -145,7 +145,7 @@ export async function applyProject(project, { force, actor, installTools = insta
     replaced = id;
   }
   const built = await buildRelease(project);
-  const activation = install(project, built.dir, { force });
+  const activation = install(project, built.dir, { force, ignoreUnreadableRuns });
   const release = readRelease(project, readActive(project).release).release;
   const state = path.join(project, '.harness/providers.json');
   const uiFile = path.join(project, '.harness/ui.json');

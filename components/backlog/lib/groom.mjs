@@ -280,10 +280,112 @@ export function proposalOrder(model) {
 // The proposal of next --parallel: up to n unclaimed READY tasks, in proposalOrder, that pass every claim rule and do not
 // block each other, capped by max minus the tasks in flight. Every candidate runs through all checks; one that passes
 // after the proposal is full is skipped with "no free slot".
-export function proposeSet(model, actor, n, { max, exclusive }) {
+// How long a claim with no run in progress keeps its build place. Six hours is longer than a build and than a session of
+// work by hand, so only a claim that has really gone quiet gives its place up; its lease, branch and paths are not
+// touched. The quiet time counts from the latest of: the claimant's last ledger receipt on the task (a heartbeat receipt
+// too), the last heartbeat of the supervisor of the task's latest launch, and the end of the task's last recorded run.
+export const IDLE_CLAIM_MS = 6 * 3600000;
+
+// The time of the last heartbeat a supervisor wrote into its launch log, in ms, or null.
+function lastHeartbeat(launch) {
+  if (!/^[a-f0-9]{24}$/.test(String(launch?.token))) return null;
+  try {
+    const fd = fs.openSync(launch.log, 'r');
+    try {
+      const size = fs.fstatSync(fd).size;
+      const buf = Buffer.alloc(Math.min(size, 262144));
+      fs.readSync(fd, buf, 0, buf.length, size - buf.length);
+      const last = [...buf.toString('utf8').matchAll(new RegExp(`^heartbeat ${launch.token} (\\S+)$`, 'gm'))].at(-1);
+      const at = Date.parse(last?.[1]);
+      return Number.isFinite(at) ? at : null;
+    } finally { fs.closeSync(fd); }
+  } catch { return null; }
+}
+
+// What hb's own run records in <project>/.harness/runs.jsonl say about the runs of tasks: the task a launch was given
+// (never a run's message text) and the lines that end a run. null means not known, and the caller then counts every
+// claim: there are no records here, or a run in progress has no recorded task. Otherwise { running, lastSeen }.
+// running: the tasks with a run that has no recorded end, whatever its age; a supervisor that died or a foreground run
+// that was stopped holds until hb run --check records the run. A managed launch counts from the line hb writes before
+// Archon starts, in the foreground too, so a run counts before Archon names it. lastSeen(task): the latest time, in ms,
+// the records show for the task (the end of its last recorded run, or any later line), or the last heartbeat of its
+// latest supervised launch; null when there is none.
+export function runningTasks(project) {
+  let text;
+  try { text = fs.readFileSync(path.join(project, '.harness/runs.jsonl'), 'utf8'); } catch { return null; }
+  const runs = new Map();
+  const intents = new Map();
+  text.split('\n').forEach((line, index) => {
+    let row;
+    try { row = JSON.parse(line); } catch { return; }
+    if (!row || typeof row !== 'object') return;
+    const task = row.deliveryLaunch?.task ?? row.task;
+    const intent = row.deliveryLaunch && typeof task === 'string' && task ? `${task}\n${row.deliveryLaunch.branch}` : null;
+    if (typeof row.run !== 'string') {
+      if (intent) intents.set(intent, task);
+      return;
+    }
+    if (intent) intents.delete(intent);
+    const st = runs.get(row.run) ?? { task: null, launch: null, index: -1, at: null, started: false, ended: false };
+    runs.set(row.run, st);
+    if (typeof task === 'string' && task) st.task = task;
+    const at = Date.parse(row.at);
+    if (Number.isFinite(at) && !(at <= st.at)) st.at = at;
+    // A supervisor's launch line (a continuation writes a new one) starts or restarts the run; a foreground run has
+    // its delivery line, or the line naming its task.
+    if (row.token && row.log) Object.assign(st, { launch: row, index, started: true, ended: false });
+    else if (row.deliveryLaunch || row.task) st.started = true;
+    if (row.recovery === 'resume' || row.recovery === 'adopt') {
+      if (row.state === 'starting') Object.assign(st, { started: true, ended: false });
+      // A failed continuation started nothing; an adopted source is continued by another run.
+      else if (row.state === 'failed' || (row.state === 'started' && row.continuedBy)) st.ended = true;
+    }
+    // A recorded verdict ends the run, and so does a spend stop. A pause does not: the run waits to be resumed.
+    if ((typeof row.verdict === 'string' && !['running', 'paused'].includes(row.verdict)) || typeof row.stopped === 'string') st.ended = true;
+  });
+  const running = new Set(intents.values());
+  const seen = new Map();
+  for (const st of runs.values()) {
+    if (st.task) {
+      const s = seen.get(st.task) ?? { at: null, launch: null, index: -1 };
+      if (st.at !== null && !(st.at <= s.at)) s.at = st.at;
+      if (st.launch && st.index > s.index) Object.assign(s, { launch: st.launch, index: st.index });
+      seen.set(st.task, s);
+    }
+    if (!st.started || st.ended) continue;
+    if (!st.task) return null;
+    running.add(st.task);
+  }
+  const lastSeen = (task) => {
+    const s = seen.get(task);
+    const times = [s?.at, lastHeartbeat(s?.launch)].filter((t) => t !== null && t !== undefined);
+    return times.length ? Math.max(...times) : null;
+  };
+  return { running: [...running], lastSeen };
+}
+
+// Who holds a build place (DH-383). A claim is ownership; a place is taken by work in progress. An expired lease keeps
+// its paths but holds no place. `records` is runningTasks' answer: when it is null every unexpired claim holds a
+// place, as before. A claim with no run still holds its place until it has been quiet for IDLE_CLAIM_MS; such a claim
+// is listed in `noRun` either way, with `holds` false once the place is free. The claim's paths are held throughout:
+// claim, next and next --parallel all read them from pathHolders, so next offers nothing claim refuses.
+export function buildPlaces(model, records) {
+  const inFlight = [], noRun = [];
+  for (const c of pathHolders(model)) {
+    const lease = model.lease?.(c.id);
+    if (lease?.expired) continue;
+    if (!lease || !records || records.running.includes(c.id)) { inFlight.push(c.id); continue; }
+    const quietMs = Date.parse(model.now) - Math.max(Date.parse(lease.lastActivity), records.lastSeen(c.id) ?? -Infinity);
+    const holds = !(quietMs > IDLE_CLAIM_MS);
+    if (holds) inFlight.push(c.id);
+    noRun.push({ id: c.id, actor: lease.actor, quietMinutes: Math.max(0, Math.round(quietMs / 60000)), holds });
+  }
+  return { inFlight, noRun };
+}
+
+export function proposeSet(model, actor, n, { max, exclusive, running }) {
   const claims = pathHolders(model);
-  // An expired lease keeps its paths but holds no slot, so a stopped claimant cannot fill the cap.
-  const inFlight = claims.map((c) => c.id).filter((id) => !model.lease?.(id)?.expired);
+  const { inFlight, noRun } = buildPlaces(model, running);
   const free = Math.max(0, max - inFlight.length);
   const limit = Math.min(n, free);
   const tasks = [], skipped = [];
@@ -302,7 +404,7 @@ export function proposeSet(model, actor, n, { max, exclusive }) {
   }
   const reason = tasks.length ? null : free === 0 ? `parallel.max ${max} reached; in flight: ${inFlight.join(', ') || 'none'}` : 'no task qualifies';
   // With nothing proposed, every unfinished task says why it was passed over; a proposal keeps its own skipped list.
-  return { max, inFlight, free, reason, tasks, skipped: tasks.length ? skipped : passedOver(model, actor, exclusive, { capped: true }) };
+  return { max, inFlight, ...(noRun.length && { noRun }), free, reason, tasks, skipped: tasks.length ? skipped : passedOver(model, actor, exclusive, { capped: true }) };
 }
 
 // A refusal names its task: claim and the reason lines print it with the id first; skipped in a proposal keeps its own text.

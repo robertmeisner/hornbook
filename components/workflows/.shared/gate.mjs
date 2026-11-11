@@ -935,6 +935,8 @@ function provenance(outDir, runId, workflow, task) {
 }
 
 const git = (...a) => spawnHidden('git', a, { encoding: 'utf8' });
+// A git status that fails prints nothing, which must not read as a clean worktree (DH-358).
+const notClean = () => { const st = git('status', '--porcelain'); return st.status !== 0 || Boolean((st.stdout ?? '').trim()); };
 const stdin = () => fs.readFileSync(0, 'utf8');
 const writeJson = (file, data) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`); };
 const MATERIAL = new Set(['blocker', 'should']);
@@ -1151,7 +1153,7 @@ async function postFixChecks(outDir, raw) {
   const fix = readJson(roundFile(outDir, 'fixes', n));
   const now = git('rev-parse', 'HEAD').stdout.trim();
   const tree = git('rev-parse', 'HEAD^{tree}').stdout.trim();
-  if (fix.head !== now || fix.tree !== tree || git('status', '--porcelain').stdout.trim()) die(`post-fix ${n}: fix tree is not clean and current`);
+  if (fix.head !== now || fix.tree !== tree || notClean()) die(`post-fix ${n}: fix tree is not clean and current`);
   const dir = path.join(outDir, 'post-fix', String(n));
   fs.mkdirSync(dir, { recursive: true });
   await checks(dir, 'post-fix');
@@ -1237,7 +1239,7 @@ function approved(outDir) {
     }
     if (previous !== true) process.exit(1);
     const fix = readJson(roundFile(outDir, 'fixes', r.n - 1));
-    if (fix.head !== now || fix.tree !== r.tree || git('status', '--porcelain').stdout.trim()) process.exit(1);
+    if (fix.head !== now || fix.tree !== r.tree || notClean()) process.exit(1);
   }
   console.log(`review ${r.n} approved ${now}`);
 }
@@ -1705,7 +1707,7 @@ const IDENTITY = { GIT_AUTHOR_NAME: 'hb-integrate', GIT_AUTHOR_EMAIL: 'hb-integr
 function integrateMerge(message) {
   const { task, target, reviewed, suffix } = integrateArgs(message);
   if (gitOut('rev-parse', 'HEAD') !== target) die(`HEAD is not the pinned target ${target}`);
-  if (git('status', '--porcelain').stdout.trim()) die('the worktree is not clean');
+  if (notClean()) die('the worktree is not clean');
   if (git('merge-base', '--is-ancestor', reviewed, target).status === 0) die(`the target already contains ${reviewed}`);
   const subject = `Integrate ${task} (${reviewed.slice(0, 12)})${suffix ? ` ${suffix}` : ''}`;
   const res = spawnSync('git', ['-c', 'commit.gpgsign=false', 'merge', '--no-ff', '--no-edit', '--no-verify', '-m', subject, reviewed],
@@ -1726,7 +1728,7 @@ function integrateCandidate(message) {
   const merged = gitOut('merge-tree', '--write-tree', target, reviewed)?.split('\n')[0];
   const tree = gitOut('rev-parse', 'HEAD^{tree}');
   if (!merged || merged !== tree) die(`HEAD tree ${tree} is not the merge tree ${merged ?? '(conflict)'} of ${target} and ${reviewed}`);
-  if (git('status', '--porcelain').stdout.trim()) die('the worktree is not clean');
+  if (notClean()) die('the worktree is not clean');
   console.log(`candidate ${head} tree ${tree}`);
 }
 
@@ -1763,7 +1765,7 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
     writeJson(saved, { ok: false, completeReport: true, message: 'completion gates are still running', checks: 'not-run' });
     const result = spawnHidden(process.execPath, [process.argv[1], 'commits', outDir], { encoding: 'utf8' });
     if (result.status !== 0) items.push(`run: commits gate: ${`${result.stdout ?? ''}${result.stderr ?? ''}`.trim() || 'process failed'}`);
-    else if (git('status', '--porcelain').stdout.trim()) items.push('run: the worktree is not clean: commit the remaining changes, then report complete again');
+    else if (notClean()) items.push('run: the worktree is not clean: commit the remaining changes, then report complete again');
     else {
       fs.rmSync(path.join(outDir, 'checks.json'), { force: true });
       const quick = spawnHidden(process.execPath, [process.argv[1], 'checks', outDir, 'implement'], { encoding: 'utf8' });

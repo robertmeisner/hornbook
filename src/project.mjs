@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { guardActivation } from './activation.mjs';
 import { GUIDE_DIR } from './guide.mjs';
 import { toolInstalled, toolPath } from './tools.mjs';
 import { HARNESS_GITIGNORE, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson } from './util.mjs';
@@ -193,6 +194,16 @@ function revertEntries(project, entries, warnings, skipHook = false) {
   }
 }
 
+// The project's own, tracked .codex/hooks.json: null when the file is not tracked, otherwise whether it already runs RTK
+// for Bash commands. hb never writes a tracked file, so there the entry is the project's to add and keep (DH-627).
+export function trackedCodexHook(project) {
+  if (!git(project, 'ls-files', '--error-unmatch', '.codex/hooks.json').ok) return null;
+  try {
+    const groups = readJson(path.join(project, '.codex/hooks.json'))?.hooks?.PreToolUse;
+    return { present: Array.isArray(groups) && groups.some((g) => g?.matcher === 'Bash' && (g.hooks ?? []).some((h) => h?.type === 'command' && /\brtk(\.exe)?"?\s+hook codex\b/.test(String(h.command ?? '')))) };
+  } catch { return { present: false }; }
+}
+
 function hookInvalid(project) {
   const file = path.join(project, '.codex/hooks.json');
   if (!exists(file)) return false;
@@ -223,7 +234,8 @@ export function liveSkips(project, release, local = readLocal(project)) {
   const config = path.join(project, '.codex/config.toml');
   if (exists(config) && /^\s*developer_instructions\s*=/m.test(stripBlock(fs.readFileSync(config, 'utf8')))) live.add(SKIP_DEV_INSTRUCTIONS);
   if (git(project, 'ls-files', '--error-unmatch', '.codex/config.toml').ok) live.add(SKIP_CONFIG_TRACKED);
-  if (git(project, 'ls-files', '--error-unmatch', '.codex/hooks.json').ok) live.add(SKIP_HOOK_TRACKED);
+  // A tracked file that already holds the RTK entry has nothing left to report.
+  if (trackedCodexHook(project)?.present === false) live.add(SKIP_HOOK_TRACKED);
   if (hookInvalid(project)) { live.add(SKIP_HOOK_JSON); live.add(SKIP_HOOK_SHAPE); }
   const rtk = release?.tools?.rtk;
   return (local.skipped ?? []).filter((skip) => {
@@ -346,10 +358,13 @@ export function ledgerProblems(release, dir, ledger) {
   return [...out];
 }
 
-export function activate(project, id, { force = false, action = 'activate' } = {}) {
+// Every activating command (apply, upgrade, install, activate, rollback) ends here, so the run guard is made here and
+// no option skips it; ignoreUnreadableRuns passes only a run list that could not be read, and is recorded.
+export function activate(project, id, { force = false, action = 'activate', ignoreUnreadableRuns = false } = {}) {
   const found = readRelease(project, id);
   if (found.missing) throw new Error(`release ${id} is not installed in ${project}`);
   if (found.mismatch) throw new Error('release content hash mismatch');
+  const unreadRuns = guardActivation(project, { ignoreUnreadableRuns });
   const { release, dir } = found;
   const ledger = readLedger(project);
   const { files: desired, reused } = desiredFiles(release, dir);
@@ -380,7 +395,7 @@ export function activate(project, id, { force = false, action = 'activate' } = {
   const { skipped } = applyLocal(project, release, dir, skipHook);
 
   writeJson(ledgerFile(project), { release: id, files: owned, preexisting, reused });
-  const history = [...active.history, { release: id, action, from: active.release, at: new Date().toISOString(), ...(release.backlog ? { scriptHash: release.backlog.scriptHash } : {}) }];
+  const history = [...active.history, { release: id, action, from: active.release, at: new Date().toISOString(), ...(release.backlog ? { scriptHash: release.backlog.scriptHash } : {}), ...(unreadRuns && { unreadableRuns: unreadRuns }) }];
   writeJson(activeFile(project), { release: id, content: release.content, lockFingerprint: release.lockFingerprint, builder: release.builder, previous: active.release === id ? active.previous ?? null : active.release, history });
   fs.rmSync(pendingFile(project));
   return { id, written: desired.size - adopt.size, adopted: adopt.size, removed: stale.length, reused: Object.keys(reused).length, skipped, ignored: ignoredPaths(project, Object.keys(owned)) };
@@ -393,7 +408,7 @@ function ignoredPaths(project, rels) {
   return roots.filter((r) => git(project, 'check-ignore', '-q', `${r}/x`).ok);
 }
 
-export function install(project, releaseDir, { activateNow = true, force = false } = {}) {
+export function install(project, releaseDir, { activateNow = true, force = false, ignoreUnreadableRuns = false } = {}) {
   const release = readJson(path.join(releaseDir, 'release.json'));
   const dest = releasePath(project, release.id);
   if (exists(dest)) {
@@ -413,14 +428,14 @@ export function install(project, releaseDir, { activateNow = true, force = false
     applyLocal(project, found.release, found.dir);
     return { id: release.id, activated: true, noop: true };
   }
-  return { ...activate(project, release.id, { force }), activated: true };
+  return { ...activate(project, release.id, { force, ignoreUnreadableRuns }), activated: true };
 }
 
-export function rollback(project, { to, force = false } = {}) {
+export function rollback(project, { to, force = false, ignoreUnreadableRuns = false } = {}) {
   const active = readActive(project);
   const target = to ?? active.previous;
   if (!target) throw new Error('no previous release recorded');
-  return activate(project, target, { force, action: 'rollback' });
+  return activate(project, target, { force, action: 'rollback', ignoreUnreadableRuns });
 }
 
 export function uninstall(project) {

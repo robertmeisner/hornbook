@@ -43,6 +43,7 @@ const USAGE = `hb <command> [--project dir] [--help]
   install <release-dir> [--no-activate] add a release to the project
   activate <release-id> [--force]       make an installed release active
   rollback [--to <release-id>]          return to the previous release
+  --ignore-unreadable-runs              activating commands: go on when Archon cannot list runs
   uninstall                             remove harness-owned content
   doctor [--json]                       report components, drift and blockers
   outdated [--json]                     check pinned components against newest upstream
@@ -176,7 +177,7 @@ try {
       locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' },
       detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, 'recover-launch': { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
       port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
-      preflight: { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' },
+      preflight: { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' },
       builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' },
     },
   }));
@@ -203,6 +204,7 @@ function readMessageFile() {
 }
 const show = (o) => console.log(JSON.stringify(o, null, 2));
 const toStderr = (line) => console.error(line);
+const unreadOk = opts['ignore-unreadable-runs'] === true;
 
 // The written parts must be the parsed ones, so a rolled-over date (Feb 30) is refused.
 const ISO = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})?)?$/;
@@ -303,7 +305,7 @@ const commands = {
     printNextSteps(items, note, toStderr);
   },
   async apply() {
-    const result = await applyProject(project, { force: opts.force, actor: opts.as });
+    const result = await applyProject(project, { force: opts.force, actor: opts.as, ignoreUnreadableRuns: unreadOk });
     if (opts.json) { show(result); printNextSteps(result.nextSteps, result.nextStepsNote, toStderr); } else printApply(result);
   },
   async build() {
@@ -313,7 +315,7 @@ const commands = {
     show({ release: b.id, dir: b.dir, unchanged: b.unchanged, modelSource: b.modelSource, sessionFallbacks: b.sessionFallbacks, lockDiff: b.diff });
   },
   async upgrade() {
-    const r = await upgrade(project, { only: args, bump: opts.bump ?? 'minor', activateNow: !opts['no-activate'], locked: opts.locked });
+    const r = await upgrade(project, { only: args, bump: opts.bump ?? 'minor', activateNow: !opts['no-activate'], locked: opts.locked, ignoreUnreadableRuns: unreadOk });
     if (opts.json) show(r);
     else console.log(formatUpgrade(r));
     if (r.activated === false && r.failed?.length) process.exitCode = 1;
@@ -336,9 +338,9 @@ const commands = {
     show(r);
     if (!r.ok) process.exitCode = 1;
   },
-  install: () => show(install(project, path.resolve(args[0]), { activateNow: !opts['no-activate'], force: opts.force })),
-  activate: () => show(activate(project, args[0], { force: opts.force })),
-  rollback: () => show(rollback(project, { to: opts.to, force: opts.force })),
+  install: () => show(install(project, path.resolve(args[0]), { activateNow: !opts['no-activate'], force: opts.force, ignoreUnreadableRuns: unreadOk })),
+  activate: () => show(activate(project, args[0], { force: opts.force, ignoreUnreadableRuns: unreadOk })),
+  rollback: () => show(rollback(project, { to: opts.to, force: opts.force, ignoreUnreadableRuns: unreadOk })),
   uninstall: () => show(uninstall(project)),
   async doctor() {
     let recovery;
@@ -619,6 +621,8 @@ if (opts.help) {
     if (opts.admission !== undefined && cmd !== 'deliver') throw new Error('--admission applies only to hb deliver');
     // The message file is read before the release is recovered: a bad file refuses the run with nothing checked or started.
     if (cmd === 'run') readMessageFile();
+    // The run guard itself is in activate() (src/project.mjs), which every activating command ends in.
+    if (unreadOk && !['apply', 'upgrade', 'install', 'activate', 'rollback'].includes(cmd)) throw new Error('--ignore-unreadable-runs applies only to hb apply, upgrade, install, activate and rollback');
     if (cmd === 'deliver' || cmd === 'lane' || (cmd === 'run' && !opts.preflight && opts.cancel === undefined && opts['recover-launch'] === undefined && opts.resume === undefined && opts.adopt === undefined)) {
       // A missing active release is rebuilt from the recorded manifest and lock before a host is chosen, as the run
       // and deliver handlers did before selecting a host; the rebuild is accepted only at the recorded content hash.

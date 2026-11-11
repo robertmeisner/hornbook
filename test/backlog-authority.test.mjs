@@ -27,9 +27,13 @@ describe('backlog authority and pauses', () => {
     assert.equal(s.ignored.length, 2);
     task(project, ['pause', 'DH-1', '--reason', 'hold'], { as: 'claude:coord' });
     assert.match(task(project, ['claim', 'DH-1'], { as: 'codex:w1', fail: true }), /paused/);
-    task(project, ['resume', 'DH-1', '--channel', 'x'], { as: 'codex:w1' });
-    task(project, ['resume', 'DH-1', '--channel', 'x'], { as: 'claude:coord' });
-    task(project, ['resume', 'DH-1', '--channel', 'x'], { as: 'human:mallory' });
+    // DH-433: a resume that does not count is refused with its reason and exit 1, and writes nothing.
+    const receipts = () => task(project, ['history', '--task', 'DH-1', '--json']).history.length;
+    const before = receipts();
+    for (const who of ['codex:w1', 'claude:coord', 'human:mallory']) {
+      assert.match(task(project, ['resume', 'DH-1', '--channel', 'x'], { as: who, fail: true }), new RegExp(`${who} may not resume DH-1: .*nothing recorded`));
+    }
+    assert.equal(receipts(), before);
     assert.equal(status(project, 'DH-1').condition, 'PAUSED', 'an agent, the coordinator agent and an unrelated person cannot resume');
     task(project, ['resume', 'DH-1', '--channel', 'chat: go'], { as: 'human:robert' });
     s = status(project, 'DH-1');

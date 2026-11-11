@@ -73,6 +73,8 @@ const SHIM = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
   if (['cancel', 'abandon'].includes(sub) && has(sub + '.fail')) { fs.writeSync(2, sub + ' refused'); process.exit(1); }
   if (sub === 'run') {
     fs.writeFileSync(f('run.pid'), String(process.pid));
+    // What the run's steps would inherit from this process: PATH and the self-update setting.
+    fs.writeFileSync(f('run.env'), JSON.stringify({ PATH: Object.entries(process.env).find(([k]) => k.toUpperCase() === 'PATH')?.[1] ?? '', DISABLE_AUTOUPDATER: process.env.DISABLE_AUTOUPDATER ?? null }));
     fs.writeSync(1, 'run log logs/' + ${JSON.stringify(RUN)} + '.jsonl\\n');
     const wait = json('wait.json', null);
     const end = performance.now() + json('run.ms', 0), limit = performance.now() + ${LIMIT_MS};
@@ -101,7 +103,8 @@ const hb = (args, cwd) => spawnSync(process.execPath, [HB, ...args], { cwd, enco
 // Archon 0.13.2's verbose node shape: execution.node.kind and execution.spend with a source per figure.
 const NA = { source: 'unavailable', reason: 'not_applicable' };
 const spendOf = (usd, tokens) => ({
-  tokens: tokens == null ? { source: 'unavailable', reason: 'unsupported' } : { source: 'provider', value: { input: tokens - 10, output: 10, cacheRead: Math.floor(tokens / 2), cacheWrite: 1 } },
+  // No cache reads here, so the run limit's weighed count equals the raw one; test/dh-655-cache-weight.test.mjs covers the weight.
+  tokens: tokens == null ? { source: 'unavailable', reason: 'unsupported' } : { source: 'provider', value: { input: tokens - 10, output: 10, cacheRead: 0, cacheWrite: 1 } },
   costUsd: usd == null ? { source: 'unavailable', reason: 'unsupported' } : { source: 'provider', value: usd },
 });
 const node = (nodeId, kind, { usd, tokens, state = 'completed', start = 0, error } = {}) => ({
@@ -476,6 +479,33 @@ describe('builds beside runs', { concurrency: true }, () => {
         assert.deepEqual(calls().filter((c) => ['cancel', 'abandon'].includes(c[0])), [['cancel', RUN], ['abandon', RUN]]);
         assert.equal(r.verdict, 'blocked');
         assert.ok(r.problems.includes(`spend limit: ${reason}`));
+      });
+
+      test('while a run goes its token limit counts cache reads at a tenth, and its Archon process has hb on PATH and self-update off', async (t) => {
+        const step = (id) => ({ ...agent(id, null, 137010), execution: { node: { id, kind: 'agent' }, spend: { costUsd: { source: 'unavailable', reason: 'unsupported' },
+          tokens: { source: 'provider', value: { input: 137000, output: 10, cacheRead: 136400, cacheWrite: 0 } } } } });
+        const nodes = [step('implement')];
+        // 137,010 tokens in all, 14,250 as the run limit counts them: under a limit of 100,000 the run is not stopped.
+        useLimits({ runTokens: 100000 });
+        const { r } = await go(t, { polls: [{ nodes }, { nodes }], final: detail('completed', [...nodes, gate]), answers: 2 });
+        assert.equal(calls('cancel').length, 0);
+        assert.deepEqual([r.verdict, r.stopped], ['passed', null], r.problems.join('; '));
+        const record = readJson(path.join(ARTIFACTS, 'run-record.json'));
+        assert.deepEqual([record.spend.tokens, record.weighedTokens], [137010, 14250]);
+        // The run preparation gave the Archon process, whose environment the steps inherit, the step environment.
+        const seen = readJson(path.join(STATE, 'run.env'));
+        assert.equal(seen.DISABLE_AUTOUPDATER, '1');
+        const first = seen.PATH.split(path.delimiter)[0];
+        assert.ok(first.startsWith(path.join(home, '.dev-harness', 'run-bin') + path.sep), first);
+        assert.ok(fs.existsSync(path.join(first, 'hb')), first);
+
+        // Over a limit of 10,000 as weighed: stopped while it goes, and the reason gives both counts.
+        fresh();
+        useLimits({ runTokens: 10000 });
+        const over = await go(t, { polls: [{ nodes }], final: detail('cancelled', nodes), hold: true });
+        const reason = 'run limit 14250 of 10000 tokens reached after step implement (cache reads count 0.1; 137010 tokens in all)';
+        assert.deepEqual(over.stopped, [`hb: stopped: ${reason}`]);
+        assert.equal(over.r.stopped, reason);
       });
 
       test('a run that crosses the limit in its last step is blocked from the final detail without a cancel; just under passes', async (t) => {

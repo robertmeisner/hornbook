@@ -59,7 +59,7 @@ async function checkLedger(project, active, candidate) {
 // One step from "is there anything newer?" to an activated, validated release. Nothing is activated
 // unless validation passes, a failed upgrade leaves harness.json and the lock as they were, and the
 // previous release stays one `hb rollback` away.
-export async function upgrade(project, { only = [], bump = 'minor', activateNow = true, validate = validateRelease, locked = false, health } = {}) {
+export async function upgrade(project, { only = [], bump = 'minor', activateNow = true, validate = validateRelease, locked = false, health, ignoreUnreadableRuns } = {}) {
   if (locked && only.length) throw new Error('--locked cannot be combined with component updates');
   const active = readActive(project);
   const saved = Object.fromEntries([MANIFEST, LOCK].map((f) => [f, exists(path.join(project, f)) ? fs.readFileSync(path.join(project, f)) : null]));
@@ -90,7 +90,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
         message: `${built.id} failed validation; nothing was activated, ${active.release ?? 'no release'} stays active, and harness.json and the lock are unchanged` };
     }
     await checkLedger(project, active, built.dir);
-    const result = install(project, built.dir, { activateNow });
+    const result = install(project, built.dir, { activateNow, ignoreUnreadableRuns });
     const builtPin = readJson(path.join(built.dir, 'release.json'), null)?.tools?.archon?.version ?? null;
     const ui = await observeUi(project, { health });
     const out = {

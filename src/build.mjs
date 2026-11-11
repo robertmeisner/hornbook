@@ -632,6 +632,8 @@ export async function buildRelease(dir, { bump, outDir, recovery = false, legacy
   else copyFile(path.join(builderRoot, 'docs/guide.md'), path.join(tmp, GUIDE_DIR, 'guide.md'));
   skills['hb-guide'] = { surfaces: agents, reuse: false };
 
+  copyFile(path.join(builderRoot, 'docs/model-guidance.json'), path.join(tmp, 'model-guidance.json'));
+
   const content = treeHash(tmp, walk(tmp).filter((f) => !f.startsWith(GUIDE_DIR)));
   writeJson(path.join(tmp, LOCK), lock);
   const costsFile = path.join(builderRoot, 'docs/costs.md');

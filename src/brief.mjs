@@ -3,7 +3,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { archonBin, archonEnv, runArtifacts } from './archon.mjs';
-import { readActive, verify } from './project.mjs';
+import { readActive, releasePath, verify } from './project.mjs';
+import { parseNodes } from './models.mjs';
 import { exists, git, readJson, run, writeJsonAtomic } from './util.mjs';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 
@@ -72,6 +73,29 @@ function releaseOf(project) {
   let drift;
   try { drift = verify(project).length; } catch (e) { drift = { unavailable: firstLine(e.message) }; }
   return { id, committed, pushed, drift };
+}
+
+function implementGuidance(project) {
+  const id = readActive(project).release;
+  if (!id) throw new Error('no active release');
+  const dir = releasePath(project, id);
+  const release = readJson(path.join(dir, 'release.json'));
+  const workflow = fs.readFileSync(path.join(dir, 'archon/harness/harness-task/harness-task.yaml'), 'utf8');
+  const parsed = parseNodes(workflow);
+  const node = parsed.nodes.find((n) => n.id === 'implement');
+  if (!node) throw new Error('implement node missing');
+  const rootValue = (key) => workflow.match(new RegExp(`^${key}:\\s*([^\\s#]+)`, 'm'))?.[1];
+  const ownValue = (key) => {
+    const entry = node.keys.find((k) => k.name === key && !k.claudeOnly);
+    return entry && parsed.lines[entry.line].match(/:\s*([^\s#]+)/)?.[1];
+  };
+  const mapped = release.archon?.models?.['harness-task']?.implement;
+  const pick = Object.fromEntries(['provider', 'model', 'effort'].map((key) => [key, mapped ? mapped[key] : ownValue(key) ?? rootValue(key)]));
+  if (Object.values(pick).some((v) => typeof v !== 'string' || !v || v.includes('{{'))) throw new Error('implement configuration unreadable');
+  const reference = readJson(path.join(dir, 'model-guidance.json'));
+  if (!Array.isArray(reference.entries)) throw new Error('guidance reference unreadable');
+  const guidance = reference.entries.find((e) => e.step === 'harness-task.implement' && ['provider', 'model', 'effort'].every((k) => e[k] === pick[k]));
+  return guidance ? { configuration: pick, guidance } : { configuration: pick, unavailable: 'no guidance for this configuration' };
 }
 
 // --- Archon runs ---
@@ -325,6 +349,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   if (listErr && !changed.unavailable) changed.runsUnavailable = `Archon runs: ${listErr}`;
   return {
     release, runs, staleBranches, backlog, changed,
+    implementGuidance: part(() => implementGuidance(project)),
     spend: part(() => spendOf(project)),
     rules: part(() => rulesOf(project, backlog)),
   };
@@ -393,6 +418,7 @@ export function briefText(result) {
   if (result.noHarness) return result.text;
   const lines = [];
   section(lines, 'release', releaseRows(result.release));
+  section(lines, 'implement guidance', result.implementGuidance.unavailable ? unavailableRows(result.implementGuidance) : [`  ${result.implementGuidance.configuration.provider}/${result.implementGuidance.configuration.model} ${result.implementGuidance.configuration.effort}: ${result.implementGuidance.guidance.observation} Recommendation: ${result.implementGuidance.guidance.recommendation} Evidence: ${result.implementGuidance.guidance.evidence}`]);
   section(lines, 'runs in progress', activeRows(result.runs.active));
   section(lines, 'runs to record', toRecordRows(result.runs.toRecord));
   section(lines, 'task branches on another release', staleRows(result.staleBranches));

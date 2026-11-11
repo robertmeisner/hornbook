@@ -23,7 +23,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const NOW = '2000-01-01T00:00:00.000Z';
 const LATER = new Date(Date.parse(NOW) + 5 * 60000).toISOString();
 const KEYS = ['ledger', 'now', 'stages', 'claims', 'next', 'plan', 'decisions', 'delegations', 'runs', 'text', 'short'];
-const PART_KEYS = ['release', 'runs', 'staleBranches', 'backlog', 'changed', 'spend', 'rules'];
+const PART_KEYS = ['release', 'runs', 'staleBranches', 'backlog', 'changed', 'implementGuidance', 'spend', 'rules'];
 const POINTER = 'task: hb brief shows the current claims, runs and next steps';
 const CAP = 'Backlog summary only; run hb brief for runs, releases and changes.';
 
@@ -294,14 +294,14 @@ describe('hb brief: the whole project', () => {
     assert.deepEqual(result.spend, { unavailable: 'no docs/costs.md' });
     assert.deepEqual(result.rules, { agents: false, claude: false, policyAppend: 0, delegations: 0, where: 'hb task history' });
     const text = briefText(result);
-    const heads = ['release', 'runs in progress', 'runs to record', 'task branches on another release', 'backlog', 'changed', 'spend', 'rules'];
+    const heads = ['release', 'implement guidance', 'runs in progress', 'runs to record', 'task branches on another release', 'backlog', 'changed', 'spend', 'rules'];
     const positions = heads.map((h) => text.split('\n').indexOf(h));
     for (const [i, at] of positions.entries()) {
       assert.ok(at >= 0, heads[i]);
       if (i) assert.ok(at > positions[i - 1], `${heads[i]} after ${heads[i - 1]}`);
     }
     assert.ok(text.includes(result.backlog.text));
-    assert.match(text, /^release\nunavailable: no active harness in this project\nruns in progress\nnone\nruns to record\nnone$/m);
+    assert.match(text, /^release\nunavailable: no active harness in this project\nimplement guidance\nunavailable: no active release\nruns in progress\nnone\nruns to record\nnone$/m);
     assert.match(text, /changed\n {2}first brief in this checkout/);
     assert.match(text, /spend\nunavailable: no docs\/costs\.md/);
     assert.equal(JSON.parse(fs.readFileSync(path.join(project, '.git', 'hb', 'brief.json'), 'utf8')).at, NOW);
@@ -937,4 +937,27 @@ test('a failed ledger comparison is reported and retried from the previous ledge
   const recovered = brief(project, { fetch: false, now: LATER, archon: emptyArchon });
   assert.equal(recovered.changed.ledgerUnavailable, undefined);
   assert.match(recovered.changed.commits[0], /ledger comparison recovery/);
+});
+
+
+test('implement guidance reads active release overrides and survives missing or unknown data', () => {
+  const { project } = releaseProject();
+  setActive(project);
+  const dir = path.join(project, '.harness/releases/rel-A');
+  fs.mkdirSync(path.join(dir, 'archon/harness/harness-task'), { recursive: true });
+  const workflow = path.join(dir, 'archon/harness/harness-task/harness-task.yaml');
+  fs.writeFileSync(workflow, 'provider: codex\nmodel: other\neffort: low\nnodes:\n  - id: implement\n    model: gpt-6.1-terra\n    effort: high\n    prompt: hi\n');
+  const release = path.join(dir, 'release.json');
+  fs.writeFileSync(release, '{}');
+  fs.copyFileSync(path.resolve('docs/model-guidance.json'), path.join(dir, 'model-guidance.json'));
+  const read = () => brief(project, { fetch: false, now: NOW, archon: emptyArchon });
+  assert.equal(read().implementGuidance.guidance.model, 'gpt-6.1-terra');
+  fs.writeFileSync(release, JSON.stringify({ archon: { models: { 'harness-task': { implement: { provider: 'codex', model: 'gpt-6.1-terra', effort: 'medium' } } } } }));
+  assert.equal(read().implementGuidance.guidance.effort, 'medium');
+  fs.writeFileSync(release, JSON.stringify({ archon: { models: { 'harness-task': { implement: { provider: 'codex', model: 'unknown', effort: 'high' } } } } }));
+  assert.match(read().implementGuidance.unavailable, /no guidance/);
+  fs.unlinkSync(workflow);
+  const result = read();
+  assert.ok(result.implementGuidance.unavailable);
+  assert.ok(result.runs);
 });

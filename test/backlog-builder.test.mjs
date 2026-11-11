@@ -540,7 +540,7 @@ test('upgrade refuses candidate readers that lose tasks, cannot parse, change st
   const { upgrade } = await import('../src/upgrade.mjs');
   const { readActive } = await import('../src/project.mjs');
   const variants = {
-    dropped: (s) => s.replace('return { tasks, receipts, errors, taskErrors, versions, config, hb, ...linkTasks(tasks) };', 'tasks.clear(); return { tasks, receipts, errors, taskErrors, versions, config, hb, ...linkTasks(tasks) };'),
+    dropped: (s) => s.replace('return { tasks, receipts, ', 'tasks.clear(); return { tasks, receipts, '),
     unparseable: (s) => s.replace('const task = parseTask(text);', "throw new Error('cannot parse task'); const task = parseTask(text);"),
     stage: (s) => s.replace('export function deriveTask(', 'function originalDeriveTask(') + "\nexport function deriveTask(...args) { return { ...originalDeriveTask(...args), stage: 'DONE' }; }\n",
     unavailable: (s) => s.replace('export function buildModel(', 'function buildModel('),

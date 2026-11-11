@@ -176,7 +176,7 @@ const SECTIONS = { description: 'Do it.', scope: 'The change.', excluded: 'Nothi
 // A READY and claimed task at `old`, and a task file at `next`, with the receipts that count for both and one
 // path-change receipt bridging them. `describeNext` makes the snapshots differ in more than paths; `snapshotOld: false`
 // leaves the old snapshot out; `actorId` is who wrote the path change.
-function continuityModel({ actorId = 'claude:coord', describeNext, snapshotOld = true } = {}) {
+function continuityModel({ actorId = 'claude:coord', describeNext, snapshotOld = true, receiptPaths = ['src/new.mjs'] } = {}) {
   const meta = (paths) => ({ id: 'DH-1', title: 'DH-1', status: 'IDEA', created_date: '2026-01-01', labels: [], dependencies: [], ordinal: 1,
     po: 'human:robert', owner: 'human:robert', coordinator: 'claude:coord', implementer: 'pool:agents', baseline: 'main', integration: 'main', environment: 'local', permissions: 'none', paths });
   const oldText = renderTask(meta(['src/old.mjs']), SECTIONS);
@@ -194,7 +194,7 @@ function continuityModel({ actorId = 'claude:coord', describeNext, snapshotOld =
   add('receipts/DH-1/02-adjudication.json', { type: 'adjudication', actor: actor('claude:coord'), subject: 'task', dispositions: [] });
   add('receipts/DH-1/03-po.json', { type: 'po-decision', actor: actor('human:robert'), outcome: 'approve', taskVersion: oldVersion, channel: 'c' });
   add('receipts/DH-1/04-claim.json', { type: 'claim', actor: actor('codex:w1'), taskVersion: oldVersion, branch: 'hb/task/DH-1', baseline: 'abc', paths: ['src/old.mjs'] });
-  add('receipts/DH-1/05-path.json', { type: 'path-change', actor: actor(actorId), from: oldVersion, to: newVersion, paths: ['src/new.mjs'], attestation: 'paths-only' });
+  add('receipts/DH-1/05-path.json', { type: 'path-change', actor: actor(actorId), from: oldVersion, to: newVersion, paths: receiptPaths, attestation: 'paths-only' });
   if (snapshotOld) files.set(`versions/${oldVersion}.json`, JSON.stringify({ version: oldVersion, values: normativeValues(parseTask(oldText)) }));
   files.set(`versions/${newVersion}.json`, JSON.stringify({ version: newVersion, values: normativeValues(parseTask(newText)) }));
   const model = buildModel(files, order);
@@ -217,10 +217,10 @@ test('a path change by anyone else is ignored, so the old evidence no longer cou
   assert.match(d.gates.find((g) => g.into === 'READY').reasons.join(), /no PO approval for the current version/);
 });
 
-test('a receipt whose snapshots differ in more than paths, or whose old snapshot is missing, bridges nothing', () => {
-  const changed = continuityModel({ describeNext: 'Something else entirely.' });
-  assert.equal(changed.d.stage, 'REFINING');
-  assert.match(changed.d.gates.find((g) => g.into === 'READY').reasons.join(), /no PO approval for the current version/);
-  const missing = continuityModel({ snapshotOld: false });
-  assert.equal(missing.d.stage, 'REFINING');
+test('a receipt whose snapshots differ in more than paths, whose paths it misnames, or whose old snapshot is missing, bridges nothing', () => {
+  for (const options of [{ describeNext: 'Something else entirely.' }, { receiptPaths: ['src/elsewhere.mjs'] }, { snapshotOld: false }]) {
+    const { d } = continuityModel(options);
+    assert.equal(d.stage, 'REFINING', JSON.stringify(options));
+    assert.match(d.gates.find((g) => g.into === 'READY').reasons.join(), /no PO approval for the current version/);
+  }
 });

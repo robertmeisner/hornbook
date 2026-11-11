@@ -39,7 +39,10 @@ Install `hb` once on a machine:
 
 ```bash
 npm install -g <path-to-dev-harness>
+hb --version
 ```
+
+`hb --version` prints one line, `hb <builder version> revision <full revision>` (`revision unknown` while the builder's own files have uncommitted changes), so you can tell two installs apart; `hb version` keeps its JSON with `builder.version`, `builder.revision` and `builder.fingerprint`. When the `hb` first on PATH is not the running builder, `hb doctor` warns with both versions and revisions and gives the person step `npm install -g "<path to the running builder>"`, checked with `hb --version`. Doctor never changes PATH or the global install.
 
 Or call it directly as `node <path>/bin/hb.mjs`.
 
@@ -199,7 +202,7 @@ hb uninstall
 
 `hb rollback` needs the earlier release in `.harness/releases`. In a fresh clone, go back through git history instead.
 
-`hb doctor` and `hb init` end with a `Next steps` list when the project is missing something it needs. Each item says what is missing, why the project needs it, who does it (`you` for a person at the machine, `agent` for an agent), the exact command, and how to check it worked. `hb doctor --json` carries the list as `nextSteps` with a `nextStepsNote` string or `null`; `hb init` prints the list on stderr and adds the two fields to its JSON, plus `checksNote`, the one-line review request for the derived `checks` (a string or `null`). `hb apply` prints the manual steps and includes them in its JSON output.
+`hb doctor` and `hb init` end with a `Next steps` list when the project is missing something it needs. Each item says what is missing, why the project needs it, who does it (`you` for a person at the machine, `agent` for an agent), the exact command, and how to check it worked. When the `hb` resolved on PATH is not the running builder, the first item is `hb-cli`: it names both versions and revisions and gives the person `npm install -g "<running builder root>"`, checked with `hb --version`; it appears with or without an active release and is never printed by `hb init`. `hb doctor --json` carries the list as `nextSteps` with a `nextStepsNote` string or `null`; `hb init` prints the list on stderr and adds the two fields to its JSON, plus `checksNote`, the one-line review request for the derived `checks` (a string or `null`). `hb apply` prints the manual steps and includes them in its JSON output; `hb apply --json` also carries `nextSteps` and `nextStepsNote`, plain `hb apply` does not print them.
 
 `hb apply` also names the setup files the checkout still has to save, so a fresh worktree and another machine see the same harness. It lists the release-owned project files, `harness.json`, `harness.lock.json`, `.harness/.gitignore`, `.harness/active.json` and `.harness/ledger.json` that Git reports as changed, the paths an earlier activation removed, the activation-owned files a project's own ignore rules hide (such as an ignored `.claude/` or `.agents/`), and the active release folder under `.harness/releases/<id>`, which `.harness/.gitignore` hides. Ignored paths need `git add -f`. It names the current branch or `detached HEAD` and prints ready-to-run `git add -A -- ...` and `git add -f -- ...` commands with each path quoted for the shell; changes the harness does not own and machine-local files are left out, and nothing is staged, committed or pushed. With nothing outstanding the section says `none` and prints no command. `hb apply --json` carries the same data as `setup`: `branch` (`null` on a detached HEAD), `detached`, `paths`, `removals`, `ignored`, `release` and `commands`.
 

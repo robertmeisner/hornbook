@@ -21,6 +21,9 @@ export function builderIdentity() {
   return { version: builderVersion(), fingerprint: treeHash(builderRoot, files), hostFingerprint: treeHash(builderRoot, hostFiles), revision: clean ? head.stdout.trim() : null };
 }
 
+// `hb --version`'s one line: the revision is unknown when builderIdentity has none (dirty identity files or no HEAD).
+export const versionLine = (identity) => `hb ${identity.version} revision ${identity.revision ?? 'unknown'}`;
+
 export const BASES_FILE = 'bases.json';
 
 // The estimate a release ships, read from the builder's cost record (`docs/costs.md`). A workflow's sample is its

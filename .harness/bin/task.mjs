@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { CHECKLIST, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskVersion } from './lib/format.mjs';
+import { CHECKLIST, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, gitPath, isLockRace, lockRetry, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, withId } from './lib/groom.mjs';
@@ -175,7 +175,7 @@ function checkOwnershipPath(project, value) {
 
 const sizeLine = (t) => `${t.id.padEnd(8)} ${t.class} ${t.chars} characters, ${t.criteria} criteria, ${t.steps} plan steps, ${t.paths} paths; `
   + `delivered ${t.files ?? 'unknown'} files, code ${t.lines.code ?? 'unknown'}, tests ${t.lines.tests ?? 'unknown'}, docs ${t.lines.docs ?? 'unknown'}; `
-  + `groom rounds ${t.groomRounds}, review rounds ${t.reviewRounds ?? 'unknown'}`;
+  + `groom rounds ${t.groomRounds}, review rounds ${t.reviewRounds ?? 'unknown'}` + (t.finding ? `; ${t.finding}` : '');
 
 const task = (model, id) => {
   const t = model.tasks.get(id);
@@ -825,7 +825,7 @@ const RECORD_EXAMPLES = {
   'dependency-override': { dependency: 'DH-1', reason: 'why the override is needed' },
 };
 const RECORD_EXAMPLE_TYPES = Object.keys(RECORD_EXAMPLES).join(', ');
-const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change'];
+const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'interpretation'];
 
 // --- refreshing a task branch after a release ---
 
@@ -902,6 +902,26 @@ const commands = {
   },
 
   new(opts) {
+    if (opts.batch !== undefined) {
+      if (Object.keys(opts).some((key) => !['_', 'stage', 'claim', 'image', 'batch', 'as', 'json'].includes(key) || (['stage', 'claim', 'image'].includes(key) && opts[key].length)) || opts._.length || typeof opts.batch !== 'string') throw new Error('usage: new --batch FILE --as ACTOR --json');
+      const entries = JSON.parse(fs.readFileSync(path.resolve(call.cwd, opts.batch), 'utf8'));
+      if (!Array.isArray(entries) || !entries.length || entries.some((entry) => !entry || typeof entry !== 'object' || Array.isArray(entry) || Object.keys(entry).some((key) => !['title', 'description'].includes(key)) || typeof entry.title !== 'string' || !entry.title.trim() || (entry.description !== undefined && typeof entry.description !== 'string'))) throw new Error('batch must be a nonempty array of titles and optional descriptions');
+      const actor = makeActor(opts, call.env);
+      const res = write(opts, actor, (model) => {
+        const ids = [...model.tasks.keys()].map((id) => Number(id.split('-').pop())).filter(Number.isFinite);
+        const ordinals = [...model.tasks.values()].map((t) => t.meta.ordinal).filter(Number.isFinite);
+        const first = Math.max(0, ...ids) + 1;
+        const ordinal = Math.max(0, ...ordinals) + 1;
+        const prefix = model.config.task_prefix ?? 'TASK';
+        const result = entries.map((_, i) => `${prefix}-${first + i}`);
+        const changes = entries.map((entry, i) => {
+          const meta = { id: result[i], title: entry.title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels: [], dependencies: [], ordinal: ordinal + i, po: '', owner: '', coordinator: '', implementer: '', ...creationBranches(model), environment: '', paths: [], permissions: '' };
+          return [`tasks/${taskFileName(meta.id, meta.title)}`, renderSkeleton(meta, entry.description)];
+        });
+        return { message: `New ${result.join(', ')}`, result, changes };
+      });
+      return print(opts, { ids: res.result }, `created ${res.result.join(', ')}`);
+    }
     const title = opts._.join(' ');
     if (!title) throw new Error('usage: new <title> --as <actor>');
     if (opts.priority !== undefined && !['high', 'medium', 'low'].includes(opts.priority)) throw new Error(`--priority must be high, medium or low, not ${opts.priority}`);
@@ -1367,10 +1387,37 @@ const commands = {
     print(opts, { id, ledger: res.commit }, `Diff attested for ${id}; continue with hb deliver ${id} --as <coordinator>.`);
   },
 
+  interpret(opts) {
+    const id = opts._[0], actor = makeActor(opts, call.env);
+    if (opts.widenScope === 'yes') throw refuse('an answer that widens scope needs hb task scope-change');
+    if (opts.widenScope !== 'no' || !opts.run || !opts.question?.trim() || !opts.answer?.trim() || !/^[1-9][0-9]*$/.test(opts.criterion ?? '')) throw new Error('usage: interpret <id> --run R --question Q --criterion N --answer A --widen-scope no --as <po>');
+    const res = write(opts, actor, (model) => {
+      const t = task(model, id), valid = countedReceipts(model, id).valid;
+      if (actor.id !== t.meta.po && !delegated([...(model.receipts.get('*') ?? []), ...valid], 'po', actor, t)) throw refuse('only the PO or its recorded delegate may interpret a criterion');
+      if (model.derived(id).condition === 'PAUSED') throw refuse(`${id} is paused`);
+      const criterion = Number(opts.criterion);
+      if (!t.sections.acceptance?.[criterion - 1]) throw refuse('criterion does not exist on the current task version');
+      if (valid.some((r) => r.type === 'interpretation' && r.run === opts.run && r.question === opts.question)) throw refuse('this question already has a decision; use scope-change for a new answer');
+      let lines, record, diagnostic, context;
+      try {
+        lines = fs.readFileSync(path.join(call.project, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+        const line = lines.filter((r) => r.run === opts.run && r.workflow === 'harness-task' && r.artifacts).at(-1);
+        record = JSON.parse(fs.readFileSync(path.join(line.artifacts, 'run-record.json'), 'utf8'));
+        diagnostic = JSON.parse(fs.readFileSync(path.join(line.artifacts, 'implement-diagnostic.json'), 'utf8'));
+        context = JSON.parse(fs.readFileSync(path.join(line.artifacts, 'task-context.json'), 'utf8'));
+      } catch { throw refuse('cannot read the named run and its stop evidence'); }
+      const questions = Array.isArray(diagnostic?.coordinatorItems) ? diagnostic.coordinatorItems : diagnostic?.message?.match(/coordinator:.*?(?=; (?:coordinator|run|verify):|$)/gs) ?? [];
+      if (context.id !== id || context.version !== t.version || record.run !== opts.run || !['failed', 'completed', 'cancelled'].includes(record.status) || !Number.isFinite(Date.parse(record.completedAt)) || record.provenance?.criteriaSnapshot?.id !== id || record.provenance?.criteriaSnapshot?.version !== t.version.slice(0, 12) || diagnostic.blocked !== true || !questions.includes(opts.question)) throw refuse('the run does not contain that coordinator item on the current task version');
+      return { message: `Interpret criterion for ${id}`, changes: [newReceipt('interpretation', id, { taskVersion: t.version, run: opts.run, question: opts.question, criterion, answer: opts.answer }, actor, 'po')] };
+    });
+    print(opts, { id, ledger: res.commit }, `Interpretation recorded for ${id}.`);
+  },
+
   ready(opts) {
     const id = opts._[0];
     const actor = makeActor(opts, call.env);
     if (!opts.channel) throw new Error('ready needs --channel with the PO\'s words and where they were said');
+    let sizeWarning;
     const res = write(opts, actor, (model) => {
       const t = task(model, id);
       // A refused decision writes nothing. The order: a parent, the actor, a paused task, then the run-text budget.
@@ -1385,6 +1432,9 @@ const commands = {
       if (model.derived(id).condition === 'PAUSED') throw refuse(`${id} is paused; a PO decision counts only after the task is resumed`);
       const { chars, budget, over, largest } = sizeOf(t, model.hb);
       if (over && !opts.decline) throw refuse(`${id} run text is ${chars} characters, over the budget of ${budget}; largest sections: ${largest.map((s) => `${s.section} ${s.chars}`).join(', ')}; tighten it or split it`);
+      const finding = taskCheckFinding(t, model.hb);
+      if (!opts.decline && finding.message && finding.enforcement === 'refuse') throw refuse(`${id} ${finding.message}`);
+      if (!opts.decline) sizeWarning = finding.message;
       // An approval must leave the task READY; the check reads the gate on the model the write would produce.
       const check = opts.decline ? undefined : (after) => {
         const gate = after.derived(id).gates.find((g) => g.into === 'READY');
@@ -1392,6 +1442,7 @@ const commands = {
       };
       return { message: `PO decision on ${id}`, check, changes: [newReceipt('po-decision', id, { outcome: opts.decline ? 'decline' : 'approve', taskVersion: t.version, channel: opts.channel }, actor, 'po')] };
     });
+    if (sizeWarning) out('stderr', `warning: ${id} ${sizeWarning}\n`);
     commands.status({ ...opts, _: [id], noFetch: true, ledgerCommit: res.commit });
   },
 
@@ -1694,12 +1745,13 @@ const commands = {
     runBudget(model.hb);
     const tasks = [...model.tasks.keys()].filter((id) => model.derived(id).stage === 'DONE').sort(idOrder).map((id) => {
       const { chars, criteria, steps, paths, class: cls } = sizeOf(model.tasks.get(id), model.hb);
+      const finding = taskCheckFinding(model.tasks.get(id), model.hb);
       const { valid } = countedReceipts(model, id);
       const verify = valid.filter((r) => r.type === 'verify').at(-1);
       const diff = verify ? delivered(call.project, verify.range.base, verify.range.head) : null;
       const runs = [...new Map(valid.filter((r) => r.type === 'run').map((r) => [r.run, r])).values()].filter((r) => r.tokens);
       const reviews = runs.flatMap((r) => r.tokens.nodes ?? []).filter((n) => /^review-r\d+$/.test(n.node) && n.state === 'completed').length;
-      return { id, chars, class: cls, criteria, steps, paths, files: diff?.files ?? null, lines: diff?.lines ?? { code: null, tests: null, docs: null },
+      return { id, chars, class: cls, criteria, checks: finding.checks, finding: finding.message, steps, paths, files: diff?.files ?? null, lines: diff?.lines ?? { code: null, tests: null, docs: null },
         groomRounds: valid.filter((r) => r.type === 'draft' && r.actor?.kind === 'workflow-node').length, reviewRounds: runs.length ? reviews : null };
     });
     print(opts, { ledger: model.commit, tasks }, () => tasks.map(sizeLine).join('\n') || 'no finished tasks');
@@ -1783,7 +1835,7 @@ const commands = {
     const t = task(model, opts._[0]);
     const d = model.derived(t.id);
     const size = sizeOf(t, model.hb);
-    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, sections: t.sections, derived: d, size, raw: t.raw }, () => `${t.raw}\n${t.id} ${d.stage}\n${linkText(d)}${gateText(d)}`);
+    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, sections: t.sections, derived: d, size, raw: t.raw, ...((decisions) => decisions.length ? { interpretations: decisions } : {})(countedReceipts(model, t.id).valid.filter((r) => r.type === 'interpretation' && r.taskVersion === t.version)) }, () => `${t.raw}\n${t.id} ${d.stage}\n${linkText(d)}${gateText(d)}`);
   },
 
   // Prepare an object only; the host pushes it together with the integration ref under leases.
@@ -2237,6 +2289,7 @@ function rewrites() {
 const HELP = `usage: task.mjs <command> [args]
   docs refresh [--commit ref]          refresh the browser documents
   init [--prefix DH] [--adopt]         create or adopt the ledger and the backlog/ checkout
+  new --batch FILE --as ACTOR --json    create tasks in one ledger write from a JSON array of {title, description?}
   new <title> [--source-task ID] [--priority high|medium|low] [--po A] [--owner A] [--coordinator A] [--implementer A] | save <id>
                                        add a task, its roles set by those flags or left empty; commit your edit of backlog/tasks/<file>
   lesson <text> [--task ID] [--source-task ID] add a dated line to a task's Implementation Notes (version and stage stay),
@@ -2279,6 +2332,7 @@ const HELP = `usage: task.mjs <command> [args]
                                        accept; the bound form refuses if the task, verify or integrated result moved
   reject <id> --to STAGE --reason R --channel C
   backfill-acceptance --as <actor>     set every task's ticks and Final Summary record from its owner decision, in one commit
+  interpret <id> --run R --question Q --criterion N --answer A --widen-scope no --as <po>
   pause <id> --reason R | resume <id> --channel C | scope-change <id> --reason R [--regrill]
   delegate <task|*> --role po|owner|coordinator --delegate <actor> --channel C | override <id> --dependency D --reason R
   migrate <file.md> --stage ID=STATUS ... [--claim ID=actor,branch,baseline] --po A --coordinator A

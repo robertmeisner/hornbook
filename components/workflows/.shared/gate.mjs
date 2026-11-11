@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { acquireHeavyCheck, loadAverage, processIdentity } from './heavy-checks.mjs';
 import { DETACHED, STOP_SIGNALS, endTree, whenReady } from './process-tree.mjs';
 
 const SHARED = '.archon/workflows/harness/.shared';
@@ -75,6 +76,7 @@ function testConcurrencyOf(text) {
 // one stream is ended and fails.
 const OUTPUT_CAP = 1 << 28;
 let running = null;
+let runningEnd = null;
 // The options for ending running. The Jev launcher is in its own group, so the gate ends it with a shorter grace than the
 // caller's 3 s: the caller's group kill would otherwise stop the gate while it still waits for the launcher (DH-154).
 // shortcut: a fixed 1 s, upgrade if a launcher needs longer than that to stop after SIGTERM.
@@ -82,6 +84,8 @@ let runningGrace = {};
 const JEV_GRACE = { graceMs: 1000 };
 let stopped = null;
 let baselineWorktree = null;
+// The heavy-check slot this gate holds for the check now running (DH-636); stopGate releases or keeps it.
+let heavySlot = null;
 // setTimeout fires at once for a delay above this, so a longer limit is re-armed until its deadline (DH-166).
 const TIMER_MAX = 2 ** 31 - 1;
 const exited = (c) => c.exitCode !== null || c.signalCode !== null;
@@ -91,6 +95,15 @@ const exitedWithin = (c, ms) => new Promise((resolve) => {
   const t = setTimeout(resolve, ms);
   c.once('exit', () => { clearTimeout(t); resolve(); });
 });
+
+// The live ChildProcess handle addresses only its own supervisor; the supervisor alone owns its process group.
+// If it does not exit, leave cleanup unconfirmed and stop the gate instead of targeting a possibly reused group.
+async function endCheckSupervisor(child) {
+  if (exited(child)) return true;
+  try { child.kill('SIGTERM'); } catch { /* wait for exit or report unknown */ }
+  await exitedWithin(child, 5000);
+  return exited(child);
+}
 
 // The output a check wrote is kept as far as the gate has read it. After the check's own exit the gate reads what is
 // already in its pipes for at most DRAIN_MS, because a process the check started can hold a pipe open.
@@ -106,6 +119,41 @@ const drained = (streams, ms) => new Promise((resolve) => {
   for (const s of pending) s.once('end', () => { if (--open === 0) done(); });
 });
 
+// A check has a small owner outside the gate's process group. If the gate is killed, its IPC channel closes and this
+// owner still ends the check's group. It owns only the group it started; separately escaped descendants are not proven.
+// The owner waits for the gate's start message, so the gate can record the owner in the heavy-check slot before any
+// check runs; a gate that dies first leaves no check tree behind (DH-636).
+async function superviseCheck(command) {
+  let child = null;
+  let started = false;
+  let finishing = false;
+  const finish = (code) => {
+    if (finishing) return;
+    finishing = true;
+    const stop = () => {
+      try { process.kill(-process.pid, 'SIGTERM'); } catch {}
+      setTimeout(() => { try { process.kill(-process.pid, 'SIGKILL'); } catch { process.exit(1); } }, 1000);
+    };
+    if (process.connected) {
+      try { process.send({ status: code ?? 1 }, stop); } catch { stop(); }
+    } else stop();
+  };
+  const begin = () => {
+    if (started || finishing) return;
+    started = true;
+    child = spawn(Array.isArray(command) ? command[0] : command, Array.isArray(command) ? command.slice(1) : [], {
+      shell: !Array.isArray(command), stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true,
+    });
+    child.on('error', () => finish(1));
+    child.on('exit', (code) => finish(code));
+  };
+  process.on('disconnect', () => finish(1));
+  for (const signal of STOP_SIGNALS) process.on(signal, () => finish(128 + os.constants.signals[signal]));
+  process.on('message', (message) => { if (message?.start === true) begin(); });
+  if (!process.connected) return finish(1);
+  try { process.send({ ready: true, pid: process.pid }); } catch { finish(1); }
+}
+
 // Runs one check, with its limit in seconds. At the limit a check whose own process is still running is ended with its
 // tree and recorded as timed out, with exit code null whatever the process reported. The gate waits for the check's own
 // exit, not for its output to close. A check whose own process has already exited keeps its status, and the first exit
@@ -116,14 +164,18 @@ function runCheck(name, command, env, seconds, options = {}) {
   const readyFile = process.env.HB_TEST_CHECK_READY ? path.join(process.env.HB_TEST_CHECK_READY, `${name}.ready`) : '';
   if (readyFile) fs.rmSync(readyFile, { force: true });
   return new Promise((resolve) => {
-    const child = spawn(Array.isArray(command) ? command[0] : command, Array.isArray(command) ? command.slice(1) : [], { shell: !Array.isArray(command), cwd: options.cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: DETACHED, env });
+    const child = process.platform === 'linux'
+      ? spawn(process.execPath, [process.argv[1], 'check-supervisor', JSON.stringify(command)], { cwd: options.cwd, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true, detached: true, env })
+      : spawn(Array.isArray(command) ? command[0] : command, Array.isArray(command) ? command.slice(1) : [], { shell: !Array.isArray(command), cwd: options.cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: DETACHED, env });
     running = child;
     runningGrace = JEV_GRACE;
     const parts = { stdout: [], stderr: [] };
     const size = { stdout: 0, stderr: 0 };
     let capped = null;
     let ending = null;
-    const end = () => (ending ??= endTree(child, JEV_GRACE));
+    const end = () => (ending ??= process.platform === 'linux' ? endCheckSupervisor(child) : endTree(child, JEV_GRACE).then(() => true));
+    runningEnd = end;
+    const requireEnd = async () => { if (!await end()) die(`check ${name} supervisor (pid ${child.pid}) did not exit; cleanup unconfirmed; no further check runs`); };
     let timedOut = false;
     let ended = false;
     let timer;
@@ -132,7 +184,7 @@ function runCheck(name, command, env, seconds, options = {}) {
     const take = (stream) => (d) => {
       parts[stream].push(d);
       size[stream] += d.length;
-      if (size[stream] > OUTPUT_CAP && !capped) { capped = stream; end(); }
+      if (size[stream] > OUTPUT_CAP && !capped) { capped = stream; requireEnd(); }
     };
     child.stdout.on('data', take('stdout'));
     child.stderr.on('data', take('stderr'));
@@ -142,8 +194,8 @@ function runCheck(name, command, env, seconds, options = {}) {
       cancelReady();
       clearTimeout(timer);
       // Keep supervising the group until its descendants have ended, including after the shell exits.
-      await end();
-      if (running === child) running = null;
+      await requireEnd();
+      if (running === child) { running = null; runningEnd = null; }
       await drained([child.stdout, child.stderr], DRAIN_MS);
       child.stdout.destroy();
       child.stderr.destroy();
@@ -157,7 +209,7 @@ function runCheck(name, command, env, seconds, options = {}) {
     const limit = async () => {
       if (exited(child)) return;
       timedOut = true;
-      await end();
+      await requireEnd();
       await exitedWithin(child, 5000);
       if (!exited(child)) die(`check ${name} (pid ${child.pid}) did not exit after its tree was ended; no further check runs`);
     };
@@ -165,7 +217,19 @@ function runCheck(name, command, env, seconds, options = {}) {
     const arm = () => { timer = setTimeout(() => (performance.now() < deadline ? arm() : limit()), Math.min(Math.max(deadline - performance.now(), 0), TIMER_MAX)); };
     cancelReady = whenReady(readyFile, () => { if (ended) return; deadline = performance.now() + seconds * 1000; arm(); });
     child.on('error', (e) => settle(null, e));
-    child.on('exit', (code) => settle(code));
+    let supervisorStatus = null;
+    let supervisorRecorded = false;
+    if (process.platform === 'linux') child.on('message', (message) => {
+      if (Number.isInteger(message?.status)) { supervisorStatus = message.status; return; }
+      if (message?.ready !== true || supervisorRecorded || ended) return;
+      supervisorRecorded = true;
+      // The slot names the supervisor before the check starts, so a killed gate leaves a tree that can be found.
+      const supervisor = processIdentity(message.pid) ?? (Number.isInteger(message.pid) && message.pid > 0 ? { pid: message.pid, start: null } : null);
+      if (supervisor && options.slot?.supervise) options.slot.supervise(supervisor);
+      if (stopped) return;
+      try { child.send({ start: true }); } catch { /* the supervisor is gone; its exit settles the result */ }
+    });
+    child.on('exit', (code) => settle(process.platform === 'linux' ? supervisorStatus : code));
   });
 }
 
@@ -173,12 +237,15 @@ function runCheck(name, command, env, seconds, options = {}) {
 function stopGate(signal) {
   if (stopped) return;
   stopped = signal;
-  (running ? endTree(running, runningGrace) : Promise.resolve()).then(() => {
+  (runningEnd ? runningEnd() : running ? endTree(running, runningGrace).then(() => true) : Promise.resolve(true)).then(async (confirmed) => {
+    if (!confirmed) { console.error('check supervisor did not exit; process cleanup unconfirmed'); process.exit(1); }
     if (baselineWorktree) {
       const removed = git('worktree', 'remove', '--force', baselineWorktree.worktree);
       if (removed.status === 0) fs.rmSync(baselineWorktree.temp, { recursive: true, force: true });
       else console.error(`cannot remove baseline worktree ${baselineWorktree.worktree}`);
     }
+    // The check tree has been ended; the slot is released only once that is confirmed, and otherwise kept.
+    try { if (heavySlot) await heavySlot.release(); } catch (e) { console.error(`heavy checks: slot ${heavySlot?.slot ?? '?'} could not be released: ${e.message}`); }
     process.exit(128 + os.constants.signals[signal]);
   });
 }
@@ -188,6 +255,20 @@ function stoppable() {
   const hooks = Object.fromEntries(STOP_SIGNALS.map((s) => [s, () => stopGate(s)]));
   for (const [s, h] of Object.entries(hooks)) process.on(s, h);
   return () => { for (const [s, h] of Object.entries(hooks)) process.off(s, h); };
+}
+
+// Admits one full-tier check to the machine-wide heavy-check limit (DH-636). The wait happens before runCheck, so it is
+// outside the check's own time limit; the holder releases the slot once the supervised tree is confirmed stopped.
+async function admitHeavyCheck(root) {
+  const holder = await acquireHeavyCheck({ project: process.cwd(), run: process.env.WORKFLOW_ID || path.basename(path.resolve(root)), env: process.env });
+  heavySlot = holder;
+  return holder;
+}
+
+async function releaseHeavyCheck(holder) {
+  const released = await holder.release();
+  if (heavySlot === holder) heavySlot = null;
+  return released;
 }
 
 // The limit of each check in seconds (DH-166): check-limit.json, which build writes from checkLimitSeconds, or else the
@@ -235,6 +316,123 @@ function reusable(entries, list, { key, head, tree, execution, root }) {
       && (r.testResults === undefined || testResults(r.testResults) !== null));
 }
 
+// Groom evidence is scoped to this project's canonical run directory and bound by the completed node output.
+async function groomBaseline(outDir) {
+  const root = path.resolve(outDir), runs = path.dirname(root);
+  const provenance = readJson(path.join(root, 'provenance.json'));
+  const task = readJson(path.join(root, 'task.json'));
+  const ref = task.meta?.baseline;
+  if (typeof ref !== 'string' || !ref.trim()) die('groom baseline is missing');
+  let resolved = git('rev-parse', '--verify', `refs/remotes/origin/${ref}^{commit}`);
+  if (resolved.status !== 0) resolved = git('rev-parse', '--verify', `${ref}^{commit}`);
+  if (resolved.status !== 0) die(`groom baseline ${ref} is unavailable`);
+  const baseline = resolved.stdout.trim();
+  const tiers = tierConfig(), config = selectedChecks(tiers, 'full');
+  const budget = fs.existsSync(`${SHARED}/test-budget.json`) ? readJson(`${SHARED}/test-budget.json`) : {};
+  const seconds = checkLimit(budget);
+  const contract = { project: fs.realpathSync(runs), checks: config, tiers, execution: executionOf(seconds), release: provenance.release, baseline };
+  const dir = path.join(root, 'groom-baseline');
+  fs.mkdirSync(dir, { recursive: true });
+  const hash = (f) => sha256(fs.readFileSync(f));
+  const manifestFile = path.join(dir, 'results.json');
+  const readEvidence = (candidate, requirePass) => {
+    try {
+      const runDir = path.join(runs, candidate);
+      if (path.basename(candidate) !== candidate || fs.realpathSync(runDir) !== path.resolve(runDir)) return null;
+      const record = readJson(path.join(runDir, 'run-record.json'));
+      const file = path.join(runDir, 'groom-baseline/results.json');
+      const result = readJson(file);
+      if (record.run !== candidate || record.workflow !== 'harness-groom' || record.status !== 'completed' || record.verdict !== 'passed' || record.artifacts !== runDir || record.nodes?.['baseline-check'] !== 'completed' || record.baselineEvidence !== hash(file) || record.outputs?.['baseline-check']?.split(/\r?\n/)[0] !== `baseline evidence ${hash(file)}` || JSON.stringify(result.contract) !== JSON.stringify(contract)) return null;
+      if (!Array.isArray(result.checks) || result.checks.length !== Object.keys(config).length || result.checks.some((x, i) => x.name !== Object.keys(config)[i] || typeof x.log !== 'string' || !/^[a-f0-9]{16}\.log$/.test(x.log) || hash(path.join(runDir, 'groom-baseline', x.log)) !== x.sha256 || x.exitCode === null || x.timedOut || (requirePass && x.exitCode !== 0))) return null;
+      if (result.setup && (result.setup.exitCode !== 0 || hash(path.join(runDir, 'groom-baseline/setup.log')) !== result.setup.sha256)) return null;
+      if (!!tiers?.baselineSetup !== !!result.setup) return null;
+      return { result, runDir };
+    } catch { return null; }
+  };
+  let reused;
+  for (const candidate of fs.readdirSync(runs)) {
+    if (candidate === path.basename(root)) continue;
+    const evidence = readEvidence(candidate, true);
+    if (evidence) { reused = { ...evidence, candidate }; break; }
+  }
+  let result;
+  if (reused) {
+    result = { ...reused.result, reusedFrom: reused.candidate };
+    for (const entry of result.checks) fs.copyFileSync(path.join(reused.runDir, 'groom-baseline', entry.log), path.join(dir, entry.log));
+    if (result.setup) fs.copyFileSync(path.join(reused.runDir, 'groom-baseline/setup.log'), path.join(dir, 'setup.log'));
+  } else {
+    result = { contract, checks: [], setup: null };
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-groom-baseline-'));
+    const worktree = path.join(temp, 'checkout');
+    let added = false;
+    const releaseStop = stoppable();
+    try {
+      if (!provenance.release || !/^[a-f0-9]{40,64}$/.test(baseline)) throw new Error('baseline or release unavailable');
+      if (git('worktree', 'add', '--detach', worktree, baseline).status !== 0) throw new Error('cannot create baseline worktree');
+      added = true; baselineWorktree = { worktree, temp };
+      if (tiers?.baselineSetup) {
+        const setup = await runCheck('groom-setup', tiers.baselineSetup, process.env, seconds, { cwd: worktree });
+        const file = path.join(dir, 'setup.log'); fs.writeFileSync(file, `${setup.stdout}${setup.stderr}`);
+        result.setup = { exitCode: setup.status, timedOut: setup.timedOut, sha256: hash(file) };
+        if (setup.status !== 0 || setup.timedOut) throw new Error('baseline setup unavailable');
+      }
+      for (const [name, command] of Object.entries(config)) {
+        const dirty = spawnHidden('git', ['status', '--porcelain'], { cwd: worktree, encoding: 'utf8' });
+        if (dirty.status !== 0 || dirty.stdout.trim()) throw new Error('baseline checkout is not clean before check');
+        const log = `${sha256(name).slice(0, 16)}.log`;
+        const executable = Array.isArray(command) ? command[0] : null;
+        const extensions = process.platform === 'win32' ? ['', ...(process.env.PATHEXT ?? '.EXE;.CMD;.BAT').split(';')] : [''];
+        const executableFile = (f) => extensions.some((ext) => { try { fs.accessSync(`${f}${ext}`, fs.constants.X_OK); return fs.statSync(`${f}${ext}`).isFile(); } catch { return false; } });
+        const available = !executable || (executable.includes('/') || executable.includes('\\')
+          ? executableFile(path.resolve(worktree, executable))
+          : (process.env.PATH ?? '').split(path.delimiter).some((p) => executableFile(path.resolve(worktree, p, executable))));
+        const slot = available ? await admitHeavyCheck(root) : null;
+        const load = slot ? loadAverage() : null;
+        const t = performance.now();
+        const check = available ? await runCheck(`groom-${log}`, command, process.env, seconds, { cwd: worktree, slot }) : { status: null, timedOut: false, stdout: '', stderr: `cannot start ${executable}` };
+        const durationMs = Math.round(performance.now() - t);
+        if (slot) await releaseHeavyCheck(slot);
+        if (check.status === 126 || check.status === 127) check.status = null;
+        fs.writeFileSync(path.join(dir, log), `${check.stdout}${check.stderr}`);
+        result.checks.push({ name, exitCode: check.status, timedOut: check.timedOut, log, sha256: hash(path.join(dir, log)), ...(available && { durationMs, loadAverage: load }) });
+      }
+    } catch (e) { result.error = e.message; }
+    finally {
+      if (added) {
+        if (git('worktree', 'remove', '--force', worktree).status !== 0) result.error = 'cannot remove baseline worktree';
+        else baselineWorktree = null;
+      }
+      if (!fs.existsSync(worktree)) fs.rmSync(temp, { recursive: true, force: true });
+      releaseStop();
+    }
+  }
+  // A repair note names a previous failed manifest and its exact digest for this task and check.
+  const notes = readJson(path.join(root, 'run-input.json'));
+  const repairs = notes.filter((x) => x.startsWith('baseline-repair '));
+  let repair = null;
+  if (repairs.length === 1) {
+    try {
+      const r = JSON.parse(repairs[0].slice('baseline-repair '.length));
+      const previous = path.join(runs, r.run, 'groom-baseline/results.json');
+      const old = readJson(previous);
+      const previousRecord = readJson(path.join(runs, r.run, 'run-record.json'));
+      if (previousRecord.run === r.run && previousRecord.workflow === 'harness-groom' && previousRecord.artifacts === path.join(runs, r.run) && previousRecord.nodes?.['baseline-check'] === 'failed' && previousRecord.outputs?.['baseline-check']?.includes(`baseline evidence ${r.sha256}`) && path.basename(r.run) === r.run && r.task === task.id && r.sha256 === hash(previous) && JSON.stringify(old.contract) === JSON.stringify(contract) && old.checks?.some((x) => /^[a-f0-9]{16}\.log$/.test(x.log) && x.name === r.check && x.exitCode !== 0 && x.exitCode !== null && !x.timedOut && hash(path.join(runs, r.run, 'groom-baseline', x.log)) === x.sha256)) repair = r.check;
+    } catch { /* invalid repair is not authority */ }
+  }
+  result.repair = repair;
+  fs.writeFileSync(manifestFile, `${JSON.stringify(result, null, 2)}\n`);
+  const digest = hash(manifestFile);
+  console.log(`baseline evidence ${digest}`);
+  const unavailable = result.error || result.checks.length !== Object.keys(config).length || result.checks.some((x) => x.exitCode === null || x.timedOut);
+  const failures = result.checks.filter((x) => x.exitCode !== 0);
+  if (unavailable || failures.some((x) => x.name !== repair) || (repairs.length && (!repair || failures.length !== 1))) {
+    const evidence = failures.map((x) => `${x.name} at ${baseline}: ${path.join(dir, x.log)}`).join('; ');
+    die(`groom baseline blocked: ${result.error || evidence || 'check unavailable'}; evidence ${manifestFile}`);
+  }
+  if (failures.length) console.error(`baseline repair: FAIL ${failures[0].name} at ${baseline}; evidence ${path.join(dir, failures[0].log)}`);
+  if (!result.checks.length) console.error(`baseline ${baseline}: no configured checks`);
+}
+
 async function baselineEvidence(root, tiers, release, seconds, env) {
   const dir = path.resolve(root, 'baseline');
   fs.mkdirSync(dir, { recursive: true });
@@ -266,9 +464,14 @@ async function baselineEvidence(root, tiers, release, seconds, env) {
       const stem = sha256(name).slice(0, 16);
       const results = path.join(dir, `${stem}.json`), log = path.join(dir, `${stem}.log`);
       fs.rmSync(results, { force: true });
-      const res = await runCheck(`baseline-${stem}`, command, { ...env, HB_TEST_RESULTS: results }, seconds, { cwd: worktree });
+      const slot = await admitHeavyCheck(root);
+      const load = loadAverage();
+      const t = performance.now();
+      const res = await runCheck(`baseline-${stem}`, command, { ...env, HB_TEST_RESULTS: results }, seconds, { cwd: worktree, slot });
+      const durationMs = Math.round(performance.now() - t);
+      await releaseHeavyCheck(slot);
       fs.writeFileSync(log, `${res.stdout}${res.stderr}`);
-      record.checks.push({ name, exitCode: res.status, timedOut: res.timedOut, results, log });
+      record.checks.push({ name, exitCode: res.status, timedOut: res.timedOut, results, log, durationMs, loadAverage: load });
     }
     record.complete = record.checks.every((x) => !x.timedOut && x.exitCode !== null && testResults(x.results));
     record.reason = record.complete && record.checks.every((x) => x.exitCode === 0) ? null : 'baseline suite failed or evidence unavailable';
@@ -322,6 +525,19 @@ async function classify(root, tiers, baseline, results, seconds, env) {
 }
 
 // A result is reusable only for the same committed tree, checks and release, on a clean worktree, after a pass.
+// Only retain a literal test name already present in tracked source; arbitrary check output may contain unknown secrets.
+function failureDetail(text, env) {
+  const section = /(?:^|\n)[^\r\n]*failing tests:\s*\r?\n/i.exec(text);
+  const match = section && /^\s*[✖×]\s+([^\r\n]+)/m.exec(text.slice(section.index + section[0].length));
+  const candidate = match?.[1]?.trim().replace(/\s+\([\d.]+m?s\)$/, '');
+  if (!candidate || candidate.length > 160 || !/^[\p{L}\p{N} _.,:()'"/-]+$/u.test(candidate) ||
+      /token|secret|password|credential|bearer|api.?key|authorization/i.test(candidate) ||
+      Object.entries(env).some(([k, v]) => typeof v === 'string' && v.length && (v.length >= 4 || /secret|token|pass|credential|key|auth|cookie/i.test(k)) && candidate.includes(v))) return null;
+  const patterns = ['test', 'it'].flatMap((fn) => [`${fn}('${candidate}'`, `${fn}("${candidate}"`, `${fn}(\`${candidate}\``]);
+  const found = spawnHidden('git', ['grep', '-F', '-q', ...patterns.flatMap((p) => ['-e', p]), 'HEAD', '--', '*.js', '*.mjs', '*.cjs', '*.ts'], { encoding: 'utf8' });
+  return found.status === 0 ? `failing test: ${candidate}` : null;
+}
+
 async function checks(outDir, step = null, flag) {
   if (step?.startsWith('--')) die('usage: checks <outDir> [<step>] [--reuse]');
   if (step === 'implement' && blocked(outDir)) return console.log('checks passed through: implement needs a coordinator decision');
@@ -372,12 +588,17 @@ async function checks(outDir, step = null, flag) {
   const stopHandlers = stoppable();
   if (baseline?.reason) console.log(`baseline evidence unavailable: ${baseline.reason}`);
   for (const [name, command] of list) {
+    // Full-tier checks share the machine-wide heavy-check limit; a quick-tier implement check does not (DH-636).
+    const heavy = !tiers || step !== 'implement';
+    const slot = heavy ? await admitHeavyCheck(root) : null;
+    const load = heavy ? loadAverage() : null;
     const t = performance.now();
     const testFile = tiers && step !== 'implement' ? path.resolve(outDir, `test-results-${sha256(name).slice(0, 16)}.json`) : null;
     if (testFile) fs.rmSync(testFile, { force: true });
-    const res = await runCheck(name, command, testFile ? { ...env, HB_TEST_RESULTS: testFile } : env, seconds);
+    const res = await runCheck(name, command, testFile ? { ...env, HB_TEST_RESULTS: testFile } : env, seconds, { slot });
     if (stopped) return;
     const durationMs = Math.round(performance.now() - t);
+    if (slot) await releaseHeavyCheck(slot);
     const baseLog = path.join(outDir, `check-${name}.log`);
     const text = `${res.stdout ?? ''}${res.stderr ?? ''}`;
     // Never replace earlier output, including a directory occupying the original log path.
@@ -393,7 +614,9 @@ async function checks(outDir, step = null, flag) {
     if (timed) for (const m of text.matchAll(/^# hb-test-file (\d+) (.+)$/gm)) fileMs[m[2]] = Number(m[1]);
     const slowCheck = on(budget.suiteSeconds) && durationMs > budget.suiteSeconds * 1000;
     const slowFiles = on(budget.fileSeconds) ? Object.entries(fileMs).filter(([, ms]) => ms > budget.fileSeconds * 1000).sort((a, b) => b[1] - a[1]).map(([file, ms]) => ({ file, ms })) : [];
-    const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, execution, durationMs, ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, testConcurrency: testConcurrencyOf(text) };
+    let detail = null;
+    try { if (res.status !== 0) detail = failureDetail(text, env); } catch { /* reporting must not affect the check */ }
+    const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, execution, durationMs, ...(heavy && { loadAverage: load }), ...(detail && { failureDetail: detail }), ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, testConcurrency: testConcurrencyOf(text) };
     // A slow result keeps the budget it was judged against, so a reused result prints the same lines.
     if (slowCheck || slowFiles.length) r.testBudget = { suiteSeconds: budget.suiteSeconds ?? null, fileSeconds: budget.fileSeconds ?? null };
     if (res.timedOut) Object.assign(r, { timedOut: true, reason: `timed out after ${seconds} s` });
@@ -410,6 +633,9 @@ async function checks(outDir, step = null, flag) {
   if (tiers && step !== 'implement' && results.some((r) => r.exitCode !== 0)) await classify(root, tiers, baseline, results, seconds, env);
   stopHandlers();
   fs.writeFileSync(file, JSON.stringify(results, null, 2));
+  if (step !== 'implement' && step !== 'post-fix' && results.some((r) => r.exitCode !== 0)) {
+    try { writeJson(path.join(root, 'failure-source.json'), { step: step ?? 'required-check', file: 'checks.json' }); } catch { /* reporting must not affect the check */ }
+  }
   if (!list.length) die('set checks in harness.json');
   if (results.some((r) => !Number.isInteger(r.exitCode)) || (step !== 'post-fix' && results.some((r) => r.exitCode !== 0))) process.exit(1);
 }
@@ -649,6 +875,14 @@ function checkTaskContext(outDir) {
   } catch (e) { die(`cannot check task context artifact: ${e.message}`); }
 }
 
+
+function fastLaneContext(outDir) {
+  const provenance = path.join(outDir, 'provenance.json');
+  const pinned = fs.existsSync(provenance) && String(readJson(provenance).task ?? '').split('\n').some((line) => line.startsWith('Task context:'));
+  const context = pinned ? readJson(path.join(outDir, 'task-context.json')) : null;
+  return context?.derived?.fastLane?.selected ? context : null;
+}
+
 function head(outDir, raw) {
   checkTaskContext(outDir);
   const n = roundCall('review-head', raw);
@@ -788,6 +1022,8 @@ function fixRoute(outDir, raw) {
   const n = Number(raw);
   const review = readJson(roundFile(outDir, 'reviews', n));
   const previous = n > 1 ? postFix(outDir, n - 1) : null;
+  const context = fastLaneContext(outDir);
+  if (context && (review.verdict === 'changes' || previous === false || review.head !== git('rev-parse', 'HEAD').stdout.trim())) die(`fast lane stopped by review, check failure or changed revision; use hb task fast-lane ${context.id} --full --as <coordinator-or-po>, then hb deliver ${context.id} for full route repair, re-review and fresh checks`);
   console.log(review.verdict === 'changes' || previous === false ? 'fix' : 'skip');
 }
 
@@ -846,9 +1082,19 @@ function approved(outDir) {
   if (!last) process.exit(1);
   const r = readJson(path.join(dir, last));
   const now = git('rev-parse', 'HEAD').stdout.trim();
-  if (r.verdict !== 'approve' || r.head !== now) process.exit(1);
+  if (r.verdict !== 'approve' || r.head !== now) {
+    try {
+      const latest = postFixEvidence(outDir, r.n);
+      if (latest?.fix?.head === now && latest.entries.some((entry) => entry.exitCode !== 0)) writeJson(path.join(outDir, 'failure-source.json'), { step: 'post-fix', file: `post-fix/${r.n}/checks.json` });
+    } catch { /* reporting must not affect the gate */ }
+    process.exit(1);
+  }
   if (r.n > 1) {
-    if (postFix(outDir, r.n - 1) !== true) process.exit(1);
+    const previous = postFix(outDir, r.n - 1);
+    if (previous === false) {
+      try { writeJson(path.join(outDir, 'failure-source.json'), { step: 'post-fix', file: `post-fix/${r.n - 1}/checks.json` }); } catch { /* reporting must not affect the gate */ }
+    }
+    if (previous !== true) process.exit(1);
     const fix = readJson(roundFile(outDir, 'fixes', r.n - 1));
     if (fix.head !== now || fix.tree !== r.tree || git('status', '--porcelain').stdout.trim()) process.exit(1);
   }
@@ -949,7 +1195,14 @@ async function proposal(outDir, raw) {
 function saveGrill(outDir, node, raw) {
   const round = currentRound(outDir, roundCall('save-grills', raw));
   const out = JSON.parse(stdin());
-  const data = { node, round: round.n, version: round.version, findings: notGate(out.findings) };
+  const observations = out.observations ?? [];
+  if (!Array.isArray(observations) || observations.some((o) => !o || !['change', 'prerequisite'].includes(o.intent) || !['pass', 'fail', 'untestable'].includes(o.result) || ![o.criterion, o.evidence].every((x) => typeof x === 'string' && x.trim()))) die('invalid mechanical observation');
+  const findings = observations.map((o, i) => {
+    const outcome = o.result === 'untestable' ? 'untestable' : o.intent === 'change' ? (o.result === 'pass' ? 'potentially delivered' : 'expected pre-change failure') : (o.result === 'fail' ? 'contradicted prerequisite or invariant' : 'prerequisite satisfied');
+    const severity = outcome === 'contradicted prerequisite or invariant' ? 'blocker' : outcome === 'potentially delivered' ? 'should' : 'nit';
+    return { id: `${node === 'grill-structure' ? 'S' : 'R'}OBS${round.n}-${i + 1}`, severity, text: `${o.criterion}: ${outcome}; ${o.evidence}; result: ${o.result}` };
+  });
+  const data = { node, round: round.n, version: round.version, findings: [...notGate(out.findings), ...findings] };
   const saved = path.join(outDir, 'rounds', String(round.n), `${node}.json`);
   writeJson(path.join(outDir, 'round', `${node}.json`), data);
   writeJson(saved, data);
@@ -1145,7 +1398,7 @@ async function jevStep(outDir) {
       }
       return { receipt: f.receipt, finding: f.finding, severity: f.severity, text: f.text, cites };
     });
-    const outcome = await J.askAdjudicationAsync({ task, findings: input, dir, env: process.env, stopOnReview: true, progress, track: (c) => { running = c; runningGrace = JEV_GRACE; } });
+    const outcome = await J.askAdjudicationAsync({ task, findings: input, dir, env: process.env, stopOnReview: true, progress, track: (c) => { running = c; runningEnd = null; runningGrace = JEV_GRACE; } });
     // A stop ends the launcher and exits the gate; nothing is written after it.
     if (stopped) return;
     if (!outcome.ok) return fallback(outcome.cause);
@@ -1163,12 +1416,18 @@ async function jevStep(outDir) {
   }
 }
 
-// harness-integrate: the run message hb builds, "<task> target=<sha> reviewed=<sha> launch=<id> actor=<host>:<name>".
-// The actor is part of Archon's record of the run, so a finish can check the launch actor without trusting the journal.
+// harness-integrate: the run message hb builds, "<task> target=<sha> reviewed=<sha> launch=<id> [suffix=<encoded>]
+// actor=<host>:<name>". The actor is part of Archon's record of the run, so a finish can check the launch actor without
+// trusting the journal; the optional suffix is the pinned decoded value, empty when the launch pinned none.
 function integrateArgs(message) {
-  const m = String(message ?? '').trim().match(/^(\S+) target=([0-9a-f]{40}) reviewed=([0-9a-f]{40}) launch=([\w-]+) actor=(\S+)$/);
-  if (!m) die('the run message is not "<task> target=<sha> reviewed=<sha> launch=<id> actor=<host>:<name>"');
-  return { task: m[1], target: m[2], reviewed: m[3] };
+  const bad = 'the run message is not "<task> target=<sha> reviewed=<sha> launch=<id> actor=<host>:<name>"';
+  const m = String(message ?? '').trim().match(/^(\S+) target=([0-9a-f]{40}) reviewed=([0-9a-f]{40}) launch=([\w-]+)(?: suffix=(\S+))? actor=(\S+)$/);
+  if (!m) die(bad);
+  let suffix = '';
+  if (m[5] !== undefined) {
+    try { suffix = decodeURIComponent(m[5]); } catch { die(bad); }
+  }
+  return { task: m[1], target: m[2], reviewed: m[3], suffix };
 }
 const gitOut = (...a) => { const r = git(...a); return r.status === 0 ? r.stdout.trim() : null; };
 const IDENTITY = { GIT_AUTHOR_NAME: 'hb-integrate', GIT_AUTHOR_EMAIL: 'hb-integrate@localhost', GIT_COMMITTER_NAME: 'hb-integrate', GIT_COMMITTER_EMAIL: 'hb-integrate@localhost' };
@@ -1176,11 +1435,12 @@ const IDENTITY = { GIT_AUTHOR_NAME: 'hb-integrate', GIT_AUTHOR_EMAIL: 'hb-integr
 // A real two-parent merge of the reviewed head into the pinned target, in this worktree only. It never writes the
 // backlog, pushes or judges authority; a conflict is aborted so the worktree stays clean.
 function integrateMerge(message) {
-  const { task, target, reviewed } = integrateArgs(message);
+  const { task, target, reviewed, suffix } = integrateArgs(message);
   if (gitOut('rev-parse', 'HEAD') !== target) die(`HEAD is not the pinned target ${target}`);
   if (git('status', '--porcelain').stdout.trim()) die('the worktree is not clean');
   if (git('merge-base', '--is-ancestor', reviewed, target).status === 0) die(`the target already contains ${reviewed}`);
-  const res = spawnSync('git', ['-c', 'commit.gpgsign=false', 'merge', '--no-ff', '--no-edit', '--no-verify', '-m', `Integrate ${task} (${reviewed.slice(0, 12)})`, reviewed],
+  const subject = `Integrate ${task} (${reviewed.slice(0, 12)})${suffix ? ` ${suffix}` : ''}`;
+  const res = spawnSync('git', ['-c', 'commit.gpgsign=false', 'merge', '--no-ff', '--no-edit', '--no-verify', '-m', subject, reviewed],
     { encoding: 'utf8', env: { ...process.env, ...IDENTITY }, windowsHide: true });
   if (res.status !== 0) {
     git('merge', '--abort');
@@ -1253,18 +1513,54 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
     }
   }
   const ordered = [...reported.filter((x) => /^coordinator:/i.test(x)), ...items.filter((x) => !/^coordinator:/i.test(x)), ...reported.filter((x) => /^verify:/i.test(x))];
-  const rule = decisions.length ? 'coordinator-owned work stops retries' : '';
+  const fastFailure = checksState === 'failed' ? fastLaneContext(outDir) : null;
+  const rule = decisions.length ? 'coordinator-owned work stops retries' : fastFailure ? `fast lane check failed; use hb task fast-lane ${fastFailure.id} --full --as <coordinator-or-po>, then hb deliver ${fastFailure.id} for full route repair, independent review and fresh checks` : '';
   const message = [rule, ...ordered].filter(Boolean).join('; ') || 'complete';
   const ok = !error && status.complete && !items.length && !rule;
-  writeJson(saved, { ok, blocked: !!rule, message, count: items.length, checks: checksState });
+  const result = { ok, blocked: !!rule, message, count: items.length, checks: checksState };
+  writeJson(saved, result);
+  const run = process.env.WORKFLOW_ID;
+  let evaluation;
+  let provenance;
+  try { provenance = readJson(path.join(outDir, 'provenance.json')); } catch { /* no run identity */ }
+  if (run && provenance?.run === run && provenance.workflow === 'harness-task') {
+    const sequence = path.join(outDir, 'implement-attempts.jsonl');
+    let n = null;
+    try {
+      if (!/^[A-Za-z0-9-]+$/.test(run) || !process.env.LOG_DIR) throw new Error('missing run transcript');
+      const text = fs.readFileSync(path.join(process.env.LOG_DIR, `${run}.jsonl`), 'utf8');
+      if (!text.endsWith('\n')) throw new Error('incomplete run transcript');
+      const history = text.trim().split('\n').map(JSON.parse).filter((e) => /^implement-iteration-/.test(e.step ?? '')
+        && (e.type === 'node_complete' || (e.type === 'exec_output' && e.content === '<until_bash>')));
+      if (history.length % 2 || !history.every((e, i) => e.workflow_id === run && e.step === `implement-iteration-${Math.floor(i / 2) + 1}`
+        && (i % 2 ? e.type === 'node_complete' && e.content === 'implement' : e.type === 'exec_output' && e.exit_code === 1))) throw new Error('incomplete iteration history');
+      n = history.length / 2 + 1;
+    } catch { /* a missing or incomplete transcript cannot establish an attempt identity */ }
+    evaluation = randomUUID();
+    fs.appendFileSync(sequence, `${JSON.stringify({ run, n, id: evaluation, valid: !error, status, result })}\n`);
+  }
   if (rule) return console.log(message);
-  if (!ok) die(message);
+  if (!ok) {
+    if (evaluation && !error && !status.complete) {
+      console.error(`GATE FAILED: ${message}\nimplement-evaluation: ${evaluation}`);
+      process.exit(1);
+    }
+    die(message);
+  }
 }
 
 const [cmd, ...args] = process.argv.slice(2);
-if (cmd === 'implement-complete') await implementComplete(...args);
+if (cmd === 'check-supervisor') await superviseCheck(JSON.parse(args[0]));
+else if (cmd === 'implement-complete') await implementComplete(...args);
 else if (cmd === 'verify') verify(...args);
 else if (cmd === 'checks') await checks(...args);
+else if (cmd === 'groom-baseline') await groomBaseline(...args);
+else if (cmd === 'groom-baseline-report') {
+  const file = path.resolve(args[0], 'groom-baseline/results.json');
+  const result = readJson(file);
+  for (const check of result.checks.filter((x) => x.exitCode !== 0)) console.log(`FAIL ${check.name} at ${result.contract.baseline}: ${path.join(path.dirname(file), check.log)}`);
+  if (!result.checks.length) console.log(`baseline ${result.contract.baseline}: no configured checks`);
+}
 else if (cmd === 'commits') commits(...args);
 else if (cmd === 'provenance') provenance(...args);
 else if (cmd === 'untouched') untouched(...args);

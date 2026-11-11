@@ -7,6 +7,17 @@ import { fixtures, gate, git, makeReady, refine, task, tmp, viaProgram, writeJso
 const status = (p, id) => task(p, ['status', id, '--json']);
 
 describe('backlog authority and pauses', () => {
+  test('a release recorded while the task is paused ends the claim, and the pause stays', () => {
+    const { project } = fixtures.claimed();
+    assert.ok(status(project, 'DH-1').claim);
+    task(project, ['pause', 'DH-1', '--reason', 'hold'], { as: 'claude:coord' });
+    task(project, ['release', 'DH-1', '--reason', 'the claimant stopped'], { as: 'claude:coord' });
+    const s = status(project, 'DH-1');
+    assert.equal(s.claim, null);
+    assert.equal(s.condition, 'PAUSED');
+    assert.ok(!s.ignored.some((x) => /release/.test(x.receipt)));
+  });
+
   test('only the role holder may reject, change scope, resume or delegate; pause ignores what follows', () => {
     const { project } = fixtures.ready();
     task(project, ['reject', 'DH-1', '--to', 'REFINING', '--reason', 'no', '--channel', 'x'], { as: 'codex:w1' });

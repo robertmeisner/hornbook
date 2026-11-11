@@ -236,3 +236,20 @@ test('the backlog and workflow copies of process-tree.mjs are byte-identical', (
     .map((f) => fs.readFileSync(path.resolve(import.meta.dirname, '..', f)));
   assert.ok(copies[0].equals(copies[1]), 'the two copies differ');
 });
+
+test('runTimed closes and removes its output files when spawnSync rejects options', (t) => {
+  const dir = fs.mkdtempSync(path.join(root, 'throw-'));
+  const previous = Object.fromEntries(['TMPDIR', 'TMP', 'TEMP'].map((key) => [key, process.env[key]]));
+  Object.assign(process.env, { TMPDIR: dir, TMP: dir, TEMP: dir });
+  t.after(() => { for (const [key, value] of Object.entries(previous)) if (value === undefined) delete process.env[key]; else process.env[key] = value; fs.rmSync(dir, { recursive: true, force: true }); });
+  const opened = [];
+  const closed = [];
+  const open = fs.openSync.bind(fs);
+  const close = fs.closeSync.bind(fs);
+  t.mock.method(fs, 'openSync', (...args) => { const fd = open(...args); if (String(args[0]).startsWith(dir)) opened.push(fd); return fd; });
+  t.mock.method(fs, 'closeSync', (fd) => { closed.push(fd); return close(fd); });
+  assert.throws(() => runTimed(process.execPath, ['-e', ''], { timeout: 1.5, windowsHide: true }), { code: 'ERR_OUT_OF_RANGE' });
+  assert.equal(opened.length, 2);
+  assert.deepEqual(closed.filter((fd) => opened.includes(fd)).sort(), [...opened].sort());
+  assert.deepEqual(fs.readdirSync(dir), []);
+});

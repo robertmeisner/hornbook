@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { checksExpected, checksKey, checksProblems } from '../src/archon.mjs';
+import { integrationReuse } from '../src/integrate.mjs';
 import { expandRounds } from '../src/build.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -51,8 +52,9 @@ test('checks: a passing result is reused only for the same tree, checks and rele
   const tree = r.git('rev-parse', 'HEAD^{tree}');
   const key = checksKey(tree, r.config, 'r1');
   let [e] = r.entries();
-  assert.deepEqual({ ...e, log: undefined, durationMs: undefined }, { name: 'test', command: r.config.test, exitCode: 0, log: undefined, head: r.git('rev-parse', 'HEAD'), tree, key, step: 'implement', reused: false, execution: EXECUTION, durationMs: undefined, slowCheck: false, slowFiles: [], testConcurrency: null });
+  assert.deepEqual({ ...e, log: undefined, durationMs: undefined, loadAverage: undefined }, { name: 'test', command: r.config.test, exitCode: 0, log: undefined, head: r.git('rev-parse', 'HEAD'), tree, key, step: 'implement', reused: false, execution: EXECUTION, durationMs: undefined, loadAverage: undefined, slowCheck: false, slowFiles: [], testConcurrency: null });
   assert.ok(Number.isInteger(e.durationMs));
+  assert.ok(Number.isFinite(e.loadAverage) || e.loadAverage === null);
   assert.ok(fs.existsSync(e.log));
   assert.ok(res.stdout.startsWith(`checks key ${key}\n`), res.stdout);
   assert.equal(r.marks(), 1);
@@ -149,6 +151,15 @@ test('checksExpected recomputes the key the gate wrote from the final worktree a
   assert.equal(checksExpected(r.repo, 'r2', r.repo), null);
   assert.equal(checksExpected(r.repo, 'r1', path.join(r.repo, 'gone')), null);
   assert.equal(checksExpected(r.repo, 'r1', ''), null);
+});
+
+test('checksProblems: a key cut by the output preview still counts, a different or too short one does not', () => {
+  const k = '8908bdf9554387f7d85bedfc34d9fca6';
+  const node = (out) => [{ nodeId: 'verify', state: 'completed', outputPreview: out }];
+  const reused = [{ reused: true, key: k }];
+  assert.deepEqual(checksProblems(node('no commit since the run started at 25078a4; the branch holds 1 commit(s)\nchecks key 8908bdf9554387f7d85bedfc3...'), reused, k), []);
+  assert.equal(checksProblems(node('x\nchecks key 8908bdf95543...'), reused, k).length, 1);
+  assert.equal(checksProblems(node('x\nchecks key 1111bdf9554387f7d85bedfc3...'), reused, k).length, 1);
 });
 
 test('checksProblems: reused results count only for the final key printed by a completed gate node', () => {
@@ -455,4 +466,16 @@ test('a post-fix rerun with an existing log is reusable', () => {
   assert.equal(res.status, 0, res.stderr);
   assert.equal(r.marks(), 2);
   assert.match(res.stdout, /reused from post-fix/);
+});
+
+test('integration reuse requires the verified reviewed tree, full contract, release and runtime', () => {
+  const tree = 'a'.repeat(40), head = 'b'.repeat(40), release = 'r1';
+  const checks = { test: 'node test' }, execution = { node: process.version, platform: process.platform, arch: process.arch, limitSeconds: 3600 };
+  const key = checksKey(tree, checks, release);
+  const record = { verdict: 'passed', provenance: { release }, nodes: { 'final-gate': 'completed' }, outputs: { 'final-gate': `checks key ${key} reused from implement` }, checks: [{ name: 'test', command: 'node test', exitCode: 0, reused: true, head, tree, key, execution, log: 'readable' }] };
+  const options = { tree, head, release, checks, execution, readable: () => true };
+  assert.equal(integrationReuse(record, options)?.length, 1);
+  for (const bad of [ { ...options, tree: 'c'.repeat(40) }, { ...options, head: 'd'.repeat(40) }, { ...options, release: 'r2' }, { ...options, checks: { test: 'other' } }, { ...options, execution: { ...execution, node: 'other' } }, { ...options, readable: () => false } ]) assert.equal(integrationReuse(record, bad), null);
+  assert.equal(integrationReuse({ ...record, verdict: 'blocked' }, options), null);
+  assert.equal(integrationReuse({ ...record, outputs: {} }, options), null);
 });

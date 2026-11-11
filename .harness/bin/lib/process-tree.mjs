@@ -87,9 +87,14 @@ export function runTimed(cmd, args, options = {}) {
   const [file, argv, timeout] = ready ? [process.execPath, ['-e', SUPERVISE, ready, String(options.timeout), cmd, ...args], undefined] : [cmd, args, options.timeout];
   let res;
   try {
-    res = spawnSync(file, argv, { ...options, timeout, stdio: [options.input === undefined ? 'ignore' : 'pipe', ...fds], killSignal: 'SIGKILL', detached, windowsHide: true });
-  } finally {
-    for (const fd of fds) fs.closeSync(fd);
+    try {
+      res = spawnSync(file, argv, { ...options, timeout, stdio: [options.input === undefined ? 'ignore' : 'pipe', ...fds], killSignal: 'SIGKILL', detached, windowsHide: true });
+    } finally {
+      for (const fd of fds) fs.closeSync(fd);
+    }
+  } catch (error) {
+    for (const f of files) { try { fs.rmSync(f, { force: true }); } catch { /* preserve the original error */ } }
+    throw error;
   }
   if (detached && res.pid && (res.error?.code === 'ETIMEDOUT' || res.signal)) { try { process.kill(-res.pid, 'SIGKILL'); } catch { /* no group left */ } }
   let error = res.error;

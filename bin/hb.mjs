@@ -6,12 +6,12 @@ import os from 'node:os';
 import { parseArgs } from 'node:util';
 import { archonJson, checkRun, runArtifacts, proposalRouteLine, serve, installTools, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { deliver } from '../src/deliver.mjs';
-import { brief, briefText } from '../src/brief.mjs';
+import { brief, briefText, noHarnessProject, NO_HARNESS_LINE } from '../src/brief.mjs';
 import { cancelDetached, launchDetached } from '../src/detach.mjs';
 import { recoverLaunch } from '../src/integrate.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
-import { buildRelease, builderIdentity, builderRoot, lockProject, recoverRelease } from '../src/build.mjs';
+import { buildRelease, builderIdentity, builderRoot, recoverRelease } from '../src/build.mjs';
 import { addComponent, initProject, setComponent } from '../src/edit.mjs';
 import { cleanPlan, cleanRemove, formatClean } from '../src/clean.mjs';
 import { doctor, nextSteps, printDoctor, printNextSteps } from '../src/doctor.mjs';
@@ -25,7 +25,7 @@ import { MODELS_FILE } from '../src/models.mjs';
 import { formatOutdated, outdatedReport } from '../src/outdated.mjs';
 import { report as buildReport, render as renderReport } from '../src/report.mjs';
 import { exists } from '../src/util.mjs';
-import { upgrade } from '../src/upgrade.mjs';
+import { formatUpgrade, updateReport, upgrade } from '../src/upgrade.mjs';
 import { validateRelease } from '../src/validate.mjs';
 
 const USAGE = `hb <command> [--project dir]
@@ -55,7 +55,7 @@ const USAGE = `hb <command> [--project dir]
   component remove|enable|disable <id>
   component set <id> <key> <json>
   host import [--path source] [--check run-id]  retain the recorded local host
-  deliver <task> --as host:name         run a claimed task through host integration; owner acceptance follows
+  deliver <task> --as host:name [--admission text]  resume or start delivery
   run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach]
                                         starts in the background and prints its run id (--detach is optional)
   run --cancel <run-id>                cancel a supervised run and confirm its outcome
@@ -94,9 +94,12 @@ if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--pr
   const flag = process.argv.indexOf('--project');
   const projectDir = path.resolve(flag > 1 ? process.argv[flag + 1] : '.');
   if (flag > taskAt) process.argv.splice(flag, 2);
-  const drift = verify(projectDir).filter((p) => /\.harness\/(bin|rules)\//.test(p));
   const script = path.join(projectDir, '.harness/bin/task.mjs');
-  if (!exists(script)) { console.error('hb: this project has no backlog component; add it to harness.json and activate'); process.exit(1); }
+  if (!exists(script)) {
+    if (noHarnessProject(projectDir)) { console.error(NO_HARNESS_LINE); process.exit(1); }
+    console.error('hb: this project has no backlog component; add it to harness.json and activate'); process.exit(1);
+  }
+  const drift = verify(projectDir).filter((p) => /\.harness\/(bin|rules)\//.test(p));
   if (drift.length) { console.error(`hb: the task script differs from the active release:\n  ${drift.join('\n  ')}`); process.exit(1); }
   // HB_PROJECT pins the script to the project whose release was just verified.
   const res = spawnSync(process.execPath, [script, ...process.argv.slice(taskAt + 1)], { stdio: 'inherit', cwd: projectDir, env: { ...process.env, HB_PROJECT: projectDir }, windowsHide: true });
@@ -109,7 +112,7 @@ const { values: opts, positionals } = parseArgs({
     days: { type: 'string' }, end: { type: 'string' }, project: { type: 'string' }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
     locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' },
     detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, 'recover-launch': { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
-    port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
+    port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
   },
 });
 const [cmd, ...args] = positionals;
@@ -212,6 +215,7 @@ const commands = {
     const result = initProject(project, { localRemote: opts['local-remote'] });
     const { items, note } = nextSteps(project, { manifestOnly: true });
     show({ ...result, nextSteps: items, nextStepsNote: note });
+    if (typeof result.checksNote === 'string') toStderr(result.checksNote);
     printNextSteps(items, note, toStderr);
   },
   async apply() {
@@ -227,16 +231,11 @@ const commands = {
   async upgrade() {
     const r = await upgrade(project, { only: args, bump: opts.bump ?? 'minor', activateNow: !opts['no-activate'], locked: opts.locked });
     if (opts.json) show(r);
-    else {
-      for (const line of r.lockDiff ?? []) console.log(`  ${line}`);
-      for (const f of r.failed ?? []) console.log(`  FAIL ${f.name}: ${f.detail}`);
-      console.log(r.message);
-    }
+    else console.log(formatUpgrade(r));
     if (r.activated === false && r.failed?.length) process.exitCode = 1;
   },
   async update() {
-    const { diff, lock } = await lockProject(project, { refresh: true, only: args });
-    show({ lockFingerprint: lock.fingerprint, changes: diff });
+    show(await updateReport(project, { only: args }));
   },
   diff() {
     if (args.length !== 2) throw new Error('diff requires two release directories');
@@ -313,9 +312,12 @@ const commands = {
     await recoverRelease(project);
     const drift = verify(project).filter((p) => /\.harness\/(bin|rules)\//.test(p));
     if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
-    const result = await deliver(project, args[0], opts.as ?? process.env.HB_ACTOR);
+    const result = await deliver(project, args[0], opts.as ?? process.env.HB_ACTOR, { admission: opts.admission });
     show(result);
-    if (result.outcome === 'blocked') process.exitCode = 1;
+    if (result.outcome === 'blocked') {
+      process.exitCode = 1;
+      console.error(`hb: blocked: ${result.reason}; next: ${result.nextAction ?? `run hb deliver ${args[0]} --as <host>:name again from a terminal that can see the stop`}`);
+    }
   },
   async run() {
     const actor = opts.as ?? process.env.HB_ACTOR;
@@ -365,7 +367,7 @@ const commands = {
           : delivery?.outcome === 'refused' ? `Inspect the delivery refusal and retry: ${check}`
             : r.proposal ? `Inspect the proposal and confirm it: ${check} --digest ${r.proposal.digest}`
               : r.verdict === 'passed' ? null : `Inspect the run evidence, then check again: ${check}`;
-      const summary = { run: r.run, status: r.status, verdict: r.verdict, problems: r.problems, gates: r.gates,
+      const summary = { run: r.run, status: r.status, verdict: r.verdict, problems: r.problems, failedChecks: r.failedChecks, gates: r.gates,
         ...(r.tokens && { tokens: { total: r.tokens.total, run: r.tokens.run } }),
         ...(r.spend !== undefined && { spend: r.spend && { usd: r.spend.usd, tokens: r.spend.tokens } }),
         stopped: r.stopped, recorded: r.recorded, retrospective: r.retrospective ? { line: r.retrospective.line, findings: r.retrospective.findings, filed: r.retrospective.filed, alreadyOpen: r.retrospective.alreadyOpen, upstream: r.retrospective.upstream } : null,
@@ -394,7 +396,7 @@ const commands = {
       return;
     }
     const summary = {
-      run: r.run, status: r.status, verdict: r.verdict, problems: r.problems, gates: r.gates, tokens: { total: r.tokens.total, run: r.tokens.run },
+      run: r.run, status: r.status, verdict: r.verdict, problems: r.problems, failedChecks: r.failedChecks, gates: r.gates, tokens: { total: r.tokens.total, run: r.tokens.run },
       spend: r.spend && { usd: r.spend.usd, tokens: r.spend.tokens }, stopped: r.stopped, recorded: r.recorded,
       // What the run's retrospective found and filed; it never changes the exit code.
       retrospective: r.retrospective ? { line: r.retrospective.line, findings: r.retrospective.findings, filed: r.retrospective.filed, alreadyOpen: r.retrospective.alreadyOpen, upstream: r.retrospective.upstream } : null,
@@ -467,6 +469,7 @@ if (!handler) {
   process.exitCode = cmd ? 2 : 0;
 } else {
   try {
+    if (opts.admission !== undefined && cmd !== 'deliver') throw new Error('--admission applies only to hb deliver');
     if (cmd === 'deliver' || (cmd === 'run' && opts.cancel === undefined && opts['recover-launch'] === undefined)) {
       // A missing active release is rebuilt from the recorded manifest and lock before a host is chosen, as the run
       // and deliver handlers did before selecting a host; the rebuild is accepted only at the recorded content hash.

@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { git } from './backlog-helpers.mjs';
+import { git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { finishIntegrate } from '../src/integrate.mjs';
-import { COORD, check, fixture, integrate, journal, journalFiles, originMain, refusal, useArchon, verifies } from './integrate-helpers.mjs';
+import { COORD, check, fixture, hb, integrate, journal, journalFiles, originMain, refusal, useArchon, verifies } from './integrate-helpers.mjs';
 
 test('repeat finish runs fresh checks but keeps the original verify evidence', async () => {
   const p = fixture();
@@ -68,6 +68,7 @@ test('a plain run merges, checks on the host, updates main by compare-and-swap a
   assert.deepEqual(v.checks.map((c) => [c.name, c.exitCode]), [['test', 0]]);
   assert.match(v.checks[0].command, /check.cjs"$/);
   assert.ok(Number.isInteger(v.checks[0].durationMs) && v.checks[0].durationMs >= 0);
+  assert.ok(v.checks[0].loadAverage === null || Number.isFinite(v.checks[0].loadAverage));
   assert.match(v.checks[0].outputSha256, /^[0-9a-f]{64}$/);
   assert.equal(st.checksRun(), 1);
   // hb run --check re-runs the checks on the host and does not record a second receipt.
@@ -94,6 +95,38 @@ test('a plain run merges, checks on the host, updates main by compare-and-swap a
   assert.equal(await refusal(check(p, r.run)), 'release-changed');
   assert.deepEqual([journal(p, r.run).refusal.kind, journal(p, r.run).refusal.from], ['final', 'done']);
   assert.equal(verifies(p).length, 1);
+});
+
+test('a configured merge suffix reaches the pushed merge subject, with one verify receipt and ACCEPTANCE', async () => {
+  const p = fixture({ suffix: '[skip ci]' });
+  useArchon(p);
+  const before = originMain(p);
+  const reviewed = git(p.project, 'rev-parse', 'origin/hb/task/DH-1');
+  const r = await integrate(p);
+  assert.equal(r.verdict, 'passed', JSON.stringify(r.problems));
+  const candidate = originMain(p);
+  assert.equal(git(p.project, 'rev-parse', `${candidate}^1`), before);
+  assert.equal(git(p.project, 'rev-parse', `${candidate}^2`), reviewed);
+  assert.equal(git(p.project, 'log', '-1', '--format=%s', candidate), `Integrate DH-1 (${reviewed.slice(0, 12)}) [skip ci]`);
+  const j = journal(p, r.run);
+  assert.equal(j.mergeSuffix, '[skip ci]');
+  assert.equal(j.message, `DH-1 target=${before} reviewed=${reviewed} launch=${j.launch} suffix=%5Bskip%20ci%5D actor=${COORD}`);
+  assert.equal(r.recorded.status, 'ACCEPTANCE');
+  // hb run --check re-runs the checks on the host and does not record a second receipt.
+  const again = await check(p, r.run);
+  assert.equal(again.recorded.status, 'ACCEPTANCE');
+  assert.equal(verifies(p).length, 1);
+});
+
+test('a malformed merge suffix refuses the launch before Archon starts, with no journal and no base branch', () => {
+  const p = fixture({ suffix: { marker: true } });
+  const st = useArchon(p);
+  const r = hb(p, ['run', 'harness-integrate', '--task', 'DH-1', '--as', COORD]);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /integrate refused \[bad-merge-suffix\]: .*not a string/);
+  assert.deepEqual(journalFiles(p), []);
+  assert.equal(git(p.project, 'branch', '--list', 'hb/integrate-base/*'), '');
+  assert.equal(st.argv().some((args) => args[0] === 'run'), false);
 });
 
 test('a failing host check blocks the update; forged run checks are ignored; the retry passes once it is fixed', async () => {
@@ -185,4 +218,27 @@ test('a run still going is refused as run-active, retryably and without a verdic
   const r = await check(p, run);
   assert.equal(r.recorded.status, 'ACCEPTANCE');
   assert.equal(verifies(p).length, 1);
+});
+
+test('an attested small documentation change integrates and waits for owner acceptance', async () => {
+  const p = fixture({ fastLane: true });
+  useArchon(p);
+  const project = p.project;
+  git(project, 'checkout', '-q', 'work-DH-1');
+  fs.writeFileSync(path.join(project, 'src/dh-1/DH-1.txt'), 'User guide: open the app to begin.\n');
+  git(project, 'add', 'src/dh-1/DH-1.txt');
+  git(project, 'commit', '-qm', 'write user guidance');
+  git(project, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/task/DH-1');
+  const head = git(project, 'rev-parse', 'HEAD');
+  const base = task(project, ['status', 'DH-1', '--json']).batchBaseline;
+  task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'review.json', { base, head, findings: [] })], { as: 'claude:reviewer' });
+  git(project, 'checkout', '-q', 'main');
+  assert.equal(await refusal(integrate(p)), 'fast-lane-ineligible');
+  const diff = task(project, ['fast-lane-diff', 'DH-1', '--json']);
+  task(project, ['fast-lane-diff', 'DH-1', '--attest', 'eligible', '--digest', diff.digest], { as: COORD });
+  const result = await integrate(p);
+  assert.equal(result.verdict, 'passed', JSON.stringify(result.problems));
+  assert.equal(result.recorded.status, 'ACCEPTANCE');
+  task(project, ['accept', 'DH-1', '--channel', 'accepted'], { as: 'human:robert' });
+  assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'DONE');
 });

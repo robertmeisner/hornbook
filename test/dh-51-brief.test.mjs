@@ -325,6 +325,8 @@ describe('hb brief: the whole project', () => {
 
   test('a project with no backlog reports that part unavailable and still reads the rest', () => {
     const { project } = projectFixture();
+    // A manifest keeps this on the per-part path; without all three signals it is the no-harness state (DH-506).
+    fs.writeFileSync(path.join(project, 'harness.json'), '{}\n');
     fs.rmSync(path.join(project, '.harness/bin'), { recursive: true, force: true });
     const result = brief(project, { fetch: false, now: NOW, archon: emptyArchon });
     assert.deepEqual(result.backlog, { unavailable: 'no backlog in this project' });
@@ -342,6 +344,8 @@ describe('hb brief: the whole project', () => {
     assert.match(briefText(broken), /runs to record\nunavailable: Archon runs: offline\n  DH-1 hb\/task\/DH-1 missing on origin/);
 
     const other = projectFixture().project;
+    // A manifest keeps this on the per-part path; without all three signals it is the no-harness state (DH-506).
+    fs.writeFileSync(path.join(other, 'harness.json'), '{}\n');
     fs.rmSync(path.join(other, '.harness/bin'), { recursive: true, force: true });
     const missing = brief(other, { fetch: false, now: NOW, archon: archon([runRow('run-new')]) });
     assert.equal(missing.runs.toRecord.entries[0].run, 'run-new');
@@ -693,8 +697,10 @@ describe('hb brief: the session start hook and the printed rules', () => {
 // --- release helpers ---
 
 // A clone with its backlog removed, so the release part can be read without the backlog's files counting as drift.
+// The manifest keeps the project on the per-part path rather than the no-harness state (DH-506).
 function releaseProject() {
   const p = projectFixture();
+  fs.writeFileSync(path.join(p.project, 'harness.json'), '{}\n');
   fs.rmSync(path.join(p.project, '.harness/bin'), { recursive: true, force: true });
   fs.mkdirSync(path.join(p.project, '.harness'), { recursive: true });
   return p;

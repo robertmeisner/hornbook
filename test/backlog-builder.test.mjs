@@ -324,10 +324,10 @@ test('hb_rounds: the real task and groom workflows chain later rounds to the loo
   assert.match(block('final-gate'), /commits "\$ARTIFACTS_DIR"\n[^]*rounds-ok "\$ARTIFACTS_DIR"\n[^]*checks "\$ARTIFACTS_DIR" final-gate/);
   assert.deepEqual(checkGateRules('harness-task.yaml', task), ['provenance', 'verify', 'final-gate']);
   const groom = expand('harness-groom');
-  assert.equal(deps(groom, 'draft-r1'), 'load');
-  assert.equal(deps(groom, 'draft-r2'), 'refine-cycle-check-r1, load');
-  assert.equal(deps(groom, 'draft-r3'), 'refine-cycle-check-r2, load');
-  assert.deepEqual(checkGateRules('harness-groom.yaml', groom), ['provenance', 'integrity', 'final-gate']);
+  assert.equal(deps(groom, 'draft-r1'), 'baseline-check');
+  assert.equal(deps(groom, 'draft-r2'), 'refine-cycle-check-r1, baseline-check');
+  assert.equal(deps(groom, 'draft-r3'), 'refine-cycle-check-r2, baseline-check');
+  assert.deepEqual(checkGateRules('harness-groom.yaml', groom), ['provenance', 'baseline-check', 'integrity', 'final-gate']);
   // Session keys change no depends_on or when line.
   const graph = (text) => text.split('\n').filter((l) => /^(  - id: |    depends_on: |    when: )/.test(l));
   for (const w of ['harness-groom', 'harness-task']) {
@@ -540,7 +540,7 @@ test('upgrade refuses candidate readers that lose tasks, cannot parse, change st
   const { upgrade } = await import('../src/upgrade.mjs');
   const { readActive } = await import('../src/project.mjs');
   const variants = {
-    dropped: (s) => s.replace('return { tasks, receipts, errors, taskErrors, versions, config, hb, ...linkTasks(tasks) };', 'tasks.clear(); return { tasks, receipts, errors, taskErrors, versions, config, hb, ...linkTasks(tasks) };'),
+    dropped: (s) => s.replace('return { tasks, receipts, ', 'tasks.clear(); return { tasks, receipts, '),
     unparseable: (s) => s.replace('const task = parseTask(text);', "throw new Error('cannot parse task'); const task = parseTask(text);"),
     stage: (s) => s.replace('export function deriveTask(', 'function originalDeriveTask(') + "\nexport function deriveTask(...args) { return { ...originalDeriveTask(...args), stage: 'DONE' }; }\n",
     unavailable: (s) => s.replace('export function buildModel(', 'function buildModel('),

@@ -572,4 +572,24 @@ test('matching PO interpretations admit a message-free rerun and are pinned to i
   const match = prepared.message.match(/Task context: source (".*?") \(SHA-256/);
   const context = JSON.parse(fs.readFileSync(JSON.parse(match[1]), 'utf8'));
   assert.deepEqual(context.interpretations, [decision]);
+
+  // The next attempt may fail for another reason, after it has already read the decision.
+  const retryArtifacts = path.join(fx.root, 'artifacts', 'retry');
+  fs.mkdirSync(retryArtifacts, { recursive: true });
+  fs.writeFileSync(path.join(retryArtifacts, 'task-context.json'), JSON.stringify(context));
+  fs.writeFileSync(path.join(retryArtifacts, 'run-record.json'), JSON.stringify({ run: 'retry', workflow: 'harness-task', status: 'failed', artifacts: retryArtifacts, provenance: { criteriaSnapshot: { id: ID, version: version.slice(0, 12) } } }));
+  fs.appendFileSync(path.join(fx.project, '.harness/runs.jsonl'), [
+    { run: 'retry', workflow: 'harness-task', deliveryLaunch: { task: ID, taskBranch: BRANCH } },
+    { run: 'retry', workflow: 'harness-task', at: '2026-11-06T10:03:00Z', artifacts: retryArtifacts },
+  ].map(JSON.stringify).join('\n') + '\n');
+  const next = preflightRun(fx.project, 'harness-task', '', { task: ID, actor: ACTOR });
+  const nextContext = JSON.parse(fs.readFileSync(JSON.parse(next.message.match(/Task context: source (".*?") \(SHA-256/)[1]), 'utf8'));
+  assert.deepEqual(nextContext.interpretations, [decision]);
+
+  // A decision no longer counted on the current ledger must not be revived from old evidence.
+  delete stub.show.interpretations;
+  fs.writeFileSync(stubFile, JSON.stringify(stub));
+  const invalidated = preflightRun(fx.project, 'harness-task', '', { task: ID, actor: ACTOR });
+  const invalidatedContext = JSON.parse(fs.readFileSync(JSON.parse(invalidated.message.match(/Task context: source (".*?") \(SHA-256/)[1]), 'utf8'));
+  assert.equal(invalidatedContext.interpretations, undefined);
 });

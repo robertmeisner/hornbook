@@ -64,3 +64,15 @@ test('run evidence keeps the interpretations pinned in its task context', () => 
   const { batch } = buildBatch(record, { actor: 'claude:coord', artifacts: project, status: {}, head: 'x', tree: 'y' });
   assert.deepEqual(batch.receipts[0].interpretations, pinned);
 });
+
+test('a later stop adds its answers to earlier pinned interpretations without reviving stale decisions', () => {
+  const earlier = { file: 'old.json', run: 'old', taskVersion: version, question, criterion: 1, answer: 'A', at: '2026-01-01T00:00:00Z' };
+  const answer = { file: 'new.json', run: 'r1', taskVersion: version, question: second, criterion: 1, answer: 'B', at: '2026-01-03T00:00:00Z' };
+  const record = { run: 'r1', status: 'failed', artifacts: '/r1', completedAt: '2026-01-02T00:00:00Z', provenance: { criteriaSnapshot: { id: 'DH-1', version: version.slice(0, 12) } } };
+  const options = { task: 'DH-1', version, branch: 'hb/task/DH-1', decisions: [earlier, answer], lines: [{ run: 'r1', workflow: 'harness-task', at: '2026-01-02T00:00:00Z', artifacts: '/r1' }], readRecord: () => record, readDiagnostic: () => ({ blocked: true, coordinatorItems: [second] }), readPinnedContext: () => ({ id: 'DH-1', version, interpretations: [earlier] }) };
+  let pinned;
+  assert.notEqual(resumeDecision({ ...options, onDecisions: (d) => { pinned = d; } }).action, 'blocked');
+  assert.deepEqual(pinned, [earlier, answer]);
+  resumeDecision({ ...options, readPinnedContext: () => ({ id: 'DH-1', version: 'b'.repeat(64), interpretations: [earlier] }), onDecisions: (d) => { pinned = d; } });
+  assert.deepEqual(pinned, [answer]);
+});

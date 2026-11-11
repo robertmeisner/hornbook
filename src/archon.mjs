@@ -1188,6 +1188,7 @@ export function resumeDecision({
   lines = [], malformed = 0,
   readRecord = (artifacts) => (artifacts ? readJson(path.join(artifacts, 'run-record.json'), null) : null),
   readDiagnostic = (artifacts) => (artifacts ? readJson(path.join(artifacts, 'implement-diagnostic.json'), null) : null),
+  readPinnedContext = (artifacts) => (artifacts ? readJson(path.join(artifacts, 'task-context.json'), null) : null),
   readContext = (artifacts) => {
     try { return taskContentDigest(JSON.parse(fs.readFileSync(path.join(artifacts, 'task-context.json'), 'utf8'))); } catch { return null; }
   },
@@ -1245,6 +1246,13 @@ export function resumeDecision({
   const base = { run: chosen.run };
   if (!chosen.record) return fresh('evidence-unavailable', 'the latest prior run for this task has no usable run record; no older run is searched', base);
   const record = chosen.record;
+  const priorContext = readPinnedContext(record.artifacts ?? null);
+  const carried = priorContext?.id === task && priorContext.version === version && Array.isArray(priorContext.interpretations)
+    ? priorContext.interpretations.flatMap((p) => {
+      const found = decisions.find((d) => ['file', 'taskVersion', 'run', 'question', 'criterion', 'answer', 'at'].every((key) => d[key] === p[key]) && d.taskVersion === version);
+      return found ? [found] : [];
+    }) : [];
+  if (carried.length) onDecisions(carried);
   // A spend limit or a stop leaves a completed workflow unfinished: hb recorded the stop on the run.
   const halted = !!(record.stopped || record.status === 'cancelled');
   if (record.status === 'completed' && !halted) return fresh('prior-completed', 'the latest prior run completed', base);
@@ -1262,7 +1270,7 @@ export function resumeDecision({
     const questions = Array.isArray(diagnostic.coordinatorItems) ? diagnostic.coordinatorItems : stop.match(/coordinator:.*?(?=; (?:coordinator|run|verify):|$)/gs) ?? [];
     const selected = questions.map((question) => decisions.find((d) => d.run === chosen.run && d.taskVersion === version && d.question === question && Date.parse(d.at) >= Date.parse(record.completedAt ?? record.provenance?.startedAt ?? '') && Number.isInteger(d.criterion) && d.criterion > 0 && typeof d.answer === 'string' && d.answer.trim()));
     const answered = questions.length > 0 && selected.every(Boolean) && String(version).startsWith(record.provenance?.criteriaSnapshot?.version ?? '!');
-    if (answered) onDecisions(selected);
+    if (answered) onDecisions([...carried, ...selected.filter((d) => !carried.some((p) => p.run === d.run && p.question === d.question))]);
     if (!answered && String(runInput ?? '').trim() === '' && !(pinned && pinned !== contextDigest)) {
       return { action: 'blocked', code: 'stop-unanswered', reason: stop, source: { run: chosen.run } };
     }

@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import { fork, spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,7 +10,13 @@ import { TEST_TMP } from './temp-root.mjs';
 import { deliveryLines, writeDeliveryLine } from '../src/archon.mjs';
 import * as sourceApi from '../src/archon.mjs';
 import { deliver } from '../src/deliver.mjs';
+import { builderIdentity } from '../src/build.mjs';
+import { importHost } from '../src/host.mjs';
+import { hashFile, treeHash } from '../src/util.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
+import { DEAD_PID } from './dead-pid.mjs';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
 
 const LEDGER = 'l';
 const INTEGRATED = 'i'.repeat(40);
@@ -432,7 +439,7 @@ test('concurrent delivery attempts launch once and release the lock', async () =
   await started;
   const second = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.equal(second.outcome, 'blocked');
-  assert.match(second.reason, /already running/);
+  assert.match(second.reason, new RegExp(`held by process ${process.pid} on .* for task DH-1; inspect it with hb task status DH-1 --json`));
   assert.deepEqual(f.calls, []);
   proceed();
   assert.equal((await first).outcome, 'admission-required');
@@ -505,7 +512,7 @@ test('separate task deliveries in linked worktrees cannot run concurrently', asy
     const secondResult = await receive(second);
     assert.equal(secondResult.event, 'result');
     assert.equal(secondResult.result.outcome, 'blocked');
-    assert.match(secondResult.result.reason, /already running/);
+    assert.match(secondResult.result.reason, /held by process \d+ on .* for task DH-1; inspect it with hb task status DH-1 --json/);
     const ended = receive(first);
     first.send('continue');
     assert.equal((await ended).result.outcome, 'blocked');
@@ -541,17 +548,131 @@ test('different projects can deliver concurrently', async () => {
   }
 });
 
-test('a stale project lock refuses visibly and remains untouched', async () => {
-  const f = fixture();
+// The lock file and the metadata a test gives it; each lock case runs against a fresh fixture.
+const lockAt = (f, body) => {
   const dir = path.join(f.project, '.git', 'hb');
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, 'delivery.lock');
-  fs.writeFileSync(file, 'prior owner');
+  const text = typeof body === 'string' ? body : JSON.stringify(body);
+  fs.writeFileSync(file, text);
+  return { file, text };
+};
+const holder = (overrides = {}) => ({ host: os.hostname(), pid: DEAD_PID, started: '2026-01-01T00:00:00.000Z', task: 'DH-9', ...overrides });
+
+test('an unreadable project lock refuses with manual clearing instructions and remains untouched', async () => {
+  const f = fixture();
+  const { file, text } = lockAt(f, 'prior owner');
   const result = await deliver(f.project, 'DH-2', 'codex:worker', f.deps);
   assert.equal(result.outcome, 'blocked');
-  assert.match(result.reason, /lock needs inspection/);
-  assert.equal(fs.readFileSync(file, 'utf8'), 'prior owner');
+  assert.match(result.reason, /is unreadable/);
+  assert.match(result.reason, /remove .*delivery\.lock by hand/);
+  assert.match(result.nextAction, /remove .*delivery\.lock by hand \(rm ".*"\), then run hb deliver DH-2 --as codex:worker/);
+  assert.equal(fs.readFileSync(file, 'utf8'), text);
   assert.deepEqual(f.calls, []);
+});
+
+test('an older lock without a host name is never taken over', async () => {
+  const f = fixture();
+  const { file, text } = lockAt(f, `pid ${process.pid}\n`);
+  const result = await deliver(f.project, 'DH-2', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /records no host name \(the older format\)/);
+  assert.match(result.reason, /remove .*delivery\.lock by hand/);
+  assert.equal(fs.readFileSync(file, 'utf8'), text);
+  assert.deepEqual(f.calls, []);
+});
+
+test('a lock without a readable pid refuses with manual clearing instructions', async () => {
+  for (const held of [{ host: os.hostname(), task: 'DH-9' }, { host: os.hostname(), pid: '123', task: 'DH-9' }]) {
+    const f = fixture();
+    const { file, text } = lockAt(f, held);
+    const result = await deliver(f.project, 'DH-2', 'codex:worker', f.deps);
+    assert.equal(result.outcome, 'blocked');
+    assert.match(result.reason, /records no readable process id/);
+    assert.match(result.reason, /remove .*delivery\.lock by hand/);
+    assert.equal(fs.readFileSync(file, 'utf8'), text);
+    assert.deepEqual(f.calls, []);
+  }
+});
+
+test('a lock from another host refuses with manual clearing instructions and is kept', async () => {
+  const f = fixture();
+  const { file, text } = lockAt(f, holder({ host: 'another-host', pid: process.pid }));
+  const result = await deliver(f.project, 'DH-2', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /belongs to host another-host/);
+  assert.match(result.reason, /remove .*delivery\.lock by hand/);
+  assert.equal(fs.readFileSync(file, 'utf8'), text);
+  assert.deepEqual(f.calls, []);
+});
+
+test('a live local holder refuses with its pid, task and inspection command', async () => {
+  const f = fixture();
+  const { file, text } = lockAt(f, holder({ pid: process.pid }));
+  const result = await deliver(f.project, 'DH-2', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, new RegExp(`held by process ${process.pid} on .* for task DH-9; inspect it with hb task status DH-9 --json`));
+  assert.match(result.nextAction, new RegExp(`if process ${process.pid} is stuck, end it yourself, then run hb deliver DH-2 --as codex:worker`));
+  assert.equal(fs.readFileSync(file, 'utf8'), text);
+  assert.deepEqual(f.calls, []);
+});
+
+test('an indeterminate holder is refused rather than taken over', async () => {
+  const f = fixture();
+  const pid = 42424242;
+  const { file, text } = lockAt(f, holder({ pid }));
+  const real = process.kill;
+  process.kill = (target, signal) => {
+    if (target === pid) throw Object.assign(new Error('kill EINVAL'), { code: 'EINVAL' });
+    return real.call(process, target, signal);
+  };
+  try {
+    const result = await deliver(f.project, 'DH-2', 'codex:worker', f.deps);
+    assert.equal(result.outcome, 'blocked');
+    assert.match(result.reason, new RegExp(`cannot determine whether delivery process ${pid} on .* still exists`));
+    assert.match(result.reason, /remove .*delivery\.lock by hand/);
+    assert.equal(fs.readFileSync(file, 'utf8'), text);
+    assert.deepEqual(f.calls, []);
+  } finally { process.kill = real; }
+});
+
+test('a lock left by a dead local process is taken over once with one line naming it', async () => {
+  const f = fixture();
+  const prior = holder();
+  const { file } = lockAt(f, prior);
+  const lines = [];
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', { ...f.deps, sayLock: (line) => lines.push(line) });
+  assert.equal(result.outcome, 'admission-required');
+  assert.equal(lines.length, 1);
+  assert.ok(lines[0].startsWith(`hb: took over the delivery lock from process ${DEAD_PID} on host ${os.hostname()} for task DH-9 (started 2026-01-01T00:00:00.000Z); continuing delivery`), lines[0]);
+  assert.ok(!lines[0].includes('\n'), 'the notice is one line');
+  assert.equal(fs.existsSync(file), false);
+  assert.equal(fs.existsSync(`${file}.${process.pid}.stale`), false);
+  assert.deepEqual(f.calls, ['harness-task']);
+});
+
+test('two deliveries racing for a dead lock take over once', async () => {
+  const f = fixture();
+  lockAt(f, holder());
+  const launch = f.deps.launch;
+  let entered;
+  const startedRun = new Promise((resolve) => { entered = resolve; });
+  let proceed;
+  const barrier = new Promise((resolve) => { proceed = resolve; });
+  f.deps.launch = async (...args) => {
+    if (args[1] === 'harness-task') { entered(); await barrier; }
+    return launch(...args);
+  };
+  const lines = [];
+  const deps = { ...f.deps, sayLock: (line) => lines.push(line) };
+  const first = deliver(f.project, 'DH-1', 'codex:worker', deps);
+  await startedRun;
+  const second = await deliver(f.project, 'DH-1', 'codex:worker', deps);
+  assert.equal(second.outcome, 'blocked');
+  assert.match(second.reason, new RegExp(`held by process ${process.pid} on .* for task DH-1`));
+  assert.equal(lines.length, 1, 'only the winning process names the takeover');
+  proceed();
+  assert.equal((await first).outcome, 'admission-required');
 });
 
 test('missing Git identity refuses before a launch', async () => {
@@ -730,6 +851,73 @@ test('changed inventory requires a fresh decision before integration', async () 
   assert.deepEqual(f.calls, ['harness-task', 'harness-integrate']);
   assert.equal(decisions[1].activeRuns[0].id, 'new-manual-run');
   assert.match(decisions[1].basis, /integration allowed/);
+});
+
+// A project the real CLI accepts before delivery runs: an installed release, its ledger and the retained host the
+// command verifies. The stub task script answers show, status and history; STUB_PAUSED makes the task paused.
+const TASK_STUB = `const kind = process.argv[2];
+if (kind === 'show') console.log(JSON.stringify({ ledger: 'HEAD', version: 'v', meta: { coordinator: 'codex:worker', po: 'human:po', owner: 'human:owner' }, sections: { acceptance: 'criteria' } }));
+else if (kind === 'history') console.log(JSON.stringify({ ledger: 'HEAD', history: process.argv.includes('*') ? [] : [{ type: 'verify', receipt: 'receipts/DH-1/verify/01.json' }] }));
+else if (process.env.STUB_PAUSED) console.log(JSON.stringify({ ledger: 'HEAD', version: 'v', stage: 'IMPLEMENTING', condition: 'PAUSED', claim: { actor: { id: 'codex:worker' } }, open: { task: [], code: [] }, children: [] }));
+else console.log(JSON.stringify({ ledger: 'HEAD', version: 'v', stage: 'ACCEPTANCE', claim: { actor: { id: 'codex:worker' } }, open: { task: [], code: [] }, children: [] }));
+`;
+
+function cliDeliveryProject() {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-cli-'));
+  const home = path.join(project, 'home');
+  const rel = path.join(project, '.harness/releases/test');
+  fs.mkdirSync(path.join(rel, 'bin'), { recursive: true });
+  fs.writeFileSync(path.join(rel, 'bin/task.mjs'), TASK_STUB);
+  fs.mkdirSync(path.join(project, '.harness/bin'), { recursive: true });
+  fs.copyFileSync(path.join(rel, 'bin/task.mjs'), path.join(project, '.harness/bin/task.mjs'));
+  const content = treeHash(rel);
+  fs.writeFileSync(path.join(rel, 'release.json'), JSON.stringify({ id: 'test', content, lockFingerprint: 'lock', skills: {}, gates: {} }));
+  const receipt = 'receipts/DH-1/verify/01.json';
+  fs.mkdirSync(path.join(project, path.dirname(receipt)), { recursive: true });
+  fs.writeFileSync(path.join(project, receipt), JSON.stringify({ task: 'DH-1', type: 'verify', run: 'source-1', integration: 'main', integrated: 'i'.repeat(40),
+    reviewedHead: 'r'.repeat(40), range: { base: 'b'.repeat(40), head: 'i'.repeat(40) }, checks: [{ name: 'test', command: 'node test', exitCode: 0 }], launch: 'l1' }));
+  const builder = builderIdentity();
+  fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'test', content, lockFingerprint: 'lock', builder }));
+  fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'test',
+    files: { '.harness/bin/task.mjs': hashFile(path.join(project, '.harness/bin/task.mjs')) }, preexisting: {}, reused: {} }));
+  const git = (...args) => {
+    const r = spawnSync('git', ['-C', project, ...args], { encoding: 'utf8', windowsHide: true });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  git('init', '-q');
+  git('add', '-f', '.harness/active.json', '.harness/ledger.json', '.harness/bin/task.mjs', receipt);
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'installed release');
+  importHost(ROOT, builder, { HB_HOME: home });
+  return { project, home };
+}
+
+const runCli = (f, args, extraEnv = {}) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), ...args, '--project', f.project],
+  { encoding: 'utf8', env: { ...process.env, HB_HOME: f.home, ...extraEnv }, windowsHide: true });
+const lastLine = (text) => text.trimEnd().split(/\r?\n/).at(-1);
+
+test('a CLI lock refusal exits nonzero and its last line names the stop and the next command', () => {
+  const f = cliDeliveryProject();
+  lockAt(f, holder({ host: 'another-host', pid: process.pid }));
+  const result = runCli(f, ['deliver', 'DH-1', '--as', 'codex:worker']);
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(JSON.parse(result.stdout).outcome, 'blocked');
+  assert.match(lastLine(result.stderr), /^hb: blocked: the delivery lock .* belongs to host another-host .*; next: if no delivery is running, remove .*delivery\.lock by hand \(rm .*\), then run hb deliver DH-1 --as codex:worker$/);
+});
+
+test('a CLI task-state refusal exits nonzero and its last line names the stop and the next command', () => {
+  const f = cliDeliveryProject();
+  const result = runCli(f, ['deliver', 'DH-1', '--as', 'codex:worker'], { STUB_PAUSED: '1' });
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(JSON.parse(result.stdout).outcome, 'blocked');
+  assert.equal(lastLine(result.stderr), 'hb: blocked: task is paused; next: run hb task status DH-1 --json, fix what it reports, then run hb deliver DH-1 --as codex:worker again');
+});
+
+test('the CLI keeps exit zero for a delivery that hands off with acceptance-required', () => {
+  const f = cliDeliveryProject();
+  const result = runCli(f, ['deliver', 'DH-1', '--as', 'codex:worker']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).outcome, 'acceptance-required');
+  assert.doesNotMatch(result.stderr, /hb: blocked:/);
 });
 
 test('the CLI exposes admission only for delivery', () => {

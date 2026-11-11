@@ -124,11 +124,11 @@ Using Claude Code or Codex as your editor is optional: the harness installs the 
 
    ```bash
    hb init --local-remote
-   hb apply
+   hb apply --as <host>:<name>
    ```
 
    - `hb init --local-remote` is only needed if the repository has no git remote; it creates a local one.
-   - `hb init` creates `harness.json` and derives `checks` from the package manager the project uses (`packageManager` in `package.json`, else the first lockfile, else npm) and from `pyproject.toml`, `Cargo.toml` or `go.mod`; it prints one line on stderr asking you to review the derived checks before `hb apply`. `hb apply` activates the release, installs tools and providers, and creates the backlog. If the project keeps its own Markdown task list in a non-empty `backlog/` folder, move that folder aside before `hb apply`: it is not imported. Import the task list once after activation with `hb task migrate <file> --stage <ID>=<status> ... --po <po> --coordinator <name> --as <host:name>`.
+   - `hb init` creates `harness.json` and derives `checks` from the package manager the project uses (`packageManager` in `package.json`, else the first lockfile, else npm) and from `pyproject.toml`, `Cargo.toml` or `go.mod`; it prints one line on stderr asking you to review the derived checks before `hb apply`. `hb apply` activates the release, installs tools and providers, and creates the backlog. If the project keeps its own Markdown task list in a non-empty `backlog/` folder, move that folder aside before `hb apply`: it is not imported. After activation, the person imports the task list once, as themselves, since it writes their names into roles (an agent shows them the line): `hb task migrate <file> --stage <ID>=<status> ... --po <po> --coordinator <coordinator> --as human:<name>`.
    - A project with no harness at all—no `harness.json`, no `.harness/active.json` and no `.harness/bin/task.mjs`—says so: `hb brief` prints one `no harness yet` block naming `hb init` (add `--local-remote` if there is no origin), then `hb apply`, the moved-aside `backlog/` folder and the one-time import, and every `hb task` command exits 1 with the same route on one `hb:` line. `hb brief --json` gives `{ "noHarness": true, "text": "<the block>" }`.
    - A failed `hb apply` prints one `hb: <message>` line on stderr and exits 1, so a script or an agent can stop instead of carrying on as if the harness were active. A refusal before activation writes nothing outside `.harness/` except the generated `harness.lock.json`; a failure after activation, such as a tool download, can leave the project files it already wrote. A component `overlay` must be `null` (no overlay) or an object of JSON patches; any other value is refused with a message naming `harness.json`, the component and `overlay`, and a `null` value inside a patch deletes that key.
    - Running `hb apply` again after a failure rebuilds a release that was never activated at the same version, prints `Replaced never-activated <id>.` and needs no version bump. A release any recorded state names—the active release, its history, `pending.json`, the ledger or a `runs.jsonl` record—is never removed this way.
@@ -203,7 +203,7 @@ Run these in `<project>`, in this order:
 
 ```bash
 hb init
-hb apply
+hb apply --as <host>:<name>
 hb tools
 hb sync
 ```
@@ -211,7 +211,7 @@ hb sync
 Use `hb init --local-remote` instead of `hb init` when the repository has no remote.
 
 - `hb init` writes `harness.json` only. It names the project after its folder and fills in [checks](#checks). An existing `harness.json` is left as it is.
-- `hb apply` builds the first release, writes the files listed under [What hb adds and never touches](#what-hb-adds-and-never-touches) and activates it. It installs the pinned tools, writes the machine-local `.codex` files and creates the backlog ledger. It prints `Activated <release>.`, the tools and providers it used, the backlog ledger, the manual steps and the setup files to save; `hb apply --json` carries the same as fields, including `local.skipped`.
+- `hb apply` builds the first release, writes the files listed under [What hb adds and never touches](#what-hb-adds-and-never-touches) and activates it. It installs the pinned tools, writes the machine-local `.codex` files and creates the backlog ledger. It prints `Activated <release>.`, the tools and providers it used, the backlog ledger, the manual steps, any machine-local entries it skipped (each with the action to take) and the setup files to save; `hb apply --json` carries the same as fields, including `local.skipped`.
 - `hb tools` prints the paths of the pinned Archon and RTK. In the test copy `hb apply` had already downloaded them, so the store was 112 MB after `hb apply` and still 112 MB after `hb tools` and `hb sync`.
 - `hb sync` sets up a teammate's machine: it installs any missing pinned tools, re-applies the machine-local entries and prints any `skipped` entries. The Codex RTK hook is written by the first `hb apply`, which installs RTK before it writes the hook.
 
@@ -292,7 +292,7 @@ spend today $0.00 of $1000.00, 0 of 4000000000 tokens, 0 runs
 backlog ledger dd08ad41975735a6840de8a9885692c40fe36a16 stages {} parents 0 claims 0
 ```
 
-`active` names the release in use and the one before it. `spend today` shows the spend against the limits in `harness.json` and the token count. `backlog` names the ledger `hb apply` created; `hb task init` then prints `ledger <id>; checkout current`.
+`active` names the release in use and the one before it. `spend today` shows the spend against the limits in `harness.json` and the token count. `backlog` names the ledger `hb apply` created, with a prefix derived from the project name; `hb task init` then prints `ledger <id>; checkout current`, and `hb task init --prefix <P>` first sets the prefix to P while the ledger holds no task.
 
 Each component has one row, with the columns `id version enabled installed auth active exercised`:
 
@@ -310,7 +310,7 @@ archon      0.14.0               enabled=true installed=true auth=codex true, cl
 
 Drift lines: `drift none` when nothing differs from the release. Each drift line below makes `hb doctor` exit 1:
 
-- `drift modified: <path>`: an owned file was edited. Restore it, or run `hb apply --force`, which replaces it.
+- `drift modified: <path>`: an owned file was edited. Restore it, or run `hb apply --force`, which replaces it with the release's copy (without `--force`, `hb apply` refuses and names the files). `hb apply` also refuses, before it writes anything, when its actor is empty (`HB_ACTOR` set to nothing), and when it would create the backlog ledger and no actor is given (no `--as`, no `HB_ACTOR`): give `--as <host>:<name>`, an agent its own name and a person at a terminal `human:<their name>`. So the ledger's first commit never falls back to the machine's user. A project whose ledger exists needs no actor. With `--force` it prints each edited file it replaced or removed and keeps your versions under `.harness/replaced/<time>/` (machine-local, ignored); a file the project had before the harness is never replaced, and doctor names the other route for it.
 - `drift unowned: <path>`: a file hb did not write sits in a folder it owns. Remove it or move it aside.
 - `drift missing: <path>`: an owned file was deleted. Restore it.
 - `drift reused skill changed: <key>` and `drift interrupted activation: <target>` come from the code and did not occur in the test copies. The first means a reused home copy changed since the release was built; the second means an activation did not finish.
@@ -332,19 +332,19 @@ Follow [A task from idea to done](#a-task-from-idea-to-done). Its commands, in t
 ```bash
 hb task init --prefix APP --as claude:me
 hb task new "Add a shout function" --as claude:me
-hb task save CA-1 --as claude:me
-hb run harness-groom --task CA-1 --as claude:me
+hb task save APP-1 --as claude:me
+hb run harness-groom --task APP-1 --as claude:me
 ```
 
-`hb apply` already created the ledger, so `hb task init` only reports it (`ledger dd08ad419757; checkout current`) and keeps the prefix it derived from the project name; copy A's prefix is `CA`, so `hb task new` printed `created CA-1`. Use the ID `hb task new` prints.
+`hb apply` already created the ledger with a prefix derived from the project name (`CA` for copy A). While the ledger holds no task, `hb task init --prefix APP` sets the prefix to `APP` and prints `ledger <id>; checkout current`, so `hb task new` prints `created APP-1`; `hb apply` passes its derived prefix as `init --initial-prefix`, which applies only when the ledger is created, so a later apply keeps `APP`. Once the ledger holds a task the prefix stays: `hb task init --prefix <other>` changes nothing, exits 0 and says on stderr which prefix it kept. Use the ID `hb task new` prints.
 
 After the grooming run:
 
-1. **Adjudicate.** If `hb task findings CA-1` lists open material findings, the coordinator decides each one and records it, as [Weighing findings](#weighing-findings) describes.
-2. **Ready.** The PO approves: `hb task ready CA-1 --channel "<your words>" --as human:you`. Then run `hb task status CA-1`: a ready command that exits 0 does not by itself prove the task is READY.
-3. **Claim and implement.** `hb task claim CA-1 --as codex:worker-1`, then `hb run harness-task --task CA-1 --as codex:worker-1`. A passed run delivers the branch `hb/task/CA-1`.
-4. **Verify.** The coordinator integrates `hb/task/CA-1` into the task's `integration` branch, runs every command in `checks` on the integrated revision, and records the verify receipt with `hb task record CA-1 verify --file <file> --as claude:me`. The file holds `integrated`, `integration`, `range`, `reviewedHead` and `checks`; hb-delivery stage 9 has the rules.
-5. **Accept.** The owner decides: `hb task accept CA-1 --channel "<your words>" --as human:you`, then `hb task status CA-1`.
+1. **Adjudicate.** If `hb task findings APP-1` lists open material findings, the coordinator decides each one and records it, as [Weighing findings](#weighing-findings) describes.
+2. **Ready.** The PO approves: `hb task ready APP-1 --channel "<your words>" --as human:you`. Then run `hb task status APP-1`: a ready command that exits 0 does not by itself prove the task is READY.
+3. **Claim and implement.** `hb task claim APP-1 --as codex:worker-1`, then `hb run harness-task --task APP-1 --as codex:worker-1`. A passed run delivers the branch `hb/task/APP-1`.
+4. **Verify.** The coordinator integrates `hb/task/APP-1` into the task's `integration` branch, runs every command in `checks` on the integrated revision, and records the verify receipt with `hb task record APP-1 verify --file <file> --as claude:me`. The file holds `integrated`, `integration`, `range`, `reviewedHead` and `checks`; hb-delivery stage 9 has the rules.
+5. **Accept.** The owner decides: `hb task accept APP-1 --channel "<your words>" --as human:you`, then `hb task status APP-1`.
 
 At the time of this check, the grooming run and the single `harness-task` run passed in both copies: copy A's fixture project and the real-project copy each went from `hb task init` to `hb task accept`, and `hb task status CA-1` showed every gate `ok` through `DONE`. The groom opened material findings in both copies; the coordinator adjudicated each before the PO approved, as step 1 says. The coordinator then merged `hb/task/CA-1` into `main`, ran `npm test` on the merge commit (3 tests in copy A, 5 in the real-project copy), recorded the verify receipt, and the owner accepted. [Checked on](#checked-on) names the runs, tokens and costs.
 
@@ -358,15 +358,15 @@ When the committed `AGENTS.md` is missing or does not name hb (`hb brief`, `hb s
 
 `hb doctor` and `hb apply` list as manual steps only what doctor cannot check from the machine, each marked `cannot be checked from here: a person confirms once`; a sign-in, a trust prompt or the instruction files appear as next steps or warnings only while they are unmet, so a healthy project lists none.
 
-**A `backlog/` folder or a Backlog.md board.** `hb apply` fails after activating when `backlog/` is not the ledger checkout. In the test copy, with a Backlog.md board in `backlog/`, it printed:
+**A `backlog/` folder or a Backlog.md board.** When the release has the backlog component and `backlog/` is a non-empty folder that is not the ledger checkout, `hb apply` refuses before it writes anything: it exits 1 with one line,
 
 ```
-hb: backlog init failed: task: <project>/backlog exists and is not the ledger checkout
+hb: <project>/backlog exists and is not the ledger checkout; move it aside (mv backlog <scratch>/backlog-aside), run hb apply again, then hb task migrate to bring its tasks over
 ```
 
-and exited 1 with the release active. `hb task init` refuses the same folder with `task: <project>/backlog exists and is not the ledger checkout` and exit 1, and the refusal writes nothing anywhere: it checks the folder before it fetches, writes the ledger or creates the checkout.
+so there is no release, no `.harness/` state and no `hb/backlog` ledger on origin, and the folder is as it was. An empty `backlog/`, an existing ledger checkout, and a project without the backlog component (or with it disabled) apply as before. `hb task init` refuses the same folder with `task: <project>/backlog exists and is not the ledger checkout` and exit 1, and writes nothing either: it checks the folder before it fetches, writes the ledger or creates the checkout.
 
-A failed run under a release before this fix had already created the `hb/backlog` ledger on origin: `git ls-remote origin` listed it. Such a release can leave that ledger behind when it refuses; this release writes nothing. Move the folder out of the project, then initialise again:
+A failed run under a release before this fix activated the release first and had already created the `hb/backlog` ledger on origin: `git ls-remote origin` listed it. Such a release can leave that ledger behind when it refuses; this release writes nothing. Move the folder out of the project, then apply (or initialise) again:
 
 ```bash
 mv backlog <scratch>/backlog-aside
@@ -377,7 +377,15 @@ The second run printed `ledger bd7f29aa191e; checkout current`. Git then shows t
 
 `hb task migrate` moves a board you have written as Markdown into the ledger. It reads one file whose tasks have `## APP-<n>: <title>` headings, takes `--stage APP-<n>=<STATUS>` for each task, and needs an empty ledger, so run it after `hb task init`. Each old body becomes a note marked `Legacy history, unverified by receipts`. It does not read the Backlog.md config or the board's folder, does not turn old statuses into receipts, and verifies and claims nothing: in the test copy the migrated READY task showed `ok READY (legacy, unverified)` and `todo IMPLEMENTING: no active claim`. hb has no import for a Backlog.md board, so convert the board to that heading format first.
 
-**Its own Claude or Codex hook files.** Plain `hb apply` prints no skip lines. `hb apply --json` carries them under `local.skipped`, and `hb sync` prints them in its `skipped` array; `hb doctor` repeats them as warn lines. In the test copy, with a tracked `.codex/config.toml` and an invalid `.codex/hooks.json`, `hb sync` printed:
+**Its own Claude or Codex hook files.** Plain `hb apply` prints each skipped entry under `Skipped machine-local entries:`, with the same text `hb sync` prints, and one line below it naming the action to take; a skip is a warning, so `hb apply` still succeeds. With a tracked `.codex/config.toml` it prints:
+
+```
+Skipped machine-local entries:
+  .codex/config.toml is tracked; policy not added
+    Untrack .codex/config.toml and run hb sync, or add the hb policy to it yourself.
+```
+
+`hb apply --json` carries the entries under `local.skipped`, and `hb sync` prints them in its `skipped` array; `hb doctor` repeats them as warn lines. In the test copy, with a tracked `.codex/config.toml` and an invalid `.codex/hooks.json`, `hb sync` printed:
 
 ```json
 "skipped": [
@@ -437,7 +445,7 @@ It keeps `harness.json`, `harness.lock.json`, `AGENTS.md`, `CLAUDE.md`, your own
 
 ## Everyday use
 
-Set a project default for new task roles with `hb task role-default po human:ann --as human:ann` (roles: `po`, `owner`, `coordinator`, `implementer`); remove one with `hb task role-default po --clear --as human:ann`. Explicit `hb task new` role flags override defaults; unset roles remain empty.
+Set a project default for new task roles with `hb task role-default po human:ann --channel "<their words and where>" --as human:ann` (a person's name needs `--channel` with that person's words) (roles: `po`, `owner`, `coordinator`, `implementer`); remove one with `hb task role-default po --clear --as human:ann`. Explicit `hb task new` role flags override defaults; unset roles remain empty.
 
 If a task file cannot be parsed, backlog reads and claims fail with its ledger-relative path and, when available, the offending line. `hb doctor` reports the same problem. Repair the named file in `backlog/tasks/`, save it with `hb task save <id> --as <actor>`, and retry; `hb task verify --json` also lists the diagnostic among its problems.
 
@@ -634,7 +642,7 @@ hb task direct APP-21 --range 1a2b3c4..4f2c9e1 --implementer claude:builder --ch
 hb task direct --from ranges.txt --checks checks.json --channel "<the same words>" --as human:pat   # one "<id> <base> <head> <implementer>[,<implementer>]" line per task
 ```
 
-- **What it skips, and nothing else.** The groom, the PO's READY approval as a separate step (the actor is the PO, the owner or a delegate either recorded, and says so in `--channel`, the owner's authorisation in their words and where it was given), the claim and the workflow run.
+- **What it skips, and nothing else.** The groom, the PO's READY approval as a separate step (the actor is the PO, the owner or a delegate either recorded, and says so in `--channel`, the owner's authorisation in their words and where it was given), the claim and the workflow run. A direct record does not pass `hb task ready`, so the `goalFit` setting is not checked for it.
 - **What it requires, for every task.** A Description; a decision on every material finding of every earlier groom, review and recheck (adjudicate it, or repair it first), and independent repair evidence for every accepted code finding, as the VERIFY gate asks; every dependency DONE; its own range `<base>..<head>`, whose head is on the task's integration branch on origin after a fetch and whose base is an ancestor of that head, with at least one commit; its implementers, whoever built the change (`--implementer`, or the fourth field of a `--from` line), which the receipt keeps; an approving `review` of exactly that base and head already on the ledger, recorded by someone who is neither the actor nor an implementer of the task, with no material finding and no verdict but `approve`; and `--checks`, a JSON file `{"commit": "<sha>", "checks": [{"name": "...", "command": "...", "exitCode": 0}]}` of passed checks that ran on the head or on a commit of the integration branch that contains it. Without the review the refusal prints the `hb task record <id> review` command the reviewer uses.
 - **What it refuses**, naming every gap of every task in one message and writing nothing: a missing Description or an unadjudicated finding, a paused task, a parent with children not done, a CLOSED task or one at ACCEPTANCE or later, a task claimed by another actor, a task in a run that has not ended (hb reads Archon's run list and hands it to the task script itself; no environment variable can stand in for it, and the script alone refuses), a range or review or checks that do not hold.
 - **What it keeps and where the task goes.** One ledger write records a `direct` receipt per task, marked `route: direct`, with the task version, the range, the files it changes, the implementers, the review receipt and reviewer, and the checks with the commit they ran on. Each task is then at ACCEPTANCE: its gates show `(direct)`, `hb task status` and `show` print the range, the implementers, the review, the checks with their commit and the files, `hb task list` ends its row with `(direct)`, and `hb brief` marks it and counts these tasks on a line of their own. The record stops counting, and the task's READY gate names why, when a later finding is left undecided or unrepaired, its review stops counting, a dependency is not DONE or its head is no longer on the integration branch; an owner's rejection, a scope change or a new version clears it as it clears a verify.
@@ -737,7 +745,7 @@ hb --version
 hb clean
 ```
 
-- `brief` is the first command of a new session. In a project with a harness it is a read-only summary of project state; it saves a snapshot for the next brief, and fetches origin and the backlog ledger unless `--no-fetch` is set. It prints the active release and its drift; the runs in progress, with task, step and elapsed time; the finished runs not yet recorded and passing task runs whose head is not on the task branch; the task branches of unfinished tasks that hold another release; the backlog's stage counts, claims and expired leases, the next action of every task, what to claim, run in parallel and refine next, decisions waiting for people and delegations; what changed since the previous brief in this checkout; spend from `docs/costs.md`; and where the rules are recorded. A part that cannot be read says `unavailable: <reason>` and the rest still prints. `--json` gives those parts as JSON, `--no-fetch` reads the local refs and ledger without touching the network, and `--now <iso>` sets the time leases and elapsed times are measured at. A project with no harness at all—no `harness.json`, no `.harness/active.json` and no `.harness/bin/task.mjs`—reads nothing, fetches nothing and saves no snapshot: it prints one `no harness yet` block naming `hb init` (add `--local-remote` if there is no origin), then `hb apply`, the moved-aside `backlog/` folder and the one-time `hb task migrate <file> --stage <ID>=<status> ... --po <po> --coordinator <name> --as <host:name>` import; there `--json` gives `{ "noHarness": true, "text": "<the block>" }`, and every `hb task` command exits 1 with the same route on one `hb:` line. A workflow node does not run it, and its session-start summary is skipped inside workflow runs.
+- `brief` is the first command of a new session. In a project with a harness it is a read-only summary of project state; it saves a snapshot for the next brief, and fetches origin and the backlog ledger unless `--no-fetch` is set. It prints the active release and its drift; the runs in progress, with task, step and elapsed time; the finished runs not yet recorded and passing task runs whose head is not on the task branch; the task branches of unfinished tasks that hold another release; the backlog's stage counts, claims and expired leases, the next action of every task, what to claim, run in parallel and refine next, decisions waiting for people and delegations; what changed since the previous brief in this checkout; spend from `docs/costs.md`; and where the rules are recorded. A part that cannot be read says `unavailable: <reason>` and the rest still prints. `--json` gives those parts as JSON, `--no-fetch` reads the local refs and ledger without touching the network, and `--now <iso>` sets the time leases and elapsed times are measured at. A project with no harness at all—no `harness.json`, no `.harness/active.json` and no `.harness/bin/task.mjs`—reads nothing, fetches nothing and saves no snapshot: it prints one `no harness yet` block naming `hb init` (add `--local-remote` if there is no origin), then `hb apply --as <host>:<name>`, the moved-aside `backlog/` folder and the one-time `hb task migrate <file> --stage <ID>=<status> ... --po <po> --coordinator <coordinator> --as human:<name>` import, which the person runs as themselves; there `--json` gives `{ "noHarness": true, "text": "<the block>" }`, and every `hb task` command exits 1 with the same route on one `hb:` line. A workflow node does not run it, and its session-start summary is skipped inside workflow runs.
 - `hb start --as <host>:<name>` (also `hb task start`) is one read-only screen of at most forty lines that starts work: the project's name and release, its goal from `docs/goals.md`, your roles worked out from the ledger (coordinator, PO, owner, delegate, the claims you hold, the READY tasks you may claim), the one next command for you with the real ids, what never to do, and the skills to load. Without `--as` it lists the names the ledger gives each role and asks for one. `--json` gives the same parts; `--no-fetch` reads the local ledger.
 - Every `hb task` command that changes a task (`new`, `goal-fit`, `ready`, `claim`, `next`, `release`, `record`, `accept`, `reject`, `reopen`) ends its text with `next:` lines: the next step for the actor that ran it, from one table of stage and role, the same table the start screen uses. `hb lane land` ends with each task's acceptance command, and `hb run --wait` and `hb run --check` print the recorded task's next step on stderr. `--json` output is unchanged. `hb task next-step <id>... --as <you>` prints the lines again.
 - `hb help <command>` (or `hb <command> --help`) prints one command's usage and an example; `hb help task <command>` and `hb task help <command>` do the same for a backlog command, and `hb task help` lists them all.
@@ -833,7 +841,7 @@ hb run --wait <run-id> --as claude:me
 hb run --check <run-id> --as claude:me
 ```
 
-- **Waiting.** `hb run --wait <run-id> --as <you>` prints one progress line at least every 25 seconds while the run is pending, queued or running: its status and whether it is supervised. It ends when the run pauses, when it ends, or when it is stale. A pause ends the wait with status `paused` and records nothing; after the decision, wait or check again. A run that ends is verified and recorded as `--check` records it, and the wait exits 0 only for verdict `passed`. A waited `harness-adjudicate` run prints only its proposal on stdout, with its digest and the route on stderr, and records nothing; confirm it with `--digest` as the guide describes above.
+- **Waiting.** `hb run --wait <run-id> --as <you>` prints one progress line about every 25 seconds while the run is pending, queued or running (after a line it waits 25 seconds less the time the status read before it took; a status read may take up to 30 seconds, so one slow read after a fast one can stretch a gap to about 55 seconds): its status and whether it is supervised. It ends when the run pauses, when it ends, or when it is stale. A pause ends the wait with status `paused` and records nothing; after the decision, wait or check again. A run that ends is verified and recorded as `--check` records it, and the wait exits 0 only for verdict `passed`. A waited `harness-adjudicate` run prints only its proposal on stdout, with its digest and the route on stderr, and records nothing; confirm it with `--digest` as the guide describes above.
 - **Checking.** `hb run --check <run-id> --as <you>` on a run still going prints verdict `running`, exits 0 and records nothing. It does not wait.
 - **Its own release.** A run is waited for and checked by the builder snapshot of the release it started under, so a change to a check reaches only runs started after the update. The last draft of an older groom that did not settle is `proposal.md` in the run's artifacts folder.
 - **Interrupting.** Ctrl+C or SIGTERM ends the wait within the time of one status read (at most 30 seconds) and prints that the run keeps going. It cancels nothing. Waiting or checking later picks the run up with the same result.
@@ -1018,7 +1026,19 @@ The shipped policy tells every session and every workflow step that instructions
 
 ### The coordinator's duties
 
-The `hb-coordinator` skill ships to Claude Code and Codex beside `hb-delivery`. It is for the session that coordinates a project, and no workflow step gets it. It lists what the coordinator answers for, each duty with its reason: the structure, the look and the ease of use of what the project builds; whether each task fits the project's goals; a backlog worth working from, with the tasks that do not fit put to the product owner in groups to be declined or closed; more builds than grooms in flight; full build and groom places; integration in batches; removing the cause when a tool's route is the bottleneck; and treating another session's account of the owner's decision as a report, not as the decision. The shipped policy and the `hb-delivery` skill each point at it in one line.
+The `hb-coordinator` skill ships to Claude Code and Codex beside `hb-delivery`. It is for the session that coordinates a project. It ships with the delivery skills, so a workflow step can see it, but it is not inlined into any step's prompt, and a step with one assignment does not act on it. It lists what the coordinator answers for, each duty with its reason: the structure, the look and the ease of use of what the project builds; whether each task fits the project's goals; a backlog worth working from, with the tasks that do not fit put to the product owner in groups to be declined or closed; more builds than grooms in flight; full build and groom places; integration in batches; removing the cause when a tool's route is the bottleneck; and treating another session's account of the owner's decision as a report, not as the decision. The shipped policy and the `hb-delivery` skill each point at it in one line.
+
+### Roles and the skill of each role
+
+Each role has a required skill whose description says so in its first sentence: `hb-po` (approve READY, decline a version, change scope, delegate, close a task the project will not do), `hb-owner` (accept against the criteria with the printed accept line, or reject), `hb-coordinator`, `hb-implementer` (claim, build, test, when to stop and hand the task back) and `hb-review` for a reviewer. `hb start --as <host>:<name>` and `hb brief --as <host>:<name>` print `load (required for your role): hb-guide, ...` with the skill of every role the actor holds, from the task fields, delegations that a role's human holder made, and the role defaults. When nobody holds a role yet, `hb start` prints the one role table (what each role decides, who may hold it, what may be combined, what stays apart), what to ask the person, the `hb task role-default` lines the person runs as themselves to record the answer (an agent never runs a command under a person's name and never writes a person's name into a role), and where the project adapts the harness. The table, the naming rule and the recording rule are one text in `components/backlog/lib/next-step.mjs`: `hb start` and `hb task new` print it, and the hb-delivery skill, the generated guide and README carry it word for word, which a test keeps equal. `hb task role-default <role> human:<name>` needs `--channel` with that person's words. `hb task who` lists the roles of open tasks and the role defaults beside the claims.
+
+A product owner's next step at IDEA, REFINING and an unclaimed READY ends with the close command, and `hb task close` ends with the reopen command: a decline (`hb task ready --decline`) refuses one version of a task's text and the task goes on; a close ends the task as CLOSED with a kind until it is reopened.
+
+`hb doctor` ends with `next:` lines (each agent step, the command behind each warning, otherwise `hb start`), prints `hb doctor --pointer` lines for an `AGENTS.md` without a pointer (append them with `hb doctor --pointer >> AGENTS.md`), warns when `checks` or `modelSet` in `harness.json` changed since the active release was built (`hb build --bump patch`, then `hb apply`), and asks for a provider's CLI and sign-in only when a step of the model mapping uses that provider. `hb init`, `hb apply`, `hb sync`, `hb task init`, `hb task new` (with the task file's path and the role defaults it applied) and `hb task save` end with their `next:` lines too.
+
+hb runs either central (one `hb` on the PATH for every project, installed with `npm install -g`) or per project (a `hornbook` development dependency, run as `npx hb`); both were run through `hb init`, `hb apply`, `hb doctor` and `hb start` in throwaway projects, and a workflow step gets the same hb through `HB_CLI`. The `hornbook` entry in `package.json` is the project's recorded choice. `hb doctor` prints where the running hb comes from and which kind the project chose, and warns when the shared hb runs in a project that keeps its own; `hb --version` prints the origin on stderr and `hb start` in its first line. Either way hb itself (`bin/hb.mjs` and `src/`: init, apply, doctor, run, brief, start, help) is the shared program, while the skills, workflows, policy, hooks and task script (`.harness/bin/task.mjs`, which runs every `hb task` command) are installed into the project by its active release and pinned by it. So a newer hb can meet an older release: `hb start` and `hb brief` name only the role skills that release installed (looked up in the project, on either host's surface), and for a role skill it lacks they say in one line that the release does not have it yet and that the coordinator gets it with `hb upgrade --bump patch`. Under a release whose start screen is older than that check, they say in one line that the release does not name its role skills, with the same command.
+
+`hb report --flow [--since <iso>] [--json]` gives each stage with its count and the tasks that moved since, and what waits on a person: the data the coordinator turns into a diagram or a table when it reports a process to the person (hb-coordinator and hb-report skills).
 
 ### Skills by situation
 
@@ -1034,7 +1054,7 @@ The coordinator records whether a task fits the goals, when the task is created 
 hb task goal-fit APP-1 yes "G1 and G3: agents wait less for a build" --as claude:coord
 ```
 
-The answer is `yes`, `partly` or `no`, followed by the reason. `partly` and `no` are valid answers and a reason to lower or close the task. The command adds one dated line to the task's Implementation Notes, for example `- 2026-11-11: Goal fit (coordinator): yes, G1 and G3: agents wait less for a build`, and leaves the task's version, grill and approval as they are, the way `hb task lesson` does. The line stays valid when the task's version changes, so the coordinator reads it again before READY and adds a new line when the task no longer fits as written. Only the actor in the task's `coordinator` field, or a delegate recorded for that role, may write it; a task whose `coordinator` field is still empty takes it from any writer. A task that is DONE refuses the command, because an assessment after delivery changes nothing. `hb task list --json` gives each task a `goalFit` field, `true` or `false`.
+The answer is `yes`, `partly` or `no`, followed by the reason. `partly` and `no` are valid answers and a reason to lower or close the task. The command adds one dated line to the task's Implementation Notes, for example `- 2026-11-11: Goal fit (coordinator): yes, G1 and G3: agents wait less for a build`, and leaves the task's version, grill and approval as they are, the way `hb task lesson` does. The line stays valid when the task's version changes, so the coordinator reads it again before READY and adds a new line when the task no longer fits as written. Only the actor in the task's `coordinator` field, or a delegate recorded for that role, may run it; a task whose `coordinator` field is still empty takes it from any writer, and such a record stops counting once the field names a coordinator other than its writer, who then records the goal fit again. The command also records a `goal-fit` receipt, and only that receipt counts for `ready` and for the `goalFit` field: a line typed into the notes and saved with `hb task save` does not count, and `hb task lesson` refuses a line that starts with `Goal fit (coordinator):`. The fast lane is approved with `hb task ready` too, so the setting below covers it. A task that is DONE refuses the command, because an assessment after delivery changes nothing. `hb task list --json` gives each task a `goalFit` field, `true` or `false`.
 
 `hb task ready` approves a task without the line and prints a warning on stderr that names the task and the command. A project that wants the line on every approved task sets `hb task set goalFit required --as human:<name>`: `ready` then refuses such a task, names the command and writes nothing. `hb task set goalFit warn --as human:<name>` goes back to the warning, which is also what a ledger without the setting does. Only a person may change the setting. A decline (`--decline`) needs no line.
 
@@ -1110,7 +1130,7 @@ Notes:
 - **What `hb doctor` shows after `hb sync`:** each tool as installed at its pinned version. A run refuses to start while the active Archon binary is missing.
 - **What the order does not check:** whether workflow steps run their commands through RTK. The DH-147 doctor check measures that, and it is not part of this order.
 
-- **Undo:** if something is wrong, `hb rollback` returns to the previous release, as long as that release is still installed in `.harness/releases`. In a fresh clone, go back through git history instead.
+- **Undo:** if something is wrong, `hb rollback` returns to the previous release, as long as that release is still installed in `.harness/releases`. In a fresh clone, go back through git history instead. A receipt type that a release added (such as `goal-fit`) is unknown to the releases before it: from this release on such a receipt is left out of every gate and named once by `hb task verify` as a warning, but an older release reports it as a ledger error, and its `hb task path-ownership` and `hb task verify` refuse; roll forward rather than back across a release that added a receipt type.
 - **One component:** `hb upgrade <component>` re-resolves only that component. For Archon and RTK, use the order above.
 - **Build without switching:** `hb upgrade --no-activate` builds and checks the new release, but leaves the current one active.
 
@@ -1434,7 +1454,7 @@ Its `harness.json` extends the builder by a git reference, which [Making it your
 4. **Check the folder in a scratch project before tagging.** Make an empty project in a scratch folder, with its own Archon home set by `ARCHON_HOME`, and start it with `git init`, a first commit and `hb init --local-remote`. Then set its `extends` to the repository folder, `"../2d-game"`, and run:
 
    ```bash
-   hb apply
+   hb apply --as <host>:<name>
    hb sync
    hb doctor
    node .claude/skills/sprite-naming/check-sprite-names.mjs
@@ -1494,7 +1514,7 @@ Its `harness.json` extends the builder by a git reference, which [Making it your
 - [docs/capabilities.md](capabilities.md): what works where, and how it was checked.
 - [docs/decision-record.md](decision-record.md): why it is built this way.
 - [docs/designs/DH-2-backlog.md](designs/DH-2-backlog.md): how the backlog and its gates work in detail.
-- [docs/testing.md](testing.md): working on this repository's tests. Its `npm test` runs only the files named `*.test.mjs` under `test/`; helpers and fixtures may live there too. Each test may run for at most 40 minutes; a test that does not settle by then fails, and its file's other tests still run.
+- [docs/testing.md](testing.md): working on this repository's tests. Its `npm test` runs the files named `*.test.mjs` under `test/`, and `npm test -- <file>...` only the existing `*.test.mjs` files it names, wherever they are; helpers and fixtures may live there too. Each test may run for at most 40 minutes; a test that does not settle by then fails, and its file's other tests still run.
 - This repository's `npm test -- test/<file>.test.mjs` runs only the files it names, and the whole suite runs its quick source scans first and stops when one fails. A launch is confirmed within 5 minutes and a status read is given 60 seconds, because the machine is busy as a rule; [docs/testing.md](testing.md#time-limits-on-a-busy-machine) gives the rules for time limits.
 - The tool itself explains what is missing: run `hb task status <id>`, `hb doctor`, or `hb` with no arguments.
 

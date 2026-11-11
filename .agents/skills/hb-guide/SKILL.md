@@ -7,17 +7,26 @@ description: How to work in a project that uses the dev-harness. Covers a task's
 
 ## Working in this project
 
-Load this skill before you start work and when a command refuses or a run blocks.
+Load this skill before you start work and when a command refuses or a run blocks. If you are unsure what you know about this project's harness (after an hb update, after a lost context), run `hb start --as <you>`: it shows your role and your next step again.
 
 Words: the *ledger* is the `hb/backlog` branch holding every task and its *receipts*, one record per step; a *gate* is what a stage needs before the next; a *claim* holds one task for its builder; the *PO* (product owner) approves a task as READY, its *owner* accepts the result.
 
-One task from idea to done; every write names you with `--as <host>:<name>`: the name the task gives your role (its `coordinator`, `po`, `owner` or `implementer` field), or a new name such as `codex:worker-1` where the implementer is `pool:agents`.
+| Role | Decides | Who may hold it |
+| --- | --- | --- |
+| product owner (po) | decides what is built: approves READY, declines a version, changes scope, closes what will not be done | a person, or an agent the person delegated |
+| owner | accepts or rejects the integrated result | a person, or an actor the owner delegated |
+| coordinator | refines tasks, weighs findings, integrates | an agent or a person the project names |
+| implementer | claims and builds | the actors the task names, or pool:agents for any agent |
 
-1. **Look.** Start a session with `hb brief --as <you>`: the whole state, your role here and your next step; `hb start --as <you>` puts the goal, your roles and your exact next command on one screen. A bounded step (a workflow step, a subagent, a reviewer) runs neither. `hb task next` proposes work; `hb task show <id>` and `hb task status <id>` give the task, its PO, coordinator, implementer and owner, its stage and what the next gate still needs.
+One actor may hold several roles: often one person is product owner and owner, and one agent coordinates and builds. Whatever the roles, these stay apart: a review or recheck by whoever built the change does not count, a task text is grilled by someone other than its drafter, and a fast-lane diff is attested only by the coordinator or PO after a review by someone who did not build it.
+
+Every write names you with `--as <host>:<name>`, the name the task's `coordinator`, `po`, `owner` or `implementer` field gives your role. Names: a person is human:<name>; an agent is <host>:<name>, its host its own program (claude, codex) and its name given by the person or the project (a pool builder's name by whoever starts it); never pick your own name or role. Roles are the person's to give: the person records them, as themselves and in their own words, with hb task role-default <role> <value> --channel "<their words and where>" --as human:<name>; an agent asks, shows the person these lines, and never writes a person's name into a role or runs a command under a person's name. A recorded delegate acts for the person under its own name, with its delegation, never under the person's. When nobody holds a role, ask the person you work for who the product owner and owner are and whether you coordinate, build or both; `hb start` prints the lines.
+
+1. **Look.** A coordinating session, or one a person works with directly, starts with `hb brief --as <you>`: the whole state, your role here and your next step; `hb start --as <you>` puts the goal, your roles and your exact next command on one screen. A bounded step (a workflow step, a subagent, a reviewer) runs neither. `hb task next` proposes work; `hb task show <id>` and `hb task status <id>` give the task, its PO, coordinator, implementer and owner, its stage and what the next gate still needs.
 2. **Refine.** `hb run harness-groom --task <id> --as <you>` drafts the task and has independent reviewers grill and recheck it; it prints a run id, and `hb run --wait <run-id> --as <you>` records the result. `hb task status <id>` then names what READY still lacks. Do not simulate a reviewer or start another provider.
-3. **Approve.** The PO or a recorded PO delegate runs `hb task ready <id> --channel "<their words and where they said them>" --as <po>`.
+3. **Approve.** The PO or a recorded PO delegate runs `hb task ready <id> --channel "<their words and where they said them>" --as <you>`, under its own name.
 4. **Build and integrate.** The coordinator or PO runs `hb task claim <id> --as <actor>` as an allowed implementer, then `hb deliver <id> --as <same-actor> --admission "<instruction and capacity decision>"`: the instruction you follow and your judgement that the machine has room for one more run. The ID is positional; the actor needs integration authority. Each call starts at most one workflow, on `hb/task/<id>` in its own worktree, and prints the next action. After a stop, rerun it without `--admission` to resume its one recorded attempt; when it answers `admission-required`, rerun it with a fresh `--admission`. Run one delivery at a time. Respect pauses; never retry a coordinator-blocked task unchanged. Any other claimant runs `hb run harness-task --task <id> --as <you>`, then `hb run --wait <run-id> --as <you>`.
-5. **Accept.** `acceptance-required` returns an evidence packet for a checked remote integration candidate, not owner acceptance or an updated checkout. Run the checks the task's Acceptance Criteria and Definition of Done name on that exact result. The owner or existing authorized delegate then checks its exact revision and evidence and records `hb task accept <id> --expect-version <version> --expect-verify <receipt> --channel "<decision>" --as <owner>`, refused if either moved. Before operator or release work, fetch the target; fast-forward only a clean checkout on the correct branch whose HEAD is its ancestor, and preserve dirty, diverged or differently checked-out work.
+5. **Accept.** `acceptance-required` returns an evidence packet for a checked remote integration candidate, not owner acceptance or an updated checkout. Run the checks the task's Acceptance Criteria and Definition of Done name on that exact result. The owner or existing authorized delegate then checks its exact revision and evidence and records `hb task accept <id> --expect-version <version> --expect-verify <receipt> --channel "<decision>" --as <you>` under its own name, refused if either moved. Before operator or release work, fetch the target; fast-forward only a clean checkout on the correct branch whose HEAD is its ancestor, and preserve dirty, diverged or differently checked-out work.
 
 Every command that changes a task ends with `next:` lines, the exact commands that come next for you with the real ids; `hb task next-step <id> --as <you>` prints them again. A command that refuses names the missing gate. Supply it and retry. Never work around it by editing receipts, writing `backlog/` or `.harness/` by hand, or taking another route to the same stage.
 
@@ -27,9 +36,9 @@ Every command that changes a task ends with `next:` lines, the exact commands th
 - Never edit generated paths: `.claude/skills/hb-*`, `.agents/skills/hb-*`, `.archon/workflows/harness`, `.harness/`, `harness.lock.json`. Change the project's own component source and build a release.
 - Work by hand only in an emergency the harness cannot handle (a refusal the task itself must fix, a missing workflow, an outage), after `hb task lesson <text> --task <id> --as <you>` records the block.
 - Run `hb doctor` on setup, change or diagnosis; do its agent steps and give its person steps to the person.
-- Models: `modelSet` in `harness.json`, or a `workflow-models.yaml` beside it; see "Choosing the model for each step" in `guide.md`.
-- Skills, by situation: `hb-delivery` for the stages and the backlog, `hb-testing` for tests, `hb-archon` for workflows, `hb-coordinator` for the coordinator's duties, `hb-batch` for several tasks at once, `hb-review` when you review a change you did not build; a refusal or a stopped run is the section below.
-
+- Models: `modelSet` in `harness.json`, or a `workflow-models.yaml` beside it; see "Choosing the model for each step" in `guide.md`. An edit of `checks` or `modelSet` takes effect in a new release: `hb build --bump patch`, then `hb apply`.
+- A PO declines this version of a task with `hb task ready <id> --decline` (the task stays open for another draft), or closes a task the project will not do with `hb task close <id> --kind <kind> --reason "<one sentence>"` (status CLOSED; `hb task reopen` brings it back).
+- Skills: load `hb-guide` first, then the required skill of each role you hold: `hb-po`, `hb-owner`, `hb-implementer`, `hb-coordinator` for the coordinator's duties, `hb-review` when you review a change you did not build. By situation: `hb-delivery` for the stages and the backlog, `hb-testing` for tests, `hb-archon` for workflows, `hb-batch` for several tasks at once; a refusal or a stopped run is the section below.
 ## Improving the harness
 
 Use local fixes first; send universal fixes upstream.
@@ -63,8 +72,8 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.111`.
-- Lock fingerprint: `113c24d4567519c7ec84ba2e8b9251f7af830e32590ce57b091cba614758f78e`.
+- Release: `hornbook-0.12.112`.
+- Lock fingerprint: `ae257f9f14521b5e01119b0f33948c9abcdf9a9edce4bdfe6ec3f8009f2cdac1`.
 - Builder version: `0.8.0`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
@@ -79,8 +88,8 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `read-guard`: plugin, version local-672e9871c072, enabled.
 - `shell-guard`: plugin, version local-48ccaefb3070, disabled.
 - `policy`: policy, version local-608b9b4b0007, enabled.
-- `backlog`: backlog, version local-0e01d0a4af38, enabled.
-- `delivery`: plugin, version local-bc1ad3a0a003, enabled.
+- `backlog`: backlog, version local-bb0ac2fa1708, enabled.
+- `delivery`: plugin, version local-ae06efd93d05, enabled.
 - `workflows`: workflows, version local-132ffb7873fd, enabled.
 
 ### Workflows

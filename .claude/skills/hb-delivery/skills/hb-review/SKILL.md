@@ -1,6 +1,6 @@
 ---
 name: hb-review
-description: Review a change you did not build in a project that uses the Hornbook backlog. Covers what an independent reviewer is asked (defects only), the questions to ask for each kind of change, and how to record the review. Load it when you are asked to review, grill or recheck a task or its code, and before you record a review receipt.
+description: "Required: load this skill whenever you act as reviewer in a project that uses the Hornbook harness (hb), and read it again after every hb update. Review a change you did not build in a project that uses the Hornbook backlog. Covers what an independent reviewer is asked (defects only), the questions to ask for each kind of change, and how to record the review. Load it when you are asked to review, grill or recheck a task or its code, and before you record a review receipt."
 ---
 
 # Reviewing a change you did not build
@@ -17,6 +17,8 @@ A review counts only when its reviewer did not build the change: a review by the
 
 In 21 independent reviews of this harness's own changes, 17 found a real defect, and the questions that found them were specific to the kind of change. Ask every question of each kind the change touches.
 
+- **Every change**
+  - [ ] Where does an agent meet each new rule or command of this change? A rule reachable only by reading a guide is a finding.
 - **Code that pushes, writes or records evidence**
   - [ ] Is every path that writes checked for authority before it writes?
   - [ ] What does a second run of the same command do after a crash between two of its steps?

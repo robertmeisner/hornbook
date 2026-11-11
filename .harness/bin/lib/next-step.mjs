@@ -8,11 +8,25 @@
 //   hb lane land and harness-integrate require (a delegation does not do), canResume: whether a resume by the actor
 //   counts, po, owner, coordinator, implementer, claimant, waits, openTask, openCode, onlyPo, goalFit, reviewNeed,
 //   integration, version, verify, integrated, peers: [id] (other VERIFY tasks the actor lands with this one),
-//   nextReady: the task a pool agent would claim next, once this one is DONE }
+//   nextReady: the task a pool agent would claim next, once this one is DONE, file: the task's path in the checkout }
 // Returns { mine, lines }: mine is true when the actor is the one who acts. A line is either a command to paste, alone,
 // or a sentence; a sentence that leads into commands ends with a colon.
 
 export const ADMISSION = '--admission "<the instruction you follow and your capacity decision>"';
+
+// The roles and who records them: one text, printed by hb start and hb task new, and copied word for word into the
+// hb-delivery skill, docs/agent-guide.md and README (test/next-step.test.mjs keeps the copies equal).
+export const ROLES = [
+  ['product owner (po)', 'decides what is built: approves READY, declines a version, changes scope, closes what will not be done', 'a person, or an agent the person delegated'],
+  ['owner', 'accepts or rejects the integrated result', 'a person, or an actor the owner delegated'],
+  ['coordinator', 'refines tasks, weighs findings, integrates', 'an agent or a person the project names'],
+  ['implementer', 'claims and builds', 'the actors the task names, or pool:agents for any agent'],
+];
+export const COMBINE = 'One actor may hold several roles: often one person is product owner and owner, and one agent coordinates and builds.';
+export const APART = 'Whatever the roles, these stay apart: a review or recheck by whoever built the change does not count, a task text is grilled by someone other than its drafter, and a fast-lane diff is attested only by the coordinator or PO after a review by someone who did not build it.';
+export const NAMES = 'Names: a person is human:<name>; an agent is <host>:<name>, its host its own program (claude, codex) and its name given by the person or the project (a pool builder\'s name by whoever starts it); never pick your own name or role.';
+export const RECORDING = 'Roles are the person\'s to give: the person records them, as themselves and in their own words, with hb task role-default <role> <value> --channel "<their words and where>" --as human:<name>; an agent asks, shows the person these lines, and never writes a person\'s name into a role or runs a command under a person\'s name. A recorded delegate acts for the person under its own name, with its delegation, never under the person\'s.';
+export const roleTableMarkdown = () => ['| Role | Decides | Who may hold it |', '| --- | --- | --- |', ...ROLES.map((r) => `| ${r.join(' | ')} |`)].join('\n');
 
 // The commands a delegate may not run, said plainly with the names that may.
 const leadOnly = (v, what) => `as a delegate you may not ${what}: it needs ${v.id}'s own coordinator (${v.coordinator || 'none'}) or PO (${v.po || 'none'})`;
@@ -29,7 +43,31 @@ const build = (v, as) => (v.lead
 const adjudicate = (id, subject, as) => [`hb run harness-adjudicate --task ${id} --subject ${subject} --as ${as}`,
   `hb run --check <the run id it printed> --as ${as}`, 'to confirm the proposal it prints, run that check again with --digest <the sha256 it prints>'];
 
+// The product owner's other answer before implementation: the project will not do the task. Close ends it (CLOSED, with
+// a kind); a decline (hb task ready --decline) only refuses this version of the text.
+const closeLines = (id, as) => ['or, if the project will not do it, close it (kind declined, duplicate with --of <id>, obsolete or not-a-fit; hb task reopen brings it back):',
+  `hb task close ${id} --kind declined --reason "<one sentence>" --as ${as}`];
+
+// When nobody holds a role yet, the agent asks the person, and the person records the roles (RECORDING).
+const noRoles = (v) => [
+  `no role is set on ${v.id} yet: ask the person you work for who the product owner and the owner are and whether you coordinate, build or both`,
+  RECORDING,
+  NAMES,
+  `the person records the roles every new task gets, one line per role (po, owner, coordinator, implementer):`,
+  'hb task role-default <role> <value> --channel "<their words and where>" --as human:<name>',
+  `and fills ${v.id}'s own role fields in ${v.file ?? `its file under backlog/tasks/`}, then saves it as themselves:`,
+  `hb task save ${v.id} --as human:<name>`];
+
 export function nextStep(v) {
+  const step = stepFor(v);
+  // A product owner at IDEA, REFINING or READY (no claim yet) may also close the task.
+  if (v.roles.has('po') && ['IDEA', 'REFINING', 'READY'].includes(v.stage) && !v.claimant && !v.paused && !v.children?.length && v.coordinator) {
+    step.lines.push(...closeLines(v.id, v.actor ?? '<host>:<name>'));
+  }
+  return step;
+}
+
+function stepFor(v) {
   const { id } = v;
   const as = v.actor ?? '<host>:<name>';
   const has = (...roles) => roles.some((r) => v.roles.has(r));
@@ -50,7 +88,7 @@ export function nextStep(v) {
     case 'IDEA':
     case 'REFINING':
       // No role holds the task yet: whoever created it names them; the start screen offers it to nobody.
-      if (!v.coordinator) return wait(`set po, owner, coordinator and implementer in ${id}'s file under backlog/tasks/, then:`, `hb task save ${id} --as ${as}`);
+      if (!v.coordinator) return wait(...noRoles(v, as));
       if (v.openTask) {
         return has('coordinator') ? mine(...adjudicate(id, 'task', as))
           : wait(`${id} has open grill findings; its coordinator (${v.coordinator}) weighs them`);

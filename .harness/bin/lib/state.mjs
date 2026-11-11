@@ -17,7 +17,7 @@ const TYPE_STAGE = {
   // A delivery outside the workflows (hb task direct) stands where a verify stands, so what clears a verify clears it.
   direct: 'VERIFY',
 };
-const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'interpretation', 'close', 'reopen']);
+const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'interpretation', 'close', 'reopen', 'goal-fit']);
 export const TYPES = new Set([...Object.keys(TYPE_STAGE), 'adjudication', 'recheck', ...CONTROL]);
 const MATERIAL = new Set(['blocker', 'should']);
 export const DISPOSITIONS = ['accepted', 'rejected', 'deferred'];
@@ -36,7 +36,7 @@ const REQUIRED = {
   migrated: ['legacyStage', 'history'], 'fast-lane': ['taskVersion', 'attestation'], 'fast-lane-diff': ['taskVersion', 'selection', 'base', 'head', 'digest', 'attestation'],
   'path-change': ['from', 'to', 'paths', 'attestation'],
   interpretation: ['taskVersion', 'run', 'question', 'criterion', 'answer'],
-  close: ['kind', 'reason'], reopen: ['channel'],
+  close: ['kind', 'reason'], reopen: ['channel'], 'goal-fit': ['verdict', 'reason'],
   direct: ['route', 'taskVersion', 'integrated', 'integration', 'range', 'files', 'implementers', 'review', 'checks', 'checksCommit', 'channel'],
 };
 
@@ -100,6 +100,7 @@ export function buildModel(files, order) {
   const receipts = new Map();
   const errors = [];
   const taskErrors = [];
+  const newer = [];
   const versions = new Set();
   // Snapshot text, kept by version and parsed only when a path-change receipt needs values for a version no task file
   // holds any more. A large ledger reads with the same cost as before.
@@ -123,6 +124,12 @@ export function buildModel(files, order) {
         else tasks.set(id, { id, file: name, raw: text, ...task, version: taskVersion(task) });
       } else if (/^receipts\/[^/]+\/[^/]+\.json$/.test(name)) {
         const data = JSON.parse(text);
+        // A type this hb does not know was written by a newer hb (a rollback across the release that added it): the receipt
+        // is left out of the model, so it never counts for a gate, and hb task verify names it as a warning, not an error.
+        if (typeof data.type === 'string' && /^[a-z][a-z-]*$/.test(data.type) && !TYPES.has(data.type)) {
+          newer.push(`${name}: receipt type ${data.type} is not known to this hb (written by a newer hb); it is not counted`);
+          continue;
+        }
         const problems = validateReceipt(data);
         if (problems.length) errors.push(`${name}: ${problems.join(', ')}`);
         const pos = order.get(name) ?? { index: seq++, commit: null };
@@ -138,7 +145,7 @@ export function buildModel(files, order) {
     }
   }
   for (const list of receipts.values()) list.sort((a, b) => a.order - b.order);
-  return { tasks, receipts, errors, taskErrors, versions, versionRaw, config, hb, ...linkTasks(tasks) };
+  return { tasks, receipts, errors, taskErrors, newer, versions, versionRaw, config, hb, ...linkTasks(tasks) };
 }
 
 // Parent links from `parent_task_id`. A link to a missing task, a link on a parent loop and a link into one are dropped,
@@ -285,6 +292,8 @@ export function validReceipts(list, task, globals = [], { finished = () => false
     // A release only ends the claim and the pause stays, so a stopped claimant cannot hold a paused task for ever.
     } else if (paused && !['checkpoint', 'delegation', 'release'].includes(r.type)) { skip(r, 'written while the task was paused'); continue; }
     if (r.type === 'interpretation' && !holds('po', r)) { skip(r, `${r.actor.id} is not the PO or a delegate`); continue; }
+    // The goal fit is the coordinator's, as the command checks; a task that names no coordinator takes it from anyone.
+    if (r.type === 'goal-fit' && meta.coordinator && !holds('coordinator', r)) { skip(r, `${r.actor.id} is not the coordinator or a delegate`); continue; }
     if (r.type === 'fast-lane' && activeClaim(valid, legacy).claim?.actor.id === r.actor.id) { skip(r, 'the implementer cannot select the fast lane'); continue; }
     if (r.type === 'fast-lane' && r.attestation === 'observable' && (activeClaim(valid, legacy).claim || activeClaim(valid, legacy).released)) { skip(r, 'fast lane must be selected before the task is claimed or implemented'); continue; }
     if (['fast-lane', 'fast-lane-diff'].includes(r.type) && !(holds('coordinator', r) || holds('po', r))) { skip(r, `${r.actor.id} is not the coordinator or PO`); continue; }

@@ -14,7 +14,7 @@ import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { GRILLS, childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
 import { CLOSED, CLOSE_KINDS, STAGE, activeClaim, approves, asker, buildModel, countedReceipts, delegated, deriveTask, directGaps, ended, guardInput, makeActor, matchesResponsibility, ownerWide, rejectsAll, snapshotFile, stageGuard, taskObservations, validateReceipt, versionContinues, versionSnapshot } from './lib/state.mjs';
-import { nextStep } from './lib/next-step.mjs';
+import { APART, COMBINE, NAMES, RECORDING, ROLES, nextStep } from './lib/next-step.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from './lib/recheck.mjs';
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, callJev, codeFilesAt, improvementAnswers, improvementRequest, judgeCause, oneLine, requestSize, scrub, timeoutFrom } from './lib/jev.mjs';
@@ -543,10 +543,12 @@ function appendNote(raw, line) {
   return `${before}${before.endsWith('\n') ? '' : '\n'}${line}\n${text.slice(b)}`;
 }
 
-// The coordinator's goal-fit line in a task's Implementation Notes, as `goal-fit` writes it; a line typed by hand may
-// lack the date.
-const hasGoalFit = (t) => /^(?:- \d{4}-\d{2}-\d{2}: )?Goal fit \(coordinator\): /m.test(t.sections.notes ?? '');
+// The coordinator's goal fit counts only as the receipt `goal-fit` records beside its note line. A line typed into the
+// notes by hand (hb task save) does not count, and hb task lesson refuses a line that starts with the marker.
+const GOAL_FIT_LINE = /^(?:- \d{4}-\d{2}-\d{2}: )?Goal fit \(coordinator\):/i;
+const hasGoalFit = (model, id) => countedReceipts(model, id).valid.some((r) => r.type === 'goal-fit');
 const goalFitHow = (id) => `hb task goal-fit ${id} yes|partly|no "<reason>" --as <coordinator>`;
+const goalFitMissingText = (id) => `${id} has no goal-fit record (a line typed into the notes, or one an older hb wrote, does not count); its coordinator records one with: ${goalFitHow(id)}`;
 
 // Test seam, unset in every real run: HB_JEV_HOLD lists the points where a command stops ("lease", before it publishes its
 // lease; "ask", before it calls Jev). At each listed point it says so on stderr and blocks reading its stdin until a newline
@@ -889,8 +891,8 @@ function stepView(model, id, actor) {
     po: t.meta.po, owner: t.meta.owner, coordinator: t.meta.coordinator, implementer: t.meta.implementer, claimant: d.claim?.actor.id ?? null,
     waits: gate('IMPLEMENTING')?.reasons.find((r) => r.startsWith('dependency')) ?? null, openTask: d.open.task.length > 0, openCode: d.open.code.length > 0,
     onlyPo: gate('READY')?.reasons.length === 1 && gate('READY').reasons[0] === 'no PO approval for the current version',
-    goalFit: hasGoalFit(t), reviewNeed: gate('VERIFY')?.reasons[0] ?? null, integration, version: d.version,
-    verify: verify?.file ?? null, integrated: verify?.integrated ?? null, peers, nextReady,
+    goalFit: hasGoalFit(model, id), reviewNeed: gate('VERIFY')?.reasons[0] ?? null, integration, version: d.version,
+    verify: verify?.file ?? null, integrated: verify?.integrated ?? null, peers, nextReady, file: t.file ? `backlog/${t.file}` : null,
   };
 }
 
@@ -937,8 +939,9 @@ function startOf(model, actor) {
   let defaults = {};
   try { defaults = roleDefaults(model.files); } catch { /* an invalid setting names nobody */ }
   const named = Object.fromEntries(['coordinator', 'po', 'owner', 'implementer'].map((role) => [role, [...new Set([...open.map((t) => t.meta[role]), defaults[role]].filter(Boolean))]]));
-  const base = { project: projectFacts(), ledger: model.commit, actor: actor?.id ?? null, named, never: NEVER };
-  if (!actor) return { ...base, roles: null, next: null, also: [], load: ['hb-delivery (the stages and gates)'] };
+  const noneNamed = Object.values(named).every((names) => !names.length);
+  const base = { project: projectFacts(), ledger: model.commit, actor: actor?.id ?? null, named, noneNamed, never: NEVER };
+  if (!actor) return { ...base, roles: null, next: null, also: [], required: ['hb-guide'], missingSkills: [], load: ['hb-delivery (the stages and gates)'] };
   const settings = parallelSettings(model.hb);
   const holders = pathHolders(model);
   const rank = new Map(proposalOrder(model).map((p, i) => [p.task.id, i]));
@@ -959,10 +962,55 @@ function startOf(model, actor) {
   };
   const [first] = mine;
   const also = mine.slice(1).filter(({ v }) => !first.v.peers.includes(v.id)).map(({ v }) => ({ task: v.id, stage: v.stage }));
-  const load = ['hb-delivery (the stages and gates)', ...(roles.coordinator || roles.defaults.includes('coordinator') ? ['hb-coordinator (your duties)', 'hb-batch (several tasks at once)'] : []),
-    ...(roles.claims.length || roles.build ? ['hb-testing (tests)'] : []), 'hb-review (when you review a change you did not build)'];
-  return { ...base, roles, next: first ? { task: first.v.id, stage: first.v.stage, lines: first.step.lines } : null, also, load };
+  // hb-guide first for everyone, then the required skill of every role the actor holds.
+  const holds = (role) => roles[role] > 0 || roles.delegations.includes(role) || roles.defaults.includes(role);
+  const builds = roles.claims.length > 0 || roles.build > 0 || (!!defaults.implementer && matchesResponsibility(actor, defaults.implementer));
+  // Only the skills this project's active release installed are named; a role skill it lacks is said to be missing.
+  const wanted = Object.entries(ROLE_SKILLS).filter(([role]) => (role === 'implementer' ? builds : holds(role))).map(([, skill]) => skill);
+  const required = ['hb-guide', ...wanted.filter(installedSkill)];
+  const missingSkills = wanted.filter((skill) => !installedSkill(skill));
+  const load = ['hb-delivery (the stages and gates)', ...(holds('coordinator') ? ['hb-batch (several tasks at once)'] : []),
+    ...(builds ? ['hb-testing (tests)'] : []), 'hb-review (when you review a change you did not build)'];
+  return { ...base, roles: { ...roles, implementer: builds }, next: first ? { task: first.v.id, stage: first.v.stage, lines: first.step.lines } : null, also, required, missingSkills, load };
 }
+
+// Whether the project's active release installed a skill, on either surface: the CLI may know skills the project's
+// release does not have yet, and names only what the project has.
+const installedSkill = (name) => [`.claude/skills/hb-delivery/skills/${name}`, `.agents/skills/${name}`, `.claude/skills/${name}`]
+  .some((dir) => fs.existsSync(path.join(call.project, dir, 'SKILL.md')));
+
+// The skill every holder of a role loads; a reviewer, which the ledger does not name, loads hb-review.
+const ROLE_SKILLS = { coordinator: 'hb-coordinator', po: 'hb-po', owner: 'hb-owner', implementer: 'hb-implementer' };
+
+// The one role table: what each role decides, who may hold it, what may be combined and what stays apart (also in the
+// generated guide and the hb-delivery skill).
+// A task with no PO: the person sets it, as themselves; an agent shows the line (RECORDING).
+const EMPTY_PO = (id) => `its product owner, a person, sets po in the task file and saves it as themselves (hb task save ${id} --as human:<name>); an agent never writes a person's name into a role, and shows the person this line`;
+
+// The role table and the naming and recording rules: one text (lib/next-step.mjs), the same in every place that says it.
+const ROLE_TABLE = [
+  'roles:',
+  ...ROLES.map(([role, decides, holder]) => `  ${role}: ${decides}; ${holder}`),
+  `  ${COMBINE}`,
+  `  ${APART}`,
+  `  ${NAMES}`,
+];
+// What a newcomer does when nobody holds a role: ask the person, then the person records the roles.
+const ROLE_SETUP = [
+  'ask the person you work for who the product owner and the owner are and whether you are the coordinator, the implementer or both',
+  '  usual set-ups: one agent coordinates and builds while a person is owner and product owner and may delegate po to it; or a team of agents with a person as owner',
+  RECORDING,
+  'the lines for the person, one per role:',
+  '  hb task role-default po human:<name> --channel "<their words and where>" --as human:<name>',
+  '  hb task role-default owner human:<name> --channel "<their words and where>" --as human:<name>',
+  '  hb task role-default coordinator <host>:<name> --channel "<their words and where>" --as human:<name>',
+  '  hb task role-default implementer pool:agents --as human:<name>',
+];
+// Where a project adapts the harness to itself; shipped workflows and components stay as they are.
+const ADAPT = [
+  'adapt the project: the checks are `checks` in harness.json, the model set is `modelSet` there (or a workflow-models.yaml beside it); after such an edit run hb build --bump patch, then hb apply (before the first activation, hb apply alone)',
+  '  builds at once: the person runs hb task set parallel.max <n> --as human:<name>; shipped workflows and components are not edited: add your own with hb component add <id> workflows --local <dir>',
+];
 
 const whoText = (r) => [
   r.coordinator && `coordinator of ${r.coordinator} open task(s)`, r.po && `PO of ${r.po}`, r.owner && `owner of ${r.owner}`,
@@ -975,18 +1023,34 @@ function startText(s) {
   const lines = [`hb start: ${s.project.name}, release ${s.project.release}`,
     `goal: ${s.project.goal ?? 'none written yet; the coordinator writes it at the head of docs/goals.md'}`,
     ...(s.project.goals.length ? [`goals: ${s.project.goals.join('; ')}`] : [])];
+  const roleless = !s.actor || s.required.length + s.missingSkills.length === 1;
+  if (s.noneNamed) lines.push(...ROLE_TABLE, 'nobody holds a role yet:', ...ROLE_SETUP.map((l) => (l.startsWith('  ') ? l : `  ${l}`)), ...ADAPT);
   if (!s.actor) {
-    lines.push('you: not named yet. Every command that writes names you with --as <host>:<name>; take the name the ledger gives your role:',
+    lines.push('you: not named yet. Every command that writes names you with --as <host>:<name>.', `  ${NAMES}`, 'the backlog names:',
       ...Object.entries(s.named).map(([role, names]) => `  ${role}: ${names.join(', ') || 'none'}`),
-      '  a builder the ledger does not name picks a new name, such as codex:worker-1, for tasks open to pool:agents',
+      ...(s.noneNamed ? [] : ['  ask the person you work for which of these you are; never pick your own name or role']),
       'next:', '  hb start --as <host>:<name>');
   } else {
     lines.push(`you: ${s.actor}: ${whoText(s.roles)}`);
+    // No role here while others hold roles: what to ask, and the commands that give this actor a role.
+    if (roleless && !s.noneNamed) {
+      lines.push(...ROLE_TABLE, `  ${ROLE_SETUP[0]}`, `  ${RECORDING}`, '  the person, for the roles new tasks get:',
+        `    hb task role-default <role> ${s.actor} --channel "<their words and where>" --as human:<name>`,
+        '  or the person who holds a role, for one task or all (*):',
+        `    hb task delegate <id|*> --role po|owner|coordinator --delegate ${s.actor} --channel "<their words and where>" --as <holder>`);
+    }
+    if (s.roles.po || s.roles.delegations.includes('po') || s.roles.defaults.includes('po')) {
+      lines.push('your decisions as product owner: approve READY (hb task ready), decline a version (ready --decline), change scope (hb task scope-change), delegate (hb task delegate), close what the project will not do (hb task close) and bring it back (hb task reopen)');
+    }
     if (s.next) lines.push(`next, for ${s.next.task} at ${s.next.stage}:`, ...s.next.lines.map((l) => `  ${l}`));
-    else lines.push('next: nothing waits on you now', `  hb brief shows every task and run; hb task new "<title>" --as ${s.actor} adds work`);
+    else if (!roleless) lines.push('next: nothing waits on you now', `  hb brief shows every task and run; hb task new "<title>" --as ${s.actor} adds work`);
     if (s.also.length) lines.push(`also yours: ${s.also.slice(0, 8).map((a) => `${a.task} ${a.stage}`).join(', ')}${s.also.length > 8 ? `, and ${s.also.length - 8} more` : ''}`);
   }
-  lines.push('never:', ...s.never.map((l) => `  - ${l}`), `load: ${s.load.join('; ')}`,
+  const roleSkills = Object.values(ROLE_SKILLS).filter(installedSkill);
+  lines.push('never:', ...s.never.map((l) => `  - ${l}`),
+    roleless ? `load: hb-guide first${roleSkills.length ? `; once the person names your role, that role's skill: ${roleSkills.join(', ')}` : ''} (hb-review to review a change you did not build)`
+      : `load (required for your role): ${s.required.join(', ')}; also ${s.load.join('; ')}`,
+    ...(s.missingSkills.length ? [`this project's release ${s.project.release} does not have ${s.missingSkills.join(', ')} yet: the coordinator${s.named.coordinator.length ? ` (${s.named.coordinator.join(', ')})` : ''} gets ${s.missingSkills.length > 1 ? 'them' : 'it'} with hb upgrade --bump patch; then run hb start --as ${s.actor} again`] : []),
     'more: hb brief (runs, releases, every task); hb task status <id> (what a task still needs); hb help <command>');
   return lines.join('\n');
 }
@@ -1010,7 +1074,7 @@ const RECORD_EXAMPLES = {
   'dependency-override': { dependency: 'DH-1', reason: 'why the override is needed' },
 };
 const RECORD_EXAMPLE_TYPES = Object.keys(RECORD_EXAMPLES).join(', ');
-const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'interpretation', 'close', 'reopen', 'direct'];
+const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'interpretation', 'close', 'reopen', 'direct', 'goal-fit'];
 
 // --- refreshing a task branch after a release ---
 
@@ -1071,35 +1135,58 @@ const commands = {
     assertCheckoutFree(call.project);
     const base = fetchLedger(call.project);
     // A dry run on an existing ledger goes through write(), which reports it unchanged and creates no checkout.
-    if (!base || opts.dryRun) {
+    // So does a --prefix that differs from the ledger's: write() decides on a fresh read whether it still can apply.
+    const differs = base && !opts.dryRun && opts.prefix !== undefined && (load({ ...opts, noFetch: true }).config.task_prefix ?? 'TASK') !== opts.prefix;
+    if (!base || opts.dryRun || differs) {
       if (opts.adopt && !base) return print(opts, { ledger: null }, 'no ledger on origin; nothing to adopt');
       const actor = makeActor(opts, call.env);
-      const prefix = opts.prefix ?? 'TASK';
-      write(opts, actor, (model) => (model.commit ? null : {
-        message: 'Create the backlog',
-        changes: [
-          ['config.yml', `${stringifyYaml({ task_prefix: prefix })}\nstatuses: [${[...STATUSES, CLOSED].join(', ')}]\ndefault_status: IDEA\nremote_operations: false\ncheck_active_branches: false\n`],
-          ['hb.json', `${JSON.stringify({ leaseHours: 24, staleDays: 14, maxRunChars: 40000, integration: 'main' }, null, 2)}\n`],
-          ['tasks/.keep', ''],
-        ],
-      }));
+      let kept = null;
+      write(opts, actor, (model, files) => {
+        if (model.commit) {
+          if (opts.prefix === undefined || (model.config.task_prefix ?? 'TASK') === opts.prefix) return null;
+          if (model.tasks.size) { kept = model.config.task_prefix ?? 'TASK'; return null; }
+          const line = stringifyYaml({ task_prefix: opts.prefix }).trim();
+          const config = files.get('config.yml') ?? '';
+          return { message: `Set the task prefix to ${opts.prefix}`, changes: [['config.yml', /^task_prefix:.*$/m.test(config) ? config.replace(/^task_prefix:.*$/m, () => line) : `${line}\n${config}`]] };
+        }
+        return {
+          message: 'Create the backlog',
+          changes: [
+            ['config.yml', `${stringifyYaml({ task_prefix: opts.prefix ?? opts.initialPrefix ?? 'TASK' })}\nstatuses: [${[...STATUSES, CLOSED].join(', ')}]\ndefault_status: IDEA\nremote_operations: false\ncheck_active_branches: false\n`],
+            ['hb.json', `${JSON.stringify({ leaseHours: 24, staleDays: 14, maxRunChars: 40000, integration: 'main' }, null, 2)}\n`],
+            ['tasks/.keep', ''],
+          ],
+        };
+      });
+      if (kept) out('stderr', `note: the ledger already holds tasks, so its prefix stays ${kept}; --prefix ${opts.prefix} was not applied\n`);
     }
     const checkout = ensureCheckout(call.project);
     print(opts, { ledger: tip(call.project), checkout }, `ledger ${tip(call.project)?.slice(0, 12)}; checkout ${checkout}`);
+    // The roles come next: a person names them; hb start shows the table and the commands that record them. A ledger
+    // whose roles are set already (an adopted one) needs no question.
+    if (!opts.json && !opts.out) {
+      let set = false;
+      try { const m = loadLocal(opts); let d = {}; try { d = roleDefaults(m.files); } catch { /* none valid */ } set = Object.keys(d).length > 0 || [...m.tasks.values()].some((t) => t.meta.po || t.meta.coordinator); } catch { /* no ledger to read */ }
+      out('stdout', set ? 'next: hb start --as <host>:<name> shows who holds which role and your next command\n'
+        : 'next: ask the person you work for who the product owner and owner are and whether you coordinate, build or both\nnext: hb start --as <host>:<name> shows the four roles and the commands that record them\n');
+    }
   },
 
   'role-default'(opts) {
     const actor = makeActor(opts, call.env);
     if (actor.kind !== 'human' || !/^human:\S+$/.test(actor.id)) throw new Error('only a human may change role defaults');
-    if (Object.keys(opts).some((key) => !['_', 'stage', 'claim', 'image', 'as', 'clear', 'json'].includes(key)) || opts.stage.length || opts.claim.length || opts.image.length || !ROLE_DEFAULTS.includes(opts._[0]) || (opts.clear ? opts._.length !== 1 : opts._.length !== 2 || !opts._[1].trim() || /[\r\n]/.test(opts._[1]))) throw new Error('usage: role-default <role> <value> | <role> --clear --as human:<name>');
+    if (Object.keys(opts).some((key) => !['_', 'stage', 'claim', 'image', 'as', 'clear', 'json', 'channel'].includes(key)) || opts.stage.length || opts.claim.length || opts.image.length || !ROLE_DEFAULTS.includes(opts._[0]) || (opts.clear ? opts._.length !== 1 : opts._.length !== 2 || !opts._[1].trim() || /[\r\n]/.test(opts._[1]))) throw new Error('usage: role-default <role> <value> [--channel "<the person\'s words>"] | <role> --clear --as human:<name>');
+    // A person's name goes into a role only on that person's words; the commit message keeps them.
+    if (!opts.clear && /^human:/.test(opts._[1]) && !String(opts.channel ?? '').trim()) throw new Error(`role-default ${opts._[0]} ${opts._[1]} names a person: add --channel "<their words and where they said them>"`);
     const res = write(opts, actor, (model, files) => {
       const defaults = roleDefaults(files);
       if (opts.clear) delete defaults[opts._[0]]; else defaults[opts._[0]] = opts._[1];
       let config = (files.get('config.yml') ?? '').replace(/^role_defaults:\s*\n(?:[ \t]+[^\n]*\n?)*/m, '');
       if (Object.keys(defaults).length) config = config.replace(/\n?$/, '\n') + 'role_defaults:\n' + stringifyYaml(defaults).split('\n').map((line) => `  ${line}`).join('\n') + '\n';
-      return { message: `Role default ${opts._[0]}`, changes: [['config.yml', config]] };
+      return { message: `Role default ${opts._[0]}${opts.channel ? ` (${String(opts.channel).trim()})` : ''}`, changes: [['config.yml', config]] };
     });
     print(opts, { ledger: res.commit }, `updated role default ${opts._[0]}`);
+    if (!opts.json && !opts.out) out('stdout', 'next: new tasks get these roles; hb start --as <host>:<name> shows who holds what\n');
   },
 
   new(opts) {
@@ -1133,8 +1220,10 @@ const commands = {
     }
     const description = opts.description === undefined ? undefined : String(opts.description);
     const actor = makeActor(opts, call.env);
+    let applied = {};
     const res = write(opts, actor, (model, files) => {
       const defaults = roleDefaults(files);
+      applied = Object.fromEntries(Object.entries(defaults).filter(([role]) => opts[role] === undefined));
       const prefix = model.config.task_prefix ?? 'TASK';
       const ids = [...model.tasks.keys()].map((id) => Number(id.split('-').pop())).filter(Number.isFinite);
       const n = Math.max(0, ...ids) + 1;
@@ -1146,6 +1235,13 @@ const commands = {
       return { message: `New ${id}`, result: id, changes: [[`tasks/${taskFileName(id, title)}`, renderSkeleton(meta, description)]] };
     });
     print(opts, { id: res.result, ledger: res.commit }, `created ${res.result}`);
+    // Text only: where the file is and which roles the project's defaults filled in.
+    if (!opts.json && !opts.out) {
+      const file = res.after?.tasks.get(res.result)?.file;
+      if (file) out('stdout', `file: backlog/${file}\n`);
+      const roles = Object.entries(applied).map(([role, value]) => `${role} ${value}`);
+      if (roles.length) out('stdout', `roles from the project's defaults: ${roles.join(', ')}\n`);
+    }
     printNext(opts, [res.result], actor, res.after);
   },
 
@@ -1318,6 +1414,7 @@ const commands = {
       return print(opts, { id: res.result, created: true, ledger: res.commit }, `created ${res.result}`);
     }
     const id = opts.task;
+    if (GOAL_FIT_LINE.test(text)) throw new Error(`a "Goal fit (coordinator):" line is the coordinator's and only its own command records it: ${goalFitHow(id)}`);
     const date = (opts.now ?? new Date().toISOString()).slice(0, 10);
     const res = write(opts, actor, (model) => {
       const t = task(model, id);
@@ -1336,11 +1433,17 @@ const commands = {
     const date = (opts.now ?? new Date().toISOString()).slice(0, 10);
     const res = write(opts, actor, (model) => {
       const t = task(model, id);
-      if (model.derived(id).stage === 'DONE') throw refuse(`${id} is DONE; a goal-fit line is for a task not yet delivered`);
+      const d = model.derived(id);
+      if (d.stage === 'DONE') throw refuse(`${id} is DONE; a goal-fit line is for a task not yet delivered`);
+      // A receipt written while the task is closed or paused would not count (validReceipts), so none is written.
+      if (d.stage === CLOSED) throw refuse(`${id} is closed; a goal fit counts only after hb task reopen ${id} --channel "<words>" --as <po>`);
+      if (d.condition === 'PAUSED') throw refuse(`${id} is paused; a goal fit counts only after its PO resumes it with hb task resume ${id} --channel "<words>" --as <po>`);
       // A task that names no coordinator yet, such as a new idea, takes the line from any writer.
       const valid = [...(model.receipts.get('*') ?? []), ...countedReceipts(model, id).valid];
       if (t.meta.coordinator && actor.id !== t.meta.coordinator && !delegated(valid, 'coordinator', actor, t)) throw refuse(`${actor.id} may not assess ${id}; only its coordinator (${t.meta.coordinator}) or a delegate recorded for that role may`);
-      return { message: `Goal fit for ${id}`, result: t.version, changes: [[t.file, appendNote(t.raw, `- ${date}: Goal fit (coordinator): ${verdict}, ${reason}`)]] };
+      // The receipt is what ready and the goalFit field count; the line is what a reader of the task sees.
+      return { message: `Goal fit for ${id}`, result: t.version, changes: [[t.file, appendNote(t.raw, `- ${date}: Goal fit (coordinator): ${verdict}, ${reason}`)],
+        newReceipt('goal-fit', id, { taskVersion: t.version, verdict, reason }, actor, 'coordinator')] };
     });
     print(opts, { id, verdict, version: res.result, ledger: res.commit }, `goal fit noted on ${id}`);
     printNext(opts, [id], actor, res.after);
@@ -1402,6 +1505,7 @@ const commands = {
     }, saved);
     if (res.viewed.has(id)) out('stderr', `note: ${id}: the ticks and Final Summary record were set from the owner's acceptance in the ledger, not as saved\n`);
     print(opts, { id, version: res.result ?? null, ledger: res.commit, unchanged: !!res.unchanged }, res.unchanged ? `${id} unchanged` : `saved ${id}`);
+    if (!res.unchanged) printNext(opts, [id], actor, res.after ?? undefined);
   },
 
   record(opts) {
@@ -1871,7 +1975,7 @@ const commands = {
       if (actor.id !== t.meta.po && !delegated([...globals, ...countedReceipts(model, id).valid], 'po', actor, t)) {
         throw refuse(t.meta.po
           ? `${actor.id} may not decide ${id}; only the PO (${t.meta.po}) or a delegate it recorded may`
-          : `${actor.id} may not decide ${id}; the PO field is empty, so set po in the task file and run hb task save ${id}`);
+          : `${actor.id} may not decide ${id}; the PO field is empty: ${EMPTY_PO(id)}`);
       }
       if (model.derived(id).stage === CLOSED) throw refuse(`${id} is closed; a PO decision counts only after hb task reopen ${id} --channel "<words>" --as <po>`);
       if (model.derived(id).condition === 'PAUSED') throw refuse(`${id} is paused; a PO decision counts only after the task is resumed`);
@@ -1883,8 +1987,8 @@ const commands = {
       if (!opts.decline && finding.message && finding.enforcement === 'refuse') throw refuse(`${id} ${finding.message}`);
       if (!opts.decline) sizeWarning = finding.message;
       // An approval without the coordinator's goal-fit line is warned about, or refused when hb.json says goalFit "required".
-      goalFitMissing = !opts.decline && !hasGoalFit(t);
-      if (goalFitMissing && model.hb.goalFit === 'required') throw refuse(`${id} has no goal-fit line; its coordinator records one with: ${goalFitHow(id)}`);
+      goalFitMissing = !opts.decline && !hasGoalFit(model, id);
+      if (goalFitMissing && model.hb.goalFit === 'required') throw refuse(goalFitMissingText(id));
       // An approval must leave the task READY; the check reads the gate on the model the write would produce. That gate
       // no longer lists findings recorded before this approval, so the open findings are read before it is written.
       const listed = model.derived(id).open.task;
@@ -1897,7 +2001,7 @@ const commands = {
       return { message: `PO decision on ${id}`, check, changes: [newReceipt('po-decision', id, { outcome: opts.decline ? 'decline' : 'approve', taskVersion: t.version, channel: opts.channel }, actor, 'po')] };
     });
     if (sizeWarning) out('stderr', `warning: ${id} ${sizeWarning}\n`);
-    if (goalFitMissing) out('stderr', `warning: ${id} has no goal-fit line; its coordinator records one with: ${goalFitHow(id)}\n`);
+    if (goalFitMissing) out('stderr', `warning: ${goalFitMissingText(id)}\n`);
     if (observations.length) out('stderr', `note: ${id}: ${observationLines(observations).join('\n')}\n`);
     commands.status({ ...opts, _: [id], noFetch: true, ledgerCommit: res.commit });
     printNext(opts, [id], actor, res.after);
@@ -2169,6 +2273,7 @@ const commands = {
       return { message: `PO closes ${ids.join(', ')} (${opts.kind})`, changes: [...ids.map((id) => newReceipt('close', id, fields, actor, 'po')), ...board] };
     });
     print(opts, { ids, kind: opts.kind, ledger: res.commit }, `closed ${ids.join(', ')} as ${opts.kind}`);
+    if (!opts.json && !opts.out) out('stdout', `next: to bring ${ids.length > 1 ? 'them' : 'it'} back at the stage ${ids.length > 1 ? 'each' : 'it'} had: hb task reopen ${ids.join(' ')} --channel "<the PO's words and where>" --as ${actor.id}\n`);
   },
 
   // The PO reopens closed tasks: each returns to the stage it had.
@@ -2369,7 +2474,7 @@ const commands = {
     const row = (t, depth) => {
       const d = model.derived(t.id);
       return { id: t.id, title: t.meta.title, stage: d.stage, condition: d.condition, ordinal: t.meta.ordinal ?? null, claimant: d.claim?.actor.id ?? null,
-        parent: d.parent, children: d.children.map((c) => c.id), goalFit: hasGoalFit(t), depth, done: d.children.filter((c) => c.stage === 'DONE').length, ...(d.route && { route: d.route }) };
+        parent: d.parent, children: d.children.map((c) => c.id), goalFit: hasGoalFit(model, t.id), depth, done: d.children.filter((c) => c.stage === 'DONE').length, ...(d.route && { route: d.route }) };
     };
     // Without --status: top-level tasks by ordinal, each parent followed by its children. With it: leaf tasks only, flat.
     const tree = (t, depth) => [row(t, depth), ...(model.children.get(t.id) ?? []).flatMap((c) => tree(model.tasks.get(c), depth + 1))];
@@ -2628,7 +2733,14 @@ const commands = {
     const claims = [...model.tasks.keys()].sort().map((id) => ({ id, d: model.derived(id), lease: model.lease(id) })).filter((x) => x.d.claim).map(({ id, d, lease }) => ({
       task: id, actor: d.claim.actor, branch: d.claim.branch, paths: d.claim.paths, since: d.claim.at, lastActivity: lease?.lastActivity ?? null, expires: lease?.expires ?? null, expired: lease?.expired ?? false, legacy: d.claim.legacy,
     }));
-    print(opts, { ledger: model.commit, now: model.now, claims }, (x) => x.claims.map((c) => `${c.task.padEnd(8)} ${c.actor.id.padEnd(24)} since ${c.since}${c.expired ? ' EXPIRED' : ''} last ${c.lastActivity ?? '-'} ${c.branch ?? ''}`).join('\n') || 'no active claims');
+    // Who holds each role: the names on open tasks and the defaults new tasks get.
+    const open = openTasks(model).filter((t) => !model.children.has(t.id));
+    let defaults = {};
+    try { defaults = roleDefaults(model.files); } catch { /* an invalid setting names nobody */ }
+    const roles = Object.fromEntries(['po', 'owner', 'coordinator', 'implementer'].map((role) => [role, { tasks: [...new Set(open.map((t) => t.meta[role]).filter(Boolean))], default: defaults[role] ?? null }]));
+    const roleLines = Object.entries(roles).map(([role, r]) => `  ${role.padEnd(12)} on open tasks: ${r.tasks.join(', ') || 'none'}; default for new tasks: ${r.default ?? 'none'}`);
+    print(opts, { ledger: model.commit, now: model.now, claims, roles }, (x) => [x.claims.map((c) => `${c.task.padEnd(8)} ${c.actor.id.padEnd(24)} since ${c.since}${c.expired ? ' EXPIRED' : ''} last ${c.lastActivity ?? '-'} ${c.branch ?? ''}`).join('\n') || 'no active claims',
+      'roles', ...roleLines, ...(Object.values(roles).every((r) => !r.tasks.length && !r.default) ? ['  nobody holds a role yet: hb start --as <host>:<name> shows what to ask the person and the commands that record it'] : [])].join('\n'));
   },
 
   history(opts) {
@@ -2672,7 +2784,7 @@ const commands = {
     const model = load(opts);
     const commit = model.commit;
     const problems = [...model.errors];
-    const warnings = [];
+    const warnings = [...(model.newer ?? [])];
     if (git(call.project, ['rev-list', '--merges', '--count', commit]).out !== '0') problems.push('ledger has merge commits');
     const changed = git(call.project, ['log', '--format=', '--name-status', '--diff-filter=MDR', commit, '--', 'receipts', 'versions']).out;
     if (changed) problems.push(`receipts or versions were modified or deleted:\n${changed}`);
@@ -2833,7 +2945,7 @@ function poDecides(model, id, actor, verb) {
   if (actor.id !== t.meta.po && !delegated([...(model.receipts.get('*') ?? []), ...countedReceipts(model, id).valid], 'po', actor, t)) {
     throw refuse(t.meta.po
       ? `${actor.id} may not ${verb} ${id}; only the PO (${t.meta.po}) or a delegate it recorded may`
-      : `${actor.id} may not ${verb} ${id}; the PO field is empty, so set po in the task file and run hb task save ${id}`);
+      : `${actor.id} may not ${verb} ${id}; the PO field is empty: ${EMPTY_PO(id)}`);
   }
   return model.derived(id);
 }
@@ -2961,7 +3073,8 @@ function rewrites() {
 
 const HELP = `usage: task.mjs <command> [args]
   docs refresh [--commit ref]          refresh the browser documents
-  init [--prefix DH] [--adopt]         create or adopt the ledger and the backlog/ checkout
+  init [--prefix DH] [--initial-prefix DH] [--adopt]
+                                       create or adopt the ledger and the backlog/ checkout; --prefix sets it while the ledger holds no task, --initial-prefix only when creating
   new --batch FILE --as ACTOR --json    create tasks in one ledger write from a JSON array of {title, description?}
   new <title> [--source-task ID] [--priority high|medium|low] [--po A] [--owner A] [--coordinator A] [--implementer A] | save <id>
                                        add a task, its roles set by flags or project defaults; commit your edit of backlog/tasks/<file>
@@ -2981,6 +3094,8 @@ const HELP = `usage: task.mjs <command> [args]
                                        read only: one screen that starts work: the goal, your roles, your next command
   next-step <id>... [--as ACTOR] [--json]  read only: each task's next step for the actor, as every write prints it
   help [<command>]                     this text, or one command's lines and an example
+  role-default <role> human:<name> --channel "<their words>" --as human:<name>
+                                       a person's name goes into a role default only with that person's words
   path-ownership <id> <path...> [--json]  current advisory path ownership; a file, a folder such as src/ or ./src, or '.' for the root; no reservation or authority
   paths <id> <path...> [--json]        replace only the paths of a groomed, READY or claimed task (coordinator or PO);
                                        one path-change receipt lets its grills, rechecks, READY approvals and claim keep counting
@@ -3048,6 +3163,8 @@ Every write needs --as <host:name> (or HB_ACTOR); optional --session, --model.
 const EXAMPLES = {
   start: 'hb task start --as claude:coordinator',
   'next-step': 'hb task next-step APP-3 --as codex:worker-1',
+  'role-default': 'hb task role-default po human:pat --channel "chat 2026-11-11: I am the product owner" --as human:pat',
+  who: 'hb task who',
   new: 'hb task new "Rate-limit the export endpoint" --as claude:coordinator',
   save: 'hb task save APP-3 --as claude:coordinator',
   'goal-fit': 'hb task goal-fit APP-3 yes "G1: it removes a wait every build has" --as claude:coordinator',

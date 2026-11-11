@@ -1,5 +1,8 @@
 # Hornbook
 
+`hb brief` (also `--json`) shows evidence and guidance for the active release’s harness-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
+
+
 <img src="docs/assets/logo.png" alt="Hornbook hb monogram inspired by a handled hornbook" width="96">
 
 ![Hornbook delivery flow: groom, build, review, integrate, verify, accept](docs/assets/hero.png)

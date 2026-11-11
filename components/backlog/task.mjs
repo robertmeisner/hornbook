@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CHECKLIST, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, assertCheckoutFree, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, gitPath, isLockRace, lockRetry, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
-import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
+import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { GRILLS, childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
 import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, STAGE, activeClaim, approves, asker, buildModel, countedReceipts, delegated, deriveTask, directGaps, ended, guardInput, makeActor, matchesResponsibility, ownerOf, ownerWide, rejectsAll, roleDefaults, snapshotFile, stageGuard, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines } from './lib/next-step.mjs';
@@ -1016,8 +1016,39 @@ const ROLE_TABLE = [
 // Where a project adapts the harness to itself; shipped workflows and components stay as they are.
 const ADAPT = [
   'adapt the project: the checks are `checks` in harness.json, the model set is `modelSet` there (or a workflow-models.yaml beside it); after such an edit run hb build --bump patch, then hb apply (before the first activation, hb apply alone)',
-  '  builds at once: the person runs hb task set parallel.max <n> --as human:<name>; shipped workflows and components are not edited: add your own with hb component add <id> workflows --local <dir>',
+  '  builds at once: the owner (a person, or the agent that is the owner) runs hb task set parallel.max <n> --channel "<why>" --as <owner>; shipped workflows and components are not edited: add your own with hb component add <id> workflows --local <dir>',
 ];
+
+// Who may change a harness setting (DH-714): a person; the owner when it is an agent (config.yml role_defaults); a
+// ledger-wide owner delegate (a person's delegation, scope "*"). The two shared-file lists also admit the coordinator and
+// product owner defaults and a ledger-wide PO delegate; fastLane stays open to a ledger-wide delegate of any role and
+// pumpConfirm to a ledger-wide PO delegate. Returns { person } or { via }, the words the commit carries, or null.
+const SHARED_LISTS = ['parallel.additive', 'parallel.exclusive'];
+function settingVia(model, defaults, actor, key) {
+  if (actor.kind === 'human' && actor.id.startsWith('human:')) return { person: true };
+  const roles = ['owner', ...(SHARED_LISTS.includes(key) ? ['coordinator', 'po'] : [])];
+  const role = roles.find((r) => defaults[r] === actor.id);
+  if (role) return { via: `as the ${role} default` };
+  const wide = (model.receipts.get('*') ?? []).find((r) => r.type === 'delegation' && r.scope === '*' && r.delegate === actor.id && r.actor?.kind === 'human'
+    && (key === 'fastLane' || r.role === 'owner' || (r.role === 'po' && (SHARED_LISTS.includes(key) || key === 'pumpConfirm'))));
+  return wide ? { via: `by delegation ${wide.file} (${wide.role}, every task)` } : null;
+}
+// The refusal names who may change the key and the command.
+const settingRefusal = (defaults, actor, key) => {
+  const shared = SHARED_LISTS.includes(key);
+  const delegate = shared || key === 'pumpConfirm' ? 'owner or PO' : key === 'fastLane' ? '' : 'owner';
+  const who = ['a person', `the owner (${defaults.owner || 'none named'})`,
+    ...(shared ? [`the coordinator (${defaults.coordinator || 'none'}) or product owner (${defaults.po || 'none'}) default`] : []),
+    `a ledger-wide ${delegate ? `${delegate} ` : ''}delegate`];
+  return refuse(`${actor.id} may not change ${key === 'role-default' ? 'a role default' : key}: it is changed by ${who.join(', ')}: hb task ${key === 'role-default' ? 'role-default <role>=<value>' : `set ${key} <value>`} --channel "<why>" --as <one of them>`);
+};
+// An agent says why: its --channel text, and the role or delegation it rests on, go into the commit message.
+function settingNote(opts, actor, key, admitted) {
+  const channel = String(opts.channel ?? '').trim();
+  if (admitted.person) return channel ? ` (${channel})` : '';
+  if (!channel) throw refuse(`${actor.id} may change ${key} ${admitted.via}, but an agent gives its reason: add --channel "<why and where it was decided>"; nothing was written`);
+  return ` (${admitted.via}; channel: ${channel})`;
+}
 
 const ROLE_NAME = { po: 'product owner', owner: 'owner', coordinator: 'coordinator' };
 const whoText = (r) => [
@@ -1217,7 +1248,6 @@ const commands = {
       // themself writes under their own name, so needs no quote.
       if (value !== null && /^human:/.test(value) && value !== actor.id && !channel) throw new Error(`role-default ${role}=${value} names a person: add --channel "<their words and where they said them>"`);
     }
-    if (!human && opts.clear) throw new Error('only a person clears a role default');
     const res = write(opts, actor, (model, files) => {
       const defaults = roleDefaults(files);
       for (const [role, value] of pairs) {
@@ -1226,7 +1256,12 @@ const commands = {
         if ((agentOwner(value) && channel) || (human && !/^human:/.test(defaults.owner))) continue;
         throw refuse(`the owner role changes hands only by the owner's own command: ${defaults.owner} runs hb task role-default owner=human:<name> --channel "<their words>" --as ${defaults.owner}; ${agentOwnerHow(defaults.owner)}`);
       }
-      if (!human) {
+      // A role default is a setting: the owner (an agent, or a ledger-wide owner delegate) changes po, coordinator and
+      // implementer with --channel; the owner role itself keeps the rules below.
+      const admitted = human || pairs.some(([role]) => role === 'owner') ? null : settingVia(model, defaults, actor, 'role-default');
+      const note = admitted ? settingNote(opts, actor, 'role-default', admitted) : '';
+      if (!human && !admitted) {
+        if (opts.clear) throw settingRefusal(defaults, actor, 'role-default');
         const tasks = [...model.tasks.values()];
         // The first setup: no role default and no task that names a product owner, an owner or a coordinator.
         const unroled = !Object.keys(defaults).length && !tasks.some((t) => t.meta.po || t.meta.owner || t.meta.coordinator);
@@ -1247,7 +1282,7 @@ const commands = {
       for (const [role, value] of pairs) if (value === null) delete defaults[role]; else defaults[role] = value;
       let config = (files.get('config.yml') ?? '').replace(/^role_defaults:\s*\n(?:[ \t]+[^\n]*\n?)*/m, '');
       if (Object.keys(defaults).length) config = config.replace(/\n?$/, '\n') + 'role_defaults:\n' + stringifyYaml(defaults).split('\n').map((line) => `  ${line}`).join('\n') + '\n';
-      return { message: `Role default ${pairs.map(([r, v]) => (v === null ? `${r} cleared` : `${r}=${v}`)).join(' ')}${channel ? ` (${channel})` : ''}`, changes: [['config.yml', config]] };
+      return { message: `Role default ${pairs.map(([r, v]) => (v === null ? `${r} cleared` : `${r}=${v}`)).join(' ')}${note || (channel ? ` (${channel})` : '')}`, changes: [['config.yml', config]] };
     });
     print(opts, { ledger: res.commit }, `updated role default ${pairs.map(([r]) => r).join(', ')}`);
     if (!opts.json && !opts.out) out('stdout', 'next: tasks created from now on get these roles; tasks created before keep theirs (and an approval given stays); hb start --as <host>:<name> shows who holds what\n');
@@ -2145,17 +2180,13 @@ const commands = {
     print(opts, { ledger: model.commit, steps }, () => steps.flatMap((s) => s.lines.map((l) => `next: ${l}`)).join('\n'));
   },
 
-  // Backlog-wide settings in the ledger's hb.json. Only a person may change them (parallel.max governs spend), except
-  // fastLane, which the project's coordinator may also set.
+  // Backlog-wide settings in the ledger's hb.json. A person, the owner (an agent owner default or a ledger-wide owner
+  // delegate) changes every one; the shared-file lists also admit the coordinator and PO defaults (settingVia).
   set(opts) {
     const [key, raw] = opts._;
     if (!SETTINGS.includes(key)) throw new Error(`set changes ${SETTINGS.join(' or ')}, not ${key ?? 'nothing'}`);
-    if (raw === undefined) throw new Error('usage: set <key> <value> --as human:<name> (fastLane also --as <coordinator>, pumpConfirm also --as <ledger-wide PO delegate>)');
+    if (raw === undefined) throw new Error('usage: set <key> <value> [--channel "<why>"] --as <actor> (who may change which key: hb task help set)');
     const actor = makeActor(opts, call.env);
-    const person = actor.kind === 'human' && actor.id.startsWith('human:');
-    // fastLane alone may also be set by the project's coordinator (owner decision 2026-11-11), and pumpConfirm by a
-    // ledger-wide PO delegate; the checks are in the write below.
-    if (!person && key !== 'fastLane' && key !== 'pumpConfirm') throw new Error('only a person may change backlog settings');
     let value;
     if (['integration', 'goalFit'].includes(key) && !raw.startsWith('"')) value = raw;
     else try { value = JSON.parse(raw); } catch { throw new Error(`${key} needs a JSON value, not ${raw}`); }
@@ -2164,39 +2195,42 @@ const commands = {
     if (key === 'maxRunChars' && (!Number.isInteger(value) || value <= 0)) throw new Error('maxRunChars needs a positive integer');
     const sub = key.split('.')[1];
     const res = write(opts, actor, (model) => {
+      // Admission first, in the ledger write, so the role defaults and delegations are read from the commit written on.
+      const defaults = model.defaults ?? {};
+      const admitted = settingVia(model, defaults, actor, key);
+      if (!admitted) throw settingRefusal(defaults, actor, key);
+      const note = settingNote(opts, actor, key, admitted);
       if (key === 'maxRunChars') {
         if (model.hb.maxRunChars === value) return null;
-        return { message: `Set ${key}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, maxRunChars: value }, null, 2)}\n`]] };
+        return { message: `Set ${key}${note}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, maxRunChars: value }, null, 2)}\n`]] };
       }
       if (key === 'integration' || key === 'goalFit') {
         if (model.hb[key] === value) return null;
-        return { message: `Set ${key}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, [key]: value }, null, 2)}\n`]] };
+        return { message: `Set ${key}${note}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, [key]: value }, null, 2)}\n`]] };
       }
       if (key === 'fastLane') {
-        // The coordinator is an agent to whom a person has delegated a role for the whole ledger (scope "*").
-        const coordinator = (model.receipts.get('*') ?? []).some((r) => r.type === 'delegation' && r.scope === '*' && r.delegate === actor.id && r.actor?.kind === 'human');
-        if (!person && !coordinator) throw new Error(`only a person or the project's coordinator may change fastLane; ${actor.id} holds no ledger-wide delegation from a person`);
         const settings = fastLaneSettings({ fastLane: value });
         if (!settings.enabled && settings.reason !== 'fast lane is disabled') throw new Error(settings.reason);
         if (JSON.stringify(model.hb.fastLane) === JSON.stringify(value)) return null;
-        return { message: `Set ${key}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, fastLane: value }, null, 2)}\n`]] };
+        return { message: `Set ${key}${note}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, fastLane: value }, null, 2)}\n`]] };
       }
       if (key === 'pumpConfirm') {
         // Off by default. On, hb pump run by a task's PO or PO delegate confirms an adjudication that rejects every
         // finding and records READY; who switched it is the commit's Hb-Actor.
-        const po = (model.receipts.get('*') ?? []).some((r) => r.type === 'delegation' && r.role === 'po' && r.scope === '*' && r.delegate === actor.id && r.actor?.kind === 'human');
-        if (!person && !po) throw new Error(`only a person or a ledger-wide PO delegate may change pumpConfirm; ${actor.id} holds no PO delegation for every task from a person`);
         if (typeof value !== 'boolean') throw new Error('pumpConfirm needs true or false');
         if ((model.hb.pumpConfirm === true) === value) return null;
-        return { message: `Set ${key} to ${value}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, pumpConfirm: value }, null, 2)}\n`]] };
+        return { message: `Set ${key} to ${value}${note}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, pumpConfirm: value }, null, 2)}\n`]] };
       }
       const current = model.hb.parallel && typeof model.hb.parallel === 'object' && !Array.isArray(model.hb.parallel) ? model.hb.parallel : {};
       const next = { ...model.hb, parallel: { ...current, [sub]: value } };
       parallelSettings(next);
       if (JSON.stringify(current[sub]) === JSON.stringify(value)) return null;
-      return { message: `Set ${key}`, changes: [['hb.json', `${JSON.stringify(next, null, 2)}\n`]] };
+      return { message: `Set ${key}${note}`, changes: [['hb.json', `${JSON.stringify(next, null, 2)}\n`]] };
     });
-    print(opts, { key, value, ledger: res.commit ?? null, unchanged: !!res.unchanged }, res.unchanged ? `${key} unchanged` : `set ${key} to ${JSON.stringify(value)}`);
+    // The exclusive list replaces the defaults, so the confirmation says so and names each default the new list drops.
+    const dropped = key === 'parallel.exclusive' ? PARALLEL_DEFAULTS.exclusive.filter((f) => !value.includes(f)) : [];
+    const exclusiveText = key !== 'parallel.exclusive' ? '' : `\nparallel.exclusive replaces the default list; the resulting list is ${JSON.stringify(value)}${dropped.length ? `; it drops the default${dropped.length > 1 ? 's' : ''} ${dropped.join(', ')}` : '; it keeps every default'}`;
+    print(opts, { key, value, ledger: res.commit ?? null, unchanged: !!res.unchanged, ...(key === 'parallel.exclusive' && { replacesDefaults: true, dropped }) }, (res.unchanged ? `${key} unchanged` : `set ${key} to ${JSON.stringify(value)}`) + exclusiveText);
   },
 
   optimise(opts) {
@@ -3220,13 +3254,21 @@ const HELP = `usage: task.mjs <command> [args]
                                        coordinator or PO selects the lane after inspecting criteria, or returns to the full route
   fast-lane-diff <id> [--attest eligible --digest SHA256]
                                        inspect the reviewed diff, then attest its eligible contents and exact digest
-  set parallel.max|parallel.exclusive|integration|fastLane <value>
-                                       backlog-wide settings including integration in the ledger's hb.json (a person only)
-  set goalFit warn|required            whether ready warns about or refuses a task without a goal-fit line (a person only)
+  set parallel.max|integration|fastLane|maxRunChars <value> [--channel "<why>"]
+                                       backlog-wide settings in the ledger's hb.json; a person, the owner (an agent owner
+                                       default) or a ledger-wide owner delegate changes every setting; an agent passes --channel
+                                       and the commit names its role or delegation; any other agent is refused
+  set goalFit warn|required            whether ready warns about or refuses a task without a goal-fit line (as above)
   set parallel.additive '["CHANGELOG.md","locales/"]'
-                                       files and folders many tasks add lines to: claims that overlap only there never block
+                                       files and folders many tasks add lines to: claims that overlap only there never block;
+                                       also the coordinator default, the product owner default and a ledger-wide PO delegate
+  set parallel.exclusive '["package.json"]'
+                                       files that block any overlap; the list REPLACES the defaults (package.json,
+                                       package-lock.json, harness.json, harness.lock.json) and the command prints the list and the defaults it drops;
+                                       who may: as parallel.additive
   set pumpConfirm true|false           off by default; on, hb pump run by a task's PO confirms an adjudication that
-                                       rejects every finding and records READY (a person or a ledger-wide PO delegate)
+                                       rejects every finding and records READY (as the first line, or a ledger-wide PO delegate)
+  role-default <role>=<value> --channel  the owner agent (or a ledger-wide owner delegate) changes and clears po, coordinator and implementer
   accept <id> --channel C [--expect-version V --expect-verify FILE|SHA [--expect-integrated SHA]]
     --expect-verify takes the current receipt path or its full integrated commit; use the path if the commit is ambiguous.
                                        accept; the bound form refuses if the task, verify or integrated result moved

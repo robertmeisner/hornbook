@@ -82,7 +82,7 @@ test('ready approves a task without the line and warns naming the task and the c
 
 test('with goalFit required, ready refuses a task without the line and approves it once the line is there', () => {
   const { project } = groomed();
-  assert.match(task(project, ['set', 'goalFit', 'required'], { as: 'claude:coord', fail: true }), /only a person may change backlog settings/);
+  assert.match(task(project, ['set', 'goalFit', 'required'], { as: 'claude:coord', fail: true }), /claude:coord may not change goalFit: it is changed by a person, the owner/);
   assert.match(task(project, ['set', 'goalFit', 'always'], { as: 'human:robert', fail: true }), /goalFit must be warn or required/);
   task(project, ['set', 'goalFit', 'required'], { as: 'human:robert' });
   const refused = ready(project);

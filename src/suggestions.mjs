@@ -1,7 +1,7 @@
-// Suggestions from workflow steps: a step may leave a small JSON file in its artifacts, and after a final run hb
-// files each item as an improvement idea (and notes a `task` item on the run's task). The text is untrusted data:
-// it reaches the task script only as body-file content and argv values, never through a shell. Never throws to its
-// caller and never changes a run's verdict.
+// Suggestions from workflow steps: a step may leave a small JSON file in its artifacts; after a final run hb records
+// each item in the run's suggestions.json, files it as an improvement idea unless the release keeps it (the default),
+// and notes a `task` item on the run's task. The text is untrusted data: it reaches the task script only as body-file
+// content and argv values, never through a shell. Never throws to its caller and never changes a run's verdict.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';

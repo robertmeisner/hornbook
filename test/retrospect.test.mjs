@@ -47,13 +47,15 @@ function runner(answer = (n) => ({ filed: true, task: `DH-${100 + n}` })) {
 }
 
 test('improvementConfig gives the defaults for a missing or unknown setting', () => {
-  assert.deepEqual(DEFAULT_IMPROVEMENT, { retrospective: 'blocked-only', file_to: 'project' });
-  assert.deepEqual(improvementConfig({}), { retrospective: 'blocked-only', file_to: 'project' });
-  assert.deepEqual(improvementConfig(null), { retrospective: 'blocked-only', file_to: 'project' });
-  assert.deepEqual(improvementConfig({ improvement: { retrospective: 'sometimes', file_to: 'both' } }), { retrospective: 'blocked-only', file_to: 'both' });
-  assert.deepEqual(improvementConfig({ improvement: { retrospective: 'always' } }), { retrospective: 'always', file_to: 'project' });
+  assert.deepEqual(DEFAULT_IMPROVEMENT, { retrospective: 'blocked-only', file_to: 'project', suggestions: 'keep' });
+  assert.deepEqual(improvementConfig({}), { retrospective: 'blocked-only', file_to: 'project', suggestions: 'keep' });
+  assert.deepEqual(improvementConfig(null), { retrospective: 'blocked-only', file_to: 'project', suggestions: 'keep' });
+  assert.deepEqual(improvementConfig({ improvement: { retrospective: 'sometimes', file_to: 'both' } }), { retrospective: 'blocked-only', file_to: 'both', suggestions: 'keep' });
+  assert.deepEqual(improvementConfig({ improvement: { retrospective: 'always' } }), { retrospective: 'always', file_to: 'project', suggestions: 'keep' });
+  assert.deepEqual(improvementConfig({ improvement: { suggestions: null } }), { retrospective: 'blocked-only', file_to: 'project', suggestions: 'keep' });
+  assert.deepEqual(improvementConfig({ improvement: { suggestions: 'sometimes' } }), { retrospective: 'blocked-only', file_to: 'project', suggestions: 'keep' });
   assert.deepEqual(improvementConfig({ improvement: { suggestions: 'keep' } }), { retrospective: 'blocked-only', file_to: 'project', suggestions: 'keep' });
-  assert.deepEqual(improvementConfig({ improvement: { suggestions: 'file' } }), { retrospective: 'blocked-only', file_to: 'project' });
+  assert.deepEqual(improvementConfig({ improvement: { suggestions: 'file' } }), { retrospective: 'blocked-only', file_to: 'project', suggestions: 'file' });
 });
 
 function fixture(improvement, jev) {
@@ -76,6 +78,8 @@ test('hb build refuses an unknown improvement value and a release carries improv
   await assert.rejects(buildRelease(sometimes, { outDir: path.join(sometimes, 'out') }), { message: 'harness.json: improvement.retrospective must be off, blocked-only or always' });
   const github = fixture({ file_to: 'github' });
   await assert.rejects(buildRelease(github, { outDir: path.join(github, 'out') }), { message: 'harness.json: improvement.file_to must be project, upstream or both' });
+  const oddSuggestions = fixture({ suggestions: 'sometimes' });
+  await assert.rejects(buildRelease(oddSuggestions, { outDir: path.join(oddSuggestions, 'out') }), { message: 'harness.json: improvement.suggestions must be file or keep' });
   const ok = fixture({ retrospective: 'always', file_to: 'both' }, true);
   const built = await buildRelease(ok, { outDir: path.join(ok, 'out') });
   const release = JSON.parse(fs.readFileSync(path.join(built.dir, 'release.json'), 'utf8'));

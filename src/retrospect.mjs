@@ -10,7 +10,7 @@ import { oneLine } from '../components/backlog/lib/jev.mjs';
 import { readActive, readRelease, releaseJev } from './project.mjs';
 import { exists, readJson, writeFile, writeJson } from './util.mjs';
 
-export const DEFAULT_IMPROVEMENT = { retrospective: 'blocked-only', file_to: 'project' };
+export const DEFAULT_IMPROVEMENT = { retrospective: 'blocked-only', file_to: 'project', suggestions: 'keep' };
 export const MODES = ['off', 'blocked-only', 'always'];
 export const TARGETS = ['project', 'upstream', 'both'];
 export const ALLOWED = { retrospective: MODES, file_to: TARGETS, suggestions: ['file', 'keep'] };
@@ -30,9 +30,8 @@ const STEPS = (p) => path.join(p, '.harness/steps.jsonl');
 
 export function improvementConfig(release) {
   const own = release?.improvement ?? {};
-  const config = Object.fromEntries(Object.entries(DEFAULT_IMPROVEMENT).map(([k, d]) => [k, ALLOWED[k].includes(own[k]) ? own[k] : d]));
-  // Optional: "keep" leaves step suggestions in the run's artifacts instead of filing each one as an idea.
-  return own.suggestions === 'keep' ? { ...config, suggestions: 'keep' } : config;
+  // A missing or unknown value takes its default, so step suggestions are kept unless the release names "file".
+  return Object.fromEntries(Object.entries(DEFAULT_IMPROVEMENT).map(([k, d]) => [k, ALLOWED[k].includes(own[k]) ? own[k] : d]));
 }
 
 export const normalizeCause = (s) => String(s ?? '').toLowerCase().replace(/[0-9]/g, 'n').replace(/[^a-z]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 120).replace(/-+$/, '');

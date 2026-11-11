@@ -115,7 +115,7 @@ const gate = { nodeId: 'gate', state: 'completed' };
 
 describe('limits', () => {
   test('defaults, merge over them and validation that names the key', () => {
-    assert.deepEqual(DEFAULT_LIMITS, { runUsd: 30, runTokens: 60000000, stepUsd: 10, dayUsd: 1000, dayTokens: 1500000000 });
+    assert.deepEqual(DEFAULT_LIMITS, { runUsd: 30, runTokens: 200000000, stepUsd: 10, dayUsd: 1000, dayTokens: 1500000000 });
     assert.deepEqual(resolveLimits(), DEFAULT_LIMITS);
     assert.deepEqual(resolveLimits({ runUsd: 12.5 }), { ...DEFAULT_LIMITS, runUsd: 12.5 });
     for (const v of [0, -1, '10', null, Infinity, NaN, true]) {
@@ -164,7 +164,8 @@ describe('limits', () => {
     const run = (usd, tokens, last = 'x') => ({ usd, tokens, last });
     assert.equal(overLimit({ run: run(29.99, 0) }, L), null);
     assert.equal(overLimit({ run: run(30, 0) }, L), 'run limit $30.00 of $30.00 reached after step x');
-    assert.equal(overLimit({ run: run(1, 60000000) }, L), 'run limit 60000000 of 60000000 tokens reached after step x');
+    assert.equal(overLimit({ run: run(1, 199999999) }, L), null);
+    assert.equal(overLimit({ run: run(1, 200000000) }, L), 'run limit 200000000 of 200000000 tokens reached after step x');
     const dayBefore = { usd: 990, tokens: 0 };
     assert.equal(overLimit({ run: run(10, 0), dayBefore }, L), 'daily limit $1000.00 of $1000.00 reached after step x');
     assert.equal(overLimit({ run: run(10, 0), dayBefore }, L, { day: false }), null);
@@ -209,7 +210,7 @@ describe('builds beside runs', { concurrency: true }, () => {
   describe('the release copy of the limits', { concurrency: false }, () => {
     test('a release has the defaults, or the base profile and the project merged key by key', async () => {
       const plain = await buildRelease(tiny());
-      assert.deepEqual(readJson(path.join(plain.dir, LIMITS_FILE)), { runUsd: 30, runTokens: 60000000, stepUsd: 10, dayUsd: 1000, dayTokens: 1500000000 });
+      assert.deepEqual(readJson(path.join(plain.dir, LIMITS_FILE)), { runUsd: 30, runTokens: 200000000, stepUsd: 10, dayUsd: 1000, dayTokens: 1500000000 });
       const profile = fs.mkdtempSync(path.join(root, 'profile-'));
       writeJson(path.join(profile, 'harness.json'), { name: 'base', version: '0.1.0', limits: { dayUsd: 100 }, components: {} });
       const merged = await buildRelease(tiny({ extend: profile, limits: { runUsd: 10 } }));

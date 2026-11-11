@@ -310,7 +310,7 @@ Every run stops at a spending limit, and a project stops starting new runs once 
 | Key | Default |
 |---|---|
 | `runUsd` | 30 |
-| `runTokens` | 60000000 |
+| `runTokens` | 200000000 |
 | `stepUsd` | 10 (at most `runUsd`) |
 | `dayUsd` | 1000 |
 | `dayTokens` | 1500000000 |

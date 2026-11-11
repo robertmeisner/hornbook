@@ -622,7 +622,7 @@ Set the limits under `limits` in `harness.json`, for example `"limits": { "runUs
 | Key | Default | What it limits |
 |---|---|---|
 | `runUsd` | 30 | USD one run may use |
-| `runTokens` | 60000000 | tokens one run may use |
+| `runTokens` | 200000000 | tokens one run may use (input, which holds the cache reads in full, plus output) |
 | `stepUsd` | 10 | USD one Claude prompt step may use |
 | `dayUsd` | 1000 | USD this project's runs may use in one local day |
 | `dayTokens` | 1500000000 | tokens this project's runs may use in one local day |

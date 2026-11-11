@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { finishIntegrate } from '../src/integrate.mjs';
-import { COORD, check, fixture, hb, integrate, journal, journalFiles, originMain, refusal, useArchon, verifies } from './integrate-helpers.mjs';
+import { CHECK_LIMIT_SECONDS, COORD, check, fixture, hb, integrate, journal, journalFiles, originMain, refusal, useArchon, verifies } from './integrate-helpers.mjs';
 
 test('repeat finish runs fresh checks but keeps the original verify evidence', async () => {
   const p = fixture();
@@ -86,6 +86,10 @@ test('a plain run merges, checks on the host, updates main by compare-and-swap a
   assert.deepEqual([v.integration, v.integrated, v.reviewedHead, v.range], ['main', candidate, reviewed, { base: before, head: candidate }]);
   assert.deepEqual(v.checks.map((c) => [c.name, c.exitCode]), [['test', 0]]);
   assert.match(v.checks[0].command, /check.cjs"$/);
+  // Each journal and receipt check names the release's configured execution contract (DH-678).
+  const execution = { node: process.version, platform: process.platform, arch: process.arch, limitSeconds: CHECK_LIMIT_SECONDS };
+  assert.deepEqual(v.checks.map((c) => c.execution), [execution]);
+  assert.deepEqual(journal(p, r.run).hostChecks.map((c) => c.execution), [execution]);
   assert.ok(Number.isInteger(v.checks[0].durationMs) && v.checks[0].durationMs >= 0);
   assert.ok(v.checks[0].loadAverage === null || Number.isFinite(v.checks[0].loadAverage));
   assert.match(v.checks[0].outputSha256, /^[0-9a-f]{64}$/);

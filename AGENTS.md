@@ -6,6 +6,8 @@ These are the rules for the Hornbook repository. The shipped policy (`components
 
 Every task is refined with `hb run harness-groom --task <id>`, and every code change, including review repairs, goes through a claimed task and `hb run harness-task`. Outside workflows the coordinator only adjudicates findings, integrates branches, verifies results, builds and activates releases (see Release and use), pushes and publishes (see Publishing), records decisions (including task notes and new tasks for a new binding rule), updates `docs/costs.md`, and updates the optimisation log after each batch of acceptances (see Optimisation log). A new coordinator session runs `hb brief` first and acts on it, then continues from there. A broken workflow is reported and recorded in the task, never silently bypassed. Enforced or tracked by DH-18 and DH-19.
 
+Eligible tasks may use the owner-approved fast lane in place of the full groom; approval, independent review and owner acceptance remain required. All other tasks use the mandatory workflows above.
+
 ## Workflow nodes are bounded
 
 Inside a workflow node an agent performs only that node's assignment, once. It does not start workflow runs, claims or backlog writes because of the rules in this file; these rules address the coordinator and interactive sessions, as the Orchestration line of the shipped policy says.

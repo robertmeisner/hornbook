@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { sessionProblems } from '../src/archon.mjs';
+import { sessionProblems, fastLaneSessionProblems } from '../src/archon.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
@@ -89,4 +89,11 @@ test('hb build prints the session fallbacks, also when the build is unchanged', 
     assert.equal(out.unchanged, unchanged);
     assert.deepEqual(out.sessionFallbacks, { 'harness-task': [{ node: 'fix', source: 'implement' }] });
   }
+});
+
+
+test('fast lane requires a recorded reviewer session distinct from the implementer', () => {
+  assert.deepEqual(fastLaneSessionProblems([node('implement', 'fresh', ['a']), node('review-r1', 'fresh', ['b'])]), []);
+  assert.match(fastLaneSessionProblems([node('implement', 'fresh', ['a']), node('review-r1', 'fresh', ['a'])]).join(), /session/);
+  assert.match(fastLaneSessionProblems([node('implement', 'fresh', []), node('review-r1', 'fresh', ['b'])]).join(), /session/);
 });

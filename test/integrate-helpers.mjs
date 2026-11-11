@@ -4,11 +4,11 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
-import { advance, commitOnTaskBranch, git, makeReady, setup, snapshot, task, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, commitOnTaskBranch, git, makeReady, setup, snapshot, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
 import { checkRun, runWorkflow } from '../src/archon.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { hashFile } from '../src/util.mjs';
-import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
+import { installWorkflows, ledgerFiles, legacyWorkflow, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 
 export const COORD = 'claude:coord';
 export const ROOT = path.resolve(import.meta.dirname, '..');
@@ -46,22 +46,27 @@ function dh2Batch(project) {
 // suffix: the integration.mergeMessageSuffix committed there; undefined leaves it out.
 // lines: DH-1 changes lines.txt instead of its own file, so a later change on main makes the merged patch differ.
 // batch: DH-1's batch has the DH-2 traits (dh2Batch), so the merged patch can match the reviewed one.
-function build({ allow = [{ target: 'main', actors: [COORD] }], lines = false, batch = false, suffix } = {}) {
+function build({ allow = [{ target: 'main', actors: [COORD] }], lines = false, batch = false, suffix, fastLane = false, delivery = false } = {}) {
   const p = setup(1);
   const { project } = p;
+  if (delivery) {
+    const file = taskPath(project, 'DH-1');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('It works', 'The documentation contains the small change; check docs/change.md.'));
+    task(project, ['save', 'DH-1'], { as: COORD });
+  }
   fs.writeFileSync(path.join(project, 'harness.json'), `${JSON.stringify({ name: 'fixture', ...(allow && { integration: { allow, ...(suffix !== undefined && { mergeMessageSuffix: suffix }) } }) }, null, 2)}\n`);
   fs.writeFileSync(path.join(project, 'lines.txt'), Array.from({ length: 10 }, (_, i) => `line ${i + 1}\n`).join(''));
   const preexisting = Object.fromEntries(git(project, 'ls-files', '.harness/bin').split('\n').map((f) => [f, hashFile(path.join(project, f))]));
   const rel = path.join(project, '.harness/releases/test');
   fs.mkdirSync(path.join(rel, 'archon/harness/.shared'), { recursive: true });
   // The release records the rendered workflow its ledger installs, so the host entry point can prove its gate facts.
-  const facts = writeWorkflows(rel, { 'harness-integrate': GATES });
+  const facts = writeWorkflows(rel, { 'harness-integrate': GATES, ...(delivery && { 'harness-task': ['provenance', 'verify', 'final-gate'] }) }, delivery ? { 'harness-task': legacyWorkflow(['provenance', 'verify', 'final-gate']) } : {});
   const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
   const lockFingerprint = writeLock(rel, tools);
   // The check fails without the task's change, so it proves it ran at the candidate; FAKE_CHECK_FAIL fails it on demand.
   fs.writeFileSync(path.join(rel, 'check.cjs'), `const fs = require('fs');
 if (process.env.FAKE_CHECK_COUNTER) fs.appendFileSync(process.env.FAKE_CHECK_COUNTER, 'x');
-process.exit(!fs.existsSync(${JSON.stringify(lines ? 'lines.txt' : 'src/dh-1/DH-1.txt')}) ? 3 : process.env.FAKE_CHECK_FAIL ? 4 : 0);
+process.exit(!fs.existsSync(${JSON.stringify(delivery ? 'docs/change.md' : lines ? 'lines.txt' : 'src/dh-1/DH-1.txt')}) ? 3 : process.env.FAKE_CHECK_FAIL ? 4 : 0);
 `);
   fs.writeFileSync(path.join(rel, 'archon/harness/.shared/checks.json'), JSON.stringify({ test: `node "${path.join(rel, 'check.cjs').replaceAll('\\', '/')}"` }));
   fs.cpSync(path.join(project, '.harness/bin'), path.join(rel, 'bin'), { recursive: true });
@@ -74,8 +79,13 @@ process.exit(!fs.existsSync(${JSON.stringify(lines ? 'lines.txt' : 'src/dh-1/DH-
   git(project, 'add', '-f', 'harness.json', 'lines.txt', '.harness/ledger.json', '.harness/active.json', '.archon/workflows/harness');
   git(project, 'commit', '-qm', 'fixture release');
   git(project, 'push', '-q', 'origin', 'main');
+  if (fastLane) {
+    task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
+    task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: COORD });
+  }
   makeReady(project, 'DH-1');
-  task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+  task(project, ['claim', 'DH-1'], { as: delivery ? COORD : 'codex:w1' });
+  if (delivery) return p;
   if (lines || batch) {
     const head = batch ? dh2Batch(project) : commitOnTaskBranch(project, 'DH-1', 'lines.txt');
     task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(p.root, 'run.json', { run: `run-${batch ? 'batch' : 'lines'}`, head, verdict: 'pass', claimant: 'codex:w1', role: 'implementer' })], { as: 'codex:w1' });

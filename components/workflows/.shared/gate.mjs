@@ -477,6 +477,19 @@ async function classify(root, tiers, baseline, results, seconds, env) {
 }
 
 // A result is reusable only for the same committed tree, checks and release, on a clean worktree, after a pass.
+// Only retain a literal test name already present in tracked source; arbitrary check output may contain unknown secrets.
+function failureDetail(text, env) {
+  const section = /(?:^|\n)[^\r\n]*failing tests:\s*\r?\n/i.exec(text);
+  const match = section && /^\s*[✖×]\s+([^\r\n]+)/m.exec(text.slice(section.index + section[0].length));
+  const candidate = match?.[1]?.trim().replace(/\s+\([\d.]+m?s\)$/, '');
+  if (!candidate || candidate.length > 160 || !/^[\p{L}\p{N} _.,:()'"/-]+$/u.test(candidate) ||
+      /token|secret|password|credential|bearer|api.?key|authorization/i.test(candidate) ||
+      Object.entries(env).some(([k, v]) => typeof v === 'string' && v.length && (v.length >= 4 || /secret|token|pass|credential|key|auth|cookie/i.test(k)) && candidate.includes(v))) return null;
+  const patterns = ['test', 'it'].flatMap((fn) => [`${fn}('${candidate}'`, `${fn}("${candidate}"`, `${fn}(\`${candidate}\``]);
+  const found = spawnHidden('git', ['grep', '-F', '-q', ...patterns.flatMap((p) => ['-e', p]), 'HEAD', '--', '*.js', '*.mjs', '*.cjs', '*.ts'], { encoding: 'utf8' });
+  return found.status === 0 ? `failing test: ${candidate}` : null;
+}
+
 async function checks(outDir, step = null, flag) {
   if (step?.startsWith('--')) die('usage: checks <outDir> [<step>] [--reuse]');
   if (step === 'implement' && blocked(outDir)) return console.log('checks passed through: implement needs a coordinator decision');
@@ -548,7 +561,9 @@ async function checks(outDir, step = null, flag) {
     if (timed) for (const m of text.matchAll(/^# hb-test-file (\d+) (.+)$/gm)) fileMs[m[2]] = Number(m[1]);
     const slowCheck = on(budget.suiteSeconds) && durationMs > budget.suiteSeconds * 1000;
     const slowFiles = on(budget.fileSeconds) ? Object.entries(fileMs).filter(([, ms]) => ms > budget.fileSeconds * 1000).sort((a, b) => b[1] - a[1]).map(([file, ms]) => ({ file, ms })) : [];
-    const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, execution, durationMs, ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, testConcurrency: testConcurrencyOf(text) };
+    let detail = null;
+    try { if (res.status !== 0) detail = failureDetail(text, env); } catch { /* reporting must not affect the check */ }
+    const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, execution, durationMs, ...(detail && { failureDetail: detail }), ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, testConcurrency: testConcurrencyOf(text) };
     // A slow result keeps the budget it was judged against, so a reused result prints the same lines.
     if (slowCheck || slowFiles.length) r.testBudget = { suiteSeconds: budget.suiteSeconds ?? null, fileSeconds: budget.fileSeconds ?? null };
     if (res.timedOut) Object.assign(r, { timedOut: true, reason: `timed out after ${seconds} s` });
@@ -565,6 +580,9 @@ async function checks(outDir, step = null, flag) {
   if (tiers && step !== 'implement' && results.some((r) => r.exitCode !== 0)) await classify(root, tiers, baseline, results, seconds, env);
   stopHandlers();
   fs.writeFileSync(file, JSON.stringify(results, null, 2));
+  if (step !== 'implement' && step !== 'post-fix' && results.some((r) => r.exitCode !== 0)) {
+    try { writeJson(path.join(root, 'failure-source.json'), { step: step ?? 'required-check', file: 'checks.json' }); } catch { /* reporting must not affect the check */ }
+  }
   if (!list.length) die('set checks in harness.json');
   if (results.some((r) => !Number.isInteger(r.exitCode)) || (step !== 'post-fix' && results.some((r) => r.exitCode !== 0))) process.exit(1);
 }
@@ -804,6 +822,14 @@ function checkTaskContext(outDir) {
   } catch (e) { die(`cannot check task context artifact: ${e.message}`); }
 }
 
+
+function fastLaneContext(outDir) {
+  const provenance = path.join(outDir, 'provenance.json');
+  const pinned = fs.existsSync(provenance) && String(readJson(provenance).task ?? '').split('\n').some((line) => line.startsWith('Task context:'));
+  const context = pinned ? readJson(path.join(outDir, 'task-context.json')) : null;
+  return context?.derived?.fastLane?.selected ? context : null;
+}
+
 function head(outDir, raw) {
   checkTaskContext(outDir);
   const n = roundCall('review-head', raw);
@@ -943,6 +969,8 @@ function fixRoute(outDir, raw) {
   const n = Number(raw);
   const review = readJson(roundFile(outDir, 'reviews', n));
   const previous = n > 1 ? postFix(outDir, n - 1) : null;
+  const context = fastLaneContext(outDir);
+  if (context && (review.verdict === 'changes' || previous === false || review.head !== git('rev-parse', 'HEAD').stdout.trim())) die(`fast lane stopped by review, check failure or changed revision; use hb task fast-lane ${context.id} --full --as <coordinator-or-po>, then hb deliver ${context.id} for full route repair, re-review and fresh checks`);
   console.log(review.verdict === 'changes' || previous === false ? 'fix' : 'skip');
 }
 
@@ -1001,9 +1029,19 @@ function approved(outDir) {
   if (!last) process.exit(1);
   const r = readJson(path.join(dir, last));
   const now = git('rev-parse', 'HEAD').stdout.trim();
-  if (r.verdict !== 'approve' || r.head !== now) process.exit(1);
+  if (r.verdict !== 'approve' || r.head !== now) {
+    try {
+      const latest = postFixEvidence(outDir, r.n);
+      if (latest?.fix?.head === now && latest.entries.some((entry) => entry.exitCode !== 0)) writeJson(path.join(outDir, 'failure-source.json'), { step: 'post-fix', file: `post-fix/${r.n}/checks.json` });
+    } catch { /* reporting must not affect the gate */ }
+    process.exit(1);
+  }
   if (r.n > 1) {
-    if (postFix(outDir, r.n - 1) !== true) process.exit(1);
+    const previous = postFix(outDir, r.n - 1);
+    if (previous === false) {
+      try { writeJson(path.join(outDir, 'failure-source.json'), { step: 'post-fix', file: `post-fix/${r.n - 1}/checks.json` }); } catch { /* reporting must not affect the gate */ }
+    }
+    if (previous !== true) process.exit(1);
     const fix = readJson(roundFile(outDir, 'fixes', r.n - 1));
     if (fix.head !== now || fix.tree !== r.tree || git('status', '--porcelain').stdout.trim()) process.exit(1);
   }
@@ -1422,7 +1460,8 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
     }
   }
   const ordered = [...reported.filter((x) => /^coordinator:/i.test(x)), ...items.filter((x) => !/^coordinator:/i.test(x)), ...reported.filter((x) => /^verify:/i.test(x))];
-  const rule = decisions.length ? 'coordinator-owned work stops retries' : '';
+  const fastFailure = checksState === 'failed' ? fastLaneContext(outDir) : null;
+  const rule = decisions.length ? 'coordinator-owned work stops retries' : fastFailure ? `fast lane check failed; use hb task fast-lane ${fastFailure.id} --full --as <coordinator-or-po>, then hb deliver ${fastFailure.id} for full route repair, independent review and fresh checks` : '';
   const message = [rule, ...ordered].filter(Boolean).join('; ') || 'complete';
   const ok = !error && status.complete && !items.length && !rule;
   writeJson(saved, { ok, blocked: !!rule, message, count: items.length, checks: checksState });

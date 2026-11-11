@@ -358,15 +358,15 @@ When the committed `AGENTS.md` is missing or does not name hb (`hb brief`, `hb s
 
 `hb doctor` and `hb apply` list as manual steps only what doctor cannot check from the machine, each marked `cannot be checked from here: a person confirms once`; a sign-in, a trust prompt or the instruction files appear as next steps or warnings only while they are unmet, so a healthy project lists none.
 
-**A `backlog/` folder or a Backlog.md board.** `hb apply` fails after activating when `backlog/` is not the ledger checkout. In the test copy, with a Backlog.md board in `backlog/`, it printed:
+**A `backlog/` folder or a Backlog.md board.** When the release has the backlog component and `backlog/` is a non-empty folder that is not the ledger checkout, `hb apply` refuses before it writes anything: it exits 1 with one line,
 
 ```
-hb: backlog init failed: task: <project>/backlog exists and is not the ledger checkout
+hb: <project>/backlog exists and is not the ledger checkout; move it aside (mv backlog <scratch>/backlog-aside), run hb apply again, then hb task migrate to bring its tasks over
 ```
 
-and exited 1 with the release active. `hb task init` refuses the same folder with `task: <project>/backlog exists and is not the ledger checkout` and exit 1, and the refusal writes nothing anywhere: it checks the folder before it fetches, writes the ledger or creates the checkout.
+so there is no release, no `.harness/` state and no `hb/backlog` ledger on origin, and the folder is as it was. An empty `backlog/`, an existing ledger checkout, and a project without the backlog component (or with it disabled) apply as before. `hb task init` refuses the same folder with `task: <project>/backlog exists and is not the ledger checkout` and exit 1, and writes nothing either: it checks the folder before it fetches, writes the ledger or creates the checkout.
 
-A failed run under a release before this fix had already created the `hb/backlog` ledger on origin: `git ls-remote origin` listed it. Such a release can leave that ledger behind when it refuses; this release writes nothing. Move the folder out of the project, then initialise again:
+A failed run under a release before this fix activated the release first and had already created the `hb/backlog` ledger on origin: `git ls-remote origin` listed it. Such a release can leave that ledger behind when it refuses; this release writes nothing. Move the folder out of the project, then apply (or initialise) again:
 
 ```bash
 mv backlog <scratch>/backlog-aside

@@ -25,6 +25,8 @@ test('the project coordinator can configure the lane, another agent cannot, and 
   const on = ['set', 'fastLane', '{"enabled":true}'];
   assert.match(task(project, on, { as: 'claude:coord', fail: true }), /only a person or the project's coordinator may change fastLane; claude:coord holds no ledger-wide delegation/);
   // A delegation an agent makes for the whole ledger does not make a coordinator: a person has to make it.
+  task(project, ['delegate', '*', '--role', 'owner', '--delegate', 'claude:coord', '--channel', 'chat: I decide'], { as: 'codex:w1' });
+  assert.match(task(project, on, { as: 'claude:coord', fail: true }), /holds no ledger-wide delegation from a person/);
   task(project, ['delegate', '*', '--role', 'owner', '--delegate', 'claude:coord', '--channel', 'chat: you decide'], { as: 'human:robert' });
   task(project, on, { as: 'claude:coord' });
   assert.equal(task(project, [...on, '--json'], { as: 'claude:coord' }).unchanged, true);

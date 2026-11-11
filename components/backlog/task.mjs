@@ -1445,7 +1445,8 @@ const commands = {
     else out('stdout', `${opts.short ? result.short : result.text}\n`);
   },
 
-  // Backlog-wide settings in the ledger's hb.json. Only a person may change them: parallel.max governs spend.
+  // Backlog-wide settings in the ledger's hb.json. Only a person may change them (parallel.max governs spend), except
+  // fastLane, which the project's coordinator may also set.
   set(opts) {
     const [key, raw] = opts._;
     if (!SETTINGS.includes(key)) throw new Error(`set changes ${SETTINGS.join(' or ')}, not ${key ?? 'nothing'}`);

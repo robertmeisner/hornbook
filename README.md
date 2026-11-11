@@ -1,5 +1,8 @@
 # Hornbook
 
+`hb brief` (also `--json`) shows evidence and guidance for the active release’s harness-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
+
+
 <img src="docs/assets/logo.png" alt="Hornbook hb monogram inspired by a handled hornbook" width="96">
 
 ![Hornbook delivery flow: groom, build, review, integrate, verify, accept](docs/assets/hero.png)
@@ -232,6 +235,8 @@ Agents may list candidates but leave removal of others' worktrees and branches t
 `hb clean` also retires a failed run's worktree once hb has recorded a blocked verdict for it and Archon still reports the run failed, provided nothing is still running in it: `--yes` re-reads Archon's run list, the verdict and the run's owner record, then abandons the run with `archon workflow abandon <run-id>` and removes the checkout only after Archon reports it released that worktree. A pending, queued, running, paused or unchecked run, a failed run without a blocked verdict, a live or unverifiable owner process, a worktree shared with any run that is not safe to retire, and an unmerged branch each keep the worktree or the branch with the reason; a branch the rules above always keep, or one that is not a run or task branch, also stays. A finished integration's worktree, `hb/harness-integrate-<launch>`, and its branch go only when its done journal (`.harness/integration/<run-id>.json`), a verify receipt on the fetched ledger and the freshly fetched target branch agree on the same run, integration, launch, candidate and target commit, and the candidate is on the target; otherwise it stays, with the missing, conflicting or unintegrated evidence as its reason. Cleanup removes only the checkout and an eligible branch: run records, journals, receipts, logs and artifacts stay.
 
 ## Backlog
+
+Ledger verification and `hb doctor` recognise existing integration fences with the exact `Integration fence <16 lowercase hex digits>` subject, Hornbook author and committer, one parent and an unchanged tree. This checks commit shape, not provenance; Git identities and subjects can be forged.
 
 Set a project default for new task roles with `hb task role-default po human:ann --as human:ann` (roles: `po`, `owner`, `coordinator`, `implementer`); remove one with `hb task role-default po --clear --as human:ann`. Explicit `hb task new` role flags override defaults; unset roles remain empty.
 

@@ -1,5 +1,8 @@
 # Hornbook guide
 
+`hb brief` (also `--json`) shows evidence and guidance for the active release’s harness-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
+
+
 Applies to builder 0.8.0.
 
 The Hornbook builder repository keeps its [logo](assets/logo.png), [hero](assets/hero.png), [social preview](assets/social-preview.png) and [image prompts](assets/prompts.md) under `docs/assets/`. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
@@ -142,6 +145,9 @@ Using Claude Code or Codex as your editor is optional: the harness installs the 
    ```
 
    Doctor lists each component, the backlog and anything that has drifted from the release. A skill the release reuses from your own folder (`~/.agents/skills` or `~/.claude/skills`) drifts when your copy changes or goes missing: doctor then prints `reused skill <folder>: your own copy changed or is missing; run hb apply`, one line for each copy, and a workflow run is blocked with the same line. Run `hb apply`, commit what it writes and run again. It also warns when the project has no committed `AGENTS.md` or `CLAUDE.md`, because workflow worktrees and other machines only see committed files.
+
+   Ledger verification and `hb doctor` recognise existing integration fences with the exact `Integration fence <16 lowercase hex digits>` subject, Hornbook author and committer, one parent and an unchanged tree. This checks commit shape, not provenance; Git identities and subjects can be forged.
+
 
    A skip recorded at activation is reported only while its cause still holds: `RTK tool not installed; Codex hook not added (run hb tools)` clears once RTK is installed and its Codex RTK hook is recorded, and the tracked-file and invalid-hook skips are recomputed from `.codex/config.toml` and `.codex/hooks.json`. RTK stays optional, so a missing RTK warns without blocking anything. `hb tools` followed by `hb apply` records the hook without building a release; `hb sync` does both in one step.
 

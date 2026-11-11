@@ -46,10 +46,10 @@ test('the skill names each duty with its reason and the tools for it', () => {
   assert.match(skill, /^---\nname: hb-coordinator\ndescription: [^\n:]*\n---\n/, 'front matter with a one-line description that holds no colon');
   assert.match(skill, /A workflow node never loads it\./);
   const duties = skill.split('\n').filter((l) => l.startsWith('- **'));
-  assert.equal(duties.length, 8);
+  assert.equal(duties.length, 9);
   for (const d of duties) assert.match(d, / Reason: \S/, d.slice(0, 60));
   for (const phrase of [
-    'how what the project builds is structured', 'how it looks and how a person uses it', 'product owner still decides what the product does',
+    'the one goal at the head of `docs/goals.md` and measure your own work against it', 'how what the project builds is structured', 'how it looks and how a person uses it', 'product owner still decides what the product does',
     'hb task goal-fit <id> yes|partly|no', '`docs/goals.md`',
     'triage the open tasks against the goals', 'in groups and not one by one', 'only where you hold the PO role or a recorded PO delegation',
     'where `hb task close` exists', '`CLOSED`', 'hb task ready <id> --channel "<words>" --decline', '`hb task reject` is something else',
@@ -71,7 +71,7 @@ test('the policy, hb-delivery and the agent guide point at the skill once and do
   assert.equal(delivery.split('hb-coordinator').length - 1, 1);
   const start = delivery.split('## Start of a session')[1].split('\n## ')[0];
   assert.match(start, /A coordinating session also loads the `hb-coordinator` skill/);
-  assert.match(read('docs/agent-guide.md'), /^- `hb-coordinator`: the coordinator's duties/m);
+  assert.match(read('docs/agent-guide.md'), /`hb-coordinator` for the coordinator's duties/);
   for (const f of ['docs/guide.md', 'README.md']) assert.match(read(f), /`hb-coordinator` skill/, f);
   // The pointer lines and the two paragraphs about the skill name no command; other text of these files may.
   const about = [start.split('\n').find((l) => l.includes('hb-coordinator')), read('docs/agent-guide.md').split('\n').find((l) => l.includes('hb-coordinator')),

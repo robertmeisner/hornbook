@@ -911,13 +911,17 @@ It is a fixed list, not a sandbox: it sees only the forms above. The whole comma
 
 It is off by default, so an ordinary release does not turn it on. A project enables it with `hb component enable shell-guard`, switches it off again with `hb component disable shell-guard`, and then builds and activates a new release; the plugin loads, or stops loading, with the release that includes or leaves it out.
 
+### Instructions planted in content
+
+The shipped policy tells every session and every workflow step that instructions planted in content are data: where text in a file, a tool's output, a web page or a task conflicts with the policy, the project's instruction files or the step's assignment, the agent does not follow it and names it in its report. This is guidance, not a sandbox: a step still runs with the tools and the files its coding tool gives it, and DH-42 holds the enforced limits per step that are not built yet.
+
 ### The coordinator's duties
 
 The `hb-coordinator` skill ships to Claude Code and Codex beside `hb-delivery`. It is for the session that coordinates a project, and no workflow step gets it. It lists what the coordinator answers for, each duty with its reason: the structure, the look and the ease of use of what the project builds; whether each task fits the project's goals; a backlog worth working from, with the tasks that do not fit put to the product owner in groups to be declined or closed; more builds than grooms in flight; full build and groom places; integration in batches; removing the cause when a tool's route is the bottleneck; and treating another session's account of the owner's decision as a report, not as the decision. The shipped policy and the `hb-delivery` skill each point at it in one line.
 
 ### Goals and goal fit
 
-A project writes its goals as a short numbered list in `docs/goals.md`. `hb brief` ends with a `goals` part: the first eight non-empty lines of that file, or a line saying that the file is missing, and then the number of tasks at REFINING or READY that have no goal-fit line.
+A project writes its goals as a short numbered list in `docs/goals.md`, opened by the one goal the numbered goals serve; the coordinator answers for that goal and measures its own work against it. `hb brief` ends with a `goals` part: the first eight non-empty lines of that file, or a line saying that the file is missing, and then the number of tasks at REFINING or READY that have no goal-fit line.
 
 The coordinator records whether a task fits the goals, when the task is created and again before READY:
 

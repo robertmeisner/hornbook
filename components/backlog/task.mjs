@@ -2680,7 +2680,7 @@ const HELP = `usage: task.mjs <command> [args]
   interpret <id> --run R --question Q --criterion N --answer A --widen-scope no --as <po>
   pause <id> --reason R | resume <id> --channel C | scope-change <id> --reason R [--regrill]
   delegate <task|*> --role po|owner|coordinator --delegate <actor> --channel C | override <id> --dependency D --reason R
-  migrate <file.md> --stage ID=STATUS ... [--claim ID=actor,branch,baseline] --po A --coordinator A
+  migrate <file.md> --stage ID=STATUS ... [--claim ID=actor,branch,baseline] --po A --coordinator A [--owner A] [--integration B]
   migrate --manifest <file.json>
 Every write needs --as <host:name> (or HB_ACTOR); optional --session, --model.
   optimise add | confirm <id> | archive <id> | list

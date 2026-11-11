@@ -32,6 +32,18 @@ test("this repository's own model set resolves with its own archon settings", ()
   resolveModels(readModelSet(manifest.modelSet), workflows, manifest.archon, manifest.agents);
 });
 
+test("hb brief has implement guidance for this repository's own configuration, and it claims no measurement it lacks", () => {
+  const manifest = loadManifest(REPO);
+  const mapped = manifest.modelSet && resolveModels(readModelSet(manifest.modelSet), workflows, manifest.archon, manifest.agents)['harness-task'].implement;
+  const pick = mapped ?? manifest.archon;
+  const { entries } = JSON.parse(fs.readFileSync(path.join(REPO, 'docs/model-guidance.json'), 'utf8'));
+  const own = entries.filter((e) => e.step === 'harness-task.implement' && ['provider', 'model', 'effort'].every((k) => e[k] === pick[k]));
+  assert.equal(own.length, 1, `${pick.provider}/${pick.model} ${pick.effort}`);
+  const sonnet = entries.find((e) => e.provider === 'claude' && e.model === 'sonnet' && e.effort === 'high');
+  assert.match(sonnet.observation, /^No build has run on this configuration yet\./);
+  assert.match(sonnet.recommendation, /^Not measured: /);
+});
+
 test('the guide and the README describe sonnet-only', () => {
   for (const f of ['docs/guide.md', 'README.md']) {
     const text = fs.readFileSync(path.join(REPO, f), 'utf8').replace(/\s+/g, ' ');

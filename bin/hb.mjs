@@ -48,7 +48,8 @@ const USAGE = `hb <command> [--project dir] [--help]
   doctor [--json]                       report components, drift and blockers
   outdated [--json]                     check pinned components against newest upstream
   report [--since <iso>] [--now <iso>] [--json]
-    the status panel: what needs you, what ran, runs, claims, numbers; read only
+    the status panel: what needs you, what finished, active runs and claims,
+    what is ready and the numbers; read only
   clean [--yes] [--json]                list merged run branches and finished run worktrees; --yes removes
     them; task branches and run records and logs are always kept
   tools                                 install pinned tools for the active release
@@ -63,17 +64,18 @@ const USAGE = `hb <command> [--project dir] [--help]
     starts in the background and prints its run id (--detach is optional)
   run <workflow> --message-file <path> [same options]  message from a UTF-8 file, not words
   run harness-groom --task ID --as host:name --claimed
-    groom a claimed task (its coordinator or PO); the result is noted on it
+    groom a claimed task; only its coordinator or PO may, and the result is noted on the task
   run <workflow> --preflight [--task ID --as host:name]
     report requirements, estimate and worktree; starts nothing
   run --cancel <run-id>                cancel a supervised run and confirm its outcome
-  run --resume <run-id> --as host:name  continue a failed harness-task run in place, keeping
-    its worktree, uncommitted files, release and claim
-  run --adopt <run-id> --as host:name   adopt an ownerless ended harness-task run into a new
-    run on its worktree
+  run --resume <run-id> --as host:name  continue a failed harness-task run in place through
+    Archon's resume, keeping its worktree, uncommitted files, release and claim
+  run --adopt <run-id> --as host:name   adopt an ownerless terminal harness-task run into a new
+    Archon run on the same worktree; the original run stays as it was
   run --wait <run-id> --as host:name    wait until the run pauses or ends, then record its receipts
-  run --check <run-id> --as host:name   re-check a paused or ended run and record its receipts
-    (a run still going records nothing)
+  run --check <run-id> --as host:name   re-check a paused or finished run and record its receipts;
+    a run still going is reported as running and nothing is recorded; an adopted run
+    reports its continuation
   run harness-adjudicate|harness-recheck --task ID [--subject task|code] [--head SHA] --as host:name
     propose dispositions or a recheck; records nothing
   run --check <run-id> --as host:name [--digest sha256]
@@ -81,16 +83,28 @@ const USAGE = `hb <command> [--project dir] [--help]
   run --recover-launch <launch-id> --as host:name
     bind an interrupted integration launch to its unique matching run
   run harness-integrate --task ID --as host:name
-    merge, check and record a VERIFY task; its coordinator or PO only
+    merge a VERIFY task in a worktree; the host checks it, updates
+    the integration branch and records the verify receipt. Only the
+    task's coordinator or PO may launch and finish it
   run --check <run-id> --as host:name [--reconcile | --close]
-    integration: finish or retry; --reconcile settles an update this clone
-    pushed but cannot prove; --close ends a run that has not pushed
+    integration: finish or retry; --reconcile settles, once, an update
+    this clone pushed but the run cannot prove. The candidate is kept
+    at refs/hb/integrate/<run>; --close, by the launch actor, ends a run
+    that has not pushed, so the task can be launched again. See
+    docs/workflows.md for the recovery
   lane prep <task>... | check | land --as host:name | status [--json] | drop
-    integrate VERIFY tasks as one batch: prep merges them on a temporary worktree,
-    check runs the checks once, land pushes and records each verify receipt
-    (coordinator or PO of every task); it accepts nothing and records no recheck
-  lane split [<task>...]                rebuild an unpushed lane without these tasks, or its first half
-  lane drop --give-up <task> --as host:name  give up a receipt a partly landed lane owes
+    integrate several VERIFY tasks as one batch: prep merges them in order on a
+    temporary worktree (long prose lines word by word), check runs the release's
+    checks once on the batch head, land pushes it and records one verify receipt
+    per task. Only the coordinator or PO of every task may land; no task is accepted
+    and no recheck is recorded: a reviewer records the recheck of a changed merge
+  lane split [<task>...]
+    rebuild a lane that was not pushed without the named tasks, or with the
+    first half of its tasks; a task whose merge conflicts is left out by prep
+    with a hand-off file for its claimant
+  lane drop --give-up <task> --as host:name
+    give up the verify receipt a lane landed in part owes a task; prints what the
+    ledger then needs for it. The lane ends once no receipt is owed
   runs report [--days <n>] [--end <date>] [--json]
     report past runs by UTC day and workflow
   guide                                 print the hb-guide skill for the active release

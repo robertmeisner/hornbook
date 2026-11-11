@@ -8,11 +8,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { CHECKLIST, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, openQuestions, parseTask, renderSkeleton, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskVersion } from './lib/format.mjs';
+import { CHECKLIST, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, gitPath, isLockRace, lockRetry, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, withId } from './lib/groom.mjs';
-import { STAGE, activeClaim, asker, buildModel, countedReceipts, delegated, deriveTask, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt } from './lib/state.mjs';
+import { STAGE, activeClaim, asker, buildModel, countedReceipts, delegated, deriveTask, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt, versionContinues, versionSnapshot } from './lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, callJev, codeFilesAt, improvementAnswers, improvementRequest, judgeCause, oneLine, requestSize, scrub, timeoutFrom } from './lib/jev.mjs';
 import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
@@ -278,7 +278,9 @@ function write(opts, actor, prepare, saved) {
       const r = JSON.parse(c);
       touched.add(r.task);
       const t = after.tasks.get(r.task);
-      if (t && r.taskVersion === t.version && !after.versions.has(t.version)) {
+      // A path change names its resulting version in `to`; every other receipt names it in `taskVersion`.
+      const named = r.taskVersion ?? (r.type === 'path-change' ? r.to : undefined);
+      if (t && named === t.version && !after.versions.has(t.version)) {
         const [vf, vc] = snapshotFile(t);
         changes.set(vf, vc);
       }
@@ -823,7 +825,7 @@ const RECORD_EXAMPLES = {
   'dependency-override': { dependency: 'DH-1', reason: 'why the override is needed' },
 };
 const RECORD_EXAMPLE_TYPES = Object.keys(RECORD_EXAMPLES).join(', ');
-const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff'];
+const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change'];
 
 // --- refreshing a task branch after a release ---
 
@@ -1340,7 +1342,9 @@ const commands = {
     const inspect = (model) => {
       const t = task(model, id);
       const valid = countedReceipts(model, id).valid;
-      const selection = valid.filter((r) => r.type === 'fast-lane' && r.taskVersion === t.version).at(-1);
+      // The selection belongs to a task version; a verified path-only change keeps it, while an exact-diff attestation
+      // stays bound to the version it assessed and must be recorded again for the version the path change created.
+      const selection = valid.filter((r) => r.type === 'fast-lane' && versionContinues(model, id, r.taskVersion)).at(-1);
       if (!selection || selection.attestation !== 'observable') throw refuse('no authorized fast lane selection for this task version');
       const d = model.derived(id);
       if (d.stage !== 'VERIFY' || !d.reviewedHead || d.reviewedHead !== d.inputs.taskBranch) throw refuse('the current task head needs independent review before diff attestation');
@@ -1831,6 +1835,87 @@ const commands = {
     print(opts, { ledger: model.commit, task: id, advisory: true, paths: rows }, () => rows.map((r) => `${r.path}: ${r.status}${r.reason ? ` (${r.reason})` : ''}${r.holders.length ? ` ${r.holders.map((h) => `${h.task}:${h.status}`).join(', ')}` : ''}`).join('\n'));
   },
 
+  // Replace a groomed, READY or claimed task's paths and record a path-change receipt binding the old and new versions.
+  // The gates follow a verified chain of such receipts, so earlier grills, rechecks, adjudications, READY approvals and
+  // the active claim keep counting. Only the coordinator or PO (or a recorded delegate) may change the paths; hand edits
+  // through hb task save keep their current behaviour and break the chain.
+  paths(opts) {
+    const [id, ...raw] = opts._;
+    if (!id || !raw.length) throw new Error('paths needs a task and one or more repository file paths');
+    const message = "paths needs repository-relative paths: a file or folder path, or '.' for the repository root; no absolute path, drive letter, '.' or '..' segment, backslash, wildcard or empty segment";
+    if (raw.some((p) => !p || p.startsWith('/') || /^[A-Za-z]:/.test(p) || p.includes('\\') || /[*?\[\]]/.test(p))) throw new Error(message);
+    // One leading './' and any trailing '/' are stripped, as task paths are; the root is written as '.'.
+    const paths = raw.map((p) => {
+      const key = p.replace(/^\.\//, '').replace(/\/+$/, '');
+      return key === '' || key === '.' ? '.' : key;
+    });
+    if (paths.some((p) => p !== '.' && (p.startsWith('/') || /^[A-Za-z]:/.test(p) || p.split('/').some((part) => !part || part === '.' || part === '..')))) throw new Error(message);
+    if (process.platform === 'win32' && paths.some((p) => p.split('/').some((part) => /[:]|[ .]$/.test(part)))) throw new Error('paths cannot resolve ambiguous Windows file names');
+    const actor = makeActor(opts, call.env);
+    let shared = [];
+    const res = write(opts, actor, (model) => {
+      const t = task(model, id);
+      const kids = model.children.get(id);
+      if (kids) throw refuse(`${id} is a parent task; change the paths of one of its children: ${kids.join(', ')}`);
+      const { valid } = countedReceipts(model, id);
+      if (!valid.some((r) => r.type === 'draft' || r.type === 'migrated')) throw refuse(`${id} has no saved grooming; run hb task save ${id} first`);
+      const d = model.derived(id);
+      if (d.stage === 'DONE') throw refuse(`${id} is DONE; its paths are history`);
+      if (d.stage === 'IDEA') throw refuse(`${id} is IDEA; groom it before changing its paths`);
+      if (d.condition === 'PAUSED') throw refuse(`${id} is paused; resume it before changing its paths`);
+      if (!d.claim && d.stage !== 'READY' && d.stage !== 'REFINING') throw refuse(`${id} is ${d.stage} without an active claim; paths change only on a groomed, READY or claimed task`);
+      const globals = model.receipts.get('*') ?? [];
+      const roles = [...globals, ...valid];
+      if (actor.id !== t.meta.coordinator && !delegated(roles, 'coordinator', actor, t) && actor.id !== t.meta.po && !delegated(roles, 'po', actor, t)) {
+        throw refuse(`${actor.id} may not change the paths of ${id}; only the coordinator (${t.meta.coordinator || 'unset'}), the PO (${t.meta.po || 'unset'}) or a delegate they recorded may`);
+      }
+      // A path correction must not move the task out from under work in progress: an active claim's new paths are checked
+      // against every other holder at once, and any blocking overlap refuses the whole write.
+      shared = [];
+      if (d.claim) {
+        const { exclusive } = parallelSettings(model.hb);
+        const blocked = [];
+        for (const h of pathHolders(model)) {
+          if (h.id === id) continue;
+          const o = pathOverlap(paths, h.paths, exclusive);
+          if (o.blocking.length) blocked.push(`${h.id}, ${h.by}: ${o.blocking.map(([own, held]) => `${own} (${id}) and ${held} (${h.id})`).join('; ')}`);
+          for (const p of o.shared) shared.push({ path: p, with: h.id });
+        }
+        if (blocked.length) throw refuse(`${id} paths overlap ${blocked.join('; also ')}`);
+      }
+      const text = setMetaField(t.raw, 'paths', paths);
+      const parsed = parseTask(text);
+      const to = taskVersion(parsed);
+      if (to === t.version) return null;
+      // setMetaField is meant to touch the paths line alone; check it, because the receipt attests exactly that.
+      const before = normativeValues(t), after = normativeValues(parsed);
+      for (const k of Object.keys(before)) if (k !== 'paths' && canonical(before[k]) !== canonical(after[k])) throw new Error(`changing the paths of ${id} would also change ${k}; nothing was written`);
+      const snap = versionSnapshot(model, t.version);
+      if (snap.present && !snap.values) throw refuse(`${id} version ${t.version.slice(0, 12)} has a version snapshot that does not verify; its history cannot be bridged, so the paths cannot be changed this way`);
+      const stage = d.stage;
+      const receipt = newReceipt('path-change', id, { from: t.version, to, paths, attestation: 'paths-only' }, actor, actor.id === t.meta.po ? 'po' : 'coordinator');
+      const changes = [[t.file, text]];
+      // A version from before snapshots were kept has none; the current task is what it held, so record it with the change.
+      if (!snap.present) changes.push(snapshotFile(t));
+      changes.push(receipt);
+      return {
+        message: `Change paths of ${id}`,
+        result: { from: t.version, to, paths },
+        changes,
+        check(afterModel) {
+          const now = afterModel.derived(id).stage;
+          if (STAGE[now] < STAGE[stage]) {
+            const reasons = afterModel.derived(id).gates.filter((g) => !g.ok).map((g) => `${g.into}: ${g.reasons.join('; ')}`).join('; ');
+            throw refuse(`changing the paths of ${id} would move it from ${stage} to ${now}; ${reasons}; nothing was written`);
+          }
+        },
+      };
+    });
+    sharedNotes(id, shared);
+    const data = res.unchanged ? { id, ledger: res.commit, unchanged: true, paths } : { id, ledger: res.commit, ...res.result };
+    print(opts, data, res.unchanged ? `${id} paths unchanged` : `${id} paths changed: ${res.result.from} -> ${res.result.to}`);
+  },
+
   status(opts) {
     const model = load(opts);
     const d = model.derived(opts._[0]);
@@ -2156,6 +2241,8 @@ const HELP = `usage: task.mjs <command> [args]
   brief [--json] [--short] [--no-fetch] [--now ISO]
                                        read only: current state and the next step of every task
   path-ownership <id> <path...> [--json]  current advisory path ownership; a file, a folder such as src/ or ./src, or '.' for the root; no reservation or authority
+  paths <id> <path...> [--json]        replace only the paths of a groomed, READY or claimed task (coordinator or PO);
+                                       one path-change receipt lets its grills, rechecks, READY approvals and claim keep counting
   groom [<id>] | who | history [--actor A] [--task T] | verify
   sizes [--json]                       read only: estimated and delivered size of each DONE task, from the last fetched ledger
   report [--json] [--since <iso>] [--now <iso>]

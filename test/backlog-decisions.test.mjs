@@ -15,7 +15,7 @@ let n = 0;
 const put = (text) => { const f = path.join(dir, `f${n++}.txt`); fs.writeFileSync(f, text); return f; };
 const tipOf = (p) => ledgerTip(p.remote);
 // git() trims its output; a file's text is compared as it is.
-const show = (p, file, ref = tipOf(p)) => execFileSync('git', ['show', `${ref}:${file}`], { cwd: p.remote, encoding: 'utf8' });
+const show = (p, file, ref = tipOf(p)) => execFileSync('git', ['show', `${ref}:${file}`], { cwd: p.remote, encoding: 'utf8', windowsHide: true });
 const names = (p) => git(p.remote, 'ls-tree', '--name-only', tipOf(p), 'decisions/').split('\n').filter(Boolean);
 const count = (p) => Number(git(p.remote, 'rev-list', '--count', tipOf(p)));
 

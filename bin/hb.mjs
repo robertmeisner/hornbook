@@ -145,8 +145,19 @@ function orientationGate(projectDir, name, rest, flags, called = process.argv.sl
   const me = thisHb();
   const listError = touchProject(projectDir, { me });
   if (listError) console.error(`hb: ${listError}; the command goes on`);
+  let gateIdentity = me;
+  if (['run', 'deliver', 'lane'].includes(name)) {
+    try {
+      const bound = hostRelease(projectDir);
+      const snapshot = hostPath(bound.builder);
+      if (fs.realpathSync(builderRoot) === fs.realpathSync(snapshot)) {
+        verifyHost(snapshot, bound.builder);
+        gateIdentity = bound.builder;
+      }
+    } catch { /* An unverified host keeps the ordinary diagnostic. */ }
+  }
   const gate = releaseGate({
-    project: projectDir, active, cmd: name, args: rest, opts: flags, me, as: flags.as,
+    project: projectDir, active, cmd: name, args: rest, opts: flags, me: gateIdentity, as: flags.as,
     origin: () => hbOrigin(projectDir),
     agent: () => !!session && !session.unknown,
   });

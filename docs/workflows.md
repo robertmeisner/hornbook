@@ -106,6 +106,7 @@ When a run ends, `hb run` prints a summary with these fields:
   - `passed`: Archon's status is `completed`, every gate completed, and `problems` is empty.
   - `blocked`: anything else. An Archon run whose status is `failed` is always reported as `blocked`.
   - `paused`: Archon reports the run as paused. `hb run` prints `paused: open the run in hb ui, then run hb run --check <run> --as <you>` and records nothing.
+- `hb run --check` of a run already recorded as `passed`: when its worktree is gone it is a pure read that writes nothing (`--reverify` verifies it again). A groom's proposal and split drafts stay in the final round's folder under the run's artifacts.
 - `running`: `hb run --check` or `--wait` found the run still going. Nothing is recorded and `hb run --check` exits 0; `--wait` keeps going until the run pauses or ends, and ends with `stale` if the run's owner process on this machine has gone.
 - `interrupted`: a wait was stopped by a signal, or a foreground cancellation was requested but Archon did not report `cancelled`. The reported backend status says whether it is still active or already terminal; nothing is recorded and the exit code is 128 plus the signal number.
 - `stale`: a run Archon shows as running whose owner process on this machine has gone. The message gives the `workflow abandon` command; `--wait` exits 1.
@@ -119,7 +120,7 @@ When a run ends, `hb run` prints a summary with these fields:
   - `release <id> named in provenance.json has no readable ledger at the run's baseline; not verified against another release`: the run's start commit is unknown or has no `.harness/ledger.json`;
   - `the run's baseline ledger does not match release <id>: <path or reused key>`: the ledger at the run's start commit records a file or reused skill that release would not;
   - `reused skill <folder>: your own copy changed or is missing; run hb apply`: a skill the release reuses from your own folder (`~/.agents/skills` or `~/.claude/skills`) no longer matches your copy, or the copy is gone; one line for each such copy, and its fix is in the Blocked table below;
-  - `worktree <path> is gone; surfaces not verified`;
+  - `worktree <path> is gone; surfaces not verified`: the run's worktree was removed and the run was not recorded as passed. A run recorded as passed whose worktree hb gave back has no such problem: `hb run --check <run-id>` only reads its record and writes nothing, and `--reverify` verifies it again, still passed;
   - `review mismatch: …` (`harness-task`) and `round mismatch: round <n>: …` (`harness-groom`), explained in those sections;
   - `checks mismatch: …` (`harness-task`): a reused check result that does not belong to the run's final commit, explained in that section;
   - `session mismatch: <node> was <origin>, expected fresh`, `session mismatch: <node> was <origin>, expected resumed from <source>` and `session mismatch: <node> reused the session of <source>`: a completed node did not start its session as its release declared. See [Shared sessions](#shared-sessions);

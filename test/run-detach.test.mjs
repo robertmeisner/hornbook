@@ -10,7 +10,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { standInSource } from './archon-stand-in.mjs';
-import { branchName, supervisionOf } from '../src/archon.mjs';
+import { branchName, leftoverCommand, supervisionOf, unconfirmedCleanup } from '../src/archon.mjs';
 import { cancelDetached, launchDetached } from '../src/detach.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
 import { endRecordedPid } from './started-pid.mjs';
@@ -349,6 +349,51 @@ describe('the cleanup line after a stop', { skip: process.platform !== 'linux' }
     await peer('run');
     const result = await cancelDetached(p, UUID);
     assert.deepEqual([result.status, result.cleanup], ['cancelled', `process cleanup confirmed: no process hb can read has ${dir} as its working folder`]);
+  });
+});
+
+// DH-741 AC3, the fallback: when hb's own check cannot say, the line stays "unconfirmed" and names the one command that
+// looks for leftovers; the test runs exactly the command the line names, as the line prints it.
+describe('the cleanup line when hb cannot check', () => {
+  const stopLine = async (r) => {
+    await until(() => fs.readFileSync(r.started.log, 'utf8').includes('spend stop requested'), 'the stop line');
+    return fs.readFileSync(r.started.log, 'utf8').split('\n').find((l) => l.includes('spend stop requested'));
+  };
+  const namedCommand = (line, dir) => {
+    const prefix = `hb: spend stop requested for run ${UUID}; Archon reports it cancelled; process cleanup unconfirmed; to look for leftovers run: `;
+    assert.ok(line.startsWith(prefix), line);
+    const argv = leftoverCommand(dir);
+    assert.equal(line.slice(prefix.length), argv.join(' '));
+    return argv;
+  };
+  const runIt = ([cmd, ...args]) => {
+    const r = spawnSync(cmd, args, { encoding: 'utf8', windowsHide: true });
+    assert.equal(r.error, undefined, `the named command ${cmd} must exist`);
+    return r;
+  };
+
+  test('a spend stop of a run whose folder Archon does not name gives the process list command, and it runs', async (t) => {
+    t.after(cleanup);
+    flag('spend.over');
+    const r = await launch();
+    const argv = namedCommand(await stopLine(r), undefined);
+    assert.match(runIt(argv).stdout, process.platform === 'win32' ? /Image Name/i : /PID/);
+  });
+
+  test('a run that works in the project folder is not scanned: its line names the folder command, and it runs', { skip: process.platform === 'win32' }, async (t) => {
+    t.after(cleanup);
+    fs.writeFileSync(path.join(STATE, 'run.wt'), p);
+    flag('spend.over');
+    const r = await launch();
+    const argv = namedCommand(await stopLine(r), p);
+    assert.deepEqual(argv.slice(0, 5), ['lsof', '-a', '-d', 'cwd', '+D']);
+    assert.ok([0, 1].includes(runIt(argv).status), 'lsof exits 1 when nothing matches');
+  });
+
+  test('the wording per platform, with a folder that has a space quoted', () => {
+    assert.equal(unconfirmedCleanup(undefined, 'win32'), 'process cleanup unconfirmed; to look for leftovers run: tasklist /v');
+    assert.equal(unconfirmedCleanup('/a b/c', 'linux'), 'process cleanup unconfirmed; to look for leftovers run: lsof -a -d cwd +D "/a b/c"');
+    assert.equal(unconfirmedCleanup(undefined, 'linux'), 'process cleanup unconfirmed; to look for leftovers run: ps -eo pid,ppid,etime,args');
   });
 });
 

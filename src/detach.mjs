@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ACTIVE, RUN_ID, appendRunsLine, archonEnv, archonTry, cancelRun, checkSpend, cleanupResult, lastAttemptOf, launchLine, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, restoreMessageFile, runMessageRoute, withRecordLock } from './archon.mjs';
+import { ACTIVE, RUN_ID, appendRunsLine, archonEnv, archonTry, cancelRun, checkSpend, cleanupResult, lastAttemptOf, launchLine, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, restoreMessageFile, runMessageRoute, unconfirmedCleanup, withRecordLock } from './archon.mjs';
 import { settleLaunch } from './integrate.mjs';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 
@@ -53,7 +53,7 @@ export async function cancelDetached(project, run) {
 // cleanup, but its message says what is true (the `ended` mark keeps it from being worded as an unconfirmed
 // cancellation). A run Archon still reports active, or no status at all, is the unconfirmed case.
 export function cancelOutcome(run, status, result) {
-  const cleanup = result ?? 'process cleanup unconfirmed';
+  const cleanup = result ?? unconfirmedCleanup();
   if (status === 'cancelled') return { run, status, cleanup: result ?? 'unknown' };
   if (status === 'failed' || status === 'completed') {
     throw Object.assign(new Error(`the run had already ended as ${status}: Archon reports run ${run} ${status}, not cancelled; ${cleanup}`), { ended: true });
@@ -403,7 +403,7 @@ export async function supervise() {
     await ending;
     const status = (limited || clients.length) && runId ? cancelRun(bin, project, runId, plain, timing.readMs) : null;
     const cleanup = status !== null ? cleanupResult(bin, project, runId, plain, timing.readMs) : undefined;
-    if (limited) out(`hb: spend stop requested for run ${runId}; Archon reports it ${status ?? 'without a status'}; ${cleanup ?? 'process cleanup unconfirmed'}\n`);
+    if (limited) out(`hb: spend stop requested for run ${runId}; Archon reports it ${status ?? 'without a status'}; ${cleanup ?? unconfirmedCleanup()}\n`);
     server.close();
     if (!['win32', 'linux'].includes(process.platform)) { try { fs.unlinkSync(endpoint(token)); } catch {} }
     const deadline = setTimeout(() => process.exit(code ?? 1), 2000);

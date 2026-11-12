@@ -207,6 +207,9 @@ export const canonical = (v) => JSON.stringify(v, (k, x) => (x && typeof x === '
 
 export const taskVersion = (task) => sha256(canonical(normativeValues(task)));
 
+// One hash per normative section of a task, so a reviewer's earlier answer can be tied to the section it cited (DH-727).
+export const sectionHashes = (task) => { const v = normativeValues(task); return Object.fromEntries(NORMATIVE_SECTIONS.map((k) => [k, sha256(canonical(v[k]))])); };
+
 export function openQuestions(task) {
   return task.sections.questions.split('\n').map((l) => l.match(CHECKLIST)).filter(Boolean)
     .filter(([, mark]) => mark === ' ').map(([, , text]) => ({ text, material: /^material:/i.test(text) }));

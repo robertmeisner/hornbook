@@ -2498,7 +2498,7 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
     for (const reviewer of GRILLS) {
       const g = readJson(path.join(dir, `${reviewer}.json`), null);
       if (!g) continue;
-      const common = { ...base, node: `${reviewer}-r${n}`, actor: nodeActor(record, `${reviewer}-r${n}`), role: 'reviewer', taskVersion: g.version, findings: g.findings, ...(g.observations !== undefined && { observations: g.observations }), ...(g.rechecked !== undefined && { rechecked: g.rechecked }), round: Number(n) };
+      const common = { ...base, node: `${reviewer}-r${n}`, actor: nodeActor(record, `${reviewer}-r${n}`), role: 'reviewer', taskVersion: g.version, findings: g.findings, ...(g.observations !== undefined && { observations: g.observations }), ...(g.rechecked !== undefined && { rechecked: g.rechecked }), ...(g.sections !== undefined && { sections: g.sections }), round: Number(n) };
       batch.receipts.push(!reviewed.has(reviewer) ? { ...common, type: 'grill' } : { ...common, type: 'recheck', subject: 'task' });
       reviewed.add(reviewer);
     }

@@ -26,18 +26,24 @@ const command = [process.execPath, '-e', `require("fs").appendFileSync(${JSON.st
 let seq = 0;
 const count = () => (fs.existsSync(counter) ? fs.readFileSync(counter, 'utf8').length : 0);
 
-function run(config, { notes = [], release = 'release', ref = baseline, cwd = repo, sharedDir = shared, tiers } = {}) {
+// Writes one groom's inputs; the gate runs on them synchronously (run) or in the background (start).
+function prepare(config, { notes = [], release = 'release', ref = baseline, sharedDir = shared, tiers, seconds = 30 } = {}) {
   write(path.join(sharedDir, 'checks.json'), config);
-  write(path.join(sharedDir, 'check-limit.json'), { seconds: 30 });
+  write(path.join(sharedDir, 'check-limit.json'), { seconds });
   const tierFile = path.join(sharedDir, 'check-tiers.json');
   if (tiers) write(tierFile, tiers); else fs.rmSync(tierFile, { force: true });
   const id = `run${++seq}`, art = path.join(runs, id);
   write(path.join(art, 'task.json'), { id: 'T-1', meta: { baseline: ref } });
   write(path.join(art, 'provenance.json'), { release });
   write(path.join(art, 'run-input.json'), notes);
-  const proc = spawnSync(process.execPath, [gate, 'groom-baseline', art], { cwd, encoding: 'utf8', env: { ...process.env, WORKFLOW_ID: id }, windowsHide: true });
-  const file = path.join(art, 'groom-baseline/results.json');
-  return { id, art, proc, file, result: fs.existsSync(file) ? json(file) : null };
+  return { id, art, file: path.join(art, 'groom-baseline/results.json') };
+}
+// The shared result is kept for no time here, so a rerun of the same contract runs fresh checks, as these tests expect.
+const groomEnv = (id, env) => ({ ...process.env, WORKFLOW_ID: id, HB_TEST_GROOM_RETENTION_MS: '0', ...env });
+function run(config, { cwd = repo, ...options } = {}) {
+  const r = prepare(config, options);
+  const proc = spawnSync(process.execPath, [gate, 'groom-baseline', r.art], { cwd, encoding: 'utf8', env: groomEnv(r.id), windowsHide: true });
+  return { ...r, proc, result: fs.existsSync(r.file) ? json(r.file) : null };
 }
 // The run record the host writes: the baseline-check node and its evidence digest bind the manifest; the run's own
 // final status and verdict do not (DH-678).

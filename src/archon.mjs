@@ -1597,11 +1597,14 @@ export function cleanupResult(bin, project, id, env, timeout) {
 }
 
 // The one command a person runs to look for leftovers when hb's own check cannot say: the processes whose working folder is
-// the run's folder (lsof, with the folder known), else the process list. Returned as an argv so the line and a test use the
+// the run's folder (lsof, when available and the folder is known), else the process list. Returned as an argv so the line and test use the
 // same words. shortcut: a Windows process list names no working folder, upgrade when hb reads them there.
 export function leftoverCommand(dir, platform = process.platform) {
   if (platform === 'win32') return ['tasklist', '/v'];
-  return dir ? ['lsof', '-a', '-d', 'cwd', '+D', dir] : ['ps', '-eo', 'pid,ppid,etime,args'];
+  const hasLsof = (process.env.PATH ?? '').split(path.delimiter).some((entry) => {
+    try { const file = path.join(entry || '.', 'lsof'); fs.accessSync(file, fs.constants.X_OK); return fs.statSync(file).isFile(); } catch { return false; }
+  });
+  return dir && hasLsof ? ['lsof', '-a', '-d', 'cwd', '+D', dir] : ['ps', '-eo', 'pid,ppid,etime,args'];
 }
 
 // The line every stop path prints when the check could not run: still unconfirmed, and how to check by hand.

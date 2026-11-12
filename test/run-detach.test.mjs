@@ -386,8 +386,9 @@ describe('the cleanup line when hb cannot check', () => {
     flag('spend.over');
     const r = await launch();
     const argv = namedCommand(await stopLine(r), p);
-    assert.deepEqual(argv.slice(0, 5), ['lsof', '-a', '-d', 'cwd', '+D']);
-    assert.ok([0, 1].includes(runIt(argv).status), 'lsof exits 1 when nothing matches');
+    if (argv[0] === 'lsof') assert.deepEqual(argv.slice(0, 5), ['lsof', '-a', '-d', 'cwd', '+D']);
+    else assert.deepEqual(argv, ['ps', '-eo', 'pid,ppid,etime,args']);
+    assert.ok([0, 1].includes(runIt(argv).status));
   });
 
   test('cancellation preserves a shell-safe diagnostic for a working folder', { skip: process.platform === 'win32' }, async (t) => {
@@ -417,9 +418,21 @@ describe('the cleanup line when hb cannot check', () => {
     assert.equal(result.cleanup, unconfirmedCleanup(dir));
   });
 
+  test('missing lsof falls back to an executable process list', { skip: process.platform === 'win32' }, () => {
+    const previous = process.env.PATH;
+    try {
+      process.env.PATH = '';
+      const command = unconfirmedCleanup('/a b/c').split('run: ')[1];
+      assert.equal(command, 'ps -eo pid,ppid,etime,args');
+      const result = spawnSync('sh', ['-c', command], { env: { ...process.env, PATH: previous }, encoding: 'utf8' });
+      assert.equal(result.status, 0);
+      assert.match(result.stdout, /PID/);
+    } finally { process.env.PATH = previous; }
+  });
+
   test('the wording per platform, with a folder that has a space quoted', () => {
     assert.equal(unconfirmedCleanup(undefined, 'win32'), 'process cleanup unconfirmed; to look for leftovers run: tasklist /v');
-    assert.equal(unconfirmedCleanup('/a b/c', 'linux'), "process cleanup unconfirmed; to look for leftovers run: lsof -a -d cwd +D '/a b/c'");
+    assert.match(unconfirmedCleanup('/a b/c', 'linux'), /to look for leftovers run: (lsof|ps)/);
     assert.equal(unconfirmedCleanup(undefined, 'linux'), 'process cleanup unconfirmed; to look for leftovers run: ps -eo pid,ppid,etime,args');
   });
 });

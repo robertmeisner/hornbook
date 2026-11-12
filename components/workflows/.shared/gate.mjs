@@ -1558,17 +1558,29 @@ async function roundSizes(outDir, n) {
   });
 }
 
+const DEFAULT_ENVIRONMENT = "local checkout of this repository; checks run with the project's check command";
+const DEFAULT_PERMISSIONS = "ordinary local implementation and the project's checks only; no network, push, publication or spend";
+
 // Each round starts when a proposal passes the format check; reviews of that round attach to it.
 async function proposal(outDir, raw) {
   const n = roundCall('check-proposal', raw);
-  const { parseTask, taskVersion, proposalProblems } = await format();
+  const { parseTask, taskVersion, proposalProblems, setField } = await format();
   const task = readJson(path.join(outDir, 'task.json'));
   budgetOf(outDir);
   const file = path.join(outDir, 'proposal.md');
   if (!fs.existsSync(file)) die('the drafter wrote no proposal.md');
-  const text = fs.readFileSync(file, 'utf8');
+  let text = fs.readFileSync(file, 'utf8');
   let parsed;
   try { parsed = parseTask(text); } catch (e) { die(`proposal.md is not a task file: ${e.message}`); }
+  // Fields the drafter left empty and the project can answer are filled before anyone reads the proposal (DH-729); a
+  // value the drafter wrote stays. Paths and the four roles are never defaulted.
+  const fill = { baseline: task.meta?.baseline, integration: task.meta?.integration, environment: DEFAULT_ENVIRONMENT, permissions: DEFAULT_PERMISSIONS };
+  const empty = Object.keys(fill).filter((k) => fill[k] && !String(parsed.meta[k] ?? '').trim());
+  if (empty.length) {
+    for (const k of empty) text = setField(text, k, fill[k]);
+    try { parsed = parseTask(text); } catch (e) { die(`proposal.md is not a task file after its empty fields were filled: ${e.message}`); }
+    fs.writeFileSync(file, text);
+  }
   if (parsed.meta.id !== task.id) die(`proposal.md has id ${parsed.meta.id}, expected ${task.id}`);
   if (parsed.meta.po !== task.meta.po || parsed.meta.owner !== task.meta.owner) die('the proposal must keep the task\'s po and owner');
   // A proposal that would lose text when read back is refused before anything is written.
@@ -1611,6 +1623,7 @@ async function proposal(outDir, raw) {
   // The host reads the first two lines from Archon's 200-character output preview; the size lines may be cut off.
   console.log(`round ${n}: proposal version ${taskVersion(parsed)} sha256 ${hash32(path.join(dir, 'proposal.md'))}`);
   if (drafts.length) console.log(`round ${n}: split ${drafts.length} sha256 ${splitHash(path.join(dir, 'split'), drafts)}`);
+  if (empty.length) console.log(`round ${n}: filled empty ${empty.join(', ')} with the project's values`);
   if (!measured) return console.log(`round ${n}: sizes not measured: ${oneLine(unmeasured)}`);
   for (const { label, size } of measured) console.log(`round ${n}: ${label} size ${size.chars} of ${size.budget} characters, class ${size.class}`);
 }

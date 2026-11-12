@@ -61,8 +61,8 @@ test('every node that resumes a reviewer or synthesis session runs only when the
     // The nodes after a twinned one wait on both variants and run when either did; each reads the output of whichever ran.
     assert.deepEqual(graph.get(`save-grills-r${r}`).deps, [`grill-structure-r${r}`, `grill-structure-fresh-r${r}`, `grill-risk-r${r}`, `grill-risk-fresh-r${r}`]);
     assert.equal(graph.get(`save-grills-r${r}`).rule, 'none_failed_min_one_success');
-    assert.match(graph.get(`save-grills-r${r}`).body, new RegExp(`a=\\$grill-structure-r${r}\\.output\\$grill-structure-fresh-r${r}\\.output\\n`));
-    assert.match(graph.get(`save-synthesis-r${r}`).body, new RegExp(`s=\\$synthesize-r${r}\\.output\\$synthesize-fresh-r${r}\\.output\\n`));
+    assert.match(graph.get(`save-grills-r${r}`).body, new RegExp(`a=\\$grill-structure-r${r}\\.output\\n +a_fresh=\\$grill-structure-fresh-r${r}\\.output\\n +a="\\$a\\$a_fresh"\\n`));
+    assert.match(graph.get(`save-synthesis-r${r}`).body, new RegExp(`s=\\$synthesize-r${r}\\.output\\n +s_fresh=\\$synthesize-fresh-r${r}\\.output\\n +s="\\$s\\$s_fresh"\\n`));
     assert.deepEqual(graph.get(`save-synthesis-r${r}`).deps, [`synthesis-route-r${r}`, `synthesize-r${r}`, `synthesize-fresh-r${r}`]);
   }
   // Round 1 is untouched: its nodes start fresh and nothing in it is twinned.

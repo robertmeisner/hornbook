@@ -7,6 +7,7 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import * as archon from '../src/archon.mjs';
 import { hostCheckRecord } from '../src/integrate.mjs';
+import { endTree } from '../components/backlog/lib/process-tree.mjs';
 import { processStart } from '../components/workflows/.shared/heavy-checks.mjs';
 
 const gate = path.resolve('components/workflows/.shared/gate.mjs');
@@ -561,21 +562,39 @@ test('a holder whose check fails or that is stopped shares nothing, releases the
   }
 });
 
-test('a lock whose owner is gone is taken over by exactly one of two contenders; a wait past the limit runs the checks alone', { skip: process.platform !== 'linux' }, async () => {
+test('a lock whose owner is gone is taken over by exactly one of two contenders; a wait past the limit runs the checks alone', { skip: process.platform !== 'linux' }, async (t) => {
+  // The check limit is far past any real run, so a slow start under load cannot overrun it.
+  const seconds = 600;
+  const c = gated('stale', { limitMs: seconds * 1000 });
+  // Everything the test starts is ended when it ends, whether or not an assertion failed (DH-737). The gate of the check
+  // helpers is opened first: a groom that is killed leaves its helper to end itself.
+  const started = [];
+  t.after(() => {
+    c.release();
+    return Promise.all(started.map(async (child) => {
+      await endTree(child, { graceMs: 0 });
+      if (child.exitCode === null && child.signalCode === null) await new Promise((resolve) => child.once('exit', resolve));
+    }));
+  });
   const dead = spawn(process.execPath, ['-e', 'process.stdin.resume()'], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
+  started.push(dead);
   await new Promise((resolve) => dead.once('spawn', resolve));
   const owner = { run: 'gone', pid: dead.pid, start: processStart(dead.pid) };
   const exited = new Promise((resolve) => dead.once('exit', resolve));
   dead.kill('SIGKILL'); await exited;
-  // The check limit is far past any real run, so a slow start under load cannot overrun it.
-  const seconds = 600;
-  const c = gated('stale', { limitMs: seconds * 1000 });
   fs.mkdirSync(lockOf(c.config, { seconds }), { recursive: true }); write(path.join(lockOf(c.config, { seconds }), 'owner.json'), owner);
   const before = count();
   const [a, b] = [start(c.config, { seconds }), start(c.config, { seconds })];
+  started.push(a.child, b.child);
   const ownerFile = path.join(lockOf(c.config, { seconds }), 'owner.json');
-  await until(() => fs.existsSync(c.seen) && fs.existsSync(ownerFile) && json(ownerFile).run !== 'gone', a, b);
-  const holder = json(ownerFile).run;
+  // The takeover removes the dead owner's lock and publishes its own, so the file can vanish between a look and a read:
+  // one read that may fail is the whole check, and a failed read means no new holder yet.
+  let holder;
+  await until(() => {
+    if (!fs.existsSync(c.seen)) return false;
+    try { holder = json(ownerFile).run; } catch { return false; }
+    return holder !== 'gone';
+  }, a, b);
   const [winner, waiter] = holder === a.id ? [a, b] : [b, a];
   await until(() => waits(waiter, winner.id) >= 1, waiter);
   c.release();
@@ -597,6 +616,7 @@ test('a lock whose owner is gone is taken over by exactly one of two contenders;
     fs.rmSync(clockFile, { force: true });
     const n = count();
     const running = start(config, { env: { HB_TEST_GROOM_MARGIN_MS: '0', HB_TEST_GROOM_CLOCK_FILE: clockFile } });
+    started.push(running.child);
     await until(() => running.stderr().includes(live ? 'waiting for run live,' : 'waiting for run unknown,'), running);
     fs.writeFileSync(clockFile, String(30 * 1000));
     const g = await settled(running);

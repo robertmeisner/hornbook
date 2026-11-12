@@ -9,7 +9,7 @@ import { canonical, parseTask, runMessage, taskVersion } from '../components/bac
 import { harnessGitConfig, personalFiles, precheck } from './archon-gitconfig.mjs';
 import { timeoutFrom } from '../components/backlog/lib/jev.mjs';
 import { DETACHED, STOP_SIGNALS, endTree } from '../components/backlog/lib/process-tree.mjs';
-import { capStop, dayRefusal, daySpend, overLimit, releaseLimits, runSpend, weighedRunTokens } from './limits.mjs';
+import { capStop, dayRefusal, daySpend, releaseLimits, runSpend, spendStop, weighedRunTokens } from './limits.mjs';
 import { accounting, checkRunList, renderCosts } from './costs.mjs';
 import { readRuns } from './evidence.mjs';
 import { DEEPSEEK, deepseekRelease, onDeepseek, parseNodes } from './models.mjs';
@@ -448,7 +448,7 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor } =
   // against the run's own release limits; an untrusted release is already blocked, so its limits are not read.
   const spend = runSpend(detail);
   const limits = release ? releaseLimits(releasePath(project, started.id)) : null;
-  const stopped = recordedStop(project, runId) ?? capStop(detail.nodes) ?? (limits && overLimit({ run: spend, weighed: weighedRunTokens(detail) }, limits, { day: false }));
+  const stopped = recordedStop(project, runId) ?? capStop(detail.nodes) ?? (limits && spendStop({ workflow, detail, limits, final: true }));
   if (stopped) problems.push(`spend limit: ${stopped}`);
   // A groom run that stopped at its round limit keeps its final round, but only when Archon's record and the artifacts
   // show a clean, complete run; the host re-checks the worktree because a run node's evidence is not enough.
@@ -1585,7 +1585,7 @@ export function cancelRun(bin, project, id, env, timeout) {
 // The spend check both launch paths share: the reason a run has reached a limit, or null. The reason goes to runs.jsonl
 // first, so the verdict (and hb run --check) reads it from there.
 export function checkSpend(project, { runId, workflow, detail, limits, dayBefore }) {
-  const reason = overLimit({ run: runSpend(detail), dayBefore, weighed: weighedRunTokens(detail) }, limits);
+  const reason = spendStop({ workflow, detail, dayBefore, limits });
   if (reason) appendRunsLine(project, { run: runId, workflow, stopped: reason, at: new Date().toISOString() });
   return reason;
 }

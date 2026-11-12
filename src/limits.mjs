@@ -122,6 +122,40 @@ export function overLimit({ run, dayBefore = { usd: 0, tokens: 0 }, weighed }, l
   return null;
 }
 
+// An AI step Archon does not cap: a loop (Archon 0.13.2 ignores maxBudgetUsd there) or a step on a provider known not to be
+// Claude. A provider Archon does not report counts as capped.
+const provider = (n) => n.execution?.binding?.provider;
+const uncapped = (n) => AI.has(n.execution?.node?.kind) && (n.execution.node.kind === 'loop' || (!!provider(n) && provider(n) !== 'claude'));
+// The one step a run over its limit may still finish: a Claude agent step whose id, without its -r<n> suffix, is review.
+const allowedReview = (n) => n.execution?.node?.kind === 'agent' && provider(n) === 'claude' && n.nodeId.replace(/-r\d+$/, '') === 'review';
+
+// DH-740: the reason a run must stop (or, final, is blocked), or null; the one decision the foreground wait, the detached
+// supervisor and the final check share. It is overLimit's answer, except a harness-task run that the uncapped steps carried over
+// its run limit (its capped steps alone are under it, no day limit is reached) lets a running review finish and is stopped
+// when any other AI step runs, or when the allowed reviews' own spend reaches stepUsd while an AI step runs. Bash steps are never stopped.
+export function spendStop({ workflow, detail, dayBefore, limits, final = false }) {
+  const spend = runSpend(detail);
+  const weighed = weighedRunTokens(detail);
+  const full = overLimit({ run: spend, dayBefore, weighed }, limits, { day: !final });
+  if (!full || workflow !== 'harness-task') return full;
+  const runOnly = overLimit({ run: spend, weighed }, limits, { day: false });
+  const dayOver = !final && overLimit({ run: spend, dayBefore, weighed }, { ...limits, runUsd: Infinity, runTokens: Infinity });
+  if (!runOnly || dayOver) return full;
+  const nodes = detail.nodes ?? [];
+  const capped = { nodes: nodes.filter((n) => !uncapped(n)) };
+  if (overLimit({ run: runSpend(capped), weighed: weighedRunTokens(capped) }, limits, { day: false })) return full;
+  const carrier = runSpend({ nodes: nodes.filter(uncapped) }).last ?? spend.last;
+  const reason = overLimit({ run: { ...spend, last: carrier }, weighed }, limits, { day: false });
+  const reviews = nodes.filter(allowedReview);
+  if (final) return reviews.length ? `${reason}; the review was allowed to finish` : full;
+  const running = nodes.filter((n) => AI.has(n.execution?.node?.kind) && n.state === 'running');
+  const refused = running.find((n) => !allowedReview(n));
+  if (refused) return `${reason}; step ${refused.nodeId} is not allowed to start while over the limit, only a review may finish`;
+  const reviewUsd = reviews.reduce((sum, n) => sum + (spend.nodes[n.nodeId]?.usd ?? 0), 0);
+  if (running.length && reviewUsd >= limits.stepUsd) return `${reason}; the allowed review steps spent ${usd(reviewUsd)}, reaching the ${usd(limits.stepUsd)} step limit`;
+  return null;
+}
+
 // Why no new run may start today, or null.
 export function dayRefusal(day, limits) {
   if (day.usd < limits.dayUsd && day.tokens < limits.dayTokens) return null;

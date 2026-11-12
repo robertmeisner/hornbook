@@ -32,7 +32,7 @@ export function workflowStep(project, env = process.env) {
 // The way out of gate 1: the commands that bring the project up to date, or only read where it stands. diff and
 // validate look at release folders an update brings (build, validate, activate is the update by hand); neither writes
 // the project.
-const WAY_OUT = new Set(['apply', 'upgrade', 'install', 'activate', 'rollback', 'build', 'validate', 'diff', 'sync', 'doctor', 'changes', 'help', 'version', 'projects', 'start']);
+const WAY_OUT = new Set(['apply', 'upgrade', 'install', 'activate', 'rollback', 'build', 'validate', 'diff', 'sync', 'doctor', 'changes', 'help', 'version', 'projects', 'suggestions', 'start']);
 // hb run forms that act on a run that exists: finishing or cancelling a run is what unblocks an update, and a run
 // finishes on the release it started on.
 const RUN_FLAGS = ['wait', 'check', 'cancel', 'resume', 'adopt', 'recover-launch'];
@@ -269,7 +269,7 @@ function sweep(env) {
 // notice. Every other command writes and refuses, among them a check that confirms a proposal (--digest), settles or
 // closes an integration (--reconcile, --close), and the forms that resume, adopt or recover a run: hb start, which
 // orients the session, is always allowed.
-const READS = new Set(['brief', 'start', 'report', 'doctor', 'guide', 'help', 'version', 'diff', 'validate', 'outdated', 'runs', 'ui', 'changes', 'projects', 'update']);
+const READS = new Set(['brief', 'start', 'report', 'doctor', 'guide', 'help', 'version', 'diff', 'validate', 'outdated', 'runs', 'ui', 'changes', 'projects', 'suggestions', 'update']);
 const TASK_READS = new Set(['list', 'show', 'status', 'who', 'history', 'groom', 'brief', 'start', 'next-step', 'help', 'sizes', 'report', 'path-ownership', 'findings', 'integration-check', 'jev-check', 'recheck-target', 'verify']);
 export function readsOnly(cmd, args, opts = {}) {
   if (cmd === 'task') {

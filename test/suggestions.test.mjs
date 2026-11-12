@@ -145,7 +145,7 @@ test('collectSuggestions reads only node-id files and keeps the first step of a 
 
 const recordOf = (artifacts, over = {}) => ({
   run: 'run-1', workflow: 'harness-check', status: 'completed', artifacts, nodes: { plan: 'completed' },
-  provenance: { task: 'Backlog task DH-1 v1' }, ...over,
+  provenance: { task: 'Backlog task DH-1 v1' }, settings: { improvement: { file_to: 'project' } }, ...over,
 });
 const artifactsOf = (files) => {
   const artifacts = fs.mkdtempSync(path.join(TEST_TMP, 'sg-art-'));

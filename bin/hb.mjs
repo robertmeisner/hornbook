@@ -28,6 +28,7 @@ import { readGuide } from '../src/guide.mjs';
 import { hostPath, hostRelease, importHost, releaseFacts, releaseTools, verifyHost } from '../src/host.mjs';
 import { MODELS_FILE } from '../src/models.mjs';
 import { formatOutdated, outdatedReport } from '../src/outdated.mjs';
+import { readQueue } from '../src/suggestions.mjs';
 import { report as buildReport, render as renderReport, flowOf, flowText } from '../src/report.mjs';
 import { exists } from '../src/util.mjs';
 import { formatUpgrade, updateReport, upgrade } from '../src/upgrade.mjs';
@@ -122,6 +123,7 @@ const USAGE = `hb <command> [--project dir] [--help]
     one screen that starts work: the project's goal, your roles and your next command; read only
   help [<command> | task <command>]     one command's usage and an example
   changes [--since <release>] [--json]  the policy rules and skills the active release changed for agents
+  suggestions [--json]                  the harness suggestions queued on this machine; read only
   projects [--json]                     the projects this hb has run in: active release, last hb used, behind or current
   doctor --pointer                    print only the lines that point an AGENTS.md at hb, to append to it
   version, --version`;
@@ -219,6 +221,7 @@ const HELP = {
   brief: 'hb brief [--json] [--no-fetch] [--now <iso>] [--as host:name]',
   version: 'hb version',
   changes: 'hb changes [--since <release>] [--json]',
+  suggestions: 'hb suggestions [--json]',
   projects: 'hb projects [--json]',
   start: 'hb start [--as host:name] [--json] [--no-fetch]',
   help: 'hb help [<command> | task <command>]',
@@ -256,6 +259,7 @@ const EXAMPLE = {
   brief: 'hb brief --as claude:coordinator',
   version: 'hb --version',
   changes: 'hb changes --since hornbook-0.12.110',
+  suggestions: 'hb suggestions --json',
   projects: 'hb projects',
   start: 'hb start --as claude:coordinator',
   help: 'hb help deliver',
@@ -598,6 +602,13 @@ const commands = {
   changes() {
     const c = releaseChanges(project, { since: opts.since });
     if (opts.json) show(c); else console.log(changesText(c));
+  },
+  // The local queue of harness suggestions; a person publishes an item. Read only.
+  suggestions() {
+    const rows = readQueue();
+    if (opts.json) return show({ suggestions: rows });
+    console.log(rows.length ? rows.map((q) => `${q.public ? 'public' : `private (${(q.blocked ?? []).join(', ')})`}  ${q.kind}  ${q.change}\n  evidence: ${q.evidence}\n  run ${q.run}, step ${q.step}, project ${q.project}`).join('\n\n')
+      : 'no queued suggestions');
   },
   // Every project this hb has run in, its active release and whether the hb it last used is this one.
   projects() {

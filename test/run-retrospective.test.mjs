@@ -141,7 +141,7 @@ function verified(opts) {
 
 test('the release the run started on decides, not the project setting', () => {
   const off = verified({ improvement: { retrospective: 'off' }, projectSetting: { retrospective: 'always' } });
-  assert.deepEqual(off.record.settings, { improvement: { retrospective: 'off', file_to: 'project', suggestions: 'keep' }, jev: false });
+  assert.deepEqual(off.record.settings, { improvement: { retrospective: 'off', file_to: 'split', suggestions: 'keep' }, jev: false });
   assert.deepEqual(off.record.stepUsage.implement, { durationMs: 40 * MIN, inputTokens: 200_000, at: '2026-11-05T10:00:00.000Z' });
   assert.equal(off.out.line, 'retrospective: off');
   for (const f of ['steps.jsonl', 'friction.jsonl']) assert.ok(!fs.existsSync(path.join(off.p, '.harness', f)), f);
@@ -152,7 +152,7 @@ test('the release the run started on decides, not the project setting', () => {
   assert.ok(fs.existsSync(path.join(always.artifacts, 'retrospective.json')));
   // A release without the setting uses blocked-only: steps are kept, a passing run gets no retrospective.json.
   const plain = verified({});
-  assert.deepEqual(plain.record.settings.improvement, { retrospective: 'blocked-only', file_to: 'project', suggestions: 'keep' });
+  assert.deepEqual(plain.record.settings.improvement, { retrospective: 'blocked-only', file_to: 'split', suggestions: 'keep' });
   assert.match(plain.out.line, /blocked-only/);
   assert.ok(fs.existsSync(path.join(plain.p, '.harness/steps.jsonl')));
   assert.ok(!fs.existsSync(path.join(plain.artifacts, 'retrospective.json')));
@@ -419,7 +419,7 @@ test('a release built before the settings file is judged by its Jev marker: its 
   const restore = useArchon(s.detail);
   let record;
   try { record = verifyRun(s.p, RUN, 'harness-task'); } finally { restore(); }
-  assert.deepEqual(record.settings, { improvement: { retrospective: 'blocked-only', file_to: 'project', suggestions: 'keep' }, jev: true }, record.problems.join('; '));
+  assert.deepEqual(record.settings, { improvement: { retrospective: 'blocked-only', file_to: 'split', suggestions: 'keep' }, jev: true }, record.problems.join('; '));
   record.provenance = { ...record.provenance, task: 'Backlog task DH-7 version' };
   const calls = [];
   const out = afterRun(s.p, { record, runTask: (args) => { calls.push(args); return { filed: true, task: 'DH-9' }; } });

@@ -8,8 +8,8 @@ import { archonJson, checkRun, runArtifacts, proposalRouteLine, serve, installTo
 import { deliver } from '../src/deliver.mjs';
 import { listRuns, pump } from '../src/pump.mjs';
 import { brief, briefText, noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT, NO_START, OLDER_RELEASE, POINTER_LINES, recentRuns, recentText } from '../src/brief.mjs';
-import { changesText, hbId, projectsList, projectsText, releaseChanges, thisHb, touchProject } from '../src/changes.mjs';
-import { activatedAt, agentSession, lastMark, markOriented, orientation, readSession, readsOnly, releaseGate, wayOut } from '../src/session.mjs';
+import { changesText, countLine, hbId, projectsList, projectsText, readingList, releaseChanges, startChanges, startScreen, thisHb, touchProject } from '../src/changes.mjs';
+import { activatedAt, agentSession, coordinatorOf, lastMark, markOriented, orientation, readSession, readsOnly, releaseGate, wayOut } from '../src/session.mjs';
 import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
 import { recoverLaunch } from '../src/integrate.mjs';
 import { laneCheck, laneDrop, laneLand, lanePrep, laneSplit, laneStatus } from '../src/lane.mjs';
@@ -315,7 +315,7 @@ const unreadOk = opts['ignore-unreadable-runs'] === true;
 // project has installed), what changed since this agent session last ran hb start here, and the mark that this session
 // now knows this hb and release. Printing it puts the rules into the agent's context; the skills hold the depth.
 // write: stdout, or stderr under --json, where stdout holds the start screen's JSON.
-function roleCard(script, write) {
+function roleCard(script, write, plan) {
   const active = readActive(project);
   const start = spawnSync(process.execPath, [script, 'start', '--as', opts.as, '--no-fetch', '--json'], { cwd: project, encoding: 'utf8', env: { ...process.env, HB_PROJECT: project }, windowsHide: true });
   let required = ['hb-guide'];
@@ -330,12 +330,16 @@ function roleCard(script, write) {
   }
   const me = hbId(thisHb());
   const session = agentSession();
+  // The paths the reading list names: the copy of each required skill this project has, as the role card reads it.
+  const pathOf = (skill) => (skill === 'hb-guide' ? ['.claude/skills/hb-guide/SKILL.md', '.agents/skills/hb-guide/SKILL.md'] : [`.claude/skills/hb-delivery/skills/${skill}/SKILL.md`, `.agents/skills/${skill}/SKILL.md`, `.claude/skills/${skill}/SKILL.md`]).find((r) => exists(path.join(project, r)));
+  let screen = [];
   if (session && !session.unknown) {
-    const before = lastMark(readSession(session, project), project);
-    if (before && before.release !== active.release) {
-      try { lines.push(`what changed since ${before.release}, which this session knew:`, ...changesText(releaseChanges(project, { since: before.release })).split('\n').slice(0, 30)); }
-      catch (e) { lines.push(`what changed since ${before.release} cannot be listed (${e.message.split('\n')[0]}); run hb changes`); }
-    }
+    const before = plan?.before;
+    if (plan?.change) {
+      const coordinator = (coordinatorOf(project) ?? '').split(/,\s*/).includes(opts.as);
+      screen = [before ? `what changed since ${before.release}, which this session knew${plan.change.noSnapshot ? " (the project's history holds no install record of it, so all of it counts as new)" : ''}:` : `this session has not run hb start in this project, so release ${active.release} is all new to it:`,
+        ...startScreen(plan.change, { required, pathOf, coordinator, hbChanged: !!before && before.hb !== me })];
+    } else if (plan) screen = [`what changed since ${plan.before?.release ?? 'none'} cannot be listed (${plan.error}); run hb changes`, ...readingList([...new Set(['hb-guide', ...required])].map(pathOf).filter(Boolean))];
     const marked = markOriented(session, { project, hb: me, release: active.release, actor: opts.as });
     // An agent inside WSL leaves a command in the background (nohup hb ... &); its shell exits and the relay adopts it,
     // so that command finds the project's relay session, not this one: mark that too (relay callers share it).
@@ -344,7 +348,17 @@ function roleCard(script, write) {
       ? `hb cannot record that this agent session knows hb ${me} at ${active.release} (${marked.error}); commands that write print the notice instead of refusing`
       : `this agent session now knows hb ${me} at ${active.release}; after an hb update or a lost context, run hb start --as ${opts.as} again${session.pseudo ? ' (an agent reaching hb through a relay is kept per project: a lost context is not seen, so run it again yourself)' : ''}`);
   } else lines.push('no agent session found for this command, so nothing was marked (hb asks hb start only of a session it finds; an agent runs it from its own session)');
-  write(lines.join('\n'));
+  write([...lines, ...screen].join('\n'));
+}
+
+// What this agent session's hb start has to tell it: null for the short screen (no agent session found, or one that
+// already knows this release); else the mark it last made and the changes since it, or why they cannot be listed.
+function changesPlan() {
+  const session = agentSession();
+  if (!session || session.unknown) return null;
+  const before = lastMark(readSession(session, project), project);
+  if (before?.release === readActive(project).release) return null;
+  try { return { before, change: startChanges(project, { since: before?.release ?? null }) }; } catch (e) { return { before, error: e.message.split('\n')[0] }; }
 }
 
 // After an activation: what the release changed for agents (hb changes prints it again).
@@ -810,16 +824,20 @@ const commands = {
     const res = spawnSync(process.execPath, [script, 'start', ...(opts.as ? ['--as', opts.as] : []), ...(opts['no-fetch'] ? ['--no-fetch'] : []), ...(opts.json ? ['--json'] : [])],
       { cwd: project, encoding: 'utf8', env: { ...process.env, HB_PROJECT: project }, windowsHide: true });
     if (res.status !== 0 && String(res.stdout).startsWith('usage: task.mjs')) throw new Error(NO_START);
+    // An agent session that knew another release (or none) is told what changed, counted on the first line and listed after the role card.
+    const plan = opts.as ? changesPlan() : null;
+    const count = plan?.change ? countLine(plan.change) : null;
     // The first line says which hb ran: the project's own or the shared one, and which the project chose.
     const origin = hbOrigin(project);
-    if (!opts.json) console.log(`${versionLine(builderIdentity())}; ${originLine(origin)}${origin.warning ? `\nwarning: ${origin.warning}` : ''}`);
+    if (!opts.json) console.log(`${versionLine(builderIdentity())}; ${originLine(origin)}${count ? `; ${count}` : ''}${origin.warning ? `\nwarning: ${origin.warning}` : ''}`);
+    else if (count) toStderr(count);
     process.stdout.write(res.stdout ?? '');
     // A script older than this hb does not check which role skills its release installed: say so, with the update.
     if (!opts.json && res.status === 0 && !fs.readFileSync(script, 'utf8').includes('missingSkills')) console.log(OLDER_RELEASE);
     process.stderr.write(res.stderr ?? '');
     process.exitCode = res.status ?? 1;
     if (!opts.as) return;
-    if (res.status === 0) roleCard(script, opts.json ? toStderr : (text) => console.log(text));
+    if (res.status === 0) roleCard(script, opts.json ? toStderr : (text) => console.log(text), plan);
     else toStderr(`hb: this session was NOT marked as knowing release ${readActive(project).release}: the start screen failed (exit ${res.status ?? 'none'}, above)${opts['no-fetch'] ? '' : '; offline, add --no-fetch'}; run hb start --as ${opts.as} again`);
   },
   version: () => show({ builder: builderIdentity(), activeHarness: readActive(project).release }),

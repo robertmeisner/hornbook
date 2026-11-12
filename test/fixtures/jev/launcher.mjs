@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Stand-in Jev launcher for the adjudication tests. It checks each request with the stub, which validates it the way the
 // installed launcher does and never calls a service. Each question is answered from the finding its instructions name: a
-// disposition by the question's position (accepted, rejected, deferred in turn) and the finding's own receipt as the
-// citation. HB_JEV_TEST_PLAN (JSON) can fail call N (`fail`), name another model for call N (`model`, a map by call),
+// disposition by the question's position (accepted, rejected, deferred in turn) and, per candidate, true only for the
+// finding's own receipt. HB_JEV_TEST_PLAN (JSON) can fail call N (`fail`), name another model for call N (`model`, a map by call),
 // leave the first decision of call N unselected (`review`), or make the next request file unwritable (`blockNext`).
 // HB_JEV_TEST_LOG collects one line per call started.
 import fs from 'node:fs';
@@ -29,10 +29,10 @@ try {
   const decisions = {};
   for (const id of ids) {
     const question = request.questions[id];
-    const [, receipt, finding] = /finding (\S+)#(\S+?)\./.exec(question.instructions);
+    const [, receipt, finding] = /finding (\S+)#(\S+?)[.,]/.exec(question.instructions);
     const own = request.state.findings.find((f) => f.receipt === receipt && f.finding === finding);
-    const value = id.startsWith('d') ? DISPOSITIONS[Number(id.slice(1)) % 3]
-      : Object.keys(question.criteria).find((ref) => ref.endsWith(`/${own.receipt}`) || ref.endsWith(`:${own.receipt}`));
+    const ownRef = own.cites.find((ref) => ref.endsWith(`/${own.receipt}`) || ref.endsWith(`:${own.receipt}`));
+    const value = id.startsWith('d') ? DISPOSITIONS[Number(id.slice(1)) % 3] : question.instructions.includes(`(${ownRef})`);
     const unselected = plan.review === call && id === ids[0];
     decisions[id] = { status: unselected ? 'needs_review' : 'selected', value, probability: 0.9, margin: 0.5 };
   }

@@ -17,7 +17,7 @@ import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, STAGE, activeClaim, appro
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines } from './lib/next-step.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from './lib/recheck.mjs';
-import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, callJev, codeFilesAt, improvementAnswers, improvementRequest, judgeCause, oneLine, requestSize, scrub, timeoutFrom } from './lib/jev.mjs';
+import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, acceptanceSources, callJev, codePassages, improvementAnswers, improvementRequest, judgeCause, oneLine, receiptCite, requestSize, scrub, timeoutFrom } from './lib/jev.mjs';
 import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
 import { DEFAULT_HALF_LIFE_DAYS, LOG_FILE, LOG_STATUSES, flagged, isDay, nextId, optionKey, replay, utcDay, validHalfLife, weight } from './lib/optimisation.mjs';
 
@@ -1802,9 +1802,9 @@ const commands = {
       const open = d.open[subject];
       if (!open.length) throw new Error(`${id} has no open material ${subject} findings`);
       const task = { ref: `${ledger}:${t.file}`, text: t.raw };
-      const findings = open.map((f) => {
-        const cites = [task, { ref: `${ledger}:${f.receipt}`, text: textAt(f.receipt) }];
-        if (subject === 'code') for (const x of codeFilesAt(call.project, f.head, f.text)) cites.push({ ref: `${f.head}:${x.path}`, text: x.text });
+      const passages = subject === 'code' ? codePassages(call.project, open) : [];
+      const findings = open.map((f, i) => {
+        const cites = [{ ...task, kind: 'task' }, receiptCite(`${ledger}:${f.receipt}`, textAt(f.receipt)), ...(passages[i] ?? [])];
         return { receipt: f.receipt, finding: f.finding, severity: f.severity, text: f.text, cites };
       });
       // The requests of the same packing and merge as the gate. Advice only: the folder is removed whatever the outcome.
@@ -1821,22 +1821,28 @@ const commands = {
         model: outcome.model,
         route: 'decide',
         decisions,
-        lines: decisions.map((d) => `${d.receipt}#${d.finding}: ${d.disposition} (${d.status} p=${d.probability}) cites ${d.reference}`),
+        lines: decisions.map((d) => `${d.receipt}#${d.finding}: ${d.disposition} (${d.status} p=${d.probability}) cites ${d.references.join(', ')}`),
       };
     } else {
       const { valid } = countedReceipts(model, id);
-      if (!valid.some((r) => r.type === 'verify')) throw new Error(`${id} has no verify receipt to check`);
+      const verify = valid.findLast((r) => r.type === 'verify');
+      if (!verify) throw new Error(`${id} has no verify receipt to check`);
       const criteria = t.sections.acceptance;
       if (!criteria.length) throw new Error(`${id} has no acceptance criteria to check`);
-      const receipts = valid.filter((r) => ['verify', 'review', 'recheck'].includes(r.type))
-        .map((r) => ({ ref: `${ledger}:${r.file}`, type: r.type, text: textAt(r.file) }));
+      const refOf = (r) => `${ledger}:${r.file}`;
+      const sources = acceptanceSources({
+        repo: call.project,
+        verify: { ref: refOf(verify), receipt: verify },
+        reviews: valid.filter((r) => r.type === 'review' || r.type === 'recheck').map((r) => ({ ref: refOf(r), type: r.type, receipt: r })),
+      });
       const pictures = files.map((f) => ({ ref: f, format: /\.png$/i.test(f) ? 'png' : 'jpeg', data_base64: fs.readFileSync(f).toString('base64') }));
       const { request, route } = acceptanceRequest({
-        goal: 'Say whether each acceptance criterion is met by the task, its final summary and the receipts in state, citing the reference that best shows it.',
-        task: { ref: `${ledger}:${t.file}`, text: t.raw },
+        goal: 'Say whether each acceptance criterion is met by the task, its final summary and the evidence listed for it, citing the reference that best shows it.',
+        task: { ref: refOf(t), text: t.raw },
         summary: t.sections.summary,
         criteria: criteria.map((c) => ({ text: c.text })),
-        receipts,
+        verify: { ref: refOf(verify) },
+        sources,
         images: pictures,
       });
       const size = requestSize(request);

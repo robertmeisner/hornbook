@@ -554,6 +554,16 @@ test('jev-check acceptance sends bounded evidence, so one huge check no longer f
   assert.ok(request.state.evidence.every((e) => e.text.length <= 1_000), 'the one item that matches is reserved at 1,000 characters');
 });
 
+test('jev-check acceptance refuses a request over the limit before any call, when the Final Summary alone is too long', () => {
+  const p = withMarker(fixtures.at('ACCEPTANCE'));
+  task(p.project, ['accept', 'DH-1', '--channel', `chat: ${'x'.repeat(100_000)}`], { as: 'human:robert' });
+  const env = standIn();
+  const res = check(p, ['DH-1', '--for', 'acceptance'], env);
+  assert.equal(res.status, 1);
+  assert.match(res.stderr, /^task: Jev call failed: the request is \d+ characters, over the limit of 96000\n$/);
+  assert.deepEqual(callsLogged(env), []);
+});
+
 test('jev-check asks about the code findings from IMPLEMENTING on', () => {
   const p = withMarker(fixtures.at('REVIEW'));
   const status = task(p.project, ['status', 'DH-1', '--json', '--no-fetch']);

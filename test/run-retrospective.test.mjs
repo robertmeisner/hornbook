@@ -1,5 +1,6 @@
 // DH-32: hb run --check runs the retrospective with a stand-in Archon, and a refused run start is recorded.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
@@ -12,6 +13,28 @@ import { afterRun, recordSteps, underRecordLockSync } from '../src/retrospect.mj
 import { treeHash, walk, writeJson } from '../src/util.mjs';
 import { importHost } from '../src/host.mjs';
 import { HB, MIN, RUN, archon, calls, checkRun, git, node, project, stage, useArchon } from './run-retrospective-helpers.mjs';
+
+test('groom run summaries show red baseline checks without blocking', () => {
+  for (const json of [false, true]) {
+    const fixture = stage({ workflow: 'harness-groom', seed: false });
+    const dir = path.join(fixture.artifacts, 'groom-baseline');
+    fs.mkdirSync(dir);
+    const log = path.join(dir, '0123456789abcdef.log');
+    fs.writeFileSync(log, 'failed');
+    const hash = (f) => createHash('sha256').update(fs.readFileSync(f)).digest('hex');
+    const manifest = path.join(dir, 'results.json');
+    writeJson(manifest, { contract: { project: fs.realpathSync(path.dirname(fixture.artifacts)), baseline: 'abc' }, checks: [{ name: 'test', exitCode: 1, log: path.basename(log), sha256: hash(log) }] });
+    const detail = JSON.parse(fs.readFileSync(fixture.detail));
+    detail.nodes.push({ ...node('baseline-check', 'completed', 1, 0), outputPreview: `baseline evidence ${hash(manifest)}` });
+    writeJson(fixture.detail, detail);
+    const args = [HB, 'run', '--check', RUN, '--as', 'claude:tester', '--project', fixture.p, ...(json ? ['--json'] : [])];
+    const res = spawnSync(process.execPath, args, { cwd: fixture.p, encoding: 'utf8', env: { ...process.env, ...archon(), HB_TEST_DETAIL: fixture.detail, HB_ACTOR: '' } });
+    const summary = JSON.parse(res.stdout);
+    assert.equal(summary.verdict, 'passed', JSON.stringify(summary.problems));
+    assert.deepEqual(summary.baselineFailures.map((x) => x.name), ['test']);
+    assert.deepEqual(summary.problems, []);
+  }
+});
 
 test('a blocked run from the CLI keeps its blocked verdict and exit status when the task script exits 1, and the failure is printed', () => {
   const failing = checkRun(stage({ improvement: { retrospective: 'always', file_to: 'project' }, stub: { improvement: 'exit1' }, gate: 'failed' }));

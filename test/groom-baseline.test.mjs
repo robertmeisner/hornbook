@@ -118,13 +118,17 @@ const laneReceipt = ({ j }, task = 'T-1', overrides = {}) => receiptOf(j, { task
 
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
-test('runs configured checks at baseline, blocks red and permits only an explicitly evidenced repair', () => {
+test('runs configured checks at baseline, records red and permits only an explicitly evidenced repair', () => {
   const marker = path.join(tmp, 'other-fails');
   const otherCheck = [process.execPath, '-e', `if (require('fs').existsSync(${JSON.stringify(marker)})) process.exit(2)`];
   const checks = { bad: 'node -e "process.exit(1)"', ok: command, other: otherCheck };
   const red = run(checks);
-  assert.notEqual(red.proc.status, 0); assert.match(red.proc.stderr, new RegExp(`bad at ${baseline}`));
-  assert.equal(red.result.checks[0].exitCode, 1); record(red, 'failed');
+  assert.equal(red.proc.status, 0); assert.deepEqual(red.result.red, ['bad']); assert.match(red.proc.stderr, new RegExp(`bad at ${baseline}.*${red.result.checks[0].log}`));
+  assert.equal(red.result.checks[0].exitCode, 1);
+  assert.match(spawnSync(process.execPath, [gate, 'groom-baseline-report', red.art], { encoding: 'utf8' }).stdout, /FAIL bad/);
+  const evidence = archon.groomBaselineEvidence([{ nodeId: 'baseline-check', state: 'completed', outputPreview: red.proc.stdout.trim() }], red.art);
+  assert.equal(evidence.failures[0].name, 'bad');
+  record(red, 'failed');
   const note = `baseline-repair ${JSON.stringify({ task: 'T-1', check: 'bad', run: red.id, sha256: hash(red.file) })}`;
   const repair = run(checks, { notes: [note] });
   assert.equal(repair.proc.status, 0, repair.proc.stderr); assert.equal(repair.result.checks[0].exitCode, 1);
@@ -557,8 +561,8 @@ test('a holder whose check fails or that is stopped shares nothing, releases the
     await until(() => waits(b, a.id) >= 1);
     if (how === 'fails') c.release(); else a.child.kill('SIGTERM');
     const [first, second] = [await settled(a), await settled(b)];
-    if (how === 'fails') { assert.equal(first.proc.status, 1); assert.match(first.proc.stderr, /groom baseline blocked/); }
-    assert.notEqual(first.proc.status, 0);
+    if (how === 'fails') { assert.equal(first.proc.status, 0); assert.match(first.proc.stderr, /baseline warning/); }
+    else assert.notEqual(first.proc.status, 0);
     assert.equal(second.proc.status, 0, second.proc.stderr);
     assert.equal(second.result.reusedSource, undefined, how);
     assert.equal(count(), before + 2, how);
@@ -691,6 +695,7 @@ test('workflow gates model rounds and instructs reviewers on all three premise o
   assert.match(yaml, /id: split-state # hb:gate\n    depends_on: \[baseline-check\]/);
   assert.match(yaml, /depends_on: \[split-state\]\s+hb_rounds:/);
   assert.match(yaml, /expected pre-change failure/);
+  assert.equal(yaml.split('an expected pre-change failure on a red check is not evidence').length - 1, 3);
   assert.match(yaml, /contradicted prerequisite or invariant/);
   assert.match(yaml, /already-passing work as potentially delivered/);
   assert.equal(yaml.split('potentially delivered in observations only, never as a finding').length - 1, 2);

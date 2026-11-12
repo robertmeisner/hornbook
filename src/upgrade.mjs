@@ -3,7 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { observeUi, uiLine } from './archon.mjs';
-import { buildRelease, lockProject } from './build.mjs';
+import { buildRelease, builderIdentity, lockProject } from './build.mjs';
+import { releaseOrder } from './changes.mjs';
 import { LOCK, MANIFEST } from './manifest.mjs';
 import { install, readActive, releasePath } from './project.mjs';
 import { exists, git, readJson } from './util.mjs';
@@ -67,13 +68,18 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
   try {
     const { diff } = await lockProject(project, { refresh: !locked, only, locked });
     // Up to date means a release built now, under the active version number, would hold exactly the active content.
-    // This also catches edits to checks, policy and settings in harness.json, which change no pin.
+    // This also catches edits to checks, policy and settings in harness.json, which change no pin. It also needs this hb to
+    // be the one that built or activated the active release: else the release gate refuses, and only a new release clears it.
+    let why = null;
     if (active.release) {
       const probeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-upgrade-'));
       try {
         const probe = await buildRelease(project, { outDir: probeDir, recovery: true });
         const content = JSON.parse(fs.readFileSync(path.join(probe.dir, 'release.json'), 'utf8')).content;
         if (probe.id === active.release && content === active.content) {
+          if (releaseOrder(builderIdentity(), active) === 'newer') why = 'the release content is unchanged; a new release records this hb as its builder. ';
+        }
+        if (probe.id === active.release && content === active.content && !why) {
           restore();
           const ui = await observeUi(project, { health });
           return { upToDate: true, active: ui.active ?? active.release, pin: ui.pin, ui, message: 'nothing newer: a release built now would match the active one' };
@@ -97,8 +103,8 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
       release: built.id, lockDiff: diff, activated: activateNow, previous: active.release ?? null, written: result.written ?? 0,
       active: ui.active ?? (activateNow ? built.id : active.release), pin: ui.pin, ui,
       message: activateNow
-        ? `${built.id} is active. Review the changes, commit and push them; hb rollback returns to ${active.release ?? 'nothing'}.`
-        : `${built.id} is installed but not active; hb activate ${built.id} switches to it.`,
+        ? `${why ?? ''}${built.id} is active. Review the changes, commit and push them; hb rollback returns to ${active.release ?? 'nothing'}.`
+        : `${why ?? ''}${built.id} is installed but not active; hb activate ${built.id} switches to it.`,
     };
     // The installed release is not the active one: its pin is a plan, never the pinned CLI this project runs.
     if (!activateNow) out.planned = { status: 'planned', release: built.id, pin: builtPin, activated: false };

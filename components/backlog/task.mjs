@@ -535,6 +535,7 @@ function appendNote(raw, line) {
 // The coordinator's goal fit counts only as the receipt `goal-fit` records beside its note line. A line typed into the
 // notes by hand (hb task save) does not count, and hb task lesson refuses a line that starts with the marker.
 const GOAL_FIT_LINE = /^(?:- \d{4}-\d{2}-\d{2}: )?Goal fit \(coordinator\):/i;
+const PO_ANSWER_LINE = /^(?:- \d{4}-\d{2}-\d{2}: )?PO answer to\b/i;
 const hasGoalFit = (model, id) => countedReceipts(model, id).valid.some((r) => r.type === 'goal-fit');
 const goalFitHow = (id) => `hb task goal-fit ${id} yes|partly|no "<reason>" --as <coordinator>`;
 const goalFitMissingText = (id) => `${id} has no goal-fit record (a line typed into the notes, or one an older hb wrote, does not count); its coordinator records one with: ${goalFitHow(id)}`;
@@ -1125,7 +1126,7 @@ const RECORD_EXAMPLES = {
 };
 const RECORD_EXAMPLE_TYPES = Object.keys(RECORD_EXAMPLES).join(', ');
 // A resume carries the owner in force (ownerInForce), which only hb task resume may write.
-const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'interpretation', 'close', 'reopen', 'direct', 'goal-fit', 'resume'];
+const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'interpretation', 'close', 'reopen', 'direct', 'goal-fit', 'resume', 'answer'];
 
 // --- refreshing a task branch after a release ---
 
@@ -1509,6 +1510,7 @@ const commands = {
     const text = scrub(opts._.join(' ')).replace(/\s+/g, ' ').trim();
     if (!text) throw new Error('usage: lesson <text> [--task ID] --as A');
     const actor = makeActor(opts, call.env);
+    if (opts.answers && !opts.task) throw new Error('usage: lesson <text> --task ID --answers <finding ref> --as <po>');
     if (!opts.task) {
       const res = write(opts, actor, (model) => {
         const { id, change } = newIdea(model, { title: text.length > 80 ? `${text.slice(0, 77)}...` : text, description: text, labels: ['improvement'], sourceTask: opts.sourceTask });
@@ -1518,10 +1520,22 @@ const commands = {
     }
     const id = opts.task;
     if (GOAL_FIT_LINE.test(text)) throw new Error(`a "Goal fit (coordinator):" line is the coordinator's and only its own command records it: ${goalFitHow(id)}`);
+    // A PO answer counts only as the receipt `answer` records beside its line, so a lesson cannot carry the marker by hand.
+    if (!opts.answers && PO_ANSWER_LINE.test(text)) throw new Error(`a "PO answer to <ref>:" line is the PO's and only its command records it: hb task lesson <text> --task ${id} --answers <finding ref> --as <po>`);
     const date = (opts.now ?? new Date().toISOString()).slice(0, 10);
     const res = write(opts, actor, (model) => {
       const t = task(model, id);
-      return { message: `Lesson for ${id}`, result: t.version, changes: [[t.file, appendNote(t.raw, `- ${date}: ${text}`)]] };
+      if (!opts.answers) return { message: `Lesson for ${id}`, result: t.version, changes: [[t.file, appendNote(t.raw, `- ${date}: ${text}`)]] };
+      const d = model.derived(id);
+      const valid = countedReceipts(model, id).valid;
+      if (actor.id !== t.meta.po && !delegated([...(model.receipts.get('*') ?? []), ...valid], 'po', actor, t)) throw refuse(`only the PO (${t.meta.po}) or a delegate recorded for that role may answer a finding`);
+      if (d.stage === CLOSED) throw refuse(`${id} is closed; an answer counts only after hb task reopen ${id} --channel "<words>" --as <po>`);
+      if (d.condition === 'PAUSED') throw refuse(`${id} is paused; an answer counts only after its PO resumes it`);
+      // A ref is "<receipt file>#<id>" or, for a run's receipt, "run:<run>:<node>#<id>"; only an open task finding can be answered.
+      const open = d.open.task.find((e) => [`${e.receipt}#${e.finding}`, ...d.toRecheck.filter((x) => x.receipt === e.receipt && x.finding === e.finding && x.run && x.node).map((x) => `run:${x.run}:${x.node}#${x.finding}`)].includes(opts.answers));
+      if (!open) throw refuse(`${opts.answers} names no open task finding of ${id}${d.open.task.length ? `; open: ${d.open.task.map((e) => `${e.receipt}#${e.finding}`).join(', ')}` : ''}`);
+      return { message: `PO answer for ${id}`, result: t.version, changes: [[t.file, appendNote(t.raw, `- ${date}: PO answer to ${opts.answers}: ${text}`)],
+        newReceipt('answer', id, { receipt: open.receipt, finding: open.finding, taskVersion: t.version, text }, actor, 'po')] };
     });
     print(opts, { id, version: res.result, ledger: res.commit }, `noted on ${id}`);
   },
@@ -3200,6 +3214,9 @@ const HELP = `usage: task.mjs <command> [args]
   role-default <role> <value> | <role> --clear  set or clear a default as a human
   lesson <text> [--task ID] [--source-task ID] add a dated line to a task's Implementation Notes (version and stage stay),
                                        or, without --task, create an IDEA labelled improvement
+  lesson <text> --task ID --answers <finding ref> --as <po>
+                                       the PO's (or a delegate's) answer to an open task finding: a "PO answer to <ref>:" line
+                                       and an answer receipt that settles the finding; the builder reads it as binding guidance
   goal-fit <id> yes|partly|no "<reason>"  the coordinator's dated goal-fit line in the task's Implementation Notes
                                        (version and stage stay); ready warns about a task without one
   improvement --title T --body FILE --cause C [--run IDS] [--source-task ID] [--judge]

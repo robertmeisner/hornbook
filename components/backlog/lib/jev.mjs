@@ -301,7 +301,7 @@ const hasTerm = (terms, ...texts) => { const words = new Set(wordsOf(texts.join(
 export function acceptanceSources({ repo, verify, reviews = [] }) {
   const v = verify.receipt;
   const checks = (v.checks ?? []).map((c, i) => ({
-    ref: `${verify.ref}#check-${i}`, kind: 'check', description: `check ${c.name} in the verify receipt`, text: `${c.result}: ${c.source}`, match: `${c.name} ${c.source}`,
+    ref: `${verify.ref}#check-${i}`, kind: 'check', description: `check ${c.name} in the verify receipt`, text: `${c.result ?? ''}: ${c.source ?? ''}`, match: `${c.name} ${c.source}`,
   }));
   const findings = reviews.flatMap((r) => (r.receipt.findings ?? []).map((f) => ({
     ref: `${r.ref}#${f.id}`, kind: 'finding', description: `finding ${f.id} in the ${r.type} receipt`,

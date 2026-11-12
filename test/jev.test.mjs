@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { fixtures, git, run, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
-import { MAX_REQUEST_CHARS, absenceArtifact, absentAt, acceptanceRequest, adjudicationRequest, callJev, codeFilesAt, launcher, namedPaths, needsReview, requestSize, resolveCommit, timeoutFrom, toProposalOutput } from '../components/backlog/lib/jev.mjs';
+import { MAX_REQUEST_CHARS, absenceArtifact, absentAt, acceptanceRequest, adjudicationAnswers, adjudicationRequest, callJev, codePassages, launcher, namedPaths, needsReview, requestSize, resolveCommit, timeoutFrom, toProposalOutput } from '../components/backlog/lib/jev.mjs';
 import { inspectProposal, proposalRouteLine } from '../src/archon.mjs';
 import { GATE, callsLogged, gateRepo, gateRepoWith, gateRun, standIn } from './jev-helpers.mjs';
 
@@ -24,9 +24,9 @@ const taskFinding = (head = null, index = 0) => ({
   severity: 'should',
   text: 'tighten the rule',
   cites: [
-    { ref: 'abc1234:tasks/DH-1.md', text: 'task text' },
-    { ref: 'abc1234:receipts/DH-1/g.json', text: 'receipt text' },
-    ...(head ? [{ ref: `${head}:src/a.txt`, text: 'code text' }] : []),
+    { ref: 'abc1234:tasks/DH-1.md', kind: 'task', text: 'task text' },
+    { ref: 'abc1234:receipts/DH-1/g.json', kind: 'receipt', description: "the finding's source receipt", text: 'receipt text' },
+    ...(head ? [{ ref: `${head}:src/a.txt`, kind: 'file', description: `the file src/a.txt at commit ${head}`, text: 'code text', startLine: 1 }] : []),
   ],
 });
 
@@ -37,7 +37,7 @@ function answerFile(fields) {
   return file;
 }
 
-test('the adjudication request asks one disposition and one citation per finding', () => {
+test('the adjudication request asks one disposition and one yes/no citation per candidate', () => {
   const { request } = adjudicationRequest({
     task: { ref: 'abc1234:tasks/DH-1.md', text: 'the task' },
     findings: [taskFinding('deadbee')],
@@ -46,18 +46,21 @@ test('the adjudication request asks one disposition and one citation per finding
   assert.equal(request.state.goal, 'Propose one disposition (accepted, rejected or deferred) for every open finding, citing the evidence that settles it.');
   assert.equal(request.state.task.text, 'the task');
   assert.deepEqual(request.state.evidence, [
-    { ref: 'abc1234:receipts/DH-1/g.json', text: 'receipt text' },
-    { ref: 'deadbee:src/a.txt', text: 'code text' },
+    { ref: 'abc1234:receipts/DH-1/g.json', kind: 'receipt', description: "the finding's source receipt", text: 'receipt text' },
+    { ref: 'deadbee:src/a.txt', kind: 'file', description: 'the file src/a.txt at commit deadbee', text: 'code text', startLine: 1 },
   ]);
   assert.deepEqual(request.state.findings, [{
     receipt: 'receipts/DH-1/g.json', finding: 'F1', severity: 'should', text: 'tighten the rule',
     cites: ['abc1234:tasks/DH-1.md', 'abc1234:receipts/DH-1/g.json', 'deadbee:src/a.txt'],
   }]);
-  assert.deepEqual(Object.keys(request.questions), ['d0', 'c0']);
+  assert.deepEqual(Object.keys(request.questions), ['d0', 'c0_0', 'c0_1', 'c0_2']);
   assert.equal(request.questions.d0.type, 'choice');
   assert.deepEqual(Object.keys(request.questions.d0.criteria), ['accepted', 'rejected', 'deferred']);
   assert.match(request.questions.d0.instructions, /receipts\/DH-1\/g\.json#F1/);
-  assert.deepEqual(Object.keys(request.questions.c0.criteria), ['abc1234:tasks/DH-1.md', 'abc1234:receipts/DH-1/g.json', 'deadbee:src/a.txt']);
+  assert.deepEqual(['c0_0', 'c0_1', 'c0_2'].map((id) => request.questions[id].type), ['noul', 'noul', 'noul']);
+  assert.match(request.questions.c0_0.instructions, /^Does the task file \(abc1234:tasks\/DH-1\.md\) settle finding receipts\/DH-1\/g\.json#F1,/);
+  assert.match(request.questions.c0_1.instructions, /the finding's source receipt \(abc1234:receipts\/DH-1\/g\.json\)/);
+  assert.match(request.questions.c0_2.instructions, /the file src\/a\.txt at commit deadbee \(deadbee:src\/a\.txt\)/);
   assert.equal(request.assets, undefined);
 });
 
@@ -66,63 +69,69 @@ test('a request holds the task, each receipt and each code file once, however ma
     ...taskFinding('deadbee', index),
     finding: `F${index + 1}`,
     text: `finding ${index} about the rule`,
-    cites: [
-      { ref: 'abc1234:tasks/DH-1.md', text: 'TASK-MARKER' },
-      { ref: 'abc1234:receipts/DH-1/g.json', text: 'RECEIPT-MARKER' },
-      { ref: 'deadbee:src/a.txt', text: 'CODE-MARKER' },
-    ],
+    cites: taskFinding('deadbee', index).cites.map((c) => ({ ...c, text: { task: 'TASK-MARKER', receipt: 'RECEIPT-MARKER', file: 'CODE-MARKER' }[c.kind] })),
   });
   const { request } = adjudicationRequest({ task: { ref: 'abc1234:tasks/DH-1.md', text: 'TASK-MARKER' }, findings: [shared(0), shared(1), shared(2)] });
   const sent = JSON.stringify(request);
   for (const marker of ['TASK-MARKER', 'RECEIPT-MARKER', 'CODE-MARKER']) assert.equal(sent.split(marker).length - 1, 1, marker);
   assert.equal(request.state.evidence.length, 2);
-  assert.deepEqual(Object.keys(request.questions), ['d0', 'c0', 'd1', 'c1', 'd2', 'c2']);
+  assert.deepEqual(Object.keys(request.questions).filter((id) => id.startsWith('c')), [0, 1, 2].flatMap((i) => [0, 1, 2].map((k) => `c${i}_${k}`)));
   assert.deepEqual(request.state.findings.map((f) => f.cites.length), [3, 3, 3]);
 });
 
 test('a finding keeps its position in the run for its question ids', () => {
   const { request } = adjudicationRequest({ task: { ref: 'abc1234:tasks/DH-1.md', text: 'task' }, findings: [taskFinding(null, 4)] });
-  assert.deepEqual(Object.keys(request.questions), ['d4', 'c4']);
+  assert.deepEqual(Object.keys(request.questions), ['d4', 'c4_0', 'c4_1']);
   assert.match(request.questions.d4.instructions, /receipts\/DH-1\/g\.json#F1/);
 });
 
 test('the acceptance request asks met or not met per criterion, and adds images as assets', () => {
-  const receipts = [{ ref: 'abc1234:receipts/DH-1/v.json', type: 'verify', text: 'verify text' }];
-  const plain = acceptanceRequest({ goal: 'check', task: { ref: 'abc1234:tasks/DH-1.md', text: 'task' }, summary: 'done', criteria: [{ text: 'It works' }], receipts });
+  const verify = { ref: 'abc1234:receipts/DH-1/v.json' };
+  const sources = { checks: [{ ref: `${verify.ref}#check-0`, kind: 'check', description: 'check unit in the verify receipt', text: 'passed: ran', match: 'unit ran' }] };
+  const plain = acceptanceRequest({ goal: 'check', task: { ref: 'abc1234:tasks/DH-1.md', text: 'task' }, summary: 'done', criteria: [{ text: 'The unit works' }], verify, sources });
   assert.equal(plain.route, 'decide');
   assert.equal(plain.request.assets, undefined);
   assert.equal(plain.request.state.summary, 'done');
-  assert.deepEqual(plain.request.state.criteria, ['It works']);
-  assert.equal(plain.request.state.receipts[0].type, 'verify');
+  assert.deepEqual(plain.request.state.criteria, [{ text: 'The unit works', refs: [`${verify.ref}#check-0`] }]);
+  assert.equal(plain.request.state.receipts, undefined);
+  assert.equal(plain.request.state.evidence[0].description, 'check unit in the verify receipt');
   assert.equal(plain.request.questions.m0.type, 'noul');
-  assert.deepEqual(Object.keys(plain.request.questions.c0.criteria), ['abc1234:tasks/DH-1.md', 'abc1234:receipts/DH-1/v.json']);
+  assert.match(plain.request.questions.m0.instructions, /by the task, the summary and the evidence listed for it in state/);
+  assert.deepEqual(Object.keys(plain.request.questions.c0.criteria), ['abc1234:tasks/DH-1.md', verify.ref, `${verify.ref}#check-0`]);
 
   const data = fs.readFileSync(IMAGE).toString('base64');
-  const pictured = acceptanceRequest({ goal: 'check', task: { ref: 'abc1234:tasks/DH-1.md', text: 'task' }, criteria: [{ text: 'It works' }], receipts, images: [{ ref: IMAGE, format: 'png', data_base64: data }] });
+  const pictured = acceptanceRequest({ goal: 'check', task: { ref: 'abc1234:tasks/DH-1.md', text: 'task' }, criteria: [{ text: 'It works' }], verify, sources, images: [{ ref: IMAGE, format: 'png', data_base64: data }] });
   assert.equal(pictured.route, 'decide-images');
   assert.deepEqual(pictured.request.assets['image-1'], { type: 'image', format: 'png', data_base64: data });
   assert.deepEqual(pictured.request.state.images, [{ ref: IMAGE, asset: 'image-1' }]);
-  assert.ok(Object.keys(pictured.request.questions.c0.criteria).includes(IMAGE));
+  assert.deepEqual(Object.keys(pictured.request.questions.c0.criteria), ['abc1234:tasks/DH-1.md', verify.ref, IMAGE]);
   assert.equal(requestSize(pictured.request), JSON.stringify({ ...pictured.request, assets: { 'image-1': {} } }).length);
 });
 
 test('Jev answers become the agent proposal shape and the jev-check rows', () => {
-  const decisions = {
-    d0: { status: 'selected', value: 'rejected', probability: 0.83, margin: 0.21 },
-    c0: { status: 'selected', value: 'abc1234:receipts/DH-1/g.json' },
-  };
-  const output = toProposalOutput([taskFinding()], decisions, { model: 'jev-1.14.0' });
-  assert.deepEqual(output.findings, [{
+  const f = taskFinding('deadbee');
+  const [task, receipt, file] = f.cites.map((c) => c.ref);
+  const answers = (...values) => ({ d0: { status: 'selected', value: 'rejected', probability: 0.83, margin: 0.21 }, ...Object.fromEntries(values.map((v, k) => [`c0_${k}`, { status: 'selected', value: v }])) });
+  const output = (decisions) => toProposalOutput([f], decisions, { model: 'jev-1.14.0' }).findings[0];
+  assert.deepEqual(output(answers(false, true, true)), {
     receipt: 'receipts/DH-1/g.json',
     finding: 'F1',
     disposition: 'rejected',
     reason: 'Jev jev-1.14.0 answered rejected over the handed evidence (p=0.83, margin=0.21)',
-    evidence: ['abc1234:receipts/DH-1/g.json'],
-  }]);
-  assert.deepEqual(needsReview(decisions, [0]), []);
-  assert.deepEqual(needsReview({ ...decisions, c0: { status: 'needs_review', value: 'a' } }, [0]), ['c0']);
-  assert.deepEqual(needsReview({ ...decisions, d0: { status: 'needs_review' } }, [0]), ['d0']);
-  assert.deepEqual(needsReview({ ...decisions, d1: { status: 'selected' } }, [0, 1]), ['c1']);
+    evidence: [receipt, file],
+  });
+  assert.deepEqual(adjudicationAnswers([f], answers(true, false, true))[0].references, [task, file]);
+  // none confirmed: the finding's own receipt
+  assert.deepEqual(output(answers(false, false, false)).evidence, [receipt]);
+  const none = adjudicationAnswers([f], answers(false, false, false))[0];
+  assert.deepEqual(none.references, [receipt]);
+  assert.equal(none.reference, undefined);
+  // mixed: a selected disposition with a citation left for review is still a Jev answer
+  const mixed = { d0: { status: 'selected', value: 'accepted', probability: 0.9 }, c0_0: { status: 'needs_review', value: true }, c0_1: { status: 'needs_review' } };
+  assert.deepEqual(needsReview(mixed, [0]), []);
+  assert.deepEqual(output(mixed).evidence, [task]);
+  assert.deepEqual(needsReview({ ...mixed, d0: { status: 'needs_review' } }, [0]), ['d0']);
+  assert.deepEqual(needsReview({ d1: { status: 'selected' } }, [0, 1]), ['d0']);
 });
 
 test('the launcher is HB_JEV_LAUNCHER, else the shared install under LOCALAPPDATA', () => {
@@ -145,7 +154,7 @@ test('the launcher is HB_JEV_LAUNCHER, else the shared install under LOCALAPPDAT
   assert.match(missing.cause, /^Jev launcher not found at /);
 });
 
-test('a code finding reads only the whole paths it names, at its head', () => {
+test('a code finding reads only the whole paths it names, at its head, as bounded passages', () => {
   const repo = fs.mkdtempSync(path.join(TEST_TMP, 'jev-code-'));
   git(repo, 'init', '-q', '-b', 'main');
   git(repo, 'config', 'user.email', 't@t');
@@ -155,15 +164,24 @@ test('a code finding reads only the whole paths it names, at its head', () => {
   fs.writeFileSync(path.join(repo, 'src/ab.mjs'), 'export const ab = 1;\n');
   fs.writeFileSync(path.join(repo, 'blob.bin'), Buffer.from([0, 1, 2, 3]));
   fs.writeFileSync(path.join(repo, 'long.txt'), `${'x'.repeat(25_000)}\n`);
+  fs.writeFileSync(path.join(repo, 'lines.txt'), Array.from({ length: 2000 }, (_, i) => `line ${i + 1}`).join('\n'));
   git(repo, 'add', '-A');
   git(repo, 'commit', '-qm', 'files');
   const head = git(repo, 'rev-parse', 'HEAD');
-  assert.deepEqual(codeFilesAt(repo, head, 'src/a.mjs:12 is wrong').map((f) => f.path), ['src/a.mjs']);
-  assert.ok(codeFilesAt(repo, head, 'src/a.mjs').every((f) => f.path !== 'src/ab.mjs'));
-  assert.match(codeFilesAt(repo, head, 'long.txt')[0].text, /… \(truncated\)$/);
-  assert.deepEqual(codeFilesAt(repo, head, 'nothing here'), []);
-  assert.deepEqual(codeFilesAt(repo, head, 'blob.bin'), []);
-  assert.deepEqual(codeFilesAt(repo, 'not-a-commit', 'src/a.mjs'), []);
+  const at = (...texts) => codePassages(repo, texts.map((text) => ({ head, text })));
+  assert.deepEqual(at('src/a.mjs:12 is wrong')[0].map((p) => p.ref), [`${head}:src/a.mjs`]);
+  assert.deepEqual(at('src/a.mjs')[0].map((p) => [p.startLine, p.text]), [[1, 'export const a = 1;\n']]);
+  assert.equal(at('long.txt')[0][0].text.length, 6000);
+  assert.equal(at('long.txt')[0][0].startLine, 1);
+  assert.deepEqual(at('nothing here', 'blob.bin'), [[], []]);
+  assert.deepEqual(codePassages(repo, [{ head: 'not-a-commit', text: 'src/a.mjs' }]), [[]]);
+  // the first line any finding names, as <path>:<n> or "lines <n>-<m>", starts the passage; findings share one passage
+  const [one, two] = at('lines.txt:900 is wrong', 'see lines 700-710 of lines.txt');
+  assert.equal(one[0], two[0]);
+  assert.equal(one[0].startLine, 700);
+  assert.ok(one[0].text.startsWith('line 700\nline 701'));
+  assert.equal(one[0].text.length, 6000);
+  assert.equal(one[0].description, `the file lines.txt at commit ${head}`);
 });
 
 // The evidence path for a verified absent commit/path pair, computed the way the scope specifies.
@@ -223,7 +241,7 @@ test('the gate turns a clean Jev answer into a proposal the agent checks accept'
   assert.equal(proposal.run, 'run-1');
   assert.equal(proposal.task, 'DH-1');
   assert.equal(proposal.subject, 'task');
-  assert.deepEqual(proposal.findings.map((f) => [f.finding, f.disposition, f.evidence]), [['F1', 'accepted', ['evidence/task.txt']]]);
+  assert.deepEqual(proposal.findings.map((f) => [f.finding, f.disposition, f.evidence]), [['F1', 'accepted', ['evidence/task.txt', 'evidence/receipts/DH-1/g.json']]]);
   assert.match(proposal.findings[0].reason, /^Jev jev-stub-1\.0\.0 answered accepted over the handed evidence \(p=0\.9, margin=0\.5\)$/);
   assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(dir, 'jev/response.json'), 'utf8'))), ['mode', 'transport', 'model', 'jev_called', 'decisions']);
 });
@@ -233,8 +251,10 @@ test('a code finding hands the gate the files it names at its head', () => {
   const keep = path.join(root, 'kept.json');
   gateRun(root, dir, { HB_JEV_STUB_KEEP: keep });
   const request = JSON.parse(fs.readFileSync(keep, 'utf8'));
-  assert.deepEqual(Object.keys(request.questions.c0.criteria), ['evidence/task.txt', 'evidence/receipts/DH-1/g.json', `${head}:src/a.txt`]);
-  assert.ok(request.state.evidence.some((e) => e.ref === `${head}:src/a.txt` && e.text === 'a\n'));
+  assert.deepEqual(request.state.findings[0].cites, ['evidence/task.txt', 'evidence/receipts/DH-1/g.json', `${head}:src/a.txt`]);
+  assert.deepEqual(Object.keys(request.questions), ['d0', 'c0_0', 'c0_1', 'c0_2']);
+  assert.match(request.questions.c0_2.instructions, new RegExp(`the file src/a\\.txt at commit ${head}`));
+  assert.ok(request.state.evidence.some((e) => e.ref === `${head}:src/a.txt` && e.text === 'a\n' && e.startLine === 1));
 });
 
 test('every unclear Jev answer falls back to the agent with its cause', () => {
@@ -243,8 +263,8 @@ test('every unclear Jev answer falls back to the agent with its cause', () => {
     ['exit 1', { HB_JEV_STUB_ANSWER: 'exit1' }, /^Jev failed: Request failed validation or transport$/],
     ['no JSON', { HB_JEV_STUB_ANSWER: 'no-json' }, /^Jev exited 0 without printing an answer$/],
     ['timeout', { HB_JEV_STUB_ANSWER: 'timeout', HB_JEV_TIMEOUT_MS: '200' }, /^Jev did not answer within 200 ms$/],
-    ['needs review', { HB_JEV_STUB_ANSWER: 'needs-review' }, /^Jev needs review on d0, c0$/],
-    ['conversion fails', { HB_JEV_STUB_ANSWER: answerFile({ decisions: { d0: { status: 'selected', value: 'rejected', probability: 0.9 }, c0: { status: 'selected', value: 'nowhere' } } }) }, /^the Jev proposal failed the proposal checks: /],
+    ['needs review', { HB_JEV_STUB_ANSWER: 'needs-review' }, /^Jev needs review on d0$/],
+    ['conversion fails', { HB_JEV_STUB_ANSWER: answerFile({ decisions: { d0: { status: 'selected', value: 'nowhere', probability: 0.9 } } }) }, /^the Jev proposal failed the proposal checks: /],
   ];
   for (const [name, env, cause] of cases) {
     const { root, dir } = gateRepo();
@@ -271,15 +291,16 @@ test('a missing file in a command span becomes citable absence evidence that pas
   const ref = absenceRef(head, 'src/trial.mjs');
   const answer = answerFile({ decisions: {
     d0: { status: 'selected', value: 'accepted', probability: 0.9, margin: 0.5 },
-    c0: { status: 'selected', value: ref },
+    c0_0: { status: 'selected', value: false }, c0_1: { status: 'selected', value: false }, c0_2: { status: 'selected', value: true },
   } });
   const res = gateRun(root, dir, { HB_JEV_STUB_ANSWER: answer });
   assert.equal(res.stdout, 'jev\n');
   const record = `${JSON.stringify({ commit: head, path: 'src/trial.mjs', absent: true })}\n`;
   assert.equal(fs.readFileSync(path.join(dir, ref), 'utf8'), record);
   const request = JSON.parse(fs.readFileSync(path.join(dir, 'jev/request.json'), 'utf8'));
-  assert.ok(Object.keys(request.questions.c0.criteria).includes(ref), 'the artifact is a citation candidate');
-  assert.deepEqual(request.state.evidence.find((e) => e.ref === ref), { ref, text: record }, 'the artifact text is sent to Jev');
+  assert.ok(request.state.findings[0].cites.includes(ref), 'the artifact is a citation candidate');
+  assert.match(request.questions.c0_2.instructions, /the record that src\/trial\.mjs is absent at commit/);
+  assert.deepEqual(request.state.evidence.find((e) => e.ref === ref), { ref, kind: 'absence', description: `the record that src/trial.mjs is absent at commit ${head}`, text: record }, 'the artifact text is sent to Jev');
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'jev/output.json'), 'utf8')).findings[0].evidence, [ref]);
 });
 
@@ -288,7 +309,7 @@ test('a Markdown link label names the absent file, never its destination', () =>
   gateRun(root, dir);
   const ref = absenceRef(head, 'src/trial.mjs');
   const request = JSON.parse(fs.readFileSync(path.join(dir, 'jev/request.json'), 'utf8'));
-  assert.ok(Object.keys(request.questions.c0.criteria).includes(ref));
+  assert.ok(request.state.findings[0].cites.includes(ref));
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, ref), 'utf8')), { commit: head, path: 'src/trial.mjs', absent: true });
   assert.deepEqual(fs.readdirSync(path.join(dir, 'evidence/absence')).sort(), [ref.slice('evidence/absence/'.length)]);
 });
@@ -297,7 +318,7 @@ test('a finding naming a present and an absent file supplies both kinds of evide
   const { root, head, dir } = gateRepo('code', '`src/a.txt` is right but `src/trial.mjs` is missing');
   gateRun(root, dir);
   const request = JSON.parse(fs.readFileSync(path.join(dir, 'jev/request.json'), 'utf8'));
-  const labels = Object.keys(request.questions.c0.criteria);
+  const labels = request.state.findings[0].cites;
   assert.ok(labels.includes(`${head}:src/a.txt`));
   assert.ok(labels.includes(absenceRef(head, 'src/trial.mjs')));
   assert.ok(request.state.evidence.some((e) => e.ref === `${head}:src/a.txt` && e.text === 'a\n'));
@@ -320,17 +341,18 @@ test('distinct commit/path pairs get distinct artifacts and a repeated pair shar
   const [same, other] = [absenceRef(head, 'src/one.mjs'), absenceRef(later, 'src/one.mjs')];
   assert.notEqual(same, other);
   const answer = answerFile({ decisions: {
-    d0: { status: 'selected', value: 'accepted', probability: 0.9, margin: 0.5 }, c0: { status: 'selected', value: same },
-    d1: { status: 'selected', value: 'rejected', probability: 0.9, margin: 0.5 }, c1: { status: 'selected', value: other },
-    d2: { status: 'selected', value: 'deferred', probability: 0.9, margin: 0.5 }, c2: { status: 'selected', value: same },
+    ...Object.fromEntries([['accepted', 0], ['rejected', 1], ['deferred', 2]].flatMap(([value, i]) => [
+      [`d${i}`, { status: 'selected', value, probability: 0.9, margin: 0.5 }],
+      [`c${i}_0`, { status: 'selected', value: false }], [`c${i}_1`, { status: 'selected', value: false }], [`c${i}_2`, { status: 'selected', value: true }],
+    ])),
   } });
   const res = gateRun(root, dir, { HB_JEV_STUB_ANSWER: answer });
   assert.equal(res.stdout, 'jev\n');
   assert.deepEqual(fs.readdirSync(path.join(dir, 'evidence/absence')).sort(),
     [same, other].map((r) => r.slice('evidence/absence/'.length)).sort());
   const request = JSON.parse(fs.readFileSync(path.join(dir, 'jev/request.json'), 'utf8'));
-  assert.deepEqual([0, 1, 2].map((i) => Object.keys(request.questions[`c${i}`].criteria).includes(same)), [true, false, true]);
-  assert.ok(Object.keys(request.questions.c1.criteria).includes(other));
+  assert.deepEqual([0, 1, 2].map((i) => request.state.findings[i].cites.includes(same)), [true, false, true]);
+  assert.ok(request.state.findings[1].cites.includes(other));
   const proposal = JSON.parse(fs.readFileSync(path.join(dir, 'jev/output.json'), 'utf8'));
   assert.deepEqual(proposal.findings.map((f) => f.evidence), [[same], [other], [same]]);
 });
@@ -435,14 +457,14 @@ test('jev-check prints one line per open finding and writes nothing', () => {
   const tip = git(p.remote, 'rev-parse', 'refs/heads/hb/backlog');
   const res = check(p, ['DH-1', '--for', 'adjudication']);
   assert.equal(res.status, 0, res.stderr);
-  assert.match(res.stdout, new RegExp(`^Jev jev-stub-1\\.0\\.0\\n${receipt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}#F1: accepted \\(selected p=0\\.9\\) cites [0-9a-f]+:${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n$`));
+  assert.match(res.stdout, new RegExp(`^Jev jev-stub-1\\.0\\.0\\n${receipt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}#F1: accepted \\(selected p=0\\.9\\) cites [0-9a-f]+:${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}, [0-9a-f]+:${receipt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n$`));
   assert.equal(git(p.remote, 'rev-parse', 'refs/heads/hb/backlog'), tip);
   const json = check(p, ['DH-1', '--for', 'adjudication', '--json']);
   assert.equal(json.status, 0);
   const data = JSON.parse(json.stdout);
   assert.deepEqual(Object.keys(data), ['id', 'model', 'route', 'decisions']);
   assert.equal(data.route, 'decide');
-  assert.deepEqual(data.decisions[0], { receipt, finding: 'F1', disposition: 'accepted', status: 'selected', probability: 0.9, margin: 0.5, reference: `${tip}:${file}` });
+  assert.deepEqual(data.decisions[0], { receipt, finding: 'F1', disposition: 'accepted', status: 'selected', probability: 0.9, margin: 0.5, references: [`${tip}:${file}`, `${tip}:${receipt}`] });
 });
 
 test('jev-check exits 0 when Jev needs review, and fails only when Jev cannot answer', () => {
@@ -482,7 +504,8 @@ test('jev-check acceptance judges the criteria over the receipts, and sends scre
   assert.match(res.stdout, new RegExp(`^Jev jev-stub-1\\.0\\.0\\n#1: met \\(selected p=0\\.9\\) cites [0-9a-f]+:${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n$`));
   const request = JSON.parse(fs.readFileSync(keep, 'utf8'));
   assert.equal(request.questions.m0.type, 'noul');
-  assert.ok(request.state.receipts.some((r) => r.type === 'verify'));
+  assert.deepEqual(request.state.criteria.map((c) => c.text), [task(p.project, ['show', 'DH-1', '--json']).sections.acceptance[0].text]);
+  assert.ok(Array.isArray(request.state.evidence) && request.state.receipts === undefined);
 
   const pictured = check(p, ['DH-1', '--for', 'acceptance', '--image', IMAGE, '--json'], { HB_JEV_STUB_KEEP: keep });
   assert.equal(pictured.status, 0, pictured.stderr);
@@ -517,17 +540,18 @@ test('jev-check refuses acceptance without a verify receipt', () => {
   assert.equal(res.stderr, 'task: DH-1 has no verify receipt to check\n');
 });
 
-test('jev-check acceptance refuses a text request over the limit before any call', () => {
+test('jev-check acceptance sends bounded evidence, so one huge check no longer fills the request', () => {
   const p = withMarker(fixtures.at('ACCEPTANCE'));
   const receipt = task(p.project, ['history', '--task', 'DH-1', '--json']).history.find((r) => r.type === 'verify').receipt;
   const original = JSON.parse(git(p.remote, 'show', `refs/heads/hb/backlog:${receipt}`));
-  const big = writeJsonFile(tmp(), 'verify-big.json', { ...original, checks: [...original.checks, { name: 'x'.repeat(100_000), exitCode: 0 }] });
+  const big = writeJsonFile(tmp(), 'verify-big.json', { ...original, checks: [...original.checks, { name: 'It works', result: 'passed', source: 'x'.repeat(100_000) }] });
   task(p.project, ['record', 'DH-1', 'verify', '--file', big], { as: 'claude:coord' });
-  const env = standIn();
-  const res = check(p, ['DH-1', '--for', 'acceptance'], env);
-  assert.equal(res.status, 1);
-  assert.match(res.stderr, /^task: Jev call failed: the request is \d+ characters, over the limit of 96000\n$/);
-  assert.deepEqual(callsLogged(env), []);
+  const keep = path.join(TEST_TMP, `kept-${process.pid}-big.json`);
+  const res = check(p, ['DH-1', '--for', 'acceptance'], { HB_JEV_STUB_KEEP: keep });
+  assert.equal(res.status, 0, res.stderr);
+  const request = JSON.parse(fs.readFileSync(keep, 'utf8'));
+  assert.ok(request.state.evidence.length && requestSize(request) < 20_000);
+  assert.ok(request.state.evidence.every((e) => e.text.length <= 1_000), 'the one item that matches is reserved at 1,000 characters');
 });
 
 test('jev-check asks about the code findings from IMPLEMENTING on', () => {

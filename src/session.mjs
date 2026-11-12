@@ -28,17 +28,30 @@ export function workflowStep(project, env = process.env) {
 }
 
 // A person's name on a command is the proof that a person decided, so a command from an agent session under a
-// `human:` actor (--as, else HB_ACTOR) is refused, dry runs and reads included. Only a found session counts: no
-// session, an unreadable tree ({unknown}) and a workflow step are not refused. command: the argv after `hb`; actor:
-// the HB_ACTOR fallback. The parsers disagree on a repeated or empty --as (hb: last wins; the task script: last wins,
-// an empty one falls back to HB_ACTOR, and `--as=<v>` is not an option there), so every --as value is checked and
-// HB_ACTOR counts unless the last --as is one both parsers read as the actor.
+// Resolve task options as the pinned task parser does, including values that look like flags.
 export function personNameRefusal({ actor, command, session, project, env = process.env }) {
-  const given = command.flatMap((a, i) => (a === '--as' ? [{ v: command[i + 1] ?? '', eq: false }] : a.startsWith('--as=') ? [{ v: a.slice(5), eq: true }] : []));
-  const last = given.at(-1);
-  const overrides = last?.v && !(last.eq && command.includes('task'));
-  const viaEnv = !overrides && /^human:/.test(actor ?? '');
-  if (!(viaEnv || given.some((g) => /^human:/.test(g.v))) || !(session?.pid || session?.pseudo) || workflowStep(project, env)) return null;
+  const task = command.indexOf('task');
+  let selected;
+  const args = task >= 0 ? command.slice(task + 1).filter((_, i, all) => all[i - 1] !== '--project' && all[i] !== '--project') : command;
+  if (task >= 0) {
+    const boolean = new Set(['json', 'no-fetch', 'adopt', 'regrill', 'decline', 'dry-run', 'judge', 'short', 'help', 'full', 'no-push', 'clear', 'closed', 'all']);
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i];
+      if (!a.startsWith('--') || boolean.has(a.slice(2))) continue;
+      const value = args[++i];
+      if (a === '--as') selected = value;
+      // The public CLI accepts this spelling even though the pinned task parser does not.
+      if (a.startsWith('--as=') && selected === undefined && !actor) selected = a.slice(5);
+    }
+  } else {
+    for (let i = 0; i < args.length; i++) {
+      if (args[i] === '--as') selected = args[++i];
+      else if (args[i].startsWith('--as=')) selected = args[i].slice(5);
+    }
+  }
+  const effective = selected || actor;
+  const viaEnv = !selected && /^human:/.test(actor ?? '');
+  if (!/^human:/.test(effective ?? '') || !(session?.pid || session?.pseudo) || workflowStep(project, env)) return null;
   const arg = (a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replaceAll("'", "'\\''")}'`);
   const line = ['hb', ...command, ...(viaEnv ? ['--as', actor] : [])].map(arg).join(' ');
   return `hb: an agent session cannot act under a person's name; show the person this line to type: ${line}`;

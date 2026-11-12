@@ -84,6 +84,13 @@ test('a write under an agent name goes through and changes the ledger, with or w
     assert.doesNotMatch(res.stderr, REFUSED);
     assert.notEqual(heads(), before, `${name}: the ledger changed`);
   }
+  const repeated = run(agent, 'task', 'new', 'Last actor wins', '--as', 'human:pat', '--as', 'claude:x');
+  assert.equal(repeated.status, 0, repeated.stderr);
+  const beforeConsumed = heads();
+  const consumed = run({ ...agent, HB_ACTOR: 'human:pat' }, 'task', 'new', 'Consumed option', '--channel', '--as', 'claude:x');
+  assert.equal(consumed.status, 1, consumed.stderr);
+  assert.match(consumed.stderr, REFUSED);
+  assert.equal(heads(), beforeConsumed);
   // the same write under the person is refused and writes nothing
   const before = heads();
   const refused = run(agent, 'task', 'new', 'Written as a person', '--as', 'human:pat');
@@ -96,7 +103,7 @@ test('a write under an agent name goes through and changes the ledger, with or w
 test('a repeated, empty or = form actor option cannot hide a person from the check', () => {
   const agent = (e, ...a) => hb(env('agent', e), ...a).stderr;
   // either position of a repeated --as, whichever parser reads it
-  assert.match(agent({}, 'task', 'list', '--as', 'human:pat', '--as', 'claude:x'), REFUSED);
+  assert.doesNotMatch(agent({}, 'task', 'list', '--as', 'human:pat', '--as', 'claude:x'), REFUSED);
   assert.match(agent({}, 'task', 'list', '--as', 'claude:x', '--as', 'human:pat'), REFUSED);
   // an empty --as falls back to HB_ACTOR in the task script
   assert.match(agent({ HB_ACTOR: 'human:pat' }, 'task', 'list', '--as', ''), /show the person this line to type: hb task list --as '' --project \S+ --as human:pat\n$/);

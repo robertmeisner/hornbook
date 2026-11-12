@@ -611,3 +611,30 @@ test('hb lane through the CLI: prep, check and land of one task run from the rel
   assert.match(hb(p, ['lane', 'status']).stdout, /^no lane/);
   assert.equal(hb(p, ['lane', 'land', '--as', COORD, '--recheck-as', 'claude:x']).status, 2);
 });
+
+
+test('an owner-appointed coordinator lands only with target permission', () => {
+  const p = fixture();
+  const actor = 'codex:appointed';
+  task(p.project, ['delegate', '*', '--role', 'owner', '--delegate', actor, '--channel', 'chat: owner delegation'], { as: 'human:robert' });
+  task(p.project, ['appoint-coordinator', '*', '--delegate', actor, '--channel', 'chat: coordinator appointment'], { as: actor });
+  const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
+  assert.equal(prep.ok, true, prep.lines.join('\n'));
+  const check = laneCheck(p.project);
+  assert.equal(check.ok, true, check.lines.join('\n'));
+  assert.match(message(() => laneLand(p.project, { actor })), /integration\.allow does not name/);
+  const allowed = fixture();
+  task(allowed.project, ['delegate', '*', '--role', 'owner', '--delegate', actor, '--channel', 'chat: owner delegation'], { as: 'human:robert' });
+  task(allowed.project, ['appoint-coordinator', '*', '--delegate', actor, '--channel', 'chat: coordinator appointment'], { as: actor });
+  const configPath = path.join(allowed.project, 'harness.json');
+  const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+  config.integration.allow[0].actors.push(actor);
+  fs.writeFileSync(configPath, JSON.stringify(config));
+  git(allowed.project, 'add', 'harness.json');
+  git(allowed.project, 'commit', '-qm', 'allow appointed coordinator');
+  git(allowed.project, 'push', '-q', 'origin', 'main');
+  assert.equal(lanePrep(allowed.project, ['DH-1', 'DH-2']).ok, true);
+  assert.equal(laneCheck(allowed.project).ok, true);
+  const landed = laneLand(allowed.project, { actor });
+  assert.deepEqual(landed.tasks, ['DH-1', 'DH-2']);
+});

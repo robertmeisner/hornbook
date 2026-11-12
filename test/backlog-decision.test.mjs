@@ -4,7 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { runSync } from '../components/backlog/task.mjs';
 import { resumeDecision, buildBatch } from '../src/archon.mjs';
-import { fixtures, git } from './backlog-helpers.mjs';
+import { fixtures, git, run, task, tmp, writeJsonFile, commitOnTaskBranch } from './backlog-helpers.mjs';
 
 const version = 'a'.repeat(64);
 const question = 'coordinator: Which interpretation?';
@@ -88,4 +88,58 @@ test('a later stop adds its answers to earlier pinned interpretations without re
   assert.deepEqual(pinned, [earlier, answer]);
   resumeDecision({ ...options, readPinnedContext: () => ({ id: 'DH-1', version: 'b'.repeat(64), interpretations: [earlier] }), onDecisions: (d) => { pinned = d; } });
   assert.deepEqual(pinned, [answer]);
+});
+
+
+test('owner-backed coordinator appointment preserves a task and refuses unauthorized recordings', () => {
+  const { project } = fixtures.ready();
+  const call = (args, actor) => run(project, [...args, '--as', actor], { cli: true });
+  const show = () => JSON.parse(call(['show', 'DH-1', '--json'], 'human:robert').stdout);
+  const before = show();
+  const appoint = (scope, recipient, actor, channel = 'chat: appointed') => call(['appoint-coordinator', scope, '--delegate', recipient, '--channel', channel], actor);
+  const ledger = () => git(project, 'rev-parse', 'origin/hb/backlog');
+  let head = ledger();
+  assert.notEqual(appoint('DH-1', 'codex:deputy', 'codex:deputy').status, 0);
+  assert.equal(ledger(), head);
+  assert.equal(call(['delegate', 'DH-1', '--role', 'owner', '--delegate', 'codex:deputy', '--channel', 'chat: delegated'], 'human:robert').status, 0);
+  head = ledger();
+  assert.notEqual(appoint('*', 'codex:deputy', 'codex:deputy').status, 0);
+  assert.notEqual(appoint('DH-1', 'codex:other', 'codex:deputy').status, 0);
+  assert.notEqual(appoint('DH-1', 'codex:deputy', 'codex:deputy', '').status, 0);
+  assert.equal(ledger(), head);
+  const ledgerDir = path.join(project, 'backlog');
+  const old = { task: 'DH-1', type: 'goal-fit', at: '2026-01-01T00:00:00.000Z', actor: { id: 'codex:deputy', kind: 'agent', host: 'codex', session: 's', model: 'm' }, role: 'coordinator', harness: { release: 'test', scriptHash: 'test' }, verdict: 'yes', reason: 'old unauthorized decision' };
+  fs.writeFileSync(path.join(ledgerDir, 'receipts/DH-1/unauthorized-goal-fit.json'), JSON.stringify(old));
+  git(ledgerDir, 'add', '-A');
+  git(ledgerDir, 'commit', '-qm', 'unauthorized old decision');
+  git(ledgerDir, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/backlog');
+  const result = appoint('DH-1', 'codex:deputy', 'codex:deputy');
+  assert.equal(result.status, 0, result.stderr);
+  const after = show();
+  assert.equal(after.version, before.version);
+  assert.deepEqual(after.meta, before.meta);
+  assert.deepEqual(after.derived.claim, before.derived.claim);
+  assert.deepEqual(after.coordinators, ['codex:deputy']);
+  assert.ok(after.derived.ignored.some((r) => r.receipt.endsWith('unauthorized-goal-fit.json')));
+  assert.equal(call(['goal-fit', 'DH-1', 'yes', 'G1: delivery'], 'codex:deputy').status, 0);
+});
+
+
+test('appointment counts later code adjudications but not earlier unauthorized decisions', () => {
+  const { project } = fixtures.claimed();
+  const actor = 'codex:appointed';
+  const before = task(project, ['status', 'DH-1', '--json']);
+  const head = commitOnTaskBranch(project, 'DH-1');
+  const dir = tmp();
+  task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(dir, 'review.json', { base: before.batchBaseline, head, findings: [{ id: 'F1', severity: 'blocker', text: 'fails here' }] })], { as: 'claude:reviewer' });
+  const review = task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'review').at(-1).receipt;
+  const file = writeJsonFile(dir, 'adjudication.json', { subject: 'code', dispositions: [{ receipt: review, finding: 'F1', disposition: 'accepted' }] });
+  task(project, ['record', 'DH-1', 'adjudication', '--file', file], { as: actor });
+  assert.equal(task(project, ['status', 'DH-1', '--json']).open.code.length, 1);
+  task(project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', actor, '--channel', 'chat: delegated'], { as: 'human:robert' });
+  task(project, ['appoint-coordinator', 'DH-1', '--delegate', actor, '--channel', 'chat: appointed'], { as: actor });
+  assert.equal(task(project, ['status', 'DH-1', '--json']).open.code.length, 1);
+  task(project, ['record', 'DH-1', 'adjudication', '--file', file], { as: actor });
+  assert.equal(task(project, ['status', 'DH-1', '--json']).open.code.length, 0);
+  assert.deepEqual(task(project, ['status', 'DH-1', '--json']).claim, before.claim);
 });

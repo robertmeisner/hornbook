@@ -2558,8 +2558,17 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
     if (refusal) return { id, batch: null, refusal };
     const task = readJson(path.join(artifacts, 'task.json'));
     const content = fs.readFileSync(path.join(artifacts, 'proposal.md'), 'utf8');
-    const asked = jsonOrNull(path.join(artifacts, 'rounds', rounds.at(-1), 'questions.json'))?.questions;
-    questions = (Array.isArray(asked) ? asked : []).filter((q) => typeof q?.id === 'string' && typeof q?.text === 'string' && q.text.trim());
+    const last = rounds.at(-1);
+    const dir = path.join(artifacts, 'rounds', last);
+    const synthesisFile = path.join(dir, 'synthesis.json');
+    const synthesis = jsonOrNull(synthesisFile);
+    const printed = String(record.outputs?.[`save-synthesis-r${last}`] ?? '').match(new RegExp(`^save-synthesis round ${last} sha256 ([0-9a-f]{32})$`, 'm'));
+    const evidence = jsonOrNull(path.join(dir, 'questions.json'));
+    const expected = Array.isArray(synthesis?.findings) ? synthesis.findings.filter((f) => f?.kind === 'question').map(({ id, text }) => ({ id, text })) : null;
+    if (!printed || !synthesis || !exists(synthesisFile) || hash32(synthesisFile) !== printed[1] || !Array.isArray(expected) || expected.some((q) => typeof q.id !== 'string' || !q.id.trim() || typeof q.text !== 'string' || !q.text.trim()) || evidence?.round !== Number(last) || JSON.stringify(evidence.questions) !== JSON.stringify(expected)) {
+      return { id, batch: null, refusal: `round ${last}'s question evidence is missing, invalid or does not match its saved synthesis` };
+    }
+    questions = expected;
     batch.proposal = { task: id, expectVersion: task.version, content: withQuestions(content, questions), run: record.run };
     if (exhausted) {
       // The final synthesis's findings join the receipts so every material one, SIZE included, is adjudicated at READY;

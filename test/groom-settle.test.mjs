@@ -215,6 +215,14 @@ test('hb run --check on a settled run with questions adds one material line per 
   const nodes = Object.entries(states).map(([nodeId, state]) => ({ nodeId, state, outputPreview: outputs[nodeId] ?? null }));
   assert.deepEqual(roundProblems(nodes, asked.art, 'completed'), []);
 
+  const evidenceFile = path.join(asked.art, 'rounds/1/questions.json');
+  const evidence = fs.readFileSync(evidenceFile, 'utf8');
+  for (const damaged of [null, '{', JSON.stringify({ round: 1, questions: [] }), JSON.stringify({ round: 1, questions: [{ id: 'Q1', text: 'replacement' }] })]) {
+    if (damaged === null) fs.unlinkSync(evidenceFile); else fs.writeFileSync(evidenceFile, damaged);
+    assert.match(buildBatch(record, { actor: 'claude:coord', artifacts: asked.art, status: {} }).refusal, /question evidence/);
+  }
+  fs.writeFileSync(evidenceFile, evidence);
+
   const built = buildBatch(record, { actor: 'claude:coord', artifacts: asked.art, status: {} });
   assert.equal(built.refusal, undefined);
   const lines = [`- [ ] material: ${QUESTION.text} (Q1)`, '- [ ] material: a second decision over two lines (Q2)'];

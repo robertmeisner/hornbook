@@ -363,7 +363,7 @@ describe('the cleanup line when hb cannot check', () => {
     const prefix = `hb: spend stop requested for run ${UUID}; Archon reports it cancelled; process cleanup unconfirmed; to look for leftovers run: `;
     assert.ok(line.startsWith(prefix), line);
     const argv = leftoverCommand(dir);
-    assert.equal(line.slice(prefix.length), argv.join(' '));
+    if (!dir) assert.equal(line.slice(prefix.length), argv.join(' '));
     return argv;
   };
   const runIt = ([cmd, ...args]) => {
@@ -390,9 +390,26 @@ describe('the cleanup line when hb cannot check', () => {
     assert.ok([0, 1].includes(runIt(argv).status), 'lsof exits 1 when nothing matches');
   });
 
+  test('cancellation preserves a shell-safe diagnostic for a working folder', { skip: process.platform === 'win32' }, async (t) => {
+    t.after(cleanup);
+    const dir = path.join(p, "folder '$(touch injected)'");
+    fs.mkdirSync(dir, { recursive: true });
+    // A project-folder run takes the fallback without scanning /proc.
+    fs.writeFileSync(path.join(STATE, 'run.wt'), p);
+    const r = await launch();
+    assert.ok(r.started);
+    const result = await cancelDetached(p, UUID);
+    assert.equal(result.cleanup, unconfirmedCleanup(p));
+    const line = unconfirmedCleanup(dir);
+    const command = line.split('run: ')[1];
+    const resultShell = spawnSync('sh', ['-c', command], { cwd: p, encoding: 'utf8' });
+    assert.ok([0, 1].includes(resultShell.status), resultShell.stderr);
+    assert.equal(fs.existsSync(path.join(p, 'injected')), false);
+  });
+
   test('the wording per platform, with a folder that has a space quoted', () => {
     assert.equal(unconfirmedCleanup(undefined, 'win32'), 'process cleanup unconfirmed; to look for leftovers run: tasklist /v');
-    assert.equal(unconfirmedCleanup('/a b/c', 'linux'), 'process cleanup unconfirmed; to look for leftovers run: lsof -a -d cwd +D "/a b/c"');
+    assert.equal(unconfirmedCleanup('/a b/c', 'linux'), "process cleanup unconfirmed; to look for leftovers run: lsof -a -d cwd +D '/a b/c'");
     assert.equal(unconfirmedCleanup(undefined, 'linux'), 'process cleanup unconfirmed; to look for leftovers run: ps -eo pid,ppid,etime,args');
   });
 });

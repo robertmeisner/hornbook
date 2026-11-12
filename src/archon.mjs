@@ -1606,7 +1606,7 @@ export function leftoverCommand(dir, platform = process.platform) {
 
 // The line every stop path prints when the check could not run: still unconfirmed, and how to check by hand.
 export function unconfirmedCleanup(dir, platform = process.platform) {
-  const word = (a) => (/\s/.test(a) ? JSON.stringify(a) : a);
+  const word = (a) => platform === 'win32' ? a : (/^[a-zA-Z0-9_.,/+:-]+$/.test(a) ? a : `'${a.replaceAll("'", "'\\''")}'`);
   return `process cleanup unconfirmed; to look for leftovers run: ${leftoverCommand(dir, platform).map(word).join(' ')}`;
 }
 

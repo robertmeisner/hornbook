@@ -43,7 +43,7 @@ export async function cancelDetached(project, run) {
       try {
         const result = JSON.parse(response);
         if (result.proof !== proof(token, challenge, result.status)) throw new Error('cancellation was not confirmed');
-        resolve(cancelOutcome(run, result.status, /^process cleanup (confirmed|incomplete): [^\n]{0,400}$/.test(result.cleanup) ? result.cleanup : undefined));
+        resolve(cancelOutcome(run, result.status, /^process cleanup (?:(?:confirmed|incomplete): |unconfirmed; to look for leftovers run: )[^\n]{0,400}$/.test(result.cleanup) ? result.cleanup : undefined));
       } catch (err) { reject(err.ended ? err : new Error(`cannot confirm supervisor cancellation: ${err.message}`)); }
     });
   });

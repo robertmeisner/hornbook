@@ -1044,3 +1044,14 @@ test('save-grill records a hash of each section of the reviewed proposal and kee
   assert.deepEqual(Object.keys(saved.sections), ['description', 'scope', 'excluded', 'acceptance', 'dod', 'plan']);
   assert.ok(Object.values(saved.sections).every((h) => /^[0-9a-f]{64}$/.test(h)));
 });
+
+test('groom output schemas accept findings without an optional kind', () => {
+  const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
+  for (const id of ['grill-structure', 'grill-risk', 'synthesize']) {
+    const start = yaml.indexOf(`- id: ${id}\n`);
+    const node = yaml.slice(start, yaml.indexOf('- id: ', start + 1));
+    assert.match(node, /kind: \{ type: string, enum: \[defect, question\] \}/, id);
+    const required = node.match(/required: \[([^\]]+)\]/)?.[1].split(', ');
+    assert.ok(required && !required.includes('kind'), id);
+  }
+});

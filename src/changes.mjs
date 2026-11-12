@@ -17,6 +17,7 @@ export { compareHb, compareVersions, hbId } from './identity.mjs';
 
 // The generated hb-guide names its release in three header lines; they are left out, so a new release id alone is no change.
 const HEADER = /^- (Release|Lock fingerprint|Builder version): .*$/gm;
+const HOOKS = /(^|\/)hooks\//;
 
 // Each skill folder the release installed, per surface (Claude and Codex copies are separate entries), with a hash of
 // its files, and the policy file. read(path) gives a file's content at that snapshot.
@@ -28,8 +29,9 @@ function snapshotOf(files, read) {
     const m = /^(\.claude\/skills\/[^/]+\/skills\/[^/]+|\.agents\/skills\/[^/]+|\.claude\/skills\/[^/]+)\/(.+)$/.exec(rel);
     if (!m || plugins.has(m[1])) continue;
     const content = m[1].endsWith('/hb-guide') && m[2] === 'SKILL.md' ? sha256(String(read(rel) ?? '').replace(HEADER, '')) : hash;
-    const s = skills.get(m[1]) ?? { name: m[1].split('/').pop(), path: `${m[1]}/SKILL.md`, parts: [] };
+    const s = skills.get(m[1]) ?? { name: m[1].split('/').pop(), folder: m[1], path: `${m[1]}/SKILL.md`, parts: [], rels: [] };
     s.parts.push(`${m[2]} ${content}`);
+    if (!HOOKS.test(rel)) s.rels.push(rel); // hook files are the hooks part's, not the skill's
     skills.set(m[1], s);
   }
   for (const s of skills.values()) s.hash = sha256(s.parts.join('\n'));
@@ -41,7 +43,7 @@ function snapshotOf(files, read) {
     const r = /^- ([^:]{1,60}): /.exec(line);
     if (r) rules.set(r[1], line); else if (line.trim()) prose.push(line.trim());
   }
-  return { skills, rules, prose: prose.join('\n'), policyPath };
+  return { skills, rules, prose: prose.join('\n'), policyPath, files, read };
 }
 
 // The install ledger of `release` and the commit that holds it, from the project's history of .harness/ledger.json:
@@ -61,19 +63,23 @@ const diff = (a, b, same) => ({
   removed: [...a.keys()].filter((k) => !b.has(k)).sort(),
 });
 
-// The policy rules, the policy's other text and the skills the active release added, changed or removed against `since`
-// (default: the release before it). When the project's history holds no ledger of that release, everything is to be read.
-export function releaseChanges(project, { since } = {}) {
+// The active release and the snapshot of the release `from` (an empty one when the project's history holds no install
+// ledger of it, or none is named), both as snapshotOf reads them.
+function compare(project, from) {
   const active = readActive(project);
   if (!active.release) throw new Error('no active release in this project; run hb apply first');
   const ledger = readJson(path.join(project, '.harness/ledger.json'), null);
   if (!ledger || ledger.release !== active.release) throw new Error(`the install ledger (.harness/ledger.json) does not record ${active.release}; run hb doctor`);
   const now = snapshotOf({ ...ledger.files, ...ledger.preexisting }, (rel) => { try { return fs.readFileSync(path.join(project, rel), 'utf8'); } catch { return null; } });
-  const from = since ?? active.previous ?? null;
   const before = from ? ledgerAt(project, from) : null;
-  const then = before ? snapshotOf(before.files, (rel) => { const s = git(project, 'show', `${before.commit}:${rel}`); return s.ok ? s.stdout : null; }) : { skills: new Map(), rules: new Map(), prose: '' };
-  const rules = diff(then.rules, now.rules, (x, y) => x === y);
-  const skills = diff(then.skills, now.skills, (x, y) => x.hash === y.hash);
+  const then = before ? snapshotOf(before.files, (rel) => { const s = git(project, 'show', `${before.commit}:${rel}`); return s.ok ? s.stdout : null; }) : { skills: new Map(), rules: new Map(), prose: '', files: {}, read: () => null };
+  return { active, from, before, now, then, rules: diff(then.rules, now.rules, (x, y) => x === y), skills: diff(then.skills, now.skills, (x, y) => x.hash === y.hash) };
+}
+
+// The policy rules, the policy's other text and the skills the active release added, changed or removed against `since`
+// (default: the release before it). When the project's history holds no ledger of that release, everything is to be read.
+export function releaseChanges(project, { since } = {}) {
+  const { active, from, before, now, then, rules, skills } = compare(project, since ?? readActive(project).previous ?? null);
   const show = (map) => (k) => ({ name: map.get(k).name, path: map.get(k).path });
   return {
     release: active.release, since: from, previousMissing: !before,
@@ -82,6 +88,171 @@ export function releaseChanges(project, { since } = {}) {
     skills: { added: skills.added.map(show(now.skills)), changed: skills.changed.map(show(now.skills)), removed: skills.removed.map(show(then.skills)) },
   };
 }
+
+// --- what hb start puts into an agent's context after an update ---
+
+const isText = (t) => typeof t === 'string' && !t.includes('\0');
+const lineSet = (t) => new Set(String(t ?? '').split('\n').map((l) => l.trimEnd()));
+// The lines of `now` that `old` (null: a new file) does not have, blank lines left out.
+const addedLines = (old, now) => { const had = lineSet(old); return now.split('\n').map((l) => l.trimEnd()).filter((l) => l.trim() && !had.has(l)); };
+const diffKeys = (a, b) => diff(a, b, (x, y) => x === y);
+
+// A workflow file's steps: id -> { text (release ids and hashes left out, so a new release alone is no change), first line of the prompt or command }.
+function stepsOf(text, ids) {
+  const steps = new Map();
+  const norm = (t) => ids.reduce((x, id) => x.split(id).join('<release>'), t).replace(/\b[0-9a-f]{64}\b/g, '<hash>');
+  let cur = null;
+  for (const line of String(text ?? '').split('\n')) {
+    const id = /^ {2}- id: (\S+)/.exec(line)?.[1];
+    if (id) { cur = { id, lines: [] }; steps.set(id, cur); }
+    if (cur) cur.lines.push(line);
+  }
+  for (const s of steps.values()) {
+    const at = s.lines.findIndex((l) => /^\s*(prompt|command|bash|script):/.test(l));
+    const inline = at < 0 ? '' : s.lines[at].replace(/^\s*\w+:\s*/, '');
+    s.first = at < 0 ? '(no prompt)' : /^[|>][+-]?$/.test(inline) ? (s.lines.slice(at + 1).find((l) => l.trim()) ?? '').trim() : inline;
+    s.text = norm(s.lines.join('\n'));
+  }
+  return steps;
+}
+
+// The hooks of a hooks.json: "<event> [<matcher>]" -> its commands.
+function hooksOf(text) {
+  const out = new Map();
+  let json = null;
+  try { json = JSON.parse(text); } catch { return out; }
+  for (const [event, groups] of Object.entries(json?.hooks ?? {})) {
+    for (const g of Array.isArray(groups) ? groups : []) {
+      const key = `${event}${g.matcher ? ` [${g.matcher}]` : ''}`;
+      const cmds = (g.hooks ?? []).map((h) => [h.command, ...(h.args ?? [])].join(' '));
+      out.set(key, [...(out.get(key) ?? []), ...cmds]);
+    }
+  }
+  return new Map([...out].map(([k, v]) => [k, v.join(' ; ')]));
+}
+
+// The usage lines of the task script's help text, grouped by command word: word -> its lines.
+function usageOf(text) {
+  const out = new Map();
+  const help = /const HELP = `([\s\S]*?)`;/.exec(String(text ?? ''))?.[1] ?? '';
+  let word = null;
+  for (const line of help.split('\n').slice(1)) {
+    const head = /^ {2}(\S+)/.exec(line);
+    if (head) word = head[1];
+    if (word && line.trim()) out.set(word, [...(out.get(word) ?? []), line.trimEnd()]);
+  }
+  return out;
+}
+
+// What the active release changed for agents against the release `since` (null: none, so everything is new), as the
+// ordered units startScreen prints: the policy, workflows, task commands, hooks, then skill files by path. `n` counts
+// each policy rule, skill, workflow file, hook and task command added, changed or removed. A unit is { kind, path, lines,
+// isNew, summary, listable, skill, also }: summary units (workflows, task commands, hooks) never count as printed in full.
+export function startChanges(project, { since = null } = {}) {
+  const { active, from, before, now, then, rules, skills } = compare(project, since);
+  const ids = [active.release, from].filter(Boolean);
+  const units = [];
+  const textOf = (snap, rel, guide) => { const t = snap.files[rel] === undefined ? null : snap.read(rel); return isText(t) ? (guide ? t.replace(HEADER, '') : t) : null; };
+  let n = rules.added.length + rules.changed.length + rules.removed.length + skills.added.length + skills.changed.length + skills.removed.length;
+  // The policy file: its new and changed lines.
+  if (now.policyPath) {
+    const old = textOf(then, now.policyPath), cur = textOf(now, now.policyPath);
+    if (cur !== null && cur !== old) units.push({ kind: 'policy', path: now.policyPath, lines: addedLines(old, cur), isNew: old === null });
+  }
+  // Workflow files: the steps added, removed or changed.
+  const names = (snap, re) => Object.keys(snap.files).filter((f) => re.test(f));
+  const WF = /^\.archon\/workflows\/harness\/(?!\.shared\/).+\.ya?ml$/;
+  for (const rel of [...new Set([...names(now, WF), ...names(then, WF)])].sort()) {
+    const a = stepsOf(textOf(then, rel), ids), b = stepsOf(textOf(now, rel), ids);
+    const d = diff(a, b, (x, y) => x.text === y.text);
+    if (!d.added.length && !d.changed.length && !d.removed.length) continue;
+    n += 1;
+    const lines = [...d.added.map((id) => `  step ${id} added: ${b.get(id).first}`), ...d.changed.map((id) => `  step ${id} changed: ${b.get(id).first}`), ...d.removed.map((id) => `  step ${id} removed`)];
+    units.push({ kind: 'workflow', path: rel, lines, summary: true, listable: b.size > 0 });
+  }
+  // Task commands: the usage lines the task script's help text gained or changed.
+  const TASK = '.harness/bin/task.mjs';
+  const u = diff(usageOf(textOf(then, TASK)), usageOf(textOf(now, TASK)), (x, y) => x.join('\n') === y.join('\n'));
+  if (u.added.length + u.changed.length + u.removed.length) {
+    n += u.added.length + u.changed.length + u.removed.length;
+    const nowU = usageOf(textOf(now, TASK)), oldU = usageOf(textOf(then, TASK));
+    const lines = [...u.added, ...u.changed].flatMap((w) => { const had = new Set(oldU.get(w) ?? []); return nowU.get(w).filter((l) => !had.has(l)); });
+    if (lines.length) units.push({ kind: 'task', path: TASK, lines, summary: true, listable: false });
+    else units.push({ kind: 'task', path: TASK, lines: [`  command${u.removed.length > 1 ? 's' : ''} removed: ${u.removed.join(', ')}`], summary: true, listable: false });
+  }
+  // Hooks: each hooks.json's entries added, removed or changed, and each hook script changed or new.
+  const HOOKJSON = /(^|\/)hooks\/[^/]*hooks\.json$/;
+  const hookFiles = (snap) => names(snap, HOOKS).filter((f) => f.startsWith('.claude/skills/') || f.startsWith('.agents/skills/'));
+  for (const rel of [...new Set([...hookFiles(now), ...hookFiles(then)])].sort()) {
+    const cur = textOf(now, rel), old = textOf(then, rel);
+    if (cur === old) continue;
+    if (HOOKJSON.test(rel)) {
+      const d = diffKeys(hooksOf(old), hooksOf(cur));
+      const a = hooksOf(old), b = hooksOf(cur);
+      n += d.added.length + d.changed.length + d.removed.length;
+      if (!(d.added.length + d.changed.length + d.removed.length)) continue;
+      units.push({ kind: 'hook', path: rel, summary: true, listable: cur !== null,
+        lines: [...d.added.map((k) => `  hook added: ${k}: ${b.get(k)}`), ...d.changed.map((k) => `  hook changed: ${k}: ${b.get(k)}`), ...d.removed.map((k) => `  hook removed: ${k}: ${a.get(k)}`)] });
+    } else {
+      n += 1;
+      units.push({ kind: 'hook', path: rel, lines: [cur === null ? '  hook script removed' : old === null ? '  hook script added' : '  hook script changed'], summary: true, listable: cur !== null });
+    }
+  }
+  // Skill files: every file of a skill folder the release added or changed whose content (guide header left out) differs.
+  const found = new Map();
+  for (const key of [...skills.changed, ...skills.added]) {
+    const s = now.skills.get(key);
+    for (const rel of s.rels) {
+      const guide = s.name === 'hb-guide';
+      const cur = textOf(now, rel, guide), old = textOf(then, rel, guide);
+      if (cur === null || cur === old) continue;
+      const sub = rel.slice(s.folder.length);
+      const id = `${s.name}${sub}\n${old === null}\n${cur}`;
+      const unit = { kind: 'skill', path: rel, skill: s.name, lines: addedLines(old, cur), isNew: old === null, also: [] };
+      const dup = found.get(id);
+      if (!dup) found.set(id, unit);
+      else if (rel.startsWith('.claude/') && !dup.path.startsWith('.claude/')) { unit.also = [dup.path, ...dup.also]; found.set(id, unit); } else dup.also.push(rel);
+    }
+  }
+  units.push(...[...found.values()].sort((x, y) => (x.path < y.path ? -1 : 1)));
+  return { release: active.release, since: from, noSnapshot: !before, n, units, addedSkills: skills.added.map((k) => now.skills.get(k).name) };
+}
+
+// The count the first line of hb start gives.
+export const countLine = (c) => `${c.n} policy rules, skills, workflow files, hooks and task commands changed since ${c.since ?? 'none'}`;
+
+export const READ_NOW = 'read each of these in full now, before your next write';
+export const CAP = 15000;
+
+// The screen after the role card: the changed text (within the cap, a file whole or not at all, in order), then the
+// reading list: what was not printed in full, for a coordinator the workflows and the guide, the required skills, and
+// the command entries. `pathOf(skill)` is where the session finds a skill; `hbChanged`: the hb itself changed since the mark.
+export function startScreen(c, { required, pathOf, coordinator = false, hbChanged = false, cap = CAP }) {
+  const everything = !c.since || c.noSnapshot;
+  const need = [...new Set(['hb-guide', ...required])];
+  const units = everything ? c.units.filter((x) => x.kind === 'policy' || (x.kind === 'skill' && need.includes(x.skill))) : c.units;
+  const out = [];
+  let used = 0, stopped = false;
+  for (const x of units) {
+    const body = [`--- ${x.path}`, ...(x.lines.length ? x.lines : ['  (only lines were removed)'])];
+    const size = body.reduce((sum, l) => sum + l.length + 1, 0);
+    if (stopped || used + size > cap) { stopped = true; continue; }
+    out.push(...body);
+    used += size;
+    x.shown = true;
+  }
+  const whole = new Set(units.filter((x) => x.shown && x.isNew && !x.summary).flatMap((x) => [x.path, ...(x.also ?? [])]));
+  const list = [];
+  const add = (p) => { if (p && !list.includes(p)) list.push(p); };
+  for (const x of units) if (x.kind !== 'task' && x.listable !== false && !whole.has(x.path)) add(x.path);
+  if (coordinator && !everything) { for (const x of units) if (x.kind === 'workflow' && x.listable) add(x.path); if (!whole.has(pathOf('hb-guide'))) add(pathOf('hb-guide')); }
+  for (const r of need) { const p = pathOf(r); if (p && !whole.has(p)) add(p); }
+  if (!everything) { if (units.some((x) => x.kind === 'task')) add('hb task help'); if (hbChanged) add('hb help'); }
+  const other = everything ? [...new Set(c.addedSkills)].filter((s) => !need.includes(s)) : [];
+  return [...out, ...(other.length ? [`other skills this release has, by name only: ${other.join(', ')}`] : []), ...readingList(list)];
+}
+
+export const readingList = (list) => [READ_NOW, ...list.map((p, i) => `${i + 1}. ${p}`)];
 
 // The list an agent reads after an update.
 export function changesText(c) {
@@ -98,7 +269,7 @@ export function changesText(c) {
   block('skills removed', c.skills.removed, (s) => `  ${s.name} (${s.path})`);
   if (c.previousMissing) lines.push('read the hb-guide skill and the skill of each role you hold in full');
   else if (lines.length === 1) lines.push('no policy rule, policy text or skill changed');
-  lines.push('then: hb start --as <host>:<name> prints your role card and marks this agent session as knowing this release');
+  lines.push('every agent session runs `hb start --as <host>:<name>` and reads each file it lists in full before its next write');
   return lines.join('\n');
 }
 

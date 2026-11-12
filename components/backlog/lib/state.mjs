@@ -1,5 +1,5 @@
 // Backlog model, receipt validation and derived state. Gates read only the model and the git objects receipts name.
-import { NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, normativeValues, openQuestions, parseTask, parseYaml, sha256, taskVersion } from './format.mjs';
+import { NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, normativeValues, openQuestions, parseTask, parseYaml, sectionHashes, sha256, taskVersion } from './format.mjs';
 import { isId } from './cache.mjs';
 import { git } from './ledger.mjs';
 import { fastLaneDiff, fastLaneSettings } from './fast-lane.mjs';
@@ -77,6 +77,10 @@ export function validateReceipt(r) {
     if (!sha(r.checksCommit) || !Array.isArray(r.checks) || !r.checks.length || r.checks.some((c) => !text(c?.name) || !text(c?.command) || c.exitCode !== 0)) problems.push('checks must be passed checks with name, command and exit code 0, on a full commit');
   }
   for (const f of r.findings ?? []) if (!f.id || !f.severity) problems.push('each finding needs id and severity');
+  // The task section a finding cites, and a hash of each section the reviewed version had (DH-727).
+  const reviews = r.type === 'grill' || (r.type === 'recheck' && r.subject === 'task');
+  if ((r.findings ?? []).some((f) => f.section !== undefined && (!reviews || !NORMATIVE_SECTIONS.includes(f.section)))) problems.push(`a finding section must be one of ${NORMATIVE_SECTIONS.join(', ')}, on a task grill or recheck`);
+  if (r.sections !== undefined && (!reviews || !r.sections || typeof r.sections !== 'object' || Array.isArray(r.sections) || Object.entries(r.sections).some(([k, h]) => !NORMATIVE_SECTIONS.includes(k) || !/^[0-9a-f]{64}$/.test(h)))) problems.push('malformed sections: each key one of the six normative sections, each value a 64-hex hash');
   // A reviewer's mechanical observations, recorded beside the findings of a task grill or task recheck.
   if (r.observations !== undefined && (!(r.type === 'grill' || (r.type === 'recheck' && r.subject === 'task')) || !Array.isArray(r.observations) || r.observations.some((o) => !o || !['change', 'prerequisite'].includes(o.intent) || !['pass', 'fail', 'untestable'].includes(o.result) || ![o.criterion, o.evidence].every((x) => typeof x === 'string' && x.trim())))) problems.push('malformed observations');
   // The full references of the earlier findings a reviewer checked and found resolved, on a task grill or task recheck.
@@ -727,8 +731,12 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const findingSources = valid.filter((r) => (r.type === 'grill' || (r.type === 'recheck' && r.subject === 'task')) && independent(r, r.taskVersion));
   const refsOf = (r, id) => [`${r.file}#${id}`, ...(r.run && r.node ? [`run:${r.run}:${r.node}#${id}`] : [])];
   // A round's result is bound to its node's own actor, as record-batch requires; run and node fields typed by hand are not.
-  const namers = findingSources.filter((c) => c.run && /^.+-r[1-9]\d*$/.test(c.node ?? '') && c.actor?.id === `archon:${c.run}:${c.node}` && Array.isArray(c.rechecked) && reaches(c.taskVersion));
-  const settled = (r, f) => namers.some((c) => c.order > r.order && refsOf(r, f.id).some((x) => c.rechecked.includes(x)) && !(c.findings ?? []).some((g) => g.id === f.id));
+  const namers = findingSources.filter((c) => c.run && /^.+-r[1-9]\d*$/.test(c.node ?? '') && c.actor?.id === `archon:${c.run}:${c.node}` && Array.isArray(c.rechecked));
+  // A naming receipt of another version still settles a finding that cites a section whose hash it recorded and the
+  // current text has unchanged; a finding with no section, or a receipt without that hash, needs the current version (DH-727).
+  const sectionNow = sectionHashes(task);
+  const settled = (r, f) => namers.some((c) => c.order > r.order && refsOf(r, f.id).some((x) => c.rechecked.includes(x)) && !(c.findings ?? []).some((g) => g.id === f.id)
+    && (reaches(c.taskVersion) || (f.section !== undefined && c.sections?.[f.section] === sectionNow[f.section])));
   // An approval of the current version was given with nothing listed, so what was recorded before it is not listed again
   // while it stands; this keeps the approvals given under the earlier rule. hb task ready needs an empty list first. It
   // stands only when the PO or a delegate gave it and no adjudication came after it.
@@ -745,6 +753,9 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     const r = findingSources.find((x) => x.file === e.receipt);
     return { ...e, ref: `${e.receipt}#${e.finding}`, run: r.run ?? null, node: r.node ?? null };
   });
+  // A version the PO or a recorded PO delegate drafted, with no blocker open, needs no recheck: nothing is left to
+  // check (DH-727). Any other drafter's version still needs an independent one.
+  const recheckExempt = draftActors(V).length > 0 && !taskOpen.length && draftActors(V).every((a) => a.id === task.meta.po || delegated(delegations, 'po', a, task));
   let ok;
   if (legacyAt('READY') && !taskOpen.length) ok = gate('READY', [], { legacy: true });
   else {
@@ -778,7 +789,8 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
         if (!reaches(grill.taskVersion)) {
           if (!draftActors(V).length) reasons.push('no draft receipt for the current version');
           const rechecks = of('recheck', (r) => r.subject === 'task' && reaches(r.taskVersion));
-          if (!rechecks.length) reasons.push('the current version differs from the grilled one and has no recheck');
+          if (recheckExempt) { /* nothing is left to check */ }
+          else if (!rechecks.length) reasons.push('the current version differs from the grilled one and has no recheck');
           else if (!versionRechecks.length) reasons.push('no independent recheck: recheck by the drafter');
         }
         if (open.task.length) reasons.push(`unadjudicated material findings: ${openText(open.task)}`);
@@ -1021,7 +1033,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // A closed task is at CLOSED, keeps the stage it had for its reopening, and has no open gate while it is closed.
   const closure = closed && { kind: closed.kind, reason: closed.reason, ...(closed.duplicateOf && { duplicateOf: closed.duplicateOf }), from: stage, by: closed.actor.id, at: closed.at, receipt: closed.file };
   if (closed) for (const g of gates) Object.assign(g, { ok: false, reasons: [`${id} is closed (${closed.kind}); its PO reopens it with hb task reopen ${id} --channel "<words>" --as <po>`] });
-  const result = { id, stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, advice: taskAdvice, toRecheck, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }) };
+  const result = { id, stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, advice: taskAdvice, toRecheck, recheckExempt, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }) };
   stack.delete(id);
   memo.set(id, result);
   return result;

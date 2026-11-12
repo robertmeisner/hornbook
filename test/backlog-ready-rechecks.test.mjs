@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { parseTask, sectionHashes } from '../components/backlog/lib/format.mjs';
 import { validateReceipt } from '../components/backlog/lib/state.mjs';
 import { fixtures, gate, git, makeProject, run, snapshot, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
@@ -383,4 +384,70 @@ test('the answer receipt needs the finding receipt and id, and the notes the bui
   assert.deepEqual(validateReceipt(base), []);
   assert.deepEqual(validateReceipt({ ...base, finding: '' }), ['missing finding', 'an answer names the finding receipt and id']);
   assert.ok(/starts \\?`PO answer to\\?` is the product owner's answer to a finding and is binding guidance, within the criteria/.test(fs.readFileSync(new URL('../components/workflows/.shared/gate.mjs', import.meta.url), 'utf8')));
+});
+
+// A finding cites a task section, and a round records a hash of each section it saw (DH-727): a text change reopens
+// only what cites a changed section, and a PO's own version with no blocker open needs no new recheck.
+const sectionsOf = (project) => sectionHashes(parseTask(fs.readFileSync(taskPath(project, 'DH-1'), 'utf8')));
+// Changes one section's text; `as` is who saves the new version.
+const edit = (project, from, to, as = 'claude:coord') => {
+  const file = taskPath(project, 'DH-1');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(from, to));
+  task(project, ['save', 'DH-1'], { as });
+};
+const cited = (id, section) => ({ ...blocker(id), ...(section && { section }) });
+// Round 1 finds S1 on the scope and R1 on the acceptance criteria; round 2, on a redrafted description, names both resolved.
+const settledOnSections = () => {
+  const p = fixtures.tasks(1);
+  batch(p.project, [groomReceipt(p.project, 'grill-structure', 1, [cited('S1', 'scope')]), groomReceipt(p.project, 'grill-risk', 1, [cited('R1', 'acceptance')])]);
+  redraft(p.project);
+  batch(p.project, [groomReceipt(p.project, 'grill-structure', 2, [], { rechecked: [inRun('grill-structure-r1', 'S1'), inRun('grill-risk-r1', 'R1')], sections: sectionsOf(p.project) })]);
+  assert.deepEqual(openFindings(p.project), []);
+  return p;
+};
+
+test('validateReceipt accepts a finding section and a sections map, and refuses an unknown key or a malformed hash', () => {
+  const p = fixtures.tasks(1);
+  const ok = groomReceipt(p.project, 'grill-structure', 1, [cited('S1', 'dod')], { sections: sectionsOf(p.project) });
+  const full = (r) => validateReceipt({ ...r, at: 'now', harness: 'h', actor: { ...r.actor, kind: 'agent' } });
+  assert.deepEqual(full(ok), []);
+  assert.match(full({ ...ok, findings: [cited('S1', 'paths')] }).join(), /finding section must be one of/);
+  assert.match(full({ ...ok, sections: { ...ok.sections, paths: 'a'.repeat(64) } }).join(), /malformed sections/);
+  assert.match(full({ ...ok, sections: { scope: 'xyz' } }).join(), /malformed sections/);
+  assert.match(full({ ...ok, sections: { scope: 7 } }).join(), /malformed sections/);
+});
+
+test('after a text change to one section, a finding on another, unchanged section stays settled; one on the changed section opens again', () => {
+  const { project } = settledOnSections();
+  edit(project, 'The change.', 'The change, narrower.');
+  assert.deepEqual(openFindings(project), ['S1@grill-structure-r1']);
+  assert.match(reasons(project), /#S1/);
+  assert.doesNotMatch(reasons(project), /#R1/);
+});
+
+test('a finding with no section, or whose section the settling receipt did not record, is open again after any version change', () => {
+  for (const [label, findings, hashes] of [['no section', [cited('S1'), cited('R1')], sectionsOf], ['sections without the cited ones', [cited('S1', 'scope'), cited('R1', 'acceptance')], (project) => ({ description: sectionsOf(project).description })]]) {
+    const p = fixtures.tasks(1);
+    batch(p.project, [groomReceipt(p.project, 'grill-structure', 1, [findings[0]]), groomReceipt(p.project, 'grill-risk', 1, [findings[1]])]);
+    redraft(p.project);
+    batch(p.project, [groomReceipt(p.project, 'grill-structure', 2, [], { rechecked: [inRun('grill-structure-r1', 'S1'), inRun('grill-risk-r1', 'R1')], sections: hashes(p.project) })]);
+    assert.deepEqual(openFindings(p.project), [], label);
+    // Only the description changes, and nothing here cites it.
+    redraft(p.project);
+    assert.deepEqual(openFindings(p.project), ['R1@grill-risk-r1', 'S1@grill-structure-r1'], label);
+  }
+});
+
+test('a version by the PO with no blocker open passes READY without a new recheck, and the same change by another actor still needs one', () => {
+  const byPo = settledOnSections();
+  edit(byPo.project, 'Do DH-1.', 'Do DH-1, again.', 'human:robert');
+  assert.deepEqual(openFindings(byPo.project), []);
+  assert.doesNotMatch(reasons(byPo.project), /recheck/);
+  const byOther = settledOnSections();
+  edit(byOther.project, 'Do DH-1.', 'Do DH-1, again.');
+  assert.match(reasons(byOther.project), /the current version differs from the grilled one and has no recheck/);
+  // An open blocker takes the exemption away: the PO's edit of the cited section reopens S1.
+  const open = settledOnSections();
+  edit(open.project, 'The change.', 'The change, narrower.', 'human:robert');
+  assert.match(reasons(open.project), /no recheck/);
 });

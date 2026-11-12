@@ -1792,7 +1792,7 @@ async function proposal(outDir, raw) {
   for (const { label, size } of measured) console.log(`round ${n}: ${label} size ${size.chars} of ${size.budget} characters, class ${size.class}`);
 }
 
-function saveGrill(outDir, node, raw) {
+async function saveGrill(outDir, node, raw) {
   const round = currentRound(outDir, roundCall('save-grills', raw));
   const out = JSON.parse(stdin());
   checkFindings(out.findings, node);
@@ -1817,14 +1817,19 @@ function saveGrill(outDir, node, raw) {
   // again, since the gate and the ledger match by bare id: it is saved as <id>-r<round>, with -2, -3 ... while that id is listed.
   const named = new Set(shown.filter((e) => rechecked.includes(e.ref)).map((e) => e.id));
   const listed = new Set(shown.map((e) => e.id));
-  const renamed = notGate(out.findings).map((f) => {
+  const { parseTask, sectionHashes, NORMATIVE_SECTIONS } = await format();
+  const renamed = notGate(out.findings).map(({ section, ...f }) => {
+    // A section outside the six normative ones is left out, so the receipt stays valid and the finding reopens on any change.
+    if (NORMATIVE_SECTIONS.includes(section)) f.section = section;
     if (!named.has(f.id)) return f;
     const base = `${f.id}-r${round.n}`;
     let id = base;
     for (let k = 2; listed.has(id); k++) id = `${base}-${k}`;
     return { ...f, id };
   });
-  const data = { node, round: round.n, version: round.version, findings: [...renamed, ...findings], observations, rechecked };
+  // A hash of each section of the version this round reviewed, so a later text change reopens only what cites a changed section.
+  const sections = sectionHashes(parseTask(fs.readFileSync(path.join(outDir, 'rounds', String(round.n), 'proposal.md'), 'utf8').replace(/\r\n/g, '\n')));
+  const data = { node, round: round.n, version: round.version, findings: [...renamed, ...findings], observations, rechecked, sections };
   const saved = path.join(outDir, 'rounds', String(round.n), `${node}.json`);
   writeJson(path.join(outDir, 'round', `${node}.json`), data);
   writeJson(saved, data);
@@ -2481,7 +2486,7 @@ else if (cmd === 'approved') approved(...args);
 else if (cmd === 'load-task') await loadTask(args[0], args.slice(1).join(' '));
 else if (cmd === 'split-state') splitStateCommand(...args);
 else if (cmd === 'proposal') await proposal(...args);
-else if (cmd === 'save-grill') saveGrill(...args);
+else if (cmd === 'save-grill') await saveGrill(...args);
 else if (cmd === 'synthesis-route') await synthesisRoute(...args);
 else if (cmd === 'save-synthesis') await saveSynthesis(...args);
 else if (cmd === 'settled') await settled(...args);

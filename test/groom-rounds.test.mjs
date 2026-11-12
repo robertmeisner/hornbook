@@ -1029,3 +1029,15 @@ test('save-grill renames a new finding that reuses the id of a listed finding th
   const taken = round2([old, entry('run:r0:grill-risk-r2#S1-r2', 'S1-r2')]);
   assert.deepEqual(taken.save([old.ref]), ['S1-r2-2']);
 });
+
+test('save-grill records a hash of each section of the reviewed proposal and keeps only a finding section from the six', () => {
+  const { cwd, art } = gateDir();
+  assert.equal(gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1')).status, 0);
+  const findings = [{ id: 'S1', severity: 'blocker', text: 'a', section: 'scope' }, { id: 'S2', severity: 'should', text: 'b', section: 'paths' }, { id: 'S3', severity: 'nit', text: 'c', section: 'none' }];
+  const res = gate(cwd, ['save-grill', 'art', 'grill-structure', '1'], as('save-grills-r1'), JSON.stringify({ findings, observations: [], rechecked: [] }));
+  assert.equal(res.status, 0, res.stderr);
+  const saved = readJson(path.join(art, 'rounds/1/grill-structure.json'));
+  assert.deepEqual(saved.findings.map((f) => f.section), ['scope', undefined, undefined]);
+  assert.deepEqual(Object.keys(saved.sections), ['description', 'scope', 'excluded', 'acceptance', 'dod', 'plan']);
+  assert.ok(Object.values(saved.sections).every((h) => /^[0-9a-f]{64}$/.test(h)));
+});

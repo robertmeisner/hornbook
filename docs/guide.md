@@ -1056,6 +1056,8 @@ The generated `hb-guide` skill is the short entry every agent loads; it no longe
 
 ### Goals and goal fit
 
+The coordinator and PO define concrete goals from the owner’s stated purpose in `docs/goals.md`, reconcile authorized goals held elsewhere into that record, and maintain it as the authorized outcome changes. Each checks the record before shaping or approving work; one actor holding both roles performs both duties. The PO critically assesses goal fit, and the owner separately accepts results.
+
 A project writes its goals as a short numbered list in `docs/goals.md`, opened by the one goal the numbered goals serve; the coordinator answers for that goal and measures its own work against it. `hb brief` ends with a `goals` part: the first eight non-empty lines of that file, or a line saying that the file is missing, and then the number of tasks at REFINING or READY that have no goal-fit line.
 
 The coordinator records whether a task fits the goals, when the task is created and again before READY:

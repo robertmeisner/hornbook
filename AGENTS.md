@@ -83,3 +83,7 @@ The earlier automatic doctor-line and acceptance-batch update rule is superseded
 ## Documentation
 
 A change people can see updates `docs/guide.md` and the README in the same change. The shipped documentation duty is project-neutral. Tracked by DH-624.
+
+## Diagnosing blockers
+
+For every project blocker, consider the harness, its instructions, policies and orchestration as possible root causes. Check command, session or run evidence before repeating unchanged work or changing criteria. Record the supported cause or uncertainty in the existing task, preserve work, and fix the responsible layer without weakening quality or authority gates.

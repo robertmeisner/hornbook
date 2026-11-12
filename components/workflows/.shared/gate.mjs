@@ -487,6 +487,14 @@ const SHARED_RETENTION_MS = 10 * 60 * 1000;
 const SHARED_MARGIN_MS = 5 * 60 * 1000;
 // Test-only overrides (not settings): poll, note interval, margin and retention, in milliseconds.
 const sharedMs = (name, fallback) => (/^\d+$/.test(process.env[name]?.trim() ?? '') ? Number(process.env[name].trim()) : fallback);
+// Test-only clock: real time plus the milliseconds in the file HB_TEST_GROOM_CLOCK_FILE names (zero when unset or unreadable),
+// so a test reaches the wait limit by writing the file instead of waiting for it.
+const groomClock = () => {
+  const file = process.env.HB_TEST_GROOM_CLOCK_FILE;
+  let offset = 0;
+  if (file) try { offset = Number(fs.readFileSync(file, 'utf8')) || 0; } catch { /* unreadable: real time */ }
+  return performance.now() + offset;
+};
 const removeDir = (dir) => fs.rmSync(dir, { recursive: true, force: true });
 // Renames a directory that fill() completed into place; false when the destination exists, which is a lost race.
 function publishDir(dest, fill) {
@@ -567,7 +575,7 @@ async function groomHandoff({ folder, contract, root, seconds, validChecks }) {
   const lockDir = path.join(folder, `${key}.lock`), resultDir = path.join(folder, `${key}.result`);
   const me = { run: runIdOf(root), ...processIdentity(process.pid) };
   const poll = Math.max(sharedMs('HB_TEST_GROOM_POLL_MS', 500), 1), noteMs = sharedMs('HB_TEST_GROOM_NOTE_MS', 30000);
-  const started = performance.now(), limitMs = seconds * 1000 + sharedMs('HB_TEST_GROOM_MARGIN_MS', SHARED_MARGIN_MS);
+  const started = groomClock(), limitMs = seconds * 1000 + sharedMs('HB_TEST_GROOM_MARGIN_MS', SHARED_MARGIN_MS);
   const sibling = () => { const result = sharedResult(resultDir, contract, validChecks); return result && { sibling: { result, dir: resultDir } }; };
   // The lock is ours: a result published since the last look is taken after all; otherwise the expired ones go.
   const held = () => {
@@ -585,7 +593,7 @@ async function groomHandoff({ folder, contract, root, seconds, validChecks }) {
       if (found) return found;
       const owner = lockOwner(lockDir);
       if (!fs.existsSync(lockDir) ? publishLock(lockDir, me) : owner && identityGone(owner) && takeOverLock(lockDir, owner, me)) return held();
-      if (performance.now() - started >= limitMs) {
+      if (groomClock() - started >= limitMs) {
         console.error('groom baseline: the wait for the same checks ran out; running them without the lock');
         return {};
       }

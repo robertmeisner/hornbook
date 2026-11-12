@@ -2026,13 +2026,13 @@ const commands = {
   interpret(opts) {
     const id = opts._[0], actor = makeActor(opts, call.env);
     if (opts.widenScope === 'yes') throw refuse('an answer that widens scope needs hb task scope-change');
-    if (opts.widenScope !== 'no' || !opts.run || !opts.question?.trim() || !opts.answer?.trim() || !/^[1-9][0-9]*$/.test(opts.criterion ?? '')) throw new Error('usage: interpret <id> --run R --question Q --criterion N --answer A --widen-scope no --as <po>');
+    if (!opts.run || !opts.question?.trim() || !(opts.done === undefined ? opts.widenScope === 'no' && opts.answer?.trim() && /^[1-9][0-9]*$/.test(opts.criterion ?? '') : opts.done?.trim() && opts.criterion === undefined && opts.answer === undefined && (opts.widenScope === undefined || opts.widenScope === 'no'))) throw new Error('usage: interpret <id> --run R --question Q (--criterion N --answer A --widen-scope no | --done D) --as <po>');
     const res = write(opts, actor, (model) => {
       const t = task(model, id), valid = countedReceipts(model, id).valid;
       if (actor.id !== t.meta.po && !delegated([...(model.receipts.get('*') ?? []), ...valid], 'po', actor, t)) throw refuse('only the PO or its recorded delegate may interpret a criterion');
       if (model.derived(id).condition === 'PAUSED') throw refuse(`${id} is paused`);
       const criterion = Number(opts.criterion);
-      if (!t.sections.acceptance?.[criterion - 1]) throw refuse('criterion does not exist on the current task version');
+      if (opts.done === undefined && !t.sections.acceptance?.[criterion - 1]) throw refuse('criterion does not exist on the current task version');
       if (valid.some((r) => r.type === 'interpretation' && r.run === opts.run && r.question === opts.question)) throw refuse('this question already has a decision; use scope-change for a new answer');
       let lines, record, diagnostic, context, pending = [];
       try {
@@ -2046,7 +2046,7 @@ const commands = {
       } catch { throw refuse('cannot read the named run and its stop evidence'); }
       const questions = [...(diagnostic?.blocked !== true ? [] : Array.isArray(diagnostic.coordinatorItems) ? diagnostic.coordinatorItems : diagnostic.message?.match(/coordinator:.*?(?=; (?:coordinator|run|verify):|$)/gs) ?? []), ...(Array.isArray(pending) ? pending : [])];
       if (context.id !== id || context.version !== t.version || record.run !== opts.run || !['failed', 'completed', 'cancelled'].includes(record.status) || !Number.isFinite(Date.parse(record.completedAt)) || record.provenance?.criteriaSnapshot?.id !== id || record.provenance?.criteriaSnapshot?.version !== t.version.slice(0, 12) || !questions.includes(opts.question)) throw refuse('the run does not contain that coordinator item on the current task version');
-      return { message: `Interpret criterion for ${id}`, changes: [newReceipt('interpretation', id, { taskVersion: t.version, run: opts.run, question: opts.question, criterion, answer: opts.answer }, actor, 'po')] };
+      return { message: `Interpret criterion for ${id}`, changes: [newReceipt('interpretation', id, { taskVersion: t.version, run: opts.run, question: opts.question, ...(opts.done === undefined ? { criterion, answer: opts.answer } : { done: opts.done }) }, actor, 'po')] };
     });
     print(opts, { id, ledger: res.commit }, `Interpretation recorded for ${id}.`);
   },
@@ -3367,7 +3367,7 @@ const HELP = `usage: task.mjs <command> [args]
                                        accept; the bound form refuses if the task, verify or integrated result moved
   reject <id> --to STAGE --reason R --channel C
   backfill-acceptance --as <actor>     set every task's ticks and Final Summary record from its owner decision, in one commit
-  interpret <id> --run R --question Q --criterion N --answer A --widen-scope no --as <po>
+  interpret <id> --run R --question Q (--criterion N --answer A --widen-scope no | --done D) --as <po>
   pause <id> --reason R | resume <id> --channel C | scope-change <id> --reason R [--regrill]
   appoint-coordinator <task|*> --delegate <actor> --channel <appointment>  record a human owner's appointment
   delegate <task|*> --role po|owner|coordinator --delegate <actor> --channel C | override <id> --dependency D --reason R

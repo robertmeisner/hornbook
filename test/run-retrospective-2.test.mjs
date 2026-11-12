@@ -88,7 +88,8 @@ test('a run stopped on a coordinator item reports review not started and keeps i
   const restore = useArchon(detail);
   let record;
   try { record = verifyRun(p, RUN, 'harness-task'); } finally { restore(); }
-  assert.deepEqual(record.problems, ['gate verify is skipped', 'gate final-gate is failed', `review not started: ${COORDINATOR_STOP}`]);
+  assert.deepEqual(record.problems.slice(0, 3), ['gate verify is skipped', 'gate final-gate is failed', `review not started: ${COORDINATOR_STOP}`]);
+  assert.match(record.problems[3], /--criterion.*--done.*--resume.*worktree.*fresh one/);
   assert.deepEqual(record.gates, { verify: 'skipped', 'final-gate': 'failed' });
   assert.equal(record.verdict, 'blocked');
   assert.equal(record.status, 'failed');
@@ -116,6 +117,22 @@ test('hb run --check and --wait print the coordinator stop in their JSON problem
     assert.equal(summary.verdict, 'blocked', res.stderr);
     assert.deepEqual(summary.gates, { verify: 'skipped', 'final-gate': 'failed' });
     assert.ok(summary.problems.includes(`review not started: ${COORDINATOR_STOP}`), summary.problems.join('; '));
+    assert.match(summary.problems.at(-1), /--criterion.*--done.*--resume.*worktree.*fresh one/);
+    assert.doesNotMatch(summary.problems.at(-1), /drain/);
+  }
+});
+
+test('wait and check include the drain instruction for first and resumed main-checkout stops', () => {
+  for (const command of ['--wait', '--check']) for (const attempt of [0, 1]) {
+    const item = 'coordinator: install in the main checkout';
+    const s = coordinatorStop({ improvement: { retrospective: 'off' }, diagnostic: { ok: false, blocked: true, message: item, coordinatorItems: [item], attempt } });
+    const res = spawnSync(process.execPath, [HB, 'run', command, RUN, '--as', 'claude:tester', '--project', s.p], {
+      cwd: s.p, encoding: 'utf8', env: { ...process.env, ...archon(), HB_TEST_DETAIL: s.detail, HB_ACTOR: '' }, windowsHide: true,
+    });
+    const problems = JSON.parse(res.stdout).problems;
+    const instruction = problems[problems.findIndex((p) => p.startsWith('review not started:')) + 1];
+    assert.match(instruction, /hb task interpret <id> --run /);
+    assert.match(instruction, /--criterion.*--done.*--resume.*worktree.*fresh one.*main checkout.*drain/);
   }
 });
 

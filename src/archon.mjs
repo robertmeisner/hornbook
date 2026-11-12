@@ -396,7 +396,11 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor } =
   if (workflow === 'harness-task') {
     let diagnostic = null;
     try { diagnostic = readJson(path.join(artifacts, 'implement-diagnostic.json'), null); } catch { /* no or unreadable diagnostic */ }
-    if (diagnostic?.blocked === true && typeof diagnostic.message === 'string' && diagnostic.message.trim()) problems.push(`review not started: ${diagnostic.message}`);
+    if (diagnostic?.blocked === true && typeof diagnostic.message === 'string' && diagnostic.message.trim()) {
+      problems.push(`review not started: ${diagnostic.message}`);
+      const items = diagnostic.coordinatorItems ?? [];
+      problems.push(`For each item of run ${runId}, the PO can use hb task interpret <id> --run ${runId} --question '<item>' with --criterion and --answer for a question or --done for a completed action. hb run --resume keeps the run's worktree; a new run starts a fresh one, so actions done only in the old worktree are lost.${items.some((item) => /main checkout/i.test(item)) ? ' Do the action in the main checkout; other worktrees may need to drain first.' : ''}`);
+    }
     const stoppedChecks = checksBlockedProblem(artifacts);
     if (stoppedChecks) problems.push(stoppedChecks);
   }
@@ -1888,7 +1892,7 @@ export function resumeDecision({
   const priorContext = readPinnedContext(record.artifacts ?? null);
   const carried = priorContext?.id === task && priorContext.version === version && Array.isArray(priorContext.interpretations)
     ? priorContext.interpretations.flatMap((p) => {
-      const found = decisions.find((d) => ['file', 'taskVersion', 'run', 'question', 'criterion', 'answer', 'at'].every((key) => d[key] === p[key]) && d.taskVersion === version);
+      const found = decisions.find((d) => Number.isInteger(d.criterion) && d.criterion > 0 && typeof d.answer === 'string' && d.answer.trim() && ['file', 'taskVersion', 'run', 'question', 'criterion', 'answer', 'at'].every((key) => d[key] === p[key]) && d.taskVersion === version);
       return found ? [found] : [];
     }) : [];
   if (carried.length) onDecisions(carried);

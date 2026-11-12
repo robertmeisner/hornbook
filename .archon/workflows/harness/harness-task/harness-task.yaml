@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.117 f7b87e28c791de3b9ce337d2793bc94be980e317db554401153f82b375ecde29
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.118 66fc31ccb5496d8297db5f22e7296b9287af42716bdf37981e72a1d7a15de278
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-task "$ARGUMENTS"
       node .archon/workflows/harness/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 
@@ -246,7 +246,7 @@ nodes:
       Judge the result and concrete defects; do not raise a finding solely because a file, method or proportionate related improvement was unlisted.
 
       For each accepted code finding listed in the task, include a coverage entry with its receipt, finding ID and result (resolved or unresolved). Check the repair at this head. For each blocker in an earlier round, use receipt `run:$WORKFLOW_ID:review-r<N>` with its actual round number and the finding ID. Return coverage: [] only when there are neither accepted code findings nor blockers from earlier rounds. A resolved result requires a newer descendant of the source head. Report new blockers and advice separately. Set policy to defects-only-v1.
-      Read the latest applicable $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs when present; failed checks remain open even when blockers is empty. A passing post-fix result is full checks for its committed fix, and the final gate reuses it when that clean commit, the check contract, release and runtime still match.
+      Read the latest applicable $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs when present; failed checks remain open even when blockers is empty. A fix's full checks do not run before this review: they run after it when it approves (or at once for a fix in the last allowed round), so none may exist yet for the previous fix. A passing post-fix result is full checks for its committed fix, and the final gate reuses it when that clean commit, the check contract, release and runtime still match.
 
       If $ARTIFACTS_DIR/reviews/ holds an earlier round's review, this is a re-review: read the latest review file (its `head` and `findings`) and `git diff <its head> HEAD`, recheck each of its findings (and any reasons in $ARTIFACTS_DIR/declined/ for findings the fix declined) and review only the new commits for blocker defects they introduce. Do not raise new findings on code the earlier round already reviewed. Return unresolved earlier blockers in blockers; when they are resolved or validly declined and no new blockers exist, return an empty blockers array.
 
@@ -335,7 +335,7 @@ nodes:
 
       If this session continues the implementer's, .archon/workflows/harness/.shared/policy.md still applies; otherwise read and follow it first. Either way, read `git log` and `git diff origin/<integration>...HEAD` before you edit (`git diff origin/$BASE_BRANCH` when the message names no review range), because earlier fixes may have changed the code. Implement required behaviour that review reports missing within the task Scope, even when it is outside the review diff; that is the repair. Do not make unrelated repairs to integrated code outside the review range, except a defect in the task's own work that a merge resolution lost or broke, which the reviewer's merge walk shows; repair that defect and leave the integrated code around it as it is.
 
-      The verify step's full results are in $ARTIFACTS_DIR/checks.json and $ARTIFACTS_DIR/check-<name>.log. Run only the checks closest to your change. Do not run the full project checks: the post-fix checks are full checks for your committed fix, and the final gate reuses them when that clean HEAD, the check contract, release and runtime match, and otherwise runs the checks. When you write or change tests, follow the hb-testing skill, and run each check closest to your change on its own, one at a time: the test files that cover the files you changed, and any focused check given only those files.
+      The verify step's full results are in $ARTIFACTS_DIR/checks.json and $ARTIFACTS_DIR/check-<name>.log. Run only the checks closest to your change. Do not run the full project checks: the post-fix checks are full checks for your committed fix (they run when the next review approves, or at once when this is the last allowed round), and the final gate reuses them when that clean HEAD, the check contract, release and runtime match, and otherwise runs the checks. When you write or change tests, follow the hb-testing skill, and run each check closest to your change on its own, one at a time: the test files that cover the files you changed, and any focused check given only those files.
 
       When present, read `$ARTIFACTS_DIR/classification/results.json` and its baseline and isolated logs; use its guidance to investigate baseline, suite-only, regression and unknown evidence.
 
@@ -372,7 +372,7 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/harness/.shared/gate.mjs fixed "$ARTIFACTS_DIR" 1
-      node .archon/workflows/harness/.shared/gate.mjs post-fix "$ARTIFACTS_DIR" 1
+      node .archon/workflows/harness/.shared/gate.mjs post-fix "$ARTIFACTS_DIR" 1 3
 
   - id: review-cycle-check-r1
     depends_on: [fix-check-r1]
@@ -451,7 +451,7 @@ nodes:
       Judge the result and concrete defects; do not raise a finding solely because a file, method or proportionate related improvement was unlisted.
 
       For each accepted code finding listed in the task, include a coverage entry with its receipt, finding ID and result (resolved or unresolved). Check the repair at this head. For each blocker in an earlier round, use receipt `run:$WORKFLOW_ID:review-r<N>` with its actual round number and the finding ID. Return coverage: [] only when there are neither accepted code findings nor blockers from earlier rounds. A resolved result requires a newer descendant of the source head. Report new blockers and advice separately. Set policy to defects-only-v1.
-      Read the latest applicable $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs when present; failed checks remain open even when blockers is empty. A passing post-fix result is full checks for its committed fix, and the final gate reuses it when that clean commit, the check contract, release and runtime still match.
+      Read the latest applicable $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs when present; failed checks remain open even when blockers is empty. A fix's full checks do not run before this review: they run after it when it approves (or at once for a fix in the last allowed round), so none may exist yet for the previous fix. A passing post-fix result is full checks for its committed fix, and the final gate reuses it when that clean commit, the check contract, release and runtime still match.
 
       If $ARTIFACTS_DIR/reviews/ holds an earlier round's review, this is a re-review: read the latest review file (its `head` and `findings`) and `git diff <its head> HEAD`, recheck each of its findings (and any reasons in $ARTIFACTS_DIR/declined/ for findings the fix declined) and review only the new commits for blocker defects they introduce. Do not raise new findings on code the earlier round already reviewed. Return unresolved earlier blockers in blockers; when they are resolved or validly declined and no new blockers exist, return an empty blockers array.
 
@@ -540,7 +540,7 @@ nodes:
 
       If this session continues the implementer's, .archon/workflows/harness/.shared/policy.md still applies; otherwise read and follow it first. Either way, read `git log` and `git diff origin/<integration>...HEAD` before you edit (`git diff origin/$BASE_BRANCH` when the message names no review range), because earlier fixes may have changed the code. Implement required behaviour that review reports missing within the task Scope, even when it is outside the review diff; that is the repair. Do not make unrelated repairs to integrated code outside the review range, except a defect in the task's own work that a merge resolution lost or broke, which the reviewer's merge walk shows; repair that defect and leave the integrated code around it as it is.
 
-      The verify step's full results are in $ARTIFACTS_DIR/checks.json and $ARTIFACTS_DIR/check-<name>.log. Run only the checks closest to your change. Do not run the full project checks: the post-fix checks are full checks for your committed fix, and the final gate reuses them when that clean HEAD, the check contract, release and runtime match, and otherwise runs the checks. When you write or change tests, follow the hb-testing skill, and run each check closest to your change on its own, one at a time: the test files that cover the files you changed, and any focused check given only those files.
+      The verify step's full results are in $ARTIFACTS_DIR/checks.json and $ARTIFACTS_DIR/check-<name>.log. Run only the checks closest to your change. Do not run the full project checks: the post-fix checks are full checks for your committed fix (they run when the next review approves, or at once when this is the last allowed round), and the final gate reuses them when that clean HEAD, the check contract, release and runtime match, and otherwise runs the checks. When you write or change tests, follow the hb-testing skill, and run each check closest to your change on its own, one at a time: the test files that cover the files you changed, and any focused check given only those files.
 
       When present, read `$ARTIFACTS_DIR/classification/results.json` and its baseline and isolated logs; use its guidance to investigate baseline, suite-only, regression and unknown evidence.
 
@@ -577,7 +577,7 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/harness/.shared/gate.mjs fixed "$ARTIFACTS_DIR" 2
-      node .archon/workflows/harness/.shared/gate.mjs post-fix "$ARTIFACTS_DIR" 2
+      node .archon/workflows/harness/.shared/gate.mjs post-fix "$ARTIFACTS_DIR" 2 3
 
   - id: review-cycle-check-r2
     depends_on: [fix-check-r2, review-cycle-check-r1]
@@ -656,7 +656,7 @@ nodes:
       Judge the result and concrete defects; do not raise a finding solely because a file, method or proportionate related improvement was unlisted.
 
       For each accepted code finding listed in the task, include a coverage entry with its receipt, finding ID and result (resolved or unresolved). Check the repair at this head. For each blocker in an earlier round, use receipt `run:$WORKFLOW_ID:review-r<N>` with its actual round number and the finding ID. Return coverage: [] only when there are neither accepted code findings nor blockers from earlier rounds. A resolved result requires a newer descendant of the source head. Report new blockers and advice separately. Set policy to defects-only-v1.
-      Read the latest applicable $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs when present; failed checks remain open even when blockers is empty. A passing post-fix result is full checks for its committed fix, and the final gate reuses it when that clean commit, the check contract, release and runtime still match.
+      Read the latest applicable $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs when present; failed checks remain open even when blockers is empty. A fix's full checks do not run before this review: they run after it when it approves (or at once for a fix in the last allowed round), so none may exist yet for the previous fix. A passing post-fix result is full checks for its committed fix, and the final gate reuses it when that clean commit, the check contract, release and runtime still match.
 
       If $ARTIFACTS_DIR/reviews/ holds an earlier round's review, this is a re-review: read the latest review file (its `head` and `findings`) and `git diff <its head> HEAD`, recheck each of its findings (and any reasons in $ARTIFACTS_DIR/declined/ for findings the fix declined) and review only the new commits for blocker defects they introduce. Do not raise new findings on code the earlier round already reviewed. Return unresolved earlier blockers in blockers; when they are resolved or validly declined and no new blockers exist, return an empty blockers array.
 
@@ -745,7 +745,7 @@ nodes:
 
       If this session continues the implementer's, .archon/workflows/harness/.shared/policy.md still applies; otherwise read and follow it first. Either way, read `git log` and `git diff origin/<integration>...HEAD` before you edit (`git diff origin/$BASE_BRANCH` when the message names no review range), because earlier fixes may have changed the code. Implement required behaviour that review reports missing within the task Scope, even when it is outside the review diff; that is the repair. Do not make unrelated repairs to integrated code outside the review range, except a defect in the task's own work that a merge resolution lost or broke, which the reviewer's merge walk shows; repair that defect and leave the integrated code around it as it is.
 
-      The verify step's full results are in $ARTIFACTS_DIR/checks.json and $ARTIFACTS_DIR/check-<name>.log. Run only the checks closest to your change. Do not run the full project checks: the post-fix checks are full checks for your committed fix, and the final gate reuses them when that clean HEAD, the check contract, release and runtime match, and otherwise runs the checks. When you write or change tests, follow the hb-testing skill, and run each check closest to your change on its own, one at a time: the test files that cover the files you changed, and any focused check given only those files.
+      The verify step's full results are in $ARTIFACTS_DIR/checks.json and $ARTIFACTS_DIR/check-<name>.log. Run only the checks closest to your change. Do not run the full project checks: the post-fix checks are full checks for your committed fix (they run when the next review approves, or at once when this is the last allowed round), and the final gate reuses them when that clean HEAD, the check contract, release and runtime match, and otherwise runs the checks. When you write or change tests, follow the hb-testing skill, and run each check closest to your change on its own, one at a time: the test files that cover the files you changed, and any focused check given only those files.
 
       When present, read `$ARTIFACTS_DIR/classification/results.json` and its baseline and isolated logs; use its guidance to investigate baseline, suite-only, regression and unknown evidence.
 
@@ -782,7 +782,7 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/harness/.shared/gate.mjs fixed "$ARTIFACTS_DIR" 3
-      node .archon/workflows/harness/.shared/gate.mjs post-fix "$ARTIFACTS_DIR" 3
+      node .archon/workflows/harness/.shared/gate.mjs post-fix "$ARTIFACTS_DIR" 3 3
 
   - id: review-cycle-check-r3
     depends_on: [fix-check-r3, review-cycle-check-r2]
@@ -804,7 +804,7 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/harness/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final 15
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.117 f7b87e28c791de3b9ce337d2793bc94be980e317db554401153f82b375ecde29
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.118 66fc31ccb5496d8297db5f22e7296b9287af42716bdf37981e72a1d7a15de278
       node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse

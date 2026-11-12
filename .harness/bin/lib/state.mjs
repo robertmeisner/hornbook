@@ -17,7 +17,7 @@ const TYPE_STAGE = {
   // A delivery outside the workflows (hb task direct) stands where a verify stands, so what clears a verify clears it.
   direct: 'VERIFY',
 };
-const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'interpretation', 'close', 'reopen', 'goal-fit']);
+const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'interpretation', 'close', 'reopen', 'goal-fit', 'answer']);
 export const TYPES = new Set([...Object.keys(TYPE_STAGE), 'adjudication', 'recheck', ...CONTROL]);
 const MATERIAL = new Set(['blocker', 'should']);
 export const DISPOSITIONS = ['accepted', 'rejected', 'deferred'];
@@ -36,7 +36,7 @@ const REQUIRED = {
   migrated: ['legacyStage', 'history'], 'fast-lane': ['taskVersion', 'attestation'], 'fast-lane-diff': ['taskVersion', 'selection', 'base', 'head', 'digest', 'attestation'],
   'path-change': ['from', 'to', 'paths', 'attestation'],
   interpretation: ['taskVersion', 'run', 'question', 'criterion', 'answer'],
-  close: ['kind', 'reason'], reopen: ['channel'], 'goal-fit': ['verdict', 'reason'],
+  close: ['kind', 'reason'], reopen: ['channel'], 'goal-fit': ['verdict', 'reason'], answer: ['receipt', 'finding'],
   direct: ['route', 'taskVersion', 'integrated', 'integration', 'range', 'files', 'implementers', 'review', 'checks', 'checksCommit', 'channel'],
 };
 
@@ -58,6 +58,7 @@ export function validateReceipt(r) {
   }
   if (r.type === 'fast-lane' && !['observable', 'full'].includes(r.attestation)) problems.push('fast lane requires observability attestation');
   if (r.type === 'interpretation' && (!/^[0-9a-f]{64}$/.test(r.taskVersion ?? '') || !Number.isInteger(r.criterion) || r.criterion < 1 || !['run', 'question', 'answer'].every((k) => typeof r[k] === 'string' && r[k].trim()))) problems.push('invalid interpretation');
+  if (r.type === 'answer' && [r.receipt, r.finding].some((x) => typeof x !== 'string' || !x.trim())) problems.push('an answer names the finding receipt and id');
   if (r.type === 'po-decision' && !['approve', 'decline'].includes(r.outcome)) problems.push('outcome must be approve or decline');
   if (r.type === 'owner-decision' && !['accept', 'reject'].includes(r.outcome)) problems.push('outcome must be accept or reject');
   if (r.type === 'owner-decision' && r.outcome === 'accept' && !r.verify) problems.push('accept must name the verify receipt');
@@ -327,7 +328,7 @@ export function validReceipts(list, task, globals = [], { finished = () => false
       paused = false;
     // A release only ends the claim and the pause stays, so a stopped claimant cannot hold a paused task for ever.
     } else if (paused && !['checkpoint', 'delegation', 'release'].includes(r.type)) { skip(r, 'written while the task was paused'); continue; }
-    if (r.type === 'interpretation' && !holds('po', r)) { skip(r, `${r.actor.id} is not the PO or a delegate`); continue; }
+    if ((r.type === 'interpretation' || r.type === 'answer') && !holds('po', r)) { skip(r, `${r.actor.id} is not the PO or a delegate`); continue; }
     // The goal fit is the coordinator's, as the command checks; a task that names no coordinator takes it from anyone.
     if (r.type === 'goal-fit' && meta.coordinator && !holds('coordinator', r)) { skip(r, `${r.actor.id} is not the coordinator or a delegate`); continue; }
     if (r.type === 'fast-lane' && activeClaim(valid, legacy).claim?.actor.id === r.actor.id) { skip(r, 'the implementer cannot select the fast lane'); continue; }
@@ -712,6 +713,9 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // A review by a drafter of the version it covers does not count.
   const independent = (r, ver) => draftActors(ver).length > 0 && draftActors(ver).every((a) => a.id !== r.actor.id && (a.session === 'unknown' || a.session !== r.actor.session));
   const taskAdjudications = of('adjudication', (r) => r.subject === 'task');
+  // A PO's answer settles its finding like an adjudication that decides it, at any version, but it is not one: the
+  // approval check and advice below keep reading taskAdjudications alone (DH-728).
+  const taskDecisions = [...taskAdjudications, ...of('answer').map((a) => ({ order: a.order, dispositions: [{ receipt: a.receipt, finding: a.finding, disposition: 'answered' }] }))].sort((a, b) => a.order - b.order);
   // A counted task recheck of the current version, or of a version a path-only chain reaches it from, reviews it.
   const versionRechecks = of('recheck', (r) => r.subject === 'task' && reaches(r.taskVersion)).filter((r) => independent(r, V));
   // Which task findings are open (DH-684). Every material finding a counted Grill or task recheck recorded, at any version
@@ -732,12 +736,12 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const stands = standing?.outcome === 'approve' && (standing.actor.id === task.meta.po || delegated(delegations, 'po', standing.actor, task))
     && standing.order > (last(taskAdjudications)?.order ?? -1);
   const since = stands ? standing.order : -1;
-  const taskOpen = materialUnresolved(findingSources.filter((r) => r.order > since).map((r) => blockersOf({ ...r, findings: (r.findings ?? []).filter((f) => !settled(r, f)) })), taskAdjudications);
+  const taskOpen = materialUnresolved(findingSources.filter((r) => r.order > since).map((r) => blockersOf({ ...r, findings: (r.findings ?? []).filter((f) => !settled(r, f)) })), taskDecisions);
   // Should findings of those sources, still unsettled and undecided, are advice: shown, never a stop (DH-726).
   const taskAdvice = findingSources.flatMap((r) => (r.findings ?? []).filter((f) => f.severity === 'should' && !settled(r, f)).map((f) => ({ receipt: r.file, id: f.id, severity: 'should', text: f.text ?? '' })))
     .filter((f) => !taskAdjudications.some((a) => a.dispositions.some((d) => d.receipt === f.receipt && d.finding === f.id)));
   // What a groom's reviewers recheck: every finding no adjudication decided, settled or not, as a new draft is a new version.
-  const toRecheck = materialUnresolved(findingSources.map(blockersOf), taskAdjudications).map(({ deferred, ...e }) => {
+  const toRecheck = materialUnresolved(findingSources.map(blockersOf), taskDecisions).map(({ deferred, ...e }) => {
     const r = findingSources.find((x) => x.file === e.receipt);
     return { ...e, ref: `${e.receipt}#${e.finding}`, run: r.run ?? null, node: r.node ?? null };
   });

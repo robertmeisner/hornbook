@@ -10,9 +10,9 @@ import { oneLine } from '../components/backlog/lib/jev.mjs';
 import { readActive, readRelease, releaseJev } from './project.mjs';
 import { exists, readJson, writeFile, writeJson } from './util.mjs';
 
-export const DEFAULT_IMPROVEMENT = { retrospective: 'blocked-only', file_to: 'project', suggestions: 'keep' };
+export const DEFAULT_IMPROVEMENT = { retrospective: 'blocked-only', file_to: 'split', suggestions: 'keep' };
 export const MODES = ['off', 'blocked-only', 'always'];
-export const TARGETS = ['project', 'upstream', 'both'];
+export const TARGETS = ['project', 'upstream', 'both', 'split'];
 export const ALLOWED = { retrospective: MODES, file_to: TARGETS, suggestions: ['file', 'keep'] };
 
 // The harness-task review cycle runs this many rounds: hb_rounds max in components/workflows/harness-task/harness-task.yaml.
@@ -300,7 +300,7 @@ export function fileImprovements(project, { findings, config, jev = false, runTa
       const g = groups(readFriction(project)).get(f.cause);
       if ((g?.evidence.length ?? 0) < 2) continue;
       // The draft is written once, with an exclusive create, and changes no ledger, so it needs no claim.
-      if (config.file_to !== 'project') {
+      if (config.file_to === 'upstream' || config.file_to === 'both') {
         const file = path.join(project, '.harness/upstream', `${safeCause(f.cause)}.md`);
         fs.mkdirSync(path.dirname(file), { recursive: true });
         try { fs.writeFileSync(file, draft(f, g), { flag: 'wx' }); } catch (e) { if (e.code !== 'EEXIST') throw e; }

@@ -1,0 +1,40 @@
+// The privacy check for a queued suggestion: its text may be published only when it names nothing private.
+// Pure apart from one `git remote get-url origin`, whose failure is ignored. Returns rule names, never the text found.
+import { spawnSync } from 'node:child_process';
+import path from 'node:path';
+import { readJson } from './util.mjs';
+
+const HARNESS_PATHS = ['.archon/workflows/harness/', '.claude/skills/hb-', '.agents/skills/hb-', '.harness/'];
+// Punctuation around a word in prose is not part of the token.
+const trim = (t) => t.replace(/^["'`([{<]+/, '').replace(/[\]"'`)}>.,;:!?]+$/, '');
+
+// The project's names: harness.json `name`, its folder, and the origin repository's owner and name.
+export function projectNames(project) {
+  const names = [path.basename(project)];
+  try { names.push(readJson(path.join(project, 'harness.json'), {}).name); } catch { /* an unreadable manifest names nothing */ }
+  const origin = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd: project, encoding: 'utf8', windowsHide: true, timeout: 5000 });
+  if (origin.status === 0) {
+    const parts = origin.stdout.trim().replace(/\.git$/, '').split(/[/:\\]/).filter(Boolean);
+    names.push(...parts.slice(-2));
+  }
+  return [...new Set(names.filter((n) => typeof n === 'string' && n.length >= 3).map((n) => n.toLowerCase()))];
+}
+
+// { public, blocked: [rule...] } for the item's change and evidence.
+export function checkPublic({ change, evidence }, names = []) {
+  const text = `${change ?? ''} ${evidence ?? ''}`;
+  const lower = text.toLowerCase();
+  const blocked = new Set();
+  if (names.some((n) => lower.includes(n))) blocked.add('project-name');
+  if (text.includes('://')) blocked.add('url');
+  if (/[\w.+-]+@[\w-]+\.[\w.-]+/.test(text)) blocked.add('email');
+  if (/\b[A-Z][A-Z0-9]*-\d+\b/.test(text)) blocked.add('task-id');
+  // Anywhere in the text, so `human:pat,please` and `pool:123` count; prose like "note:this" fails closed.
+  if (/\w[\w.-]*:\w/.test(text)) blocked.add('actor-id');
+  for (const raw of text.split(/\s+/)) {
+    const t = trim(raw);
+    if (/^(\/.|~\/|[A-Za-z]:\\)/.test(t)) blocked.add('absolute-path');
+    else if (t.includes('/') && !t.includes('://') && !HARNESS_PATHS.some((p) => t.startsWith(p))) blocked.add('path');
+  }
+  return blocked.size ? { public: false, blocked: [...blocked] } : { public: true, blocked: [] };
+}

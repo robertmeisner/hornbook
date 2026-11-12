@@ -5,13 +5,14 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { normalizeCause, safeCause } from './retrospect.mjs';
-import { exists, readJson, writeFile, writeJsonAtomic } from './util.mjs';
+import { checkPublic, projectNames } from './public-text.mjs';
+import { DEFAULT_IMPROVEMENT, normalizeCause, safeCause } from './retrospect.mjs';
+import { exists, readJson, storeDir, writeFile, writeJsonAtomic } from './util.mjs';
 
 export const SUGGESTION_KINDS = ['harness', 'process', 'project', 'task'];
 const MAX_ITEMS = 3;
 const MAX_CHARS = 600;
-const done = (s) => typeof s === 'string' && (s === 'filed' || s === 'alreadyOpen' || s === 'kept');
+const done = (s) => typeof s === 'string' && (s === 'filed' || s === 'alreadyOpen' || s === 'kept' || s === 'skipped');
 const oneLine = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 // One line, and no comment opener that could start a ledger marker.
 const normalize = (s) => String(s).replace(/\s+/g, ' ').trim().replaceAll('<!--', '< !--');
@@ -81,6 +82,25 @@ export const suggestionBody = (item, run) => [
 // One argv element that starts with a letter, so a task script can never read the text as an option.
 export const lessonText = (item, run) => `Suggestion (${item.kind}) from step ${item.step} at run ${run}: ${item.change}. Evidence: ${item.evidence}.`;
 
+// The local queue of suggestions about the harness: one JSON line per item, read by the harness coordinator.
+export const queueFile = (env = process.env) => path.join(storeDir(env), 'suggestions-queue.jsonl');
+
+export function readQueue(env = process.env) {
+  const file = queueFile(env);
+  if (!exists(file)) return [];
+  return fs.readFileSync(file, 'utf8').split('\n').flatMap((l) => { try { return l.trim() ? [JSON.parse(l)] : []; } catch { return []; } });
+}
+
+// Appends the item once per run, kind and change; a line already there is left as it is.
+function enqueue(project, record, item) {
+  if (readQueue().some((q) => q.run === record.run && q.kind === item.kind && q.change === item.change)) return;
+  const file = queueFile();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const { public: ok, blocked } = checkPublic(item, projectNames(project));
+  fs.appendFileSync(file, `${JSON.stringify({ kind: item.kind, change: item.change, evidence: item.evidence, run: record.run, step: item.step,
+    project, public: ok, ...(ok ? {} : { blocked }) })}\n`);
+}
+
 // The run's task, by the same rule recordRun uses, but only when it has the id shape a backlog task can have.
 export function taskIdOf(record) {
   const message = record?.provenance?.task ?? '';
@@ -88,14 +108,15 @@ export function taskIdOf(record) {
   return /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(id) ? id : null;
 }
 
-const summaryLine = (count, steps, filed, alreadyOpen, notes, failed) => (count
-  ? `${count} suggestion(s) from ${steps} step(s): ${filed} filed, ${alreadyOpen} already open, ${notes} noted, ${failed} failed`
+const summaryLine = (count, steps, filed, alreadyOpen, notes, failed, queued) => (count
+  ? `${count} suggestion(s) from ${steps} step(s): ${filed} filed, ${alreadyOpen} already open, ${notes} noted, ${failed} failed${queued ? `, ${queued} queued` : ''}`
   : 'no suggestions');
 
 // The documented result, and only that: items stay out of the run's JSON summary.
-const result = (collected, count, filed = 0, alreadyOpen = [], notes = [], failed = 0) => ({
-  line: summaryLine(count, collected.steps, filed, alreadyOpen.length, notes.length, failed),
+const result = (collected, count, filed = 0, alreadyOpen = [], notes = [], failed = 0, queued = 0) => ({
+  line: summaryLine(count, collected.steps, filed, alreadyOpen.length, notes.length, failed, queued),
   found: collected.found, steps: collected.steps, ignored: collected.ignored, filed, alreadyOpen, notes, failed,
+  ...(queued ? { queued } : {}),
 });
 
 // Files each item once, writes <artifacts>/suggestions.json, and retries only what is still incomplete.
@@ -116,6 +137,11 @@ export function fileSuggestions(project, record, { runTask }) {
       if (!(key in state)) state[key] = { step: item.step, status: null, task: null, note: null };
     }
     const taskId = taskIdOf(record);
+    // `harness` items go to the local queue under split and upstream, and to both places under both; any other kind only to the backlog.
+    const target = record.settings?.improvement?.file_to ?? DEFAULT_IMPROVEMENT.file_to;
+    const filing = record.settings?.improvement?.suggestions !== 'keep';
+    const toQueue = (kind) => filing && kind === 'harness' && target !== 'project';
+    const toBacklog = (kind) => !(kind === 'harness' && (target === 'split' || target === 'upstream'));
     const rows = Object.entries(state).filter(([key]) => key !== 'completed' && key.includes('|')).map(([key, entry]) => {
       const bar = key.indexOf('|');
       const item = collected.items.find((i) => `${i.kind}|${i.change}` === key)
@@ -127,7 +153,8 @@ export function fileSuggestions(project, record, { runTask }) {
       const cause = suggestionCause(item);
       if (!done(entry.status)) {
         // improvement.suggestions "keep": the item stays in the run's artifacts and nothing is filed.
-        if (record.settings?.improvement?.suggestions === 'keep') entry.status = 'kept';
+        if (!filing) entry.status = 'kept';
+        else if (!toBacklog(kind)) entry.status = 'skipped';
         else try {
           const bodyFile = path.join(record.artifacts, 'suggestion-bodies', `${i + 1}-${safeCause(cause)}.md`);
           writeFile(bodyFile, suggestionBody(item, record.run));
@@ -139,6 +166,10 @@ export function fileSuggestions(project, record, { runTask }) {
         } catch { entry.status = 'failed'; }
         writeJsonAtomic(stateFile, state);
       }
+      if (toQueue(kind) && entry.queued !== 'queued') {
+        try { enqueue(project, record, item); entry.queued = 'queued'; } catch { entry.queued = 'failed'; }
+        writeJsonAtomic(stateFile, state);
+      }
       if (kind === 'task' && taskId && done(entry.status) && entry.note !== 'done') {
         try { runTask(['lesson', lessonText(item, record.run), '--task', taskId, '--as', 'hb:retrospective']); entry.note = 'done'; }
         catch { entry.note = 'failed'; }
@@ -146,7 +177,7 @@ export function fileSuggestions(project, record, { runTask }) {
       }
     });
     // A task item can be noted only on a run that has a task; without one, filing it is all it can do.
-    const complete = ({ kind, entry }) => done(entry.status) && (kind !== 'task' || !taskId || entry.note === 'done');
+    const complete = ({ kind, entry }) => done(entry.status) && (!toQueue(kind) || entry.queued === 'queued') && (kind !== 'task' || !taskId || entry.note === 'done');
     if (record.status === 'completed' && rows.length && rows.every(complete)) state.completed = true;
     else delete state.completed;
     writeJsonAtomic(stateFile, state);
@@ -154,7 +185,8 @@ export function fileSuggestions(project, record, { runTask }) {
     const alreadyOpen = rows.filter(({ entry }) => entry.status === 'alreadyOpen' && entry.task).map(({ entry }) => entry.task);
     const notes = taskId && rows.some(({ kind, entry }) => kind === 'task' && entry.note === 'done') ? [taskId] : [];
     const failed = rows.filter((row) => !complete(row)).length;
-    return result(collected, rows.length, filed, alreadyOpen, notes, failed);
+    const queued = rows.filter(({ entry }) => entry.queued === 'queued').length;
+    return result(collected, rows.length, filed, alreadyOpen, notes, failed, queued);
   } catch (e) {
     return { error: oneLine(e.message) };
   }

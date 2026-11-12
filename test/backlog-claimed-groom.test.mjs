@@ -113,3 +113,16 @@ test('the plain output names the claimed groom too, and an unclaimed or same-ver
   assert.equal(recordBatch(free, batchOf(free, regroomed(shown(free).raw))).groomedWhileClaimed, undefined);
   assert.doesNotMatch(shown(free).sections.notes ?? '', /groomed while claimed/);
 });
+
+
+test('an owner-appointed coordinator can admit and record a claimed groom', () => {
+  const p = fixtures.claimed();
+  const actor = 'codex:appointed';
+  task(p.project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', actor, '--channel', 'chat: delegated'], { as: 'human:robert' });
+  task(p.project, ['appoint-coordinator', 'DH-1', '--delegate', actor, '--channel', 'chat: appointed'], { as: actor });
+  assert.match(groom(p, { actor, claimed: true }).message, /^DH-1\nClaimed groom: codex:appointed/);
+  const before = shown(p);
+  const batch = batchOf(p, regroomed(before.raw), actor);
+  recordBatch(p, batch);
+  assert.notEqual(shown(p).version, before.version);
+});

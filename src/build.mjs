@@ -359,7 +359,8 @@ const scalar = (v) => {
   return m ? (m[1] ?? m[2] ?? m[3]) : v;
 };
 
-// Claude stops a step at its maxBudgetUsd; Archon 0.13.2 ignores the key on loop nodes, so they do not get it.
+// Claude stops a step at its maxBudgetUsd. Archon 0.13.2 ignored the key on loop nodes; 0.14.0's embedded source (read from the binary, not run) passes it to each
+// loop iteration's query, so it would cap each iteration, not the loop. Loop nodes still do not get it: a stepUsd cap would cut implement steps that finish above it today (owner's decision, DH-740).
 // A node's own provider: line wins over the workflow's. A lower cap a node already sets is kept.
 export function capSteps(text, provider, stepUsd) {
   const { lines, nodes } = parseNodes(text);

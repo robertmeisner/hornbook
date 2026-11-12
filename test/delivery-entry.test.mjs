@@ -1086,6 +1086,62 @@ test('a REVIEW task with an unsettled source attempt directs recovery and sugges
   }
 });
 
+const startOver = 'hb run harness-task --task DH-1 --as codex:worker';
+const buildRun = (run, receipt, extra = {}) => ({
+  deliveryRuns: [{ run, workflow: 'harness-task', release: 'r1', deliveryLaunch: { task: 'DH-1', branch: `hb/${run}` } }],
+  history: [{ task: 'DH-1', type: 'run', receipt }],
+  receipts: { [receipt]: { task: 'DH-1', type: 'run', run, verdict: 'blocked', release: 'r1', ...extra } },
+});
+
+test('a REVIEW task never takes a groom run for its source attempt', async () => {
+  const groomReceipt = 'receipts/DH-1/run/groom.json';
+  const f = fixture({ stage: 'REVIEW', status: reviewStatus(),
+    active: [{ id: 'groom-1', status: 'completed', workflow_name: 'harness-groom', user_message: 'DH-1' }],
+    history: [{ task: 'DH-1', type: 'run', receipt: groomReceipt }],
+    receipts: { [groomReceipt]: { task: 'DH-1', type: 'run', run: 'groom-1', verdict: 'passed' } },
+    deliveryRuns: [{ run: 'groom-1', workflow: 'harness-groom', deliveryLaunch: { task: 'DH-1', branch: 'hb/groom-1' } }],
+    journals: [{ j: { task: 'DH-1', phase: 'done', run: 'groom-1', launch: 'lg' } }] });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.equal(result.nextAction, startOver);
+  assert.doesNotMatch(result.reason, /groom-1/);
+  assert.deepEqual(f.resumed, []);
+  assert.deepEqual(f.calls, []);
+});
+
+test('a REVIEW task whose build run was spend-stopped or started on another release starts over, resuming nothing', async () => {
+  const receipt = 'receipts/DH-1/run/stale.json';
+  const cases = [
+    { name: 'spend stop', config: buildRun('run-s', receipt, { stopped: 'cost limit 5 USD reached' }), match: /spend-stopped \(cost limit 5 USD reached\)/ },
+    { name: 'other release', config: buildRun('run-o', receipt), match: /started on release r1, but the active release is r2/ },
+  ];
+  for (const { name, config, match } of cases) {
+    const f = fixture({ stage: 'REVIEW', status: reviewStatus(), ...config });
+    // A spend-stopped run is not resumable even on the active release.
+    f.deps.active = () => ({ release: name === 'spend stop' ? 'r1' : 'r2' });
+    const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+    assert.equal(result.outcome, 'blocked', name);
+    assert.match(result.reason, match, name);
+    assert.match(result.reason, /hb run harness-task --task DH-1 --as codex:worker/, name);
+    assert.match(result.reason, /commits already on the task branch/, name);
+    assert.equal(result.nextAction, startOver, name);
+    assert.deepEqual(f.resumed, [], name);
+    assert.deepEqual(f.calls, [], name);
+  }
+});
+
+test('a REVIEW task whose resumed source run changes nothing names the start-over command, not hb deliver again', async () => {
+  const f = fixture({ stage: 'REVIEW', status: reviewStatus(),
+    deliveryRuns: [{ run: 'run-9', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-9' } }],
+    resume: (run) => ({ run, verdict: 'unavailable', message: `source run ${run} cannot be resumed: started on an older release` }) });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.deepEqual(f.resumed, ['run-9']);
+  assert.equal(result.nextAction, startOver);
+  assert.match(result.reason, /hb run harness-task --task DH-1 --as codex:worker/);
+  assert.doesNotMatch(`${result.reason} ${result.nextAction}`, /hb deliver DH-1/);
+});
+
 test('a REVIEW task with an unfinished integration directs its journal recovery, not a new run', async () => {
   const f = fixture({ stage: 'REVIEW', status: reviewStatus(),
     journals: [{ j: { task: 'DH-1', phase: 'checked', run: 'int-1', launch: 'l1', integration: 'main' } }] });

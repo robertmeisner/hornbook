@@ -17,8 +17,9 @@ import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, STAGE, activeClaim, appro
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines } from './lib/next-step.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from './lib/recheck.mjs';
-import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, callJev, codeFilesAt, improvementAnswers, improvementRequest, judgeCause, oneLine, requestSize, scrub, timeoutFrom } from './lib/jev.mjs';
+import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, acceptanceSources, callJev, codePassages, improvementAnswers, improvementRequest, judgeCause, oneLine, receiptCite, requestSize, scrub, timeoutFrom } from './lib/jev.mjs';
 import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
+import { listLine, plan as decisionPlan, readDecisions } from './lib/decisions.mjs';
 import { DEFAULT_HALF_LIFE_DAYS, LOG_FILE, LOG_STATUSES, flagged, isDay, nextId, optionKey, replay, utcDay, validHalfLife, weight } from './lib/optimisation.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
@@ -369,13 +370,15 @@ function dryRunReport(base, last) {
   const receipts = changes.filter(([f, c]) => f.startsWith('receipts/') && c !== null).map(([f, c]) => ({ path: f, receipt: JSON.parse(c) })).sort(byKey('path'));
   const refs = [...(last?.plan.extraRefs ?? [])].sort();
   const stages = [...(last?.stages ?? [])].sort(byKey('task'));
-  const data = { dryRun: true, command: call.cmd, ledger: base ?? null, unchanged: !last, files, receipts, refs, stages };
+  const decisionStatus = last?.plan.decisionStatus ?? [];
+  const data = { dryRun: true, command: call.cmd, ledger: base ?? null, unchanged: !last, files, receipts, refs, stages, ...(decisionStatus.length && { decisionStatus }) };
   const text = !last ? 'dry run: nothing to write (unchanged)' : [
     `dry run: would write ${files.length} file(s) on ledger ${base ? base.slice(0, 12) : 'none'}; nothing was written`,
     ...files.map((f) => `  ${f.action} ${f.path}`),
     ...receipts.map((r) => `  receipt ${r.receipt.type} ${r.receipt.task} ${r.path}`),
     ...refs.map((r) => `  ref ${r}`),
     ...stages.map((c) => `  stage ${c.task} ${c.from} -> ${c.to}${c.reason ? ` (${c.reason})` : ''}`),
+    ...decisionStatus.map((c) => `  ${c.id} status ${c.from} -> ${c.to}`),
   ].join('\n');
   return [data, text];
 }
@@ -679,6 +682,44 @@ const optimisation = {
     const head = `half-life ${days} days, from ${source === 'release' ? `the active release ${release}` : 'the default (the active release sets none)'}`;
     print(opts, { ledger: model.commit, halfLifeDays: days, halfLifeSource: source, release, now: model.now, entries: rows },
       () => [head, ...(rows.length ? rows.map(row) : ['no active entries'])].join('\n'));
+  },
+};
+
+// --- decisions: the rules are in lib/decisions.mjs; a record is one ledger commit that writes one file and may amend one earlier file ---
+
+const readText = (file, what) => {
+  if (typeof file !== 'string') throw new Error(`--${what} needs a file`);
+  return fs.readFileSync(path.resolve(call.cwd, file), 'utf8');
+};
+
+const decisionCommands = {
+  record(opts) {
+    const actor = makeActor(opts, call.env);
+    const input = { title: opts.title, status: opts.status, task: opts.task, supersedes: opts.supersedes, partlySupersedes: opts.partlySupersedes, replaces: opts.replaces,
+      context: readText(opts.context, 'context'), decision: readText(opts.decision, 'decision'), ...(opts.consequences !== undefined && { consequences: readText(opts.consequences, 'consequences') }) };
+    const res = write(opts, actor, (model, files) => {
+      if (input.task !== undefined) task(model, input.task);
+      const p = decisionPlan(readDecisions(files), input, new Date(opts.now ?? Date.now()).toISOString());
+      return { message: p.message, result: p, changes: p.changes, decisionStatus: p.decisionStatus };
+    });
+    const { id, decisionStatus } = res.result;
+    print(opts, { id, file: res.result.changes[0][0], ledger: res.commit, decisionStatus }, `recorded ${id}`);
+  },
+
+  list(opts) {
+    const model = load(opts);
+    const list = readDecisions(model.files);
+    print(opts, { ledger: model.commit, decisions: list.map((d) => ({ id: d.id, title: d.fields.title ?? '', status: d.fields.status ?? '', task: d.fields.task || null })) },
+      () => (list.length ? list.map(listLine).join('\n') : 'no decisions'));
+  },
+
+  show(opts) {
+    const id = opts._[1];
+    if (!id) throw new Error('usage: decision show <id> [--json]');
+    const model = load(opts);
+    const d = readDecisions(model.files).find((x) => x.id === id);
+    if (!d) throw new Error(`no decision ${id}`);
+    print(opts, { ledger: model.commit, id: d.id, file: d.path, fields: d.fields, sections: d.sections }, d.raw.replace(/\n$/, ''));
   },
 };
 
@@ -1802,9 +1843,9 @@ const commands = {
       const open = d.open[subject];
       if (!open.length) throw new Error(`${id} has no open material ${subject} findings`);
       const task = { ref: `${ledger}:${t.file}`, text: t.raw };
-      const findings = open.map((f) => {
-        const cites = [task, { ref: `${ledger}:${f.receipt}`, text: textAt(f.receipt) }];
-        if (subject === 'code') for (const x of codeFilesAt(call.project, f.head, f.text)) cites.push({ ref: `${f.head}:${x.path}`, text: x.text });
+      const passages = subject === 'code' ? codePassages(call.project, open) : [];
+      const findings = open.map((f, i) => {
+        const cites = [{ ...task, kind: 'task' }, receiptCite(`${ledger}:${f.receipt}`, textAt(f.receipt)), ...(passages[i] ?? [])];
         return { receipt: f.receipt, finding: f.finding, severity: f.severity, text: f.text, cites };
       });
       // The requests of the same packing and merge as the gate. Advice only: the folder is removed whatever the outcome.
@@ -1821,22 +1862,28 @@ const commands = {
         model: outcome.model,
         route: 'decide',
         decisions,
-        lines: decisions.map((d) => `${d.receipt}#${d.finding}: ${d.disposition} (${d.status} p=${d.probability}) cites ${d.reference}`),
+        lines: decisions.map((d) => `${d.receipt}#${d.finding}: ${d.disposition} (${d.status} p=${d.probability}) cites ${d.references.join(', ')}`),
       };
     } else {
       const { valid } = countedReceipts(model, id);
-      if (!valid.some((r) => r.type === 'verify')) throw new Error(`${id} has no verify receipt to check`);
+      const verify = valid.findLast((r) => r.type === 'verify');
+      if (!verify) throw new Error(`${id} has no verify receipt to check`);
       const criteria = t.sections.acceptance;
       if (!criteria.length) throw new Error(`${id} has no acceptance criteria to check`);
-      const receipts = valid.filter((r) => ['verify', 'review', 'recheck'].includes(r.type))
-        .map((r) => ({ ref: `${ledger}:${r.file}`, type: r.type, text: textAt(r.file) }));
+      const refOf = (r) => `${ledger}:${r.file}`;
+      const sources = acceptanceSources({
+        repo: call.project,
+        verify: { ref: refOf(verify), receipt: verify },
+        reviews: valid.filter((r) => r.type === 'review' || r.type === 'recheck').map((r) => ({ ref: refOf(r), type: r.type, receipt: r })),
+      });
       const pictures = files.map((f) => ({ ref: f, format: /\.png$/i.test(f) ? 'png' : 'jpeg', data_base64: fs.readFileSync(f).toString('base64') }));
       const { request, route } = acceptanceRequest({
-        goal: 'Say whether each acceptance criterion is met by the task, its final summary and the receipts in state, citing the reference that best shows it.',
-        task: { ref: `${ledger}:${t.file}`, text: t.raw },
+        goal: 'Say whether each acceptance criterion is met by the task, its final summary and the evidence listed for it, citing the reference that best shows it.',
+        task: { ref: refOf(t), text: t.raw },
         summary: t.sections.summary,
         criteria: criteria.map((c) => ({ text: c.text })),
-        receipts,
+        verify: { ref: refOf(verify) },
+        sources,
         images: pictures,
       });
       const size = requestSize(request);
@@ -2251,6 +2298,12 @@ const commands = {
     const sub = opts._[0];
     if (!Object.hasOwn(optimisation, sub)) throw new Error('usage: optimise add | confirm <id> | archive <id> | list');
     optimisation[sub](opts);
+  },
+
+  decision(opts) {
+    const sub = opts._[0];
+    if (!Object.hasOwn(decisionCommands, sub)) throw new Error('usage: decision record | list | show <id>');
+    decisionCommands[sub](opts);
   },
 
   heartbeat(opts) {
@@ -3299,6 +3352,11 @@ const HELP = `usage: task.mjs <command> [args]
 Every write needs --as <host:name> (or HB_ACTOR); optional --session, --model.
   optimise add | confirm <id> | archive <id> | list
                                        the optimisation log; list shows the entries highest weight first
+  decision record --title T --context FILE --decision FILE [--consequences FILE] [--status proposed|accepted|rejected] [--task ID]
+    [--supersedes decision-N | --partly-supersedes decision-N --replaces "<clause>"] --as <actor>
+                                       record a decision in decisions/ on the ledger; a supersession marks the earlier one
+  decision list [--json] | show <id> [--json]
+                                       list the decisions, or print one; neither writes
   --dry-run   on any write: print the files, receipts, refs and stage changes it would make; write nothing`;
 
 // One example for each backlog command a session uses most; help <command> prints it under the command's lines.

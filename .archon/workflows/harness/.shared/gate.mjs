@@ -2167,11 +2167,13 @@ async function jevStep(outDir) {
       if (!resolved.ok) throw Object.assign(new Error(`code finding ${f.finding}: ${resolved.cause}`), { fallback: true });
       commits.set(f.head, resolved.commit);
     }
-    const input = selection.findings.map((f) => {
-      const cites = [task, { ref: `evidence/${f.receipt}`, text: receipts.get(f.receipt) }];
+    // One passage per file and head, chosen over every finding's text, so findings naming one file share it.
+    const passages = selection.subject === 'code' ? J.codePassages('.', selection.findings) : [];
+    const input = selection.findings.map((f, i) => {
+      const cites = [{ ...task, kind: 'task' }, J.receiptCite(`evidence/${f.receipt}`, receipts.get(f.receipt))];
       const failures = [];
       if (selection.subject === 'code') {
-        for (const x of J.codeFilesAt('.', f.head, f.text)) cites.push({ ref: `${f.head}:${x.path}`, text: x.text });
+        cites.push(...passages[i]);
         // A path named in a code span or link label that is absent at the finding's own commit is evidence too,
         // cited as its own artifact. A failed check is never taken for absence.
         for (const p of J.namedPaths(f.text)) {
@@ -2182,7 +2184,7 @@ async function jevStep(outDir) {
           const file = path.join(outDir, artifact.ref);
           fs.mkdirSync(path.dirname(file), { recursive: true });
           fs.writeFileSync(file, artifact.text);
-          cites.push({ ref: artifact.ref, text: artifact.text });
+          cites.push({ ref: artifact.ref, kind: 'absence', description: `the record that ${p} is absent at commit ${f.head}`, text: artifact.text });
         }
         if (cites.length === 2) {
           throw Object.assign(new Error(`code finding ${f.finding} names no file at its head${failures.length ? `: ${failures.join('; ')}` : ''}`), { fallback: true });

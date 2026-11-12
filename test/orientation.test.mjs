@@ -190,7 +190,7 @@ test('a project behind this hb: a ledger command and hb run refuse in three line
     const lines = res.stderr.trimEnd().split('\n');
     assert.equal(lines.length, 3, res.stderr);
     assert.match(lines[0], /^hb: this project's harness is release fx-1\.0\.0, built by hb 0\.0\.1 \(aaaaaaaaaaaa\); the hb you called is /);
-    assert.match(lines[1], /so new runs, hb lane, hb deliver, hb pump and the other task commands refuse until the project is updated, while accept, reject, ready, .*, save, new of hb task still run; nothing was written\. The update: hb upgrade --bump patch \(it says itself when a run in progress holds it\)$/);
+    assert.match(lines[1], /so new runs, hb lane, hb deliver, hb pump and the other task commands that write refuse until the project is updated, while the reads of hb task and its decisions \(accept, reject, ready, .*, save, new\) still run; nothing was written\. The update: hb upgrade --bump patch \(it says itself when a run in progress holds it\)$/);
     assert.match(lines[2], /^hb: who: hb checks no role for it; by the shipped rules the project's coordinator \(claude:coord\) runs it\. If that is not you, tell them: ".*"\. Then hb start --as /);
   }
   assert.equal(tipOf(remote), before, 'the ledger is unchanged');
@@ -210,10 +210,12 @@ test('a project behind this hb: a ledger command and hb run refuse in three line
 const DECISIONS = ['accept', 'reject', 'ready', 'close', 'reopen', 'lesson', 'goal-fit', 'claim', 'release', 'heartbeat', 'interpret', 'delegate', 'role-default', 'set', 'save', 'new'];
 const behindGate = (cmd, args, state = 'behind') => releaseGate({ project: tmp('gate'), active: { release: 'fx-1.0.0', builder: OLD }, cmd, args, me: { version: '0.8.0', fingerprint: 'b'.repeat(64) }, env: cleanEnv(), origin: () => ({}), terminal: () => false });
 
-test('a project behind this hb: the 16 ledger decisions pass gate 1 and reach the task script; runs, lane, deliver, pump and the other task commands still refuse', () => {
+test('a project behind this hb: the 16 ledger decisions and the reads pass gate 1 and reach the task script; runs, lane, deliver, pump and the other task commands that write still refuse', () => {
   assert.equal(DECISIONS.length, 16);
   for (const sub of DECISIONS) assert.deepEqual(behindGate('task', [sub, 'DH-1']), { state: 'decision', lines: [] }, sub);
-  for (const [cmd, args] of [['task', ['record', 'DH-1']], ['task', ['list']], ['task', ['show', 'DH-1']], ['task', ['scope-change', 'DH-1']], ['task', ['paths', 'DH-1']], ['task', ['acceptx']], ['run', ['harness-task']], ['lane', ['status']], ['deliver', ['DH-1']], ['pump', []]]) {
+  // Reads of the ledger pass too (the PO's decision of 2026-11-12): a bound accept needs next-step, show, status, list.
+  for (const sub of ['list', 'show', 'status', 'history', 'who', 'findings', 'next-step']) assert.deepEqual(behindGate('task', [sub, 'DH-1']), { state: 'decision', lines: [] }, sub);
+  for (const [cmd, args] of [['task', ['record', 'DH-1']], ['task', ['scope-change', 'DH-1']], ['task', ['paths', 'DH-1']], ['task', ['acceptx']], ['run', ['harness-task']], ['lane', ['status']], ['deliver', ['DH-1']], ['pump', []]]) {
     const gate = behindGate(cmd, args);
     assert.equal(gate.refuse, true, `${cmd} ${args[0]}`);
     assert.equal(gate.lines.length, 3);
@@ -232,7 +234,12 @@ test('a project behind this hb: the 16 ledger decisions pass gate 1 and reach th
   const decline = hb('task', 'ready', 'DH-2', '--decline', '--channel', 'chat: "Not this one"', '--as', 'human:robert');
   assert.match(decline.stderr, /^task: human:robert may not decide DH-2/, 'ready --decline reaches the task script, which answers on its own terms');
   tip = tipOf(remote);
-  for (const args of [['task', 'record', 'DH-1', 'grill', '--as', 'claude:coord'], ['task', 'list'], ['run', 'harness-task', '--task', 'DH-1', '--as', 'codex:w1'], ['lane', 'status'], ['deliver', 'DH-1', '--as', 'codex:w1'], ['pump', '--as', 'codex:w1']]) {
+  for (const args of [['task', 'list'], ['task', 'show', 'DH-1'], ['task', 'status', 'DH-1']]) {
+    const res = hb(...args);
+    assert.equal(res.status, 0, `${args.join(' ')}: ${res.stderr}`);
+    assert.doesNotMatch(res.stderr, GATES, args.join(' '));
+  }
+  for (const args of [['task', 'record', 'DH-1', 'grill', '--as', 'claude:coord'], ['run', 'harness-task', '--task', 'DH-1', '--as', 'codex:w1'], ['lane', 'status'], ['deliver', 'DH-1', '--as', 'codex:w1'], ['pump', '--as', 'codex:w1']]) {
     const res = hb(...args);
     assert.equal(res.status, 1, args.join(' '));
     assert.match(res.stderr, /refuse until the project is updated/, args.join(' '));
@@ -325,7 +332,7 @@ test('a workflow step passes with the value its run sets, and only with it', () 
   const step = hbIn(project, { ...env, HB_READONLY: remote })('task', 'list');
   assert.equal(step.status, 0, step.stderr);
   assert.equal(step.stderr, '');
-  assert.match(hbIn(project, { ...env, HB_READONLY: 'anything' })('task', 'list').stderr, /refuse until the project is updated/);
+  assert.match(hbIn(project, { ...env, HB_READONLY: 'anything' })('task', 'record', 'DH-1').stderr, /refuse until the project is updated/);
 });
 
 test("HB_PASS_OLD_RELEASE: exactly 1, a person's at a terminal, recorded or refused; never for an agent, a command without a terminal or one that starts a run", () => {
@@ -333,17 +340,17 @@ test("HB_PASS_OLD_RELEASE: exactly 1, a person's at a terminal, recorded or refu
   const env = noAgent();
   const refused = (extra, args, why) => { const r = hbIn(project, { ...env, ...extra })(...args); assert.equal(r.status, 1); assert.match(r.stderr, why); };
   // No agent session is found here, but the command has no terminal either (as an agent behind an unlisted wrapper).
-  refused({ HB_PASS_OLD_RELEASE: '1' }, ['task', 'list'], /^hb: HB_PASS_OLD_RELEASE is a person's override and needs a terminal; this command has none/);
+  refused({ HB_PASS_OLD_RELEASE: '1' }, ['task', 'record', 'DH-1'], /^hb: HB_PASS_OLD_RELEASE is a person's override and needs a terminal; this command has none/);
   assert.equal(fs.existsSync(path.join(project, '.git/hb-overrides.jsonl')), false, 'nothing recorded');
-  refused({ HB_PASS_OLD_RELEASE: '0' }, ['task', 'list'], /HB_PASS_OLD_RELEASE takes exactly 1/);
+  refused({ HB_PASS_OLD_RELEASE: '0' }, ['task', 'record', 'DH-1'], /HB_PASS_OLD_RELEASE takes exactly 1/);
   refused({ HB_PASS_OLD_RELEASE: '1' }, ['run', 'harness-task', '--task', 'DH-1', '--as', 'codex:w1'], /cannot be used with a command that starts a run/);
-  refused({ ...withAgent(), HB_PASS_OLD_RELEASE: '1' }, ['task', 'list'], /a person's override; this command comes from an agent session/);
+  refused({ ...withAgent(), HB_PASS_OLD_RELEASE: '1' }, ['task', 'record', 'DH-1'], /a person's override; this command comes from an agent session/);
   // A person at a terminal: passed, printed and recorded in the clone; refused when the record cannot be written.
-  const gate = () => releaseGate({ project, active: { release: 'fx-1.0.0', builder: OLD }, cmd: 'task', args: ['list'], me: thisHb(), env: { HB_PASS_OLD_RELEASE: '1' }, terminal: () => true });
+  const gate = () => releaseGate({ project, active: { release: 'fx-1.0.0', builder: OLD }, cmd: 'task', args: ['record', 'DH-1'], me: thisHb(), env: { HB_PASS_OLD_RELEASE: '1' }, terminal: () => true });
   const passed = gate();
   assert.equal(passed.state, 'passed');
   const file = passed.lines[0].match(/recorded in (\S+hb-overrides\.jsonl):/)[1];
-  assert.deepEqual(fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l).command), ['task list']);
+  assert.deepEqual(fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l).command), ['task record DH-1']);
   fs.rmSync(file);
   fs.mkdirSync(file);
   assert.match(gate().lines[0], /used only when it can be recorded/);
@@ -387,11 +394,11 @@ test("the integration branch is the main worktree's: a worktree behind it is tol
 
 test('when the long-lived branch is behind this hb too, the worktree is told where the upgrade runs, not to merge', () => {
   const { project, wt } = longLivedBranch({ version: '0.0.2', fingerprint: 'd'.repeat(64) });
-  const behind = hbIn(wt, noAgent())('task', 'list').stderr;
+  const behind = hbIn(wt, noAgent())('task', 'record', 'DH-1').stderr;
   assert.match(behind, /The update: hb upgrade --bump patch, in the project's main checkout on develop, not in this worktree/);
   assert.doesNotMatch(behind, /git merge|origin\/main/);
   // The main checkout itself is behind as well: the upgrade runs there, with no worktree clause and no merge.
-  const main = hbIn(project, noAgent())('task', 'list').stderr;
+  const main = hbIn(project, noAgent())('task', 'record', 'DH-1').stderr;
   assert.match(main, /The update: hb upgrade --bump patch \(it says/);
   assert.doesNotMatch(main, /git merge|not in this worktree/);
 });
@@ -556,7 +563,7 @@ test('doctor states the versions, what holds when they differ, and what the comp
   fs.writeFileSync(path.join(dir, '.harness/active.json'), JSON.stringify({ release: 'p-1.0.0', builder: { version: '0.0.1', fingerprint: 'a'.repeat(64) } }));
   const v = versionsOf(dir, { version: '0.8.0', fingerprint: 'b'.repeat(64) });
   assert.deepEqual([v.release, v.built, v.differs, v.order], ['p-1.0.0', '0.0.1 (aaaaaaaaaaaa)', true, 'newer']);
-  assert.match(v.note, /refuses new runs, hb lane, hb deliver, hb pump and the other task commands until the project is updated \(the ledger decisions accept, .*, save and new still run, and the update can run beside runs in progress\): its coordinator runs hb upgrade --bump patch/);
+  assert.match(v.note, /refuses new runs, hb lane, hb deliver, hb pump and the other task commands that write until the project is updated \(the reads of hb task and its ledger decisions accept, .*, save and new still run, and the update can run beside runs in progress\): its coordinator runs hb upgrade --bump patch/);
   assert.match(v.limit, /an hb installed without git, or a release built from uncommitted hb files, has no commit/);
   assert.equal(versionsOf(dir, { version: '0.0.1', fingerprint: 'a'.repeat(64) }).differs, false);
 });

@@ -1,0 +1,104 @@
+// DH-732: a run recorded as passed stays passed when it is checked again after hb gave its worktree back. A plain
+// `hb run --check` of it is a pure read; `--reverify` verifies it again; every other run is verified as before.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { recentRuns } from '../src/brief.mjs';
+import { report } from '../src/runs.mjs';
+import { writeJson } from '../src/util.mjs';
+import { HB, RUN, archon, stage } from './run-retrospective-helpers.mjs';
+
+const hb = (s, ...args) => spawnSync(process.execPath, [HB, 'run', ...args, '--as', 'claude:tester', '--project', s.p], {
+  cwd: s.p, encoding: 'utf8', env: { ...process.env, ...archon(), ARCHON_HOME: path.join(s.p, 'archon-home'), HB_TEST_DETAIL: s.detail, HB_ACTOR: '' }, windowsHide: true,
+});
+const read = (...f) => fs.readFileSync(path.join(...f));
+// .git is left out: hb's own release check may add a git object, which is not a record of the run.
+const list = (dir) => fs.readdirSync(dir, { recursive: true }).filter((f) => !/^\.git(\/|$)/.test(f)).sort();
+// A passed run whose worktree hb gave back: recorded by wait, then the folder removed as retire does.
+function retired(options = {}) {
+  const s = stage({ workflow: 'harness-selftest', improvement: { retrospective: 'off' }, seed: false, ...options });
+  const detail = JSON.parse(read(s.detail));
+  detail.user_message = 'selftest';
+  writeJson(s.detail, detail);
+  const waited = hb(s, '--wait', RUN);
+  assert.equal(waited.status, options.gate === 'failed' ? 1 : 0, waited.stderr);
+  fs.rmSync(detail.working_path, { recursive: true, force: true });
+  return { s, detail, record: path.join(s.artifacts, 'run-record.json'), lines: path.join(s.p, '.harness/runs.jsonl') };
+}
+
+test('a plain check of a passed run whose worktree is gone is a pure read; --reverify verifies it again and stays passed', () => {
+  const { s, record, lines } = retired();
+  const before = { record: read(record), lines: read(lines), files: list(s.p), artifacts: list(s.artifacts) };
+  assert.equal(JSON.parse(before.record).verdict, 'passed');
+
+  const check = hb(s, '--check', RUN);
+  assert.equal(check.status, 0, check.stderr);
+  assert.equal(JSON.parse(check.stdout).verdict, 'passed');
+  assert.match(check.stderr, /nothing was checked or written/);
+  assert.match(check.stderr, new RegExp(`hb run --check ${RUN} --reverify`));
+  assert.deepEqual(read(record), before.record);
+  assert.deepEqual(read(lines), before.lines);
+  assert.deepEqual(list(s.artifacts), before.artifacts);
+  assert.deepEqual(list(s.p), before.files);
+  const json = hb(s, '--check', RUN, '--json');
+  assert.equal(json.status, 0, json.stderr);
+  assert.deepEqual(read(lines), before.lines);
+
+  const again = hb(s, '--check', RUN, '--reverify');
+  assert.equal(again.status, 0, again.stderr);
+  const summary = JSON.parse(again.stdout);
+  assert.equal(summary.verdict, 'passed');
+  assert.deepEqual(summary.problems, []);
+  assert.equal(JSON.parse(read(record)).verdict, 'passed');
+  const rows = read(lines).toString().trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(rows.map((r) => r.verdict), ['passed', 'passed']);
+
+  // The run lists and the pass-rate report count it as passed.
+  const listed = recentRuns(s.p, { archon: { runs: () => ({ runs: [{ id: RUN, workflow_name: 'harness-selftest', user_message: 'selftest', status: 'completed', started_at: '2026-11-05T10:00:00.000Z', completed_at: '2026-11-05T11:00:00.000Z' }] }), get: () => ({}) } });
+  assert.deepEqual(listed.rows.map((r) => [r.run, r.verdict]), [[RUN, 'passed']]);
+  assert.equal(report(s.p, { end: '2026-11-07' }).rows.find((r) => r.workflow === 'harness-selftest').passed, 1);
+});
+
+test('a run that was not recorded as passed still gets the gone-worktree problem; --reverify needs --check', () => {
+  const { s, record } = retired({ gate: 'failed' });
+  assert.equal(JSON.parse(read(record)).verdict, 'blocked');
+  for (const extra of [[], ['--reverify']]) {
+    const check = hb(s, '--check', RUN, ...extra);
+    assert.equal(check.status, 1, check.stderr);
+    const summary = JSON.parse(check.stdout);
+    assert.equal(summary.verdict, 'blocked');
+    assert.ok(summary.problems.some((p) => /is gone; surfaces not verified/.test(p)), summary.problems.join('\n'));
+  }
+  const bare = hb(s, '--reverify');
+  assert.notEqual(bare.status, 0);
+  assert.match(bare.stderr, /--reverify goes with --check <run-id>/);
+});
+
+test('a passed record marked unfinished is checked as before, so a refused delivery can be retried', () => {
+  const { s, record, lines } = retired();
+  writeJson(record, { ...JSON.parse(read(record)), unfinished: 'delivery or receipts refused' });
+  const check = hb(s, '--check', RUN);
+  assert.equal(check.status, 0, check.stderr);
+  assert.doesNotMatch(check.stderr, /nothing was checked/);
+  const rewritten = JSON.parse(read(record));
+  assert.equal(rewritten.verdict, 'passed');
+  assert.equal(rewritten.unfinished, undefined);
+  assert.equal(read(lines).toString().trim().split('\n').length, 2);
+});
+
+test('after a recorded groom the next: lines name the read-only check and the final round folder', () => {
+  const { s, detail, record } = retired();
+  detail.workflow_name = 'harness-groom';
+  writeJson(s.detail, detail);
+  for (const n of [1, 2]) writeJson(path.join(s.artifacts, 'rounds', String(n), 'round.json'), { n });
+  fs.mkdirSync(path.join(s.artifacts, 'rounds', '3'));
+  writeJson(record, { ...JSON.parse(read(record)), workflow: 'harness-groom' });
+  const before = read(record);
+  const check = hb(s, '--check', RUN);
+  assert.equal(check.status, 0, check.stderr);
+  assert.match(check.stderr, new RegExp(`next: .*hb run --check ${RUN} --as claude:tester`));
+  assert.ok(check.stderr.includes(`next: its proposal.md and split/ drafts are in ${path.join(s.artifacts, 'rounds', '2')}\n`), check.stderr);
+  assert.deepEqual(read(record), before);
+});

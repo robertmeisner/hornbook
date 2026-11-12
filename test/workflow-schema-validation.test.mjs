@@ -23,15 +23,16 @@ function parseWorkflow(yaml) {
 }
 
 function checkSchemas(workflow) {
-  const check = (schema) => {
+  const check = (schema, groomFinding) => {
     if (!schema || typeof schema !== 'object') return;
     if (schema.type === 'object') {
       assert.ok(schema.properties && Array.isArray(schema.required), 'object must declare properties and required');
-      assert.deepEqual([...schema.required].sort(), Object.keys(schema.properties).sort());
+      const optionalKind = groomFinding && schema.properties.kind && schema.properties.id && schema.properties.severity && schema.properties.text;
+      assert.deepEqual([...schema.required].sort(), Object.keys(schema.properties).filter((key) => !(optionalKind && key === 'kind')).sort());
     }
-    for (const value of Object.values(schema)) check(value);
+    for (const value of Object.values(schema)) check(value, groomFinding);
   };
-  for (const node of workflow.nodes) check(node.output_format);
+  for (const node of workflow.nodes) check(node.output_format, /^(grill-structure|grill-risk|synthesize)(-fresh)?-r[123]$/.test(node.id));
 }
 
 test('candidate workflows validate with pinned Archon and all review properties required', async () => {

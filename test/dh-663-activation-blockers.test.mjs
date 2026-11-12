@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { activationBlockers, activationRefusal, activationUnreadable, guardActivation, launchesInProgress } from '../src/activation.mjs';
+import { activationBlockers, activationRefusal, runsInProgress, activationUnreadable, guardActivation, launchesInProgress } from '../src/activation.mjs';
 import { applyProject } from '../src/apply.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { readActive } from '../src/project.mjs';
@@ -126,6 +126,17 @@ test('the guard: a seen run refuses whatever the option; the option passes only 
   } finally { delete process.env.HB_READONLY; }
 });
 
+test('runsInProgress counts this project\'s running and paused runs, and nothing when the list cannot be read', () => {
+  const project = fresh('count');
+  const run = (id, status, origin) => ({ id, workflow_name: 'harness-task', status, working_path: path.join(TEST_TMP, `wt-${id}`), metadata: { workflow_source: { origin } } });
+  const runs = [run('a', 'running', project), run('b', 'paused', project), run('c', 'completed', project), run('d', 'running', path.join(TEST_TMP, 'elsewhere'))];
+  assert.equal(runsInProgress(project, { list: () => ({ runs, total: 4 }) }), 3, 'without a scope fallback every listed run is this project\'s');
+  assert.equal(runsInProgress(project, { list: () => ({ runs, total: 4, scopeFallback: true }) }), 2, 'with one, only the runs started from this repository');
+  assert.equal(runsInProgress(project, { list: () => ({ runs: [], total: 0 }) }), 0);
+  assert.equal(runsInProgress(project, { list: () => ({ runs, total: 9 }) }), null);
+  assert.equal(runsInProgress(project, { list: () => null }), null);
+});
+
 // Every activating command, through the real CLI, against a fake Archon: a copy of node under the tool store that
 // answers `workflow runs` with the file DH663_RUNS names, and fails when the file is missing.
 const CLI = path.resolve(import.meta.dirname, '../bin/hb.mjs');
@@ -204,7 +215,23 @@ test('apply, upgrade, install, activate and rollback all meet the guard; --force
   const passed = hb(['rollback', '--ignore-unreadable-runs']);
   assert.equal(passed.status, 0, passed.stderr);
   assert.match(passed.stderr, /hb: warning: activating although the runs in progress could not be read/);
+  assert.doesNotMatch(passed.stderr, /finish on the release each started on/, 'a list that cannot be read prints no line');
   const active = readActive(p);
   assert.equal(active.release, first);
   assert.deepEqual([active.history.at(-1).action, active.history.at(-1).unreadableRuns], ['rollback', 'Archon did not answer within 30 seconds, failed, or printed no run list']);
+
+  // Runs in their own worktrees do not hold an activation; hb says how many finish on their own release: the running
+  // and the paused ones, not the finished or failed, and not a leftover whose owner process on this machine is gone.
+  const worktree = (id, status, extra = {}) => ({ id, workflow_name: 'harness-task', status, working_path: path.join(TEST_TMP, `wt-${id}`), ...extra });
+  const leftover = worktree('r-gone', 'running', { metadata: { execution_owner: { host: os.hostname(), pid: 2 ** 22 + 12345 } } });
+  fs.writeFileSync(runs, JSON.stringify({ runs: [worktree('r-1', 'running'), worktree('r-2', 'paused'), worktree('r-3', 'completed'), worktree('r-4', 'failed'), leftover], total: 5 }));
+  for (const args of [['activate', 'shop-1.1.0'], ['rollback']]) {
+    const r = hb(args);
+    assert.equal(r.status, 0, `${args.join(' ')}: ${r.stderr}`);
+    const to = readActive(p).release;
+    assert.match(r.stderr, new RegExp(`(^|\\n)2 run\\(s\\) in progress finish on the release each started on; the next run starts on ${to}\\n?$`), args.join(' '));
+  }
+  // None in progress: no line.
+  fs.writeFileSync(runs, JSON.stringify({ runs: [worktree('r-3', 'completed')], total: 1 }));
+  assert.doesNotMatch(hb(['activate', 'shop-1.1.0']).stderr, /finish on the release each started on/);
 });

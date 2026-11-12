@@ -1,6 +1,6 @@
 // Two gates every hb command passes in a project, in this order. Gate 1: the project's active release against the hb
-// that runs; a release an older (or newer) hb built and activated refuses every command but the way out, because its
-// skills, workflows and task script do not match this hb. Gate 2: orientation per agent session; an agent believes what
+// that runs; a release an older (or newer) hb built and activated refuses every command but the way out (and, when older,
+// the ledger decisions that run no workflow content), because its skills, workflows and task script do not match this hb. Gate 2: orientation per agent session; an agent believes what
 // it learnt about hb earlier in its session, or lost it to a summary, so every command an agent session calls checks
 // that this session ran `hb start` on this hb and this release. Unoriented, a reading command prints the notice and runs;
 // a writing command refuses. Both answer from local files and git refs only: no fetch, no Archon, no task script.
@@ -39,6 +39,9 @@ const RUN_FLAGS = ['wait', 'check', 'cancel', 'resume', 'adopt', 'recover-launch
 const onRun = (cmd, opts) => cmd === 'run' && RUN_FLAGS.some((k) => opts[k] !== undefined);
 export const wayOut = (cmd, args = [], opts = {}) => WAY_OUT.has(cmd) || !!opts.help || !!opts.version
   || (cmd === 'task' && (!args[0] || args[0] === 'help')) || onRun(cmd, opts);
+// The ledger decisions that run no workflow content: a project behind this hb keeps them working through its own installed
+// task script, so an update does not stop a project's acceptances, approvals and claims while its runs finish.
+const BEHIND_DECISIONS = ['accept', 'reject', 'ready', 'close', 'reopen', 'lesson', 'goal-fit', 'claim', 'release', 'heartbeat', 'interpret', 'delegate', 'role-default', 'set', 'save', 'new'];
 const startsRun = (cmd, opts) => (cmd === 'run' && !onRun(cmd, opts)) || cmd === 'deliver' || cmd === 'pump';
 
 // A person's one override of gate 1, for when the update itself is what fails: exactly 1, printed and recorded.
@@ -92,7 +95,8 @@ export function coordinatorOf(project) {
 
 // Gate 1. Returns { state, lines, refuse }: 'current', 'way-out' and 'exempt' say nothing; 'unknown' prints a notice and
 // runs; 'behind' (an older hb built and activated the release), 'branch' (the project's integration branch has a
-// release of this hb that this checkout lacks) and 'ahead' (a newer hb built it) refuse with three lines, unless a
+// release of this hb that this checkout lacks) and 'ahead' (a newer hb built it) refuse with three lines (behind passes the
+// BEHIND_DECISIONS and the reads of hb task, which run no workflow content, and says nothing for them), unless a
 // person passes one command with PASS_VAR=1, which is printed and recorded. The override needs a terminal: a command
 // with no agent session found is not therefore a person's (an agent behind an unlisted wrapper, or without /proc).
 export function releaseGate({ project, active, cmd, args = [], opts = {}, me, env = process.env, as, origin = () => null, agent = () => null,
@@ -140,10 +144,13 @@ export function releaseGate({ project, active, cmd, args = [], opts = {}, me, en
         `hb: this branch's skills, workflows and task script are older than the project's, so nothing runs here until the branch has them; nothing was written. Bring it up to date: git merge ${newer.name} (do not build or activate a release here: that would make a second release)`,
         `hb: who: whoever works on this branch (on a task branch, its claimant); then hb start --as ${you}`];
     } else {
+      // Only the behind state lets these through: ahead and branch refused above or in their own lines. Task commands that
+      // write nothing to the ledger (the PO's decision of 2026-11-12) pass with the decisions: a bound accept needs them.
+      if (cmd === 'task' && (BEHIND_DECISIONS.includes(args[0]) || readsOnly(cmd, args, opts))) return { state: 'decision', lines: [] };
       const linked = path.resolve(project, git(project, 'rev-parse', '--git-dir').stdout.trim()) !== projectKey(project);
       const holder = coordinatorOf(project);
       state = 'behind';
-      lines = [head, `hb: its skills, workflows and task script are older than this hb, so nothing runs until the project is updated; nothing was written. The update: hb upgrade --bump patch${linked ? `, in the project's main checkout${branch ? ` on ${branch}` : ''}, not in this worktree` : ''} (it says itself when a run in progress holds it)`,
+      lines = [head, `hb: its skills, workflows and task script are older than this hb, so new runs, hb lane, hb deliver, hb pump and the other task commands that write refuse until the project is updated, while the reads of hb task and its decisions (${BEHIND_DECISIONS.join(', ')}) still run; nothing was written. The update: hb upgrade --bump patch${linked ? `, in the project's main checkout${branch ? ` on ${branch}` : ''}, not in this worktree` : ''} (it says itself when a run in progress holds it)`,
         `hb: who: hb checks no role for it; by the shipped rules the project's coordinator${holder ? ` (${holder})` : ''} runs it. If that is not you, tell them: "hb ${me.version} refuses in this project because its release ${rel} is older; please run hb upgrade --bump patch". Then hb start --as ${you}`];
     }
   }

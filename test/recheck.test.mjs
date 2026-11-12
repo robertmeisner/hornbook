@@ -141,13 +141,13 @@ describe('harness-recheck selection and coverage', () => {
   test('the task proposal selects material accepted findings by receipt and id, and drops those an earlier recheck consumed', () => {
     const { project: p } = fixtures.tasks(1);
     const first = grill(p, [
-      { id: 'S1', severity: 'should', text: 'the scope is broad' },
+      { id: 'S1', severity: 'blocker', text: 'the scope is broad' },
       { id: 'S2', severity: 'blocker', text: 'the outcome is missing' },
-      { id: 'S3', severity: 'should', text: 'a deferred point' },
-      { id: 'S4', severity: 'should', text: 'a rejected point' },
+      { id: 'S3', severity: 'blocker', text: 'a deferred point' },
+      { id: 'S4', severity: 'blocker', text: 'a rejected point' },
       { id: 'N1', severity: 'nit', text: 'wording' },
     ]);
-    const second = grill(p, [{ id: 'S1', severity: 'should', text: 'scope again' }], 'claude:reviewer2');
+    const second = grill(p, [{ id: 'S1', severity: 'blocker', text: 'scope again' }], 'claude:reviewer2');
     for (const receipt of [first, second]) adjudicate(p, 'task', receipt, 'S1');
     adjudicate(p, 'task', first, 'S2');
     adjudicate(p, 'task', first, 'S3', 'deferred');
@@ -156,9 +156,9 @@ describe('harness-recheck selection and coverage', () => {
     assert.equal(sel.subject, 'task');
     assert.equal(sel.taskVersion, status(p).version);
     assert.deepEqual(sel.findings.map((f) => [f.receipt, f.finding, f.severity, f.text]).sort(), [
-      [first, 'S1', 'should', 'the scope is broad'],
+      [first, 'S1', 'blocker', 'the scope is broad'],
       [first, 'S2', 'blocker', 'the outcome is missing'],
-      [second, 'S1', 'should', 'scope again'],
+      [second, 'S1', 'blocker', 'scope again'],
     ].sort());
     assert.ok(sel.findings.every((f) => f.hash === sha(blob(p, `${sel.ledger}:${f.receipt}`))), 'the hash is of the raw source receipt');
     assert.ok(sel.findings.every((f) => f.disposition.receipt && f.disposition.hash), 'the latest disposition is named by receipt and hash');
@@ -178,7 +178,7 @@ describe('harness-recheck selection and coverage', () => {
     assert.equal(sel.uncovered, false);
     assert.match(sel.reason, /no independent grill names a version/);
 
-    grill(p, [{ id: 'F1', severity: 'should', text: 'tighten' }]);
+    grill(p, [{ id: 'F1', severity: 'blocker', text: 'tighten' }]);
     sel = target(p, 'task');
     assert.equal(sel.uncovered, false);
     assert.equal(sel.work, false, 'an unaccepted finding is not selected and the grilled version is covered');
@@ -274,7 +274,7 @@ describe('harness-recheck selection and coverage', () => {
 describe('harness-recheck proposal gate', () => {
   test('load snapshots the target, the selected findings and every source receipt byte for byte', () => {
     const { project: p } = fixtures.tasks(1);
-    const source = grill(p, [{ id: 'S1', severity: 'should', text: 'tighten' }]);
+    const source = grill(p, [{ id: 'S1', severity: 'blocker', text: 'tighten' }]);
     adjudicate(p, 'task', source, 'S1');
     const tgt = target(p, 'task').target;
     const prop = load(p, 'task', tgt, 'run-load');
@@ -286,20 +286,20 @@ describe('harness-recheck proposal gate', () => {
     assert.ok(blob(p, `${prop.selection.ledger}:${source}`).equals(fs.readFileSync(path.join(prop.art, 'evidence', source))), 'the source receipt is the ledger blob');
     const { file } = JSON.parse(fs.readFileSync(path.join(prop.art, 'evidence/task.json'), 'utf8'));
     assert.ok(blob(p, `${prop.selection.ledger}:${file}`).equals(fs.readFileSync(path.join(prop.art, 'evidence', file))), 'the task file is the ledger blob');
-    const saved = save(p, prop, { selected: [{ receipt: source, finding: 'S1', unresolved: true, note: '  still broad  ' }], newFindings: [{ id: 'N1', severity: 'should', text: 'covers too much' }] });
+    const saved = save(p, prop, { selected: [{ receipt: source, finding: 'S1', unresolved: true, note: '  still broad  ' }], newFindings: [{ id: 'N1', severity: 'blocker', text: 'covers too much' }] });
     assert.equal(saved.res.status, 0, saved.res.stderr);
     assert.match(saved.res.stdout, new RegExp(`proposal sha256 ${saved.digest}`));
     assert.deepEqual(JSON.parse(saved.bytes), {
       run: 'run-load', task: 'DH-1', subject: 'task', taskVersion: tgt,
-      selected: [{ receipt: source, finding: 'S1', hash: sha(blob(p, `${prop.selection.ledger}:${source}`)), severity: 'should', text: 'tighten', unresolved: true, note: 'still broad' }],
-      newFindings: [{ id: 'N1', severity: 'should', text: 'covers too much' }],
+      selected: [{ receipt: source, finding: 'S1', hash: sha(blob(p, `${prop.selection.ledger}:${source}`)), severity: 'blocker', text: 'tighten', unresolved: true, note: 'still broad' }],
+      newFindings: [{ id: 'N1', severity: 'blocker', text: 'covers too much' }],
     });
     assert.equal(gateRun(p, ['check-recheck', prop.art]).status, 0);
   });
 
   test('save refuses missing, duplicate, extra and malformed answers and leaves no proposal', () => {
     const { project: p } = fixtures.tasks(1);
-    const source = grill(p, [{ id: 'S1', severity: 'should', text: 'a' }, { id: 'S2', severity: 'blocker', text: 'b' }]);
+    const source = grill(p, [{ id: 'S1', severity: 'blocker', text: 'a' }, { id: 'S2', severity: 'blocker', text: 'b' }]);
     adjudicate(p, 'task', source, 'S1');
     adjudicate(p, 'task', source, 'S2');
     const tgt = target(p, 'task').target;
@@ -313,9 +313,9 @@ describe('harness-recheck proposal gate', () => {
       extra: { selected: [f1, f2, { ...f1, finding: 'Z9' }], newFindings: [] },
       boolean: { selected: [f1, { ...f2, unresolved: 'yes' }], newFindings: [] },
       'new severity': { selected: [f1, f2], newFindings: [{ id: 'N1', severity: 'nit', text: 'x' }] },
-      'new duplicate': { selected: [f1, f2], newFindings: [{ id: 'N1', severity: 'should', text: 'x' }, { id: 'N1', severity: 'blocker', text: 'y' }] },
-      'new repeats unresolved': { selected: [{ ...f1, unresolved: true }], newFindings: [{ id: 'S1', severity: 'should', text: 'x' }] },
-      'new empty text': { selected: [f1, f2], newFindings: [{ id: 'N2', severity: 'should', text: ' ' }] },
+      'new duplicate': { selected: [f1, f2], newFindings: [{ id: 'N1', severity: 'blocker', text: 'x' }, { id: 'N1', severity: 'blocker', text: 'y' }] },
+      'new repeats unresolved': { selected: [{ ...f1, unresolved: true }], newFindings: [{ id: 'S1', severity: 'blocker', text: 'x' }] },
+      'new empty text': { selected: [f1, f2], newFindings: [{ id: 'N2', severity: 'blocker', text: ' ' }] },
       'not an object': null,
     };
     for (const [name, output] of Object.entries(bad)) {
@@ -337,7 +337,7 @@ describe('harness-recheck proposal gate', () => {
 
   test('the final gate refuses a proposal whose task version, selection or disposition changed after load', () => {
     const { project: p } = fixtures.tasks(1);
-    const source = grill(p, [{ id: 'S1', severity: 'should', text: 'a' }]);
+    const source = grill(p, [{ id: 'S1', severity: 'blocker', text: 'a' }]);
     adjudicate(p, 'task', source, 'S1');
     const good = propose(p, 'task', 'run-final');
     assert.equal(good.res.status, 0, good.res.stderr);
@@ -382,7 +382,7 @@ describe('harness-recheck proposal gate', () => {
     assert.notEqual(empty.res.status, 0);
     assert.match(empty.res.stderr, /nothing to recheck/);
     assert.equal(empty.selection, null);
-    const source = grill(p, [{ id: 'S1', severity: 'should', text: 'a' }]);
+    const source = grill(p, [{ id: 'S1', severity: 'blocker', text: 'a' }]);
     adjudicate(p, 'task', source, 'S1');
     task(p, ['pause', 'DH-1', '--reason', 'hold'], { as: 'claude:coord' });
     const paused = load(p, 'task', status(p).version, 'run-paused');
@@ -395,7 +395,7 @@ describe('harness-recheck proposal gate', () => {
 describe('harness-recheck confirmation', () => {
   test('nothing is recorded until the digest confirmation, which writes exactly one receipt naming reviewer and coordinator', () => {
     const { project: p } = fixtures.tasks(1);
-    const source = grill(p, [{ id: 'S1', severity: 'should', text: 'the scope is broad' }, { id: 'S2', severity: 'blocker', text: 'missing outcome' }]);
+    const source = grill(p, [{ id: 'S1', severity: 'blocker', text: 'the scope is broad' }, { id: 'S2', severity: 'blocker', text: 'missing outcome' }]);
     adjudicate(p, 'task', source, 'S1');
     adjudicate(p, 'task', source, 'S2');
     const prop = propose(p, 'task', 'run-1', (f) => (f.finding === 'S1' ? { unresolved: true, note: 'still broad' } : { unresolved: false, note: 'fixed' }), [{ id: 'N1', severity: 'blocker', text: 'a new problem' }]);
@@ -416,7 +416,7 @@ describe('harness-recheck confirmation', () => {
     assert.deepEqual(receipt.actor, { kind: 'workflow-node', id: 'archon:run-1:review', host: 'unknown', model: 'unknown', session: 'run-1:review' });
     assert.equal(receipt.role, 'reviewer');
     assert.deepEqual(receipt.findings.map((f) => [f.id, f.severity, f.text]), [
-      ['S1', 'should', 'the scope is broad'],
+      ['S1', 'blocker', 'the scope is broad'],
       ['N1', 'blocker', 'a new problem'],
     ]);
     assert.deepEqual(receipt.findings[0].source, { receipt: source, finding: 'S1' }, 'an unresolved selected finding names its source');
@@ -434,7 +434,7 @@ describe('harness-recheck confirmation', () => {
 
   test('confirmation refuses a bad digest, a non-coordinator, a paused task, a moved version and a changed disposition', () => {
     const { project: p } = fixtures.tasks(1);
-    const source = grill(p, [{ id: 'S1', severity: 'should', text: 'a' }]);
+    const source = grill(p, [{ id: 'S1', severity: 'blocker', text: 'a' }]);
     adjudicate(p, 'task', source, 'S1');
     const prop = propose(p, 'task', 'run-refuse', () => ({ unresolved: true }));
     assert.match(confirm(p, prop, 'claude:coord', { digest: 'abc', fail: true }), /64-character/);
@@ -543,11 +543,11 @@ describe('harness-recheck confirmation', () => {
 describe('hb run harness-recheck', () => {
   test('the launch starts one run and records nothing; inspection prints the proposal and its digest; the digest confirmation records the reviewer binding', async () => {
     const { project: p, root } = fixtures.tasks(1);
-    const source = grill(p, [{ id: 'S1', severity: 'should', text: 'the scope is broad' }, { id: 'S2', severity: 'blocker', text: 'missing outcome' }]);
+    const source = grill(p, [{ id: 'S1', severity: 'blocker', text: 'the scope is broad' }, { id: 'S2', severity: 'blocker', text: 'missing outcome' }]);
     adjudicate(p, 'task', source, 'S1');
     adjudicate(p, 'task', source, 'S2');
     const run = '11111111-2222-3333-4444-555555555555';
-    const prop = propose(p, 'task', run, (f) => (f.finding === 'S1' ? { unresolved: true, note: 'still broad' } : { unresolved: false, note: 'fixed' }), [{ id: 'N1', severity: 'should', text: 'new issue' }]);
+    const prop = propose(p, 'task', run, (f) => (f.finding === 'S1' ? { unresolved: true, note: 'still broad' } : { unresolved: false, note: 'fixed' }), [{ id: 'N1', severity: 'blocker', text: 'new issue' }]);
     assert.equal(prop.res.status, 0, prop.res.stderr);
     const { hb, started } = fakeArchon(p, root, run, prop, 'task');
     const r = hb('harness-recheck', '--task', 'DH-1', '--subject', 'task', '--as', 'claude:coord');
@@ -577,7 +577,7 @@ describe('hb run harness-recheck', () => {
     assert.equal(receipt.actor.host, 'codex');
     assert.equal(receipt.actor.model, 'gpt-6.1-sol');
     assert.equal(receipt.confirmedBy, 'claude:coord');
-    assert.deepEqual(receipt.findings.map((f) => [f.id, f.severity]), [['S1', 'should'], ['N1', 'should']]);
+    assert.deepEqual(receipt.findings.map((f) => [f.id, f.severity]), [['S1', 'blocker'], ['N1', 'blocker']]);
     const repeat = hb('--check', run, '--as', 'claude:coord', '--digest', prop.digest);
     assert.equal(repeat.status, 0, err(repeat));
     assert.equal(JSON.parse(repeat.stdout.toString()).recorded.unchanged, true);

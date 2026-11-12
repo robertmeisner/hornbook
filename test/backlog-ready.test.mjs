@@ -12,7 +12,7 @@ describe('backlog ready', () => {
     assert.match(gate(project, 'DH-1', 'READY').reasons.join(), /no grill/);
     task(project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(t, 'g.json', { findings: [{ id: 'F1', severity: 'blocker', text: 'x' }] })], { as: 'claude:coord' });
     assert.match(gate(project, 'DH-1', 'READY').reasons.join(), /grill by the drafter/);
-    task(project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(t, 'g2.json', { findings: [{ id: 'F2', severity: 'should', text: 'y' }] })], { as: 'codex:rev', env: { HB_SESSION: 'r1' } });
+    task(project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(t, 'g2.json', { findings: [{ id: 'F2', severity: 'blocker', text: 'y' }] })], { as: 'codex:rev', env: { HB_SESSION: 'r1' } });
     // The PO's approval is refused while a material finding is open, and nothing is recorded.
     assert.match(task(project, ['ready', 'DH-1', '--channel', 'early'], { as: 'human:robert', fail: true }), /DH-1 is not READY: unadjudicated material findings/);
     let reasons = gate(project, 'DH-1', 'READY').reasons.join();

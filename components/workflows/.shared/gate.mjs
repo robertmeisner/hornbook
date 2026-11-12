@@ -1042,7 +1042,8 @@ const git = (...a) => spawnHidden('git', a, { encoding: 'utf8' });
 const notClean = () => { const st = git('status', '--porcelain'); return st.status !== 0 || Boolean((st.stdout ?? '').trim()); };
 const stdin = () => fs.readFileSync(0, 'utf8');
 const writeJson = (file, data) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`); };
-const MATERIAL = new Set(['blocker', 'should']);
+// Only a blocker stops a groom round from settling; a should finding is advice and stays recorded (DH-726).
+const BLOCKING = new Set(['blocker']);
 // SIZE, SPLIT, GROWTH and SPLIT-FIXED are the gate's own findings; one a model writes with these ids is dropped.
 const GATE_FINDINGS = new Set(['SIZE', 'SPLIT', 'GROWTH', 'SPLIT-FIXED']);
 const notGate = (findings) => (findings ?? []).filter((f) => !GATE_FINDINGS.has(f.id));
@@ -1074,11 +1075,11 @@ function openList(outDir, n, run) {
       let saved;
       try { saved = readJson(path.join(outDir, 'rounds', String(k), `${g}.json`)); } catch { continue; }
       for (const f of saved.findings ?? []) {
-        if (MATERIAL.has(f.severity)) own.push({ ref: `run:${run}:${g}-r${k}#${f.id}`, id: f.id, severity: f.severity, text: f.text ?? '', version: saved.version, draft: `rounds/${k}/proposal.md` });
+        if (BLOCKING.has(f.severity)) own.push({ ref: `run:${run}:${g}-r${k}#${f.id}`, id: f.id, severity: f.severity, text: f.text ?? '', version: saved.version, draft: `rounds/${k}/proposal.md` });
       }
     }
   }
-  return [...carried.filter((f) => typeof f?.ref === 'string' && MATERIAL.has(f.severity)), ...own];
+  return [...carried.filter((f) => typeof f?.ref === 'string' && BLOCKING.has(f.severity)), ...own];
 }
 // The list check-proposal saved for round n; an earlier saved round without one shows nothing.
 const shownList = (outDir, n) => { try { return readJson(path.join(outDir, 'rounds', String(n), 'open.json')).findings ?? []; } catch { return []; } };
@@ -1087,7 +1088,7 @@ const shownList = (outDir, n) => { try { return readJson(path.join(outDir, 'roun
 function stillOpen(outDir, n) {
   const saved = GRILLS.map((g) => { try { return readJson(path.join(outDir, 'rounds', String(n), `${g}.json`)); } catch { return null; } }).filter(Boolean);
   const named = (e) => saved.some((g) => (g.rechecked ?? []).includes(e.ref) && !(g.findings ?? []).some((f) => f.id === e.id));
-  return shownList(outDir, n).filter((e) => MATERIAL.has(e.severity) && !named(e));
+  return shownList(outDir, n).filter((e) => BLOCKING.has(e.severity) && !named(e));
 }
 // Raw bytes, no line-ending conversion: the host compares this with the hash it computes from the same file.
 const hash32 = (f) => sha256(fs.readFileSync(f)).slice(0, 32);
@@ -1663,7 +1664,7 @@ async function quietRound(outDir, n) {
   const findings = files.flatMap((f) => readJson(f).findings);
   const over = (await roundSizes(outDir, n)).some((x) => x.size.over);
   const split = splitState(readJson(path.join(outDir, 'task.json'))).fixed && draftNames(path.join(outDir, 'rounds', String(n), 'split')).length;
-  return over || split || stillOpen(outDir, n).length || findings.some((f) => MATERIAL.has(f.severity)) ? null : findings;
+  return over || split || stillOpen(outDir, n).length || findings.some((f) => BLOCKING.has(f.severity)) ? null : findings;
 }
 
 // The route the synthesize step's when: line reads, as this step's whole output: quiet or merge.
@@ -1713,7 +1714,7 @@ async function saveSynthesis(outDir, raw) {
   data.findings.push(...stillOpen(outDir, round.n).map(({ id, severity, text, ref, draft }) => ({ id, severity, text, ref, ...(draft && { draft }) })));
   writeJson(path.join(outDir, 'synthesis.json'), data);
   writeJson(path.join(outDir, 'rounds', String(round.n), 'synthesis.json'), data);
-  const material = data.findings.filter((f) => MATERIAL.has(f.severity)).length;
+  const material = data.findings.filter((f) => BLOCKING.has(f.severity)).length;
   console.log(`round ${round.n}: ${material} material finding(s)`);
   console.log(`save-synthesis round ${round.n} sha256 ${hash32(path.join(outDir, 'rounds', String(round.n), 'synthesis.json'))}`);
 }
@@ -1727,7 +1728,7 @@ async function settled(outDir) {
   const round = readJson(path.join(outDir, 'round/round.json'));
   const grills = GRILLS.map((n) => readJson(path.join(outDir, 'round', `${n}.json`)));
   // A listed earlier finding (it has a ref) is open whatever its id; the gate's own size findings are decided below.
-  const material = [s, ...grills].flatMap((x) => x.findings).filter((f) => MATERIAL.has(f.severity) && (f.ref || !GATE_FINDINGS.has(f.id)));
+  const material = [s, ...grills].flatMap((x) => x.findings).filter((f) => BLOCKING.has(f.severity) && (f.ref || !GATE_FINDINGS.has(f.id)));
   if (s.round !== round.n || material.length) process.exit(1);
   if ((await roundSizes(outDir, round.n)).some((x) => x.size.over)) process.exit(1);
   if (splitState(readJson(path.join(outDir, 'task.json'))).fixed && draftNames(path.join(outDir, 'rounds', String(round.n), 'split')).length) process.exit(1);

@@ -883,7 +883,7 @@ function stepView(model, id, actor) {
     po: t.meta.po, owner, coordinator: t.meta.coordinator, implementer: t.meta.implementer, claimant: d.claim?.actor.id ?? null,
     // No role default and no task naming a po, owner or coordinator: the first setup has not happened (role-default's test).
     unroled: model.unroled ??= !Object.keys(model.defaults ?? {}).length && ![...model.tasks.values()].some((x) => x.meta.po || x.meta.owner || x.meta.coordinator),
-    waits: gate('IMPLEMENTING')?.reasons.find((r) => r.startsWith('dependency')) ?? null, openTask: d.open.task.length > 0, openCode: d.open.code.length > 0,
+    waits: gate('IMPLEMENTING')?.reasons.find((r) => r.startsWith('dependency')) ?? null, openTask: d.open.task.length > 0, advice: d.advice?.length ?? 0, openCode: d.open.code.length > 0,
     onlyPo: gate('READY')?.reasons.length === 1 && gate('READY').reasons[0] === 'no PO approval for the current version',
     goalFit: hasGoalFit(model, id), reviewNeed: gate('VERIFY')?.reasons[0] ?? null, integration, version: d.version,
     verify: verify?.file ?? null, integrated: verify?.integrated ?? null, peers, nextReady, file: t.file ? `backlog/${t.file}` : null,
@@ -1759,7 +1759,7 @@ const commands = {
     const d = model.derived(t.id);
     const subject = selectSubject(d.stage, opts.subject);
     const findings = d.open[subject].map(({ deferred, ...f }) => f);
-    const advice = subject === 'code' ? countedReceipts(model, t.id).valid.flatMap((r) => (r.advice ?? []).map((f) => ({ receipt: r.file, id: f.id, text: f.text }))) : [];
+    const advice = subject === 'code' ? countedReceipts(model, t.id).valid.flatMap((r) => (r.advice ?? []).map((f) => ({ receipt: r.file, id: f.id, text: f.text }))) : (d.advice ?? []).map(({ severity, ...f }) => f);
     // Observations are listed with the task findings as information: they are not findings and need no disposition.
     const observations = subject === 'task' ? taskObservations(model, t.id) : [];
     print(opts, { id: t.id, stage: d.stage, condition: d.condition, subject, taskVersion: t.version, ledger: model.commit, findings, advice, observations },
@@ -2835,7 +2835,7 @@ const commands = {
     const model = load(opts);
     const d = model.derived(opts._[0]);
     const priority = priorityOf(task(model, d.id));
-    print(opts, { ledger: model.commit, now: model.now, ...d, priority, lease: model.lease(d.id), actionable: actionableTask(model, d) }, () => `${d.id} ${d.stage}${d.condition ? ` (${d.condition})` : ''}\npriority: ${priority ?? 'none'}\n${linkText(d)}${gateText(d)}`);
+    print(opts, { ledger: model.commit, now: model.now, ...d, priority, lease: model.lease(d.id), actionable: actionableTask(model, d) }, () => `${d.id} ${d.stage}${d.condition ? ` (${d.condition})` : ''}\npriority: ${priority ?? 'none'}\n${linkText(d)}${gateText(d)}${d.advice?.length ? `\n  advice, does not block: ${d.advice.map((f) => `${f.receipt}#${f.id}`).join(', ')}` : ''}`);
   },
 
   who(opts) {

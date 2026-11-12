@@ -42,7 +42,7 @@ function build() {
   refine(project, 'DH-8', 'claude:coord');
   grillBy(project, 'DH-8'); approve(project, 'DH-8');
   refine(project, 'DH-7', 'claude:coord');
-  grillBy(project, 'DH-7', [{ id: 'F1', severity: 'should', text: 'tighten' }]);
+  grillBy(project, 'DH-7', [{ id: 'F1', severity: 'blocker', text: 'tighten' }]);
   refine(project, 'DH-7', 'claude:coord', { description: 'Changed after the Grill.' });
   refine(project, 'DH-9', 'claude:coord', { path: 'src/shared' });
   grillBy(project, 'DH-9'); approve(project, 'DH-9');

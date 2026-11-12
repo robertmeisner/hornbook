@@ -63,7 +63,7 @@ function toReview(p, findings) {
 describe('harness-adjudicate confirmation', () => {
   test('the digest, the coordinator, pauses and ledger changes are checked; retries are idempotent', () => {
     const { project: p } = fixtures.tasks(1);
-    grill(p, [{ id: 'F1', severity: 'should', text: 'a' }, { id: 'F2', severity: 'blocker', text: 'b' }]);
+    grill(p, [{ id: 'F1', severity: 'blocker', text: 'a' }, { id: 'F2', severity: 'blocker', text: 'b' }]);
     const a = propose(p, 'task', 'run-a');
     const before = tip(p);
     assert.match(confirm(p, a, 'claude:coord', { digest: 'abc', fail: true }), /64-character/);
@@ -123,7 +123,7 @@ describe('harness-adjudicate confirmation', () => {
 
   test('two clones confirming over the same selection: exactly one adjudication is written', async () => {
     const p = fixtures.tasks(1);
-    grill(p.project, [{ id: 'F1', severity: 'should', text: 'a' }]);
+    grill(p.project, [{ id: 'F1', severity: 'blocker', text: 'a' }]);
     const reject = () => ({ disposition: 'rejected', reason: 'not a defect', evidence: ['evidence/task.json'] });
     const a = propose(p.project, 'task', 'race-a', accept);
     const b = propose(p.project, 'task', 'race-b', reject);
@@ -186,7 +186,7 @@ const err = (r) => r.stderr.toString();
 describe('hb run with harness-adjudicate', () => {
   test('a code run starts from the current branch, not the task branch, and is confirmed like a task run', () => {
     const { project: p, root } = fixtures.tasks(1);
-    grill(p, [{ id: 'F1', severity: 'should', text: 'a' }]);
+    grill(p, [{ id: 'F1', severity: 'blocker', text: 'a' }]);
     const head = toReview(p, [{ id: 'R1', severity: 'blocker', text: 'breaks' }]);
     const run = '66666666-7777-8888-9999-000000000000';
     const prop = propose(p, 'code', run, () => ({ disposition: 'rejected', reason: 'x.txt is fine', evidence: [`${head}:src/x.txt:1`] }));

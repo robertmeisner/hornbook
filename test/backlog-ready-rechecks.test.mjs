@@ -24,7 +24,7 @@ const migrated = () => snapshot('migrated ready', () => {
 test('a same-version recheck with a material finding moves READY back, blocks it, and the PO restores it after adjudication', () => {
   const { project } = fixtures.ready();
   assert.equal(stageOf(project), 'READY');
-  recheck(project, [{ id: 'S1', severity: 'should', text: 'the scope is too broad' }]);
+  recheck(project, [{ id: 'S1', severity: 'blocker', text: 'the scope is too broad' }]);
   // The write is recorded, not refused: READY falls to REFINING until the finding is adjudicated.
   assert.equal(stageOf(project), 'REFINING');
   assert.match(reasons(project), /unadjudicated material findings: .*S1/);
@@ -37,6 +37,21 @@ test('a same-version recheck with a material finding moves READY back, blocks it
   assert.match(reasons(project), /PO approval predates the last adjudication/);
   task(project, ['ready', 'DH-1', '--channel', 'chat: recheck adjudicated'], { as: 'human:robert' });
   assert.equal(stageOf(project), 'READY');
+});
+
+test('a should finding of an independent recheck is advice: READY stays, the finding is listed as advice, and a blocker still blocks (DH-726)', () => {
+  const { project } = fixtures.ready();
+  recheck(project, [{ id: 'A1', severity: 'should', text: 'consider a clearer title' }]);
+  assert.equal(stageOf(project), 'READY');
+  assert.doesNotMatch(reasons(project), /unadjudicated/);
+  const listed = task(project, ['findings', 'DH-1', '--subject', 'task', '--json']);
+  assert.deepEqual([listed.findings, listed.advice.map((f) => f.id)], [[], ['A1']]);
+  assert.match(task(project, ['findings', 'DH-1', '--subject', 'task']), /advice\s+\S+#A1 consider a clearer title/);
+  assert.match(task(project, ['next-step', 'DH-1'], { as: 'claude:coord' }), /1 should finding\(s\) are advice/);
+  recheck(project, [{ id: 'B1', severity: 'blocker', text: 'the scope is wrong' }]);
+  assert.equal(stageOf(project), 'REFINING');
+  assert.match(reasons(project), /unadjudicated material findings: .*B1/);
+  assert.doesNotMatch(reasons(project), /A1/);
 });
 
 test('a recheck of the current version with no material finding leaves READY in place', () => {
@@ -117,11 +132,11 @@ const openFindings = (project) => {
 // A finding's two full references: its receipt on the ledger, and the name the gate gives it inside its own run.
 const ledgerRef = (project, id, label) => `${history(project).find((r) => labelOf(r) === label && r.type !== 'draft').receipt}#${id}`;
 const inRun = (node, id, run = RUN) => `run:${run}:${node}#${id}`;
-const should = (id) => ({ id, severity: 'should', text: `${id} is open` });
+const blocker = (id) => ({ id, severity: 'blocker', text: `${id} is open` });
 // Round 1 of a groom: both reviewers find something in the first draft.
 const grilled = () => snapshot('grilled 684', () => {
   const p = fixtures.tasks(1);
-  batch(p.project, [groomReceipt(p.project, 'grill-structure', 1, [should('S1')]), groomReceipt(p.project, 'grill-risk', 1, [should('R1')])]);
+  batch(p.project, [groomReceipt(p.project, 'grill-structure', 1, [blocker('S1')]), groomReceipt(p.project, 'grill-risk', 1, [blocker('R1')])]);
   return p;
 });
 
@@ -158,7 +173,7 @@ test('restart as a new run: the new run\'s round-1 Grill is no cut-off, and it n
   const { project } = grilled();
   redraft(project);
   // Run B's round 1 is recorded as a Grill. It names S1 by the reference the gate carried, raises R7, and is silent on R1.
-  batch(project, [groomReceipt(project, 'grill-structure', 1, [], { rechecked: [ledgerRef(project, 'S1', 'grill-structure-r1')] }, 'run-b'), groomReceipt(project, 'grill-risk', 1, [should('R7')], {}, 'run-b')]);
+  batch(project, [groomReceipt(project, 'grill-structure', 1, [], { rechecked: [ledgerRef(project, 'S1', 'grill-structure-r1')] }, 'run-b'), groomReceipt(project, 'grill-risk', 1, [blocker('R7')], {}, 'run-b')]);
   assert.deepEqual(openFindings(project), ['R1@grill-risk-r1', 'R7@run-b:grill-risk-r1']);
 });
 
@@ -168,7 +183,7 @@ test('text returning to an earlier version: what was settled on other text opens
   const original = fs.readFileSync(file, 'utf8');
   const first = versionOf(project);
   redraft(project);
-  batch(project, [groomReceipt(project, 'grill-structure', 2, [should('S5')], { rechecked: [inRun('grill-structure-r1', 'S1'), inRun('grill-risk-r1', 'R1')] })]);
+  batch(project, [groomReceipt(project, 'grill-structure', 2, [blocker('S5')], { rechecked: [inRun('grill-structure-r1', 'S1'), inRun('grill-risk-r1', 'R1')] })]);
   assert.deepEqual(openFindings(project), ['S5@grill-structure-r2']);
   fs.writeFileSync(file, original);
   task(project, ['save', 'DH-1'], { as: 'claude:coord' });
@@ -181,7 +196,7 @@ test('text returning to an earlier version: what was settled on other text opens
 
 test('a recheck recorded by hand settles nothing, and its own finding stays open until a reviewer names it', () => {
   const { project } = grilled();
-  task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(tmp(), 'r.json', { subject: 'task', findings: [should('H1')], rechecked: [inRun('grill-structure-r1', 'S1'), inRun('grill-risk-r1', 'R1')] })], { as: 'codex:rev', env: { HB_SESSION: 's-rev' } });
+  task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(tmp(), 'r.json', { subject: 'task', findings: [blocker('H1')], rechecked: [inRun('grill-structure-r1', 'S1'), inRun('grill-risk-r1', 'R1')] })], { as: 'codex:rev', env: { HB_SESSION: 's-rev' } });
   assert.deepEqual(openFindings(project), ['H1@hand', 'R1@grill-risk-r1', 'S1@grill-structure-r1']);
   // A run and a round node typed into a hand recheck do not make it a round's result: its actor is not that node's.
   task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(tmp(), 'r.json', { subject: 'task', run: 'typed-run', node: 'grill-structure-r2', findings: [], rechecked: [inRun('grill-structure-r1', 'S1'), ledgerRef(project, 'S1', 'grill-structure-r1')] })], { as: 'codex:rev', env: { HB_SESSION: 's-rev' } });
@@ -193,7 +208,7 @@ test('a recheck recorded by hand settles nothing, and its own finding stays open
 
 test('two reviewers using the same id: two findings, each settled only by its own reference', () => {
   const p = fixtures.tasks(1);
-  batch(p.project, [groomReceipt(p.project, 'grill-structure', 1, [should('X1')]), groomReceipt(p.project, 'grill-risk', 1, [should('X1')])]);
+  batch(p.project, [groomReceipt(p.project, 'grill-structure', 1, [blocker('X1')]), groomReceipt(p.project, 'grill-risk', 1, [blocker('X1')])]);
   redraft(p.project);
   batch(p.project, [groomReceipt(p.project, 'grill-structure', 2, [], { rechecked: [inRun('grill-structure-r1', 'X1')] })]);
   assert.deepEqual(openFindings(p.project), ['X1@grill-risk-r1']);
@@ -204,7 +219,7 @@ test('a finding reported again under its id is not settled by naming it; the new
   redraft(project);
   // The gate's own mechanical finding has the same id in every round, so a reviewer that still observes it reports it
   // again under that id, and the earlier one stays open.
-  batch(project, [groomReceipt(project, 'grill-structure', 2, [should('S1')], { rechecked: [inRun('grill-structure-r1', 'S1')] })]);
+  batch(project, [groomReceipt(project, 'grill-structure', 2, [blocker('S1')], { rechecked: [inRun('grill-structure-r1', 'S1')] })]);
   assert.deepEqual(openFindings(project), ['R1@grill-risk-r1', 'S1@grill-structure-r1', 'S1@grill-structure-r2']);
 });
 
@@ -233,7 +248,7 @@ function earlierApproval(p) {
 test('an approval of the current version stands for what was recorded before it, until the version changes; a new approval needs an empty list', () => {
   const p = fixtures.ready();
   // A recheck of the approved version finds S1: READY falls back until S1 is decided.
-  batch(p.project, [groomReceipt(p.project, 'grill-structure', 2, [should('S1')])]);
+  batch(p.project, [groomReceipt(p.project, 'grill-structure', 2, [blocker('S1')])]);
   assert.equal(stageOf(p.project), 'REFINING');
   // The gate on the written model would no longer see S1, so hb task ready reads the list before it writes.
   const refused = run(p.project, ['ready', 'DH-1', '--channel', 'chat: approve'], { as: 'human:robert' });
@@ -243,7 +258,7 @@ test('an approval of the current version stands for what was recorded before it,
   assert.equal(stageOf(p.project), 'READY');
   assert.deepEqual(openFindings(p.project), []);
   // An adjudication after the approval ends it: the approval predates it, and what was recorded before shows again.
-  batch(p.project, [groomReceipt(p.project, 'grill-structure', 3, [should('T1')])]);
+  batch(p.project, [groomReceipt(p.project, 'grill-structure', 3, [blocker('T1')])]);
   assert.deepEqual(openFindings(p.project), ['T1@grill-structure-r3']);
   task(p.project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(tmp(), 'a.json', { subject: 'task', dispositions: [{ receipt: ledgerRef(p.project, 'T1', 'grill-structure-r3').split('#')[0], finding: 'T1', disposition: 'rejected', note: 'addressed' }] })], { as: 'claude:coord' });
   assert.deepEqual(openFindings(p.project), ['S1@grill-structure-r2']);
@@ -253,7 +268,7 @@ test('a version that is only a draft keeps its finding open, also for a migrated
   const p = migrated();
   const draft = 'd'.repeat(64);
   // A groom run recorded round 1 on its draft and then a recheck of the migrated text, and was never applied.
-  const r1 = { ...groomReceipt(p.project, 'grill-structure', 1, [should('S1')]), taskVersion: draft };
+  const r1 = { ...groomReceipt(p.project, 'grill-structure', 1, [blocker('S1')]), taskVersion: draft };
   const drafted = { type: 'draft', task: 'DH-1', run: RUN, node: 'draft-r1', role: 'drafter', taskVersion: draft, actor: { ...r1.actor, id: `archon:${RUN}:draft-r1`, session: `${RUN}-draft` } };
   batch(p.project, [drafted, r1, groomReceipt(p.project, 'grill-structure', 2, [], { rechecked: [] })]);
   assert.deepEqual(openFindings(p.project), ['S1@grill-structure-r1']);
@@ -263,7 +278,7 @@ test('a version that is only a draft keeps its finding open, also for a migrated
 test('a fast-lane task lists its Grill findings and cannot be approved while they are open', () => {
   const p = fixtures.tasks(1);
   task(p.project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
-  batch(p.project, [groomReceipt(p.project, 'grill-structure', 1, [should('S1')])]);
+  batch(p.project, [groomReceipt(p.project, 'grill-structure', 1, [blocker('S1')])]);
   task(p.project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord' });
   assert.deepEqual(openFindings(p.project), ['S1@grill-structure-r1']);
   const refused = run(p.project, ['ready', 'DH-1', '--channel', 'chat: approve'], { as: 'human:robert' });

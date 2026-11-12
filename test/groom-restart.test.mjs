@@ -39,9 +39,9 @@ const record = (project, receipts) => task(project, ['record-batch', '--file', w
 
 test('load-task carries every undecided finding with its reference and the draft of its own run, and the open ones as the first synthesis', () => {
   const p = setup(2);
-  const f1 = { id: 'F1', severity: 'should', text: 'proposal.md:31 leaves the owner open.' };
+  const f1 = { id: 'F1', severity: 'blocker', text: 'proposal.md:31 leaves the owner open.' };
   const f2 = { id: 'F2', severity: 'blocker', text: 'split/1.md:4 names no test.' };
-  const h1 = { id: 'H1', severity: 'should', text: 'recorded by hand' };
+  const h1 = { id: 'H1', severity: 'blocker', text: 'recorded by hand' };
   // Two earlier groom runs found F1 in round 1 and F2 in round 2; a person recorded H1 by hand.
   record(p.project, [runReceipt(p.project, 'run-a', 'grill-structure-r1', 1, [f1, { id: 'N1', severity: 'nit', text: 'a nit' }])]);
   record(p.project, [runReceipt(p.project, 'run-b', 'grill-risk-r2', 2, [f2])]);
@@ -105,7 +105,7 @@ test('load-task carries every undecided finding with its reference and the draft
 
 test('a carried finding reported again under its id is a second open entry, and both are carried by their own references', () => {
   const p = setup(1);
-  const finding = { id: 'F1', severity: 'should', text: 'still unresolved' };
+  const finding = { id: 'F1', severity: 'blocker', text: 'still unresolved' };
   grill(p.project, 'DH-1', [finding], 'reviewer');
   // A reviewer of the restarted run reported the unresolved finding again with its original id.
   grill(p.project, 'DH-1', [finding], 'second');
@@ -121,11 +121,11 @@ test('a carried finding reported again under its id is a second open entry, and 
 
 test('an approved task carries its undecided findings for the reviewers, but none for the drafter', () => {
   const p = setup(1);
-  grill(p.project, 'DH-1', [{ id: 'F1', severity: 'should', text: 'decided' }], 'reviewer');
+  grill(p.project, 'DH-1', [{ id: 'F1', severity: 'blocker', text: 'decided' }], 'reviewer');
   const receipt = task(p.project, ['history', '--task', 'DH-1', '--json']).history.find((r) => r.type === 'grill').receipt;
   task(p.project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(tmp(), 'a.json', { subject: 'task', dispositions: [{ receipt, finding: 'F1', disposition: 'rejected', note: 'addressed' }] })], { as: 'claude:coord' });
   // Recorded at the approved version and named resolved by a reviewer of that version: open for no one now.
-  record(p.project, [runReceipt(p.project, 'run-a', 'grill-structure-r1', 1, [{ id: 'S1', severity: 'should', text: 'settled' }])]);
+  record(p.project, [runReceipt(p.project, 'run-a', 'grill-structure-r1', 1, [{ id: 'S1', severity: 'blocker', text: 'settled' }])]);
   record(p.project, [{ ...runReceipt(p.project, 'run-a', 'grill-structure-r2', 2, []), rechecked: ['run:run-a:grill-structure-r1#S1'] }]);
   task(p.project, ['ready', 'DH-1', '--channel', 'chat: approved'], { as: 'human:robert' });
   const art = path.join(tmp(), 'art');
@@ -210,13 +210,13 @@ test('a quiet round is routed past the model, and its own save node saves the re
 });
 
 test('a material finding or a draft over the budget goes to the model, and a missing model output is refused', () => {
-  const material = round({ 'grill-structure': [], 'grill-risk': [{ id: 'R1', severity: 'should', text: 'guess' }] });
+  const material = round({ 'grill-structure': [], 'grill-risk': [{ id: 'R1', severity: 'blocker', text: 'guess' }] });
   assert.equal(route(material.cwd).stdout, 'merge\n');
   const empty = save(material.cwd);
   assert.equal(empty.status, 1);
   assert.match(empty.stderr, /GATE FAILED: round 1: the synthesize step left no output, and the round is not a quiet one/);
   assert.ok(!fs.existsSync(path.join(material.art, 'synthesis.json')));
-  const merged = save(material.cwd, JSON.stringify({ findings: [{ id: 'M1', severity: 'should', text: 'merged R1' }] }));
+  const merged = save(material.cwd, JSON.stringify({ findings: [{ id: 'M1', severity: 'blocker', text: 'merged R1' }] }));
   assert.equal(merged.status, 0, merged.stderr);
   assert.deepEqual(readJson(path.join(material.art, 'synthesis.json')).findings.map((f) => f.id), ['M1']);
 
@@ -285,19 +285,19 @@ const settles = (cwd) => gate(cwd, ['settled', 'art']).status === 0;
 const listed = (art) => readJson(path.join(art, 'round/open.json')).findings.map((f) => f.ref);
 
 test('every round lists the open findings by reference; a round settles only when each is named and none is new', () => {
-  const F1 = { ref: 'receipts/DH-33/a-grill-1.json#F1', id: 'F1', severity: 'should', text: 'carried', version: 'v0', draft: null };
+  const F1 = { ref: 'receipts/DH-33/a-grill-1.json#F1', id: 'F1', severity: 'blocker', text: 'carried', version: 'v0', draft: null };
   const { cwd, art } = loaded([F1]);
   // Round 1 of a restarted run shows what load carried.
   propose(cwd, 1);
   assert.deepEqual(listed(art), [F1.ref]);
   // A reference the round did not list is left out; the risk reviewer is silent on F1.
-  const saved = review(cwd, 1, 'grill-structure', { findings: [{ id: 'S1', severity: 'should', text: 'new' }], rechecked: ['receipts/DH-33/other.json#F9'] });
+  const saved = review(cwd, 1, 'grill-structure', { findings: [{ id: 'S1', severity: 'blocker', text: 'new' }], rechecked: ['receipts/DH-33/other.json#F9'] });
   assert.equal(saved.status, 0, saved.stderr);
   assert.match(saved.stderr, /grill-structure round 1: 1 rechecked reference\(s\) left out/);
   assert.deepEqual(readJson(path.join(art, 'rounds/1/grill-structure.json')).rechecked, []);
   assert.equal(review(cwd, 1, 'grill-risk', {}).status, 0);
   assert.equal(routeOf(cwd, 1), 'merge');
-  synthesize(cwd, 1, [{ id: 'M1', severity: 'should', text: 'merged S1' }]);
+  synthesize(cwd, 1, [{ id: 'M1', severity: 'blocker', text: 'merged S1' }]);
   // The drafter reads F1 as still open, with its reference, beside the round's merged finding.
   assert.deepEqual(readJson(path.join(art, 'synthesis.json')).findings.map((f) => f.ref ?? f.id), ['M1', F1.ref]);
   assert.equal(settles(cwd), false);

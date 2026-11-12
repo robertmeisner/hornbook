@@ -407,6 +407,16 @@ describe('the cleanup line when hb cannot check', () => {
     assert.equal(fs.existsSync(path.join(p, 'injected')), false);
   });
 
+  test('cancellation preserves a long diagnostic with a newline in the folder', { skip: process.platform === 'win32' }, async (t) => {
+    t.after(cleanup);
+    const dir = path.join(p, ...Array(5).fill('x'.repeat(100)), 'line\nbreak');
+    fs.writeFileSync(path.join(STATE, 'run.wt'), dir);
+    const r = await launch();
+    assert.ok(r.started);
+    const result = await cancelDetached(p, UUID);
+    assert.equal(result.cleanup, unconfirmedCleanup(dir));
+  });
+
   test('the wording per platform, with a folder that has a space quoted', () => {
     assert.equal(unconfirmedCleanup(undefined, 'win32'), 'process cleanup unconfirmed; to look for leftovers run: tasklist /v');
     assert.equal(unconfirmedCleanup('/a b/c', 'linux'), "process cleanup unconfirmed; to look for leftovers run: lsof -a -d cwd +D '/a b/c'");

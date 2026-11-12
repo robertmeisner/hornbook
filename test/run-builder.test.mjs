@@ -24,12 +24,12 @@ test('retained host entry points recognize the verified release builder', () => 
   const builder = builderIdentity();
   fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'test', content, lockFingerprint: 'lock', builder }));
   fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: {}, preexisting: {}, reused: {} }));
-  const git = (...args) => { const r = spawnSync('git', args, { cwd: project, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); };
+  const git = (...args) => { const r = spawnSync('git', args, { cwd: project, encoding: 'utf8', windowsHide: true }); assert.equal(r.status, 0, r.stderr); };
   git('init', '-q');
   git('add', '-f', '.harness/active.json', '.harness/ledger.json');
   git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'release');
   const host = importHost(builderRoot, builder, { HB_HOME: home });
-  const cli = (...args) => spawnSync(process.execPath, [path.join(host, 'bin/hb.mjs'), ...args, '--project', project], { encoding: 'utf8', env: { ...process.env, HB_HOME: home, HB_HOST_VERIFIED: '1' } });
+  const cli = (...args) => spawnSync(process.execPath, [path.join(host, 'bin/hb.mjs'), ...args, '--project', project], { encoding: 'utf8', env: { ...process.env, HB_HOME: home, HB_HOST_VERIFIED: '1' }, windowsHide: true });
   for (const args of [['run', 'missing'], ['deliver', 'DH-1', '--as', 'codex:test'], ['lane', 'status']]) {
     const result = cli(...args);
     assert.doesNotMatch(result.stderr, /files git has not committed/);

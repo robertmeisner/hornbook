@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { TEST_TMP } from './temp-root.mjs';
 import * as archon from '../src/archon.mjs';
 import { hostCheckRecord } from '../src/integrate.mjs';
@@ -566,12 +567,14 @@ test('a lock whose owner is gone is taken over by exactly one of two contenders;
   // The check limit is far past any real run, so a slow start under load cannot overrun it.
   const seconds = 600;
   const c = gated('stale', { limitMs: seconds * 1000 });
-  // Everything the test starts is ended when it ends, whether or not an assertion failed (DH-737). The gate of the check
-  // helpers is opened first: a groom that is killed leaves its helper to end itself.
-  const started = [];
-  t.after(() => {
+  // Everything the test starts is ended when it ends, whether or not an assertion failed (DH-737). The check gate is opened
+  // first and the two contenders get a bounded time to finish, so each one's check helper and its supervisor end by
+  // themselves; only what is still running after that is ended.
+  const contenders = [], started = [];
+  t.after(async () => {
     c.release();
-    return Promise.all(started.map(async (child) => {
+    await Promise.all(contenders.map((g) => Promise.race([g.done, sleep(30000, null, { ref: false })])));
+    await Promise.all([...contenders.map((g) => g.child), ...started].map(async (child) => {
       await endTree(child, { graceMs: 0 });
       if (child.exitCode === null && child.signalCode === null) await new Promise((resolve) => child.once('exit', resolve));
     }));
@@ -585,7 +588,7 @@ test('a lock whose owner is gone is taken over by exactly one of two contenders;
   fs.mkdirSync(lockOf(c.config, { seconds }), { recursive: true }); write(path.join(lockOf(c.config, { seconds }), 'owner.json'), owner);
   const before = count();
   const [a, b] = [start(c.config, { seconds }), start(c.config, { seconds })];
-  started.push(a.child, b.child);
+  contenders.push(a, b);
   const ownerFile = path.join(lockOf(c.config, { seconds }), 'owner.json');
   // The takeover removes the dead owner's lock and publishes its own, so the file can vanish between a look and a read:
   // one read that may fail is the whole check, and a failed read means no new holder yet.

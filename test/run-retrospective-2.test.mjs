@@ -131,6 +131,7 @@ test('wait and check include the drain instruction for first and resumed main-ch
     });
     const problems = JSON.parse(res.stdout).problems;
     const instruction = problems[problems.findIndex((p) => p.startsWith('review not started:')) + 1];
+    assert.match(instruction, /hb task interpret <id> --run /);
     assert.match(instruction, /--criterion.*--done.*--resume.*worktree.*fresh one.*main checkout.*drain/);
   }
 });

@@ -246,7 +246,7 @@ export async function deliver(project, id, actor, {
     if (state.status.condition === 'PAUSED') return stop('task is paused', state);
     if (state.status.children?.length) return stop('parent task: deliver its children separately', state);
     if (state.status.claim?.actor?.id !== actor) return stop('actor does not hold the task claim', state);
-    if (actor === 'pool:agents' || ![state.show.meta.coordinator, state.show.meta.po].includes(actor)) return stop('actor is not the task coordinator or PO', state);
+    if (actor === 'pool:agents' || ![state.show.meta.coordinator, state.show.meta.po, ...(state.show.coordinators ?? [])].includes(actor)) return stop('actor is not the task coordinator or PO', state);
     if ((state.status.open?.task?.length ?? 0) || (state.status.open?.code?.length ?? 0)) return stop(`findings need coordinator adjudication; run hb run harness-adjudicate --task ${id} --subject ${state.status.open.code?.length ? 'code' : 'task'} --as ${actor}`, state);
     // A claimed REVIEW task with no independent review has one safe next step: review the committed batch through the
     // workflow. Existing recovery evidence keeps precedence, and delivery itself launches nothing.
@@ -317,7 +317,7 @@ export async function deliver(project, id, actor, {
       }
     }
     if (state.status.condition === 'PAUSED') return stop('task is paused', state, { source });
-    if (state.status.claim?.actor?.id !== actor || ![state.show.meta.coordinator, state.show.meta.po].includes(actor)) return stop('claim or integration authority changed', state, { source });
+    if (state.status.claim?.actor?.id !== actor || ![state.show.meta.coordinator, state.show.meta.po, ...(state.show.coordinators ?? [])].includes(actor)) return stop('claim or integration authority changed', state, { source });
     if ((state.status.open?.task?.length ?? 0) || (state.status.open?.code?.length ?? 0)) return stop('material findings need coordinator adjudication', state, { source });
     if (state.status.stage === 'VERIFY' && state.status.fastLane && !state.status.fastLane.eligible) {
       const reason = state.status.fastLane.reason ?? 'diff attestation missing or stale';

@@ -84,7 +84,7 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
     let roles = (memo.roles ??= new Map()).get(id);
     if (!roles) { try { roles = io.roles(id); } catch { roles = {}; } }
     memo.roles.set(id, roles);
-    if ([roles?.coordinator, roles?.po].includes(actor)) return true;
+    if ([roles?.coordinator, roles?.po, ...(roles?.coordinators ?? [])].includes(actor)) return true;
     need(`roles:${id}`, `${id} has coordinator ${roles?.coordinator || 'none'} and PO ${roles?.po || 'none'}; ${actor} is neither, so this pump leaves ${what} to them`);
     return false;
   };
@@ -291,7 +291,7 @@ function projectIo(project, actor) {
         }
       }
     },
-    roles: (id) => { const t = taskScript(project, ['show', id, '--no-fetch', '--json']); return { ...t.meta, version: t.version }; },
+    roles: (id) => { const t = taskScript(project, ['show', id, '--no-fetch', '--json']); return { ...t.meta, coordinators: t.coordinators, version: t.version }; },
     // Confirms an adjudication by the digest of the proposal just read, through hb run --check as a coordinator would.
     confirm(id, digest) {
       const r = hb(['run', '--check', id, '--as', actor, '--digest', digest, '--json'], 30 * 60000);

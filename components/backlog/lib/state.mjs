@@ -659,7 +659,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     // A closed child does not hold its parent back; a parent whose children are all closed is closed.
     const stage = children.every((c) => c.stage === CLOSED) ? CLOSED : children.reduce((s, c) => (STAGE[c.stage] < STAGE[s] ? c.stage : s), 'DONE');
     const result = { id, stage, condition: paused ? 'PAUSED' : task.meta.condition || null, version: task.version, gates: [], claim: null, released: null, superseded: [], ignored,
-      batchBaseline: null, reviewedHead: null, inputs: {}, open: { task: [], code: [] }, advice: [], parent, children, ...(rejection && { rejection }) };
+      batchBaseline: null, reviewedHead: null, inputs: {}, open: { task: [], code: [] }, parent, children, ...(rejection && { rejection }) };
     stack.delete(id);
     memo.set(id, result);
     return result;

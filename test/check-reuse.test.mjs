@@ -262,7 +262,7 @@ function postFixAt(r, n) {
   fs.mkdirSync(path.join(r.out, 'fixes'), { recursive: true });
   fs.writeFileSync(path.join(r.out, 'fixes', `${String(n).padStart(2, '0')}.json`), JSON.stringify({ n, reviewed: head, head, tree }));
   const env = { ...process.env, WORKFLOW_ID: 'run', ARCHON_NODE_EXECUTION: JSON.stringify({ runId: 'run', path: `fix-check-r${n}` }) };
-  const result = spawnSync(process.execPath, [GATE, 'post-fix', r.out, String(n)], { cwd: r.repo, env, encoding: 'utf8', windowsHide: true });
+  const result = spawnSync(process.execPath, [GATE, 'post-fix', r.out, String(n), String(n)], { cwd: r.repo, env, encoding: 'utf8', windowsHide: true });
   assert.equal(result.status, 0, result.stderr);
   return path.join(r.out, 'post-fix', String(n), 'checks.json');
 }

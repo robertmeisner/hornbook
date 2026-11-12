@@ -77,7 +77,7 @@ const capture = (cwd, n) => ok(gate(cwd, ['head', 'art', String(n)], as(`review-
 const save = (cwd, n, verdict, findings = []) => gate(cwd, ['save-review', 'art', String(n)], as(`save-review-r${n}`), JSON.stringify({ verdict, findings }));
 const fixCheck = (cwd, n) => {
   const result = gate(cwd, ['fixed', 'art', String(n)], as(`fix-check-r${n}`));
-  if (result.status === 0) ok(gate(cwd, ['post-fix', 'art', String(n)], as(`fix-check-r${n}`)));
+  if (result.status === 0) ok(gate(cwd, ['post-fix', 'art', String(n), String(n)], as(`fix-check-r${n}`)));
   return result;
 };
 const roundsOk = (cwd) => gate(cwd, ['rounds-ok', 'art']);
@@ -163,7 +163,7 @@ test('rounds-ok accepts a receipt only when it was made from the review and reac
   write({ n: 1, reviewed: moved, head: moved, tree: 't' });
   reason(/round 1 failed: fixes\/01\.json was made from [0-9a-f]{40}, not review head [0-9a-f]{40}$/);
   write({ n: 1, reviewed: review.head, head: moved, tree: git(cwd, 'rev-parse', 'HEAD^{tree}') });
-  ok(gate(cwd, ['post-fix', 'art', '1'], as('fix-check-r1')));
+  ok(gate(cwd, ['post-fix', 'art', '1', '1'], as('fix-check-r1')));
   ok(roundsOk(cwd));
 
   const later = commit(cwd, 'fix2');
@@ -369,12 +369,21 @@ test('empty coverage survives saving a review', () => {
   assert.deepEqual(readJson(path.join(art(cwd), 'reviews/01.json')).coverage, []);
 });
 
+const deferredFix = (cwd, n) => ok(gate(cwd, ['fixed', 'art', String(n)], as(`fix-check-r${n}`))) && ok(gate(cwd, ['post-fix', 'art', String(n), '3'], as(`fix-check-r${n}`)));
+const route = (cwd, n) => gate(cwd, ['fix-route', 'art', String(n)], as(`save-review-r${n}`));
+
 test('approval independently rejects failed, missing and malformed post-fix evidence', () => {
   const cwd = repo();
   reviewed(cwd, 1);
   commit(cwd, 'fix');
-  ok(fixCheck(cwd, 1));
+  deferredFix(cwd, 1);
+  assert.equal(fs.existsSync(path.join(art(cwd), 'post-fix')), false, 'a fix before the last round writes no post-fix result');
   reviewed(cwd, 2, 'approve');
+  ok(roundsOk(cwd)); // a fix whose checks have not run yet is accepted
+  assert.notEqual(approved(cwd).status, 0, 'approval needs the fix\'s passing post-fix result');
+  const res = ok(route(cwd, 2));
+  assert.equal(res.stdout, 'skip\n', 'the checks print to stderr; stdout is the route word');
+  assert.match(res.stderr, /checks key/);
   ok(approved(cwd));
   const file = path.join(art(cwd), 'post-fix/1/checks.json');
   const entries = readJson(file);
@@ -384,8 +393,21 @@ test('approval independently rejects failed, missing and malformed post-fix evid
   assert.equal(gate(cwd, ['fix-route', 'art', '2']).stdout, 'fix\n');
   writeJson(file, entries.map((entry) => ({ ...entry, exitCode: null })));
   assert.match(approved(cwd).stderr, /invalid check evidence/);
+  assert.match(roundsOk(cwd).stderr, /invalid check evidence/);
   fs.rmSync(file);
   assert.match(approved(cwd).stderr, /missing or malformed evidence/);
+  assert.match(roundsOk(cwd).stderr, /missing or malformed evidence/);
+});
+
+test('a failing deferred check routes fix, and a review that says changes runs no checks', () => {
+  const cwd = repo();
+  reviewed(cwd, 1);
+  commit(cwd, 'fix');
+  deferredFix(cwd, 1);
+  reviewed(cwd, 2, 'changes');
+  assert.equal(ok(route(cwd, 2)).stdout, 'fix\n');
+  assert.equal(fs.existsSync(path.join(art(cwd), 'post-fix')), false, 'changes runs no full checks');
+  assert.match(gate(cwd, ['post-fix', 'art', '1', '3'], as('fix-check-r2')).stderr, /caller/);
 });
 
 test('fast lane stops on a blocker and keeps advice on the review path', () => {

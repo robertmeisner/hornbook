@@ -4,7 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { runSync } from '../components/backlog/task.mjs';
 import { resumeDecision, buildBatch } from '../src/archon.mjs';
-import { fixtures, git, run, task, tmp, writeJsonFile, commitOnTaskBranch } from './backlog-helpers.mjs';
+import { fixtures, git, run, task, tmp, writeJsonFile, commitOnTaskBranch, refine } from './backlog-helpers.mjs';
 
 const version = 'a'.repeat(64);
 const question = 'coordinator: Which interpretation?';
@@ -145,4 +145,19 @@ test('appointment counts later code adjudications but not earlier unauthorized d
   task(project, ['record', 'DH-1', 'adjudication', '--file', file], { as: actor });
   assert.equal(task(project, ['status', 'DH-1', '--json']).open.code.length, 0);
   assert.deepEqual(task(project, ['status', 'DH-1', '--json']).claim, before.claim);
+});
+
+
+test('an invalid appointment cannot turn a coordinator delegation into delivery authority', () => {
+  const { project } = fixtures.tasks(1);
+  refine(project, 'DH-1', 'claude:coord', { coordinator: 'human:lead' });
+  task(project, ['delegate', 'DH-1', '--role', 'coordinator', '--delegate', 'codex:deputy', '--channel', 'chat: delegate'], { as: 'human:lead' });
+  const ledger = path.join(project, 'backlog');
+  const invalid = { task: '*', type: 'appointment', at: '2026-01-01T00:00:00.000Z', actor: { id: 'codex:deputy', kind: 'agent', host: 'codex', session: 's', model: 'm' }, role: 'owner', harness: { release: 'test', scriptHash: 'test' }, scope: 'DH-1', delegate: 'codex:deputy', owner: 'human:robert', channel: 'chat: alleged', proof: 'missing' };
+  fs.mkdirSync(path.join(ledger, 'receipts/_global'), { recursive: true });
+  fs.writeFileSync(path.join(ledger, 'receipts/_global/invalid-appointment.json'), JSON.stringify(invalid));
+  git(ledger, 'add', '-A');
+  git(ledger, 'commit', '-qm', 'invalid appointment');
+  git(ledger, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/backlog');
+  assert.deepEqual(task(project, ['show', 'DH-1', '--json']).coordinators, []);
 });

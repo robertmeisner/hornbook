@@ -189,8 +189,9 @@ const task = (model, id) => {
   return t;
 };
 
-const coordinatorFor = (model, t, id) => !!id && (t.meta.coordinator === id || delegated(
-  [...(model.receipts.get('*') ?? []), ...countedReceipts(model, t.id).valid], 'coordinator', { id }, withOwner(model, t)));
+const roleReceipts = (model, t) => [...(model.receipts.get('*') ?? []), ...countedReceipts(model, t.id).valid];
+const appointedFor = (model, t, id) => !!id && delegated(roleReceipts(model, t).filter((r) => r.type === 'appointment' || (r.type === 'delegation' && r.role === 'owner')), 'coordinator', { id }, withOwner(model, t));
+const coordinatorFor = (model, t, id) => !!id && (t.meta.coordinator === id || delegated(roleReceipts(model, t), 'coordinator', { id }, withOwner(model, t)));
 
 // --- writing ---
 
@@ -925,7 +926,7 @@ function stepView(model, id, actor) {
   if (d.stage === 'DONE') try { nextReady = proposeSet(model, null, 1, parallelSettings(model.hb)).tasks[0]?.id ?? null; } catch { /* the proposal is advice only */ }
   return {
     id, stage: d.stage, paused: d.condition === 'PAUSED', children: model.children.get(id) ?? [], actor: actor?.id ?? null, roles, via, lead, canResume,
-    po: t.meta.po, owner, coordinator: t.meta.coordinator, appointmentOwner: actor && delegated(all.filter((r) => r.type === 'appointment' || (r.type === 'delegation' && r.role === 'owner')), 'coordinator', actor, tw) ? owner : null, implementer: t.meta.implementer, claimant: d.claim?.actor.id ?? null,
+    po: t.meta.po, owner, coordinator: t.meta.coordinator, appointmentOwner: actor && appointedFor(model, t, actor.id) ? owner : null, implementer: t.meta.implementer, claimant: d.claim?.actor.id ?? null,
     // No role default and no task naming a po, owner or coordinator: the first setup has not happened (role-default's test).
     unroled: model.unroled ??= !Object.keys(model.defaults ?? {}).length && ![...model.tasks.values()].some((x) => x.meta.po || x.meta.owner || x.meta.coordinator),
     waits: gate('IMPLEMENTING')?.reasons.find((r) => r.startsWith('dependency')) ?? null, openTask: d.open.task.length > 0, advice: d.advice?.length ?? 0, openCode: d.open.code.length > 0,
@@ -2778,7 +2779,7 @@ const commands = {
     const d = model.derived(t.id);
     const size = sizeOf(t, model.hb);
     // owner: the owner in force (the field, else the project's owner default), beside the raw field in meta.
-    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, owner: ownerOf(model, t) || null, coordinators: [...new Set((model.receipts.get('*') ?? []).filter((r) => r.type === 'appointment').map((r) => r.delegate).filter((id) => coordinatorFor(model, t, id)))], sections: t.sections, derived: d, size, raw: t.raw, ...((decisions) => decisions.length ? { interpretations: decisions } : {})(countedReceipts(model, t.id).valid.filter((r) => r.type === 'interpretation' && r.taskVersion === t.version)) }, () => `${t.raw}\n${t.id} ${d.stage}\n${linkText(d)}${gateText(d)}`);
+    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, owner: ownerOf(model, t) || null, coordinators: [...new Set((model.receipts.get('*') ?? []).filter((r) => r.type === 'appointment').map((r) => r.delegate).filter((id) => appointedFor(model, t, id)))], sections: t.sections, derived: d, size, raw: t.raw, ...((decisions) => decisions.length ? { interpretations: decisions } : {})(countedReceipts(model, t.id).valid.filter((r) => r.type === 'interpretation' && r.taskVersion === t.version)) }, () => `${t.raw}\n${t.id} ${d.stage}\n${linkText(d)}${gateText(d)}`);
   },
 
   // Prepare an object only; the host pushes it together with the integration ref under leases.

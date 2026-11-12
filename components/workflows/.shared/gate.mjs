@@ -408,39 +408,70 @@ function ledgerVerifyReceipt(project, task, run) {
   return null;
 }
 
+// The per-check validation both host sources share: one passing record per configured check, in order, under the
+// contract's execution and time limit, with its retained output under host-checks/<run> still matching its hash.
+// Checks with their source files are returned for copying; null when any record fails.
+function keptChecks(project, run, supply, contract) {
+  const list = Object.entries(contract.checks);
+  if (!Array.isArray(supply) || supply.length !== list.length) return null;
+  const checks = [];
+  for (const [i, [checkName, command]] of list.entries()) {
+    const h = supply[i];
+    if (!h || h.name !== checkName || JSON.stringify(h.command) !== JSON.stringify(command) || h.exitCode !== 0
+      || !Number.isInteger(h.durationMs) || h.durationMs < 0 || h.durationMs > contract.execution.limitSeconds * 1000
+      || typeof h.output !== 'string' || typeof h.outputSha256 !== 'string'
+      || !['node', 'platform', 'arch', 'limitSeconds'].every((k) => h.execution?.[k] === contract.execution[k])) return null;
+    const file = path.resolve(project, h.output);
+    if (path.dirname(file) !== path.join(project, '.harness/integration/host-checks', run) || !logEvidence(file)) return null;
+    const bytes = fs.readFileSync(file);
+    if (sha256(bytes) !== h.outputSha256) return null;
+    checks.push({ name: checkName, exitCode: 0, timedOut: false, log: `${sha256(checkName).slice(0, 16)}.log`, sha256: sha256(bytes), durationMs: h.durationMs, logFile: file });
+  }
+  return checks;
+}
+
 // The host checks of a finished integration whose updated candidate is now the baseline (DH-678). The journal is an
 // index only: it counts only when the ledger's verify receipt records the same candidate and equal checks, and every
-// retained output still hashes to its record. Checks with their source files are returned for copying.
+// retained output still hashes to its record.
 function integrationEvidence(project, contract, baseline) {
   const folder = path.join(project, '.harness/integration');
   if (!fs.existsSync(folder)) return null;
-  const list = Object.entries(contract.checks);
   for (const name of fs.readdirSync(folder)) {
     if (!/^[\w-]+\.json$/.test(name)) continue;
     try {
       const j = readJson(path.join(folder, name));
       if (j?.v !== 1 || j.phase !== 'done' || j.candidate !== baseline || j.release !== contract.release || JSON.stringify(j.checks) !== JSON.stringify(contract.checks)) continue;
       if (typeof j.run !== 'string' || !/^[\w-]+$/.test(j.run) || typeof j.task !== 'string' || !/^[A-Za-z0-9._-]+$/.test(j.task)) continue;
-      const supply = j.hostChecks;
-      if (!Array.isArray(supply) || supply.length !== list.length) continue;
-      const checks = [];
-      for (const [i, [checkName, command]] of list.entries()) {
-        const h = supply[i];
-        if (!h || h.name !== checkName || JSON.stringify(h.command) !== JSON.stringify(command) || h.exitCode !== 0
-          || !Number.isInteger(h.durationMs) || h.durationMs < 0 || h.durationMs > contract.execution.limitSeconds * 1000
-          || typeof h.output !== 'string' || typeof h.outputSha256 !== 'string'
-          || !['node', 'platform', 'arch', 'limitSeconds'].every((k) => h.execution?.[k] === contract.execution[k])) break;
-        const file = path.resolve(project, h.output);
-        if (path.dirname(file) !== path.join(folder, 'host-checks', j.run) || !logEvidence(file)) break;
-        const bytes = fs.readFileSync(file);
-        if (sha256(bytes) !== h.outputSha256) break;
-        checks.push({ name: checkName, exitCode: 0, timedOut: false, log: `${sha256(checkName).slice(0, 16)}.log`, sha256: sha256(bytes), durationMs: h.durationMs, logFile: file });
-      }
-      if (checks.length !== list.length) continue;
+      const checks = keptChecks(project, j.run, j.hostChecks, contract);
+      if (!checks) continue;
       const receipt = ledgerVerifyReceipt(project, j.task, j.run);
-      if (!receipt || receipt.integrated !== baseline || JSON.stringify(receipt.checks) !== JSON.stringify(supply)) continue;
+      if (!receipt || receipt.integrated !== baseline || JSON.stringify(receipt.checks) !== JSON.stringify(j.hostChecks)) continue;
       return { run: j.run, checks };
     } catch { /* an unreadable journal is not evidence */ }
+  }
+  return null;
+}
+
+// The same for a closed lane (DH-721): lane.json exists only once the lane closed. The checks passed on the baseline
+// commit, and at least one landed step that was not given up holds this lane's single verify receipt for it.
+function laneEvidence(project, contract, baseline) {
+  const folder = path.join(project, '.harness/integration/lane');
+  if (!fs.existsSync(folder)) return null;
+  for (const id of fs.readdirSync(folder)) {
+    if (!/^[\w-]+$/.test(id)) continue;
+    try {
+      const lane = readJson(path.join(folder, id, 'lane.json')), r = lane?.result;
+      if (lane?.id !== id || !r || r.head !== baseline || r.release !== contract.release || JSON.stringify(r.checks) !== JSON.stringify(contract.checks) || !Array.isArray(lane.steps)) continue;
+      const checks = keptChecks(project, id, r.records, contract);
+      if (!checks) continue;
+      const given = new Set((lane.givenUp ?? []).map((g) => g.task));
+      const held = lane.steps.slice(0, lane.landedSteps ?? lane.steps.length).some((s) => {
+        if (typeof s?.task !== 'string' || !/^[A-Za-z0-9._-]+$/.test(s.task) || given.has(s.task)) return false;
+        const receipt = ledgerVerifyReceipt(project, s.task, id);
+        return receipt && receipt.integrated === baseline && JSON.stringify(receipt.checks) === JSON.stringify(r.records);
+      });
+      if (held) return { run: id, checks };
+    } catch { /* an unreadable lane record is not evidence */ }
   }
   return null;
 }
@@ -456,10 +487,12 @@ async function groomBaseline(outDir) {
   if (resolved.status !== 0) resolved = git('rev-parse', '--verify', `${ref}^{commit}`);
   if (resolved.status !== 0) die(`groom baseline ${ref} is unavailable`);
   const baseline = resolved.stdout.trim();
-  const tiers = tierConfig(), config = selectedChecks(tiers, 'full');
+  // A tiered project grooms on its quick tier (DH-721); a host pass is a full-tier pass, its contract below.
+  const tiers = tierConfig(), config = tiers ? tiers.quick : selectedChecks(tiers, 'full');
   const budget = fs.existsSync(`${SHARED}/test-budget.json`) ? readJson(`${SHARED}/test-budget.json`) : {};
   const seconds = checkLimit(budget);
-  const contract = { project: fs.realpathSync(runs), checks: config, tiers, execution: executionOf(seconds), release: provenance.release, baseline };
+  const contract = { project: fs.realpathSync(runs), checks: config, tiers, execution: executionOf(seconds), release: provenance.release, baseline, ...(tiers && { tier: 'quick' }) };
+  const hostContract = tiers ? { ...contract, checks: tiers.full, tier: 'full' } : contract;
   const dir = path.join(root, 'groom-baseline');
   fs.mkdirSync(dir, { recursive: true });
   const hash = (f) => sha256(fs.readFileSync(f));
@@ -486,9 +519,10 @@ async function groomBaseline(outDir) {
     const evidence = readEvidence(candidate);
     if (evidence) { reused = { ...evidence, candidate }; break; }
   }
-  // A tier contract includes a baseline setup the integration never ran, so that source is skipped under tiers.
-  const project = reused || tiers ? null : projectCheckout();
-  const integration = project ? integrationEvidence(project, contract, baseline) : null;
+  // The host runs the full tier and no baseline setup, so a tiered project reuses host passes of exactly tiers.full.
+  const project = reused ? null : projectCheckout();
+  const integration = project ? integrationEvidence(project, hostContract, baseline) : null;
+  const lane = project && !integration ? laneEvidence(project, hostContract, baseline) : null;
   let result;
   if (reused) {
     result = {
@@ -498,13 +532,14 @@ async function groomBaseline(outDir) {
     };
     for (const entry of reused.result.checks) fs.copyFileSync(path.join(reused.runDir, 'groom-baseline', entry.log), path.join(dir, entry.log));
     if (result.setup) fs.copyFileSync(path.join(reused.runDir, 'groom-baseline/setup.log'), path.join(dir, 'setup.log'));
-  } else if (integration) {
+  } else if (integration || lane) {
+    const [source, host] = integration ? ['integration', integration] : ['lane', lane];
     result = {
-      contract,
-      checks: integration.checks.map(({ logFile, ...x }) => ({ ...x, origin: { source: 'integration', run: integration.run } })),
-      setup: null, reusedFrom: integration.run, reusedSource: 'integration',
+      contract: hostContract,
+      checks: host.checks.map(({ logFile, ...x }) => ({ ...x, origin: { source, run: host.run } })),
+      setup: null, reusedFrom: host.run, reusedSource: source,
     };
-    for (const entry of integration.checks) fs.copyFileSync(entry.logFile, path.join(dir, entry.log));
+    for (const entry of host.checks) fs.copyFileSync(entry.logFile, path.join(dir, entry.log));
   } else {
     result = { contract, checks: [], setup: null };
     const temp = baselineTemp('hb-groom-baseline-', root);
@@ -531,7 +566,7 @@ async function groomBaseline(outDir) {
         const available = !executable || (executable.includes('/') || executable.includes('\\')
           ? executableFile(path.resolve(worktree, executable))
           : (process.env.PATH ?? '').split(path.delimiter).some((p) => executableFile(path.resolve(worktree, p, executable))));
-        const slot = available ? await admitHeavyCheck(root) : null;
+        const slot = available && !tiers ? await admitHeavyCheck(root) : null; // the quick tier takes no heavy slot
         const load = slot ? loadAverage() : null;
         const t = performance.now();
         const check = available ? await runCheck(`groom-${log}`, command, process.env, seconds, { cwd: worktree, slot }) : { status: null, timedOut: false, stdout: '', stderr: `cannot start ${executable}` };
@@ -568,7 +603,7 @@ async function groomBaseline(outDir) {
   fs.writeFileSync(manifestFile, `${JSON.stringify(result, null, 2)}\n`);
   const digest = hash(manifestFile);
   console.log(`baseline evidence ${digest}`);
-  const unavailable = result.error || result.checks.length !== Object.keys(config).length || result.checks.some((x) => x.exitCode === null || x.timedOut);
+  const unavailable = result.error || result.checks.length !== Object.keys(result.contract.checks).length || result.checks.some((x) => x.exitCode === null || x.timedOut);
   const failures = result.checks.filter((x) => x.exitCode !== 0);
   if (unavailable || failures.some((x) => x.name !== repair) || (repairs.length && (!repair || failures.length !== 1))) {
     const evidence = failures.map((x) => `${x.name} at ${baseline}: ${path.join(dir, x.log)}`).join('; ');
@@ -2248,6 +2283,7 @@ else if (cmd === 'groom-baseline') await groomBaseline(...args);
 else if (cmd === 'groom-baseline-report') {
   const file = path.resolve(args[0], 'groom-baseline/results.json');
   const result = readJson(file);
+  if (result.contract.tier) console.log(`baseline ${result.contract.baseline}: ${result.contract.tier} tier`);
   for (const check of result.checks.filter((x) => x.exitCode !== 0)) console.log(`FAIL ${check.name} at ${result.contract.baseline}: ${path.join(path.dirname(file), check.log)}`);
   if (!result.checks.length) console.log(`baseline ${result.contract.baseline}: no configured checks`);
 }

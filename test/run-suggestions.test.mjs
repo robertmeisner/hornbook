@@ -402,6 +402,7 @@ test('a plain hb run files its suggestions on a later check', () => {
   const s = stage({ suggestions: { implement: TWO, 'final-gate': [{ kind: 'process', change: 'Run checks earlier', evidence: 'step implement' }] } });
   const launch = runNow(s);
   assert.equal(launch.status, 0, launch.stderr);
+  assert.doesNotMatch(launch.stderr, /files git has not committed/);
   assert.equal(read(launch).summary.run, RUN);
   assert.equal(stateOf(s), null);
   assert.deepEqual(filings(s.p), []);

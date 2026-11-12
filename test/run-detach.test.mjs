@@ -402,7 +402,7 @@ describe('the cleanup line when hb cannot check', () => {
     assert.equal(result.cleanup, unconfirmedCleanup(p));
     const line = unconfirmedCleanup(dir);
     const command = line.split('run: ')[1];
-    const resultShell = spawnSync('sh', ['-c', command], { cwd: p, encoding: 'utf8' });
+    const resultShell = spawnSync('sh', ['-c', command], { cwd: p, encoding: 'utf8', windowsHide: true });
     assert.ok([0, 1].includes(resultShell.status), resultShell.stderr);
     assert.equal(fs.existsSync(path.join(p, 'injected')), false);
   });

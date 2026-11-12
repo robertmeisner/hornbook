@@ -449,9 +449,13 @@ const keyOf = (config, { release = 'release', seconds = 30 } = {}) => sha(JSON.s
 }));
 const lockOf = (config, options) => path.join(sharedFolder, `${keyOf(config, options)}.lock`);
 const resultOf = (config, options) => path.join(sharedFolder, `${keyOf(config, options)}.result`);
-const until = async (condition) => {
-  for (let i = 0; i < 1500 && !condition(); i++) await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.ok(condition(), 'timed out waiting for a condition');
+// Waits for the condition, with no time cap: it fails at once when every groom it waits on has exited without it
+// (a call with no grooms waits for the condition alone, and the test runner's own timeout bounds it).
+const until = async (condition, ...grooms) => {
+  while (!condition()) {
+    assert.ok(!grooms.length || grooms.some((g) => g.child.exitCode === null && g.child.signalCode === null), 'the grooms exited before the condition held');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
 };
 // A groom started in the background; the shared result is kept for the default window and the notes come every 100 ms.
 function start(config, { env = {}, ...options } = {}) {
@@ -470,10 +474,10 @@ async function groom(config, options) {
 }
 const settled = async (g) => ({ ...g, proc: await g.done, result: fs.existsSync(g.file) ? json(g.file) : null });
 // A check that counts its runs; its first run waits until the test opens it and, with failFirst, then fails.
-function gated(tag, { failFirst = false } = {}) {
+function gated(tag, { failFirst = false, limitMs = 30000 } = {}) {
   const open = path.join(tmp, `open-${tag}`), seen = path.join(tmp, `seen-${tag}`);
   const code = `const fs=require("fs");const first=!fs.existsSync(${JSON.stringify(seen)});fs.appendFileSync(${JSON.stringify(seen)},"x");fs.appendFileSync(${JSON.stringify(counter)},"x");`
-    + `if(first){const t=Date.now();while(!fs.existsSync(${JSON.stringify(open)})&&Date.now()-t<30000)Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,20);${failFirst ? 'process.exit(1);' : ''}}`;
+    + `if(first){const t=Date.now();while(!fs.existsSync(${JSON.stringify(open)})&&Date.now()-t<${limitMs})Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,20);${failFirst ? 'process.exit(1);' : ''}}`;
   return { config: { check: [process.execPath, '-e', code] }, seen, release: () => fs.writeFileSync(open, '') };
 }
 const logsMatch = (g) => g.result.checks.every((x) => hash(path.join(g.art, 'groom-baseline', x.log)) === x.sha256);
@@ -563,30 +567,39 @@ test('a lock whose owner is gone is taken over by exactly one of two contenders;
   const owner = { run: 'gone', pid: dead.pid, start: processStart(dead.pid) };
   const exited = new Promise((resolve) => dead.once('exit', resolve));
   dead.kill('SIGKILL'); await exited;
-  const c = gated('stale');
-  fs.mkdirSync(lockOf(c.config), { recursive: true }); write(path.join(lockOf(c.config), 'owner.json'), owner);
+  // The check limit is far past any real run, so a slow start under load cannot overrun it.
+  const seconds = 600;
+  const c = gated('stale', { limitMs: seconds * 1000 });
+  fs.mkdirSync(lockOf(c.config, { seconds }), { recursive: true }); write(path.join(lockOf(c.config, { seconds }), 'owner.json'), owner);
   const before = count();
-  const [a, b] = [start(c.config), start(c.config)];
-  await until(() => fs.existsSync(c.seen) && fs.existsSync(path.join(lockOf(c.config), 'owner.json')) && json(path.join(lockOf(c.config), 'owner.json')).run !== 'gone');
-  const holder = json(path.join(lockOf(c.config), 'owner.json')).run;
+  const [a, b] = [start(c.config, { seconds }), start(c.config, { seconds })];
+  const ownerFile = path.join(lockOf(c.config, { seconds }), 'owner.json');
+  await until(() => fs.existsSync(c.seen) && fs.existsSync(ownerFile) && json(ownerFile).run !== 'gone', a, b);
+  const holder = json(ownerFile).run;
   const [winner, waiter] = holder === a.id ? [a, b] : [b, a];
-  await until(() => waits(waiter, winner.id) >= 1);
+  await until(() => waits(waiter, winner.id) >= 1, waiter);
   c.release();
   const [won, waited] = [await settled(winner), await settled(waiter)];
   assert.equal(won.proc.status, 0, won.proc.stderr); assert.equal(waited.proc.status, 0, waited.proc.stderr);
   assert.equal(count(), before + 1);
   assert.equal(won.result.reusedSource, undefined);
   assert.equal(waited.result.reusedSource, 'sibling'); assert.equal(waited.result.reusedFrom, winner.id);
-  assert.equal(fs.existsSync(path.join(sharedFolder, `${keyOf(c.config)}.takeover`)), false);
+  assert.equal(fs.existsSync(path.join(sharedFolder, `${keyOf(c.config, { seconds })}.takeover`)), false);
 
-  // A live owner, or one whose owner file is missing, is never taken over: the groom waits for the limit (2 s), then runs alone.
+  // A live owner, or one whose owner file is missing, is never taken over: the groom waits for the limit, which the
+  // injected clock reaches by the test writing it to the clock file, then runs alone.
+  const clockFile = path.join(tmp, 'groom-clock');
   for (const live of [true, false]) {
     const config = { check: [...command, `limit-${live}`] };
-    const lock = lockOf(config, { seconds: 2 });
+    const lock = lockOf(config);
     fs.mkdirSync(lock, { recursive: true });
     if (live) write(path.join(lock, 'owner.json'), { run: 'live', pid: process.pid, start: processStart(process.pid) });
+    fs.rmSync(clockFile, { force: true });
     const n = count();
-    const g = await groom(config, { seconds: 2, env: { HB_TEST_GROOM_MARGIN_MS: '0' } });
+    const running = start(config, { env: { HB_TEST_GROOM_MARGIN_MS: '0', HB_TEST_GROOM_CLOCK_FILE: clockFile } });
+    await until(() => running.stderr().includes(live ? 'waiting for run live,' : 'waiting for run unknown,'), running);
+    fs.writeFileSync(clockFile, String(30 * 1000));
+    const g = await settled(running);
     assert.equal(g.proc.status, 0, g.proc.stderr);
     assert.equal(g.result.reusedSource, undefined);
     assert.equal(count(), n + 1);

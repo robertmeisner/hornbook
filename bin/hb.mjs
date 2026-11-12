@@ -78,9 +78,10 @@ const USAGE = `hb <command> [--project dir] [--help]
   run --adopt <run-id> --as host:name   adopt an ownerless terminal harness-task run into a new
     Archon run on the same worktree; the original run stays as it was
   run --wait <run-id> --as host:name    wait until the run pauses or ends, then record its receipts
-  run --check <run-id> --as host:name   re-check a paused or finished run and record its receipts;
+  run --check <run-id> --as host:name [--reverify]   re-check a paused or finished run and record its receipts;
     a run still going is reported as running and nothing is recorded; an adopted run
-    reports its continuation
+    reports its continuation; a run recorded as passed whose worktree was given back
+    is only read (nothing is written); --reverify verifies it again
   run harness-adjudicate|harness-recheck --task ID [--subject task|code] [--head SHA] --as host:name
     propose dispositions or a recheck; records nothing
   run --check <run-id> --as host:name [--digest sha256]
@@ -212,7 +213,7 @@ const HELP = {
   deliver: 'hb deliver <task> --as host:name [--admission text]',
   lane: 'hb lane prep <task>... | hb lane check | hb lane land --as host:name | hb lane status [--json] | hb lane drop [--give-up <task> --as host:name] | hb lane split [<task>...]',
   pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K]',
-  run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name | hb run --wait <run-id> --as host:name | hb run --check <run-id> --as host:name [--digest sha256] | hb run --cancel <run-id>',
+  run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name | hb run --wait <run-id> --as host:name | hb run --check <run-id> --as host:name [--digest sha256 | --reverify] | hb run --cancel <run-id>',
   guide: 'hb guide',
   ui: 'hb ui [--port n]',
   brief: 'hb brief [--json] [--no-fetch] [--now <iso>] [--as host:name]',
@@ -280,7 +281,7 @@ try {
       days: { type: 'string' }, end: { type: 'string' }, project: { type: 'string' }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
       locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' }, claimed: { type: 'boolean' },
       detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, 'recover-launch': { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
-      port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
+      port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
       preflight: { type: 'boolean' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' },
       builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' },
       'give-up': { type: 'string' },
@@ -466,6 +467,16 @@ function retire(r) {
   catch (e) { console.error(`run ${r.run.slice(0, 8)}: its worktree was not retired (${e.message.split('\n')[0]}); hb clean lists it`); }
 }
 
+const READ_ONLY = (run) => `recorded verdict shown as it stands; nothing was checked or written (the worktree was given back after the pass); verify it again with: hb run --check ${run} --reverify --as <you>`;
+// After a groom: the read-only check, and where its proposal and split drafts are (the final round's folder in the run's artifacts).
+function groomNext(r, actor) {
+  if (r.workflow !== 'harness-groom' || r.verdict !== 'passed' || !r.artifacts) return;
+  const rounds = path.join(r.artifacts, 'rounds');
+  const last = (exists(rounds) ? fs.readdirSync(rounds).filter((n) => /^[1-9]\d*$/.test(n) && exists(path.join(rounds, n, 'round.json'))).map(Number).sort((a, b) => a - b).at(-1) : null) ?? null;
+  console.error(`next: to see this groom again, a read-only check: hb run --check ${r.run} --as ${actor ?? '<you>'}`);
+  console.error(`next: its proposal.md and split/ drafts are in ${last === null ? path.join(r.artifacts, 'rounds') : path.join(rounds, String(last))}`);
+}
+
 const commands = {
   host() {
     if (args.length !== 1 || args[0] !== 'import') throw new Error('usage: hb host import [--path source] [--check run-id]');
@@ -647,14 +658,14 @@ const commands = {
     const actor = opts.as ?? process.env.HB_ACTOR;
     const given = (k) => opts[k] !== undefined;
     if (opts.cancel !== undefined) {
-      if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'head', 'task', 'branch', 'no-worktree', 'reconcile', 'close', 'recover-launch', 'preflight', 'resume', 'adopt'].some(given)) throw new Error('--cancel takes only a run id');
+      if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'head', 'task', 'branch', 'no-worktree', 'reconcile', 'reverify', 'close', 'recover-launch', 'preflight', 'resume', 'adopt'].some(given)) throw new Error('--cancel takes only a run id');
       return show(await cancelDetached(project, opts.cancel));
     }
     if (opts.resume !== undefined && opts.adopt !== undefined) throw new Error('--resume and --adopt are different recoveries; give one');
     const recovery = opts.resume !== undefined ? 'resume' : opts.adopt !== undefined ? 'adopt' : null;
     if (recovery) {
       const runId = opts[recovery];
-      if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'task', 'branch', 'no-worktree', 'reconcile', 'close', 'recover-launch', 'preflight', recovery === 'resume' ? 'adopt' : 'resume'].some(given)) {
+      if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'task', 'branch', 'no-worktree', 'reconcile', 'reverify', 'close', 'recover-launch', 'preflight', recovery === 'resume' ? 'adopt' : 'resume'].some(given)) {
         throw new Error(`--${recovery} takes only a run id and --as, not a workflow or another run flag`);
       }
       if (!actor) throw new Error(`--${recovery} <run-id> needs --as host:name: the active claimant whose run is continued`);
@@ -669,17 +680,18 @@ const commands = {
     if (opts.detach && ['check', 'wait', 'digest', 'preflight'].some(given)) throw new Error('--detach starts a new run; it goes with neither --check, --wait, --digest nor --preflight');
     if (opts.preflight && ['check', 'wait', 'digest'].some(given)) throw new Error('--preflight reports before a run starts; it goes with none of --check, --wait or --digest');
     if (opts.wait !== undefined) {
-      const bad = ['check', 'digest', 'subject', 'head', 'task', 'branch', 'no-worktree'].filter(given);
+      const bad = ['check', 'digest', 'reverify', 'subject', 'head', 'task', 'branch', 'no-worktree'].filter(given);
       if (bad.length) throw new Error(`--wait <run-id> does not go with ${bad.map((k) => `--${k}`).join(', ')}`);
       if (!actor) throw new Error('--wait <run-id> needs --as host:name: the actor its receipts are recorded as');
     }
     if (opts.digest !== undefined && !opts.check) throw new Error('--digest goes with --check <run-id>');
     if (opts.reconcile && !opts.check) throw new Error('--reconcile goes with --check <run-id>');
     if (opts.close && !opts.check) throw new Error('--close goes with --check <run-id>');
+    if (opts.reverify && !opts.check) throw new Error('--reverify goes with --check <run-id>');
     if (opts.subject !== undefined && opts.check) throw new Error('--subject goes with a new run; --check takes the subject from the run');
     if (opts.head !== undefined && opts.check) throw new Error('--head goes with a new run; --check takes the captured head from the run');
     if (opts['recover-launch'] !== undefined) {
-      if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'head', 'task', 'branch', 'no-worktree', 'reconcile', 'close', 'preflight'].some(given)) throw new Error('--recover-launch takes only a launch id and --as');
+      if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'head', 'task', 'branch', 'no-worktree', 'reconcile', 'reverify', 'close', 'preflight'].some(given)) throw new Error('--recover-launch takes only a launch id and --as');
       return show(recoverLaunch(project, opts['recover-launch'], actor, () => archonJson(project, ['workflow', 'runs', '--limit', '1000'])));
     }
     if (opts.preflight) {
@@ -704,7 +716,7 @@ const commands = {
       return show(started);
     }
     const r = opts.wait !== undefined ? await waitRun(project, opts.wait, actor)
-      : await checkRun(project, opts.check, actor, { digest: opts.digest, reconcile: opts.reconcile, close: opts.close });
+      : await checkRun(project, opts.check, actor, { digest: opts.digest, reconcile: opts.reconcile, close: opts.close, reverify: opts.reverify });
     if (opts.check && opts.json && opts.close) return show({ ...r, actionable: { blockers: [], next_action: null, references: r.run ? [{ kind: 'run', value: r.run }] : [] } });
     if (opts.check && opts.json) {
       const reference = { kind: 'run', value: r.artifacts && exists(path.join(r.artifacts, 'run-record.json')) ? `${r.run}:run-record.json` : r.run };
@@ -729,6 +741,7 @@ const commands = {
         ...(r.proposal && { proposal: { text: r.proposal.bytes.toString('utf8'), digest: r.proposal.digest, ...(r.proposal.by && { by: r.proposal.by }) } }),
         actionable: { blockers, next_action, references } };
       show(summary);
+      if (r.readOnly) return console.error(READ_ONLY(r.run));
       if (r.verdict !== 'running' && r.tokens) {
         console.error(stepTable(r.tokens));
         if (r.retrospective?.line) console.error(r.retrospective.line);
@@ -784,6 +797,7 @@ const commands = {
       return;
     }
     show(summary);
+    if (r.readOnly) { console.error(READ_ONLY(r.run)); return groomNext(r, actor); }
     suggestionsTo((line) => console.log(line));
     if (r.recorded?.unchanged) console.error(`already recorded: run ${r.run} was recorded before; this call added nothing`);
     costs();
@@ -797,6 +811,7 @@ const commands = {
     if (r.verdict === 'paused') console.log(`paused: open the run in hb ui, then run hb run --check ${r.run} --as <you>`);
     else if (r.verdict !== 'passed') process.exitCode = 1;
     // The recorded task's next step for this actor, as every write words it; on stderr, so stdout keeps the run's JSON.
+    groomNext(r, actor);
     if (r.recorded?.task && actor) {
       try { for (const s of taskScript(project, ['next-step', r.recorded.task, '--no-fetch', '--as', actor, '--json']).steps) for (const l of s.lines) console.error(`next: ${l}`); } catch { /* advice only */ }
     }

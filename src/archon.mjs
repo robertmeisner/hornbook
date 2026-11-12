@@ -334,6 +334,13 @@ export function failedCheckDetails(workflow, nodes, artifacts) {
       ? line(r.failureDetail, 174) : r.exitCode === null ? 'no exit status; output unavailable' : `exit code ${r.exitCode}; output unavailable`}`);
 }
 
+// DH-732: a run recorded as passed on this working path was verified while its worktree existed; hb gives the worktree back
+// afterwards (retire), so a later look at it must not read the missing folder as a problem.
+function passedBefore(artifacts, wt) {
+  const before = readJson(path.join(artifacts, 'run-record.json'), null);
+  return before?.verdict === 'passed' && typeof wt === 'string' && before.workingPath === wt;
+}
+
 export function verifyRun(project, runId, workflow, { surfaces = true, actor } = {}) {
   const detail = archonJson(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS);
   const artifacts = runArtifacts(detail, runId);
@@ -365,7 +372,7 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor } =
         if (!exists(file) || hashFile(file) !== h) problems.push(`surface changed in run: ${f}`);
       }
       for (const f of surfaceFiles(wt, ledger)) if (!ledger.files[f] && !ledger.preexisting?.[f]) problems.push(`surface changed in run: ${f}`);
-    } else problems.push(`worktree ${wt} is gone; surfaces not verified`);
+    } else if (!passedBefore(artifacts, wt)) problems.push(`worktree ${wt} is gone; surfaces not verified`);
     problems.push(...verifyReused(ledger));
   }
   if (workflow === 'harness-task' && detail.status !== 'paused') {
@@ -1650,7 +1657,12 @@ async function recordPieces(project, runId, workflow, { actor, trustedId, messag
       return { result: { ...record, recorded }, record, retro: true, stepsError: stepRows(project, record),
         suggestions: finalRun(record) ? fileSuggestions(project, record, { runTask: filer(project, filingExec) }) : null };
     }
-    const recorded = !records || record.status === 'paused' ? null : recordRun(project, record, actor, trustedId, message);
+    // A passed record is read as it stands only once its delivery and receipts are recorded; an unfinished one is marked, so
+    // the plain check that the delivery refusal names still retries it.
+    const unfinished = (why) => { if (record.artifacts && exists(record.artifacts)) writeJsonAtomic(path.join(record.artifacts, 'run-record.json'), { ...record, unfinished: why }); };
+    let recorded = null;
+    try { recorded = !records || record.status === 'paused' ? null : recordRun(project, record, actor, trustedId, message); } catch (e) { unfinished('receipts not recorded'); throw e; }
+    if (recorded?.delivery?.outcome === 'refused' || recorded?.refused) unfinished('delivery or receipts refused');
     return { result: { ...record, recorded }, record, retro: true, stepsError: stepRows(project, record),
         suggestions: finalRun(record) ? fileSuggestions(project, record, { runTask: filer(project, filingExec) }) : null };
   }, lock);
@@ -1688,7 +1700,7 @@ async function settle(project, runId, ms = 60000) {
 // record lock, the lock recovery also takes: a check cannot record a run while a continuation is starting, and a
 // continuation cannot start under a check that is recording. The retrospective runs after the lock is released, so its
 // filing call never holds up a recovery.
-export async function checkRun(project, runId, actor, { digest, reconcile, close, lock, filingExec } = {}) {
+export async function checkRun(project, runId, actor, { digest, reconcile, close, reverify, lock, filingExec } = {}) {
   const settled = await withRecordLock(project, runId, async () => {
     const detail = archonJson(project, ['workflow', 'get', runId], STATUS_READ_MS);
     if (reconcile && detail.workflow_name !== INTEGRATE) throw new Error(`--reconcile applies only to ${INTEGRATE} runs; ${runId} is ${detail.workflow_name}`);
@@ -1708,6 +1720,13 @@ export async function checkRun(project, runId, actor, { digest, reconcile, close
         message: `hb: run ${runId} was adopted by run ${continuedAs}; check that run with: hb run --check ${continuedAs} --as ${actor}` } };
     }
     if (detail.workflow_name === INTEGRATE) return { result: await finishIntegrate(project, runId, actor, { reconcile }) };
+    // A run recorded as passed whose worktree hb gave back is only read: a second verification has nothing to compare and
+    // would record nothing new. --reverify verifies it again; a record marked unfinished (delivery refused, receipts not recorded) is checked as before.
+    if (!reverify && digest === undefined && !reconcile && detail.workflow_name !== ADJUDICATE && detail.workflow_name !== RECHECK) {
+      const artifacts = runArtifacts(archonJson(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS), runId);
+      const stored = readJson(path.join(artifacts, 'run-record.json'), null);
+      if (stored?.verdict === 'passed' && !stored.unfinished && stored.run === runId && stored.workingPath && !exists(stored.workingPath)) return { result: { ...stored, recorded: null, readOnly: true } };
+    }
     // The task to deliver comes from Archon's record of the run message hb built, not from a file inside the run.
     const trustedId = String(detail.user_message ?? '').trim().match(/^Backlog task (\S+) /)?.[1] ?? null;
     return { pieces: await recordPieces(project, runId, detail.workflow_name, { actor, trustedId, message: detail.user_message, digest, lock, filingExec }) };

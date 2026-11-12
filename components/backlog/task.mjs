@@ -925,7 +925,7 @@ function stepView(model, id, actor) {
   if (d.stage === 'DONE') try { nextReady = proposeSet(model, null, 1, parallelSettings(model.hb)).tasks[0]?.id ?? null; } catch { /* the proposal is advice only */ }
   return {
     id, stage: d.stage, paused: d.condition === 'PAUSED', children: model.children.get(id) ?? [], actor: actor?.id ?? null, roles, via, lead, canResume,
-    po: t.meta.po, owner, coordinator: t.meta.coordinator, appointmentOwner: actor && (model.receipts.get('*') ?? []).some((r) => r.type === 'appointment' && r.delegate === actor.id && coordinatorFor(model, t, actor.id)) ? owner : null, implementer: t.meta.implementer, claimant: d.claim?.actor.id ?? null,
+    po: t.meta.po, owner, coordinator: t.meta.coordinator, appointmentOwner: actor && delegated(all.filter((r) => r.type === 'appointment' || (r.type === 'delegation' && r.role === 'owner')), 'coordinator', actor, tw) ? owner : null, implementer: t.meta.implementer, claimant: d.claim?.actor.id ?? null,
     // No role default and no task naming a po, owner or coordinator: the first setup has not happened (role-default's test).
     unroled: model.unroled ??= !Object.keys(model.defaults ?? {}).length && ![...model.tasks.values()].some((x) => x.meta.po || x.meta.owner || x.meta.coordinator),
     waits: gate('IMPLEMENTING')?.reasons.find((r) => r.startsWith('dependency')) ?? null, openTask: d.open.task.length > 0, advice: d.advice?.length ?? 0, openCode: d.open.code.length > 0,
@@ -1000,7 +1000,8 @@ function startOf(model, actor) {
     build: views.filter((v) => v.stage === 'READY' && v.roles.has('implementer') && claimable(v)).length,
     // Only delegations that count on an open task: made by the role's human holder (delegated()).
     delegations: [...new Set(views.flatMap((v) => [...v.via]))],
-    delegators: Object.fromEntries(['po', 'owner', 'coordinator'].map((role) => [role, [...new Set(views.filter((v) => v.via.has(role)).map((v) => role === 'coordinator' && v.appointmentOwner ? v.appointmentOwner : v[role]))]]).filter(([, names]) => names.length)),
+    delegators: Object.fromEntries(['po', 'owner', 'coordinator'].map((role) => [role, [...new Set(views.filter((v) => v.via.has(role) && !(role === 'coordinator' && v.appointmentOwner)).map((v) => v[role]))]]).filter(([, names]) => names.length)),
+    appointmentOwners: [...new Set(views.map((v) => v.appointmentOwner).filter(Boolean))],
     defaults: ['coordinator', 'po', 'owner'].filter((role) => defaults[role] === actor.id),
   };
   const [first] = mine;
@@ -1098,6 +1099,7 @@ function settingNote(opts, actor, key, admitted) {
 const ROLE_NAME = { po: 'product owner', owner: 'owner', coordinator: 'coordinator' };
 const whoText = (r) => [
   r.coordinator && `coordinator of ${r.coordinator} open task(s)`, r.po && `PO of ${r.po}`, r.owner && `owner of ${r.owner}`,
+  ...(r.appointmentOwners?.length ? [`coordinator by owner-backed appointment of ${r.appointmentOwners.join(', ')}`] : []),
   ...Object.entries(r.delegators ?? {}).map(([role, names]) => `${ROLE_NAME[role]} by delegation of ${names.join(', ')}`),
   r.defaults?.length && `the default ${r.defaults.join(', ')} of new tasks`,
   r.claims.length && `holds the claim on ${r.claims.join(', ')}`,
@@ -2647,7 +2649,7 @@ const commands = {
   'scope-change'(opts) { control(opts, 'scope-change', { reason: opts.reason, regrill: !!opts.regrill, channel: opts.channel }); },
   'appoint-coordinator'(opts) {
     const scope = opts._[0], actor = makeActor(opts, call.env);
-    if (!scope || !opts.delegate || typeof opts.channel !== 'string' || !opts.channel.trim()) throw refuse('appoint-coordinator needs scope, --delegate and --channel');
+    if (!scope || !/^[a-z]+:\S+$/.test(opts.delegate ?? '') || typeof opts.channel !== 'string' || !opts.channel.trim()) throw refuse('appoint-coordinator needs scope, --delegate and --channel');
     write(opts, actor, (model) => {
       const scopedOwner = scope === '*' ? null : ownerOf(model, task(model, scope));
       const proof = [...(model.receipts.get('*') ?? []), ...(scope === '*' ? [] : model.receipts.get(scope) ?? [])].find((r) =>

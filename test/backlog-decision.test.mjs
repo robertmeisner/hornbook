@@ -120,8 +120,11 @@ test('owner-backed coordinator appointment preserves a task and refuses unauthor
   assert.deepEqual(after.meta, before.meta);
   assert.deepEqual(after.derived.claim, before.derived.claim);
   assert.deepEqual(after.coordinators, ['codex:deputy']);
+  assert.match(call(['start', '--as', 'codex:deputy'], 'codex:deputy').stdout, /coordinator by owner-backed appointment of human:robert/);
   assert.ok(after.derived.ignored.some((r) => r.receipt.endsWith('unauthorized-goal-fit.json')));
   assert.equal(call(['goal-fit', 'DH-1', 'yes', 'G1: delivery'], 'codex:deputy').status, 0);
+  assert.equal(appoint('DH-1', 'codex:direct', 'human:robert').status, 0);
+  assert.ok(show().coordinators.includes('codex:direct'));
 });
 
 

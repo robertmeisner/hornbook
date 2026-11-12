@@ -206,3 +206,18 @@ describe('hb run with harness-adjudicate', () => {
     assert.deepEqual(task(p, ['findings', 'DH-1', '--subject', 'code', '--json']).findings, []);
   });
 });
+
+
+test('an owner-appointed coordinator confirms a code adjudication for another claimant', () => {
+  const { project: p } = fixtures.tasks(1);
+  grill(p, [{ id: 'F0', severity: 'blocker', text: 'scope' }]);
+  toReview(p, [{ id: 'F1', severity: 'blocker', text: 'code defect' }]);
+  const proposal = propose(p, 'code', 'appointed-code');
+  const actor = 'codex:appointed';
+  assert.match(confirm(p, proposal, actor, { subject: 'code', fail: true }), /not the coordinator/);
+  task(p, ['delegate', 'DH-1', '--role', 'owner', '--delegate', actor, '--channel', 'chat: delegated'], { as: 'human:robert' });
+  task(p, ['appoint-coordinator', 'DH-1', '--delegate', actor, '--channel', 'chat: appointed'], { as: actor });
+  confirm(p, proposal, actor, { subject: 'code' });
+  assert.equal(status(p).open.code.length, 0);
+  assert.equal(status(p).claim.actor.id, 'codex:w1');
+});

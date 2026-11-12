@@ -10,6 +10,7 @@ import { listRuns, pump } from '../src/pump.mjs';
 import { brief, briefText, noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT, NO_START, OLDER_RELEASE, POINTER_LINES, recentRuns, recentText } from '../src/brief.mjs';
 import { changesText, countLine, hbId, projectsList, projectsText, readingList, releaseChanges, startChanges, startScreen, thisHb, touchProject } from '../src/changes.mjs';
 import { activatedAt, agentSession, coordinatorOf, lastMark, markOriented, orientation, readSession, readsOnly, releaseGate, wayOut } from '../src/session.mjs';
+import { finishingLine, runsInProgress } from '../src/activation.mjs';
 import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
 import { recoverLaunch } from '../src/integrate.mjs';
 import { laneCheck, laneDrop, laneLand, lanePrep, laneSplit, laneStatus } from '../src/lane.mjs';
@@ -361,10 +362,13 @@ function changesPlan() {
   try { return { before, change: startChanges(project, { since: before?.release ?? null }) }; } catch (e) { return { before, error: e.message.split('\n')[0] }; }
 }
 
-// After an activation: what the release changed for agents (hb changes prints it again).
+// After an activation: what the release changed for agents (hb changes prints it again), and how many runs still finish
+// on the release they started on (nothing when none, or when Archon's run list cannot be read).
 function afterActivation(write) {
   try { for (const line of changesText(releaseChanges(project)).split('\n')) write(line); }
   catch (e) { write(`hb: what this release changed cannot be listed (${e.message.split('\n')[0]}); run hb changes`); }
+  const n = runsInProgress(project);
+  if (n > 0) write(finishingLine(n, readActive(project).release));
 }
 
 if (cmd && !opts.version && !noHarnessProject(project)) orientationGate(project, cmd, args, opts);

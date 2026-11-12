@@ -59,6 +59,18 @@ export function launchesInProgress(project) {
 // pass. With no active release or no installed Archon, hb has started no run from this project and there is nothing
 // to ask. A running record whose owner process on this machine is gone is a leftover and holds nothing.
 export function activationBlockers(project, { list } = {}) {
+  const { held, unreadable } = scanRuns(project, { list });
+  return { held, unreadable };
+}
+
+// How many of this project's runs are running or paused (the runs activationBlockers reads, with its this-project filter
+// and leftover exclusion), or null when the list cannot be read: hb says how many finish on the release they started on.
+export function runsInProgress(project, { list } = {}) {
+  const { count, unreadable } = scanRuns(project, { list });
+  return unreadable === null && count !== null ? count : null;
+}
+
+function scanRuns(project, { list } = {}) {
   const held = launchesInProgress(project).map(({ name, pid }) => `a run is being launched by process ${pid} and Archon has not named it yet (log: .harness/${name}). Look at that log: run this command again once it names the run or the process has ended; if the launch is stuck, end process ${pid}; if that process is not an hb launch, the log is left from an old launch, so move it out of .harness`);
   let listing = null;
   if (list) { try { listing = list(); } catch { /* unreadable, below */ } }
@@ -66,30 +78,34 @@ export function activationBlockers(project, { list } = {}) {
     let bin;
     try { bin = archonBin(project); } catch (e) {
       // hb starts runs only through the active release's installed Archon; any other failure is not a pass.
-      if (/^(no active harness|Archon is not installed)/.test(e.message)) return { held, unreadable: null };
-      return { held, unreadable: `the active release's Archon could not be found (${e.message})` };
+      if (/^(no active harness|Archon is not installed)/.test(e.message)) return { held, unreadable: null, count: null };
+      return { held, unreadable: `the active release's Archon could not be found (${e.message})`, count: null };
     }
     // The complete list, as hb clean reads it: an old paused run beyond a short page still holds.
     listing = archonTry(bin, project, ['workflow', 'runs', '--limit', '100000', '--json'], 30000);
   }
-  if (!Array.isArray(listing?.runs)) return { held, unreadable: 'Archon did not answer within 30 seconds, failed, or printed no run list' };
+  if (!Array.isArray(listing?.runs)) return { held, unreadable: 'Archon did not answer within 30 seconds, failed, or printed no run list', count: null };
   const here = real(project);
   // A list Archon could not scope to this project holds every project's runs; only those started from this repository count.
   const common = git(project, 'rev-parse', '--path-format=absolute', '--git-common-dir');
   const checkout = common.ok ? real(path.dirname(common.stdout.trim())) : here;
   const ours = (r) => !listing.scopeFallback || (typeof r.metadata?.workflow_source?.origin === 'string' && real(r.metadata.workflow_source.origin) === checkout);
+  let count = 0;
   for (const r of listing.runs) {
     if (!r || !holding(r.status)) continue;
     const owner = r.metadata?.execution_owner;
     if (r.status !== 'paused' && owner?.host === os.hostname() && gone(owner.pid)) continue;
+    if (ours(r)) count++;
     const state = r.status === 'paused' ? 'paused' : 'in progress';
     if (typeof r.working_path === 'string' && r.working_path && real(r.working_path) === here) held.push(`run ${r.id} (${r.workflow_name}) is ${state} and works in this checkout, not in a worktree of its own, so it is checked against the files an activation replaces`);
     else if (r.workflow_name === INTEGRATE && ours(r)) held.push(`integration run ${r.id} is ${state}, and an integration is finished against the active release`);
   }
   // The listed runs are judged first, so a run that is seen holds even when the list is short.
-  if (listing.runs.length < listing.total) return { held, unreadable: `Archon listed ${listing.runs.length} of ${listing.total} runs` };
-  return { held, unreadable: null };
+  if (listing.runs.length < listing.total) return { held, unreadable: `Archon listed ${listing.runs.length} of ${listing.total} runs`, count };
+  return { held, unreadable: null, count };
 }
+
+export const finishingLine = (n, release) => `${n} run(s) in progress finish on the release each started on; the next run starts on ${release}`;
 
 export const activationRefusal = (held) => `activation refused, nothing written: ${held.join('; ')}. Wait for it to end (hb run --wait <run-id> --as <you>), finish or cancel it (hb run --cancel <run-id>), then run this command again. A run in its own worktree does not hold an activation: it finishes on the release it started on`;
 

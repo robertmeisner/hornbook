@@ -406,7 +406,7 @@ export function laneLand(project, { actor }) {
       // The authority rule of harness-integrate, read from the ledger now and before anything is written.
       const read = () => steps.map((s) => {
         const show = fresh(project, ['show', s.task, '--json']);
-        if (![show.meta.coordinator, show.meta.po].includes(actor)) throw new Error(`${actor} is not the coordinator (${show.meta.coordinator || 'none'}) or PO (${show.meta.po || 'none'}) of ${s.task}; nothing is pushed or recorded`);
+        if (![show.meta.coordinator, show.meta.po, ...(show.coordinators ?? [])].includes(actor)) throw new Error(`${actor} is not the coordinator (${show.meta.coordinator || 'none'}) or PO (${show.meta.po || 'none'}) of ${s.task}; nothing is pushed or recorded`);
         return show;
       });
       let shows = read();
@@ -584,8 +584,8 @@ function giveUpTask(project, lane, task, actor, lines) {
   if (!ACTOR.test(actor ?? '') || actor === 'pool:agents') throw new Error('name who gives the receipt up with --as <host>:<name>');
   const { owed } = owedOf(project, lane, lines);
   if (!owed.includes(task)) throw new Error(`the lane owes no verify receipt to ${task}${owed.length ? `; it owes ${owed.join(' ')}` : ''}`);
-  const { meta } = fresh(project, ['show', task, '--json']);
-  if (![meta.coordinator, meta.po].includes(actor)) throw new Error(`${actor} is not the coordinator (${meta.coordinator || 'none'}) or PO (${meta.po || 'none'}) of ${task}; nothing is given up`);
+  const { meta, coordinators = [] } = fresh(project, ['show', task, '--json']);
+  if (![meta.coordinator, meta.po, ...coordinators].includes(actor)) throw new Error(`${actor} is not the coordinator (${meta.coordinator || 'none'}) or PO (${meta.po || 'none'}) of ${task}; nothing is given up`);
   const s = lane.steps.find((x) => x.task === task);
   const why = lane.partial?.left.find((l) => l.task === task)?.why ?? 'its receipt was not recorded';
   lane.givenUp = [...(lane.givenUp ?? []), { task, by: actor, at: now(), why }];

@@ -568,3 +568,5 @@ The reviewed patch runs from the merge base of the reviewed head and pinned targ
 Task-bound `hb run harness-groom` and `hb run harness-task` accept a run-local message as context. It reaches the drafter or the implementer, reviewer and fixer; accepted repairs follow it in order. It does not change the ledger task or grant authority: current task requirements, exclusions, permissions and explicit restrictions prevail. Conflicts with binding requirements go to the coordinator; old Implementation Notes alone do not bind the run.
 
 For coordinator delivery and recovery, see the [coordinator playbook](components/delivery/skills/hb-delivery/coordinator-playbook.md).
+
+An owner-appointed coordinator can continue existing tasks without changing their contracts: record the explicit appointment with `hb task appoint-coordinator <id|'*'> --delegate <actor> --channel "<appointment and where>" --as <actor>`. An agent may record only itself and needs a human-issued owner delegation covering that scope. The integration target allow-list remains separate; see the [guide](docs/guide.md).

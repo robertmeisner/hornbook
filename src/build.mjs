@@ -270,7 +270,7 @@ export function expandRounds(text, name) {
       n.deps = n.lines.find((l) => /^    depends_on: \[/.test(l))?.match(/\[(.*)\]/)[1].split(',').map((s) => s.trim()).filter(Boolean) ?? [];
       n.root = !n.deps.some((d) => ids.includes(d));
     }
-    const leaves = ids.filter((id) => !inner.some((n) => n.deps.includes(id)));
+    const leaves = ids.filter((id) => !inner.some((n) => n.deps.includes(id) || n.twin?.route === id));
     const twinned = new Set(inner.filter((n) => n.twin).map((n) => n.id));
     const logical = (d) => d.replace(/-r\d+$/, '');
     // After round 1 a twinned node's output is read from the node that ran: the resuming one or its fresh twin.
@@ -301,7 +301,7 @@ export function expandRounds(text, name) {
         emit(`${n.id}-r${r}`, resumed, split && n.twin.resumeValue);
         if (split) emit(`${n.id}-fresh-r${r}`, n.lines.with(n.resume, '    context: fresh'), n.twin.freshValue);
       }
-      out.push(`  - id: ${cycle}-check-r${r}`, `    depends_on: [${[...leaves.filter((l) => !(inner.find((n) => n.id === l).from > r)).map((l) => `${l}-r${r}`), ...(r > 1 ? [`${cycle}-check-r${r - 1}`] : [])].join(', ')}]`,
+      out.push(`  - id: ${cycle}-check-r${r}`, `    depends_on: [${[...leaves.map((l) => `${l}-r${r}`), ...(r > 1 ? [`${cycle}-check-r${r - 1}`] : [])].join(', ')}]`,
         '    trigger_rule: all_done', '    bash: |', ...(guard ? [`      if ! ${guard}; then echo failed; exit 1; fi`] : []),
         `      if ${until}; then echo settled; else echo open; fi`, '');
     }

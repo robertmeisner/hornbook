@@ -381,7 +381,7 @@ test('with check tiers a fresh groom runs the setup and the quick tier only and 
     assert.equal(first.result.contract.tier, 'quick');
     assert.deepEqual(first.result.contract.checks, tiers.quick);
     assert.ok(first.result.setup);
-    assert.match(spawnSync(process.execPath, [gate, 'groom-baseline-report', first.art], { encoding: 'utf8' }).stdout, /quick tier/);
+    assert.match(spawnSync(process.execPath, [gate, 'groom-baseline-report', first.art], { encoding: 'utf8', windowsHide: true }).stdout, /quick tier/);
     record(first);
     const middle = count();
     const second = run(tiers.full, { tiers });
@@ -414,7 +414,7 @@ test('with check tiers an integration or lane pass of tiers.full is reused as th
       assert.equal(r.result.contract.tier, 'full');
       assert.deepEqual(r.result.contract.checks, tiers.full);
       assert.equal(count(), before);
-      assert.match(spawnSync(process.execPath, [gate, 'groom-baseline-report', r.art], { encoding: 'utf8' }).stdout, /full tier/);
+      assert.match(spawnSync(process.execPath, [gate, 'groom-baseline-report', r.art], { encoding: 'utf8', windowsHide: true }).stdout, /full tier/);
       assert.ok(record(r));
       // A full-tier manifest is not chained: the next groom finds the host source itself.
       const next = run(tiers.quick, { tiers });

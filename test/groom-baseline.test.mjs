@@ -3,13 +3,14 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import test from 'node:test';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { TEST_TMP } from './temp-root.mjs';
 import * as archon from '../src/archon.mjs';
 import { hostCheckRecord } from '../src/integrate.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
 import { processStart } from '../components/workflows/.shared/heavy-checks.mjs';
+import { collectLeaks } from './process-leaks.mjs';
 
 const gate = path.resolve('components/workflows/.shared/gate.mjs');
 const hash = (file) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -456,8 +457,7 @@ const resultOf = (config, options) => path.join(sharedFolder, `${keyOf(config, o
 const until = async (condition, ...grooms) => {
   while (!condition()) {
     if (grooms.length && grooms.every((g) => g.child.exitCode !== null || g.child.signalCode !== null)) {
-      const output = await Promise.all(grooms.map((g) => g.done));
-      assert.fail(`the grooms exited before the condition held: ${JSON.stringify(output)}`);
+      assert.fail(`the grooms exited before the condition held: ${JSON.stringify((grooms[0].peers ?? grooms).map((g) => g.output()))}`);
     }
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
@@ -470,7 +470,7 @@ function start(config, { env = {}, prepared, ...options } = {}) {
   child.stdout.on('data', (d) => { stdout += d; });
   child.stderr.on('data', (d) => { stderr += d; });
   const done = new Promise((resolve) => child.on('close', (status) => resolve({ status, stdout, stderr })));
-  return { ...r, child, done, stderr: () => stderr };
+  return { ...r, child, done, stderr: () => stderr, output: () => ({ status: child.exitCode, signal: child.signalCode, stdout, stderr }) };
 }
 async function groom(config, options) {
   const g = start(config, options);
@@ -566,76 +566,123 @@ test('a holder whose check fails or that is stopped shares nothing, releases the
   }
 });
 
-test('a lock whose owner is gone is taken over by exactly one of two contenders; a wait past the limit runs the checks alone', { skip: process.platform !== 'linux' }, async (t) => {
+async function contention({ forceFailure = false, env = {} } = {}) {
   // The check limit is far past any real run, so a slow start under load cannot overrun it.
   const seconds = 600;
-  const c = gated('stale', { limitMs: seconds * 1000 });
-  // Everything the test starts is ended when it ends, whether or not an assertion failed (DH-737). The check gate is opened
-  // first and the two contenders get a bounded time to finish, so each one's check helper and its supervisor end by
-  // themselves; only what is still running after that is ended.
+  const c = gated(forceFailure ? 'stale-forced' : 'stale', { limitMs: seconds * 1000 });
   const contenders = [], started = [];
-  t.after(async () => {
+  let failure;
+  try {
+    const dead = spawn(process.execPath, ['-e', 'process.stdin.resume()'], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true, env: { ...process.env, ...env } });
+    started.push(dead);
+    await new Promise((resolve) => dead.once('spawn', resolve));
+    const owner = { run: 'gone', pid: dead.pid, start: processStart(dead.pid) };
+    const exited = new Promise((resolve) => dead.once('exit', resolve));
+    dead.kill('SIGKILL'); await exited;
+    fs.mkdirSync(lockOf(c.config, { seconds }), { recursive: true }); write(path.join(lockOf(c.config, { seconds }), 'owner.json'), owner);
+    const before = count();
+    // Check the ordering that prevents one contender from reading a partially rewritten configuration.
+    const writeFile = fs.writeFileSync;
+    let firstStarted = false, rewriteWhileRunning = false;
+    fs.writeFileSync = function (file, ...args) {
+      if (firstStarted && file === path.join(shared, 'checks.json')) rewriteWhileRunning = true;
+      return writeFile.call(this, file, ...args);
+    };
+    try {
+      const inputs = [prepare(c.config, { seconds }), prepare(c.config, { seconds })];
+      for (const prepared of inputs) {
+        contenders.push(start(c.config, { prepared, env }));
+        firstStarted = true;
+      }
+    } finally { fs.writeFileSync = writeFile; }
+    assert.equal(rewriteWhileRunning, false, 'the shared checks file must be prepared before either contender starts');
+    const [a, b] = contenders;
+    const ownerFile = path.join(lockOf(c.config, { seconds }), 'owner.json');
+    // The takeover removes the dead owner's lock and publishes its own, so the file can vanish between a look and a read:
+    // one read that may fail is the whole check, and a failed read means no new holder yet.
+    let holder;
+    await until(() => {
+      if (!fs.existsSync(c.seen)) return false;
+      try { holder = json(ownerFile).run; } catch { return false; }
+      return holder !== 'gone';
+    }, a, b);
+    const [winner, waiter] = holder === a.id ? [a, b] : [b, a];
+    waiter.peers = [a, b];
+    await until(() => waits(waiter, winner.id) >= 1, waiter);
+    if (forceFailure) assert.fail('forced contention failure');
     c.release();
-    await Promise.all(contenders.map((g) => Promise.race([g.done, sleep(30000, null, { ref: false })])));
-    await Promise.all([...contenders.map((g) => g.child), ...started].map(async (child) => {
-      await endTree(child, { graceMs: 0 });
-      if (child.exitCode === null && child.signalCode === null) await new Promise((resolve) => child.once('exit', resolve));
-    }));
-  });
-  const dead = spawn(process.execPath, ['-e', 'process.stdin.resume()'], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
-  started.push(dead);
-  await new Promise((resolve) => dead.once('spawn', resolve));
-  const owner = { run: 'gone', pid: dead.pid, start: processStart(dead.pid) };
-  const exited = new Promise((resolve) => dead.once('exit', resolve));
-  dead.kill('SIGKILL'); await exited;
-  fs.mkdirSync(lockOf(c.config, { seconds }), { recursive: true }); write(path.join(lockOf(c.config, { seconds }), 'owner.json'), owner);
-  const before = count();
-  // Both inputs share the checks file; finish writing it before either gate reads it.
-  const inputs = [prepare(c.config, { seconds }), prepare(c.config, { seconds })];
-  const [a, b] = inputs.map((prepared) => start(c.config, { prepared }));
-  contenders.push(a, b);
-  const ownerFile = path.join(lockOf(c.config, { seconds }), 'owner.json');
-  // The takeover removes the dead owner's lock and publishes its own, so the file can vanish between a look and a read:
-  // one read that may fail is the whole check, and a failed read means no new holder yet.
-  let holder;
-  await until(() => {
-    if (!fs.existsSync(c.seen)) return false;
-    try { holder = json(ownerFile).run; } catch { return false; }
-    return holder !== 'gone';
-  }, a, b);
-  const [winner, waiter] = holder === a.id ? [a, b] : [b, a];
-  await until(() => waits(waiter, winner.id) >= 1, waiter);
-  c.release();
-  const [won, waited] = [await settled(winner), await settled(waiter)];
-  assert.equal(won.proc.status, 0, won.proc.stderr); assert.equal(waited.proc.status, 0, waited.proc.stderr);
-  assert.equal(count(), before + 1);
-  assert.equal(won.result.reusedSource, undefined);
-  assert.equal(waited.result.reusedSource, 'sibling'); assert.equal(waited.result.reusedFrom, winner.id);
-  assert.equal(fs.existsSync(path.join(sharedFolder, `${keyOf(c.config, { seconds })}.takeover`)), false);
+    const [won, waited] = [await settled(winner), await settled(waiter)];
+    assert.equal(won.proc.status, 0, won.proc.stderr); assert.equal(waited.proc.status, 0, waited.proc.stderr);
+    assert.equal(count(), before + 1);
+    assert.equal(won.result.reusedSource, undefined);
+    assert.equal(waited.result.reusedSource, 'sibling'); assert.equal(waited.result.reusedFrom, winner.id);
+    assert.equal(fs.existsSync(path.join(sharedFolder, `${keyOf(c.config, { seconds })}.takeover`)), false);
 
-  // A live owner, or one whose owner file is missing, is never taken over: the groom waits for the limit, which the
-  // injected clock reaches by the test writing it to the clock file, then runs alone.
-  const clockFile = path.join(tmp, 'groom-clock');
-  for (const live of [true, false]) {
-    const config = { check: [...command, `limit-${live}`] };
-    const lock = lockOf(config);
-    fs.mkdirSync(lock, { recursive: true });
-    if (live) write(path.join(lock, 'owner.json'), { run: 'live', pid: process.pid, start: processStart(process.pid) });
-    fs.rmSync(clockFile, { force: true });
-    const n = count();
-    const running = start(config, { env: { HB_TEST_GROOM_MARGIN_MS: '0', HB_TEST_GROOM_CLOCK_FILE: clockFile } });
-    started.push(running.child);
-    await until(() => running.stderr().includes(live ? 'waiting for run live,' : 'waiting for run unknown,'), running);
-    fs.writeFileSync(clockFile, String(30 * 1000));
-    const g = await settled(running);
-    assert.equal(g.proc.status, 0, g.proc.stderr);
-    assert.equal(g.result.reusedSource, undefined);
-    assert.equal(count(), n + 1);
-    assert.match(g.proc.stderr, live ? /waiting for run live,/ : /waiting for run unknown,/);
-    assert.match(g.proc.stderr, /ran out/);
-    assert.ok(fs.existsSync(lock), 'the lock of another owner stays');
-    fs.rmSync(lock, { recursive: true, force: true });
+    // A live owner, or one whose owner file is missing, is never taken over: the groom waits for the limit, which the
+    // injected clock reaches by the test writing it to the clock file, then runs alone.
+    const clockFile = path.join(tmp, 'groom-clock');
+    for (const live of [true, false]) {
+      const config = { check: [...command, `limit-${live}`] };
+      const lock = lockOf(config);
+      fs.mkdirSync(lock, { recursive: true });
+      if (live) write(path.join(lock, 'owner.json'), { run: 'live', pid: process.pid, start: processStart(process.pid) });
+      fs.rmSync(clockFile, { force: true });
+      const n = count();
+      const running = start(config, { env: { ...env, HB_TEST_GROOM_MARGIN_MS: '0', HB_TEST_GROOM_CLOCK_FILE: clockFile } });
+      contenders.push(running);
+      await until(() => running.stderr().includes(live ? 'waiting for run live,' : 'waiting for run unknown,'), running);
+      fs.writeFileSync(clockFile, String(30 * 1000));
+      const g = await settled(running);
+      assert.equal(g.proc.status, 0, g.proc.stderr);
+      assert.equal(g.result.reusedSource, undefined);
+      assert.equal(count(), n + 1);
+      assert.match(g.proc.stderr, live ? /waiting for run live,/ : /waiting for run unknown,/);
+      assert.match(g.proc.stderr, /ran out/);
+      assert.ok(fs.existsSync(lock), 'the lock of another owner stays');
+      fs.rmSync(lock, { recursive: true, force: true });
+    }
+  } catch (error) {
+    failure = error;
+  } finally {
+    for (const g of contenders) if (g.child.exitCode === null && g.child.signalCode === null) g.child.kill('SIGTERM');
+    await Promise.all(contenders.map((g) => g.done));
+    await Promise.all(started.map(async (child) => {
+      if (child.exitCode === null && child.signalCode === null) {
+        const exited = new Promise((resolve) => child.once('exit', resolve));
+        await endTree(child, { graceMs: 0 });
+        await exited;
+      }
+    }));
   }
+  if (failure) {
+    failure.message += `; contender output after cleanup: ${JSON.stringify(contenders.map((g) => g.output()))}`;
+    throw failure;
+  }
+}
+
+test('a lock whose owner is gone is taken over by exactly one of two contenders; a wait past the limit runs the checks alone', { skip: process.platform !== 'linux' }, async () => {
+  await contention();
+});
+
+test('a groom reading the checks file during a rewrite exits, while prepared inputs remain readable', async () => {
+  const config = { check: [...command, 'partial-config'] };
+  const prepared = prepare(config);
+  fs.writeFileSync(path.join(shared, 'checks.json'), '{');
+  const broken = start(config, { prepared });
+  const failed = await broken.done;
+  assert.notEqual(failed.status, 0);
+  assert.match(failed.stderr, /JSON|Unexpected|position/i);
+  const valid = await groom(config);
+  assert.equal(valid.proc.status, 0, valid.proc.stderr);
+});
+
+test('a forced contention assertion cleans up the helpers and their groups', { skip: process.platform !== 'linux' }, async () => {
+  const registry = path.join(tmp, 'forced-leaks');
+  fs.mkdirSync(registry);
+  const preload = pathToFileURL(path.resolve('test/process-leaks.mjs')).href;
+  const env = { HB_TEST_PROCESS_REGISTRY: registry, HB_TEST_PROCESS_OWNER: 'forced-contention', NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import=${preload}` };
+  await assert.rejects(contention({ forceFailure: true, env }), /forced contention failure/);
+  assert.deepEqual(await collectLeaks(registry), []);
 });
 
 test('workflow gates model rounds and instructs reviewers on all three premise outcomes', () => {

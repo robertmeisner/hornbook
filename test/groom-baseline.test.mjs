@@ -95,6 +95,17 @@ const saveJournal = (j) => write(journalFile(j.run), j);
 const receiptOf = (j, overrides = {}) => ({ task: j.task, type: 'verify', node: 'host', run: j.run, integrated: j.candidate, checks: j.hostChecks, ...overrides });
 const saveLedger = (receipt) => git('update-ref', 'refs/heads/hb/backlog', ledgerCommit({ [`receipts/${receipt.task}/${receipt.run}-verify-0000000000000000.json`]: receipt }));
 
+// --- lane fixture: a closed lane's record, its retained logs (as integrationJournal keeps them) and its receipts ---
+function laneRecord({ checks, id = `lane${++seq}`, steps = [{ task: 'T-1' }], release = 'release', head = baseline, ...extra } = {}) {
+  const j = integrationJournal({ checks, run: id, release, candidate: head });
+  fs.rmSync(journalFile(id));
+  const lane = { v: 1, id, steps, result: { head, release, checks, records: j.hostChecks, at: 'now' }, outcome: 'landed', ...extra };
+  write(path.join(integrationDir, 'lane', id, 'lane.json'), lane);
+  return { lane, j };
+}
+const saveLedgers = (receipts) => git('update-ref', 'refs/heads/hb/backlog', ledgerCommit(Object.fromEntries(receipts.map((r, i) => [`receipts/${r.task}/${r.run}-verify-000000000000000${i}.json`, r]))));
+const laneReceipt = ({ j }, task = 'T-1', overrides = {}) => receiptOf(j, { task, ...overrides });
+
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 test('runs configured checks at baseline, blocks red and permits only an explicitly evidenced repair', () => {
@@ -279,22 +290,98 @@ test('a groom run from a linked worktree reads the journal and ledger in the mai
   }
 });
 
-test('check tiers skip the integration source and a reused tiered manifest keeps setup.log', () => {
+test('a closed lane whose checks passed on the baseline is reused, and its source reaches the run record', () => {
   clearIntegration();
+  try {
+    const checks = { check: [...command, 'lane'] };
+    const f = laneRecord({ checks });
+    saveLedgers([laneReceipt(f)]);
+    const before = count();
+    const r = run(checks);
+    assert.equal(r.proc.status, 0, r.proc.stderr);
+    assert.equal(r.result.reusedFrom, f.lane.id);
+    assert.equal(r.result.reusedSource, 'lane');
+    assert.deepEqual(r.result.checks[0].origin, { source: 'lane', run: f.lane.id });
+    assert.equal(hash(path.join(r.art, 'groom-baseline', r.result.checks[0].log)), r.result.checks[0].sha256);
+    assert.equal(count(), before);
+    const proof = record(r);
+    assert.equal(proof.source, 'lane'); assert.equal(proof.run, f.lane.id);
+    // A later groom chains from this manifest, and a fresh one names no source run.
+    const chained = run(checks);
+    assert.equal(chained.result.reusedSource, 'groom');
+    assert.equal(archon.groomBaselineEvidence([{ nodeId: 'baseline-check', state: 'completed', outputPreview: chained.proc.stdout.trim() }], chained.art).source, 'groom');
+    const untouched = run({ other: [...command, 'lane-fresh'] });
+    const fresh = archon.groomBaselineEvidence([{ nodeId: 'baseline-check', state: 'completed', outputPreview: untouched.proc.stdout.trim() }], untouched.art);
+    assert.equal(fresh.source, 'fresh'); assert.equal(fresh.run, null);
+  } finally { clearIntegration(); }
+});
+
+test('a lane pass is not reused without a matching receipt or when head, release, checks, contract or a log differs', () => {
+  const one = { check: [...command, 'lane-reject'] };
+  const two = { first: [...command, 'lane-a'], second: [...command, 'lane-b'] };
+  const fresh = (mutate, { receipts = (f) => [laneReceipt(f)], checks = one, options = {} } = {}) => {
+    clearIntegration();
+    const f = laneRecord({ checks, ...options });
+    const recorded = JSON.parse(JSON.stringify(laneReceipt(f)));
+    mutate?.(f);
+    write(path.join(integrationDir, 'lane', f.lane.id, 'lane.json'), f.lane);
+    saveLedgers(receipts(f, recorded));
+    const before = count();
+    const r = run(checks);
+    assert.equal(r.proc.status, 0, r.proc.stderr);
+    assert.equal(r.result.reusedFrom, undefined);
+    assert.equal(count(), before + Object.keys(checks).length);
+  };
+  try {
+    fresh(null, { receipts: () => [] });
+    fresh(null, { receipts: (f) => [laneReceipt(f, 'T-1', { run: 'other-run' })] });
+    fresh(null, { receipts: (f) => [laneReceipt(f, 'T-1', { integrated: 'f'.repeat(40) })] });
+    fresh(null, { receipts: (f) => [laneReceipt(f, 'T-1', { checks: f.j.hostChecks.map((c) => ({ ...c, command: 'other' })) })] });
+    fresh(null, { receipts: (f) => [laneReceipt(f), { ...laneReceipt(f), node: 'again' }] });
+    // A given-up step and an unlanded step hold no receipt of this lane that counts.
+    fresh(null, { options: { steps: [{ task: 'T-1' }], givenUp: [{ task: 'T-1' }] } });
+    fresh(null, { options: { steps: [{ task: 'T-1' }, { task: 'T-2' }], landedSteps: 1 }, receipts: (f) => [laneReceipt(f, 'T-2')] });
+    fresh((f) => { f.lane.result.head = 'f'.repeat(40); });
+    fresh((f) => { f.lane.result.release = 'other'; });
+    fresh((f) => { f.lane.result.checks = { second: two.second, first: two.first }; f.lane.result.records.reverse(); }, { checks: two });
+    fresh((f) => { f.lane.result.records[0].execution = { ...f.lane.result.records[0].execution, node: 'v0.0.0' }; });
+    fresh((f) => { f.lane.result.records[0].exitCode = 4; });
+    fresh((f) => { fs.appendFileSync(path.join(repo, f.lane.result.records[0].output), 'altered'); });
+    // A lane that is still open has only current.json.
+    fresh((f) => { fs.renameSync(path.join(integrationDir, 'lane', f.lane.id, 'lane.json'), path.join(integrationDir, 'lane', 'current.json')); f.lane = { ...f.lane, id: 'x' }; });
+  } finally { clearIntegration(); }
+});
+
+test('a partly landed lane counts through its landed steps that were not given up', () => {
+  clearIntegration();
+  try {
+    const checks = { check: [...command, 'lane-partial'] };
+    const f = laneRecord({ checks, steps: [{ task: 'T-1' }, { task: 'T-2' }, { task: 'T-3' }], landedSteps: 2, givenUp: [{ task: 'T-1' }] });
+    saveLedgers([laneReceipt(f, 'T-2'), laneReceipt(f, 'T-3', { integrated: 'f'.repeat(40) })]);
+    const before = count();
+    const r = run(checks);
+    assert.equal(r.result.reusedSource, 'lane');
+    assert.equal(count(), before);
+  } finally { clearIntegration(); }
+});
+
+test('with check tiers a fresh groom runs the setup and the quick tier only and names the tier', () => {
   const tiers = {
     full: { check: [...command, 'tier-full'] }, quick: { check: [...command, 'tier-quick'] },
     singleTest: [...command, '{test}'], baselineSetup: [process.execPath, '-e', ''],
   };
+  clearIntegration();
   try {
-    // The journal matches the tier contract exactly, so only the tier skip keeps the integration source from firing.
-    const j = integrationJournal({ checks: tiers.full });
-    saveLedger(receiptOf(j));
     const before = count();
     const first = run(tiers.full, { tiers });
     assert.equal(first.proc.status, 0, first.proc.stderr);
     assert.equal(first.result.reusedFrom, undefined);
     assert.equal(count(), before + 1);
+    assert.deepEqual(first.result.checks.map((x) => x.name), ['check']);
+    assert.equal(first.result.contract.tier, 'quick');
+    assert.deepEqual(first.result.contract.checks, tiers.quick);
     assert.ok(first.result.setup);
+    assert.match(spawnSync(process.execPath, [gate, 'groom-baseline-report', first.art], { encoding: 'utf8' }).stdout, /quick tier/);
     record(first);
     const middle = count();
     const second = run(tiers.full, { tiers });
@@ -303,6 +390,42 @@ test('check tiers skip the integration source and a reused tiered manifest keeps
     assert.equal(second.result.setup.sha256, first.result.setup.sha256);
     assert.equal(hash(path.join(second.art, 'groom-baseline/setup.log')), second.result.setup.sha256);
     assert.equal(count(), middle);
+  } finally {
+    fs.rmSync(path.join(shared, 'check-tiers.json'), { force: true });
+    clearIntegration();
+  }
+});
+
+test('with check tiers an integration or lane pass of tiers.full is reused as the full tier, and other checks are not', () => {
+  const tiers = {
+    full: { check: [...command, 'host-full'] }, quick: { check: [...command, 'host-quick'] },
+    singleTest: [...command, '{test}'], baselineSetup: [process.execPath, '-e', ''],
+  };
+  try {
+    for (const make of [(checks) => { const j = integrationJournal({ checks }); saveLedger(receiptOf(j)); return [j.run, 'integration']; },
+      (checks) => { const f = laneRecord({ checks }); saveLedgers([laneReceipt(f)]); return [f.lane.id, 'lane']; }]) {
+      clearIntegration();
+      const [id, source] = make(tiers.full);
+      const before = count();
+      const r = run(tiers.quick, { tiers });
+      assert.equal(r.proc.status, 0, r.proc.stderr);
+      assert.equal(r.result.reusedFrom, id); assert.equal(r.result.reusedSource, source);
+      assert.equal(r.result.setup, null);
+      assert.equal(r.result.contract.tier, 'full');
+      assert.deepEqual(r.result.contract.checks, tiers.full);
+      assert.equal(count(), before);
+      assert.match(spawnSync(process.execPath, [gate, 'groom-baseline-report', r.art], { encoding: 'utf8' }).stdout, /full tier/);
+      assert.ok(record(r));
+      // A full-tier manifest is not chained: the next groom finds the host source itself.
+      const next = run(tiers.quick, { tiers });
+      assert.equal(next.result.reusedSource, source);
+      // The host pass of the quick tier is not a full-tier pass, and the groom then runs its quick tier.
+      clearIntegration();
+      make(tiers.quick);
+      const other = run(tiers.quick, { tiers });
+      assert.equal(other.result.reusedSource, undefined);
+      assert.equal(count(), before + 1);
+    }
   } finally {
     fs.rmSync(path.join(shared, 'check-tiers.json'), { force: true });
     clearIntegration();

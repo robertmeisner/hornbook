@@ -277,7 +277,7 @@ export function groomBaselineEvidence(nodes, artifacts, state = 'completed') {
     if (node?.state !== state || node.outputPreview?.split(/\r?\n/)[0] !== `baseline evidence ${digest}` || result.contract?.project !== fs.realpathSync(path.dirname(artifacts)) || !Array.isArray(result.checks)) return null;
     if (result.checks.some((x) => !/^[a-f0-9]{16}\.log$/.test(x.log) || hash(path.join(path.dirname(file), x.log)) !== x.sha256)) return null;
     if (result.setup && hash(path.join(path.dirname(file), 'setup.log')) !== result.setup.sha256) return null;
-    return { digest, failures: result.checks.filter((x) => x.exitCode !== 0).map((x) => ({ name: x.name, baseline: result.contract.baseline, log: path.join(path.dirname(file), x.log) })) };
+    return { digest, source: result.reusedSource ?? 'fresh', run: result.reusedFrom ?? null, failures: result.checks.filter((x) => x.exitCode !== 0).map((x) => ({ name: x.name, baseline: result.contract.baseline, log: path.join(path.dirname(file), x.log) })) };
   } catch { return null; }
 }
 
@@ -526,7 +526,7 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor } =
     ...(modelSource && { modelSource }),
     baseline: detail.checkout_baseline?.commit ?? null, workingPath: wt,
     provenance,
-    ...(baselineEvidence && { baselineEvidence: baselineEvidence.digest, baselineFailures: baselineEvidence.failures }),
+    ...(baselineEvidence && { baselineEvidence: baselineEvidence.digest, baselineSource: { source: baselineEvidence.source, run: baselineEvidence.run }, baselineFailures: baselineEvidence.failures }),
     checks: readJson(path.join(artifacts, 'checks.json'), null),
     tokens, costUsd: tokens.run.costUsd, startedAt: detail.started_at, completedAt: detail.completed_at,
     spend: { usd: spend.usd, tokens: spend.tokens, nodes: spend.nodes, unmetered: spend.unmetered }, limits, stopped: stopped || null,

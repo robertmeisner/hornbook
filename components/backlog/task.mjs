@@ -1005,6 +1005,9 @@ function startOf(model, actor) {
     appointmentOwners: [...new Set(views.map((v) => v.appointmentOwner).filter(Boolean))],
     defaults: ['coordinator', 'po', 'owner'].filter((role) => defaults[role] === actor.id),
   };
+  const appointmentView = actor.kind === 'agent' && views.find((v) => v.via.has('owner') && !v.roles.has('coordinator'));
+  const wideOwner = appointmentView && (model.receipts.get('*') ?? []).some((r) => r.type === 'delegation' && r.role === 'owner' && r.scope === '*' && r.delegate === actor.id && r.actor?.kind === 'human' && r.actor.id === appointmentView.owner);
+  const appointmentScope = appointmentView ? (wideOwner ? '*' : appointmentView.id) : null;
   const [first] = mine;
   const also = mine.slice(1).filter(({ v }) => !first.v.peers.includes(v.id)).map(({ v }) => ({ task: v.id, stage: v.stage }));
   // hb-guide first for everyone, then the required skill of every role the actor holds.
@@ -1016,7 +1019,7 @@ function startOf(model, actor) {
   const missingSkills = wanted.filter((skill) => !installedSkill(skill));
   const load = ['hb-delivery (the stages and gates)', ...(holds('coordinator') ? ['hb-batch (several tasks at once)'] : []),
     ...(builds ? ['hb-testing (tests)'] : []), 'hb-review (when you review a change you did not build)'];
-  return { ...base, roles: { ...roles, implementer: builds }, next: first ? { task: first.v.id, stage: first.v.stage, lines: first.step.lines } : null, also, required, missingSkills, load };
+  return { ...base, appointmentScope, roles: { ...roles, implementer: builds }, next: first ? { task: first.v.id, stage: first.v.stage, lines: first.step.lines } : null, also, required, missingSkills, load };
 }
 
 // Whether the project's active release installed a skill, on either surface: the CLI may know skills the project's
@@ -1136,7 +1139,7 @@ function startText(s) {
         '  or the person who holds a role, for one task or all (*):',
         `    hb task delegate <id|*> --role po|owner|coordinator --delegate ${s.actor} --channel "<their words and where>" --as <holder>`);
     }
-    if (s.roles.delegations.includes('owner') && !s.roles.delegations.includes('coordinator')) lines.push(`if the owner has explicitly appointed you to coordinate existing tasks, record it: hb task appoint-coordinator '*' --delegate ${s.actor} --channel "<appointment and where>" --as ${s.actor} (limited to your human-issued owner delegation)`);
+    if (s.appointmentScope) lines.push(`if the owner has explicitly appointed you to coordinate existing tasks, record it: hb task appoint-coordinator ${s.appointmentScope === '*' ? "'*'" : s.appointmentScope} --delegate ${s.actor} --channel "<appointment and where>" --as ${s.actor} (limited to your human-issued owner delegation)`);
     // The coordinator of a project with no task yet: how the first one is made.
     if (!s.openTasks && (s.roles.coordinator || s.roles.defaults.includes('coordinator'))) lines.push(...firstTask(s.actor));
     if (s.roles.po || s.roles.delegations.includes('po') || s.roles.defaults.includes('po')) {

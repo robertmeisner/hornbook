@@ -305,7 +305,7 @@ export const delegated = (delegations, role, actor, task, before = Infinity) => 
 // `globals` holds ledger-wide receipts such as delegations with scope "*". `finished(release)` says whether a release
 // ended finished work; such a release only ends the claim and keeps everything recorded before it.
 // `rejection` is the latest authorized rejection no later acceptance has cleared: its receipt, return stage and reason.
-export function validReceipts(list, task, globals = [], { finished = () => false, pumpConfirm = false } = {}) {
+export function validReceipts(list, task, globals = [], { finished = () => false, pumpConfirm = false, ownerAt = () => task?.meta?.owner } = {}) {
   let valid = [];
   let legacy = null;
   let paused = false;
@@ -316,7 +316,10 @@ export function validReceipts(list, task, globals = [], { finished = () => false
   const delegations = () => [...globals, ...valid].filter((r) => r.type === 'delegation' || r.type === 'appointment');
   // An owner decision is judged by the owner its receipt names, when it names one (ownerOf).
   const holds = (role, r) => {
-    const t = role === 'owner' && r.owner ? { ...(task ?? { id: null }), meta: { ...meta, owner: r.owner } } : task ?? { id: null, meta };
+    let t = role === 'owner' && r.owner ? { ...(task ?? { id: null }), meta: { ...meta, owner: r.owner } } : task ?? { id: null, meta };
+    if (role === 'coordinator' && delegations().some((a) => a.type === 'appointment' && a.delegate === r.actor.id && (a.scope === '*' || a.scope === t.id) && a.order < r.order)) {
+      t = { ...t, meta: { ...t.meta, owner: ownerAt(r) } };
+    }
     return r.actor.id === t.meta[role] || delegated(delegations(), role, r.actor, t, r.order);
   };
   const drop = (stage) => { if (legacy && STAGE[legacy.legacyStage] >= STAGE[stage]) legacy = { ...legacy, legacyStage: STATUSES[STAGE[stage] - 1] }; };
@@ -397,9 +400,24 @@ function classifyRelease(model, id, release) {
   return finished;
 }
 
-// The receipts that count for one task, with each release classified. Needs no repository.
+// The receipts that count for one task, with each release classified and appointment authority checked at the time.
 export function countedReceipts(model, id) {
-  const res = validReceipts(model.receipts.get(id) ?? [], withOwner(model, model.tasks.get(id)), model.receipts.get('*') ?? [], { finished: (r) => classifyRelease(model, id, r), pumpConfirm: model.hb?.pumpConfirm === true });
+  const task = model.tasks.get(id);
+  const ownerAt = (r) => {
+    if (!r.commit || !model.history) return ownerOf(model, task);
+    const cached = (model.ownerHistory ??= new Map());
+    const key = `${r.commit}:${id}`;
+    if (!cached.has(key)) {
+      const files = new Map(model.history(r.commit).files.map(([name, , text]) => [name, text]));
+      const raw = files.get(task?.file);
+      const historical = raw ? parseTask(raw) : [...files].filter(([name]) => /^tasks\/[^/]+\.md$/.test(name)).map(([, text]) => parseTask(text)).find((t) => t.meta.id === id);
+      let defaults = {};
+      try { defaults = roleDefaults(files); } catch { /* invalid defaults confer no authority */ }
+      cached.set(key, historical ? ownerOf({ defaults }, historical) : '');
+    }
+    return cached.get(key);
+  };
+  const res = validReceipts(model.receipts.get(id) ?? [], withOwner(model, task), model.receipts.get('*') ?? [], { finished: (r) => classifyRelease(model, id, r), pumpConfirm: model.hb?.pumpConfirm === true, ownerAt });
   return { ...res, finished: new Set(res.valid.filter((r) => r.finished).map((r) => r.file)) };
 }
 

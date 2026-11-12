@@ -161,3 +161,40 @@ test('an invalid appointment cannot turn a coordinator delegation into delivery 
   git(ledger, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/backlog');
   assert.deepEqual(task(project, ['show', 'DH-1', '--json']).coordinators, []);
 });
+
+test('coordinator decisions retain the owner in force when each was recorded', () => {
+  const { project } = fixtures.tasks(1);
+  const actor = 'codex:appointed';
+  refine(project, 'DH-1', 'human:robert', { owner: '' });
+  task(project, ['role-default', 'owner=human:ann'], { as: 'human:ann' });
+  task(project, ['delegate', '*', '--role', 'owner', '--delegate', actor, '--channel', 'chat: delegated'], { as: 'human:ann' });
+  task(project, ['appoint-coordinator', '*', '--delegate', actor, '--channel', 'chat: appointed'], { as: actor });
+  const dir = tmp();
+  const finding = (id) => {
+    task(project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(dir, `${id}.json`, { findings: [{ id, severity: 'blocker', text: id }] })], { as: 'claude:reviewer' });
+    return task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'grill').at(-1).receipt;
+  };
+  const decide = (id, receipt) => task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(dir, `decision-${id}.json`, { subject: 'task', dispositions: [{ receipt, finding: id, disposition: 'accepted' }] })], { as: actor });
+  decide('F1', finding('F1'));
+  assert.equal(task(project, ['status', 'DH-1', '--json']).open.task.length, 0);
+  task(project, ['role-default', 'owner=human:bob', '--channel', 'chat: new owner'], { as: 'human:ann' });
+  assert.equal(task(project, ['status', 'DH-1', '--json']).open.task.length, 0);
+  assert.deepEqual(task(project, ['show', 'DH-1', '--json']).coordinators, []);
+  decide('F2', finding('F2'));
+  assert.deepEqual(task(project, ['status', 'DH-1', '--json']).open.task.map((f) => f.finding), ['F2']);
+  task(project, ['role-default', 'owner=human:ann', '--channel', 'chat: returning owner'], { as: 'human:bob' });
+  assert.deepEqual(task(project, ['status', 'DH-1', '--json']).open.task.map((f) => f.finding), ['F2']);
+});
+
+test('start suggests an appointment within the owner delegation scope', () => {
+  const { project } = fixtures.tasks(1);
+  const actor = 'codex:deputy';
+  task(project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', actor, '--channel', 'chat: delegated'], { as: 'human:robert' });
+  const text = task(project, ['start'], { as: actor });
+  assert.match(text, /appoint-coordinator DH-1 --delegate codex:deputy/);
+  assert.doesNotMatch(text, /appoint-coordinator '\*'/);
+  task(project, ['delegate', '*', '--role', 'owner', '--delegate', actor, '--channel', 'chat: delegated broadly'], { as: 'human:robert' });
+  assert.match(task(project, ['start'], { as: actor }), /appoint-coordinator '\*' --delegate codex:deputy/);
+  task(project, ['appoint-coordinator', 'DH-1', '--delegate', actor, '--channel', 'chat: appointed'], { as: actor });
+  assert.doesNotMatch(task(project, ['start'], { as: actor }), /appoint-coordinator DH-1/);
+});

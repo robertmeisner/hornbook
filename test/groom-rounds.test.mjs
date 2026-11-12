@@ -1033,7 +1033,7 @@ test('save-grill renames a new finding that reuses the id of a listed finding th
 test('save-grill records a hash of each section of the reviewed proposal and keeps only a finding section from the six', () => {
   const { cwd, art } = gateDir();
   assert.equal(gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1')).status, 0);
-  const findings = [{ id: 'S1', severity: 'blocker', text: 'a', section: 'scope' }, { id: 'S2', severity: 'should', text: 'b', section: 'paths' }, { id: 'S3', severity: 'nit', text: 'c' }];
+  const findings = [{ id: 'S1', severity: 'blocker', text: 'a', section: 'scope' }, { id: 'S2', severity: 'should', text: 'b', section: 'paths' }, { id: 'S3', severity: 'nit', text: 'c', section: 'none' }];
   const res = gate(cwd, ['save-grill', 'art', 'grill-structure', '1'], as('save-grills-r1'), JSON.stringify({ findings, observations: [], rechecked: [] }));
   assert.equal(res.status, 0, res.stderr);
   const saved = readJson(path.join(art, 'rounds/1/grill-structure.json'));

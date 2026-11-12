@@ -223,7 +223,7 @@ nodes:
           bash: |
             set -euo pipefail
             node .archon/workflows/harness/.shared/gate.mjs fixed "$ARTIFACTS_DIR" {{round}}
-            node .archon/workflows/harness/.shared/gate.mjs post-fix "$ARTIFACTS_DIR" {{round}}
+            node .archon/workflows/harness/.shared/gate.mjs post-fix "$ARTIFACTS_DIR" {{round}} {{rounds}}
 
   - id: final-gate # hb:gate
     depends_on: [review-cycle]

@@ -203,7 +203,8 @@ export function checkGateRules(name, yaml) {
 // loop's depends_on, so a failed or skipped dependency of the loop skips every round, not just round 1.
 // With guard_bash and continue_after (both or neither), later rounds also wait on the previous round's
 // continue_after node, and each check and the final node fail at once when the guard fails.
-// {{round}} in an inner node becomes its round number, so gate calls name their round instead of counting folders.
+// {{round}} in an inner node becomes its round number, so gate calls name their round instead of counting folders;
+// {{rounds}} becomes the cycle's max, so a gate call can tell the last allowed round without a second copy of the limit.
 export function expandRounds(text, name) {
   const lines = text.split('\n');
   const out = [];
@@ -263,7 +264,7 @@ export function expandRounds(text, name) {
         const deps = (n.root ? (r === 1 ? outer : [`${cycle}-check-r${r - 1}`, ...(cont ? [`${cont}-r${r - 1}`] : []), ...outer]) : n.deps.map((d) => (ids.includes(d) ? `${d}-r${r}` : d))).join(', ');
         // hb_resume: previous continues the same node's previous round; round 1 starts fresh.
         const lines = n.resume === undefined ? n.lines : n.lines.with(n.resume, r === 1 ? '    context: fresh' : `    context: { resume: ${n.id}-r${r - 1} }`);
-        const body2 = lines.slice(1).filter((l) => !/^    depends_on: \[/.test(l)).map((l) => ref(l, r).replace(/\{\{round\}\}/g, String(r)));
+        const body2 = lines.slice(1).filter((l) => !/^    depends_on: \[/.test(l)).map((l) => ref(l, r).replace(/\{\{round\}\}/g, String(r)).replace(/\{\{rounds\}\}/g, String(max)));
         out.push(`  - id: ${n.id}-r${r}`);
         if (deps) out.push(`    depends_on: [${deps}]`);
         if (n.root && r > 1) out.push(`    when: "$${cycle}-check-r${r - 1}.output == 'open'"`);

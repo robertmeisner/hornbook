@@ -16,13 +16,13 @@ const COUNTER = ['--import', pathToFileURL(path.join(import.meta.dirname, 'count
 const REF = 'refs/remotes/origin/hb/backlog';
 const AS = 'claude:coord';
 
-// DH-1 at REFINING with an unadjudicated should finding, and a second clone `other` of the same remote.
+// DH-1 at REFINING with an unadjudicated blocker finding, and a second clone `other` of the same remote.
 // Built once and shared by the tests in order: the gate only reads, and each test restores what it changes.
 let fixture;
 const race = () => (fixture ??= (() => {
   const p = setup(1);
   const rev = 'claude:reviewer';
-  task(p.project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [{ id: 'F1', severity: 'should', text: 'Tighten the scope.' }] })], { as: rev, env: { HB_SESSION: 's-rev' } });
+  task(p.project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [{ id: 'F1', severity: 'blocker', text: 'Tighten the scope.' }] })], { as: rev, env: { HB_SESSION: 's-rev' } });
   const other = clone(p.root, p.remote, 'o');
   return { ...p, other };
 })());

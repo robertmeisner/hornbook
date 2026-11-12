@@ -76,7 +76,7 @@ test('pumpConfirm is off by default, set by a person or a ledger-wide PO delegat
   assert.equal(task(project, ['brief', '--json']).pumpConfirm, undefined);
 
   const dir = tmp();
-  task(project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(dir, 'g.json', { findings: [{ id: 'F1', severity: 'should', text: 'tighten' }] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
+  task(project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(dir, 'g.json', { findings: [{ id: 'F1', severity: 'blocker', text: 'tighten' }] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
   const g = task(project, ['history', '--task', 'DH-1', '--json']).history.find((r) => r.type === 'grill').receipt;
   // The PO's delegate weighs findings only under pumpConfirm, only task findings and only by rejecting every one.
   const adjudicate = (disposition, subject = 'task', receipt = g, finding = 'F1') => task(project, ['record', 'DH-1', 'adjudication', '--file',

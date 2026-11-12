@@ -117,7 +117,7 @@ function jevCheckRepo(findings) {
   fs.mkdirSync(path.join(p.project, '.archon/workflows/harness/.shared'), { recursive: true });
   fs.writeFileSync(path.join(p.project, MARKER), JSON.stringify({ enabled: true }));
   findings.forEach((f, k) => {
-    const body = { findings: [{ id: 'F1', severity: 'should', text: `tighten ${k}` }], ...(f.pad && { note: 'x'.repeat(f.pad) }) };
+    const body = { findings: [{ id: 'F1', severity: 'blocker', text: `tighten ${k}` }], ...(f.pad && { note: 'x'.repeat(f.pad) }) };
     task(p.project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(tmp(), `g-${k}.json`, body)], { as: 'claude:reviewer', env: { HB_SESSION: `s-rev-${k}` } });
   });
   return p;

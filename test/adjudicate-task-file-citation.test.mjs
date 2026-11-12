@@ -14,7 +14,7 @@ test('a task-file citation with the apostrophe of the title written as a hyphen 
   const { project } = setup(1);
   task(project, ['new', "Show the pet's photo"], { as: 'claude:coord' });
   refine(project, 'DH-2', 'claude:coord');
-  task(project, ['record', 'DH-2', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [{ id: 'F1', severity: 'should', text: 'tighten' }] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
+  task(project, ['record', 'DH-2', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [{ id: 'F1', severity: 'blocker', text: 'tighten' }] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
   const art = path.join(tmp(), 'art');
   fs.mkdirSync(art);
   fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ run: 'run-1' }));

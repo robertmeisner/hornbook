@@ -423,7 +423,7 @@ const withMarker = (p) => {
   fs.writeFileSync(path.join(p.project, MARKER), JSON.stringify({ enabled: true }));
   return p;
 };
-const openFinding = (p) => task(p.project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [{ id: 'F1', severity: 'should', text: 'tighten' }] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
+const openFinding = (p) => task(p.project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [{ id: 'F1', severity: 'blocker', text: 'tighten' }] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
 const jev = (p) => task(p.project, ['history', '--task', 'DH-1', '--json']).history.find((r) => r.type === 'grill').receipt;
 const check = (p, args, env = {}) => run(p.project, ['jev-check', ...args], { env: { HB_JEV_LAUNCHER: STUB, ...env } });
 

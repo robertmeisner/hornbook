@@ -168,7 +168,7 @@ describe('runSync and run', () => {
 
   test('adjudicate reads a relative --proposal and --artifacts against options.cwd', () => {
     const { project } = fixtures.tasks(1);
-    task(project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [{ id: 'F1', severity: 'should', text: 'a' }] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
+    task(project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [{ id: 'F1', severity: 'blocker', text: 'a' }] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
     const root = tmp();
     const rel = 'artifacts/runs/rel-run';
     const art = path.join(root, rel);

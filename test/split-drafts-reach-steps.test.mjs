@@ -38,7 +38,7 @@ test('a task adjudication gets the child drafts of its source receipts\' rounds 
   const version = task(project, ['status', 'DH-1', '--json']).version;
   const receipt = (reviewer, findings) => ({ type: 'grill', task: 'DH-1', run: GROOM, node: `${reviewer}-r1`, role: 'reviewer', round: 1, taskVersion: version, findings,
     actor: { kind: 'agent', id: `archon:${GROOM}:${reviewer}-r1`, host: 'archon', model: 'unknown', session: GROOM } });
-  task(project, ['record-batch', '--file', writeJsonFile(tmp(), 'b.json', { receipts: [receipt('grill-structure', [{ id: 'S1', severity: 'should', text: 'split/2.md "Scope": names no check' }])] })], { as: 'claude:coord' });
+  task(project, ['record-batch', '--file', writeJsonFile(tmp(), 'b.json', { receipts: [receipt('grill-structure', [{ id: 'S1', severity: 'blocker', text: 'split/2.md "Scope": names no check' }])] })], { as: 'claude:coord' });
   // The runs of one project keep their artifacts side by side; the groom run left two drafts in its round 1.
   const runs = path.join(fs.mkdtempSync(path.join(TEST_TMP, 'hb-adj-')), 'artifacts/runs');
   const split = path.join(runs, GROOM, 'rounds/1/split');

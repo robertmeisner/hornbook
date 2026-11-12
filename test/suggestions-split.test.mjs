@@ -117,6 +117,7 @@ test('the privacy check names each rule that fails', () => {
   for (const [text, rule] of [
     ['Fix Acme', 'project-name'], ['See /home/me/x', 'absolute-path'], ['See ~/notes', 'absolute-path'], ['Open C:\\Users\\me', 'absolute-path'],
     ['See https://example.org/a', 'url'], ['Mail me@example.org', 'email'], ['Asked human:robert', 'actor-id'], ['Pool pool:agents', 'actor-id'],
+    ['Asked human:pat,please', 'actor-id'], ['Owner (human:robert).', 'actor-id'], ['Lane pool:123', 'actor-id'], ['Ping a,claude:dh-coordinator', 'actor-id'],
     ['Closes ABC-123', 'task-id'], ['Edit src/util.mjs', 'path'],
   ]) assert.ok(check(text, 'x', ['acme']).blocked.includes(rule), text);
   assert.equal(check('Fix Acme', 'x', ['acme']).public, false);

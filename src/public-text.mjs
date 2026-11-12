@@ -29,10 +29,11 @@ export function checkPublic({ change, evidence }, names = []) {
   if (text.includes('://')) blocked.add('url');
   if (/[\w.+-]+@[\w-]+\.[\w.-]+/.test(text)) blocked.add('email');
   if (/\b[A-Z][A-Z0-9]*-\d+\b/.test(text)) blocked.add('task-id');
+  // Anywhere in the text, so `human:pat,please` and `pool:123` count; prose like "note:this" fails closed.
+  if (/\w[\w.-]*:\w/.test(text)) blocked.add('actor-id');
   for (const raw of text.split(/\s+/)) {
     const t = trim(raw);
     if (/^(\/.|~\/|[A-Za-z]:\\)/.test(t)) blocked.add('absolute-path');
-    else if (/^[A-Za-z][\w.-]*:[A-Za-z][\w.-]*$/.test(t)) blocked.add('actor-id');
     else if (t.includes('/') && !t.includes('://') && !HARNESS_PATHS.some((p) => t.startsWith(p))) blocked.add('path');
   }
   return blocked.size ? { public: false, blocked: [...blocked] } : { public: true, blocked: [] };

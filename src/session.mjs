@@ -29,12 +29,18 @@ export function workflowStep(project, env = process.env) {
 
 // A person's name on a command is the proof that a person decided, so a command from an agent session under a
 // `human:` actor (--as, else HB_ACTOR) is refused, dry runs and reads included. Only a found session counts: no
-// session, an unreadable tree ({unknown}) and a workflow step are not refused. command: the argv after `hb`.
+// session, an unreadable tree ({unknown}) and a workflow step are not refused. command: the argv after `hb`; actor:
+// the HB_ACTOR fallback. The parsers disagree on a repeated or empty --as (hb: last wins; the task script: last wins,
+// an empty one falls back to HB_ACTOR, and `--as=<v>` is not an option there), so every --as value is checked and
+// HB_ACTOR counts unless the last --as is one both parsers read as the actor.
 export function personNameRefusal({ actor, command, session, project, env = process.env }) {
-  if (!/^human:/.test(actor ?? '') || !(session?.pid || session?.pseudo) || workflowStep(project, env)) return null;
+  const given = command.flatMap((a, i) => (a === '--as' ? [{ v: command[i + 1] ?? '', eq: false }] : a.startsWith('--as=') ? [{ v: a.slice(5), eq: true }] : []));
+  const last = given.at(-1);
+  const overrides = last?.v && !(last.eq && command.includes('task'));
+  const viaEnv = !overrides && /^human:/.test(actor ?? '');
+  if (!(viaEnv || given.some((g) => /^human:/.test(g.v))) || !(session?.pid || session?.pseudo) || workflowStep(project, env)) return null;
   const arg = (a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replaceAll("'", "'\\''")}'`);
-  const named = command.some((a) => a === '--as' || a.startsWith('--as='));
-  const line = ['hb', ...command, ...(named ? [] : ['--as', actor])].map(arg).join(' ');
+  const line = ['hb', ...command, ...(viaEnv ? ['--as', actor] : [])].map(arg).join(' ');
   return `hb: an agent session cannot act under a person's name; show the person this line to type: ${line}`;
 }
 

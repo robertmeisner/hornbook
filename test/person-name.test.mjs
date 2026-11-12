@@ -60,7 +60,21 @@ test('an agent session: a dry run, a read and a write under a person are refused
 test('an agent name is not refused, and --as wins over HB_ACTOR', () => {
   assert.doesNotMatch(hb(env('agent'), 'task', 'list', '--as', 'claude:x').stderr, REFUSED);
   assert.doesNotMatch(hb(env('agent', { HB_ACTOR: 'human:pat' }), 'task', 'list', '--as', 'claude:x').stderr, REFUSED);
-  assert.doesNotMatch(hb(env('agent', { HB_ACTOR: 'human:pat' }), 'task', 'list', '--as=claude:x').stderr, REFUSED);
+  assert.doesNotMatch(hb(env('agent', { HB_ACTOR: 'human:pat' }), 'start', '--as=claude:x').stderr, REFUSED);
+  // a write under an agent name, with and without a person in HB_ACTOR
+  assert.doesNotMatch(hb(env('agent'), 'task', 'set', 'DH-1', 'x', '--as', 'claude:x', '--dry-run').stderr, REFUSED);
+  assert.doesNotMatch(hb(env('agent', { HB_ACTOR: 'human:pat' }), 'task', 'set', 'DH-1', 'x', '--as', 'claude:x', '--dry-run').stderr, REFUSED);
+});
+
+test('a repeated, empty or = form actor option cannot hide a person from the check', () => {
+  const agent = (e, ...a) => hb(env('agent', e), ...a).stderr;
+  // either position of a repeated --as, whichever parser reads it
+  assert.match(agent({}, 'task', 'list', '--as', 'human:pat', '--as', 'claude:x'), REFUSED);
+  assert.match(agent({}, 'task', 'list', '--as', 'claude:x', '--as', 'human:pat'), REFUSED);
+  // an empty --as falls back to HB_ACTOR in the task script
+  assert.match(agent({ HB_ACTOR: 'human:pat' }, 'task', 'list', '--as', ''), /show the person this line to type: hb task list --as '' --project \S+ --as human:pat\n$/);
+  // the task script does not read --as=<v>, so HB_ACTOR is the actor there
+  assert.match(agent({ HB_ACTOR: 'human:pat' }, 'task', 'list', '--as=claude:x'), REFUSED);
 });
 
 test('a relay-only session is refused; no session, an unreadable tree and a workflow step are not', () => {

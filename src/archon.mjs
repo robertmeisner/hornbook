@@ -2492,7 +2492,7 @@ const batchTask = (workflow, message) => workflow === 'harness-task'
 export const questionLine = ({ id, text }) => `- [ ] material: ${String(text).replace(/^\s*material:\s*/i, '').replace(/\s*\r?\n\s*/g, ' ').trim()} (${id})`;
 export function withQuestions(content, questions) {
   const have = new Set(parseTask(content.replace(/\r\n/g, '\n')).sections.questions.split('\n').map((l) => l.trim()));
-  const lines = questions.map(questionLine).filter((l) => !have.has(l));
+  const lines = [...new Set(questions.map(questionLine))].filter((l) => !have.has(l));
   if (!lines.length) return content;
   const end = '<!-- SECTION:HB_QUESTIONS:END -->';
   const at = content.indexOf(end);

@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { buildBatch, questionLine, roundProblems, sessionProblems } from '../src/archon.mjs';
+import { buildBatch, questionLine, roundProblems, sessionProblems, withQuestions } from '../src/archon.mjs';
 import { checkSessionRules, expandRounds } from '../src/build.mjs';
 import { parseTask, renderTask, taskVersion } from '../components/backlog/lib/format.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
@@ -191,6 +191,13 @@ test('a round whose only open findings are questions settles, and a defect or a 
   const refused = gate(odd.cwd, ['save-grill', 'art', 'grill-risk', '1'], as('save-grills-r1'), JSON.stringify({ findings: [{ ...QUESTION, kind: 'wish' }] }));
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, /finding "Q1" has kind "wish"; a kind is defect or question/);
+});
+
+test('repeated question findings produce one Open Questions line', () => {
+  const proposal = renderTask({ id: 'DH-1', title: 'Test' }, {});
+  const saved = withQuestions(proposal, [QUESTION, QUESTION]);
+  assert.equal(saved.split(questionLine(QUESTION)).length - 1, 1);
+  assert.equal(withQuestions(saved, [QUESTION, QUESTION]), saved);
 });
 
 test('hb run --check on a settled run with questions adds one material line per question to the saved task, once, and names them', () => {

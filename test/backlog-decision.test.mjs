@@ -128,6 +128,32 @@ test('owner-backed coordinator appointment preserves a task and refuses unauthor
 });
 
 
+test('malformed owner proof cannot record or confer an appointment', () => {
+  for (const scope of ['*', 'DH-1']) {
+    const { project } = fixtures.ready();
+    const ledger = path.join(project, 'backlog');
+    const dir = path.join(ledger, scope === '*' ? 'receipts/_global' : 'receipts/DH-1');
+    fs.mkdirSync(dir, { recursive: true });
+    const proof = { task: scope, type: 'delegation', at: '2026-01-01T00:00:00.000Z', actor: { id: 'human:robert', kind: 'human', host: 'human', session: 's', model: 'm' }, role: 'owner', harness: { release: 'test', scriptHash: 'test' }, scope, delegate: 'codex:deputy' };
+    fs.writeFileSync(path.join(dir, 'bad-proof.json'), JSON.stringify(proof));
+    git(ledger, 'add', '-A');
+    git(ledger, 'commit', '-qm', 'malformed proof');
+    git(ledger, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/backlog');
+    const head = git(project, 'rev-parse', 'origin/hb/backlog');
+    const result = run(project, ['appoint-coordinator', scope, '--delegate', 'codex:deputy', '--channel', 'chat: appointment', '--as', 'codex:deputy'], { cli: true });
+    assert.notEqual(result.status, 0);
+    assert.equal(git(project, 'rev-parse', 'origin/hb/backlog'), head);
+    const global = path.join(ledger, 'receipts/_global');
+    fs.mkdirSync(global, { recursive: true });
+    const appointment = { task: '*', type: 'appointment', at: '2026-01-02T00:00:00.000Z', actor: { id: 'codex:deputy', kind: 'agent', host: 'codex', session: 's', model: 'm' }, role: 'owner', harness: proof.harness, scope, delegate: 'codex:deputy', owner: 'human:robert', channel: 'chat: appointed', proof: `receipts/${scope === '*' ? '_global' : scope}/bad-proof.json` };
+    fs.writeFileSync(path.join(global, 'bad-appointment.json'), JSON.stringify(appointment));
+    git(ledger, 'add', '-A');
+    git(ledger, 'commit', '-qm', 'appointment with malformed proof');
+    git(ledger, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/backlog');
+    assert.deepEqual(task(project, ['show', 'DH-1', '--json']).coordinators, []);
+  }
+});
+
 test('appointment counts later code adjudications but not earlier unauthorized decisions', () => {
   const { project } = fixtures.claimed();
   const actor = 'codex:appointed';

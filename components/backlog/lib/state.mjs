@@ -292,11 +292,12 @@ export const ownerWide = (delegations, actor, task) => delegations.some((r) => r
 export const rejectsAll = (r) => Array.isArray(r.dispositions) && r.dispositions.length > 0 && r.dispositions.every((d) => d?.disposition === 'rejected');
 
 export const delegated = (delegations, role, actor, task, before = Infinity) => delegations.some((r) => {
+  if (validateReceipt(r).length) return false;
   if ((r.type === 'appointment' && r.order >= before) || r.delegate !== actor.id || !(r.scope === '*' || r.scope === task.id)) return false;
   if (r.type === 'delegation') return r.role === role && r.actor.kind === 'human' && r.actor.id === task.meta[role];
   if (role !== 'coordinator' || r.type !== 'appointment' || r.owner !== task.meta.owner || typeof r.channel !== 'string' || !r.channel.trim()) return false;
   if (r.actor.kind === 'human') return r.actor.id === r.owner;
-  return r.actor.id === r.delegate && delegations.some((d) => d.file === r.proof && d.order < r.order && d.type === 'delegation'
+  return r.actor.id === r.delegate && delegations.some((d) => !validateReceipt(d).length && d.file === r.proof && d.order < r.order && d.type === 'delegation'
     && d.role === 'owner' && d.delegate === r.delegate && d.actor.kind === 'human' && d.actor.id === r.owner
     && (d.scope === '*' || d.scope === r.scope));
 });

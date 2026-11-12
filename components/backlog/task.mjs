@@ -2657,7 +2657,7 @@ const commands = {
     write(opts, actor, (model) => {
       const scopedOwner = scope === '*' ? null : ownerOf(model, task(model, scope));
       const proof = [...(model.receipts.get('*') ?? []), ...(scope === '*' ? [] : model.receipts.get(scope) ?? [])].find((r) =>
-        r.type === 'delegation' && r.role === 'owner' && r.delegate === actor.id && r.actor.kind === 'human' && (!scopedOwner || r.actor.id === scopedOwner) && (r.scope === '*' || r.scope === scope));
+        !validateReceipt(r).length && r.type === 'delegation' && r.role === 'owner' && r.delegate === actor.id && r.actor.kind === 'human' && (!scopedOwner || r.actor.id === scopedOwner) && (r.scope === '*' || r.scope === scope));
       const owner = scopedOwner || (actor.kind === 'human' ? actor.id : proof?.actor.id);
       if (!/^human:\S+$/.test(owner ?? '')) throw refuse('appointment requires a named human owner for this scope');
       if (!(actor.kind === 'human' && actor.id === owner) && !(actor.kind === 'agent' && actor.id === opts.delegate && proof)) throw refuse('only the human owner or its human-delegated owner actor recording itself may appoint a coordinator for this scope');

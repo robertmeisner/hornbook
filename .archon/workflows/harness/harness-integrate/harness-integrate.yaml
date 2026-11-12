@@ -1,11 +1,11 @@
 name: harness-integrate
 description: Merges a reviewed task branch into the pinned integration target in an isolated worktree, without any model. The run only prepares and gates the candidate; hb run checks it again on the host, updates the target and records the verify receipt.
-provider: claude
+provider: codex
 nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.122 f997bfb942ebd490825fcc81b256b7768d5ccd787a18905a85e0d1beef304482
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.123 f94e86f9f9a3f1705e5ac8217cb3cadf0510103d3b25c3bb8934674ebb46267b
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-integrate "$ARGUMENTS"
 
   - id: merge
@@ -24,6 +24,6 @@ nodes:
     depends_on: [candidate]
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.122 f997bfb942ebd490825fcc81b256b7768d5ccd787a18905a85e0d1beef304482
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.123 f94e86f9f9a3f1705e5ac8217cb3cadf0510103d3b25c3bb8934674ebb46267b
       node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

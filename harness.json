@@ -1,6 +1,6 @@
 {
   "name": "hornbook",
-  "version": "0.12.122",
+  "version": "0.12.123",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -10,8 +10,8 @@
     "fileSeconds": 180
   },
   "archon": {
-    "provider": "claude",
-    "model": "sonnet",
+    "provider": "codex",
+    "model": "gpt-6.1-terra",
     "effort": "high"
   },
   "components": {
@@ -24,7 +24,7 @@
     "file_to": "project",
     "suggestions": "keep"
   },
-  "modelSet": "sonnet-only",
+  "modelSet": null,
   "jev": true,
   "limits": {
     "dayTokens": 4000000000,
@@ -36,7 +36,8 @@
       {
         "target": "hb/task/DH-2",
         "actors": [
-          "claude:dh-coordinator"
+          "claude:dh-coordinator",
+          "codex:dh-coordinator"
         ]
       }
     ]

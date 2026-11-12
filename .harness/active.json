@@ -1,18 +1,18 @@
 {
-  "release": "hornbook-0.12.122",
-  "content": "1aaddcfa1c495e4482564cd2b06f6b9ed15d54f5704d1460454d54e1a52c40f0",
+  "release": "hornbook-0.12.123",
+  "content": "f4e70d91f2b97a5b5ef10538e034c892eb465ed01ca81514983383478c830c12",
   "lockFingerprint": "0321b9431b967ca90d81801e76d6f29319fc06ef1091e34f02f5a03616b78b0a",
   "builder": {
     "version": "0.8.0",
     "fingerprint": "491ef98e30e0fb434c5e5ced3a8231cbd7aa82f1aed6f3998f93da0ca22cd64a",
     "hostFingerprint": "c193278138cc48acd115b765b059e1926171434b9439dd6832499b5ec417f6bc",
-    "revision": "a406c0e6dc7c41bd82ee9766abdeb32a3255338e",
+    "revision": "261349dca68b5741b5270104ee1d14f975c0648d",
     "source": "git:41443f4dafae156e8d9e3c8ae8a5e75a35b1cae812c09c60df594ce8c5d155f4"
   },
   "activatedBy": {
     "version": "0.8.0",
     "fingerprint": "491ef98e30e0fb434c5e5ced3a8231cbd7aa82f1aed6f3998f93da0ca22cd64a",
-    "revision": "a406c0e6dc7c41bd82ee9766abdeb32a3255338e",
+    "revision": "261349dca68b5741b5270104ee1d14f975c0648d",
     "source": "git:41443f4dafae156e8d9e3c8ae8a5e75a35b1cae812c09c60df594ce8c5d155f4"
   },
   "previous": null,

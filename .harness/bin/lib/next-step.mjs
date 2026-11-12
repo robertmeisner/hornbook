@@ -6,7 +6,7 @@
 //   roles: Set of 'po' | 'owner' | 'coordinator' (each held by the task's own field or a delegation that counts) and
 //   'claimant' | 'implementer', lead: whether the actor is the task's own coordinator or PO field, which hb deliver,
 //   hb lane land and harness-integrate require (a delegation does not do), canResume: whether a resume by the actor
-//   counts, po, owner, coordinator, implementer, claimant, waits, openTask, openCode, onlyPo, goalFit, reviewNeed,
+//   counts, advice (the count of should task findings, which do not block), po, owner, coordinator, implementer, claimant, waits, openTask, openCode, onlyPo, goalFit, reviewNeed,
 //   integration, version, verify, integrated, peers: [id] (other VERIFY tasks the actor lands with this one),
 //   nextReady: the task a pool agent would claim next, once this one is DONE, file: the task's path in the checkout }
 // Returns { mine, lines }: mine is true when the actor is the one who acts. A line is either a command to paste, alone,
@@ -77,6 +77,8 @@ export function nextStep(v) {
   if (v.roles.has('po') && ['IDEA', 'REFINING', 'READY'].includes(v.stage) && !v.claimant && !v.paused && !v.children?.length && v.coordinator) {
     step.lines.push(...closeLines(v.id, v.actor ?? '<host>:<name>'));
   }
+  // Should findings of a task review are advice: shown, never a stop for READY (DH-726).
+  if (v.advice && ['IDEA', 'REFINING', 'READY'].includes(v.stage) && !v.children?.length) step.lines.push(`${v.advice} should finding(s) are advice and do not block READY: hb task findings ${v.id}`);
   return step;
 }
 

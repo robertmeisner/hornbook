@@ -37,7 +37,8 @@ export function selection(valid, subject) {
   const findings = [];
   for (const r of sources.sort(byOrder)) {
     for (const f of r.findings ?? []) {
-      if (!MATERIAL.has(f.severity)) continue;
+      // A should finding of a task is advice, never selected (DH-726); code keeps both.
+      if (!MATERIAL.has(f.severity) || (subject === 'task' && f.severity !== 'blocker')) continue;
       const k = `${r.file}#${f.id}`;
       if (seen.has(k)) continue;
       seen.add(k);

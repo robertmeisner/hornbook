@@ -17,7 +17,7 @@ const TYPE_STAGE = {
   // A delivery outside the workflows (hb task direct) stands where a verify stands, so what clears a verify clears it.
   direct: 'VERIFY',
 };
-const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'interpretation', 'close', 'reopen', 'goal-fit', 'answer']);
+const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'appointment', 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'interpretation', 'close', 'reopen', 'goal-fit', 'answer']);
 export const TYPES = new Set([...Object.keys(TYPE_STAGE), 'adjudication', 'recheck', ...CONTROL]);
 const MATERIAL = new Set(['blocker', 'should']);
 export const DISPOSITIONS = ['accepted', 'rejected', 'deferred'];
@@ -32,7 +32,7 @@ const REQUIRED = {
   'po-decision': ['outcome', 'taskVersion', 'channel'], claim: ['taskVersion', 'branch', 'baseline'], heartbeat: [], run: ['run', 'head', 'verdict'],
   review: ['base', 'head', 'findings'], verify: ['integrated', 'integration', 'range', 'reviewedHead', 'checks'],
   'owner-decision': ['outcome', 'channel'], 'scope-change': ['reason'], checkpoint: ['condition', 'reason'], resume: ['channel'],
-  release: ['reason'], delegation: ['role', 'delegate', 'scope', 'channel'], 'dependency-override': ['dependency', 'reason'],
+  release: ['reason'], delegation: ['role', 'delegate', 'scope', 'channel'], appointment: ['delegate', 'scope', 'channel', 'owner'], 'dependency-override': ['dependency', 'reason'],
   migrated: ['legacyStage', 'history'], 'fast-lane': ['taskVersion', 'attestation'], 'fast-lane-diff': ['taskVersion', 'selection', 'base', 'head', 'digest', 'attestation'],
   'path-change': ['from', 'to', 'paths', 'attestation'],
   interpretation: ['taskVersion', 'run', 'question', 'criterion', 'answer'],
@@ -46,6 +46,8 @@ export function validateReceipt(r) {
   for (const k of ['task', 'type', 'at', 'actor', 'role', 'harness']) if (r[k] === undefined) problems.push(`missing ${k}`);
   for (const k of ['id', 'kind', 'host', 'session', 'model']) if (!r.actor?.[k]) problems.push(`missing actor.${k}`);
   for (const k of REQUIRED[r.type]) if (r[k] === undefined || r[k] === '') problems.push(`missing ${k}`);
+  if (r.type === 'delegation' && (typeof r.channel !== 'string' || !r.channel.trim())) problems.push('invalid delegation channel');
+  if (r.type === 'appointment' && (![r.delegate, r.scope, r.channel, r.owner].every((x) => typeof x === 'string' && x.trim()) || !/^human:\S+$/.test(r.owner) || !/^[a-z]+:\S+$/.test(r.delegate))) problems.push('invalid appointment');
   if ((r.type === 'adjudication' || r.type === 'recheck') && !['task', 'code'].includes(r.subject)) problems.push('subject must be task or code');
   if (r.type === 'recheck' && r.subject === 'task' && !r.taskVersion) problems.push('missing taskVersion');
   if (r.type === 'recheck' && r.subject === 'code' && !r.head) problems.push('missing head');
@@ -290,14 +292,22 @@ export const ownerWide = (delegations, actor, task) => delegations.some((r) => r
 // An adjudication that rejects every finding it weighs, and weighs at least one.
 export const rejectsAll = (r) => Array.isArray(r.dispositions) && r.dispositions.length > 0 && r.dispositions.every((d) => d?.disposition === 'rejected');
 
-export const delegated = (delegations, role, actor, task) => delegations.some((r) => r.type === 'delegation' && r.role === role && r.delegate === actor.id
-  && (r.scope === '*' || r.scope === task.id) && r.actor.kind === 'human' && r.actor.id === task.meta[role]);
+export const delegated = (delegations, role, actor, task, before = Infinity) => delegations.some((r) => {
+  if (validateReceipt(r).length) return false;
+  if ((r.type === 'appointment' && r.order >= before) || r.delegate !== actor.id || !(r.scope === '*' || r.scope === task.id)) return false;
+  if (r.type === 'delegation') return r.role === role && r.actor.kind === 'human' && r.actor.id === task.meta[role];
+  if (role !== 'coordinator' || r.type !== 'appointment' || r.owner !== task.meta.owner || typeof r.channel !== 'string' || !r.channel.trim()) return false;
+  if (r.actor.kind === 'human') return r.actor.id === r.owner;
+  return r.actor.id === r.delegate && delegations.some((d) => !validateReceipt(d).length && d.file === r.proof && d.order < r.order && d.type === 'delegation'
+    && d.role === 'owner' && d.delegate === r.delegate && d.actor.kind === 'human' && d.actor.id === r.owner
+    && (d.scope === '*' || d.scope === r.scope));
+});
 
 // Receipts that count, in ledger order. Invalid, unauthorised and paused-period receipts are ignored and reported.
 // `globals` holds ledger-wide receipts such as delegations with scope "*". `finished(release)` says whether a release
 // ended finished work; such a release only ends the claim and keeps everything recorded before it.
 // `rejection` is the latest authorized rejection no later acceptance has cleared: its receipt, return stage and reason.
-export function validReceipts(list, task, globals = [], { finished = () => false, pumpConfirm = false } = {}) {
+export function validReceipts(list, task, globals = [], { finished = () => false, pumpConfirm = false, ownerAt = () => task?.meta?.owner } = {}) {
   let valid = [];
   let legacy = null;
   let paused = false;
@@ -305,11 +315,14 @@ export function validReceipts(list, task, globals = [], { finished = () => false
   let rejection = null;
   const ignored = [];
   const meta = task?.meta ?? {};
-  const delegations = () => [...globals, ...valid].filter((r) => r.type === 'delegation');
+  const delegations = () => [...globals, ...valid].filter((r) => r.type === 'delegation' || r.type === 'appointment');
   // An owner decision is judged by the owner its receipt names, when it names one (ownerOf).
   const holds = (role, r) => {
-    const t = role === 'owner' && r.owner ? { ...(task ?? { id: null }), meta: { ...meta, owner: r.owner } } : task ?? { id: null, meta };
-    return r.actor.id === t.meta[role] || delegated(delegations(), role, r.actor, t);
+    let t = role === 'owner' && r.owner ? { ...(task ?? { id: null }), meta: { ...meta, owner: r.owner } } : task ?? { id: null, meta };
+    if (role === 'coordinator' && delegations().some((a) => a.type === 'appointment' && a.delegate === r.actor.id && (a.scope === '*' || a.scope === t.id) && a.order < r.order)) {
+      t = { ...t, meta: { ...t.meta, owner: ownerAt(r) } };
+    }
+    return r.actor.id === t.meta[role] || delegated(delegations(), role, r.actor, t, r.order);
   };
   const drop = (stage) => { if (legacy && STAGE[legacy.legacyStage] >= STAGE[stage]) legacy = { ...legacy, legacyStage: STATUSES[STAGE[stage] - 1] }; };
   const skip = (r, reason) => ignored.push({ receipt: r.file, reason });
@@ -365,7 +378,7 @@ export function validReceipts(list, task, globals = [], { finished = () => false
       if (!holds('coordinator', r) && !(pumpConfirm && r.subject === 'task' && holds('po', r) && rejectsAll(r))) { skip(r, `${r.actor.id} is not the coordinator or a delegate`); continue; }
     } else if (r.type === 'release') {
       const holder = activeClaim(valid, legacy).claim?.actor.id;
-      if (![holder, meta.coordinator, meta.po].includes(r.actor.id)) { skip(r, `${r.actor.id} may not release`); continue; }
+      if (![holder, meta.coordinator, meta.po].includes(r.actor.id) && !holds('coordinator', r)) { skip(r, `${r.actor.id} may not release`); continue; }
       if (finished(r)) { valid.push({ ...r, finished: true }); continue; }
       valid = invalidate(valid, 'IMPLEMENTING', { readyToo: true }); drop('READY');
     } else if (r.type === 'checkpoint' && r.condition === 'PAUSED') paused = true;
@@ -389,9 +402,24 @@ function classifyRelease(model, id, release) {
   return finished;
 }
 
-// The receipts that count for one task, with each release classified. Needs no repository.
+// The receipts that count for one task, with each release classified and appointment authority checked at the time.
 export function countedReceipts(model, id) {
-  const res = validReceipts(model.receipts.get(id) ?? [], withOwner(model, model.tasks.get(id)), model.receipts.get('*') ?? [], { finished: (r) => classifyRelease(model, id, r), pumpConfirm: model.hb?.pumpConfirm === true });
+  const task = model.tasks.get(id);
+  const ownerAt = (r) => {
+    if (!r.commit || !model.history) return ownerOf(model, task);
+    const cached = (model.ownerHistory ??= new Map());
+    const key = `${r.commit}:${id}`;
+    if (!cached.has(key)) {
+      const files = new Map(model.history(r.commit).files.map(([name, , text]) => [name, text]));
+      const raw = files.get(task?.file);
+      const historical = raw ? parseTask(raw) : [...files].filter(([name]) => /^tasks\/[^/]+\.md$/.test(name)).map(([, text]) => parseTask(text)).find((t) => t.meta.id === id);
+      let defaults = {};
+      try { defaults = roleDefaults(files); } catch { /* invalid defaults confer no authority */ }
+      cached.set(key, historical ? ownerOf({ defaults }, historical) : '');
+    }
+    return cached.get(key);
+  };
+  const res = validReceipts(model.receipts.get(id) ?? [], withOwner(model, task), model.receipts.get('*') ?? [], { finished: (r) => classifyRelease(model, id, r), pumpConfirm: model.hb?.pumpConfirm === true, ownerAt });
   return { ...res, finished: new Set(res.valid.filter((r) => r.finished).map((r) => r.file)) };
 }
 
@@ -673,7 +701,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const list = model.receipts.get(id) ?? [];
   const globals = model.receipts.get('*') ?? [];
   const { valid, legacy, ignored, paused, rejection, closed } = countedReceipts(model, id);
-  const delegations = [...globals, ...valid].filter((r) => r.type === 'delegation');
+  const delegations = [...globals, ...valid].filter((r) => r.type === 'delegation' || r.type === 'appointment');
   const V = task.version;
   const gates = [];
   const inputs = {};

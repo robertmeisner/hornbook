@@ -1384,7 +1384,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   if (stop) {
     const { signal } = stop;
     if (launch) cancelLaunch(project, launch, stop.id);
-    return { run: stop.id, status: stop.status, verdict: stop.status === 'cancelled' ? 'cancelled' : 'interrupted', cleanup: 'unknown', signal, exitCode: 128 + os.constants.signals[signal], problems: [], recorded: null, message: `${stopMessage(stop, bin, log)}; process cleanup unconfirmed` };
+    return { run: stop.id, status: stop.status, verdict: stop.status === 'cancelled' ? 'cancelled' : 'interrupted', cleanup: 'unknown', signal, exitCode: 128 + os.constants.signals[signal], problems: [], recorded: null, message: `${stopMessage(stop, bin, log)}; ${stop.id ? cleanupResult(bin, project, stop.id, plain, queryTimeout) : unconfirmedCleanup()}` };
   }
   const candidates = archonJson(project, ['workflow', 'runs']).runs.filter((r) => !before.has(r.id) && r.workflow_name === workflow && (!(launch || prep.deliveryLaunch) || String(r.user_message ?? '').trim() === message));
   const id = runId ?? (candidates.length === 1 ? candidates[0].id : null);
@@ -1580,6 +1580,37 @@ export function cancelRun(bin, project, id, env, timeout) {
     status = archonTry(bin, project, ['workflow', 'get', id, '--json'], timeout, env)?.status ?? null;
   }
   return status;
+}
+
+// hb's own read-only check, after a stop, for processes left in the run's working folder (Linux: /proc): the result a stop
+// prints instead of "process cleanup unconfirmed" when it can say. It ends nothing. A run that works in the project folder
+// itself is not checked, because every shell open there would count.
+export function cleanupResult(bin, project, id, env, timeout) {
+  const dir = archonTry(bin, project, ['workflow', 'get', id, '--json'], timeout, env)?.working_path;
+  const unconfirmed = unconfirmedCleanup(typeof dir === 'string' && dir ? dir : undefined);
+  if (typeof dir !== 'string' || !dir || process.platform !== 'linux' || path.resolve(dir) === path.resolve(project)) return unconfirmed;
+  let root, names;
+  try { root = fs.realpathSync(dir); names = fs.readdirSync('/proc').filter((n) => /^\d+$/.test(n) && Number(n) !== process.pid); } catch { return unconfirmed; }
+  const left = names.filter((n) => { try { const c = fs.readlinkSync(`/proc/${n}/cwd`); return c === root || c.startsWith(root + path.sep); } catch { return false; } });
+  return left.length ? `process cleanup incomplete: ${left.length} process(es) still have ${dir} as their working folder (pid ${left.join(', ')}); hb ended none of them`
+    : `process cleanup confirmed: no process hb can read has ${dir} as its working folder`;
+}
+
+// The one command a person runs to look for leftovers when hb's own check cannot say: the processes whose working folder is
+// the run's folder (lsof, when available and the folder is known), else the process list. Returned as an argv so the line and test use the
+// same words. shortcut: a Windows process list names no working folder, upgrade when hb reads them there.
+export function leftoverCommand(dir, platform = process.platform) {
+  if (platform === 'win32') return ['tasklist', '/v'];
+  const hasLsof = (process.env.PATH ?? '').split(path.delimiter).some((entry) => {
+    try { const file = path.join(entry || '.', 'lsof'); fs.accessSync(file, fs.constants.X_OK); return fs.statSync(file).isFile(); } catch { return false; }
+  });
+  return dir && hasLsof ? ['lsof', '-a', '-d', 'cwd', '+D', dir] : ['ps', '-eo', 'pid,ppid,etime,args'];
+}
+
+// The line every stop path prints when the check could not run: still unconfirmed, and how to check by hand.
+export function unconfirmedCleanup(dir, platform = process.platform) {
+  const word = (a) => platform === 'win32' ? a : (/^[a-zA-Z0-9_.,/+:-]+$/.test(a) ? a : `'${a.replaceAll("'", "'\\''")}'`);
+  return `process cleanup unconfirmed; to look for leftovers run: ${leftoverCommand(dir, platform).map(word).join(' ')}`;
 }
 
 // The spend check both launch paths share: the reason a run has reached a limit, or null. The reason goes to runs.jsonl

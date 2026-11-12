@@ -175,3 +175,13 @@ export function capStop(nodes) {
 }
 
 export const spendLine = (day, limits) => `spend today ${usd(day.usd)} of ${usd(limits.dayUsd)}, ${tokens(day.tokens)} of ${tokens(limits.dayTokens)} tokens, ${day.runs} runs`;
+
+// DH-741: what the next build run does with a task branch that already holds commits, as the implement step and the
+// workflow order really run: implement first (it continues from the commits and adds only what the criteria still lack),
+// then the checks and the independent review on those commits.
+export const ON_BRANCH = 'the new run keeps the commits already on the task branch: its implement step continues from them and adds only what the criteria still lack, then the checks and the independent review run on them; it does not build the task again from scratch';
+
+// The one line for a run stopped at a spend limit, and the next step after it; null for any other run.
+export const stopNotice = (r) => (r.stopped ? `hb: run ${r.run} stopped at a spend limit; this is a spend stop, not an error in the code: ${r.stopped}` : null);
+export const stopNext = (r, actor) => (r.stopped && r.workflow === 'harness-task'
+  ? `next: after the limit is raised, hb run harness-task --task ${r.recorded?.task ?? '<id>'} --as ${actor ?? '<you>'}; ${ON_BRANCH}` : null);

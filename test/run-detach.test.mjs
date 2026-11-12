@@ -10,8 +10,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { standInSource } from './archon-stand-in.mjs';
-import { branchName, supervisionOf } from '../src/archon.mjs';
-import { launchDetached } from '../src/detach.mjs';
+import { branchName, leftoverCommand, supervisionOf, unconfirmedCleanup } from '../src/archon.mjs';
+import { cancelDetached, launchDetached } from '../src/detach.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
 import { endRecordedPid } from './started-pid.mjs';
 import { builderIdentity } from '../src/build.mjs';
@@ -309,6 +309,135 @@ test('the spend stop of a detached run leaves neither its stand-in Archon nor a 
   await until(() => runsLines().find((l) => l.stopped), 'the spend stop line');
   await until(() => !alive(run.pid), 'the stand-in Archon to end');
   await until(() => !alive(grandchild.pid), 'the grandchild to end');
+});
+
+// DH-741: after a stop the supervisor's own read-only check says whether any process still has the run's working folder
+// as its own (Linux /proc); the line is a confirmed result, or names the process ids it found. It ends nothing.
+describe('the cleanup line after a stop', { skip: process.platform !== 'linux' }, () => {
+  const worktree = () => { const dir = fs.mkdtempSync(path.join(root, 'wt-')); fs.writeFileSync(path.join(STATE, 'run.wt'), dir); return dir; };
+
+  test('a spend stop whose worktree holds no process says so, after its descendant in the worktree has ended', async (t) => {
+    t.after(cleanup);
+    const dir = worktree();
+    flag('grandchild.tree');
+    const r = await launch();
+    const grandchild = await recordOf('grandchild.pid');
+    assert.ok(alive(grandchild.pid));
+    assert.ok(!runsLines().some((l) => l.stopped));
+    flag('spend.after-ready');
+    await until(() => fs.readFileSync(r.started.log, 'utf8').includes('spend stop requested'), 'the stop line');
+    const line = fs.readFileSync(r.started.log, 'utf8').split('\n').find((l) => l.includes('spend stop requested'));
+    assert.equal(line, `hb: spend stop requested for run ${UUID}; Archon reports it cancelled; process cleanup confirmed: no process hb can read has ${dir} as its working folder`);
+    assert.ok(!alive(grandchild.pid));
+  });
+
+  test('a spend stop names the process that survives in the worktree, and hb ends nothing', async (t) => {
+    t.after(cleanup);
+    const dir = worktree();
+    const stray = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)'], { cwd: dir, detached: true, stdio: 'ignore', windowsHide: true });
+    t.after(() => { try { process.kill(stray.pid); } catch { /* ended */ } });
+    flag('spend.over');
+    const r = await launch();
+    await until(() => fs.readFileSync(r.started.log, 'utf8').includes('spend stop requested'), 'the stop line');
+    const line = fs.readFileSync(r.started.log, 'utf8').split('\n').find((l) => l.includes('spend stop requested'));
+    assert.ok(line.endsWith(`process cleanup incomplete: 1 process(es) still have ${dir} as their working folder (pid ${stray.pid}); hb ended none of them`), line);
+    assert.ok(alive(stray.pid));
+  });
+
+  test('hb run --cancel, another stop path, reports the same check', async (t) => {
+    t.after(cleanup);
+    const dir = worktree();
+    const r = await launch();
+    assert.ok(r.started, JSON.stringify(r));
+    await peer('run');
+    const result = await cancelDetached(p, UUID);
+    assert.deepEqual([result.status, result.cleanup], ['cancelled', `process cleanup confirmed: no process hb can read has ${dir} as its working folder`]);
+  });
+});
+
+// DH-741 AC3, the fallback: when hb's own check cannot say, the line stays "unconfirmed" and names the one command that
+// looks for leftovers; the test runs exactly the command the line names, as the line prints it.
+describe('the cleanup line when hb cannot check', () => {
+  const stopLine = async (r) => {
+    await until(() => fs.readFileSync(r.started.log, 'utf8').includes('spend stop requested'), 'the stop line');
+    return fs.readFileSync(r.started.log, 'utf8').split('\n').find((l) => l.includes('spend stop requested'));
+  };
+  const namedCommand = (line, dir) => {
+    const prefix = `hb: spend stop requested for run ${UUID}; Archon reports it cancelled; process cleanup unconfirmed; to look for leftovers run: `;
+    assert.ok(line.startsWith(prefix), line);
+    const argv = leftoverCommand(dir);
+    if (!dir) assert.equal(line.slice(prefix.length), argv.join(' '));
+    return argv;
+  };
+  const runIt = ([cmd, ...args]) => {
+    const r = spawnSync(cmd, args, { encoding: 'utf8', windowsHide: true });
+    assert.equal(r.error, undefined, `the named command ${cmd} must exist`);
+    return r;
+  };
+
+  test('a spend stop of a run whose folder Archon does not name gives the process list command, and it runs', async (t) => {
+    t.after(cleanup);
+    flag('spend.over');
+    const r = await launch();
+    const argv = namedCommand(await stopLine(r), undefined);
+    assert.match(runIt(argv).stdout, process.platform === 'win32' ? /Image Name/i : /PID/);
+  });
+
+  test('a run that works in the project folder is not scanned: its line names the folder command, and it runs', { skip: process.platform === 'win32' }, async (t) => {
+    t.after(cleanup);
+    fs.writeFileSync(path.join(STATE, 'run.wt'), p);
+    flag('spend.over');
+    const r = await launch();
+    const argv = namedCommand(await stopLine(r), p);
+    if (argv[0] === 'lsof') assert.deepEqual(argv.slice(0, 5), ['lsof', '-a', '-d', 'cwd', '+D']);
+    else assert.deepEqual(argv, ['ps', '-eo', 'pid,ppid,etime,args']);
+    assert.ok([0, 1].includes(runIt(argv).status));
+  });
+
+  test('cancellation preserves a shell-safe diagnostic for a working folder', { skip: process.platform === 'win32' }, async (t) => {
+    t.after(cleanup);
+    const dir = path.join(p, "folder '$(touch injected)'");
+    fs.mkdirSync(dir, { recursive: true });
+    // A project-folder run takes the fallback without scanning /proc.
+    fs.writeFileSync(path.join(STATE, 'run.wt'), p);
+    const r = await launch();
+    assert.ok(r.started);
+    const result = await cancelDetached(p, UUID);
+    assert.equal(result.cleanup, unconfirmedCleanup(p));
+    const line = unconfirmedCleanup(dir);
+    const command = line.split('run: ')[1];
+    const resultShell = spawnSync('sh', ['-c', command], { cwd: p, encoding: 'utf8', windowsHide: true });
+    assert.ok([0, 1].includes(resultShell.status), resultShell.stderr);
+    assert.equal(fs.existsSync(path.join(p, 'injected')), false);
+  });
+
+  test('cancellation preserves a long diagnostic with a newline in the folder', { skip: process.platform === 'win32' }, async (t) => {
+    t.after(cleanup);
+    const dir = path.join(p, ...Array(5).fill('x'.repeat(100)), 'line\nbreak');
+    fs.writeFileSync(path.join(STATE, 'run.wt'), dir);
+    const r = await launch();
+    assert.ok(r.started);
+    const result = await cancelDetached(p, UUID);
+    assert.equal(result.cleanup, unconfirmedCleanup(dir));
+  });
+
+  test('missing lsof falls back to an executable process list', { skip: process.platform === 'win32' }, () => {
+    const previous = process.env.PATH;
+    try {
+      process.env.PATH = '';
+      const command = unconfirmedCleanup('/a b/c').split('run: ')[1];
+      assert.equal(command, 'ps -eo pid,ppid,etime,args');
+      const result = spawnSync('sh', ['-c', command], { env: { ...process.env, PATH: previous }, encoding: 'utf8', windowsHide: true });
+      assert.equal(result.status, 0);
+      assert.match(result.stdout, /PID/);
+    } finally { process.env.PATH = previous; }
+  });
+
+  test('the wording per platform, with a folder that has a space quoted', () => {
+    assert.equal(unconfirmedCleanup(undefined, 'win32'), 'process cleanup unconfirmed; to look for leftovers run: tasklist /v');
+    assert.match(unconfirmedCleanup('/a b/c', 'linux'), /to look for leftovers run: (lsof|ps)/);
+    assert.equal(unconfirmedCleanup(undefined, 'linux'), 'process cleanup unconfirmed; to look for leftovers run: ps -eo pid,ppid,etime,args');
+  });
 });
 
 test('a spend read that a descendant keeps open ends at its timeout, so a later read still enforces the limit', async (t) => {

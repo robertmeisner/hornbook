@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
-import { runWorkflow, staleRuns } from '../src/archon.mjs';
+import { runWorkflow, staleRuns, unconfirmedCleanup } from '../src/archon.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
@@ -118,7 +118,7 @@ const deadPid = () => DEAD_PID;
 // Waits until a pid has ended; Windows reports a killed process as gone only once it has ended, Linux a zombie until it is reaped.
 const gone = (pid) => within(new Promise((resolve) => { const check = () => (alive(pid) ? setTimeout(check, 50) : resolve()); check(); }), `process ${pid} to end`);
 const owner = (pid, host = os.hostname()) => ({ execution_owner: { host, pid } });
-const message = (status) => `hb: run ${UUID} cancelled after SIGINT; Archon reports it ${status}; nothing recorded; process cleanup unconfirmed`;
+const message = (status) => `hb: run ${UUID} cancelled after SIGINT; Archon reports it ${status}; nothing recorded; ${unconfirmedCleanup()}`;
 
 // Starts runWorkflow with its own signal emitter and records every stderr line with whether `workflow run` had been called.
 function start(t, queryTimeout = 30000) {
@@ -235,7 +235,7 @@ describe('a signal while the Archon run is alive', () => {
     const { pid } = await s.peer('run');
     s.signals.emit('SIGINT');
     r = await s.done();
-    assert.equal(r.message, `hb: run ${UUID} is still running after SIGINT; release it with: "${bin}" workflow abandon ${UUID}; process cleanup unconfirmed`);
+    assert.equal(r.message, `hb: run ${UUID} is still running after SIGINT; release it with: "${bin}" workflow abandon ${UUID}; ${unconfirmedCleanup()}`);
     assert.equal(r.exitCode, 130);
     assert.ok(!alive(pid), 'hb stops its Archon process itself');
   });
@@ -252,7 +252,7 @@ describe('a signal while the Archon run is alive', () => {
     assert.ok(!alive(pid));
     assert.equal(r.status, null);
     assert.equal(r.exitCode, 130);
-    assert.equal(r.message, `hb: run ${UUID} was asked to cancel after SIGINT, but Archon did not report its status; check it with: "${bin}" workflow get ${UUID}; process cleanup unconfirmed`);
+    assert.equal(r.message, `hb: run ${UUID} was asked to cancel after SIGINT, but Archon did not report its status; check it with: "${bin}" workflow get ${UUID}; ${unconfirmedCleanup()}`);
   });
 
   test('an Archon process that ignores SIGTERM is still stopped', async (t) => {
@@ -517,12 +517,12 @@ test('a proven failed or completed status says the run had ended, and still exit
   const { cancelDetached, cancelOutcome } = await import('../src/detach.mjs');
   // The command still fails, but with what is true: not "cannot confirm supervisor cancellation".
   await assert.rejects(cancelDetached(p, UUID), (err) => {
-    assert.equal(err.message, `the run had already ended as failed: Archon reports run ${UUID} failed, not cancelled; process cleanup unconfirmed`);
+    assert.equal(err.message, `the run had already ended as failed: Archon reports run ${UUID} failed, not cancelled; ${unconfirmedCleanup()}`);
     return true;
   });
   assert.deepEqual(cancelOutcome(UUID, 'cancelled'), { run: UUID, status: 'cancelled', cleanup: 'unknown' });
   assert.throws(() => cancelOutcome(UUID, 'completed'), /^Error: the run had already ended as completed: /);
-  for (const status of ['running', 'pending', 'paused', null]) assert.throws(() => cancelOutcome(UUID, status), /^Error: Archon reports .*process cleanup unconfirmed; check run/);
+  for (const status of ['running', 'pending', 'paused', null]) assert.throws(() => cancelOutcome(UUID, status), /^Error: Archon reports .*process cleanup unconfirmed; to look for leftovers run: .*; check run/);
 });
 
 test('a signal before the run id is printed saves the generated task branch proof', async () => {

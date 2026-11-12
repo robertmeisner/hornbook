@@ -12,7 +12,7 @@ import { buildBatch, checkRun, checkSpend, runWorkflow, todaySpend, verifyRun } 
 import { buildRelease, builderIdentity, capSteps } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { printDoctor } from '../src/doctor.mjs';
-import { DEFAULT_LIMITS, LIMITS_FILE, capStop, dayRefusal, daySpend, overLimit, resolveLimits, runSpend, spendLine, spendStop } from '../src/limits.mjs';
+import { DEFAULT_LIMITS, LIMITS_FILE, ON_BRANCH, capStop, dayRefusal, daySpend, overLimit, resolveLimits, runSpend, spendLine, spendStop, stopNext, stopNotice } from '../src/limits.mjs';
 import { parseNodes } from '../src/models.mjs';
 import { install } from '../src/project.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
@@ -178,6 +178,25 @@ describe('limits', () => {
     assert.equal(dayRefusal({ usd: 999.99, tokens: 0, runs: 2 }, L), null);
     assert.match(dayRefusal({ usd: 0, tokens: 4000000000, runs: 2 }, L), /4000000000 of 4000000000 tokens, across 2 runs/);
     assert.equal(spendLine({ usd: 0, tokens: 0, runs: 0 }, L), 'spend today $0.00 of $1000.00, 0 of 4000000000 tokens, 0 runs');
+  });
+});
+
+// DH-741: the line after a spend-stopped build run says what the next run does with the commits on the task branch.
+describe('the next step after a spend stop', () => {
+  const run = { run: RUN, workflow: 'harness-task', stopped: 'run limit $40.00 of $30.00 reached after step implement', recorded: { task: 'DH-9' } };
+
+  test('the next: line names the start command and says the new run implements only what is missing, then reviews the commits', () => {
+    const line = stopNext(run, 'claude:me');
+    assert.ok(line.startsWith('next: after the limit is raised, hb run harness-task --task DH-9 --as claude:me; '), line);
+    assert.ok(line.includes(ON_BRANCH));
+    assert.match(ON_BRANCH, /keeps the commits already on the task branch: its implement step continues from them and adds only what the criteria still lack, then the checks and the independent review run on them/);
+  });
+
+  test('a run that was not spend-stopped, or is not a build, prints neither line', () => {
+    assert.equal(stopNotice({ ...run, stopped: null }), null);
+    assert.equal(stopNext({ ...run, stopped: null }, 'claude:me'), null);
+    assert.equal(stopNext({ ...run, workflow: 'harness-groom' }, 'claude:me'), null);
+    assert.match(stopNotice({ ...run, workflow: 'harness-groom' }), /^hb: run .* stopped at a spend limit; this is a spend stop, not an error in the code: run limit/);
   });
 });
 
@@ -522,6 +541,14 @@ describe('builds beside runs', { concurrency: true }, () => {
         assert.equal(summary.verdict, 'blocked');
         assert.equal(summary.stopped, reason);
         assert.ok(summary.problems.includes(`spend limit: ${reason}`));
+        // DH-741: one plain line names the stop (limit, amount, step) and does not call the run failed.
+        const notice = check.stderr.split('\n').filter((l) => l.includes('stopped at a spend limit'));
+        assert.deepEqual(notice, [`hb: run ${RUN} stopped at a spend limit; this is a spend stop, not an error in the code: ${reason}`]);
+        assert.ok(!/fail/i.test(notice[0]), notice[0]);
+        assert.match(notice[0], /run limit \$1\.10 of \$1\.00 reached after step second/);
+        // hb run --wait prints the same single line.
+        const waited = hb(['run', '--wait', RUN, '--as', 'test:me', '--project', p], p);
+        assert.deepEqual(waited.stderr.split('\n').filter((l) => l.includes('stopped at a spend limit')), notice, waited.stderr);
       });
 
       test('checkSpend lets review-r1 run past runUsd, then stops the run once fix-r1 is seen running, and records the reason', () => {

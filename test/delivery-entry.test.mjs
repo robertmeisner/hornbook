@@ -10,6 +10,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { deliveryLines, writeDeliveryLine } from '../src/archon.mjs';
 import * as sourceApi from '../src/archon.mjs';
 import { deliver } from '../src/deliver.mjs';
+import { ON_BRANCH } from '../src/limits.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { hashFile, treeHash } from '../src/util.mjs';
@@ -1123,7 +1124,8 @@ test('a REVIEW task whose build run was spend-stopped or started on another rele
     assert.equal(result.outcome, 'blocked', name);
     assert.match(result.reason, match, name);
     assert.match(result.reason, /hb run harness-task --task DH-1 --as codex:worker/, name);
-    assert.match(result.reason, /commits already on the task branch/, name);
+    // DH-741: it says what the new run does with those commits: implement only what is missing, then check and review them.
+    assert.ok(result.reason.includes(ON_BRANCH), name);
     assert.equal(result.nextAction, startOver, name);
     assert.deepEqual(f.resumed, [], name);
     assert.deepEqual(f.calls, [], name);

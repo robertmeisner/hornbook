@@ -307,7 +307,7 @@ test('maxRunChars is set by a person as a positive integer and persists in the l
   const p = fixtures.tasks(1);
   assert.equal(sizeOf(p.project).budget, 40000);
   // Any other actor is refused before anything is written.
-  assert.match(task(p.project, ['set', 'maxRunChars', '30000'], { as: 'claude:coord', fail: true }), /only a person may change backlog settings/);
+  assert.match(task(p.project, ['set', 'maxRunChars', '30000'], { as: 'claude:coord', fail: true }), /claude:coord may not change maxRunChars: it is changed by a person, the owner/);
   for (const bad of ['0', '-1', '1.5', 'true', '"30000"']) {
     assert.match(task(p.project, ['set', 'maxRunChars', bad], { as: 'human:robert', fail: true }), /maxRunChars needs a positive integer/, bad);
   }

@@ -63,13 +63,14 @@ test('without the setting, or for anything that needs judgement, the adjudicatio
   }
 });
 
-test('pumpConfirm is off by default, set only by a person or a ledger-wide PO delegate, and ready can be bound to a version', () => {
+test('pumpConfirm is off by default, set by a person or a ledger-wide PO delegate (with a channel), and ready can be bound to a version', () => {
   const { project } = setup(1);
   assert.equal(task(project, ['brief', '--json']).pumpConfirm, undefined);
-  assert.match(task(project, ['set', 'pumpConfirm', 'true'], { as: 'claude:coord', fail: true }), /only a person or a ledger-wide PO delegate may change pumpConfirm/);
+  assert.match(task(project, ['set', 'pumpConfirm', 'true'], { as: 'claude:coord', fail: true }), /claude:coord may not change pumpConfirm: it is changed by a person, the owner \(none named\), a ledger-wide owner or PO delegate/);
   task(project, ['delegate', '*', '--role', 'po', '--delegate', PO, '--channel', 'chat: "you approve READY"'], { as: 'human:robert' });
-  assert.match(task(project, ['set', 'pumpConfirm', '1'], { as: PO, fail: true }), /pumpConfirm needs true or false/);
-  assert.equal(task(project, ['set', 'pumpConfirm', 'true'], { as: PO }), 'set pumpConfirm to true\n');
+  assert.match(task(project, ['set', 'pumpConfirm', '1', '--channel', 'chat: on'], { as: PO, fail: true }), /pumpConfirm needs true or false/);
+  assert.match(task(project, ['set', 'pumpConfirm', 'true'], { as: PO, fail: true }), /gives its reason: add --channel/);
+  assert.equal(task(project, ['set', 'pumpConfirm', 'true', '--channel', 'chat: on'], { as: PO }), 'set pumpConfirm to true\n');
   assert.equal(task(project, ['brief', '--json']).pumpConfirm, true);
   assert.equal(task(project, ['set', 'pumpConfirm', 'false'], { as: 'human:robert' }), 'set pumpConfirm to false\n');
   assert.equal(task(project, ['brief', '--json']).pumpConfirm, undefined);
@@ -84,7 +85,7 @@ test('pumpConfirm is off by default, set only by a person or a ledger-wide PO de
   adjudicate('rejected');
   assert.equal(ignored(), 1, 'with pumpConfirm off a task adjudication by the PO does not count');
   assert.match(task(project, ['ready', 'DH-1', '--channel', 'chat'], { as: PO, fail: true }), /unadjudicated material findings/);
-  task(project, ['set', 'pumpConfirm', 'true'], { as: PO });
+  task(project, ['set', 'pumpConfirm', 'true', '--channel', 'chat: on'], { as: PO });
   assert.equal(ignored(), 0);
   adjudicate('accepted');
   task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(dir, 'r.json', { base: 'a'.repeat(40), head: 'b'.repeat(40), findings: [{ id: 'B1', severity: 'blocker', text: 'breaks' }] })], { as: 'claude:reviewer' });

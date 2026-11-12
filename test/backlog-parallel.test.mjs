@@ -193,7 +193,7 @@ describe('the task script', () => {
     // AC 4: refused settings leave the ledger tip unchanged.
     tip = ledgerTip(remote);
     for (const [args, as, env, message] of [
-      [['parallel.max', '3'], 'codex:w1', {}, /only a person may change backlog settings/],
+      [['parallel.max', '3'], 'codex:w1', {}, /codex:w1 may not change parallel\.max: it is changed by a person, the owner/],
       [['parallel.lease', '3'], PERSON, {}, /set changes parallel\.max or parallel\.exclusive/],
       [['parallel.max', '0'], PERSON, {}, /parallel\.max must be a positive integer/],
       [['parallel.exclusive', '["a", 1]'], PERSON, {}, /parallel\.exclusive must be an array of strings/],

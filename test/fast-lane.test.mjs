@@ -20,23 +20,25 @@ test('fast lane requires explicit valid settings and defaults to conservative li
 import fs from 'node:fs';
 import { fixtures, task, taskPath, refine, tmp, writeJsonFile, commitOnTaskBranch, git } from './backlog-helpers.mjs';
 
-test('the project coordinator can configure the lane, another agent cannot, and other settings stay with a person', () => {
+test('a ledger-wide delegate of a person can configure the lane with a channel, another agent cannot, and a delegate of the owner role also sets other settings', () => {
   const { project } = fixtures.tasks(1);
   const on = ['set', 'fastLane', '{"enabled":true}'];
-  assert.match(task(project, on, { as: 'claude:coord', fail: true }), /only a person or the project's coordinator may change fastLane; claude:coord holds no ledger-wide delegation/);
+  assert.match(task(project, on, { as: 'claude:coord', fail: true }), /claude:coord may not change fastLane: it is changed by a person, the owner \(none named\), a ledger-wide delegate/);
   // A delegation an agent makes for the whole ledger does not make a coordinator: a person has to make it.
   task(project, ['delegate', '*', '--role', 'owner', '--delegate', 'claude:coord', '--channel', 'chat: I decide'], { as: 'codex:w1' });
-  assert.match(task(project, on, { as: 'claude:coord', fail: true }), /holds no ledger-wide delegation from a person/);
+  assert.match(task(project, on, { as: 'claude:coord', fail: true }), /may not change fastLane/);
   task(project, ['delegate', '*', '--role', 'owner', '--delegate', 'claude:coord', '--channel', 'chat: you decide'], { as: 'human:robert' });
-  task(project, on, { as: 'claude:coord' });
-  assert.equal(task(project, [...on, '--json'], { as: 'claude:coord' }).unchanged, true);
-  assert.match(task(project, ['set', 'fastLane', '{"enabled":true,"maxFiles":1}'], { as: 'codex:w1', fail: true }), /only a person or the project's coordinator/);
-  assert.match(task(project, ['set', 'parallel.max', '3'], { as: 'claude:coord', fail: true }), /only a person may change backlog settings/);
+  assert.match(task(project, on, { as: 'claude:coord', fail: true }), /gives its reason: add --channel/);
+  task(project, [...on, '--channel', 'chat: lane on'], { as: 'claude:coord' });
+  assert.equal(task(project, [...on, '--json', '--channel', 'chat: lane on'], { as: 'claude:coord' }).unchanged, true);
+  assert.match(task(project, ['set', 'fastLane', '{"enabled":true,"maxFiles":1}'], { as: 'codex:w1', fail: true }), /codex:w1 may not change fastLane/);
+  // An owner delegate changes every setting, with its channel.
+  task(project, ['set', 'parallel.max', '3', '--channel', 'chat: three'], { as: 'claude:coord' });
 });
 
 test('a person can configure the lane and invalid limits are refused', () => {
   const { project } = fixtures.tasks(1);
-  assert.match(task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'claude:coord', fail: true }), /only a person/);
+  assert.match(task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'claude:coord', fail: true }), /claude:coord may not change fastLane/);
   task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
   assert.match(task(project, ['set', 'fastLane', '{"enabled":true,"maxFiles":3}'], { as: 'human:robert', fail: true }), /invalid fast lane limits/);
   assert.equal(task(project, ['set', 'fastLane', '{"enabled":true}', '--json'], { as: 'human:robert' }).unchanged, true);

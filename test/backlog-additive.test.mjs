@@ -37,14 +37,14 @@ test('an entry is one exact file or a folder ending in /; anything else is refus
   assert.doesNotThrow(() => parallelSettings({ parallel: { additive: ['..config/', 'docs/..notes.md'] } }));
 });
 
-test('only a person sets the additive list, as for the other parallel settings', () => {
+test('a person sets the additive list; an agent with no role or delegation is refused with who may and the command', () => {
   const { project } = setup(1);
   const value = '["CHANGELOG.md","locales/"]';
-  // An implementer and the project's coordinator are agents: both are refused.
+  // An implementer and a coordinator the ledger does not name as such are agents: both are refused.
   for (const as of ['codex:a', 'claude:coord']) {
-    const refused = run(project, ['set', 'parallel.additive', value], { as });
+    const refused = run(project, ['set', 'parallel.additive', value, '--channel', 'chat: share them'], { as });
     assert.equal(refused.status, 1, as);
-    assert.match(refused.stderr, /only a person may change backlog settings/, as);
+    assert.match(refused.stderr, /may not change parallel\.additive: it is changed by a person, the owner \(none named\), the coordinator \(none\) or product owner \(none\) default, a ledger-wide owner or PO delegate: hb task set parallel\.additive <value> --channel/, as);
   }
   assert.equal(run(project, ['set', 'parallel.additive', value], { as: 'human:robert' }).status, 0);
   const glob = run(project, ['set', 'parallel.additive', '["src/*.json"]'], { as: 'human:robert' });

@@ -130,11 +130,12 @@ const USAGE = `hb <command> [--project dir] [--help]
 // built refuses every command but the way out, with nothing written. Gate 2: an agent session that has not run
 // hb start on this hb and release gets the notice on a reading command and a refusal on a writing one. It also records
 // the project in the hb home's list of projects (hb projects).
-function orientationGate(projectDir, name, rest, flags, called = process.argv.slice(2)) {
+function orientationGate(projectDir, name, rest, flags, called = process.argv.slice(2), personOnly = false) {
   // First, before the release gate and also with no active release: a person's name is not for an agent session.
   const session = agentSession();
   const refusal = personNameRefusal({ actor: process.env.HB_ACTOR, command: called, name, session, project: projectDir });
   if (refusal) { console.error(refusal); process.exit(1); }
+  if (personOnly) return;
   let active;
   try { active = readActive(projectDir); } catch { return; }
   if (!active?.release) return;
@@ -165,6 +166,7 @@ if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--pr
   const projectDir = path.resolve(flag > 1 ? process.argv[flag + 1] : '.');
   if (flag > taskAt) process.argv.splice(flag, 2);
   const script = path.join(projectDir, '.harness/bin/task.mjs');
+  orientationGate(projectDir, 'task', [], {}, called, true);
   if (!exists(script)) {
     if (noHarnessProject(projectDir)) { console.error(NO_HARNESS_LINE); process.exit(1); }
     console.error('hb: this project has no backlog component; add it to harness.json and activate'); process.exit(1);
@@ -377,7 +379,7 @@ function afterActivation(write) {
   if (n > 0) write(finishingLine(n, readActive(project).release));
 }
 
-if (cmd && !opts.version && !noHarnessProject(project)) orientationGate(project, cmd, args, opts);
+orientationGate(project, cmd, args, opts, process.argv.slice(2), !cmd || opts.version || noHarnessProject(project));
 
 // The written parts must be the parsed ones, so a rolled-over date (Feb 30) is refused.
 const ISO = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})?)?$/;

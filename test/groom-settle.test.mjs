@@ -283,7 +283,10 @@ test('a run whose round 1 was refused and whose round 2 ran on fresh twins passe
   const record = { run: RUN, workflow: 'harness-groom', status: 'completed', problems: [], provenance: { task: 'DH-1' }, nodes: states, outputs, bindings: { 'grill-structure-fresh-r2': { provider: 'claude', requestedModel: 'opus' } } };
   // An older pinned graph did not emit question evidence; its hash-bound findings contain no questions.
   const legacyRecord = structuredClone(record);
-  delete legacyRecord.nodes['resume-route-r2'];
+  for (const node of Object.keys(legacyRecord.nodes)) {
+    if (node.startsWith('resume-route-') || node.includes('-fresh-r')) delete legacyRecord.nodes[node];
+  }
+  for (const node of ['grill-structure', 'grill-risk']) legacyRecord.nodes[`${node}-r2`] = 'completed';
   const questionFile = path.join(c.art, 'rounds/2/questions.json');
   const questionEvidence = fs.readFileSync(questionFile);
   fs.unlinkSync(questionFile);

@@ -437,7 +437,7 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor } =
     }));
     const mapped = release.archon.models[workflow] ?? {};
     for (const n of (detail.nodes ?? []).filter((x) => x.state === 'completed')) {
-      const want = mapped[n.nodeId.replace(/-r\d+$/, '')];
+      const want = mapped[n.nodeId.replace(/-r\d+$/, '').replace(/-fresh$/, '')];
       if (!want) continue;
       const got = bindings[n.nodeId];
       if (!got) problems.push(`node ${n.nodeId} has no provider binding in Archon's record`);
@@ -2092,10 +2092,12 @@ function confirmRecheck(project, record, detail, actor, digest) {
 }
 
 // Unrolled rounds name their nodes <node>-r<n>; each node instance is its own session.
-const nodeActor = (record, node) => ({
+// `ran` is the node that did the work when it is not `node` itself: a round's reviewer ran as its fresh twin (DH-744), and the
+// receipt keeps the node's own name so findings are named the same in every round.
+const nodeActor = (record, node, ran = node) => ({
   kind: 'workflow-node', id: `archon:${record.run}:${node}`,
-  host: record.bindings?.[node]?.provider ?? record.provenance?.provider ?? 'unknown',
-  model: record.bindings?.[node]?.requestedModel ?? record.provenance?.requestedModel ?? 'unknown', session: `${record.run}:${node}`,
+  host: record.bindings?.[ran]?.provider ?? record.provenance?.provider ?? 'unknown',
+  model: record.bindings?.[ran]?.requestedModel ?? record.provenance?.requestedModel ?? 'unknown', session: `${record.run}:${node}`,
 });
 
 export const actorOf = (id, session) => ({ kind: id.startsWith('human:') ? 'human' : 'agent', id, host: id.split(':')[0], model: 'unknown', session });
@@ -2294,7 +2296,8 @@ export function roundProblems(nodes, artifacts, status) {
       if (hash32(file) !== printed.get(g)) add(n, `${g}.json does not match the hash ${save} printed`);
       const grill = jsonOrNull(file);
       if (grill?.round !== n || grill?.version !== round.version) add(n, `${g}.json is not round ${n} at version ${round.version}`);
-      if (!done(`${g}-r${n}`)) add(n, `${g}-r${n} did not complete`);
+      // From round 2 on a reviewer ran as the resuming node or as its fresh twin (DH-744); the route skipped the other.
+      if (!done(`${g}-r${n}`) && !done(`${g}-fresh-r${n}`)) add(n, `${g}-r${n} did not complete`);
     }
   }
   for (const { nodeId } of nodes) {
@@ -2361,6 +2364,10 @@ export function limitOutcome(nodes, artifacts, { run, status, cycle, limit, expe
   for (const id of expected) {
     const state = byId.get(id)?.state;
     const want = id === cycle || id === 'final-gate' ? 'failed' : 'completed';
+    // The route runs exactly one of a node and its fresh twin; the other is skipped.
+    const twin = id.replace(/^(.+?)(-fresh)?-r(\d+)$/, (_, base, fresh, n) => `${base}${fresh ? '' : '-fresh'}-r${n}`);
+    const pair = twin !== id && expected.includes(twin);
+    if (state === 'skipped' && pair && byId.get(twin)?.state === 'completed') continue;
     if (state !== want) add(`${id} is ${state ?? 'absent'}, expected ${want}`);
   }
   const dir = path.join(artifacts, 'rounds');
@@ -2479,6 +2486,22 @@ const batchTask = (workflow, message) => workflow === 'harness-task'
   ? String(message ?? '').match(/^Backlog task (\S+)(?:\s|$)/)?.[1] ?? null
   : workflow === 'harness-groom' ? String(message ?? '').trim().match(/^([A-Za-z][A-Za-z0-9]*-\d+)(?:\s|$)/)?.[1] ?? null : null;
 
+// The owner questions of the settling round (rounds/<n>/questions.json, written by the gate) as Open Questions lines. The
+// proposal's own bytes and hash stay as the round recorded them: the lines go only into the content the ledger saves, and
+// Open Questions are not part of the task version. A line already there is not added again.
+export const questionLine = ({ id, text }) => `- [ ] material: ${String(text).replace(/^\s*material:\s*/i, '').replace(/\s*\r?\n\s*/g, ' ').trim()} (${id})`;
+export function withQuestions(content, questions) {
+  const have = new Set(parseTask(content.replace(/\r\n/g, '\n')).sections.questions.split('\n').map((l) => l.trim()));
+  const lines = questions.map(questionLine).filter((l) => !have.has(l));
+  if (!lines.length) return content;
+  const end = '<!-- SECTION:HB_QUESTIONS:END -->';
+  const at = content.indexOf(end);
+  if (at >= 0) return `${content.slice(0, at)}${/\n$/.test(content.slice(0, at)) ? '' : '\n'}${lines.join('\n')}\n${content.slice(at)}`;
+  const section = `## Open Questions\n<!-- SECTION:HB_QUESTIONS:BEGIN -->\n${lines.join('\n')}\n${end}\n\n`;
+  const notes = content.indexOf('## Implementation Notes');
+  return notes >= 0 ? `${content.slice(0, notes)}${section}${content.slice(notes)}` : `${content.replace(/\n*$/, '\n\n')}${section.trimEnd()}\n`;
+}
+
 export function buildBatch(record, { actor, artifacts, status, head, tree, delivery, id = String(record.provenance.task ?? '').match(/^Backlog task (\S+)/)?.[1] ?? String(record.provenance.task ?? '').trim().split(/\s+/)[0] }) {
   const provenance = record.provenance;
   if (!id) return { id: null, batch: null };
@@ -2517,7 +2540,7 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
     for (const reviewer of GRILLS) {
       const g = readJson(path.join(dir, `${reviewer}.json`), null);
       if (!g) continue;
-      const common = { ...base, node: `${reviewer}-r${n}`, actor: nodeActor(record, `${reviewer}-r${n}`), role: 'reviewer', taskVersion: g.version, findings: g.findings, ...(g.observations !== undefined && { observations: g.observations }), ...(g.rechecked !== undefined && { rechecked: g.rechecked }), ...(g.sections !== undefined && { sections: g.sections }), round: Number(n) };
+      const common = { ...base, node: `${reviewer}-r${n}`, actor: nodeActor(record, `${reviewer}-r${n}`, record.nodes?.[`${reviewer}-fresh-r${n}`] === 'completed' ? `${reviewer}-fresh-r${n}` : undefined), role: 'reviewer', taskVersion: g.version, findings: g.findings, ...(g.observations !== undefined && { observations: g.observations }), ...(g.rechecked !== undefined && { rechecked: g.rechecked }), ...(g.sections !== undefined && { sections: g.sections }), round: Number(n) };
       batch.receipts.push(!reviewed.has(reviewer) ? { ...common, type: 'grill' } : { ...common, type: 'recheck', subject: 'task' });
       reviewed.add(reviewer);
     }
@@ -2527,6 +2550,7 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
   // verification, surface, session, binding, spend or reused-check problem stops it with or without the round limit, and a
   // limit run's only expected problem is the failed final-gate.
   const exhausted = record.outcome === 'limit-reached';
+  let questions = [];
   const recordProblems = record.problems ?? [];
   const applicationProblems = exhausted ? recordProblems.filter((p) => p !== 'gate final-gate is failed') : recordProblems;
   if ((record.status === 'completed' || exhausted) && rounds.length && !problems.length && !applicationProblems.length) {
@@ -2534,7 +2558,9 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
     if (refusal) return { id, batch: null, refusal };
     const task = readJson(path.join(artifacts, 'task.json'));
     const content = fs.readFileSync(path.join(artifacts, 'proposal.md'), 'utf8');
-    batch.proposal = { task: id, expectVersion: task.version, content, run: record.run };
+    const asked = jsonOrNull(path.join(artifacts, 'rounds', rounds.at(-1), 'questions.json'))?.questions;
+    questions = (Array.isArray(asked) ? asked : []).filter((q) => typeof q?.id === 'string' && typeof q?.text === 'string' && q.text.trim());
+    batch.proposal = { task: id, expectVersion: task.version, content: withQuestions(content, questions), run: record.run };
     if (exhausted) {
       // The final synthesis's findings join the receipts so every material one, SIZE included, is adjudicated at READY;
       // the earlier findings it repeats with their `ref` stay open on their own receipts, so they are not copied;
@@ -2547,7 +2573,7 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
       batch.note = { run: record.run, text: `${record.run}: the task is unsettled: the grooming reached its round limit of ${record.limit ?? last} rounds; final version ${version.slice(0, 12)}; findings and history: hb task history` };
     }
   }
-  return { id, batch };
+  return { id, batch, questions };
 }
 
 // A run that ends without passing can leave edits uncommitted in its worktree, and the next run starts from a fresh one
@@ -2649,7 +2675,7 @@ function recordRun(project, record, actor, trustedId, message) {
     delivery = deliver(project, trustedId, provenanceId, status, head, runBranch, record.run, cause);
     if (delivery.outcome === 'refused') { head = null; tree = null; }
   }
-  const { batch, refusal } = buildBatch(record, { actor, artifacts: record.artifacts, status, head, tree, delivery, id });
+  const { batch, refusal, questions = [] } = buildBatch(record, { actor, artifacts: record.artifacts, status, head, tree, delivery, id });
   if (refusal) return { task: id, refused: refusal, ...(checkpoint && { checkpoint }) };
   if (!batch) return { skipped: `${record.workflow} records no backlog receipts` };
   // Who hb admitted to groom a claimed task, from the run's own message; the task script checks it against the claim.
@@ -2687,7 +2713,7 @@ function recordRun(project, record, actor, trustedId, message) {
   const file = path.join(record.artifacts, 'receipts-batch.json');
   writeJsonAtomic(file, batch);
   const written = taskScript(project, ['record-batch', '--file', file, '--as', actor, '--json']);
-  return { task: id, receipts: batch.receipts.length, proposalApplied: !!batch.proposal, status: taskScript(project, ['status', id, '--json']).stage, delivery, deferred, unchanged: !!written.unchanged, ...(checkpoint && { checkpoint }), ...(written.groomedWhileClaimed && { groomedWhileClaimed: written.groomedWhileClaimed }) };
+  return { task: id, receipts: batch.receipts.length, proposalApplied: !!batch.proposal, ...(questions.length && { questions: questions.map(questionLine) }), status: taskScript(project, ['status', id, '--json']).stage, delivery, deferred, unchanged: !!written.unchanged, ...(checkpoint && { checkpoint }), ...(written.groomedWhileClaimed && { groomedWhileClaimed: written.groomedWhileClaimed }) };
 }
 
 const COSTS_BEGIN = /^<!-- hb:costs:begin -->\r?\n/m;

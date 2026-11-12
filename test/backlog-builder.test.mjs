@@ -123,8 +123,10 @@ test('built harness-groom and harness-task pass each gate call its round number,
   const contexts = (yaml, ids) => Object.fromEntries(ids.map((id) => [id, context(yaml, id)]));
   const ownPrevious = (id) => ({ [`${id}-r1`]: 'fresh', [`${id}-r2`]: `{ resume: ${id}-r1 }`, [`${id}-r3`]: `{ resume: ${id}-r2 }` });
   const groomContexts = Object.assign(ownPrevious('draft'), ...['grill-structure', 'grill-risk', 'synthesize'].map(ownPrevious));
-  assert.deepEqual(contexts(groom, Object.keys(groomContexts)), groomContexts);
-  assert.equal([...groom.matchAll(/^    context:/gm)].length, Object.keys(groomContexts).length, 'no other groom node declares a context');
+  // From round 2 each reviewer and the synthesis also has a fresh twin, which the route picks after a refused or fresh round (DH-744).
+  const twins = Object.fromEntries(['grill-structure', 'grill-risk', 'synthesize'].flatMap((id) => [2, 3].map((r) => [`${id}-fresh-r${r}`, 'fresh'])));
+  assert.deepEqual(contexts(groom, [...Object.keys(groomContexts), ...Object.keys(twins)]), { ...groomContexts, ...twins });
+  assert.equal([...groom.matchAll(/^    context:/gm)].length, Object.keys(groomContexts).length + Object.keys(twins).length, 'no other groom node declares a context');
   // The built reviewer and synthesis prompts carry the continuation and recheck wording.
   assert.match(node(groom, 'grill-structure-r2'), /a later round continues its own previous round/);
   assert.match(node(groom, 'grill-risk-r2'), /In every round, read \$ARTIFACTS_DIR\/round\/open\.json\./);
@@ -134,7 +136,7 @@ test('built harness-groom and harness-task pass each gate call its round number,
     'fix-r1': '{ resume: implement }', 'fix-r2': '{ resume: implement }', 'fix-r3': '{ resume: implement }',
   });
   for (const r of [1, 2, 3]) assert.doesNotMatch(node(task, `fix-r${r}`), /systemPrompt/, `fix-r${r} shares the implementer's cache prefix`);
-  for (const yaml of [groom, task]) assert.doesNotMatch(yaml, /hb_resume/);
+  for (const yaml of [groom, task]) assert.doesNotMatch(yaml, /hb_(resume|fresh_twin|from_round)/);
   assert.doesNotMatch(node(task, 'review-r1'), /You have no earlier context/);
   // release.json records every declared context, and the record matches the built YAML.
   for (const [w, yaml] of [['harness-groom', groom], ['harness-task', task]]) {
@@ -344,7 +346,8 @@ test('hb_rounds: the real task and groom workflows chain later rounds to the loo
   for (const w of ['harness-groom', 'harness-task']) {
     const src = fs.readFileSync(path.join(components('workflows'), w, `${w}.yaml`), 'utf8').replace(/\r\n/g, '\n');
     assert.match(src, /hb_resume: previous|resume: implement/, w);
-    assert.deepEqual(graph(expand(w)), graph(expandRounds(src.replace(/^ +(hb_resume|context):.*\n/gm, ''), w)), w);
+    // A node with a fresh twin (DH-744) is the one case where the session key shapes the graph; test/groom-settle.test.mjs covers it.
+    if (!/hb_fresh_twin/.test(src)) assert.deepEqual(graph(expand(w)), graph(expandRounds(src.replace(/^ +(hb_resume|context):.*\n/gm, ''), w)), w);
   }
 });
 

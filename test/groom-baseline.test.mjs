@@ -455,13 +455,16 @@ const resultOf = (config, options) => path.join(sharedFolder, `${keyOf(config, o
 // (a call with no grooms waits for the condition alone, and the test runner's own timeout bounds it).
 const until = async (condition, ...grooms) => {
   while (!condition()) {
-    assert.ok(!grooms.length || grooms.some((g) => g.child.exitCode === null && g.child.signalCode === null), 'the grooms exited before the condition held');
+    if (grooms.length && grooms.every((g) => g.child.exitCode !== null || g.child.signalCode !== null)) {
+      const output = await Promise.all(grooms.map((g) => g.done));
+      assert.fail(`the grooms exited before the condition held: ${JSON.stringify(output)}`);
+    }
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 };
 // A groom started in the background; the shared result is kept for the default window and the notes come every 100 ms.
-function start(config, { env = {}, ...options } = {}) {
-  const r = prepare(config, options);
+function start(config, { env = {}, prepared, ...options } = {}) {
+  const r = prepared ?? prepare(config, options);
   let stderr = '', stdout = '';
   const child = spawn(process.execPath, [gate, 'groom-baseline', r.art], { cwd: repo, windowsHide: true, env: groomEnv(r.id, { HB_HEAVY_CHECKS: '0', HB_TEST_GROOM_RETENTION_MS: '600000', HB_TEST_GROOM_POLL_MS: '20', HB_TEST_GROOM_NOTE_MS: '100', ...env }) });
   child.stdout.on('data', (d) => { stdout += d; });
@@ -587,7 +590,9 @@ test('a lock whose owner is gone is taken over by exactly one of two contenders;
   dead.kill('SIGKILL'); await exited;
   fs.mkdirSync(lockOf(c.config, { seconds }), { recursive: true }); write(path.join(lockOf(c.config, { seconds }), 'owner.json'), owner);
   const before = count();
-  const [a, b] = [start(c.config, { seconds }), start(c.config, { seconds })];
+  // Both inputs share the checks file; finish writing it before either gate reads it.
+  const inputs = [prepare(c.config, { seconds }), prepare(c.config, { seconds })];
+  const [a, b] = inputs.map((prepared) => start(c.config, { prepared }));
   contenders.push(a, b);
   const ownerFile = path.join(lockOf(c.config, { seconds }), 'owner.json');
   // The takeover removes the dead owner's lock and publishes its own, so the file can vanish between a look and a read:

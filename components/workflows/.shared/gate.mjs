@@ -755,16 +755,18 @@ async function groomBaseline(outDir) {
     } catch { /* invalid repair is not authority */ }
   }
   result.repair = repair;
+  result.red = result.checks.filter((x) => x.exitCode != null && x.exitCode !== 0 && !x.timedOut).map((x) => x.name);
   fs.writeFileSync(manifestFile, `${JSON.stringify(result, null, 2)}\n`);
   const digest = hash(manifestFile);
   console.log(`baseline evidence ${digest}`);
-  const unavailable = result.error || result.checks.length !== Object.keys(result.contract.checks).length || result.checks.some((x) => x.exitCode === null || x.timedOut);
+  const unavailable = result.error || result.checks.length !== Object.keys(result.contract.checks).length || result.checks.some((x) => x.exitCode == null || x.timedOut);
   const failures = result.checks.filter((x) => x.exitCode !== 0);
-  if (unavailable || failures.some((x) => x.name !== repair) || (repairs.length && (!repair || failures.length !== 1))) {
+  if (unavailable || (repairs.length && (!repair || failures.length !== 1 || failures[0].name !== repair))) {
     const evidence = failures.map((x) => `${x.name} at ${baseline}: ${path.join(dir, x.log)}`).join('; ');
     die(`groom baseline blocked: ${result.error || evidence || 'check unavailable'}; evidence ${manifestFile}`);
   }
-  if (failures.length) console.error(`baseline repair: FAIL ${failures[0].name} at ${baseline}; evidence ${path.join(dir, failures[0].log)}`);
+  for (const check of failures) console.error(`baseline warning: ${check.name} at ${baseline}: ${path.join(dir, check.log)}`);
+  if (repair && failures.length) console.error(`baseline repair: FAIL ${failures[0].name} at ${baseline}; evidence ${path.join(dir, failures[0].log)}`);
   if (!result.checks.length) console.error(`baseline ${baseline}: no configured checks`);
 }
 

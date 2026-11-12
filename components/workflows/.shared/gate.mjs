@@ -1208,6 +1208,18 @@ function checkFindings(findings, who) {
   if (findings !== undefined && !Array.isArray(findings)) die(`${who}: findings is not a list`);
   const bad = (findings ?? []).find((f) => !f || typeof f.id !== 'string' || !f.id.trim() || !['blocker', 'should', 'nit'].includes(f.severity));
   if (bad) die(`${who}: finding ${JSON.stringify(bad?.id ?? null)} has severity ${JSON.stringify(bad?.severity ?? null)}; each finding needs an id and a severity of blocker, should or nit`);
+  const odd = (findings ?? []).find((f) => f.kind !== undefined && !['defect', 'question'].includes(f.kind));
+  if (odd) die(`${who}: finding ${JSON.stringify(odd.id)} has kind ${JSON.stringify(odd.kind)}; a kind is defect or question`);
+}
+// A question is a decision only the owner, PO or coordinator can make: it is saved as a should finding, never a blocker, so it
+// never keeps a round open or becomes a listed earlier finding; the host carries it into Open Questions (DH-744).
+const asQuestion = (f) => (f.kind === 'question' ? { ...f, severity: 'should' } : f);
+// The round's question findings, from its synthesis once that is saved and from its reviewers before.
+function writeQuestions(outDir, n) {
+  const dir = path.join(outDir, 'rounds', String(n));
+  const files = fs.existsSync(path.join(dir, 'synthesis.json')) ? ['synthesis.json'] : GRILLS.map((g) => `${g}.json`);
+  const found = files.flatMap((f) => { try { return readJson(path.join(dir, f)).findings ?? []; } catch { return []; } }).filter((f) => f.kind === 'question');
+  writeJson(path.join(dir, 'questions.json'), { round: n, questions: found.map(({ id, text }) => ({ id, text })) });
 }
 // A contradicted prerequisite or invariant becomes a blocker finding whose id comes from the criterion it checks, not
 // from the round, so the same contradiction is the same finding in every round and run and can be named.
@@ -1826,7 +1838,7 @@ async function saveGrill(outDir, node, raw) {
   const named = new Set(shown.filter((e) => rechecked.includes(e.ref)).map((e) => e.id));
   const listed = new Set(shown.map((e) => e.id));
   const { parseTask, sectionHashes, NORMATIVE_SECTIONS } = await format();
-  const renamed = notGate(out.findings).map(({ section, ...f }) => {
+  const renamed = notGate(out.findings).map(asQuestion).map(({ section, ...f }) => {
     // A section outside the six normative ones is left out, so the receipt stays valid and the finding reopens on any change.
     if (NORMATIVE_SECTIONS.includes(section)) f.section = section;
     if (!named.has(f.id)) return f;
@@ -1841,6 +1853,7 @@ async function saveGrill(outDir, node, raw) {
   const saved = path.join(outDir, 'rounds', String(round.n), `${node}.json`);
   writeJson(path.join(outDir, 'round', `${node}.json`), data);
   writeJson(saved, data);
+  writeQuestions(outDir, round.n);
   console.log(`${node} round ${round.n} sha256 ${hash32(saved)}`);
 }
 
@@ -1857,10 +1870,29 @@ async function quietRound(outDir, n) {
   return over || split || stillOpen(outDir, n).length || findings.some((f) => BLOCKING.has(f.severity)) ? null : findings;
 }
 
-// The route the synthesize step's when: line reads, as this step's whole output: quiet or merge.
+// The session choice of round n (n > 1), recorded in rounds/<n>/route.json: `resume` only when round n-1's reviewers and
+// synthesis ran as the standard nodes (round 1, or a round that itself chose resume) and its draft was not refused; otherwise
+// `fresh`, which every later round also takes, so a resume source is always a node that ran (DH-744).
+function resumeChoice(outDir, n) {
+  if (fs.existsSync(path.join(outDir, 'refusals', `${n - 1}.txt`))) return 'fresh';
+  if (n - 1 === 1) return fs.existsSync(path.join(outDir, 'rounds', '1')) ? 'resume' : 'fresh';
+  try { return readJson(path.join(outDir, 'rounds', String(n - 1), 'route.json')).choice === 'resume' ? 'resume' : 'fresh'; } catch { return 'fresh'; }
+}
+
+function resumeRoute(outDir, raw) {
+  const n = roundCall('resume-route', raw);
+  if (n < 2) die(`resume-route: round ${n} has no earlier round to continue`);
+  const choice = resumeChoice(outDir, n);
+  writeJson(path.join(outDir, 'rounds', String(n), 'route.json'), { round: n, choice });
+  console.log(choice);
+}
+
+// The route the synthesize step's when: line reads, as this step's whole output: quiet, merge, or (after a fresh round) merge_fresh.
 async function synthesisRoute(outDir, raw) {
   const round = currentRound(outDir, roundCall('synthesis-route', raw));
-  console.log((await quietRound(outDir, round.n)) ? 'quiet' : 'merge');
+  let fresh = false;
+  try { fresh = readJson(path.join(outDir, 'rounds', String(round.n), 'route.json')).choice === 'fresh'; } catch { /* round 1 has no route */ }
+  console.log((await quietRound(outDir, round.n)) ? 'quiet' : fresh ? 'merge_fresh' : 'merge');
 }
 
 async function saveSynthesis(outDir, raw) {
@@ -1873,7 +1905,7 @@ async function saveSynthesis(outDir, raw) {
   const out = quiet ? { findings: quiet } : JSON.parse(input);
   checkFindings(out.findings, 'synthesize');
   // Only the gate marks a finding as a listed earlier one, with its ref.
-  const data = { round: round.n, version: round.version, findings: notGate(out.findings).map(({ ref, ...f }) => f) };
+  const data = { round: round.n, version: round.version, findings: notGate(out.findings).map(({ ref, ...f }) => asQuestion(f)) };
   const task = readJson(path.join(outDir, 'task.json'));
   const state = splitState(task);
   const sizes = await roundSizes(outDir, round.n);
@@ -1904,6 +1936,7 @@ async function saveSynthesis(outDir, raw) {
   data.findings.push(...stillOpen(outDir, round.n).map(({ id, severity, text, ref, draft }) => ({ id, severity, text, ref, ...(draft && { draft }) })));
   writeJson(path.join(outDir, 'synthesis.json'), data);
   writeJson(path.join(outDir, 'rounds', String(round.n), 'synthesis.json'), data);
+  writeQuestions(outDir, round.n);
   const material = data.findings.filter((f) => BLOCKING.has(f.severity)).length;
   console.log(`round ${round.n}: ${material} material finding(s)`);
   console.log(`save-synthesis round ${round.n} sha256 ${hash32(path.join(outDir, 'rounds', String(round.n), 'synthesis.json'))}`);
@@ -2497,6 +2530,7 @@ else if (cmd === 'load-task') await loadTask(args[0], args.slice(1).join(' '));
 else if (cmd === 'split-state') splitStateCommand(...args);
 else if (cmd === 'proposal') await proposal(...args);
 else if (cmd === 'save-grill') await saveGrill(...args);
+else if (cmd === 'resume-route') resumeRoute(...args);
 else if (cmd === 'synthesis-route') await synthesisRoute(...args);
 else if (cmd === 'save-synthesis') await saveSynthesis(...args);
 else if (cmd === 'settled') await settled(...args);

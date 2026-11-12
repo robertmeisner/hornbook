@@ -203,6 +203,10 @@ export function checkGateRules(name, yaml) {
 // loop's depends_on, so a failed or skipped dependency of the loop skips every round, not just round 1.
 // With guard_bash and continue_after (both or neither), later rounds also wait on the previous round's
 // continue_after node, and each check and the final node fail at once when the guard fails.
+// A resuming node may also carry `hb_fresh_twin: <route node> <resume value> <fresh value>` (DH-744). Archon's context.resume is
+// static, so from round 2 on the node is emitted twice: the resuming one runs when the route node's output is the resume value,
+// and a fresh twin <id>-fresh-rN when it is the fresh value. A node that depends on it waits on both (a skipped node's output is
+// empty), and $<id>.output reads both. `hb_from_round: <n>` keeps a node out of the rounds before n, such as that route node.
 // {{round}} in an inner node becomes its round number, so gate calls name their round instead of counting folders;
 // {{rounds}} becomes the cycle's max, so a gate call can tell the last allowed round without a second copy of the limit.
 export function expandRounds(text, name) {
@@ -250,25 +254,59 @@ export function expandRounds(text, name) {
         if (n.lines.some((l) => /^    context:/.test(l))) throw new Error(`${name}: ${cycle}.${n.id}: set either hb_resume or context, not both`);
         n.resume = resume;
       }
+      const twin = n.lines.findIndex((l) => /^    hb_fresh_twin:/.test(l));
+      if (twin >= 0) {
+        const [route, resumeValue, freshValue, ...extra] = n.lines[twin].replace(/^    hb_fresh_twin:/, '').trim().split(/\s+/);
+        if (resume < 0 || !freshValue || extra.length || !ids.includes(route)) throw new Error(`${name}: ${cycle}.${n.id}: hb_fresh_twin needs hb_resume: previous and "<route node> <resume value> <fresh value>"`);
+        n.twin = { route, resumeValue, freshValue };
+      }
+      const from = n.lines.findIndex((l) => /^    hb_from_round:/.test(l));
+      if (from >= 0) {
+        n.from = Number(n.lines[from].replace(/^    hb_from_round:/, '').trim());
+        if (!Number.isInteger(n.from) || n.from < 1 || n.from > max) throw new Error(`${name}: ${cycle}.${n.id}: hb_from_round must be a round number of the cycle`);
+      }
       if (/# hb:gate/.test(n.lines[0])) throw new Error(`${name}: ${cycle}.${n.id}: a gate cannot sit inside a loop; gate on ${cycle} instead`);
       if (n.lines.some((l) => /^    depends_on:\s*$/.test(l))) throw new Error(`${name}: ${cycle}.${n.id}: write depends_on inline`);
       n.deps = n.lines.find((l) => /^    depends_on: \[/.test(l))?.match(/\[(.*)\]/)[1].split(',').map((s) => s.trim()).filter(Boolean) ?? [];
       n.root = !n.deps.some((d) => ids.includes(d));
     }
-    const leaves = ids.filter((id) => !inner.some((n) => n.deps.includes(id)));
+    const leaves = ids.filter((id) => !inner.some((n) => n.deps.includes(id) || n.twin?.route === id));
+    const twinned = new Set(inner.filter((n) => n.twin).map((n) => n.id));
+    const logical = (d) => d.replace(/-r\d+$/, '');
+    // After round 1 a twinned node's output is read from the node that ran: the resuming one or its fresh twin.
     const ref = (s, r) => ids.reduce((acc, id) => acc.replace(new RegExp(`\\$${id}\\.output`, 'g'), `$${id}-r${r}.output`), s);
+    // Archon wants each reference to be a whole assignment value, so `v=$id.output` of a twinned node becomes two assignments and their join.
+    const assign = (l, r) => {
+      const m = r > 1 && l.match(/^(\s*)(\w+)=\$([\w-]+)\.output\s*$/);
+      if (!m || !twinned.has(m[3])) return [l];
+      const [, sp, v, id] = m;
+      return [`${sp}${v}=$${id}-r${r}.output`, `${sp}${v}_fresh=$${id}-fresh-r${r}.output`, `${sp}${v}="$${v}$${v}_fresh"`];
+    };
     for (let r = 1; r <= max; r++) {
       out.push(`  # ${cycle}: round ${r} of ${max}`);
       for (const n of inner) {
+        if (n.from > r) continue;
         if (n.root && r > 1 && n.lines.some((l) => /^    when:/.test(l))) throw new Error(`${name}: ${cycle}.${n.id}: the first node of a round cannot use when`);
-        const deps = (n.root ? (r === 1 ? outer : [`${cycle}-check-r${r - 1}`, ...(cont ? [`${cont}-r${r - 1}`] : []), ...outer]) : n.deps.map((d) => (ids.includes(d) ? `${d}-r${r}` : d))).join(', ');
+        if (n.root && n.twin) throw new Error(`${name}: ${cycle}.${n.id}: the first node of a round cannot have a fresh twin`);
+        const own = n.deps.map((d) => (ids.includes(d) ? `${d}-r${r}` : d));
+        const waits = r > 1 && own.some((d) => twinned.has(logical(d)));
+        const after = waits ? own.flatMap((d) => (twinned.has(logical(d)) ? [d, d.replace(/-r(\d+)$/, '-fresh-r$1')] : [d])) : own;
+        const split = r > 1 && n.twin;
+        const deps = (n.root ? (r === 1 ? outer : [`${cycle}-check-r${r - 1}`, ...(cont ? [`${cont}-r${r - 1}`] : []), ...outer]) : split ? [...new Set([...after, `${n.twin.route}-r${r}`])] : after).join(', ');
         // hb_resume: previous continues the same node's previous round; round 1 starts fresh.
-        const lines = n.resume === undefined ? n.lines : n.lines.with(n.resume, r === 1 ? '    context: fresh' : `    context: { resume: ${n.id}-r${r - 1} }`);
-        const body2 = lines.slice(1).filter((l) => !/^    depends_on: \[/.test(l)).map((l) => ref(l, r).replace(/\{\{round\}\}/g, String(r)).replace(/\{\{rounds\}\}/g, String(max)));
-        out.push(`  - id: ${n.id}-r${r}`);
-        if (deps) out.push(`    depends_on: [${deps}]`);
-        if (n.root && r > 1) out.push(`    when: "$${cycle}-check-r${r - 1}.output == 'open'"`);
-        out.push(...body2);
+        const resumed = n.resume === undefined ? n.lines : n.lines.with(n.resume, r === 1 ? '    context: fresh' : `    context: { resume: ${n.id}-r${r - 1} }`);
+        const emit = (id, lines, when) => {
+          const body2 = lines.slice(1).filter((l) => !/^    (depends_on: \[|hb_fresh_twin:|hb_from_round:)/.test(l) && !(when && /^    when:/.test(l))).flatMap((l) => assign(l, r)).map((l) => ref(l, r).replace(/\{\{round\}\}/g, String(r)).replace(/\{\{rounds\}\}/g, String(max)));
+          out.push(`  - id: ${id}`);
+          if (deps) out.push(`    depends_on: [${deps}]`);
+          if (n.root && r > 1) out.push(`    when: "$${cycle}-check-r${r - 1}.output == 'open'"`);
+          if (when) out.push(`    when: "$${n.twin.route}-r${r}.output == '${when}'"`);
+          // A node after a twinned one runs when either variant did.
+          if (waits && !body2.some((l) => /^    trigger_rule:/.test(l))) out.push('    trigger_rule: none_failed_min_one_success');
+          out.push(...body2);
+        };
+        emit(`${n.id}-r${r}`, resumed, split && n.twin.resumeValue);
+        if (split) emit(`${n.id}-fresh-r${r}`, n.lines.with(n.resume, '    context: fresh'), n.twin.freshValue);
       }
       out.push(`  - id: ${cycle}-check-r${r}`, `    depends_on: [${[...leaves.map((l) => `${l}-r${r}`), ...(r > 1 ? [`${cycle}-check-r${r - 1}`] : [])].join(', ')}]`,
         '    trigger_rule: all_done', '    bash: |', ...(guard ? [`      if ! ${guard}; then echo failed; exit 1; fi`] : []),
@@ -280,6 +318,7 @@ export function expandRounds(text, name) {
     i = end;
   }
   if (out.some((l) => /^    hb_resume:/.test(l))) throw new Error(`${name}: hb_resume is only allowed inside hb_rounds`);
+  if (out.some((l) => /^    hb_(fresh_twin|from_round):/.test(l))) throw new Error(`${name}: hb_fresh_twin and hb_from_round are only allowed inside hb_rounds`);
   return out.join('\n');
 }
 

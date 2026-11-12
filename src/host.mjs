@@ -182,7 +182,7 @@ export function releaseFacts(release, dir, parser = {}) {
       const model = value(node, 'model');
       if (provider === undefined && model === undefined) continue;
       if (provider === undefined || model === undefined) refuse(`archon.models for ${name}`, `node ${node.id} has an incomplete provider or model binding`);
-      const logical = node.id.replace(/-r\d+$/, '');
+      const logical = node.id.replace(/-r\d+$/, '').replace(/-fresh$/, '');
       if (models[name][logical] && !same(models[name][logical], { provider, model })) refuse(`archon.models for ${name}`, `node ${logical} has conflicting round bindings`);
       models[name][logical] = { provider, model };
     }

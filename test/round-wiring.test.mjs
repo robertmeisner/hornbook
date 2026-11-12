@@ -221,6 +221,7 @@ function groomScenario(settledRounds) {
     }
     // A round with material findings: the route sends its synthesis to the model step.
     if (/^synthesis-route-r\d+$/.test(id)) return { state: 'completed', output: 'merge' };
+    if (/^resume-route-r\d+$/.test(id)) return { state: 'completed', output: 'resume' };
     return { state: 'completed' };
   });
 }
@@ -458,9 +459,11 @@ test('harness-groom settles in round 2 without a round 3, or fails at its limit 
   assert.equal(settled.output.get('refine-cycle-check-r1'), 'open');
   assert.equal(settled.state.get('draft-r2'), 'completed');
   assert.equal(settled.output.get('refine-cycle-check-r2'), 'settled');
-  for (const id of ['draft', 'check-proposal', 'grill-structure', 'grill-risk', 'save-grills', 'synthesize', 'save-synthesis']) {
+  for (const id of ['draft', 'check-proposal', 'resume-route', 'grill-structure', 'grill-structure-fresh', 'grill-risk', 'grill-risk-fresh', 'save-grills', 'synthesize', 'synthesize-fresh', 'save-synthesis']) {
     assert.equal(settled.state.get(`${id}-r3`), 'skipped', `${id}-r3`);
   }
+  // A resuming round runs the standard reviewers and skips their twins.
+  for (const id of ['grill-structure', 'grill-risk', 'synthesize']) assert.deepEqual([settled.state.get(`${id}-r2`), settled.state.get(`${id}-fresh-r2`)], ['completed', 'skipped'], id);
   assert.equal(settled.output.get('refine-cycle-check-r3'), 'settled');
   assert.equal(settled.state.get('refine-cycle'), 'completed');
 
@@ -488,45 +491,58 @@ test('a quiet round skips only the synthesis model step: the round\'s own save n
   assert.equal(state.get('final-gate'), 'completed');
 });
 
-test('a refused proposal ends the run at the next round\'s reviewer continuation', () => {
+test('a refused proposal makes the next round start its reviewers and synthesis fresh, and so every round after it', () => {
   const graph = parseNodes(GROOM);
   assert.match(graph.get('check-proposal-r1').body, /proposal-refusal\.txt/);
-  const run = (refuseThrough, failed = new Set()) => simulate(graph, (id, node, state) => {
-    if (failed.has(id)) return { state: 'failed' };
-    const check = id.match(/^check-proposal-r(\d+)$/);
-    if (check && Number(check[1]) <= refuseThrough) return { state: 'failed' };
-    // A round's check is settled exactly when its synthesis saved; state holds node states, not outputs.
-    const saved = (n) => state.get(`save-synthesis-r${n}`) === 'completed';
-    const cycle = id.match(/^refine-cycle-check-r(\d+)$/);
-    if (cycle) return { state: 'completed', output: saved(cycle[1]) ? 'settled' : 'open' };
-    if (id === 'refine-cycle') {
-      const settled = saved(3);
-      return { state: settled ? 'completed' : 'failed', output: settled ? 'refine-cycle settled' : 'refine-cycle reached its limit of 3 rounds without settling' };
-    }
-    if (id === 'final-gate') return { state: saved(3) ? 'completed' : 'failed' };
-    if (/^synthesis-route-r\d+$/.test(id)) return { state: 'completed', output: 'merge' };
-    return { state: 'completed' };
-  });
-  // The refused round saved no reviewers' session, so the next round's reviewer continuations fail.
-  const refusedOnce = run(1);
+  const run = (refuseThrough, failed = new Set(), open = new Set()) => {
+    const routes = new Map();
+    return simulate(graph, (id, node, state) => {
+      const n = Number(id.match(/\d+$/)?.[0]);
+      if (failed.has(id)) return { state: 'failed' };
+      if (id.startsWith('check-proposal-r') && n <= refuseThrough) return { state: 'failed' };
+      // A round's check is settled exactly when its synthesis saved; state holds node states, not outputs.
+      const saved = (k) => state.get(`save-synthesis-r${k}`) === 'completed';
+      if (id.startsWith('refine-cycle-check-r')) return { state: 'completed', output: saved(n) && !open.has(n) ? 'settled' : 'open' };
+      if (id === 'refine-cycle') {
+        const settled = saved(3);
+        return { state: settled ? 'completed' : 'failed', output: settled ? 'refine-cycle settled' : 'refine-cycle reached its limit of 3 rounds without settling' };
+      }
+      if (id === 'final-gate') return { state: saved(3) ? 'completed' : 'failed' };
+      // The gate's rule: fresh after a refused draft or after a round that itself ran fresh.
+      if (id.startsWith('resume-route-r')) {
+        const choice = state.get(`check-proposal-r${n - 1}`) === 'failed' || routes.get(n - 1) === 'fresh' ? 'fresh' : 'resume';
+        routes.set(n, choice);
+        return { state: 'completed', output: choice };
+      }
+      if (id.startsWith('synthesis-route-r')) return { state: 'completed', output: routes.get(n) === 'fresh' ? 'merge_fresh' : 'merge' };
+      return { state: 'completed' };
+    });
+  };
+  // Round 2 finds blockers, so round 3 runs too.
+  const refusedOnce = run(1, new Set(), new Set([2]));
   assert.equal(refusedOnce.state.get('grill-structure-r1'), 'skipped');
-  assert.equal(refusedOnce.state.get('grill-structure-r2'), 'failed');
-  assert.equal(refusedOnce.state.get('grill-risk-r2'), 'failed');
-  assert.equal(refusedOnce.state.get('save-grills-r2'), 'skipped');
-  assert.equal(refusedOnce.state.get('synthesize-r2'), 'skipped');
-  assert.equal(refusedOnce.state.get('draft-r3'), 'completed');
-  assert.equal(refusedOnce.state.get('grill-structure-r3'), 'failed');
-  assert.equal(refusedOnce.output.get('refine-cycle-check-r2'), 'open');
-  assert.equal(refusedOnce.output.get('refine-cycle-check-r3'), 'open');
-  assert.equal(refusedOnce.state.get('refine-cycle'), 'failed');
-  assert.equal(refusedOnce.output.get('refine-cycle'), 'refine-cycle reached its limit of 3 rounds without settling');
-  assert.equal(refusedOnce.state.get('final-gate'), 'failed');
+  // Round 2 and round 3 both run their reviewers and synthesis on the fresh twins; nothing tries to resume a session that was never saved.
+  for (const r of [2, 3]) {
+    assert.equal(refusedOnce.output.get(`resume-route-r${r}`), 'fresh');
+    for (const id of ['grill-structure', 'grill-risk', 'synthesize']) {
+      assert.equal(refusedOnce.state.get(`${id}-fresh-r${r}`), 'completed', `${id}-fresh-r${r}`);
+      assert.equal(refusedOnce.state.get(`${id}-r${r}`), 'skipped', `${id}-r${r}`);
+    }
+    assert.equal(refusedOnce.state.get(`save-grills-r${r}`), 'completed');
+    assert.equal(refusedOnce.state.get(`save-synthesis-r${r}`), 'completed');
+  }
+  assert.equal(refusedOnce.state.get('refine-cycle'), 'completed');
+  assert.equal(refusedOnce.state.get('final-gate'), 'completed');
+  // Every node that resumes another has a source that ran, in every route the graph can take.
+  for (const [id, node] of graph) {
+    const source = node.body.match(/^    context: \{ resume: ([\w-]+) \}$/m)?.[1];
+    if (source) assert.ok(graph.has(source), `${id} resumes ${source}`);
+  }
   const exhausted = run(3);
   for (const n of [1, 2, 3]) assert.equal(exhausted.state.get(`check-proposal-r${n}`), 'failed');
   assert.equal(exhausted.state.get('final-gate'), 'failed');
   assert.ok(!graph.has('draft-r4'));
-  // A synthesis that did not complete leaves the next round's synthesis continuation no source, even when that
-  // round's reviewers completed.
+  // A synthesis that did not complete for another reason is not recovered: the next round's continuation fails as before.
   const incomplete = run(0, new Set(['synthesize-r1']));
   assert.equal(incomplete.state.get('synthesize-r1'), 'failed');
   assert.equal(incomplete.state.get('grill-structure-r2'), 'completed');

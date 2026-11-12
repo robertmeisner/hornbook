@@ -234,6 +234,9 @@ function renumbered() {
     for (const f of ['grill-structure.json', 'grill-risk.json', 'synthesis.json']) writeJson(path.join(dir, f), { ...readJson(path.join(dir, f)), round: to });
     set(`check-proposal-r${to}`, `round ${to}: proposal version ${round.version} sha256 ${hash32(path.join(dir, 'proposal.md'))}`);
     set(`save-grills-r${to}`, ['grill-structure', 'grill-risk'].map((g) => `${g} round ${to} sha256 ${hash32(path.join(dir, `${g}.json`))}`).join('\n'));
+    const synthesis = readJson(path.join(dir, 'synthesis.json'));
+    writeJson(path.join(dir, 'questions.json'), { round: to, questions: synthesis.findings.filter((f) => f.kind === 'question').map(({ id, text }) => ({ id, text })) });
+    set(`save-synthesis-r${to}`, `save-synthesis round ${to} sha256 ${hash32(path.join(dir, 'synthesis.json'))}`);
   }
   return { art, nodes };
 }
@@ -1040,4 +1043,15 @@ test('save-grill records a hash of each section of the reviewed proposal and kee
   assert.deepEqual(saved.findings.map((f) => f.section), ['scope', undefined, undefined]);
   assert.deepEqual(Object.keys(saved.sections), ['description', 'scope', 'excluded', 'acceptance', 'dod', 'plan']);
   assert.ok(Object.values(saved.sections).every((h) => /^[0-9a-f]{64}$/.test(h)));
+});
+
+test('groom output schemas require a defect or question kind', () => {
+  const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
+  for (const id of ['grill-structure', 'grill-risk', 'synthesize']) {
+    const start = yaml.indexOf(`- id: ${id}\n`);
+    const node = yaml.slice(start, yaml.indexOf('- id: ', start + 1));
+    assert.match(node, /kind: \{ type: string, enum: \[defect, question\] \}/, id);
+    const required = node.match(/required: \[([^\]]+)\]/)?.[1].split(', ');
+    assert.ok(required && required.includes('kind'), id);
+  }
 });

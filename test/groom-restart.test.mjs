@@ -392,7 +392,7 @@ test('each round routes its synthesis: the model step runs only on merge and the
     const synth = node(text, `synthesize-r${r}`, `save-synthesis-r${r}`);
     assert.match(synth, new RegExp(`^    depends_on: \\[synthesis-route-r${r}\\]\\n    when: "\\$synthesis-route-r${r}\\.output == 'merge'"$`, 'm'));
     // No failed dependency and one completed: the save node runs when the model step was skipped, and not after a failure.
-    assert.match(node(text, `save-synthesis-r${r}`, `refine-cycle-check-r${r}`), new RegExp(`^    depends_on: \\[synthesis-route-r${r}, synthesize-r${r}\\]\\n    trigger_rule: none_failed_min_one_success$`, 'm'));
+    assert.match(node(text, `save-synthesis-r${r}`, `refine-cycle-check-r${r}`), new RegExp(`^    depends_on: \\[synthesis-route-r${r}, synthesize-r${r}${r > 1 ? `, synthesize-fresh-r${r}` : ''}\\]\\n    trigger_rule: none_failed_min_one_success$`, 'm'));
     assert.match(node(text, `refine-cycle-check-r${r}`, r < 3 ? `draft-r${r + 1}` : 'refine-cycle'), new RegExp(`^    depends_on: \\[save-synthesis-r${r}[,\\]]`, 'm'));
   }
 });

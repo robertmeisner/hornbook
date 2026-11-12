@@ -8,11 +8,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
-import { buildBatch, checkRun, runWorkflow, todaySpend, verifyRun } from '../src/archon.mjs';
+import { buildBatch, checkRun, checkSpend, runWorkflow, todaySpend, verifyRun } from '../src/archon.mjs';
 import { buildRelease, builderIdentity, capSteps } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { printDoctor } from '../src/doctor.mjs';
-import { DEFAULT_LIMITS, LIMITS_FILE, capStop, dayRefusal, daySpend, overLimit, resolveLimits, runSpend, spendLine } from '../src/limits.mjs';
+import { DEFAULT_LIMITS, LIMITS_FILE, capStop, dayRefusal, daySpend, overLimit, resolveLimits, runSpend, spendLine, spendStop } from '../src/limits.mjs';
 import { parseNodes } from '../src/models.mjs';
 import { install } from '../src/project.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
@@ -107,9 +107,9 @@ const spendOf = (usd, tokens) => ({
   tokens: tokens == null ? { source: 'unavailable', reason: 'unsupported' } : { source: 'provider', value: { input: tokens - 10, output: 10, cacheRead: 0, cacheWrite: 1 } },
   costUsd: usd == null ? { source: 'unavailable', reason: 'unsupported' } : { source: 'provider', value: usd },
 });
-const node = (nodeId, kind, { usd, tokens, state = 'completed', start = 0, error } = {}) => ({
+const node = (nodeId, kind, { usd, tokens, state = 'completed', start = 0, error, provider } = {}) => ({
   nodeId, state, startedAt: new Date(Date.UTC(2026, 10, 5, 12, 0, start)).toISOString(), durationMs: 1000, ...(error && { error }),
-  execution: { node: { id: nodeId, kind }, spend: kind === 'exec' ? { tokens: NA, costUsd: NA } : spendOf(usd, tokens) },
+  execution: { node: { id: nodeId, kind }, ...(provider && { binding: { provider } }), spend: kind === 'exec' ? { tokens: NA, costUsd: NA } : spendOf(usd, tokens) },
 });
 const agent = (id, usd, tokens, o = {}) => node(id, 'agent', { usd, tokens, ...o });
 const gate = { nodeId: 'gate', state: 'completed' };
@@ -178,6 +178,64 @@ describe('limits', () => {
     assert.equal(dayRefusal({ usd: 999.99, tokens: 0, runs: 2 }, L), null);
     assert.match(dayRefusal({ usd: 0, tokens: 4000000000, runs: 2 }, L), /4000000000 of 4000000000 tokens, across 2 runs/);
     assert.equal(spendLine({ usd: 0, tokens: 0, runs: 0 }, L), 'spend today $0.00 of $1000.00, 0 of 4000000000 tokens, 0 runs');
+  });
+});
+
+// DH-740: a harness-task run that its uncapped steps carried over its run limit lets a running review finish.
+describe('the allowance for a review after an uncapped step', () => {
+  const L = DEFAULT_LIMITS; // runUsd 30, stepUsd 10
+  const implement = (usd = 40) => node('implement', 'loop', { usd, tokens: 1000, provider: 'codex' });
+  const review = (n, usd, o = {}) => agent(`review-r${n}`, usd, 100, { start: 10 * n, provider: 'claude', ...o });
+  const stop = (nodes, o = {}) => spendStop({ workflow: 'harness-task', detail: { nodes }, limits: L, ...o });
+  const OVER = (usd) => `run limit $${usd}.00 of $30.00 reached after step implement`;
+
+  test('review-r1 runs on; fix-r1 is stopped, and the reason names the limit, the amount, implement and fix-r1', () => {
+    assert.equal(stop([implement(), review(1, 0.5, { state: 'running' })]), null);
+    const reason = stop([implement(), review(1, 2), agent('fix-r1', 0, 0, { state: 'running', start: 20, provider: 'claude' })]);
+    assert.equal(reason, `${OVER(42)}; step fix-r1 is not allowed to start while over the limit, only a review may finish`);
+    assert.match(stop([implement(), agent('implement-r2', 0, 0, { state: 'running', start: 20, provider: 'codex' })]), /; step implement-r2 is not allowed/);
+    // A bash step between the reviews is never stopped, so the review is saved first.
+    assert.equal(stop([implement(), review(1, 2), node('save-review-r1', 'exec', { state: 'running', start: 20 })]), null);
+  });
+
+  test('the allowed reviews stop at stepUsd while a step runs, never a bash step', () => {
+    const spent = review(1, 6);
+    assert.equal(stop([implement(), spent, review(2, 3, { state: 'running' })]), null);
+    assert.equal(stop([implement(), spent, review(2, 4, { state: 'running' })]), `${OVER(50)}; the allowed review steps spent $10.00, reaching the $10.00 step limit`);
+    assert.equal(stop([implement(), spent, review(2, 4), node('save-review-r2', 'exec', { state: 'running', start: 30 })]), null);
+  });
+
+  test('capped steps alone over the limit, a day limit, another workflow and an unreported provider stop as before', () => {
+    const running = review(1, 0.5, { state: 'running' });
+    const capped = [agent('plan', 31, 100, { provider: 'claude' }), running];
+    assert.equal(stop(capped), overLimit({ run: runSpend({ nodes: capped }) }, L));
+    const day = { usd: 980, tokens: 0 };
+    assert.equal(stop([implement(), running], { dayBefore: day }), overLimit({ run: runSpend({ nodes: [implement(), running] }), dayBefore: day }, L));
+    assert.equal(stop([implement(), running], { workflow: 'harness-groom' }), overLimit({ run: runSpend({ nodes: [implement(), running] }) }, L));
+    // A step whose provider Archon does not report counts as capped.
+    const unreported = [agent('implement', 40, 1000), running];
+    assert.equal(stop(unreported), overLimit({ run: runSpend({ nodes: unreported }) }, L));
+    assert.equal(stop([implement(), agent('review-r1', 0.5, 100, { state: 'running', start: 10 })]) === null, false, 'a review whose provider is not reported is not allowed');
+  });
+
+  test('the final check says the review was allowed to finish after implement; without a review it is as before', () => {
+    const done = [implement(), review(1, 2)];
+    const reason = stop(done, { final: true });
+    assert.equal(reason, `${OVER(42)}; the review was allowed to finish`);
+    assert.equal(stop([implement()], { final: true }), OVER(40));
+    assert.equal(stop(done, { final: true, workflow: 'harness-groom' }), 'run limit $42.00 of $30.00 reached after step review-r1');
+  });
+
+  test('a blocked run whose review-r1 finished keeps its review receipt', () => {
+    const dir = fs.mkdtempSync(path.join(root, 'recorded-'));
+    fs.mkdirSync(path.join(dir, 'reviews'));
+    fs.writeFileSync(path.join(dir, 'reviews/01.json'), JSON.stringify({ n: 1, head: 'h', tree: 't', verdict: 'approve', findings: [] }));
+    const stopped = stop([implement(), review(1, 2)], { final: true });
+    const { batch } = buildBatch({ workflow: 'harness-task', run: 'run1', verdict: 'blocked', problems: [`spend limit: ${stopped}`], stopped, provenance: { task: 'DH-1' }, nodes: {} },
+      { actor: 'claude:coord', artifacts: dir, status: { batchBaseline: 'base' }, head: 'h', tree: 't' });
+    assert.deepEqual(batch.receipts.map((r) => [r.type, r.node]), [['run', 'run'], ['review', 'review-r1']]);
+    assert.equal(batch.receipts[0].verdict, 'blocked');
+    assert.match(batch.receipts[0].stopped, /after step implement; the review was allowed to finish$/);
   });
 });
 
@@ -464,6 +522,18 @@ describe('builds beside runs', { concurrency: true }, () => {
         assert.equal(summary.verdict, 'blocked');
         assert.equal(summary.stopped, reason);
         assert.ok(summary.problems.includes(`spend limit: ${reason}`));
+      });
+
+      test('checkSpend lets review-r1 run past runUsd, then stops the run once fix-r1 is seen running, and records the reason', () => {
+        const done = [node('implement', 'loop', { usd: 40, tokens: 1000, provider: 'codex' }), agent('review-r1', 2, 100, { start: 10, provider: 'claude' })];
+        const args = { runId: RUN, workflow: 'harness-task', limits: DEFAULT_LIMITS, dayBefore: { usd: 0, tokens: 0 } };
+        const during = [...done.slice(0, 1), agent('review-r1', 0.5, 100, { state: 'running', start: 10, provider: 'claude' })];
+        assert.equal(checkSpend(p, { ...args, detail: { nodes: during } }), null);
+        assert.ok(!fs.existsSync(path.join(p, '.harness/runs.jsonl')));
+        const reason = checkSpend(p, { ...args, detail: { nodes: [...done, agent('fix-r1', 0, 0, { state: 'running', start: 20, provider: 'claude' })] } });
+        assert.match(reason, /^run limit \$42\.00 of \$30\.00 reached after step implement; step fix-r1 /);
+        assert.equal(runsLog().at(-1).stopped, reason);
+        assert.match(checkSpend(p, { ...args, workflow: 'harness-groom', detail: { nodes: during } }), /^run limit \$40\.50 of \$30\.00 reached after step implement$/);
       });
 
       test('a Codex-shaped run reaching runTokens is stopped with the reason in tokens; a run Archon keeps running is reported', async (t) => {

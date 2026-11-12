@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { advance, git, makeReady, refine, setup, snapshot, stageOf, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { laneCheck, laneLand, lanePrep, laneStatus } from '../src/lane.mjs';
+
+const COORD = 'claude:coord';
+const PARAGRAPH = 'This paragraph is kept on one long line, the way the guide keeps its paragraphs, so two tasks that each change a few words of it conflict line by line although their changes never touch the same words.';
+const BOTH = PARAGRAPH.replace('one long line', 'one very long line').replace('never touch', 'do not touch');
+
+// DH-1 and DH-2 at VERIFY for main. Each adds a file of its own; with `file`, each instead changes other words of the
+// one long line of that file.
+function build({ file = null, second = COORD, third = false } = {}) {
+  const p = setup(third ? 3 : 2);
+  const { project } = p;
+  if (second !== COORD) refine(project, 'DH-2', COORD, { coordinator: second });
+  const rel = path.join(project, '.harness/releases/test');
+  fs.mkdirSync(path.join(rel, 'archon/harness/.shared'), { recursive: true });
+  // The check passes only where both tasks' changes exist, so it proves it ran on the head of the batch.
+  fs.writeFileSync(path.join(rel, 'check.cjs'), `const fs = require('fs');
+fs.appendFileSync(process.env.LANE_CHECK_COUNTER, 'x');
+const both = ${file ? `fs.readFileSync(${JSON.stringify(file)}, 'utf8').includes(${JSON.stringify(BOTH)})` : "fs.existsSync('src/dh-1/DH-1.txt') && fs.existsSync('src/dh-2/DH-2.txt')"};
+if (process.env.FAKE_CHECK_FAIL) console.log('not ok 1 - ' + process.env.FAKE_CHECK_FAIL);
+// FAKE_CHECK_PASS=first passes only where the second task's file is absent: on the merge of the first task alone.
+const pass = process.env.FAKE_CHECK_PASS === 'first' ? !fs.existsSync('src/dh-2/DH-2.txt') : both || !!process.env.FAKE_CHECK_PASS;
+process.exit(pass && !process.env.FAKE_CHECK_FAIL ? 0 : 3);
+`);
+  fs.writeFileSync(path.join(rel, 'archon/harness/.shared/checks.json'), JSON.stringify({ test: `"${process.execPath.replaceAll('\\', '/')}" "${path.join(rel, 'check.cjs').replaceAll('\\', '/')}"` }));
+  fs.writeFileSync(path.join(rel, 'archon/harness/.shared/check-limit.json'), JSON.stringify({ seconds: 300 }));
+  fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'test' }));
+  fs.writeFileSync(path.join(project, 'harness.json'), `${JSON.stringify({ name: 'fixture', integration: { allow: [{ target: 'main', actors: [COORD] }] } }, null, 2)}\n`);
+  for (const f of ['guide.md', 'app.mjs']) fs.writeFileSync(path.join(project, f), `# Guide\n\n${PARAGRAPH}\n`);
+  git(project, 'add', 'harness.json', 'guide.md', 'app.mjs');
+  git(project, 'commit', '-qm', 'fixture');
+  git(project, 'push', '-q', 'origin', 'main');
+  const edits = { 'DH-1': ['one long line', 'one very long line'], 'DH-2': ['never touch', 'do not touch'] };
+  for (const [id, actor, coordinator] of [['DH-1', 'codex:w1', COORD], ['DH-2', 'codex:w2', second], ...(third ? [['DH-3', 'codex:w3', COORD]] : [])]) {
+    if (coordinator === COORD) makeReady(project, id);
+    else {
+      // makeReady, with the adjudication by the task's own coordinator.
+      const t = tmp();
+      task(project, ['record', id, 'grill', '--file', writeJsonFile(t, 'g.json', { findings: [{ id: 'F1', severity: 'should', text: 'tighten' }] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
+      const grill = task(project, ['history', '--task', id, '--json']).history.find((r) => r.type === 'grill').receipt;
+      task(project, ['record', id, 'adjudication', '--file', writeJsonFile(t, 'a.json', { subject: 'task', dispositions: [{ receipt: grill, finding: 'F1', disposition: 'accepted', note: 'no change needed' }] })], { as: coordinator });
+      task(project, ['ready', id, '--channel', 'chat: "Publish READY"'], { as: 'human:robert' });
+    }
+    task(project, ['claim', id], { as: actor });
+    if (file && edits[id]) {
+      git(project, 'fetch', '-q', 'origin');
+      git(project, 'checkout', '-q', '-B', `work-${id}`, `origin/hb/task/${id}`);
+      fs.writeFileSync(path.join(project, file), `# Guide\n\n${PARAGRAPH.replace(...edits[id])}\n`);
+      git(project, 'commit', '-qam', `${id} changes ${file}`);
+      git(project, 'push', '-q', 'origin', `HEAD:refs/heads/hb/task/${id}`);
+    }
+    advance(project, id, 'VERIFY');
+  }
+  git(project, 'checkout', '-q', 'main');
+  return p;
+}
+// A copy of the built state for each test; the check counts its runs in a file of that copy.
+function fixture(opts = {}) {
+  const p = snapshot(`lane ${JSON.stringify(opts)}`, () => build(opts));
+  process.env.LANE_CHECK_COUNTER = path.join(p.root, 'checks.count');
+  return p;
+}
+
+const originMain = (p) => git(p.remote, 'rev-parse', 'refs/heads/main');
+const checksRun = (p) => (fs.existsSync(path.join(p.root, 'checks.count')) ? fs.readFileSync(path.join(p.root, 'checks.count'), 'utf8').length : 0);
+const receipts = (p, id, type) => {
+  const { ledger, history } = task(p.project, ['history', '--task', id, '--json']);
+  return history.filter((h) => h.type === type).map((h) => JSON.parse(git(p.project, 'show', `${ledger}:${h.receipt}`)));
+};
+const message = (fn) => { try { fn(); } catch (e) { return e.message; } throw new Error('expected a refusal'); };
+// Everything a landing could have written outside the lane's own folder.
+const untouched = (p, before) => {
+  assert.equal(originMain(p), before);
+  for (const id of ['DH-1', 'DH-2']) assert.deepEqual([receipts(p, id, 'verify'), receipts(p, id, 'recheck'), stageOf(p.project, id)], [[], [], 'VERIFY']);
+  assert.equal(fs.existsSync(path.join(p.project, '.harness/integration/attempts')), false);
+};
+const prepared = (p) => {
+  const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
+  assert.equal(prep.ok, true, prep.lines.join('\n'));
+  const checked = laneCheck(p.project);
+  assert.equal(checked.ok, true, checked.lines.join('\n'));
+  return prep;
+};
+
+// As if the process had died right after the push: origin holds the lane head, the lane's state does not say so.
+const pushedWithoutRecord = (p) => {
+  process.env.HB_TEST_LANE_FAIL = 'after-push';
+  try { assert.match(message(() => laneLand(p.project, { actor: COORD })), /stopped by HB_TEST_LANE_FAIL/); } finally { delete process.env.HB_TEST_LANE_FAIL; }
+  assert.equal(laneStatus(p.project).pushed, null);
+};
+
+
+export { COORD, PARAGRAPH, BOTH, fixture, originMain, checksRun, receipts, message, untouched, prepared, pushedWithoutRecord };

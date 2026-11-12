@@ -181,7 +181,7 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns, pr
   const check = () => {
     const show = freshRead(project, ['show', task, '--json'], throwRefusal);
     const { meta, derived: d } = show;
-    const roles = [meta.coordinator, meta.po].filter((r) => r && r !== 'pool:agents');
+    const roles = [meta.coordinator, meta.po, ...(show.coordinators ?? [])].filter((r) => r && r !== 'pool:agents');
     if (actor === 'pool:agents' || !roles.includes(actor)) throw new Refusal('not-authorized', `${actor} is not the coordinator (${meta.coordinator || 'none'}) or PO (${meta.po || 'none'}) of ${task}`);
     if (d.stage !== 'VERIFY') throw new Refusal('wrong-stage', `${task} is at ${d.stage}, not VERIFY`);
     if (d.fastLane && !d.fastLane.eligible) throw new Refusal('fast-lane-ineligible', `${d.fastLane.reason}; use hb task fast-lane ${task} --full --as <coordinator-or-po> and hb deliver ${task} for the full route`);
@@ -621,7 +621,7 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     for (let attempt = 0; attempt < 5; attempt++) {
       show = freshRead(project, ['show', j.task, '--json'], fail);
       // Authority is re-read from the ledger at every finish: the launch actor must still be the task's coordinator or PO.
-      if (j.actor === 'pool:agents' || ![show.meta.coordinator, show.meta.po].includes(j.actor)) fail('not-authorized', `${j.actor} is no longer the coordinator or PO of ${j.task}`);
+      if (j.actor === 'pool:agents' || ![show.meta.coordinator, show.meta.po, ...(show.coordinators ?? [])].includes(j.actor)) fail('not-authorized', `${j.actor} is no longer the coordinator or PO of ${j.task}`);
       if ((show.derived.fastLane?.digest ?? null) !== (j.fastLaneDigest ?? null) || (show.derived.fastLane && !show.derived.fastLane.eligible)) fail('fast-lane-ineligible', `fast lane evidence changed or is missing; use hb task fast-lane ${j.task} --full --as <coordinator-or-po> and hb deliver ${j.task} for the full route`);
       if (show.meta.integration !== j.integration) fail('task-changed', `${j.task} integrates into ${show.meta.integration}, not the pinned ${j.integration}`);
       const changed = Object.entries(facts(show)).filter(([k, v]) => v !== j[k]).map(([k, v]) => `${k} ${v} (pinned ${j[k]})`);

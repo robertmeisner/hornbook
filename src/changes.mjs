@@ -248,7 +248,7 @@ export function startScreen(c, { required, pathOf, coordinator = false, hbChange
   if (coordinator && !everything) { for (const x of units) if (x.kind === 'workflow' && x.listable) add(x.path); if (!whole.has(pathOf('hb-guide'))) add(pathOf('hb-guide')); }
   for (const r of need) { const p = pathOf(r); if (p && !whole.has(p)) add(p); }
   if (!everything) { if (units.some((x) => x.kind === 'task')) add('hb task help'); if (hbChanged) add('hb help'); }
-  const other = everything ? c.addedSkills.filter((s) => !need.includes(s)) : [];
+  const other = everything ? [...new Set(c.addedSkills)].filter((s) => !need.includes(s)) : [];
   return [...out, ...(other.length ? [`other skills this release has, by name only: ${other.join(', ')}`] : []), ...readingList(list)];
 }
 

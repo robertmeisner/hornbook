@@ -27,6 +27,36 @@ export function workflowStep(project, env = process.env) {
   return url ? env.HB_READONLY === url || path.resolve(project, env.HB_READONLY) === path.resolve(project, url) : env.HB_READONLY === '1';
 }
 
+// A person's name on a command is the proof that a person decided, so a command from an agent session under a
+// Resolve task options as the pinned task parser does, including values that look like flags.
+export function personNameRefusal({ actor, command, name, session, project, env = process.env }) {
+  const task = name === 'task' ? command.indexOf('task') : -1;
+  let selected;
+  const args = task >= 0 ? command.slice(task + 1).filter((_, i, all) => all[i - 1] !== '--project' && all[i] !== '--project') : command;
+  if (task >= 0) {
+    const boolean = new Set(['json', 'no-fetch', 'adopt', 'regrill', 'decline', 'dry-run', 'judge', 'short', 'help', 'full', 'no-push', 'clear', 'closed', 'all']);
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i];
+      if (!a.startsWith('--') || boolean.has(a.slice(2))) continue;
+      const value = args[++i];
+      if (a === '--as') selected = value;
+      // The public CLI accepts this spelling even though the pinned task parser does not.
+      if (a.startsWith('--as=') && selected === undefined && !actor) selected = a.slice(5);
+    }
+  } else {
+    for (let i = 0; i < args.length; i++) {
+      if (args[i] === '--as') selected = args[++i];
+      else if (args[i].startsWith('--as=')) selected = args[i].slice(5);
+    }
+  }
+  const effective = selected || actor;
+  const viaEnv = !selected && /^human:/.test(actor ?? '');
+  if (!/^human:/.test(effective ?? '') || !(session?.pid || session?.pseudo) || workflowStep(project, env)) return null;
+  const arg = (a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replaceAll("'", "'\\''")}'`);
+  const line = ['hb', ...command, ...(viaEnv ? ['--as', actor] : [])].map(arg).join(' ');
+  return `hb: an agent session cannot act under a person's name; show the person this line to type: ${line}`;
+}
+
 // --- gate 1: the project's release against this hb ---
 
 // The way out of gate 1: the commands that bring the project up to date, or only read where it stands. diff and

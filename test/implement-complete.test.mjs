@@ -125,16 +125,16 @@ test('a coordinator item ends the implement loop at once and fails the run with 
     write(JSON.stringify({ complete: false, remaining }));
     const loop = run();
     assert.equal(loop.status, 0, loop.stderr);
-    assert.equal(loop.stdout.trim(), `coordinator-owned work stops retries; ${items}`);
+    assert.equal(loop.stdout.trim(), `coordinator-owned work stops retries; answer questions with --criterion and --answer or mark actions with --done after doing them at the named place (main checkout means the main checkout, not the run worktree); ${items}`);
     const result = run('final');
     assert.equal(result.status, 1);
-    assert.equal(result.stderr.trim(), `GATE FAILED: coordinator-owned work stops retries; ${items}`);
+    assert.equal(result.stderr.trim(), `GATE FAILED: coordinator-owned work stops retries; answer questions with --criterion and --answer or mark actions with --done after doing them at the named place (main checkout means the main checkout, not the run worktree); ${items}`);
     assert.doesNotMatch(result.stderr, /after \d+ tries/);
   }
   clear();
   write('{"complete":"no","remaining":["coordinator: approve"]}');
   assert.equal(run().status, 0);
-  assert.match(run('final').stderr, /coordinator-owned work stops retries; coordinator: approve; run: invalid/);
+  assert.match(run('final').stderr, /coordinator-owned work stops retries; answer questions with --criterion and --answer or mark actions with --done after doing them at the named place \(main checkout means the main checkout, not the run worktree\); coordinator: approve; run: invalid/);
   clear();
   write('{"complete":true,"remaining":["  verify: three full-suite passes"]}');
   assert.equal(run().status, 0);

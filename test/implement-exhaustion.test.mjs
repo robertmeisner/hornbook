@@ -55,8 +55,8 @@ test('coordinator stops immediately and lists every item, coordinator first', ()
   report(false, ['run: tests', 'coordinator: scope', 'verify: Windows']);
   const result = run();
   assert.equal(result.status, 0);
-  assert.equal(result.stdout.trim(), 'coordinator-owned work stops retries; coordinator: scope; run: tests; verify: Windows');
-  assert.match(run('final', '7').stderr, /coordinator-owned work stops retries; coordinator: scope; run: tests; verify: Windows/);
+  assert.equal(result.stdout.trim(), 'coordinator-owned work stops retries; answer questions with --criterion and --answer or mark actions with --done after doing them at the named place (main checkout means the main checkout, not the run worktree); coordinator: scope; run: tests; verify: Windows');
+  assert.match(run('final', '7').stderr, /coordinator-owned work stops retries; answer questions with --criterion and --answer or mark actions with --done after doing them at the named place \(main checkout means the main checkout, not the run worktree\); coordinator: scope; run: tests; verify: Windows/);
 });
 
 test('a valid coordinator item stops even when the report is malformed', () => {
@@ -64,8 +64,8 @@ test('a valid coordinator item stops even when the report is malformed', () => {
   report(false, ['coordinator: scope decision', 'run: ']);
   const result = run();
   assert.equal(result.status, 0);
-  assert.match(result.stdout, /coordinator-owned work stops retries; coordinator: scope decision; run: invalid or contradictory implement-status.json; run:/);
-  assert.match(run('final').stderr, /coordinator-owned work stops retries; coordinator: scope decision/);
+  assert.match(result.stdout, /coordinator-owned work stops retries; answer questions with --criterion and --answer or mark actions with --done after doing them at the named place \(main checkout means the main checkout, not the run worktree\); coordinator: scope decision; run: invalid or contradictory implement-status.json; run:/);
+  assert.match(run('final').stderr, /coordinator-owned work stops retries; answer questions with --criterion and --answer or mark actions with --done after doing them at the named place \(main checkout means the main checkout, not the run worktree\); coordinator: scope decision/);
 });
 
 test('invalid and contradictory fresh reports never pass the final gate', () => {

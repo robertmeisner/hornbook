@@ -351,7 +351,7 @@ function stoppedRun(name, items) {
   for (let call = 0; call < 2; call += 1) {
     const stopped = result();
     assert.equal(stopped.status, 1);
-    assert.match(stopped.stderr, /GATE FAILED: coordinator-owned work stops retries; coordinator: /);
+    assert.match(stopped.stderr, /GATE FAILED: coordinator-owned work stops retries;.*coordinator: /);
   }
   assert.equal(fs.existsSync(ran), false);
   const runs = () => (fs.existsSync(ran) ? fs.readFileSync(ran, 'utf8').length : 0);
@@ -367,7 +367,7 @@ test('a node retried inside the stopped run reads the stop as it is and never ju
   onLedger('Split decision: one task.', { interpretations: [answer(item)] });
   const retried = result();
   assert.equal(retried.status, 1);
-  assert.match(retried.stderr, /coordinator-owned work stops retries; coordinator: install pgTAP/);
+  assert.match(retried.stderr, /coordinator-owned work stops retries;.*coordinator: install pgTAP/);
   assert.deepEqual([verdict().blocked, runs(), fs.existsSync(path.join(r.out, 'implement-resume-judged.json'))], [true, 0, false]);
 });
 
@@ -380,7 +380,7 @@ test('resume after a coordinator stop: a new line in the notes does not answer; 
   onLedger('Split decision: one task.\n- Lesson: unrelated to this stop.\n- coordinator: pgTAP is installed.');
   const unanswered = result(1);
   assert.equal(unanswered.status, 1);
-  assert.match(unanswered.stderr, /coordinator: install pgTAP in the container; no answer to this item of run run-1 is recorded/);
+  assert.match(unanswered.stderr, /no answer to this item of run run-1 is recorded/);
   assert.deepEqual([verdict().blocked, verdict().coordinatorItems, runs()], [true, [item], 0]);
   assert.equal(result(1).status, 1);
 
@@ -389,7 +389,7 @@ test('resume after a coordinator stop: a new line in the notes does not answer; 
   onLedger('Split decision: one task.', { interpretations: [answer(item)] });
   const open = result(2);
   assert.equal(open.status, 1);
-  assert.match(open.stderr, /coordinator: install pgTAP in the container; the resumed run did not pass, so the stop is still open: run: checks gate/);
+  assert.match(open.stderr, /the resumed run did not pass, so the stop is still open: run: checks gate/);
   assert.deepEqual([verdict().blocked, verdict().coordinatorItems, runs()], [true, [item], 1]);
   assert.equal(result(2).status, 1);
   assert.equal(runs(), 1);
@@ -417,6 +417,23 @@ test('resume after a coordinator stop: the PO\'s recorded answer counts for its 
   const resumed = result(2);
   assert.equal(resumed.status, 0, resumed.stdout + resumed.stderr);
   assert.deepEqual([verdict().ok, runs()], [true, 1]);
+});
+
+test('done answers apply only to the exact item and run', () => {
+  const item = 'coordinator: install in the main checkout';
+  const { onLedger, result, runs, needed, verdict } = stoppedRun('done-answer', [item]);
+  fs.writeFileSync(needed, '');
+  const missing = result(1);
+  assert.match(missing.stderr, /--done/);
+  for (const [attempt, question, run] of [[2, item, 'run-2'], [3, 'coordinator: other', 'run-1']]) {
+    onLedger('Split decision: one task.', { interpretations: [{ question, run, done: 'installed' }] });
+    assert.equal(result(attempt).status, 1);
+    assert.equal(runs(), 0);
+  }
+  onLedger('Split decision: one task.', { interpretations: [{ question: item, run: 'run-1', done: 'installed' }] });
+  assert.equal(result(4).status, 0);
+  assert.equal(verdict().checks, 'passed');
+  assert.equal(runs(), 1);
 });
 
 test('resume after a coordinator stop: a status file written since never answers the stop or clears it', () => {
@@ -502,7 +519,7 @@ test('resume after a coordinator stop: an evaluation killed midway is judged aga
   // A result node read outside a resume names the pending stop, not the interim verdict.
   const retried = result();
   assert.equal(retried.status, 1);
-  assert.match(retried.stderr, /coordinator-owned work stops retries; coordinator: install pgTAP in the container/);
+  assert.match(retried.stderr, /coordinator-owned work stops retries;.*coordinator: install pgTAP in the container/);
   // The next resume judges the stop again: the answer is there, the checks run and pass.
   fs.rmSync(hang);
   fs.writeFileSync(needed, '');

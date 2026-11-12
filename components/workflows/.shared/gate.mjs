@@ -1600,7 +1600,18 @@ function saveGrill(outDir, node, raw) {
   if (!Array.isArray(given) || given.some((ref) => typeof ref !== 'string' || !ref.trim())) die('invalid rechecked list');
   const rechecked = [...new Set(given)].filter((ref) => shown.some((e) => e.ref === ref && !contradicted.has(e.id)));
   if (rechecked.length < new Set(given).size) console.error(`${node} round ${round.n}: ${new Set(given).size - rechecked.length} rechecked reference(s) left out: not listed in round/open.json, or still observed as contradicted`);
-  const data = { node, round: round.n, version: round.version, findings: [...notGate(out.findings), ...findings], observations, rechecked };
+  // A new finding that reuses the id of a listed one this reviewer just named resolved would count as that one reported
+  // again, since the gate and the ledger match by bare id: it is saved as <id>-r<round>, with -2, -3 ... while that id is listed.
+  const named = new Set(shown.filter((e) => rechecked.includes(e.ref)).map((e) => e.id));
+  const listed = new Set(shown.map((e) => e.id));
+  const renamed = notGate(out.findings).map((f) => {
+    if (!named.has(f.id)) return f;
+    const base = `${f.id}-r${round.n}`;
+    let id = base;
+    for (let k = 2; listed.has(id); k++) id = `${base}-${k}`;
+    return { ...f, id };
+  });
+  const data = { node, round: round.n, version: round.version, findings: [...renamed, ...findings], observations, rechecked };
   const saved = path.join(outDir, 'rounds', String(round.n), `${node}.json`);
   writeJson(path.join(outDir, 'round', `${node}.json`), data);
   writeJson(saved, data);

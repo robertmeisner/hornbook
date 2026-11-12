@@ -988,3 +988,42 @@ test('mechanical observations preserve baseline evidence and distinguish the thr
   assert.notEqual(invalid.status, 0);
   assert.match(invalid.stderr, /invalid mechanical observation/);
 });
+
+test('save-grill renames a new finding that reuses the id of a listed finding the reviewer named resolved', () => {
+  const entry = (ref, id) => ({ ref, id, severity: 'should', text: 'earlier', version: 'v1', draft: 'rounds/1/proposal.md' });
+  const round2 = (listed) => {
+    const { cwd, art } = gateDir();
+    assert.equal(gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1')).status, 0);
+    for (const g of ['grill-structure', 'grill-risk']) assert.equal(gate(cwd, ['save-grill', 'art', g, '1'], as('save-grills-r1'), '{"findings":[]}').status, 0);
+    assert.equal(gate(cwd, ['save-synthesis', 'art', '1'], as('save-synthesis-r1'), '{"findings":[]}').status, 0);
+    assert.equal(gate(cwd, ['proposal', 'art', '2'], as('check-proposal-r2')).status, 0);
+    writeJson(path.join(art, 'rounds/2/open.json'), { round: 2, findings: listed });
+    const save = (rechecked, node = 'grill-structure') => {
+      const res = gate(cwd, ['save-grill', 'art', node, '2'], as('save-grills-r2'), JSON.stringify({ findings: [{ id: 'S1', severity: 'should', text: 'new' }], observations: [], rechecked }));
+      assert.equal(res.status, 0, res.stderr);
+      return readJson(path.join(art, 'rounds/2', `${node}.json`)).findings.map((f) => f.id);
+    };
+    const synthesis = () => {
+      const res = gate(cwd, ['save-synthesis', 'art', '2'], as('save-synthesis-r2'), '{"findings":[]}');
+      assert.equal(res.status, 0, res.stderr);
+      return readJson(path.join(art, 'synthesis.json')).findings.filter((f) => f.ref).map((f) => f.ref);
+    };
+    return { save, synthesis };
+  };
+  const old = entry('run:r1:grill-structure-r1#S1', 'S1');
+  // Named resolved: the new S1 is saved as S1-r2, so the listed S1 settles and is not carried into the synthesis.
+  const named = round2([old]);
+  assert.deepEqual(named.save([old.ref]), ['S1-r2']);
+  assert.deepEqual(named.synthesis(), []);
+  // Reported again without being named: the finding keeps its id and the listed finding stays open.
+  const unnamed = round2([old]);
+  assert.deepEqual(unnamed.save([]), ['S1']);
+  assert.deepEqual(unnamed.synthesis(), [old.ref]);
+  // Another reviewer's naming does not rename this reviewer's finding.
+  const other = round2([old]);
+  assert.deepEqual(other.save([old.ref], 'grill-risk'), ['S1-r2']);
+  assert.deepEqual(other.save([], 'grill-structure'), ['S1']);
+  // S1-r2 already listed from an earlier run: the next free suffix.
+  const taken = round2([old, entry('run:r0:grill-risk-r2#S1-r2', 'S1-r2')]);
+  assert.deepEqual(taken.save([old.ref]), ['S1-r2-2']);
+});

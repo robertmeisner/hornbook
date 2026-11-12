@@ -317,6 +317,7 @@ test('workflow gates model rounds and instructs reviewers on all three premise o
   assert.match(yaml, /expected pre-change failure/);
   assert.match(yaml, /contradicted prerequisite or invariant/);
   assert.match(yaml, /already-passing work as potentially delivered/);
+  assert.equal(yaml.split('potentially delivered in observations only, never as a finding').length - 1, 2);
   assert.match(yaml, /criterion, command or file and line, and result/);
   assert.match(yaml, /untestable criteria without inventing evidence/);
 });

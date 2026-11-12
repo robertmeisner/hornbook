@@ -291,6 +291,15 @@ test('a run whose round 1 was refused and whose round 2 ran on fresh twins passe
   const questionEvidence = fs.readFileSync(questionFile);
   fs.unlinkSync(questionFile);
   assert.equal(buildBatch(legacyRecord, { actor: 'claude:coord', artifacts: c.art, status: {} }).refusal, undefined);
+  const grillFile = path.join(c.art, 'rounds/2/grill-risk.json');
+  const grillBytes = fs.readFileSync(grillFile);
+  const grill = JSON.parse(grillBytes);
+  grill.findings = null;
+  fs.writeFileSync(grillFile, JSON.stringify(grill));
+  const malformed = structuredClone(legacyRecord);
+  malformed.outputs['save-grills-r2'] = malformed.outputs['save-grills-r2'].replace(/(grill-risk round 2 sha256 )[0-9a-f]{32}/, `$1${hash(grillFile)}`);
+  assert.match(buildBatch(malformed, { actor: 'claude:coord', artifacts: c.art, status: {} }).refusal, /question evidence/);
+  fs.writeFileSync(grillFile, grillBytes);
   assert.match(buildBatch(record, { actor: 'claude:coord', artifacts: c.art, status: {} }).refusal, /question evidence/);
   fs.writeFileSync(questionFile, questionEvidence);
   const built = buildBatch(record, { actor: 'claude:coord', artifacts: c.art, status: {} });

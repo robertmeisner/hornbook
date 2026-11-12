@@ -103,7 +103,7 @@ nodes:
                     text: { type: string }
                     section: { type: string, enum: [description, scope, excluded, acceptance, dod, plan, none] }
                     kind: { type: string, enum: [defect, question] }
-                  required: [id, severity, text, section]
+                  required: [id, severity, text, section, kind]
                   additionalProperties: false
               observations:
                 type: array
@@ -150,7 +150,7 @@ nodes:
                     text: { type: string }
                     section: { type: string, enum: [description, scope, excluded, acceptance, dod, plan, none] }
                     kind: { type: string, enum: [defect, question] }
-                  required: [id, severity, text, section]
+                  required: [id, severity, text, section, kind]
                   additionalProperties: false
               observations:
                 type: array
@@ -212,7 +212,7 @@ nodes:
                     severity: { type: string, enum: [blocker, should, nit] }
                     text: { type: string }
                     kind: { type: string, enum: [defect, question] }
-                  required: [id, severity, text]
+                  required: [id, severity, text, kind]
                   additionalProperties: false
             required: [findings]
             additionalProperties: false

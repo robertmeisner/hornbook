@@ -2565,7 +2565,10 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
     const printed = String(record.outputs?.[`save-synthesis-r${last}`] ?? '').match(new RegExp(`^save-synthesis round ${last} sha256 ([0-9a-f]{32})$`, 'm'));
     const evidence = jsonOrNull(path.join(dir, 'questions.json'));
     const expected = Array.isArray(synthesis?.findings) ? synthesis.findings.filter((f) => f?.kind === 'question').map(({ id, text }) => ({ id, text })) : null;
-    const legacy = !Object.hasOwn(record.nodes ?? {}, 'resume-route-r2') && !exists(path.join(dir, 'questions.json')) && expected?.length === 0 && GRILLS.every((g) => !readJson(path.join(dir, `${g}.json`), null)?.findings?.some((f) => f?.kind === 'question'));
+    const legacy = !Object.hasOwn(record.nodes ?? {}, 'resume-route-r2') && !exists(path.join(dir, 'questions.json')) && expected?.length === 0 && GRILLS.every((g) => {
+      const findings = jsonOrNull(path.join(dir, `${g}.json`))?.findings;
+      return Array.isArray(findings) && findings.every((f) => f && typeof f === 'object' && (f.kind === undefined || f.kind === 'defect'));
+    });
     if (!printed || !synthesis || !exists(synthesisFile) || hash32(synthesisFile) !== printed[1] || !Array.isArray(expected) || expected.some((q) => typeof q.id !== 'string' || !q.id.trim() || typeof q.text !== 'string' || !q.text.trim()) || (!legacy && (evidence?.round !== Number(last) || JSON.stringify(evidence.questions) !== JSON.stringify(expected)))) {
       return { id, batch: null, refusal: `round ${last}'s question evidence is missing, invalid or does not match its saved synthesis` };
     }

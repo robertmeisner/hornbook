@@ -9,7 +9,7 @@ import { deliver } from '../src/deliver.mjs';
 import { listRuns, pump } from '../src/pump.mjs';
 import { brief, briefText, noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT, NO_START, OLDER_RELEASE, POINTER_LINES, recentRuns, recentText } from '../src/brief.mjs';
 import { changesText, countLine, hbId, projectsList, projectsText, readingList, releaseChanges, startChanges, startScreen, thisHb, touchProject } from '../src/changes.mjs';
-import { activatedAt, agentSession, coordinatorOf, lastMark, markOriented, orientation, readSession, readsOnly, releaseGate, wayOut } from '../src/session.mjs';
+import { activatedAt, agentSession, coordinatorOf, lastMark, markOriented, orientation, personNameRefusal, readSession, readsOnly, releaseGate, wayOut } from '../src/session.mjs';
 import { finishingLine, runsInProgress } from '../src/activation.mjs';
 import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
 import { recoverLaunch } from '../src/integrate.mjs';
@@ -130,14 +130,17 @@ const USAGE = `hb <command> [--project dir] [--help]
 // built refuses every command but the way out, with nothing written. Gate 2: an agent session that has not run
 // hb start on this hb and release gets the notice on a reading command and a refusal on a writing one. It also records
 // the project in the hb home's list of projects (hb projects).
-function orientationGate(projectDir, name, rest, flags) {
+function orientationGate(projectDir, name, rest, flags, called = process.argv.slice(2)) {
+  // First, before the release gate and also with no active release: a person's name is not for an agent session.
+  const session = agentSession();
+  const refusal = personNameRefusal({ actor: flags.as ?? process.env.HB_ACTOR, command: called, session, project: projectDir });
+  if (refusal) { console.error(refusal); process.exit(1); }
   let active;
   try { active = readActive(projectDir); } catch { return; }
   if (!active?.release) return;
   const me = thisHb();
   const listError = touchProject(projectDir, { me });
   if (listError) console.error(`hb: ${listError}; the command goes on`);
-  const session = agentSession();
   const gate = releaseGate({
     project: projectDir, active, cmd: name, args: rest, opts: flags, me, as: flags.as,
     origin: () => hbOrigin(projectDir),
@@ -157,6 +160,7 @@ function orientationGate(projectDir, name, rest, flags) {
 const taskAt = process.argv.indexOf('task');
 if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--project' || all[i - 1] === '--project')) {
   // --project may come before or after `task`; it is hb's option, so it is not passed on.
+  const called = process.argv.slice(2);
   const flag = process.argv.indexOf('--project');
   const projectDir = path.resolve(flag > 1 ? process.argv[flag + 1] : '.');
   if (flag > taskAt) process.argv.splice(flag, 2);
@@ -166,8 +170,9 @@ if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--pr
     console.error('hb: this project has no backlog component; add it to harness.json and activate'); process.exit(1);
   }
   // The gates first: a project behind this hb is told so before any other check of its files.
-  const asAt = process.argv.indexOf('--as');
-  orientationGate(projectDir, 'task', process.argv.slice(taskAt + 1), { help: process.argv.includes('--help'), as: asAt > 0 ? process.argv[asAt + 1] : undefined });
+  const asAt = process.argv.findIndex((a) => a === '--as' || a.startsWith('--as='));
+  const asArg = asAt > 0 ? process.argv[asAt] : '';
+  orientationGate(projectDir, 'task', process.argv.slice(taskAt + 1), { help: process.argv.includes('--help'), as: asAt > 0 ? (asArg === '--as' ? process.argv[asAt + 1] : asArg.slice(5)) : undefined }, called);
   const drift = verify(projectDir).filter((p) => /\.harness\/(bin|rules)\//.test(p));
   if (drift.length) { console.error(`hb: the task script differs from the active release:\n  ${drift.join('\n  ')}`); process.exit(1); }
   // HB_PROJECT pins the script to the project whose release was just verified.

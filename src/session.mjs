@@ -27,6 +27,17 @@ export function workflowStep(project, env = process.env) {
   return url ? env.HB_READONLY === url || path.resolve(project, env.HB_READONLY) === path.resolve(project, url) : env.HB_READONLY === '1';
 }
 
+// A person's name on a command is the proof that a person decided, so a command from an agent session under a
+// `human:` actor (--as, else HB_ACTOR) is refused, dry runs and reads included. Only a found session counts: no
+// session, an unreadable tree ({unknown}) and a workflow step are not refused. command: the argv after `hb`.
+export function personNameRefusal({ actor, command, session, project, env = process.env }) {
+  if (!/^human:/.test(actor ?? '') || !(session?.pid || session?.pseudo) || workflowStep(project, env)) return null;
+  const arg = (a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replaceAll("'", "'\\''")}'`);
+  const named = command.some((a) => a === '--as' || a.startsWith('--as='));
+  const line = ['hb', ...command, ...(named ? [] : ['--as', actor])].map(arg).join(' ');
+  return `hb: an agent session cannot act under a person's name; show the person this line to type: ${line}`;
+}
+
 // --- gate 1: the project's release against this hb ---
 
 // The way out of gate 1: the commands that bring the project up to date, or only read where it stands. diff and

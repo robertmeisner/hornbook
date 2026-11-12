@@ -125,7 +125,7 @@ test('runs configured checks at baseline, records red and permits only an explic
   const red = run(checks);
   assert.equal(red.proc.status, 0); assert.deepEqual(red.result.red, ['bad']); assert.match(red.proc.stderr, new RegExp(`bad at ${baseline}.*${red.result.checks[0].log}`));
   assert.equal(red.result.checks[0].exitCode, 1);
-  assert.match(spawnSync(process.execPath, [gate, 'groom-baseline-report', red.art], { encoding: 'utf8' }).stdout, /FAIL bad/);
+  assert.match(spawnSync(process.execPath, [gate, 'groom-baseline-report', red.art], { encoding: 'utf8', windowsHide: true }).stdout, /FAIL bad/);
   const evidence = archon.groomBaselineEvidence([{ nodeId: 'baseline-check', state: 'completed', outputPreview: red.proc.stdout.trim() }], red.art);
   assert.equal(evidence.failures[0].name, 'bad');
   record(red, 'failed');

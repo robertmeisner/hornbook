@@ -28,7 +28,7 @@ test('groom run summaries show red baseline checks without blocking', () => {
     detail.nodes.push({ ...node('baseline-check', 'completed', 1, 0), outputPreview: `baseline evidence ${hash(manifest)}` });
     writeJson(fixture.detail, detail);
     const args = [HB, 'run', '--check', RUN, '--as', 'claude:tester', '--project', fixture.p, ...(json ? ['--json'] : [])];
-    const res = spawnSync(process.execPath, args, { cwd: fixture.p, encoding: 'utf8', env: { ...process.env, ...archon(), HB_TEST_DETAIL: fixture.detail, HB_ACTOR: '' } });
+    const res = spawnSync(process.execPath, args, { cwd: fixture.p, encoding: 'utf8', env: { ...process.env, ...archon(), HB_TEST_DETAIL: fixture.detail, HB_ACTOR: '' }, windowsHide: true });
     const summary = JSON.parse(res.stdout);
     assert.equal(summary.verdict, 'passed', JSON.stringify(summary.problems));
     assert.deepEqual(summary.baselineFailures.map((x) => x.name), ['test']);

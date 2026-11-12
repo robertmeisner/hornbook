@@ -94,7 +94,7 @@ function acquireDeliveryLock(lock, id, actor, body, beforeTakeover = null) {
 // this delivery or start the next one. It never repeats an unrecorded attempt, guesses an identity, or decides acceptance.
 export async function deliver(project, id, actor, {
   task = taskScript, runs = archonJson, launch = runWorkflow, readJournals = journals,
-  resume = waitRun, recover = recoverLaunch, readReceipt = receiptAt, deliveryRuns = deliveryLines,
+  resume = waitRun, recover = recoverLaunch, readReceipt = receiptAt, deliveryRuns = deliveryLines, active = readActive,
   admission, recordAdmission = writeDeliveryLine, sayAdmission = (entry) => console.error(`hb: admission ${JSON.stringify(entry)}`),
   sayLock = (line) => console.error(line), now = () => new Date().toISOString(), beforeTakeover = null, countLeftovers = leftovers,
 } = {}) {
@@ -173,21 +173,41 @@ export async function deliver(project, id, actor, {
     const openIntegrations = () => readJournals(project).filter(({ j }) => j.task === id && j.phase !== 'done' && !(j.phase === 'refused' && REFUSALS[j.refusal?.code] === 'final'));
     // A terminal Archon run without a host launch proof or ledger receipt cannot be attributed safely.
     // It may have completed after its launcher died before recording the run id; never launch a duplicate.
-    const sourceAttempt = () => {
-      const matching = listing().filter((r) => r.workflow_name === 'harness-task'
+    // Only runs of the build workflow count: a run of another workflow (a groom) is never the source attempt. With
+    // classify (the REVIEW case), an unsettled attempt that cannot be resumed (spend-stopped, or started on another
+    // release than the active one) returns { stale } for a start-over stop instead of an unresolved or resumable attempt.
+    const sourceAttempt = (classify = false) => {
+      const all = listing();
+      const matching = all.filter((r) => r.workflow_name === 'harness-task'
         && String(r.user_message ?? '').startsWith(`Backlog task ${id} `));
+      const others = new Set(all.filter((r) => r.workflow_name !== 'harness-task').map((r) => r.id));
       const h = history();
-      const proofs = deliveryRuns(project, id);
+      const proofs = deliveryRuns(project, id).filter((r) => !r.workflow || r.workflow === 'harness-task');
       const pending = proofs.filter((r) => !r.run);
       if (pending.length) return { unknown: pending.map((r) => `unbound launch ${r.deliveryLaunch?.branch ?? '(unknown branch)'}`) };
       const proven = new Set(proofs.map((r) => r.run));
-      const entries = [...new Map(h.history.filter((r) => r.type === 'run').map((r) => receipt(h.ledger, r)).map((r) => [r.run, r])).values()];
+      const entries = [...new Map(h.history.filter((r) => r.type === 'run').map((r) => receipt(h.ledger, r)).filter((r) => !others.has(r.run)).map((r) => [r.run, r])).values()];
       // A receipt is only a resolution if the host proof exists and delivery did not refuse it.
       const recorded = new Set(entries.filter((r) => proven.has(r.run) && ['pushed', 'unchanged'].includes(r.delivery?.outcome)).map((r) => r.run));
       const unresolved = entries.filter((r) => r.run && !recorded.has(r.run)).map((r) => r.run);
       const unknown = [...new Set([...unresolved, ...matching.filter((r) => !proven.has(r.id)).map((r) => r.id ?? '(unknown run id)')])];
-      if (unknown.length) return { unknown: [...new Set([...unknown, ...proofs.filter((r) => !recorded.has(r.run)).map((r) => r.run)])] };
       const candidates = [...new Set(proofs.filter((r) => !recorded.has(r.run)).map((r) => r.run))];
+      const unsettled = unknown.length ? [...new Set([...unknown, ...candidates])] : candidates;
+      if (classify && unsettled.length) {
+        let current = null;
+        try { current = active(project)?.release ?? null; } catch { /* no readable active release: only a recorded stop counts */ }
+        const going = new Set(all.filter((r) => [...ACTIVE, 'paused'].includes(r.status)).map((r) => r.id));
+        const why = (run) => {
+          if (going.has(run)) return null;
+          const entry = entries.find((r) => r.run === run), proof = proofs.find((r) => r.run === run);
+          const release = entry?.release ?? proof?.release;
+          if (typeof entry?.stopped === 'string' && entry.stopped) return `it was spend-stopped (${entry.stopped})`;
+          return current && typeof release === 'string' && release !== current ? `it started on release ${release}, but the active release is ${current}` : null;
+        };
+        const reasons = unsettled.map((run) => ({ run, why: why(run) }));
+        if (reasons.every((r) => r.why)) return { stale: reasons };
+      }
+      if (unknown.length) return { unknown: [...new Set([...unknown, ...proofs.filter((r) => !recorded.has(r.run)).map((r) => r.run)])] };
       if (candidates.length > 1) return { ambiguous: candidates };
       return candidates.length ? { run: candidates[0] } : null;
     };
@@ -237,7 +257,7 @@ export async function deliver(project, id, actor, {
       let early, attempt;
       try {
         early = openIntegrations();
-        attempt = sourceAttempt();
+        attempt = sourceAttempt(true);
       } catch (e) {
         return stop(`cannot establish the review recovery for ${id}: ${e.message}; inspect .harness/runs.jsonl, .harness/integration/ and hb ui before another run`, state);
       }
@@ -245,15 +265,21 @@ export async function deliver(project, id, actor, {
       if (unfinished) return unfinished;
       const refused = attemptRefusal(attempt);
       if (refused) return refused;
+      const command = `hb run harness-task --task ${id} --as ${actor}`;
+      // The one way out of a build that cannot continue; the new run works on the commits already on the task branch.
+      const startOver = (what, state) => stop(`${what}; delivery does not resume or repeat it. Start over with ${command}: the run works on the commits already on the task branch`, state, { nextAction: command });
+      if (attempt?.stale) return startOver(`source run ${attempt.stale.map((s) => `${s.run}: ${s.why}`).join('; ')}`, state);
       if (attempt) {
         building();
+        const before = { stage: state.status.stage, version: state.show.version };
         const source = await resumeRun(attempt.run, 'source run');
         state = read();
+        if (source.verdict !== 'running' && state.status.stage === before.stage && state.show.version === before.version)
+          return startOver(`resumed source run ${source.run} changed nothing${source.message ? ` (${source.message})` : ''}`, state);
         if (source.verdict === 'running') return stop(`source run ${source.run} is still ${source.status}; finish it with hb run --wait ${source.run} --as ${actor}, then run hb deliver ${id} --as ${actor} again`, state, { source });
         if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome)) return stop(`source run ${source.run} is recorded; run hb deliver ${id} --as ${actor} again to continue`, state, { source });
         return stop(`resumed source run ${source.run} did not produce a reviewed task ready for integration${source.message ? ` (${source.message})` : ''}; read its evidence, fix the cause, then run hb deliver ${id} again`, state, { source });
       }
-      const command = `hb run harness-task --task ${id} --as ${actor}`;
       return stop(`the batch from ${state.status.batchBaseline ?? 'its baseline'} has no independent review; run ${command} to review the committed work through the workflow`, state, { nextAction: command });
     }
     if (!['IMPLEMENTING', 'VERIFY', 'ACCEPTANCE'].includes(state.status.stage)) return stop('task needs a different action before delivery', state);

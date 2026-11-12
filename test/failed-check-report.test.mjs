@@ -69,6 +69,10 @@ test('a stopped review cycle reports unavailable post-fix evidence without blami
   assert.deepEqual(failedCheckDetails('harness-task', stop, root), ['post-fix check evidence unavailable']);
   write('post-fix/2/checks.json', { invalid: true });
   assert.deepEqual(failedCheckDetails('harness-task', stop, root), ['post-fix check evidence unavailable']);
+  // A fix whose checks wait for the next review has no post-fix folder: nothing to explain.
+  fs.rmSync(path.join(root, 'post-fix/2'), { recursive: true });
+  assert.deepEqual(failedCheckDetails('harness-task', stop, root), []);
+  write('post-fix/2/checks.json', { invalid: true });
   write('post-fix/2/checks.json', [{ name: 'test', exitCode: 0, log: '/logs/test' }]);
   assert.deepEqual(failedCheckDetails('harness-task', stop, root), []);
   write('post-fix/2/checks.json', [{ name: 'test', exitCode: 1, log: '/logs/test' }]);

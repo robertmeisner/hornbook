@@ -230,10 +230,12 @@ test('preflight refusals carry their code and runWorkflow records them, rethrowi
   const filed = calls(p).filter((a) => a[0] === 'improvement');
   assert.equal(filed.length, 1);
   assert.equal(filed[0][filed[0].indexOf('--cause') + 1], 'refusal:stale-task-branch');
-  // An unclaimed task is refused and recorded as claim-missing.
+  // An unclaimed task is refused without recording caller friction.
   writeJson(path.join(p, '.harness/stub.json'), { show: { id: 'DH-1', version: 'f'.repeat(64), derived: { version: 'f'.repeat(64), claim: null } }, improvement: { filed: true, task: 'DH-9' } });
-  assert.equal((await thrown(() => runWorkflow(p, 'harness-task', '', opts))).refusal, 'claim-missing');
-  assert.ok(fs.readFileSync(path.join(p, '.harness/friction.jsonl'), 'utf8').includes('refusal:claim-missing'));
+  const unclaimed = await thrown(() => runWorkflow(p, 'harness-task', '', opts));
+  assert.equal(unclaimed.refusal, 'claim-missing');
+  assert.equal(unclaimed.message, `DH-1 must be claimed by claude:tester before a run (claim: none)\n${BRIEF_POINTER}`);
+  assert.ok(!fs.readFileSync(path.join(p, '.harness/friction.jsonl'), 'utf8').includes('refusal:claim-missing'));
 });
 
 test('a run whose active release has no release.json throws the read error untagged and records nothing', async () => {
@@ -254,13 +256,12 @@ test('checkTaskBranch tags only its release-mismatch refusal: a project with no 
   assert.equal(err.refusal, undefined);
 });
 
-test('a refused detached start is recorded as a refusal and starts no run', async () => {
+test('a refused detached start records nothing and starts no run', async () => {
   const p = staleProject();
   const err = await thrown(() => launchDetached(p, 'harness-task', '', { task: 'DH-1' }));
   assert.equal(err.refusal, 'actor-missing');
   assert.equal(err.message, `name who runs this with --as <host>:<name> (or set HB_ACTOR); a --task run records its receipts as that actor\n${BRIEF_POINTER}`);
-  const events = fs.readFileSync(path.join(p, '.harness/friction.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-  assert.deepEqual(events.map((e) => [e.kind, e.cause]), [['refusal', 'refusal:actor-missing']]);
+  assert.ok(!fs.existsSync(path.join(p, '.harness/friction.jsonl')));
   assert.deepEqual(calls(p), []);
   assert.deepEqual(fs.readdirSync(path.join(p, '.harness')).filter((f) => f.startsWith('last-run-')), []);
 });

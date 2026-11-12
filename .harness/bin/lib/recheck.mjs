@@ -58,12 +58,14 @@ const independentOfDrafts = (valid, r, version) => {
 };
 
 // A task version needs a recheck when it differs from the last independent grill's version and no independent
-// recheck names it. A version without a draft, or a task without a grill, is a grooming problem, not a recheck.
-export function taskCoverage(valid, version) {
+// recheck names it, unless the PO drafted it with no blocker open (`exempt`, as the READY gate decides). A version
+// without a draft, or a task without a grill, is a grooming problem, not a recheck.
+export function taskCoverage(valid, version, exempt = false) {
   const grill = last([...valid.filter((r) => r.type === 'grill')].filter((g) => independentOfDrafts(valid, g, g.taskVersion)).sort(byOrder));
   if (!grill) return { uncovered: false, reason: 'no independent grill names a version; groom the task before rechecking it' };
   if (grill.taskVersion === version) return { uncovered: false, reason: `task version ${version.slice(0, 12)} is the grilled version` };
   if (!draftActors(valid, version).length) return { uncovered: false, reason: `task version ${version.slice(0, 12)} has no draft receipt; save the task first` };
+  if (exempt) return { uncovered: false, reason: `task version ${version.slice(0, 12)} was drafted by its PO and no blocker is open` };
   const named = valid.filter((r) => r.type === 'recheck' && r.subject === 'task' && r.taskVersion === version);
   if (named.some((r) => independentOfDrafts(valid, r, version))) return { uncovered: false, reason: `task version ${version.slice(0, 12)} has an independent recheck` };
   return { uncovered: true, reason: named.length
@@ -122,7 +124,7 @@ export function target(model, task, subject, { head, expectVersion, repo } = {})
       throw new Error(`${task.id} changed since the run captured it: task version ${expectVersion.slice(0, 12)} is now ${task.version.slice(0, 12)}; run harness-recheck again and confirm the new proposal`);
     }
     const findings = selection(valid, 'task');
-    const coverage = taskCoverage(valid, task.version);
+    const coverage = taskCoverage(valid, task.version, derived.recheckExempt);
     return { id: task.id, subject, stage: derived.stage, condition, ledger: model.commit, taskVersion: task.version, target: task.version,
       findings, uncovered: coverage.uncovered, reason: coverage.reason, work: findings.length > 0 || coverage.uncovered };
   }

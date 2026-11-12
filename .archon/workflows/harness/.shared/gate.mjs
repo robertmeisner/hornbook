@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { acquireHeavyCheck, loadAverage, processIdentity } from './heavy-checks.mjs';
+import { acquireHeavyCheck, identityGone, loadAverage, processIdentity } from './heavy-checks.mjs';
 import { DETACHED, STOP_SIGNALS, endTree, whenReady } from './process-tree.mjs';
 
 const SHARED = '.archon/workflows/harness/.shared';
@@ -131,6 +131,8 @@ let stopped = null;
 let baselineWorktree = null;
 // The heavy-check slot this gate holds for the check now running (DH-636); stopGate releases or keeps it.
 let heavySlot = null;
+// The groom baseline lock this gate holds (DH-722), as { release() }; stopGate releases it.
+let groomLock = null;
 // setTimeout fires at once for a delay above this, so a longer limit is re-armed until its deadline (DH-166).
 const TIMER_MAX = 2 ** 31 - 1;
 const exited = (c) => c.exitCode !== null || c.signalCode !== null;
@@ -297,6 +299,7 @@ function stopGate(signal) {
     }
     // The check tree has been ended; the slot is released only once that is confirmed, and otherwise kept.
     try { if (heavySlot) await heavySlot.release(); } catch (e) { console.error(`heavy checks: slot ${heavySlot?.slot ?? '?'} could not be released: ${e.message}`); }
+    try { groomLock?.release(); } catch (e) { console.error(`groom baseline lock could not be released: ${e.message}`); }
     process.exit(128 + os.constants.signals[signal]);
   });
 }
@@ -476,6 +479,128 @@ function laneEvidence(project, contract, baseline) {
   return null;
 }
 
+// Grooms that need the baseline of one commit at the same time run its checks once (DH-722). The folder groom-shared sits
+// beside the runs folder; each entry is named by the SHA-256 of the contract. <key>.lock is a directory holding
+// owner.json, published by renaming a complete directory into place, so a visible lock always has an owner and a rename
+// onto an existing lock fails. <key>.result is the holder's passing result, published the same way after its checks passed.
+const SHARED_RETENTION_MS = 10 * 60 * 1000;
+const SHARED_MARGIN_MS = 5 * 60 * 1000;
+// Test-only overrides (not settings): poll, note interval, margin and retention, in milliseconds.
+const sharedMs = (name, fallback) => (/^\d+$/.test(process.env[name]?.trim() ?? '') ? Number(process.env[name].trim()) : fallback);
+const removeDir = (dir) => fs.rmSync(dir, { recursive: true, force: true });
+// Renames a directory that fill() completed into place; false when the destination exists, which is a lost race.
+function publishDir(dest, fill) {
+  const temp = `${dest}.${process.pid}-${randomUUID().slice(0, 8)}.tmp`;
+  fs.mkdirSync(temp);
+  try {
+    fill(temp);
+    fs.renameSync(temp, dest);
+    return true;
+  } catch (e) {
+    removeDir(temp);
+    if (['EEXIST', 'ENOTEMPTY', 'EPERM', 'EACCES'].includes(e.code) && fs.existsSync(dest)) return false;
+    throw e;
+  }
+}
+// The owner a lock names; null when owner.json is missing or unreadable, which counts as held and is never stale.
+function lockOwner(lock) {
+  try {
+    const o = readJson(path.join(lock, 'owner.json'));
+    return typeof o?.run === 'string' && Number.isInteger(o.pid) && o.pid > 0 ? o : null;
+  } catch { return null; }
+}
+const sameOwner = (a, b) => !!a && !!b && a.run === b.run && a.pid === b.pid && a.start === b.start;
+const publishLock = (lock, me) => publishDir(lock, (dir) => fs.writeFileSync(path.join(dir, 'owner.json'), JSON.stringify(me)));
+// Takes a lock whose owner is confirmed gone. Only the holder of the exclusive marker removes it, and only when it still
+// names the owner judged gone; it publishes its own lock before it lets go of the marker, so a later contender that
+// judged the same owner finds another one. A marker whose creator is gone is removed as heavy-checks.mjs does.
+function takeOverLock(lock, judged, me) {
+  const marker = lock.replace(/\.lock$/, '.takeover');
+  const create = () => {
+    try { fs.writeFileSync(marker, JSON.stringify(processIdentity(process.pid)), { flag: 'wx' }); return true; }
+    catch (e) { if (e.code === 'EEXIST') return false; throw e; }
+  };
+  if (!create()) {
+    try { if (!identityGone(readJson(marker))) return false; fs.rmSync(marker, { force: true }); } catch { return false; }
+    if (!create()) return false;
+  }
+  try {
+    if (fs.existsSync(lock)) {
+      const owner = lockOwner(lock);
+      if (!sameOwner(owner, judged) || !identityGone(owner)) return false;
+      removeDir(lock);
+    }
+    return publishLock(lock, me);
+  } finally { fs.rmSync(marker, { force: true }); }
+}
+// The lock goes only while owner.json still names this run.
+const releaseLock = (lock, me) => { if (sameOwner(lockOwner(lock), me)) removeDir(lock); };
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// A shared result is accepted only for this contract, inside the retention window, with every log matching its hash.
+function sharedResult(dir, contract, validChecks) {
+  try {
+    const r = readJson(path.join(dir, 'result.json'));
+    const age = Date.now() - Date.parse(r.publishedAt);
+    if (typeof r.run !== 'string' || JSON.stringify(r.contract) !== JSON.stringify(contract) || !(age >= 0 && age < sharedMs('HB_TEST_GROOM_RETENTION_MS', SHARED_RETENTION_MS))) return null;
+    return validChecks(r, dir) ? r : null;
+  } catch { return null; }
+}
+// Removes the results older than the window; a result that cannot be read is judged by its folder's age.
+function pruneShared(folder) {
+  const window = sharedMs('HB_TEST_GROOM_RETENTION_MS', SHARED_RETENTION_MS);
+  for (const name of fs.readdirSync(folder)) {
+    if (!name.endsWith('.result')) continue;
+    const dir = path.join(folder, name);
+    let at = NaN;
+    try { at = Date.parse(readJson(path.join(dir, 'result.json')).publishedAt); } catch { /* judged by age below */ }
+    if (!Number.isFinite(at)) { try { at = fs.statSync(dir).mtimeMs; } catch { continue; } }
+    if (Date.now() - at >= window) removeDir(dir);
+  }
+}
+// Waits for a sibling's passing result or takes the lock. Each poll looks at the result, then at the lock; a groom that
+// takes the lock looks at the result once more, because the holder may have published and released in between. Returns
+// { sibling } to reuse, { lock } to run the checks and publish, or {} to run them alone (the wait ran out, or the folder
+// cannot be used).
+async function groomHandoff({ folder, contract, root, seconds, validChecks }) {
+  const key = sha256(JSON.stringify(contract));
+  const lockDir = path.join(folder, `${key}.lock`), resultDir = path.join(folder, `${key}.result`);
+  const me = { run: runIdOf(root), ...processIdentity(process.pid) };
+  const poll = Math.max(sharedMs('HB_TEST_GROOM_POLL_MS', 500), 1), noteMs = sharedMs('HB_TEST_GROOM_NOTE_MS', 30000);
+  const started = performance.now(), limitMs = seconds * 1000 + sharedMs('HB_TEST_GROOM_MARGIN_MS', SHARED_MARGIN_MS);
+  const sibling = () => { const result = sharedResult(resultDir, contract, validChecks); return result && { sibling: { result, dir: resultDir } }; };
+  // The lock is ours: a result published since the last look is taken after all; otherwise the expired ones go.
+  const held = () => {
+    const found = sibling();
+    if (found) { releaseLock(lockDir, me); return found; }
+    try { pruneShared(folder); } catch { /* an expired result left behind is pruned by the next groom */ }
+    groomLock = { release: () => releaseLock(lockDir, me), publish: (fill) => { removeDir(resultDir); return publishDir(resultDir, fill); } };
+    return { lock: groomLock };
+  };
+  let noted = null;
+  try {
+    fs.mkdirSync(folder, { recursive: true });
+    for (;;) {
+      const found = sibling();
+      if (found) return found;
+      const owner = lockOwner(lockDir);
+      if (!fs.existsSync(lockDir) ? publishLock(lockDir, me) : owner && identityGone(owner) && takeOverLock(lockDir, owner, me)) return held();
+      if (performance.now() - started >= limitMs) {
+        console.error('groom baseline: the wait for the same checks ran out; running them without the lock');
+        return {};
+      }
+      if (noted === null || performance.now() - noted >= noteMs) {
+        console.error(`groom baseline: waiting for run ${lockOwner(lockDir)?.run ?? 'unknown'}, which runs the same checks on this commit`);
+        noted = performance.now();
+      }
+      await sleep(poll);
+    }
+  } catch (e) {
+    console.error(`groom baseline: the shared folder cannot be used (${e.message}); running the checks without the lock`);
+    return {};
+  }
+}
+
 // Groom evidence is scoped to this project's canonical run directory and bound by the completed node output.
 async function groomBaseline(outDir) {
   const root = path.resolve(outDir), runs = path.dirname(root);
@@ -497,6 +622,10 @@ async function groomBaseline(outDir) {
   fs.mkdirSync(dir, { recursive: true });
   const hash = (f) => sha256(fs.readFileSync(f));
   const manifestFile = path.join(dir, 'results.json');
+  // A complete passing list in the configured order, whose logs (and setup log) in dir still match their hashes.
+  const validChecks = (result, dir) => Array.isArray(result.checks) && result.checks.length === Object.keys(config).length
+    && result.checks.every((x, i) => x.name === Object.keys(config)[i] && typeof x.log === 'string' && /^[a-f0-9]{16}\.log$/.test(x.log) && hash(path.join(dir, x.log)) === x.sha256 && x.exitCode === 0 && !x.timedOut)
+    && (result.setup ? result.setup.exitCode === 0 && hash(path.join(dir, 'setup.log')) === result.setup.sha256 : true) && !!tiers?.baselineSetup === !!result.setup;
   // A baseline-check node that completed and passed is evidence whatever the run's final status or verdict (DH-678);
   // its record identity, contract, manifest digest, node output and log hashes still have to match.
   const readEvidence = (candidate) => {
@@ -507,10 +636,7 @@ async function groomBaseline(outDir) {
       const file = path.join(runDir, 'groom-baseline/results.json');
       const result = readJson(file);
       if (record.run !== candidate || record.workflow !== 'harness-groom' || record.artifacts !== runDir || record.nodes?.['baseline-check'] !== 'completed' || record.baselineEvidence !== hash(file) || record.outputs?.['baseline-check']?.split(/\r?\n/)[0] !== `baseline evidence ${hash(file)}` || JSON.stringify(result.contract) !== JSON.stringify(contract)) return null;
-      if (!Array.isArray(result.checks) || result.checks.length !== Object.keys(config).length || result.checks.some((x, i) => x.name !== Object.keys(config)[i] || typeof x.log !== 'string' || !/^[a-f0-9]{16}\.log$/.test(x.log) || hash(path.join(runDir, 'groom-baseline', x.log)) !== x.sha256 || x.exitCode !== 0 || x.timedOut)) return null;
-      if (result.setup && (result.setup.exitCode !== 0 || hash(path.join(runDir, 'groom-baseline/setup.log')) !== result.setup.sha256)) return null;
-      if (!!tiers?.baselineSetup !== !!result.setup) return null;
-      return { result, runDir };
+      return validChecks(result, path.join(runDir, 'groom-baseline')) ? { result, runDir } : null;
     } catch { return null; }
   };
   let reused = null;
@@ -523,6 +649,7 @@ async function groomBaseline(outDir) {
   const project = reused ? null : projectCheckout();
   const integration = project ? integrationEvidence(project, hostContract, baseline) : null;
   const lane = project && !integration ? laneEvidence(project, hostContract, baseline) : null;
+  const handoff = reused || integration || lane ? {} : await groomHandoff({ folder: path.join(path.dirname(runs), 'groom-shared'), contract, root, seconds, validChecks });
   let result;
   if (reused) {
     result = {
@@ -540,6 +667,15 @@ async function groomBaseline(outDir) {
       setup: null, reusedFrom: host.run, reusedSource: source,
     };
     for (const entry of host.checks) fs.copyFileSync(entry.logFile, path.join(dir, entry.log));
+  } else if (handoff.sibling) {
+    const { result: shared, dir: from } = handoff.sibling;
+    result = {
+      contract,
+      checks: shared.checks.map((x) => ({ ...x, origin: { source: 'sibling', run: shared.run } })),
+      setup: shared.setup, reusedFrom: shared.run, reusedSource: 'sibling',
+    };
+    for (const entry of shared.checks) fs.copyFileSync(path.join(from, entry.log), path.join(dir, entry.log));
+    if (result.setup) fs.copyFileSync(path.join(from, 'setup.log'), path.join(dir, 'setup.log'));
   } else {
     result = { contract, checks: [], setup: null };
     const temp = baselineTemp('hb-groom-baseline-', root);
@@ -584,6 +720,17 @@ async function groomBaseline(outDir) {
       }
       if (!fs.existsSync(worktree)) fs.rmSync(temp, { recursive: true, force: true });
       releaseStop();
+      if (handoff.lock) {
+        // Only a complete passing result is shared; the lock goes in every case.
+        try {
+          if (!result.error && validChecks(result, dir)) handoff.lock.publish((tmp) => {
+            for (const entry of result.checks) fs.copyFileSync(path.join(dir, entry.log), path.join(tmp, entry.log));
+            if (result.setup) fs.copyFileSync(path.join(dir, 'setup.log'), path.join(tmp, 'setup.log'));
+            fs.writeFileSync(path.join(tmp, 'result.json'), JSON.stringify({ run: runIdOf(root), contract, publishedAt: new Date().toISOString(), checks: result.checks, setup: result.setup }));
+          });
+        } catch (e) { console.error(`groom baseline: the result could not be shared (${e.message})`); }
+        finally { handoff.lock.release(); groomLock = null; }
+      }
     }
   }
   // A repair note names a previous failed manifest and its exact digest for this task and check.
@@ -1645,7 +1792,7 @@ async function proposal(outDir, raw) {
   for (const { label, size } of measured) console.log(`round ${n}: ${label} size ${size.chars} of ${size.budget} characters, class ${size.class}`);
 }
 
-function saveGrill(outDir, node, raw) {
+async function saveGrill(outDir, node, raw) {
   const round = currentRound(outDir, roundCall('save-grills', raw));
   const out = JSON.parse(stdin());
   checkFindings(out.findings, node);
@@ -1670,14 +1817,19 @@ function saveGrill(outDir, node, raw) {
   // again, since the gate and the ledger match by bare id: it is saved as <id>-r<round>, with -2, -3 ... while that id is listed.
   const named = new Set(shown.filter((e) => rechecked.includes(e.ref)).map((e) => e.id));
   const listed = new Set(shown.map((e) => e.id));
-  const renamed = notGate(out.findings).map((f) => {
+  const { parseTask, sectionHashes, NORMATIVE_SECTIONS } = await format();
+  const renamed = notGate(out.findings).map(({ section, ...f }) => {
+    // A section outside the six normative ones is left out, so the receipt stays valid and the finding reopens on any change.
+    if (NORMATIVE_SECTIONS.includes(section)) f.section = section;
     if (!named.has(f.id)) return f;
     const base = `${f.id}-r${round.n}`;
     let id = base;
     for (let k = 2; listed.has(id); k++) id = `${base}-${k}`;
     return { ...f, id };
   });
-  const data = { node, round: round.n, version: round.version, findings: [...renamed, ...findings], observations, rechecked };
+  // A hash of each section of the version this round reviewed, so a later text change reopens only what cites a changed section.
+  const sections = sectionHashes(parseTask(fs.readFileSync(path.join(outDir, 'rounds', String(round.n), 'proposal.md'), 'utf8').replace(/\r\n/g, '\n')));
+  const data = { node, round: round.n, version: round.version, findings: [...renamed, ...findings], observations, rechecked, sections };
   const saved = path.join(outDir, 'rounds', String(round.n), `${node}.json`);
   writeJson(path.join(outDir, 'round', `${node}.json`), data);
   writeJson(saved, data);
@@ -2334,7 +2486,7 @@ else if (cmd === 'approved') approved(...args);
 else if (cmd === 'load-task') await loadTask(args[0], args.slice(1).join(' '));
 else if (cmd === 'split-state') splitStateCommand(...args);
 else if (cmd === 'proposal') await proposal(...args);
-else if (cmd === 'save-grill') saveGrill(...args);
+else if (cmd === 'save-grill') await saveGrill(...args);
 else if (cmd === 'synthesis-route') await synthesisRoute(...args);
 else if (cmd === 'save-synthesis') await saveSynthesis(...args);
 else if (cmd === 'settled') await settled(...args);

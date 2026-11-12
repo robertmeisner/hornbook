@@ -412,6 +412,9 @@ test('run recording: groom rounds become drafts, a Grill and rechecks; review fi
     for (const id of ['draft', 'check-proposal', 'grill-structure', 'grill-risk', 'save-grills']) nodes[`${id}-r${n}`] = 'completed';
     outputs[`check-proposal-r${n}`] = `round ${n}: proposal version ${v(n)} sha256 ${hash32(path.join(art, `rounds/${n}/proposal.md`))}`;
     outputs[`save-grills-r${n}`] = ['grill-structure', 'grill-risk'].map((g) => `${g} round ${n} sha256 ${hash32(path.join(art, `rounds/${n}/${g}.json`))}`).join('\n');
+    writeJson(path.join(art, `rounds/${n}/synthesis.json`), { round: n, version: v(n), findings: [] });
+    writeJson(path.join(art, `rounds/${n}/questions.json`), { round: n, questions: [] });
+    outputs[`save-synthesis-r${n}`] = `save-synthesis round ${n} sha256 ${hash32(path.join(art, `rounds/${n}/synthesis.json`))}`;
   }
   writeFile(path.join(art, 'proposal.md'), task.replace('title: x', 'title: round 2'));
   outputs.load = `DH-9 version ${v(0).slice(0, 12)} at ledger ${v(1).slice(0, 12)}`;

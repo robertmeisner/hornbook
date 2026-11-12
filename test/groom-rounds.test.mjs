@@ -234,6 +234,9 @@ function renumbered() {
     for (const f of ['grill-structure.json', 'grill-risk.json', 'synthesis.json']) writeJson(path.join(dir, f), { ...readJson(path.join(dir, f)), round: to });
     set(`check-proposal-r${to}`, `round ${to}: proposal version ${round.version} sha256 ${hash32(path.join(dir, 'proposal.md'))}`);
     set(`save-grills-r${to}`, ['grill-structure', 'grill-risk'].map((g) => `${g} round ${to} sha256 ${hash32(path.join(dir, `${g}.json`))}`).join('\n'));
+    const synthesis = readJson(path.join(dir, 'synthesis.json'));
+    writeJson(path.join(dir, 'questions.json'), { round: to, questions: synthesis.findings.filter((f) => f.kind === 'question').map(({ id, text }) => ({ id, text })) });
+    set(`save-synthesis-r${to}`, `save-synthesis round ${to} sha256 ${hash32(path.join(dir, 'synthesis.json'))}`);
   }
   return { art, nodes };
 }

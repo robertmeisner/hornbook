@@ -41,6 +41,7 @@ function artifacts({ id, loadedVersion, proposal, rounds = 2, findings = () => [
     add(`synthesize-r${n}`, 'completed');
     const roundFindings = findings(n);
     writeJson(path.join(at, 'synthesis.json'), { round: n, version, findings: roundFindings });
+    writeJson(path.join(at, 'questions.json'), { round: n, questions: roundFindings.filter((f) => f.kind === 'question').map(({ id, text }) => ({ id, text })) });
     add(`save-synthesis-r${n}`, 'completed',
       `round ${n}: ${material(roundFindings)} material finding(s)\nsave-synthesis round ${n} sha256 ${hash32(path.join(at, 'synthesis.json'))}`);
     add('refine-cycle-check-r' + n, 'completed', 'open');

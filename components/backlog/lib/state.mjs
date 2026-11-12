@@ -498,6 +498,11 @@ function materialUnresolved(sources, adjudications, evidence = [], implementers 
   }));
 }
 
+// A task finding (a grill or task recheck) blocks only as a blocker; its should findings are advice (DH-726). Code
+// receipts keep both severities, so this narrows task sources only.
+const taskSource = (r) => r.type === 'grill' || (r.type === 'recheck' && r.subject === 'task');
+const blockersOf = (r) => (taskSource(r) ? { ...r, findings: (r.findings ?? []).filter((f) => f.severity === 'blocker') } : r);
+
 // Coverage is already validated when recorded; retain exact identity and the latest applicable result.
 function coverageResult(source, finding, evidence, implementers) {
   return evidence.flatMap((r) => r.order > source.order && !implementers.has(r.actor.id) ? (r.coverage ?? []).filter((c) => c.receipt === source.file && c.finding === finding && c.sourceHead === source.head && c.head === r.head && c.head !== c.sourceHead).map((c) => ({ receipt: r, result: c.result })) : []).at(-1);
@@ -522,7 +527,7 @@ const openText = (open) => open.map((e) => `${e.receipt}#${e.finding}${e.deferre
 export function directGaps(task, valid, implementers = new Set()) {
   const gaps = [];
   if (!task.sections.description) gaps.push('its Description is empty');
-  const open = materialUnresolved(valid.filter((r) => ['grill', 'review', 'recheck'].includes(r.type)), valid.filter((r) => r.type === 'adjudication'));
+  const open = materialUnresolved(valid.filter((r) => ['grill', 'review', 'recheck'].includes(r.type)).map(blockersOf), valid.filter((r) => r.type === 'adjudication'));
   if (open.length) gaps.push(`unadjudicated material findings ${openText(open)}; adjudicate them (hb run harness-adjudicate --task ${task.id} --as <coordinator>) or repair them first`);
   const code = valid.filter((r) => r.type === 'review' || (r.type === 'recheck' && r.subject === 'code')).sort((a, b) => a.order - b.order);
   const owed = codeRepairs(code, valid.filter((r) => r.type === 'adjudication' && r.subject === 'code'), code, implementers).filter((r) => !r.repair);
@@ -654,7 +659,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     // A closed child does not hold its parent back; a parent whose children are all closed is closed.
     const stage = children.every((c) => c.stage === CLOSED) ? CLOSED : children.reduce((s, c) => (STAGE[c.stage] < STAGE[s] ? c.stage : s), 'DONE');
     const result = { id, stage, condition: paused ? 'PAUSED' : task.meta.condition || null, version: task.version, gates: [], claim: null, released: null, superseded: [], ignored,
-      batchBaseline: null, reviewedHead: null, inputs: {}, open: { task: [], code: [] }, parent, children, ...(rejection && { rejection }) };
+      batchBaseline: null, reviewedHead: null, inputs: {}, open: { task: [], code: [] }, advice: [], parent, children, ...(rejection && { rejection }) };
     stack.delete(id);
     memo.set(id, result);
     return result;
@@ -727,9 +732,12 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const stands = standing?.outcome === 'approve' && (standing.actor.id === task.meta.po || delegated(delegations, 'po', standing.actor, task))
     && standing.order > (last(taskAdjudications)?.order ?? -1);
   const since = stands ? standing.order : -1;
-  const taskOpen = materialUnresolved(findingSources.filter((r) => r.order > since).map((r) => ({ ...r, findings: (r.findings ?? []).filter((f) => !settled(r, f)) })), taskAdjudications);
+  const taskOpen = materialUnresolved(findingSources.filter((r) => r.order > since).map((r) => blockersOf({ ...r, findings: (r.findings ?? []).filter((f) => !settled(r, f)) })), taskAdjudications);
+  // Should findings of those sources, still unsettled and undecided, are advice: shown, never a stop (DH-726).
+  const taskAdvice = findingSources.flatMap((r) => (r.findings ?? []).filter((f) => f.severity === 'should' && !settled(r, f)).map((f) => ({ receipt: r.file, id: f.id, severity: 'should', text: f.text ?? '' })))
+    .filter((f) => !taskAdjudications.some((a) => a.dispositions.some((d) => d.receipt === f.receipt && d.finding === f.id)));
   // What a groom's reviewers recheck: every finding no adjudication decided, settled or not, as a new draft is a new version.
-  const toRecheck = materialUnresolved(findingSources, taskAdjudications).map(({ deferred, ...e }) => {
+  const toRecheck = materialUnresolved(findingSources.map(blockersOf), taskAdjudications).map(({ deferred, ...e }) => {
     const r = findingSources.find((x) => x.file === e.receipt);
     return { ...e, ref: `${e.receipt}#${e.finding}`, run: r.run ?? null, node: r.node ?? null };
   });
@@ -1009,7 +1017,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // A closed task is at CLOSED, keeps the stage it had for its reopening, and has no open gate while it is closed.
   const closure = closed && { kind: closed.kind, reason: closed.reason, ...(closed.duplicateOf && { duplicateOf: closed.duplicateOf }), from: stage, by: closed.actor.id, at: closed.at, receipt: closed.file };
   if (closed) for (const g of gates) Object.assign(g, { ok: false, reasons: [`${id} is closed (${closed.kind}); its PO reopens it with hb task reopen ${id} --channel "<words>" --as <po>`] });
-  const result = { id, stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, toRecheck, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }) };
+  const result = { id, stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, advice: taskAdvice, toRecheck, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }) };
   stack.delete(id);
   memo.set(id, result);
   return result;

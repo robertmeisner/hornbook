@@ -424,7 +424,7 @@ describe('the cleanup line when hb cannot check', () => {
       process.env.PATH = '';
       const command = unconfirmedCleanup('/a b/c').split('run: ')[1];
       assert.equal(command, 'ps -eo pid,ppid,etime,args');
-      const result = spawnSync('sh', ['-c', command], { env: { ...process.env, PATH: previous }, encoding: 'utf8' });
+      const result = spawnSync('sh', ['-c', command], { env: { ...process.env, PATH: previous }, encoding: 'utf8', windowsHide: true });
       assert.equal(result.status, 0);
       assert.match(result.stdout, /PID/);
     } finally { process.env.PATH = previous; }

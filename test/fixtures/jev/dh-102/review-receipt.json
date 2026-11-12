@@ -1,0 +1,35 @@
+{
+  "task": "DH-102",
+  "type": "review",
+  "at": "2026-11-05T16:13:02.719Z",
+  "actor": {
+    "kind": "workflow-node",
+    "id": "archon:ac1a3af0-eb63-4baf-97eb-a9a4bd495f35:review-r1",
+    "host": "claude",
+    "model": "deepseek-flash",
+    "session": "ac1a3af0-eb63-4baf-97eb-a9a4bd495f35:review-r1"
+  },
+  "role": "reviewer",
+  "harness": {
+    "release": "dev-harness-0.12.19",
+    "scriptHash": "21ec358bc3dc32960cf4e91fdff96409052a7e0e90538fc25df2584a30785610"
+  },
+  "run": "ac1a3af0-eb63-4baf-97eb-a9a4bd495f35",
+  "node": "review-r1",
+  "head": "f68ef6c59060b0a672c19aab08116ddb5217837e",
+  "tree": "efd50777a7844b6ef467bd381f7e2d96ded24047",
+  "verdict": "changes",
+  "findings": [
+    {
+      "id": "slow-claim-restart-file",
+      "severity": "should",
+      "text": "test/backlog-claim-restart.test.mjs is a new test file and checks.json lists it in slowFiles (217603 ms alongside other files). Run alone it is still far over the 60 s per-file budget: `node --test test/backlog-claim-restart.test.mjs` reported `duration_ms 178955.6834` with the describe block at 177247 ms and the first test alone at 63529 ms. docs/testing.md sets fileSeconds 60 and says the budget is checked on the file run alone. The cost is dominated by the five per-test `fixtures.claimed()` snapshot copies plus the one-time snapshot build; the file should be made to share more setup or use fewer copies so it runs under budget."
+    },
+    {
+      "id": "race-test-passes-without-change",
+      "severity": "should",
+      "text": "The concurrent-move test (test/backlog-claim-restart.test.mjs lines 98-124) passes with the non-test change reverted, which breaches hb-testing's 'a new test must fail without your change'. Without the change the claim pushes only the ledger (extraRefs empty), so the pre-push hook's move of hb/task/DH-1 simply survives; the claim then succeeds with `claim.baseline` = the first claim's baseline and no restart note, so all four assertions (`res.status === 0`, `originHead === moved`, `claim.baseline === first`, no note) hold. The test therefore cannot detect the restart feature being absent; it only catches a dropped fast-forward/lease in the new branch push. It should be strengthened so it fails when the change is reverted (or the restart outcome asserted in a way that depends on the new branch push)."
+    }
+  ],
+  "base": "e0fd4f06903611327e83a737d419489b13b59e1f"
+}

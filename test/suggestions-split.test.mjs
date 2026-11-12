@@ -97,7 +97,7 @@ test('hb suggestions lists the queue as text and as JSON and leaves it as it was
   reset();
   file(stage(undefined));
   const before = fs.readFileSync(queueFile(), 'utf8');
-  const run = (...args) => spawnSync(process.execPath, [HB, 'suggestions', ...args], { cwd: TEST_TMP, encoding: 'utf8', env: { ...process.env, HB_HOME: HOME } });
+  const run = (...args) => spawnSync(process.execPath, [HB, 'suggestions', ...args], { cwd: TEST_TMP, encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_HOME: HOME } });
   const text = run();
   assert.equal(text.status, 0, text.stderr);
   assert.match(text.stdout, /Say which file the gate reads/);
@@ -129,7 +129,7 @@ test('the project names come from harness.json, the folder and the origin, and s
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'harness.json'), JSON.stringify({ name: 'Acme-App' }));
   assert.deepEqual(projectNames(dir), ['widgets', 'acme-app']);
-  const git = (...a) => spawnSync('git', ['-C', dir, ...a], { encoding: 'utf8' });
+  const git = (...a) => spawnSync('git', ['-C', dir, ...a], { encoding: 'utf8', windowsHide: true });
   git('init', '-q');
   git('remote', 'add', 'origin', 'git@github.com:Owner/repo-x.git');
   assert.deepEqual(projectNames(dir), ['widgets', 'acme-app', 'owner', 'repo-x']);

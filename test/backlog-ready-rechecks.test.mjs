@@ -320,3 +320,67 @@ test('a task grill or recheck receipt may carry observations, and a malformed li
   assert.deepEqual(problems({ rechecked: [''] }), ['malformed rechecked list']);
   assert.deepEqual(problems({ subject: 'code', head: 'a'.repeat(40), rechecked: ['S1'] }), ['malformed rechecked list']);
 });
+
+// DH-728: the PO answers an open task finding with one dated note and an `answer` receipt.
+const answerFixture = () => {
+  const { project } = fixtures.ready();
+  recheck(project, [{ id: 'S1', severity: 'blocker', text: 'which of the two stores?' }]);
+  const receipt = task(project, ['history', '--task', 'DH-1', '--json']).history.find((r) => r.type === 'recheck').receipt;
+  return { project, ref: `${receipt}#S1`, receipt };
+};
+const answer = (project, ref, as, text = 'the file store') => run(project, ['lesson', text, '--task', 'DH-1', '--answers', ref], { as });
+const types = (project) => task(project, ['history', '--task', 'DH-1', '--json']).history.map((r) => r.type);
+
+test('the PO answers an open task finding: a dated note and an answer receipt settle it, and the earlier approval stands', () => {
+  const { project, ref } = answerFixture();
+  assert.equal(stageOf(project), 'REFINING');
+  const adjudications = () => types(project).filter((x) => x === 'adjudication').length;
+  const adjudicated = adjudications();
+  const done = answer(project, ref, 'human:robert');
+  assert.equal(done.status, 0, done.stderr);
+  assert.equal(stageOf(project), 'READY');
+  assert.doesNotMatch(reasons(project), /unadjudicated|predates/);
+  const t = task(project, ['show', 'DH-1', '--json']);
+  assert.match(t.sections.notes, new RegExp(`- \\d{4}-\\d{2}-\\d{2}: PO answer to ${ref.replace(/[.#]/g, '\\$&')}: the file store`));
+  const history = task(project, ['history', '--task', 'DH-1', '--json']).history;
+  assert.equal(history.filter((r) => r.type === 'answer').length, 1);
+  assert.equal(adjudications(), adjudicated);
+  assert.deepEqual(t.derived.open.task, []);
+});
+
+test('an answer by someone who is neither PO nor delegate, or to a ref that is no open task finding, is refused and writes nothing', () => {
+  const { project, ref } = answerFixture();
+  const before = types(project).length;
+  const notes = () => task(project, ['show', 'DH-1', '--json']).sections.notes;
+  const notesBefore = notes();
+  for (const [r, as, pattern] of [[ref, 'claude:coord', /only the PO/], [ref, 'codex:rev', /only the PO/], ['receipts/DH-1/nope.json#S1', 'human:robert', /names no open task finding/], [`${ref.split('#')[0]}#S9`, 'human:robert', /names no open task finding/]]) {
+    const res = answer(project, r, as);
+    assert.notEqual(res.status, 0);
+    assert.match(res.stderr, pattern);
+  }
+  assert.equal(types(project).length, before);
+  assert.equal(notes(), notesBefore);
+  assert.equal(stageOf(project), 'REFINING');
+  // A finding already answered is no longer open, and a hand-typed marker or a bare --answers is refused too.
+  assert.equal(answer(project, ref, 'human:robert').status, 0);
+  assert.match(answer(project, ref, 'human:robert').stderr, /names no open task finding/);
+  assert.match(run(project, ['lesson', 'PO answer to x: fine', '--task', 'DH-1'], { as: 'human:robert' }).stderr, /only its command records it/);
+  assert.match(run(project, ['lesson', 'x', '--answers', ref], { as: 'human:robert' }).stderr, /usage: lesson/);
+});
+
+test('a PO delegate may answer; a lesson without --answers writes only the note line', () => {
+  const { project, ref } = answerFixture();
+  task(project, ['delegate', 'DH-1', '--role', 'po', '--delegate', 'claude:coord', '--channel', 'chat: robert'], { as: 'human:robert' });
+  assert.equal(answer(project, ref, 'claude:coord').status, 0);
+  const before = types(project);
+  task(project, ['lesson', 'a plain lesson', '--task', 'DH-1'], { as: 'claude:coord' });
+  assert.deepEqual(types(project), before);
+  assert.match(task(project, ['show', 'DH-1', '--json']).sections.notes, /a plain lesson/);
+});
+
+test('the answer receipt needs the finding receipt and id, and the notes the builder reads call a PO answer line binding guidance', () => {
+  const base = { task: 'DH-1', type: 'answer', at: '2026-11-12T00:00:00Z', actor: { id: 'human:robert', kind: 'human', host: 'h', session: 's', model: 'm' }, role: 'po', harness: 'x', receipt: 'receipts/DH-1/a.json', finding: 'S1' };
+  assert.deepEqual(validateReceipt(base), []);
+  assert.deepEqual(validateReceipt({ ...base, finding: '' }), ['missing finding', 'an answer names the finding receipt and id']);
+  assert.ok(/starts \\?`PO answer to\\?` is the product owner's answer to a finding and is binding guidance, within the criteria/.test(fs.readFileSync(new URL('../components/workflows/.shared/gate.mjs', import.meta.url), 'utf8')));
+});

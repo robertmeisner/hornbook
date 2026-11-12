@@ -281,6 +281,15 @@ test('a run whose round 1 was refused and whose round 2 ran on fresh twins passe
   assert.deepEqual(sessionProblems(resumed, sessions), ['session mismatch: grill-risk-fresh-r2 was resumed, expected fresh']);
 
   const record = { run: RUN, workflow: 'harness-groom', status: 'completed', problems: [], provenance: { task: 'DH-1' }, nodes: states, outputs, bindings: { 'grill-structure-fresh-r2': { provider: 'claude', requestedModel: 'opus' } } };
+  // An older pinned graph did not emit question evidence; its hash-bound findings contain no questions.
+  const legacyRecord = structuredClone(record);
+  delete legacyRecord.nodes['resume-route-r2'];
+  const questionFile = path.join(c.art, 'rounds/2/questions.json');
+  const questionEvidence = fs.readFileSync(questionFile);
+  fs.unlinkSync(questionFile);
+  assert.equal(buildBatch(legacyRecord, { actor: 'claude:coord', artifacts: c.art, status: {} }).refusal, undefined);
+  assert.match(buildBatch(record, { actor: 'claude:coord', artifacts: c.art, status: {} }).refusal, /question evidence/);
+  fs.writeFileSync(questionFile, questionEvidence);
   const built = buildBatch(record, { actor: 'claude:coord', artifacts: c.art, status: {} });
   assert.equal(built.refusal, undefined);
   assert.equal(built.batch.proposal.content, c.proposal);

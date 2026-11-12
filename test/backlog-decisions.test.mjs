@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
+import { listLine, readDecisions } from '../components/backlog/lib/decisions.mjs';
 import { git, ledgerTip, run, setup, snapshot, task, tmp } from './backlog-helpers.mjs';
 
 const NOW = '2026-11-12T08:00:00.000Z';
@@ -162,4 +163,27 @@ test('--dry-run prints the files and the earlier decision\'s status change and w
   assert.deepEqual(JSON.parse(res.stdout).decisionStatus, [{ id: 'decision-1', from: 'accepted', to: 'superseded' }]);
   assert.equal(tipOf(p), before);
   assert.deepEqual(names(p), ['decisions/decision-1 - Use-Node.md']);
+});
+
+// What Backlog.md 1.55.3 `decision edit <id> -s rejected` left of the three files that the chain below records (DH-182 plan step 7,
+// captured with `npx -p backlog.md@1.55.3 backlog decision edit` on a copy of the ledger; docs/evidence.md has the commands and output).
+const BODY = '\n## Context\n\nWe need a runtime.\n\n## Decision\n\nUse Node.\n\n## Consequences\n\nA start-up cost.\n\n';
+const edited = (front) => `---\n${front.join('\n')}\n---\n${BODY}`;
+const SAMPLES = {
+  'decision-1 - Use-Node.md': edited(['id: decision-1', "title: 'Use Node'", `date: '${NOW}'`, 'status: rejected', 'task: DH-1', "partly_superseded_by: 'decision-2'"]),
+  'decision-2 - Use-Node-22.md': edited(['id: decision-2', "title: 'Use Node 22'", `date: '${NOW}'`, 'status: rejected', 'task: DH-1', "partly_supersedes: 'decision-1'", "replaces: 'the runtime version'", "superseded_by: 'decision-3'"]),
+  'decision-3 - Dont-pin-use-Node-24.md': edited(['id: decision-3', "title: 'Don''t pin: use Node 24'", `date: '${NOW}'`, 'status: rejected', "supersedes: 'decision-2'"]),
+};
+
+test('a file Backlog.md rewrites keeps its fields and text, and list and show still read it', () => {
+  const p = fresh();
+  const chain = [{ title: 'Use Node', task: 'DH-1' }, { title: 'Use Node 22', task: 'DH-1', partlySupersedes: 'decision-1', replaces: 'the runtime version' }, { title: "Don't pin: use Node 24", supersedes: 'decision-2' }];
+  for (const spec of chain) record(p, { ...spec, consequences: 'A start-up cost.' });
+  // Backlog.md changed the status line and nothing else of what the script wrote.
+  for (const [name, sample] of Object.entries(SAMPLES)) assert.equal(sample, show(p, `decisions/${name}`).replace(/^status: .*$/m, 'status: rejected'), name);
+  const read = readDecisions(new Map(Object.entries(SAMPLES).map(([name, text]) => [`decisions/${name}`, text])));
+  assert.deepEqual(read.map(listLine), ['decision-1  rejected  DH-1  Use Node', 'decision-2  rejected  DH-1  Use Node 22', "decision-3  rejected  -  Don't pin: use Node 24"]);
+  assert.deepEqual(read.map((d) => d.sections), Array(3).fill({ context: 'We need a runtime.', decision: 'Use Node.', consequences: 'A start-up cost.' }));
+  assert.equal(read[1].fields.superseded_by, 'decision-3');
+  assert.equal(read[1].fields.replaces, 'the runtime version');
 });

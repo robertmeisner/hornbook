@@ -46,6 +46,7 @@ export function validateReceipt(r) {
   for (const k of ['task', 'type', 'at', 'actor', 'role', 'harness']) if (r[k] === undefined) problems.push(`missing ${k}`);
   for (const k of ['id', 'kind', 'host', 'session', 'model']) if (!r.actor?.[k]) problems.push(`missing actor.${k}`);
   for (const k of REQUIRED[r.type]) if (r[k] === undefined || r[k] === '') problems.push(`missing ${k}`);
+  if (r.type === 'delegation' && (typeof r.channel !== 'string' || !r.channel.trim())) problems.push('invalid delegation channel');
   if (r.type === 'appointment' && (![r.delegate, r.scope, r.channel, r.owner].every((x) => typeof x === 'string' && x.trim()) || !/^human:\S+$/.test(r.owner) || !/^[a-z]+:\S+$/.test(r.delegate))) problems.push('invalid appointment');
   if ((r.type === 'adjudication' || r.type === 'recheck') && !['task', 'code'].includes(r.subject)) problems.push('subject must be task or code');
   if (r.type === 'recheck' && r.subject === 'task' && !r.taskVersion) problems.push('missing taskVersion');

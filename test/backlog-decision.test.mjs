@@ -129,12 +129,13 @@ test('owner-backed coordinator appointment preserves a task and refuses unauthor
 
 
 test('malformed owner proof cannot record or confer an appointment', () => {
-  for (const scope of ['*', 'DH-1']) {
+  for (const scope of ['*', 'DH-1']) for (const channel of [undefined, null, '', '  ', 42]) {
     const { project } = fixtures.ready();
     const ledger = path.join(project, 'backlog');
     const dir = path.join(ledger, scope === '*' ? 'receipts/_global' : 'receipts/DH-1');
     fs.mkdirSync(dir, { recursive: true });
     const proof = { task: scope, type: 'delegation', at: '2026-01-01T00:00:00.000Z', actor: { id: 'human:robert', kind: 'human', host: 'human', session: 's', model: 'm' }, role: 'owner', harness: { release: 'test', scriptHash: 'test' }, scope, delegate: 'codex:deputy' };
+    if (channel !== undefined) proof.channel = channel;
     fs.writeFileSync(path.join(dir, 'bad-proof.json'), JSON.stringify(proof));
     git(ledger, 'add', '-A');
     git(ledger, 'commit', '-qm', 'malformed proof');

@@ -34,7 +34,7 @@ Two tasks, APP-3 and APP-4, wait at VERIFY on `main`; `hb start --as claude:coor
 
 ## Rules that do not bend
 
-- Never more tasks in flight than `parallel.max`; only a person changes it.
+- Never more tasks in flight than `parallel.max`; only the owner changes it (a person, or the agent that is the owner, with `--channel`), with `hb task set parallel.max <n>`.
 - Build a READY task before you groom another, when one is READY.
 - Grooms hold no paths: run them beside the builds.
 - A landed task is not accepted: acceptance stays with each task's owner.

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -7,6 +7,7 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import * as archon from '../src/archon.mjs';
 import { hostCheckRecord } from '../src/integrate.mjs';
+import { processStart } from '../components/workflows/.shared/heavy-checks.mjs';
 
 const gate = path.resolve('components/workflows/.shared/gate.mjs');
 const hash = (file) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -435,6 +436,164 @@ test('with check tiers an integration or lane pass of tiers.full is reused as th
   } finally {
     fs.rmSync(path.join(shared, 'check-tiers.json'), { force: true });
     clearIntegration();
+  }
+});
+
+// --- DH-722: grooms that need the baseline of one contract at the same time run its checks once ---
+const sha = (text) => createHash('sha256').update(text).digest('hex');
+const sharedFolder = path.join(tmp, 'artifacts/groom-shared');
+// The folder entry of a contract: the SHA-256 of the contract the gate builds for a project without check tiers.
+const keyOf = (config, { release = 'release', seconds = 30 } = {}) => sha(JSON.stringify({
+  project: fs.realpathSync(runs), checks: config, tiers: null,
+  execution: { node: process.version, platform: process.platform, arch: process.arch, limitSeconds: seconds }, release, baseline,
+}));
+const lockOf = (config, options) => path.join(sharedFolder, `${keyOf(config, options)}.lock`);
+const resultOf = (config, options) => path.join(sharedFolder, `${keyOf(config, options)}.result`);
+const until = async (condition) => {
+  for (let i = 0; i < 1500 && !condition(); i++) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.ok(condition(), 'timed out waiting for a condition');
+};
+// A groom started in the background; the shared result is kept for the default window and the notes come every 100 ms.
+function start(config, { env = {}, ...options } = {}) {
+  const r = prepare(config, options);
+  let stderr = '', stdout = '';
+  const child = spawn(process.execPath, [gate, 'groom-baseline', r.art], { cwd: repo, windowsHide: true, env: groomEnv(r.id, { HB_HEAVY_CHECKS: '0', HB_TEST_GROOM_RETENTION_MS: '600000', HB_TEST_GROOM_POLL_MS: '20', HB_TEST_GROOM_NOTE_MS: '100', ...env }) });
+  child.stdout.on('data', (d) => { stdout += d; });
+  child.stderr.on('data', (d) => { stderr += d; });
+  const done = new Promise((resolve) => child.on('close', (status) => resolve({ status, stdout, stderr })));
+  return { ...r, child, done, stderr: () => stderr };
+}
+async function groom(config, options) {
+  const g = start(config, options);
+  const proc = await g.done;
+  return { ...g, proc, result: fs.existsSync(g.file) ? json(g.file) : null };
+}
+const settled = async (g) => ({ ...g, proc: await g.done, result: fs.existsSync(g.file) ? json(g.file) : null });
+// A check that counts its runs; its first run waits until the test opens it and, with failFirst, then fails.
+function gated(tag, { failFirst = false } = {}) {
+  const open = path.join(tmp, `open-${tag}`), seen = path.join(tmp, `seen-${tag}`);
+  const code = `const fs=require("fs");const first=!fs.existsSync(${JSON.stringify(seen)});fs.appendFileSync(${JSON.stringify(seen)},"x");fs.appendFileSync(${JSON.stringify(counter)},"x");`
+    + `if(first){const t=Date.now();while(!fs.existsSync(${JSON.stringify(open)})&&Date.now()-t<30000)Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,20);${failFirst ? 'process.exit(1);' : ''}}`;
+  return { config: { check: [process.execPath, '-e', code] }, seen, release: () => fs.writeFileSync(open, '') };
+}
+const logsMatch = (g) => g.result.checks.every((x) => hash(path.join(g.art, 'groom-baseline', x.log)) === x.sha256);
+const waits = (g, run) => (g.stderr().match(new RegExp(`waiting for run ${run},`, 'g')) ?? []).length;
+
+test('two grooms started together run the check once; the second names the run it waits for and takes its result', async () => {
+  const c = gated('together');
+  const before = count();
+  const a = start(c.config);
+  await until(() => fs.existsSync(c.seen));
+  const b = start(c.config);
+  await until(() => waits(b, a.id) >= 2);
+  c.release();
+  const [first, second] = [await settled(a), await settled(b)];
+  assert.equal(first.proc.status, 0, first.proc.stderr); assert.equal(second.proc.status, 0, second.proc.stderr);
+  assert.equal(count(), before + 1);
+  assert.equal(first.result.reusedSource, undefined);
+  assert.equal(second.result.reusedSource, 'sibling'); assert.equal(second.result.reusedFrom, a.id);
+  assert.deepEqual(second.result.checks.map((x) => x.origin), [{ source: 'sibling', run: a.id }]);
+  assert.ok(logsMatch(second)); assert.deepEqual(second.result.checks.map((x) => x.sha256), first.result.checks.map((x) => x.sha256));
+  assert.ok(archon.groomBaselineEvidence([{ nodeId: 'baseline-check', state: 'completed', outputPreview: second.proc.stdout.trim() }], second.art));
+  assert.equal(fs.existsSync(lockOf(c.config)), false);
+});
+
+test('a groom that starts after the result was published and the lock released, before any run record, takes it without waiting', async () => {
+  const config = { check: [...command, 'late'] };
+  const before = count();
+  const first = await groom(config);
+  assert.equal(first.proc.status, 0, first.proc.stderr);
+  assert.equal(fs.existsSync(recordFile(first)), false);
+  const second = await groom(config);
+  assert.equal(second.proc.status, 0, second.proc.stderr);
+  assert.equal(count(), before + 1);
+  assert.equal(second.result.reusedSource, 'sibling'); assert.equal(second.result.reusedFrom, first.id);
+  assert.doesNotMatch(second.proc.stderr, /waiting for run/);
+  assert.ok(logsMatch(second));
+});
+
+test('a shared result of another contract, with a wrong log hash or past the retention window is ignored and then pruned', async () => {
+  const tamper = {
+    contract: (file) => write(file, { ...json(file), contract: { ...json(file).contract, release: 'other' } }),
+    hash: (file) => fs.appendFileSync(path.join(path.dirname(file), json(file).checks[0].log), 'altered'),
+    expired: (file) => write(file, { ...json(file), publishedAt: new Date(Date.now() - 11 * 60 * 1000).toISOString() }),
+  };
+  for (const [name, change] of Object.entries(tamper)) {
+    const config = { check: [...command, `ignore-${name}`] };
+    assert.equal((await groom(config)).proc.status, 0);
+    const before = count();
+    change(path.join(resultOf(config), 'result.json'));
+    const next = await groom(config);
+    assert.equal(next.proc.status, 0, next.proc.stderr);
+    assert.equal(next.result.reusedSource, undefined, name);
+    assert.equal(count(), before + 1, name);
+  }
+  // The next groom that takes a lock removes the expired result of any contract.
+  const old = { check: [...command, 'prune-old'] }, other = { check: [...command, 'prune-other'] };
+  await groom(old);
+  tamper.expired(path.join(resultOf(old), 'result.json'));
+  assert.ok(fs.existsSync(resultOf(old)));
+  await groom(other);
+  assert.equal(fs.existsSync(resultOf(old)), false);
+  assert.ok(fs.existsSync(resultOf(other)));
+});
+
+test('a holder whose check fails or that is stopped shares nothing, releases the lock and the waiting groom runs the check itself', async () => {
+  for (const how of ['fails', 'stopped']) {
+    const c = gated(`holder-${how}`, { failFirst: how === 'fails' });
+    const before = count();
+    const a = start(c.config);
+    await until(() => fs.existsSync(c.seen));
+    const b = start(c.config);
+    await until(() => waits(b, a.id) >= 1);
+    if (how === 'fails') c.release(); else a.child.kill('SIGTERM');
+    const [first, second] = [await settled(a), await settled(b)];
+    if (how === 'fails') { assert.equal(first.proc.status, 1); assert.match(first.proc.stderr, /groom baseline blocked/); }
+    assert.notEqual(first.proc.status, 0);
+    assert.equal(second.proc.status, 0, second.proc.stderr);
+    assert.equal(second.result.reusedSource, undefined, how);
+    assert.equal(count(), before + 2, how);
+    assert.equal(fs.existsSync(lockOf(c.config)), false);
+  }
+});
+
+test('a lock whose owner is gone is taken over by exactly one of two contenders; a wait past the limit runs the checks alone', { skip: process.platform !== 'linux' }, async () => {
+  const dead = spawn(process.execPath, ['-e', 'process.stdin.resume()'], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
+  await new Promise((resolve) => dead.once('spawn', resolve));
+  const owner = { run: 'gone', pid: dead.pid, start: processStart(dead.pid) };
+  const exited = new Promise((resolve) => dead.once('exit', resolve));
+  dead.kill('SIGKILL'); await exited;
+  const c = gated('stale');
+  fs.mkdirSync(lockOf(c.config), { recursive: true }); write(path.join(lockOf(c.config), 'owner.json'), owner);
+  const before = count();
+  const [a, b] = [start(c.config), start(c.config)];
+  await until(() => fs.existsSync(c.seen) && fs.existsSync(path.join(lockOf(c.config), 'owner.json')) && json(path.join(lockOf(c.config), 'owner.json')).run !== 'gone');
+  const holder = json(path.join(lockOf(c.config), 'owner.json')).run;
+  const [winner, waiter] = holder === a.id ? [a, b] : [b, a];
+  await until(() => waits(waiter, winner.id) >= 1);
+  c.release();
+  const [won, waited] = [await settled(winner), await settled(waiter)];
+  assert.equal(won.proc.status, 0, won.proc.stderr); assert.equal(waited.proc.status, 0, waited.proc.stderr);
+  assert.equal(count(), before + 1);
+  assert.equal(won.result.reusedSource, undefined);
+  assert.equal(waited.result.reusedSource, 'sibling'); assert.equal(waited.result.reusedFrom, winner.id);
+  assert.equal(fs.existsSync(path.join(sharedFolder, `${keyOf(c.config)}.takeover`)), false);
+
+  // A live owner, or one whose owner file is missing, is never taken over: the groom waits for the limit (2 s), then runs alone.
+  for (const live of [true, false]) {
+    const config = { check: [...command, `limit-${live}`] };
+    const lock = lockOf(config, { seconds: 2 });
+    fs.mkdirSync(lock, { recursive: true });
+    if (live) write(path.join(lock, 'owner.json'), { run: 'live', pid: process.pid, start: processStart(process.pid) });
+    const n = count();
+    const g = await groom(config, { seconds: 2, env: { HB_TEST_GROOM_MARGIN_MS: '0' } });
+    assert.equal(g.proc.status, 0, g.proc.stderr);
+    assert.equal(g.result.reusedSource, undefined);
+    assert.equal(count(), n + 1);
+    assert.match(g.proc.stderr, live ? /waiting for run live,/ : /waiting for run unknown,/);
+    assert.match(g.proc.stderr, /ran out/);
+    assert.ok(fs.existsSync(lock), 'the lock of another owner stays');
+    fs.rmSync(lock, { recursive: true, force: true });
   }
 });
 

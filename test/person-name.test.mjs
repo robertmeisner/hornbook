@@ -50,6 +50,9 @@ test('an agent session: a dry run, a read and a write under a person are refused
   const start = hb(env('agent'), 'start', '--as', 'human:pat');
   assert.equal(start.status, 1, start.stderr);
   assert.match(start.stderr, REFUSED);
+  const trailingTask = hb(env('agent'), 'start', '--as', 'human:pat', 'task');
+  assert.equal(trailingTask.status, 1, trailingTask.stderr);
+  assert.match(trailingTask.stderr, REFUSED);
   const eq = hb(env('agent'), 'task', 'list', '--as=human:pat');
   assert.equal(eq.status, 1, eq.stderr);
   assert.match(eq.stderr, REFUSED);

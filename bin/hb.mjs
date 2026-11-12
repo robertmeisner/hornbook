@@ -133,7 +133,7 @@ const USAGE = `hb <command> [--project dir] [--help]
 function orientationGate(projectDir, name, rest, flags, called = process.argv.slice(2)) {
   // First, before the release gate and also with no active release: a person's name is not for an agent session.
   const session = agentSession();
-  const refusal = personNameRefusal({ actor: process.env.HB_ACTOR, command: called, session, project: projectDir });
+  const refusal = personNameRefusal({ actor: process.env.HB_ACTOR, command: called, name, session, project: projectDir });
   if (refusal) { console.error(refusal); process.exit(1); }
   let active;
   try { active = readActive(projectDir); } catch { return; }

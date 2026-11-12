@@ -29,8 +29,8 @@ export function workflowStep(project, env = process.env) {
 
 // A person's name on a command is the proof that a person decided, so a command from an agent session under a
 // Resolve task options as the pinned task parser does, including values that look like flags.
-export function personNameRefusal({ actor, command, session, project, env = process.env }) {
-  const task = command.indexOf('task');
+export function personNameRefusal({ actor, command, name, session, project, env = process.env }) {
+  const task = name === 'task' ? command.indexOf('task') : -1;
   let selected;
   const args = task >= 0 ? command.slice(task + 1).filter((_, i, all) => all[i - 1] !== '--project' && all[i] !== '--project') : command;
   if (task >= 0) {

@@ -5,6 +5,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { thisHb } from '../src/changes.mjs';
+import { hashFile, walk } from '../src/util.mjs';
 import { fixtures } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -57,13 +59,38 @@ test('an agent session: a dry run, a read and a write under a person are refused
   assert.equal(tip(), before, 'the ledger is unchanged');
 });
 
-test('an agent name is not refused, and --as wins over HB_ACTOR', () => {
-  assert.doesNotMatch(hb(env('agent'), 'task', 'list', '--as', 'claude:x').stderr, REFUSED);
-  assert.doesNotMatch(hb(env('agent', { HB_ACTOR: 'human:pat' }), 'task', 'list', '--as', 'claude:x').stderr, REFUSED);
-  assert.doesNotMatch(hb(env('agent', { HB_ACTOR: 'human:pat' }), 'start', '--as=claude:x').stderr, REFUSED);
-  // a write under an agent name, with and without a person in HB_ACTOR
-  assert.doesNotMatch(hb(env('agent'), 'task', 'set', 'DH-1', 'x', '--as', 'claude:x', '--dry-run').stderr, REFUSED);
-  assert.doesNotMatch(hb(env('agent', { HB_ACTOR: 'human:pat' }), 'task', 'set', 'DH-1', 'x', '--as', 'claude:x', '--dry-run').stderr, REFUSED);
+// The fixture project with a release record and a ledger of the task script, as hb apply leaves them, so the task script
+// passes the drift check and a write reaches the ledger.
+function releasedProject() {
+  const { project, remote } = fixtures.ready();
+  const me = thisHb();
+  fs.mkdirSync(path.join(project, '.harness/releases/fx-1.0.0'), { recursive: true });
+  fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'fx-1.0.0', builder: me, activatedBy: me }));
+  const files = Object.fromEntries(walk(path.join(project, '.harness/bin')).map((f) => [`.harness/bin/${f}`, hashFile(path.join(project, '.harness/bin', f))]));
+  fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'fx-1.0.0', files, preexisting: {}, reused: {} }));
+  return { project, remote };
+}
+
+test('a write under an agent name goes through and changes the ledger, with or without a person in HB_ACTOR; --as wins over HB_ACTOR', () => {
+  const { project, remote } = releasedProject();
+  const run = (e, ...args) => spawnSync(process.execPath, [HB, ...args, '--project', project], { encoding: 'utf8', env: e, windowsHide: true, timeout: 60000 });
+  const heads = () => spawnSync('git', ['rev-parse', 'refs/heads/hb/backlog'], { cwd: remote, encoding: 'utf8', windowsHide: true }).stdout.trim();
+  const agent = env('agent'); // one hb home, so the mark hb start records is the one the writes read
+  assert.equal(run(agent, 'start', '--as', 'claude:x').status, 0, 'the session reads how the harness works first');
+  for (const [name, extra] of [['plain', {}], ['HB_ACTOR=human:pat', { HB_ACTOR: 'human:pat' }]]) {
+    const before = heads();
+    const res = run({ ...agent, ...extra }, 'task', 'new', `Written as an agent, ${name}`, '--as', 'claude:x');
+    assert.equal(res.status, 0, res.stderr);
+    assert.doesNotMatch(res.stderr, REFUSED);
+    assert.notEqual(heads(), before, `${name}: the ledger changed`);
+  }
+  // the same write under the person is refused and writes nothing
+  const before = heads();
+  const refused = run(agent, 'task', 'new', 'Written as a person', '--as', 'human:pat');
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, REFUSED);
+  assert.equal(heads(), before);
+  assert.doesNotMatch(run({ ...agent, HB_ACTOR: 'human:pat' }, 'start', '--as=claude:x').stderr, REFUSED);
 });
 
 test('a repeated, empty or = form actor option cannot hide a person from the check', () => {

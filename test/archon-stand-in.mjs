@@ -42,7 +42,9 @@ if (process.argv.includes('--supervise')) {
     const spend = process.argv.includes('--verbose');
     if (spend && has('spend.grandchild')) require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(HELLO_GRANDCHILD)}, f('spend-grandchild.pid')], { stdio: 'inherit', cwd: os.tmpdir(), windowsHide: true, env: { ...process.env, NODE_OPTIONS: '' } });
     if (has('get.hang') || (spend && has('spend.hang'))) hang();
-    out(state().runs.find((r) => r.id === id) ?? {});
+    const run = state().runs.find((r) => r.id === id) ?? {};
+    if (spend && has('spend.after-ready')) run.nodes = [{ nodeId: 'build', state: 'running', execution: { node: { kind: 'agent' }, spend: { costUsd: { source: 'provider', value: 40 } } } }];
+    out(run);
   }
   // The run wrote its own record at its start; this stop checks that the pid still names it before signalling (DH-174).
   // The stop is asynchronous, so node is kept from loading its main module and a limit turns a stuck stop into a refusal.

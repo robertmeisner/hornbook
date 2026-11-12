@@ -319,9 +319,12 @@ describe('the cleanup line after a stop', { skip: process.platform !== 'linux' }
   test('a spend stop whose worktree holds no process says so, after its descendant in the worktree has ended', async (t) => {
     t.after(cleanup);
     const dir = worktree();
-    flag('spend.over', 'grandchild.tree');
+    flag('grandchild.tree');
     const r = await launch();
     const grandchild = await recordOf('grandchild.pid');
+    assert.ok(alive(grandchild.pid));
+    assert.ok(!runsLines().some((l) => l.stopped));
+    flag('spend.after-ready');
     await until(() => fs.readFileSync(r.started.log, 'utf8').includes('spend stop requested'), 'the stop line');
     const line = fs.readFileSync(r.started.log, 'utf8').split('\n').find((l) => l.includes('spend stop requested'));
     assert.equal(line, `hb: spend stop requested for run ${UUID}; Archon reports it cancelled; process cleanup confirmed: no process hb can read has ${dir} as its working folder`);

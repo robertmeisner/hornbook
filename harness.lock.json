@@ -1,7 +1,7 @@
 {
   "lockVersion": 1,
   "name": "hornbook",
-  "fingerprint": "30ba4d6f65085d6d9f00616a6bfa11fe6c0fb8b7258b699bf36c0d715c00bb08",
+  "fingerprint": "b94cbd1743fef02c955466114e44fa6665a3c30f2fb1650a22686585076d93e1",
   "components": {
     "archon": {
       "kind": "tool",
@@ -220,9 +220,9 @@
         "type": "local",
         "path": "../../components/workflows"
       },
-      "version": "local-bd97a73420dd",
+      "version": "local-2c2a484c686f",
       "snapshot": "content",
-      "treeSha256": "bd97a73420ddc5408458e089603bcdd4ae1464f946c9091c3aaa818efade293b",
+      "treeSha256": "2c2a484c686f9777838154a5dcff3c32b324873c7d9a31952c18fdafc3adef2e",
       "license": "project"
     }
   }

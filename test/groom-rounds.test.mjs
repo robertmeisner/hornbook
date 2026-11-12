@@ -145,7 +145,7 @@ test('a size measurement that fails still saves the round, without sizes, and on
 test('gate save-grill and save-synthesis print what they saved and refuse a wrong node or round', () => {
   const { cwd, art } = gateDir();
   assert.equal(gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1')).status, 0);
-  const findings = JSON.stringify({ findings: [{ id: 'S1', severity: 'should', text: 'a finding' }] });
+  const findings = JSON.stringify({ findings: [{ id: 'S1', severity: 'blocker', text: 'a finding' }] });
   const lines = [];
   for (const g of ['grill-structure', 'grill-risk']) {
     const res = gate(cwd, ['save-grill', 'art', g, '1'], as('save-grills-r1'), findings);
@@ -740,7 +740,9 @@ test('SPLIT and GROWTH findings a model writes are dropped, and neither changes 
   assert.equal(settled([]), 0);
   assert.equal(settled(gated), 0);
   assert.equal(settled(gated.map((f) => ({ ...f, severity: 'blocker' })), gated), 0, 'gate ids in a grill');
-  assert.equal(settled([], [{ id: 'S1', severity: 'should', text: 'material' }]), 1, 'a material finding still blocks');
+  assert.equal(settled([], [{ id: 'S1', severity: 'blocker', text: 'material' }]), 1, 'a blocker in a grill still blocks');
+  // DH-726: a should finding is advice, in a grill or in the synthesis, and settles the round.
+  assert.equal(settled([{ id: 'S2', severity: 'should', text: 'advice' }], [{ id: 'S1', severity: 'should', text: 'advice' }]), 0, 'a should finding is advice');
 });
 
 test('the harness-groom drafter and synthesis prompts state the size budget and how to split', () => {
@@ -990,7 +992,7 @@ test('mechanical observations preserve baseline evidence and distinguish the thr
 });
 
 test('save-grill renames a new finding that reuses the id of a listed finding the reviewer named resolved', () => {
-  const entry = (ref, id) => ({ ref, id, severity: 'should', text: 'earlier', version: 'v1', draft: 'rounds/1/proposal.md' });
+  const entry = (ref, id) => ({ ref, id, severity: 'blocker', text: 'earlier', version: 'v1', draft: 'rounds/1/proposal.md' });
   const round2 = (listed) => {
     const { cwd, art } = gateDir();
     assert.equal(gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1')).status, 0);

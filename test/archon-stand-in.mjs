@@ -94,7 +94,7 @@ if (process.argv.includes('--supervise')) {
     if (has('grandchild') || has('grandchild.tree')) {
       const resists = has('grandchild.resists') ? "process.on('SIGTERM', () => {}); " : '';
       // The descendant records its own pid and start time as soon as it starts, so a test finds it even when it fails before the hello.
-      require('child_process').spawn(${JSON.stringify(process.execPath)}, ['-e', resists + ${JSON.stringify(HELLO_GRANDCHILD)}, f('grandchild.pid')], { stdio: 'inherit', detached: !has('grandchild.tree') || process.platform === 'win32', cwd: os.tmpdir(), windowsHide: true, env: { ...process.env, NODE_OPTIONS: '' } });
+      require('child_process').spawn(${JSON.stringify(process.execPath)}, ['-e', resists + ${JSON.stringify(HELLO_GRANDCHILD)}, f('grandchild.pid')], { stdio: 'inherit', detached: !has('grandchild.tree') || process.platform === 'win32', cwd: has('run.wt') ? fs.readFileSync(f('run.wt'), 'utf8') : os.tmpdir(), windowsHide: true, env: { ...process.env, NODE_OPTIONS: '' } });
     }
     if (has('gate.fixture')) {
       const fixture = JSON.parse(fs.readFileSync(f('gate.fixture'), 'utf8'));
@@ -103,7 +103,7 @@ if (process.argv.includes('--supervise')) {
       });
     }
     const owner = has('owner.pid') ? Number(fs.readFileSync(f('owner.pid'), 'utf8')) : process.pid;
-    if (!has('run.unlisted')) { const s = state(); s.runs.push({ id: runId, workflow_name: has('name.other') ? 'harness-other' : process.argv[3], status: 'running', metadata: { execution_owner: { host: os.hostname(), pid: owner } }, nodes: has('spend.over') ? [{ nodeId: 'build', state: 'running', execution: { node: { kind: 'agent' }, spend: { costUsd: { source: 'provider', value: 40 } } } }] : [], ...(adopting && { user_message: process.argv[4], working_path: has('adopt.wrongpath') ? path.join(stateDir, 'elsewhere') : source.working_path, adopted_from_run_id: adopting, transcript_path: path.join(stateDir, 'logs', runId + '.jsonl') }) }); save(s); }
+    if (!has('run.unlisted')) { const s = state(); s.runs.push({ id: runId, workflow_name: has('name.other') ? 'harness-other' : process.argv[3], status: 'running', metadata: { execution_owner: { host: os.hostname(), pid: owner } }, ...(has('run.wt') && { working_path: fs.readFileSync(f('run.wt'), 'utf8') }), nodes: has('spend.over') ? [{ nodeId: 'build', state: 'running', execution: { node: { kind: 'agent' }, spend: { costUsd: { source: 'provider', value: 40 } } } }] : [], ...(adopting && { user_message: process.argv[4], working_path: has('adopt.wrongpath') ? path.join(stateDir, 'elsewhere') : source.working_path, adopted_from_run_id: adopting, transcript_path: path.join(stateDir, 'logs', runId + '.jsonl') }) }); save(s); }
     const line = 'logs/' + runId + '.jsonl\\n';
     if (has('print.split')) fs.writeSync(1, '[stand-in] Started\\nrun log ' + line.slice(0, 20));
     else if (!has('print.none')) fs.writeSync(1, 'run log ' + line);

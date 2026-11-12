@@ -1384,7 +1384,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   if (stop) {
     const { signal } = stop;
     if (launch) cancelLaunch(project, launch, stop.id);
-    return { run: stop.id, status: stop.status, verdict: stop.status === 'cancelled' ? 'cancelled' : 'interrupted', cleanup: 'unknown', signal, exitCode: 128 + os.constants.signals[signal], problems: [], recorded: null, message: `${stopMessage(stop, bin, log)}; process cleanup unconfirmed` };
+    return { run: stop.id, status: stop.status, verdict: stop.status === 'cancelled' ? 'cancelled' : 'interrupted', cleanup: 'unknown', signal, exitCode: 128 + os.constants.signals[signal], problems: [], recorded: null, message: `${stopMessage(stop, bin, log)}; ${stop.id ? cleanupResult(bin, project, stop.id, plain, queryTimeout) : 'process cleanup unconfirmed'}` };
   }
   const candidates = archonJson(project, ['workflow', 'runs']).runs.filter((r) => !before.has(r.id) && r.workflow_name === workflow && (!(launch || prep.deliveryLaunch) || String(r.user_message ?? '').trim() === message));
   const id = runId ?? (candidates.length === 1 ? candidates[0].id : null);
@@ -1580,6 +1580,20 @@ export function cancelRun(bin, project, id, env, timeout) {
     status = archonTry(bin, project, ['workflow', 'get', id, '--json'], timeout, env)?.status ?? null;
   }
   return status;
+}
+
+// hb's own read-only check, after a stop, for processes left in the run's working folder (Linux: /proc): the result a stop
+// prints instead of "process cleanup unconfirmed" when it can say. It ends nothing. A run that works in the project folder
+// itself is not checked, because every shell open there would count.
+export function cleanupResult(bin, project, id, env, timeout) {
+  const unconfirmed = 'process cleanup unconfirmed';
+  const dir = archonTry(bin, project, ['workflow', 'get', id, '--json'], timeout, env)?.working_path;
+  if (typeof dir !== 'string' || !dir || process.platform !== 'linux' || path.resolve(dir) === path.resolve(project)) return unconfirmed;
+  let root, names;
+  try { root = fs.realpathSync(dir); names = fs.readdirSync('/proc').filter((n) => /^\d+$/.test(n) && Number(n) !== process.pid); } catch { return unconfirmed; }
+  const left = names.filter((n) => { try { const c = fs.readlinkSync(`/proc/${n}/cwd`); return c === root || c.startsWith(root + path.sep); } catch { return false; } });
+  return left.length ? `process cleanup incomplete: ${left.length} process(es) still have ${dir} as their working folder (pid ${left.join(', ')}); hb ended none of them`
+    : `process cleanup confirmed: no process hb can read has ${dir} as its working folder`;
 }
 
 // The spend check both launch paths share: the reason a run has reached a limit, or null. The reason goes to runs.jsonl

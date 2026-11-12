@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { standInSource } from './archon-stand-in.mjs';
 import { branchName, supervisionOf } from '../src/archon.mjs';
-import { launchDetached } from '../src/detach.mjs';
+import { cancelDetached, launchDetached } from '../src/detach.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
 import { endRecordedPid } from './started-pid.mjs';
 import { builderIdentity } from '../src/build.mjs';
@@ -309,6 +309,47 @@ test('the spend stop of a detached run leaves neither its stand-in Archon nor a 
   await until(() => runsLines().find((l) => l.stopped), 'the spend stop line');
   await until(() => !alive(run.pid), 'the stand-in Archon to end');
   await until(() => !alive(grandchild.pid), 'the grandchild to end');
+});
+
+// DH-741: after a stop the supervisor's own read-only check says whether any process still has the run's working folder
+// as its own (Linux /proc); the line is a confirmed result, or names the process ids it found. It ends nothing.
+describe('the cleanup line after a stop', { skip: process.platform !== 'linux' }, () => {
+  const worktree = () => { const dir = fs.mkdtempSync(path.join(root, 'wt-')); fs.writeFileSync(path.join(STATE, 'run.wt'), dir); return dir; };
+
+  test('a spend stop whose worktree holds no process says so, after its descendant in the worktree has ended', async (t) => {
+    t.after(cleanup);
+    const dir = worktree();
+    flag('spend.over', 'grandchild.tree');
+    const r = await launch();
+    const grandchild = await recordOf('grandchild.pid');
+    await until(() => fs.readFileSync(r.started.log, 'utf8').includes('spend stop requested'), 'the stop line');
+    const line = fs.readFileSync(r.started.log, 'utf8').split('\n').find((l) => l.includes('spend stop requested'));
+    assert.equal(line, `hb: spend stop requested for run ${UUID}; Archon reports it cancelled; process cleanup confirmed: no process hb can read has ${dir} as its working folder`);
+    assert.ok(!alive(grandchild.pid));
+  });
+
+  test('a spend stop names the process that survives in the worktree, and hb ends nothing', async (t) => {
+    t.after(cleanup);
+    const dir = worktree();
+    const stray = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)'], { cwd: dir, detached: true, stdio: 'ignore', windowsHide: true });
+    t.after(() => { try { process.kill(stray.pid); } catch { /* ended */ } });
+    flag('spend.over');
+    const r = await launch();
+    await until(() => fs.readFileSync(r.started.log, 'utf8').includes('spend stop requested'), 'the stop line');
+    const line = fs.readFileSync(r.started.log, 'utf8').split('\n').find((l) => l.includes('spend stop requested'));
+    assert.ok(line.endsWith(`process cleanup incomplete: 1 process(es) still have ${dir} as their working folder (pid ${stray.pid}); hb ended none of them`), line);
+    assert.ok(alive(stray.pid));
+  });
+
+  test('hb run --cancel, another stop path, reports the same check', async (t) => {
+    t.after(cleanup);
+    const dir = worktree();
+    const r = await launch();
+    assert.ok(r.started, JSON.stringify(r));
+    await peer('run');
+    const result = await cancelDetached(p, UUID);
+    assert.deepEqual([result.status, result.cleanup], ['cancelled', `process cleanup confirmed: no process hb can read has ${dir} as its working folder`]);
+  });
 });
 
 test('a spend read that a descendant keeps open ends at its timeout, so a later read still enforces the limit', async (t) => {

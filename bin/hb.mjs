@@ -18,6 +18,7 @@ import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
 import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine } from '../src/build.mjs';
 import { addComponent, initProject, setComponent } from '../src/edit.mjs';
+import { stopNext, stopNotice } from '../src/limits.mjs';
 import { cleanPlan, cleanRemove, formatClean, retireRun } from '../src/clean.mjs';
 import { CODEX_QUESTION, agentAuth, doctor, hbOrigin, nextSteps, originLine, printDoctor, printNextSteps } from '../src/doctor.mjs';
 import { diffReleases, printDiff } from '../src/diff.mjs';
@@ -741,6 +742,7 @@ const commands = {
         ...(r.proposal && { proposal: { text: r.proposal.bytes.toString('utf8'), digest: r.proposal.digest, ...(r.proposal.by && { by: r.proposal.by }) } }),
         actionable: { blockers, next_action, references } };
       show(summary);
+      if (stopNotice(r)) console.error(stopNotice(r));
       if (r.readOnly) return console.error(READ_ONLY(r.run));
       if (r.verdict !== 'running' && r.tokens) {
         console.error(stepTable(r.tokens));
@@ -797,6 +799,7 @@ const commands = {
       return;
     }
     show(summary);
+    if (stopNotice(r)) console.error(stopNotice(r));
     if (r.readOnly) { console.error(READ_ONLY(r.run)); return groomNext(r, actor); }
     suggestionsTo((line) => console.log(line));
     if (r.recorded?.unchanged) console.error(`already recorded: run ${r.run} was recorded before; this call added nothing`);
@@ -812,6 +815,7 @@ const commands = {
     else if (r.verdict !== 'passed') process.exitCode = 1;
     // The recorded task's next step for this actor, as every write words it; on stderr, so stdout keeps the run's JSON.
     groomNext(r, actor);
+    if (stopNext(r, actor)) console.error(stopNext(r, actor));
     if (r.recorded?.task && actor) {
       try { for (const s of taskScript(project, ['next-step', r.recorded.task, '--no-fetch', '--as', actor, '--json']).steps) for (const l of s.lines) console.error(`next: ${l}`); } catch { /* advice only */ }
     }

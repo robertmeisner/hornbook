@@ -4,6 +4,7 @@ import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { ACTIVE, archonJson, deliveryLines, runWorkflow, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
 import { leftovers } from './clean.mjs';
+import { ON_BRANCH } from './limits.mjs';
 import { journals, recoverLaunch, REFUSALS } from './integrate.mjs';
 import { readActive } from './project.mjs';
 import { git } from './util.mjs';
@@ -267,7 +268,7 @@ export async function deliver(project, id, actor, {
       if (refused) return refused;
       const command = `hb run harness-task --task ${id} --as ${actor}`;
       // The one way out of a build that cannot continue; the new run works on the commits already on the task branch.
-      const startOver = (what, state) => stop(`${what}; delivery does not resume or repeat it. Start over with ${command}: the run works on the commits already on the task branch`, state, { nextAction: command });
+      const startOver = (what, state) => stop(`${what}; delivery does not resume or repeat it. Start over with ${command}: ${ON_BRANCH}`, state, { nextAction: command });
       if (attempt?.stale) return startOver(`source run ${attempt.stale.map((s) => `${s.run}: ${s.why}`).join('; ')}`, state);
       if (attempt) {
         building();

@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
+import { parseTask, proposalProblems, setField, taskVersion } from '../components/backlog/lib/format.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const GATE = path.join(repoRoot, 'components/workflows/.shared/gate.mjs');
@@ -411,8 +412,7 @@ const DEFAULTS = {
   environment: "local checkout of this repository; checks run with the project's check command",
   permissions: "ordinary local implementation and the project's checks only; no network, push, publication or spend",
 };
-async function groomProposal(fields, taskMeta = {}) {
-  const { parseTask, renderTask, setField } = await import(FORMAT);
+function groomProposal(fields, taskMeta = {}) {
   const cwd = tmp('hb-fill-');
   fs.mkdirSync(path.join(cwd, '.harness/bin/lib'), { recursive: true });
   fs.copyFileSync(FORMAT, path.join(cwd, '.harness/bin/lib/format.mjs'));
@@ -426,30 +426,29 @@ async function groomProposal(fields, taskMeta = {}) {
   const res = gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1'));
   ok(res);
   const saved = fs.readFileSync(path.join(art(cwd), 'rounds/1/proposal.md'), 'utf8');
-  return { res, cwd, meta: parseTask(saved).meta, saved, version: readJson(path.join(art(cwd), 'rounds/1/round.json')).version, renderTask, parseTask };
+  return { res, cwd, meta: parseTask(saved).meta, saved, version: readJson(path.join(art(cwd), 'rounds/1/round.json')).version };
 }
 
-test('check-proposal fills an empty permissions or environment with the fixed default', async () => {
-  const { meta, res } = await groomProposal({ permissions: '', environment: '' });
+test('check-proposal fills an empty permissions or environment with the fixed default', () => {
+  const { meta, res } = groomProposal({ permissions: '', environment: '' });
   assert.equal(meta.permissions, DEFAULTS.permissions);
   assert.equal(meta.environment, DEFAULTS.environment);
   assert.match(res.stdout, /^round 1: filled empty environment, permissions /m);
 });
 
-test('check-proposal fills an empty baseline and integration from the task itself', async () => {
-  const { meta } = await groomProposal({ baseline: '', integration: '' });
+test('check-proposal fills an empty baseline and integration from the task itself', () => {
+  const { meta } = groomProposal({ baseline: '', integration: '' });
   assert.equal(meta.baseline, 'hb/task/own');
   assert.equal(meta.integration, 'hb/task/own-integration');
 });
 
-test('check-proposal keeps every value the drafter wrote, and the filled proposal reads back and has the saved version', async () => {
-  const kept = await groomProposal({});
+test('check-proposal keeps every value the drafter wrote, and the filled proposal reads back and has the saved version', () => {
+  const kept = groomProposal({});
   assert.deepEqual({ ...DRAFT }, Object.fromEntries(Object.keys(DRAFT).map((k) => [k, kept.meta[k]])));
   assert.doesNotMatch(kept.res.stdout, /filled empty/);
-  const { proposalProblems, taskVersion } = await import(FORMAT);
-  const filled = await groomProposal({ permissions: '  ', environment: '' });
+  const filled = groomProposal({ permissions: '  ', environment: '' });
   assert.deepEqual(proposalProblems(filled.saved), []);
-  assert.equal(filled.version, taskVersion(filled.parseTask(filled.saved)));
-  const unfilled = await groomProposal({});
+  assert.equal(filled.version, taskVersion(parseTask(filled.saved)));
+  const unfilled = groomProposal({});
   assert.notEqual(filled.version, unfilled.version);
 });

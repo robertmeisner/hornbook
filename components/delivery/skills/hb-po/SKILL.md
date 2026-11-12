@@ -1,11 +1,15 @@
 ---
 name: hb-po
-description: "Required: load this skill whenever you act as product owner in a project that uses the Hornbook harness (hb), and read it again after every hb update. What the product owner (po) of a task decides and the commands that record it: approving READY, declining a version, changing scope, delegating, closing a task the project will not do and reopening it."
+description: "Required: load this skill whenever you act as product owner in a project that uses the Hornbook harness (hb), and read it again after every hb update. The product owner’s decisions and commands."
 ---
 
 # Acting as product owner
 
-The product owner decides what is built. By default the agent that sets the harness up is the coordinator and the product owner, and a person is the owner. An agent becomes the owner only when a person says so, recorded with their words. A task names its PO in its `po` field; a person who holds it may delegate it with a recorded delegation. A decision carries the words it rests on and where they were said (`--channel`): an agent PO gives its own, a person's words are never made up.
+The product owner decides what is built. A task names its PO in `po`; a person may delegate the role. Decisions carry their words and where they were said (`--channel`): an agent gives its own, never inventing a person’s words.
+
+Before READY, assess demonstrated need, fit to the project's goal, proportionate scope and an observable outcome. Even after a passed groom, decline, narrow, defer or close a proposal as appropriate. Use existing decision and goal-fit records; the coordinator records goal fit when roles differ.
+
+For owner acceptance, compare delivery evidence with the intended goal and convey your conclusion and limitations in the existing handoff or decision record. A completed checklist alone does not prove progress; acceptance is the owner’s separate decision.
 
 ## What you decide, one command each
 

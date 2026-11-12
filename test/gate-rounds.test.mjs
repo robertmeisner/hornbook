@@ -402,3 +402,54 @@ test('fast lane stops on a blocker and keeps advice on the review path', () => {
   commit(cwd, 'changed after review');
   assert.match(gate(cwd, ['fix-route', 'art', '1']).stderr, /full route/);
 });
+
+// check-proposal fills the four fields a drafter left empty and keeps what it wrote (DH-729).
+const FIXTURE = path.join(repoRoot, 'test/fixtures/groom-6ae7aef1');
+const FORMAT = path.join(repoRoot, 'components/backlog/lib/format.mjs');
+const DRAFT = { baseline: 'hb/task/DH-2', integration: 'hb/task/DH-2', environment: 'drafter env', permissions: 'drafter permissions' };
+const DEFAULTS = {
+  environment: "local checkout of this repository; checks run with the project's check command",
+  permissions: "ordinary local implementation and the project's checks only; no network, push, publication or spend",
+};
+async function groomProposal(fields, taskMeta = {}) {
+  const { parseTask, renderTask, setField } = await import(FORMAT);
+  const cwd = tmp('hb-fill-');
+  fs.mkdirSync(path.join(cwd, '.harness/bin/lib'), { recursive: true });
+  fs.copyFileSync(FORMAT, path.join(cwd, '.harness/bin/lib/format.mjs'));
+  fs.mkdirSync(art(cwd));
+  const task = readJson(path.join(FIXTURE, 'task.json'));
+  task.meta = { ...task.meta, baseline: 'hb/task/own', integration: 'hb/task/own-integration', ...taskMeta };
+  writeJson(path.join(art(cwd), 'task.json'), { ...task, size: { budget: 40000 } });
+  let text = fs.readFileSync(path.join(FIXTURE, 'proposal.md'), 'utf8');
+  for (const [k, v] of Object.entries({ ...DRAFT, ...fields })) text = setField(text, k, v);
+  fs.writeFileSync(path.join(art(cwd), 'proposal.md'), text);
+  const res = gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1'));
+  ok(res);
+  const saved = fs.readFileSync(path.join(art(cwd), 'rounds/1/proposal.md'), 'utf8');
+  return { res, cwd, meta: parseTask(saved).meta, saved, version: readJson(path.join(art(cwd), 'rounds/1/round.json')).version, renderTask, parseTask };
+}
+
+test('check-proposal fills an empty permissions or environment with the fixed default', async () => {
+  const { meta, res } = await groomProposal({ permissions: '', environment: '' });
+  assert.equal(meta.permissions, DEFAULTS.permissions);
+  assert.equal(meta.environment, DEFAULTS.environment);
+  assert.match(res.stdout, /^round 1: filled empty environment, permissions /m);
+});
+
+test('check-proposal fills an empty baseline and integration from the task itself', async () => {
+  const { meta } = await groomProposal({ baseline: '', integration: '' });
+  assert.equal(meta.baseline, 'hb/task/own');
+  assert.equal(meta.integration, 'hb/task/own-integration');
+});
+
+test('check-proposal keeps every value the drafter wrote, and the filled proposal reads back and has the saved version', async () => {
+  const kept = await groomProposal({});
+  assert.deepEqual({ ...DRAFT }, Object.fromEntries(Object.keys(DRAFT).map((k) => [k, kept.meta[k]])));
+  assert.doesNotMatch(kept.res.stdout, /filled empty/);
+  const { proposalProblems, taskVersion } = await import(FORMAT);
+  const filled = await groomProposal({ permissions: '  ', environment: '' });
+  assert.deepEqual(proposalProblems(filled.saved), []);
+  assert.equal(filled.version, taskVersion(filled.parseTask(filled.saved)));
+  const unfilled = await groomProposal({});
+  assert.notEqual(filled.version, unfilled.version);
+});

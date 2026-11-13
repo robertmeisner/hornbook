@@ -17,8 +17,8 @@ const asset = { 'linux-x64': ['archon-linux-x64', '996d9989933bd7214645840723c48
 const installed = asset && path.join(os.userInfo().homedir, '.dev-harness/tools/archon/0.14.0', asset[0]);
 const available = installed && fs.existsSync(installed);
 
-test('real Archon failed task is recorded after a newer activation', { skip: !available && !process.env.HB_REQUIRE_REAL_ARCHON ? 'pinned Archon 0.14 executable unavailable; set HB_REQUIRE_REAL_ARCHON to require qualification' : false }, async () => {
-  assert.ok(available, 'pinned Archon 0.14 executable is required for qualification');
+test('real Archon failed task is recorded after a newer activation', async () => {
+  assert.ok(available, `pinned Archon 0.14 executable is required at ${installed ?? `an unsupported platform (${platform})`}`);
   assert.equal(createHash('sha256').update(fs.readFileSync(installed)).digest('hex'), asset[1]);
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'genuine-recovery-'));
   const { project } = setup(1);

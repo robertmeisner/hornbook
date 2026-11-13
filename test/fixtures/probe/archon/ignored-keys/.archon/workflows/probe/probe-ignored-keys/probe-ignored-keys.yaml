@@ -1,0 +1,14 @@
+name: probe-ignored-keys
+description: A bash step carries env, baseUrl and apiKey, which Archon 0.13.2 ignores; it prints the process-wide ANTHROPIC_BASE_URL.
+provider: claude
+nodes:
+  - id: echo
+    bash: |
+      set -euo pipefail
+      if [ -n "${ANTHROPIC_BASE_URL:-}" ]; then
+        echo "ANTHROPIC_BASE_URL=$ANTHROPIC_BASE_URL"
+      fi
+    env:
+      PROBE_ONLY: "a step environment is ignored"
+    baseUrl: "https://probe.invalid"
+    apiKey: "PROBE-ONLY-NOT-A-KEY"

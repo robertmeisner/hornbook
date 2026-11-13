@@ -755,16 +755,18 @@ async function groomBaseline(outDir) {
     } catch { /* invalid repair is not authority */ }
   }
   result.repair = repair;
+  result.red = result.checks.filter((x) => x.exitCode != null && x.exitCode !== 0 && !x.timedOut).map((x) => x.name);
   fs.writeFileSync(manifestFile, `${JSON.stringify(result, null, 2)}\n`);
   const digest = hash(manifestFile);
   console.log(`baseline evidence ${digest}`);
-  const unavailable = result.error || result.checks.length !== Object.keys(result.contract.checks).length || result.checks.some((x) => x.exitCode === null || x.timedOut);
+  const unavailable = result.error || result.checks.length !== Object.keys(result.contract.checks).length || result.checks.some((x) => x.exitCode == null || x.timedOut);
   const failures = result.checks.filter((x) => x.exitCode !== 0);
-  if (unavailable || failures.some((x) => x.name !== repair) || (repairs.length && (!repair || failures.length !== 1))) {
+  if (unavailable || (repairs.length && (!repair || failures.length !== 1 || failures[0].name !== repair))) {
     const evidence = failures.map((x) => `${x.name} at ${baseline}: ${path.join(dir, x.log)}`).join('; ');
     die(`groom baseline blocked: ${result.error || evidence || 'check unavailable'}; evidence ${manifestFile}`);
   }
-  if (failures.length) console.error(`baseline repair: FAIL ${failures[0].name} at ${baseline}; evidence ${path.join(dir, failures[0].log)}`);
+  for (const check of failures) console.error(`baseline warning: ${check.name} at ${baseline}: ${path.join(dir, check.log)}`);
+  if (repair && failures.length) console.error(`baseline repair: FAIL ${failures[0].name} at ${baseline}; evidence ${path.join(dir, failures[0].log)}`);
   if (!result.checks.length) console.error(`baseline ${baseline}: no configured checks`);
 }
 
@@ -2342,7 +2344,7 @@ async function taskNotes(outDir) {
 async function resumedStop(outDir, file, stop) {
   const items = stop.coordinatorItems;
   const stopped = (open, cause) => {
-    const result = { ok: false, blocked: true, count: open.length, checks: 'not-run', coordinatorItems: open, message: ['coordinator-owned work stops retries', ...open, cause].join('; ') };
+    const result = { ok: false, blocked: true, count: open.length, checks: 'not-run', coordinatorItems: open, message: ['coordinator-owned work stops retries', ...open, 'For a question use --criterion and --answer; for an action use --done after doing it at the named place (main checkout means the main checkout, not the run worktree)', cause].join('; ') };
     writeJson(path.join(outDir, 'implement-diagnostic.json'), result);
     return result;
   };
@@ -2358,7 +2360,7 @@ async function resumedStop(outDir, file, stop) {
   // interpret refuses anyone else, and the ledger skips such a receipt when it counts receipts. hb task interpret
   // stores the question exactly as given and accepts only a string equal to an item of the stop.
   const decisions = task.interpretations ?? [];
-  const answered = (item) => decisions.some((d) => d && d.question === item && d.run === run && typeof d.answer === 'string' && d.answer.trim());
+  const answered = (item) => decisions.some((d) => d && d.question === item && d.run === run && (typeof d.answer === 'string' && d.answer.trim() || typeof d.done === 'string' && d.done.trim()));
   const open = items.filter((item) => !answered(item));
   if (open.length) return stopped(open, `no answer to ${open.length === 1 ? 'this item' : 'these items'} of run ${run} is recorded, so the resumed run stops again: the PO answers each item with hb task interpret <id> --run ${run} --question '<item>' (a line in the task's notes does not answer it), then resume again`);
   const rest = stop.remaining.filter((x) => !/^coordinator:/i.test(x));
@@ -2456,7 +2458,7 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
   }
   const ordered = [...reported.filter((x) => /^coordinator:/i.test(x)), ...items.filter((x) => !/^coordinator:/i.test(x)), ...reported.filter((x) => /^verify:/i.test(x))];
   const fastFailure = checksState === 'failed' ? fastLaneContext(outDir) : null;
-  const rule = decisions.length ? 'coordinator-owned work stops retries' : fastFailure ? `fast lane check failed; use hb task fast-lane ${fastFailure.id} --full --as <coordinator-or-po>, then hb deliver ${fastFailure.id} for full route repair, independent review and fresh checks` : '';
+  const rule = decisions.length ? 'coordinator-owned work stops retries; answer questions with --criterion and --answer or mark actions with --done after doing them at the named place (main checkout means the main checkout, not the run worktree)'  : fastFailure ? `fast lane check failed; use hb task fast-lane ${fastFailure.id} --full --as <coordinator-or-po>, then hb deliver ${fastFailure.id} for full route repair, independent review and fresh checks` : '';
   // Not a coordinator stop: nothing in the task has to change before the next run, so `blocked` stays false.
   const stop = cannot && !rule ? `${blockedText(cannot)}; this is not a result about the change, so no further try, review or check is spent on it. Fix the cause, then start the run again` : '';
   const message = [rule || stop, ...ordered].filter(Boolean).join('; ') || 'complete';

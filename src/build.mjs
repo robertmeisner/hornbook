@@ -534,7 +534,7 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd)
 
 // guideSources is the test seam for renderGuide: when given, the skill and guide.md are built from its texts, not the builder's documents.
 export async function buildRelease(dir, options = {}) {
-  const own = !options.recovery && fs.realpathSync(dir) === fs.realpathSync(builderRoot);
+  const own = !options.recovery && fs.realpathSync(dir) === fs.realpathSync(builderRoot) && readProjectManifest(dir).name === 'hornbook';
   const files = ['harness.json', LOCK, '.harness/.gitignore', ...(own ? ['package.json', 'package-lock.json'] : [])];
   const saved = Object.fromEntries(files.map((f) => [f, exists(path.join(dir, f)) ? fs.readFileSync(path.join(dir, f)) : null]));
   try {

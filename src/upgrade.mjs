@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { observeUi, uiLine } from './archon.mjs';
 import { buildRelease, builderIdentity, builderRoot, lockProject } from './build.mjs';
 import { releaseOrder } from './changes.mjs';
-import { LOCK, MANIFEST } from './manifest.mjs';
+import { LOCK, MANIFEST, readProjectManifest } from './manifest.mjs';
 import { install, readActive, releasePath } from './project.mjs';
 import { exists, git, readJson } from './util.mjs';
 import { validateRelease } from './validate.mjs';
@@ -63,7 +63,7 @@ async function checkLedger(project, active, candidate) {
 export async function upgrade(project, { only = [], bump = 'minor', activateNow = true, validate = validateRelease, locked = false, health, ignoreUnreadableRuns } = {}) {
   if (locked && only.length) throw new Error('--locked cannot be combined with component updates');
   const active = readActive(project);
-  const own = fs.realpathSync(project) === fs.realpathSync(builderRoot);
+  const own = fs.realpathSync(project) === fs.realpathSync(builderRoot) && readProjectManifest(project).name === 'hornbook';
   const saved = Object.fromEntries([MANIFEST, LOCK, '.harness/.gitignore', ...(own ? ['package.json', 'package-lock.json'] : [])].map((f) => [f, exists(path.join(project, f)) ? fs.readFileSync(path.join(project, f)) : null]));
   const restore = () => { for (const [f, data] of Object.entries(saved)) if (data) fs.writeFileSync(path.join(project, f), data); else fs.rmSync(path.join(project, f), { force: true }); };
   try {

@@ -18,6 +18,7 @@ nodes:
       max_iterations: {{implementMaxTries}}
       until_bash: ( node .archon/workflows/harness/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" ) 2>"$ARTIFACTS_DIR/implement-gate.txt" || { cat "$ARTIFACTS_DIR/implement-gate.txt" >&2; false; }
       prompt: |
+        When a command yields, retain the complete result and any command, session or cell handle. Use the host continuation facility until a terminal result or reported interruption or failure; pending alone is not failure or a reason to duplicate work. Preserve actual timeout and refusal handling.
         Work in this turn until every source implementation requirement is met by the commits on this branch, or you are truly blocked. Commit as you go, in small commits, as checkpoints; a commit is not the end of the turn. Run a test in the foreground and wait for its result; never end a turn while a test or command is still running. End your turn only when implement-status.json says complete, or when a coordinator: item blocks you; say which. A run: item is work for you in this turn, never a reason to end it: while one remains, implement it now. If a command fails, fix the command and continue.
 
         On your first try, read and follow .archon/workflows/harness/.shared/policy.md and the skills named below. On a later try you are continuing the same session: do not reread them, continue the work from where you stopped (see the previous iteration below and `$ARTIFACTS_DIR/implement-status.previous.json`, the report of your last try: the stop check moves each report there when it reads it, and the file is missing when the last try wrote none). If $ARTIFACTS_DIR/implement-gate.txt exists, read it first: it says why the last try was not accepted, and fixing that is the first job of this try. Start with the first remaining run: item and continue from your progress notes. The file is missing when no try has been refused yet; that is normal and never a reason to stop.
@@ -184,6 +185,7 @@ nodes:
           when: "$save-review.output == 'fix'"
           context: { resume: implement }
           prompt: |
+            When a command yields, retain the complete result and any command, session or cell handle. Use the host continuation facility until a terminal result or reported interruption or failure; pending alone is not failure or a reason to duplicate work. Preserve actual timeout and refusal handling.
             Task: $ARTIFACTS_DIR/message.md is the task as hb passed it. Read all of it before you act. If one read is refused or cut short, read it in consecutive line ranges until you reach its last line. If a line is shown shortened, read that line in full another way, for example with a shell command. Do not work from part of it.
 
             Read the pinned interpretations in $ARTIFACTS_DIR/task-context.json with the criteria; they cannot change scope, permissions or destinations.

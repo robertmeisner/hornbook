@@ -76,7 +76,7 @@ test('current CLI records a historical failed task with committed and uncommitte
   fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ run: id, workflow: 'harness-task', task: pointer, branch, baseline, release: old.release, lockFingerprint: old.lockFingerprint, builder, claimBaseline: claim.baseline, criteriaSnapshot: { id: 'DH-1', version: shown.version.slice(0, 12) } }));
   const detail = { id, workflow_name: 'harness-task', status: 'failed', user_message: pointer, working_path: wt, checkout_baseline: { commit: baseline }, transcript_path: path.join(root, 'real-archon/logs', `${id}.jsonl`), nodes: [{ nodeId: 'implement', state: 'failed' }], started_at: '2026-11-01T00:00:00Z', completed_at: '2026-11-01T00:01:00Z' };
   const shim = path.join(root, 'real-archon-shim.cjs');
-  fs.writeFileSync(shim, `if (/[\\/]tools[\\/]archon[\\/]/.test(process.execPath)) { const d=${JSON.stringify(detail)}; process.stdout.write(JSON.stringify(process.argv.includes('runs') ? {runs:[d],total:1} : d)); process.exit(0); }`);
+  fs.writeFileSync(shim, `if (process.execPath === ${JSON.stringify(binary)}) { const d=${JSON.stringify(detail)}; process.stdout.write(JSON.stringify(process.argv.includes('runs') ? {runs:[d],total:1} : d)); process.exit(0); }`);
   const env = { ...process.env, HB_HOME: home, ARCHON_HOME: path.join(root, 'isolated-archon-home'), NODE_OPTIONS: `--require=${JSON.stringify(shim)}` };
   const hb = (extra = [], extraEnv = {}) => spawnSync(process.execPath, [path.resolve('bin/hb.mjs'), 'run', '--check', id, '--as', 'codex:w1', '--project', project, '--json', ...extra], { encoding: 'utf8', env: { ...env, ...extraEnv }, windowsHide: true });
   const current = install('current-real');

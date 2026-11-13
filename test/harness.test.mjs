@@ -794,6 +794,7 @@ test('own release prepares one version and remains current after its inputs are 
   sh(own, 'init', '-q', '-b', 'main');
   sh(own, 'config', 'user.email', 't@t'); sh(own, 'config', 'user.name', 't');
   sh(own, 'add', '.'); sh(own, 'commit', '-qm', 'initial');
+  writeFile(path.join(own, 'components/policy/new-rule.md'), 'new source before candidate\n');
   const { buildRelease: build } = await import(new URL(`file://${own}/src/build.mjs`));
   const { upgrade } = await import(new URL(`file://${own}/src/upgrade.mjs`));
   const built = await build(own);
@@ -825,10 +826,19 @@ test('own release prepares one version and remains current after its inputs are 
   assert.equal(updated.activated, true);
   assert.equal(readActive(own).release, 'hornbook-1.2.4');
   assert.equal(readJson(path.join(own, 'package.json')).version, '1.2.4');
+  const savedAfterUpdate = snapshot(own, ['harness.json', 'package.json', 'package-lock.json']);
+  fs.appendFileSync(path.join(own, '.agents/skills/skill/SKILL.md'), '\nuser edit\n');
+  fs.appendFileSync(path.join(own, 'docs/guide.md'), '\nAnother guide edit.\n');
+  await assert.rejects(upgrade(own, { locked: true, bump: 'patch', validate: () => ({ ok: true, results: [] }) }), /edited|collision|changed/i);
+  assert.equal(readActive(own).release, 'hornbook-1.2.4');
+  assert.deepEqual(snapshot(own, Object.keys(savedAfterUpdate)), savedAfterUpdate);
+  assert.match(fs.readFileSync(path.join(own, '.agents/skills/skill/SKILL.md'), 'utf8'), /user edit/);
   const downstream = builderProject();
   const packageBefore = fs.readFileSync(path.join(own, 'package.json'), 'utf8');
   const { releaseGate } = await import(new URL(`file://${own}/src/session.mjs`));
-  const { builderIdentity } = await import(new URL(`file://${own}/src/identity.mjs`));
+  const { builderIdentity, compareHb } = await import(new URL(`file://${own}/src/identity.mjs`));
+  const legacy = { version: '1.2.4', fingerprint: builderIdentity().fingerprint };
+  assert.equal(compareHb(builderIdentity(), legacy), 'unknown');
   const old = { release: 'fixture-1.0.0', builder: release.builder };
   assert.equal(releaseGate({ project: downstream, active: old, cmd: 'run', me: builderIdentity(), env: {} }).refuse, true);
   const downstreamResult = await upgrade(downstream, { bump: 'patch', validate: () => ({ ok: true, results: [] }) });

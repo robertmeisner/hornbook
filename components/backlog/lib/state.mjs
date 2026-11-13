@@ -538,7 +538,7 @@ const blockersOf = (r) => (taskSource(r) ? { ...r, findings: (r.findings ?? []).
 
 // Coverage is already validated when recorded; retain exact identity and the latest applicable result.
 function coverageResult(source, finding, evidence, implementers) {
-  return evidence.flatMap((r) => r.order > source.order && !implementers.has(r.actor.id) ? (r.coverage ?? []).filter((c) => c.receipt === source.file && c.finding === finding && c.sourceHead === source.head && c.head === r.head && c.head !== c.sourceHead).map((c) => ({ receipt: r, result: c.result })) : []).at(-1);
+  return evidence.flatMap((r) => r.order > source.order && !implementers.has(r.actor.id) ? (r.coverage ?? []).filter((c) => c.receipt === source.file && c.finding === finding && c.sourceHead === source.head && c.head === r.head && c.head !== c.sourceHead).map((c) => ({ receipt: r, result: c.result, branch: !!c.branch })) : []).at(-1);
 }
 
 // Accepted code findings remain obligations until an independent later receipt attests a repair.
@@ -548,7 +548,7 @@ function codeRepairs(sources, adjudications, evidence, implementers) {
   return sources.flatMap((source) => (source.findings ?? []).filter((f) => MATERIAL.has(f.severity) && dispositions.get(`${source.file}#${f.id}`)?.disposition === 'accepted' && dispositions.get(`${source.file}#${f.id}`)?.rule === 1).map((f) => {
     const result = coverageResult(source, f.id, evidence, implementers);
     const repair = result?.result === 'resolved' ? result.receipt : null;
-    return { receipt: source.file, finding: f.id, severity: f.severity, text: f.text ?? '', head: source.head, repair: repair ? { receipt: repair.file, head: repair.head, order: repair.order } : null };
+    return { receipt: source.file, finding: f.id, severity: f.severity, text: f.text ?? '', head: source.head, repair: repair ? { receipt: repair.file, head: repair.head, order: repair.order, branch: result.branch } : null };
   }));
 }
 
@@ -885,6 +885,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   }
 
   // VERIFY
+  const verify = last(of('verify'));
   const implementers = new Set([held?.actor?.id, ...claims.map((c) => c.actor.id), ...of('run').flatMap((r) => [r.claimant, ...(r.implementers ?? [])])].filter(Boolean));
   // Every independent review of the whole batch counts, so a second reviewer's findings are adjudicated too.
   const batchReviews = of('review', (r) => r.base === batchBaseline);
@@ -903,7 +904,17 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const allRepairs = codeRepairs([...reviews, ...independentRechecks], codeAdjudications, [...reviews, ...independentRechecks].sort((a, b) => a.order - b.order), implementers);
   const branchSources = [...reviews, ...branchRechecks.filter((r) => !implementers.has(r.actor.id))];
   const branchEvidence = branchSources.filter((r) => onBranch(r.head) || (ledgerOnly && branchRechecks.includes(r))).sort((a, b) => a.order - b.order);
-  const branchRepairs = codeRepairs(branchSources, codeAdjudications, branchSources.sort((a, b) => a.order - b.order), implementers);
+  // A branch-raised accepted finding may be repaired after its task was integrated: an independent recheck on the task's
+  // integration branch that records the finding resolved closes it at VERIFY (DH-771). Only resolved results count here,
+  // so an unresolved integration recheck still reopens the finding at ACCEPTANCE, never at VERIFY.
+  const integrationBranch = task.meta.integration || model.hb?.integration || 'main';
+  const integrationTip = gitSha(model, `refs/remotes/origin/${integrationBranch}`) ?? gitSha(model, `refs/heads/${integrationBranch}`);
+  // Without Git, the last verify's recorded ancestry attestation stands in for membership of the integration branch.
+  const onIntegration = (h) => (ledgerOnly ? !!(verify && verify.repairedIntegrationHeads?.includes(h))
+    : !!repo && !!integrationTip && ask().isAncestor(h, integrationTip));
+  const integrationRepairEvidence = independentRechecks.filter((r) => !branchRechecks.includes(r) && onIntegration(r.head))
+    .map((r) => ({ ...r, coverage: (r.coverage ?? []).filter((c) => c.result === 'resolved') })).filter((r) => r.coverage.length);
+  const branchRepairs = codeRepairs(branchSources, codeAdjudications, [...branchSources, ...integrationRepairEvidence].sort((a, b) => a.order - b.order), implementers);
   const repairs = allRepairs;
   if (review) open.code = materialUnresolved(branchSources, codeAdjudications, branchEvidence, implementers, fastSelected);
   if (ok) {
@@ -927,7 +938,6 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   }
 
   // ACCEPTANCE
-  const verify = last(of('verify'));
   const ctx = { ask, batchBaseline, reviewedHead, codeRechecks, implementers, codeAdjudications, fastSelected, id };
   if (ok) {
     const reasons = [];
@@ -948,7 +958,15 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     if (!verify) reasons.push('no verify receipt');
     else {
       for (const r of [...branchRepairs, ...integrationRepairs].filter((x) => x.repair)) if (verify.order <= r.repair.order) reasons.push(`verify must follow repair evidence ${r.repair.receipt}`);
-      for (const r of branchRepairs.filter((x) => x.repair)) if (verify.reviewedHead !== r.repair.head && !(ledgerOnly && verify.repairedTaskHeads?.includes(r.repair.head)) && (!repo || !ask().isAncestor(r.repair.head, verify.reviewedHead))) reasons.push(`verify must cover repaired task head ${r.repair.head}`);
+      // A branch finding repaired on the integration branch is covered by a verify whose integrated head contains the
+      // repaired head; a task-branch repair keeps needing the verify's reviewed head or a descendant of it (DH-771).
+      for (const r of branchRepairs.filter((x) => x.repair)) {
+        const head = r.repair.head;
+        const covered = r.repair.branch
+          ? verify.reviewedHead === head || (ledgerOnly && verify.repairedTaskHeads?.includes(head)) || (repo && ask().isAncestor(head, verify.reviewedHead))
+          : verify.range.head === head || verify.integrated === head || (ledgerOnly && verify.repairedIntegrationHeads?.includes(head)) || (repo && ask().isAncestor(head, verify.integrated));
+        if (!covered) reasons.push(`verify must cover repaired head ${head}`);
+      }
       for (const r of integrationRepairs.filter((x) => x.repair)) if (verify.range.head !== r.repair.head && verify.integrated !== r.repair.head && !(ledgerOnly && verify.repairedIntegrationHeads?.includes(r.repair.head)) && (!repo || !ask().isAncestor(r.repair.head, verify.integrated))) reasons.push(`verify must cover repaired integration head ${r.repair.head}`);
       if (verify.reviewedHead !== reviewedHead) reasons.push(`verify must name the last reviewed task-branch head ${reviewedHead?.slice(0, 12)}`);
     }

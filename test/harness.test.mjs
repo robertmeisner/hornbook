@@ -781,3 +781,59 @@ test('switching targets retains pending hashes before copy', async () => {
   } finally { fs.copyFileSync = copy; }
   assert.ok(uninstall(p).removed > 0);
 });
+
+test('own release prepares one version and remains current after its inputs are committed', async () => {
+  const own = path.join(tmp, 'own-source');
+  fs.mkdirSync(own);
+  for (const name of ['bin', 'src', 'components', 'profiles', 'model-sets', 'docs', 'package.json']) {
+    fs.cpSync(path.join(repoRoot, name), path.join(own, name), { recursive: true });
+  }
+  writeJson(path.join(own, 'package-lock.json'), { name: 'hornbook', version: '0.8.0', lockfileVersion: 3, packages: { '': { name: 'hornbook', version: '0.8.0' } } });
+  writeFile(path.join(own, 'mine/skill/SKILL.md'), '---\nname: skill\ndescription: test\n---\ntest\n');
+  writeJson(path.join(own, 'harness.json'), { name: 'hornbook', version: '1.2.3', agents: ['codex'], checks: { ok: 'node -e 0' }, components: { mine: { kind: 'skills', source: { type: 'local', path: 'mine' } }, policy: { kind: 'policy', source: { type: 'local', path: 'components/policy' } } } });
+  sh(own, 'init', '-q', '-b', 'main');
+  sh(own, 'config', 'user.email', 't@t'); sh(own, 'config', 'user.name', 't');
+  sh(own, 'add', '.'); sh(own, 'commit', '-qm', 'initial');
+  const { buildRelease: build } = await import(new URL(`file://${own}/src/build.mjs`));
+  const { upgrade } = await import(new URL(`file://${own}/src/upgrade.mjs`));
+  const built = await build(own);
+  const release = readJson(path.join(built.dir, 'release.json'));
+  assert.equal(release.version, '1.2.3');
+  assert.equal(release.builder.version, '1.2.3');
+  assert.equal(readJson(path.join(own, 'package.json')).version, '1.2.3');
+  assert.equal(readJson(path.join(own, 'package-lock.json')).packages[''].version, '1.2.3');
+  assert.match(execFileSync(process.execPath, [path.join(own, 'bin/hb.mjs'), '--version'], { cwd: own, encoding: 'utf8' }), /^hb 1\.2\.3 /);
+  const { importHost } = await import(new URL(`file://${own}/src/host.mjs`));
+  const host = importHost(own, release.builder);
+  assert.equal(readJson(path.join(host, 'package.json')).version, '1.2.3');
+  const { install: installOwn } = await import(new URL(`file://${own}/src/project.mjs`));
+  installOwn(own, built.dir);
+  sh(own, 'add', '.'); sh(own, 'commit', '-qm', 'activate');
+  const before = snapshot(own, ['harness.json', 'package.json', 'package-lock.json']);
+  const result = await upgrade(own, { locked: true, bump: 'patch', validate: () => { throw new Error('unexpected validation'); } });
+  assert.equal(result.upToDate, true);
+  assert.deepEqual(snapshot(own, Object.keys(before)), before);
+  fs.appendFileSync(path.join(own, 'docs/guide.md'), '\nA new guide.\n');
+  const failed = await upgrade(own, { locked: true, bump: 'patch', validate: () => ({ ok: false, results: [{ ok: false }] }) });
+  assert.equal(failed.activated, false);
+  assert.equal(failed.release, 'hornbook-1.2.4');
+  assert.equal(readActive(own).release, 'hornbook-1.2.3');
+  assert.deepEqual(snapshot(own, Object.keys(before)), before);
+  const candidate = readJson(path.join(own, '.harness/build/hornbook-1.2.4/release.json'));
+  assert.equal(candidate.builder.version, '1.2.4');
+  const updated = await upgrade(own, { locked: true, bump: 'patch', validate: () => ({ ok: true, results: [] }) });
+  assert.equal(updated.activated, true);
+  assert.equal(readActive(own).release, 'hornbook-1.2.4');
+  assert.equal(readJson(path.join(own, 'package.json')).version, '1.2.4');
+  const downstream = builderProject();
+  const packageBefore = fs.readFileSync(path.join(own, 'package.json'), 'utf8');
+  const { releaseGate } = await import(new URL(`file://${own}/src/session.mjs`));
+  const { builderIdentity } = await import(new URL(`file://${own}/src/identity.mjs`));
+  const old = { release: 'fixture-1.0.0', builder: release.builder };
+  assert.equal(releaseGate({ project: downstream, active: old, cmd: 'run', me: builderIdentity(), env: {} }).refuse, true);
+  const downstreamResult = await upgrade(downstream, { bump: 'patch', validate: () => ({ ok: true, results: [] }) });
+  assert.equal(downstreamResult.release, 'fixture-1.0.1');
+  assert.equal(readActive(downstream).builder.version, '1.2.4');
+  assert.equal(fs.readFileSync(path.join(own, 'package.json'), 'utf8'), packageBefore);
+  assert.equal(releaseGate({ project: downstream, active: readActive(downstream), cmd: 'run', me: builderIdentity(), env: {} }).state, 'current');
+});

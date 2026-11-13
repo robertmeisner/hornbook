@@ -49,11 +49,14 @@ function compute() {
   const tracked = !!status?.ok && status.stdout.trim() === '';
   const clean = head.ok && git(builderRoot, 'status', '--porcelain', '--', ...CODE).stdout.trim() === '';
   const ids = tracked ? git(builderRoot, 'rev-parse', ...SOURCE.map((p) => `HEAD:${p}`)) : null;
+  const trackedFiles = head.ok ? git(builderRoot, 'ls-files', '-z', '--', ...SOURCE) : null;
+  const files = trackedFiles?.ok ? trackedFiles.stdout.split('\0').filter((f) => f && fs.existsSync(path.join(builderRoot, f))).sort() : listed(SOURCE);
   return {
     version: readJson(path.join(builderRoot, 'package.json')).version,
     fingerprint: treeHash(builderRoot, listed(['bin', 'src', 'package.json'])),
     hostFingerprint: treeHash(builderRoot, listed(CODE)),
     revision: clean ? head.stdout.trim() : null,
+    sourceContent: treeHash(builderRoot, files),
     source: ids?.ok ? `git:${sha256(ids.stdout)}` : `files:${treeHash(builderRoot, listed(SOURCE))}`,
   };
 }
@@ -68,7 +71,7 @@ export function builderIdentity() {
   let cache = {};
   try { cache = readJson(file, {}); } catch { cache = {}; }
   const hit = cache[builderRoot];
-  const identity = hit?.stamp === stamp && hit.identity?.version && hit.identity.source ? hit.identity : compute();
+  const identity = hit?.stamp === stamp && hit.identity?.version && hit.identity.source && hit.identity.sourceContent ? hit.identity : compute();
   if (identity !== hit?.identity) {
     try { fs.mkdirSync(path.dirname(file), { recursive: true }); writeJsonAtomic(file, { ...cache, [builderRoot]: { stamp, identity } }); } catch { /* the next process computes it again */ }
   }
@@ -101,6 +104,7 @@ export function compareHb(me, built, repo = builderRoot) {
   if (id(built) && id(built) === id(me)) return 'same';
   const v = compareVersions(me.version, built.version);
   if (v) return v > 0 ? 'newer' : 'older';
+  if (built.sourceContent && me.sourceContent && built.sourceContent === me.sourceContent) return 'same';
   if (fromCommit(me) && fromCommit(built) && me.revision !== built.revision) {
     if (git(repo, 'merge-base', '--is-ancestor', built.revision, me.revision).ok) return 'newer';
     if (git(repo, 'merge-base', '--is-ancestor', me.revision, built.revision).ok) return 'older';

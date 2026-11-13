@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { observeUi, uiLine } from './archon.mjs';
-import { buildRelease, builderIdentity, lockProject } from './build.mjs';
+import { buildRelease, builderIdentity, builderRoot, lockProject } from './build.mjs';
 import { releaseOrder } from './changes.mjs';
 import { LOCK, MANIFEST } from './manifest.mjs';
 import { install, readActive, releasePath } from './project.mjs';
@@ -63,7 +63,8 @@ async function checkLedger(project, active, candidate) {
 export async function upgrade(project, { only = [], bump = 'minor', activateNow = true, validate = validateRelease, locked = false, health, ignoreUnreadableRuns } = {}) {
   if (locked && only.length) throw new Error('--locked cannot be combined with component updates');
   const active = readActive(project);
-  const saved = Object.fromEntries([MANIFEST, LOCK, '.harness/.gitignore'].map((f) => [f, exists(path.join(project, f)) ? fs.readFileSync(path.join(project, f)) : null]));
+  const own = fs.realpathSync(project) === fs.realpathSync(builderRoot);
+  const saved = Object.fromEntries([MANIFEST, LOCK, '.harness/.gitignore', ...(own ? ['package.json', 'package-lock.json'] : [])].map((f) => [f, exists(path.join(project, f)) ? fs.readFileSync(path.join(project, f)) : null]));
   const restore = () => { for (const [f, data] of Object.entries(saved)) if (data) fs.writeFileSync(path.join(project, f), data); else fs.rmSync(path.join(project, f), { force: true }); };
   try {
     const { diff } = await lockProject(project, { refresh: !locked, only, locked });
@@ -77,7 +78,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
         const probe = await buildRelease(project, { outDir: probeDir, recovery: true });
         const content = JSON.parse(fs.readFileSync(path.join(probe.dir, 'release.json'), 'utf8')).content;
         if (probe.id === active.release && content === active.content) {
-          if (releaseOrder(builderIdentity(), active) === 'newer') why = 'the release content is unchanged; a new release records this hb as its builder. ';
+          if (releaseOrder(builderIdentity(), active) === 'newer' || (own && active.builder?.sourceContent && builderIdentity().sourceContent !== active.builder.sourceContent)) why = 'the release content is unchanged; a new release records this hb as its builder. ';
         }
         if (probe.id === active.release && content === active.content && !why) {
           restore();
@@ -93,7 +94,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
       restore();
       const ui = await observeUi(project, { health });
       return { release: built.id, lockDiff: diff, activated: false, failed, active: ui.active, pin: ui.pin, ui,
-        message: `${built.id} failed validation; nothing was activated, ${active.release ?? 'no release'} stays active, and harness.json, the lock and .harness/.gitignore are unchanged` };
+        message: `${built.id} failed validation; nothing was activated, ${active.release ?? 'no release'} stays active, and the original manifest, lock and package metadata are unchanged; the candidate remains built` };
     }
     await checkLedger(project, active, built.dir);
     const result = install(project, built.dir, { activateNow, ignoreUnreadableRuns });

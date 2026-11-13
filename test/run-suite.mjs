@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { collectLeaks } from './process-leaks.mjs';
 import { testRoot } from './test-root.mjs';
+import { storeDir } from '../src/util.mjs';
 
 export { testRoot };
 // Every test may run for TEST_TIMEOUT_MS (DH-169): one that does not settle fails, and its file's other tests still run.
@@ -134,6 +135,7 @@ export function isolatedEnv(env, dir) {
     // No test may start the background release check; a test of it clears this in its own process (DH-177).
     HB_NO_UPDATE_CHECK: '1',
     HB_TEST_TMP: path.dirname(dir), HB_TEST_REAL_HOME: env.HB_TEST_REAL_HOME || realHome(),
+    HB_TEST_SOURCE_STORE: env.HB_TEST_SOURCE_STORE ?? storeDir(env),
   };
 }
 

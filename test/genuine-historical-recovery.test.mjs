@@ -1,21 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { runWorkflow } from '../src/archon.mjs';
 import { importHost } from '../src/host.mjs';
-import { treeHash, walk } from '../src/util.mjs';
+import { storeDir, treeHash, walk } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { isolatedEnv } from './run-suite.mjs';
 import { git, makeReady, setup, task } from './backlog-helpers.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 
 const platform = `${process.platform}-${process.arch}`;
 const asset = { 'linux-x64': ['archon-linux-x64', '996d9989933bd7214645840723c48a803e781256435a0f0d22eb4fe645985bab'], 'darwin-arm64': ['archon-darwin-arm64', '784cc0fc070edb046f410d1d5de6b30a925fb40ecf1f70a2de23731048c6d3a4'], 'win32-x64': ['archon-windows-x64.exe', 'aebc48ee8422ce9fbe426af730e17261f058923cd27293b46254d1cf9555744c'] }[platform];
-const installed = asset && path.join(os.userInfo().homedir, '.dev-harness/tools/archon/0.14.0', asset[0]);
+const installedArchon = (store) => asset && path.join(store, 'tools/archon/0.14.0', asset[0]);
+const installed = installedArchon(process.env.HB_TEST_SOURCE_STORE);
 const available = installed && fs.existsSync(installed);
+
+test('installed Archon follows a custom HB_HOME', () => {
+  const custom = path.join(TEST_TMP, 'custom-home');
+  const env = isolatedEnv({ HB_HOME: custom }, path.join(TEST_TMP, 'outer'));
+  const nested = isolatedEnv(env, path.join(TEST_TMP, 'inner'));
+  assert.equal(nested.HB_TEST_SOURCE_STORE, storeDir({ HB_HOME: custom }));
+  if (asset) assert.equal(installedArchon(nested.HB_TEST_SOURCE_STORE), path.join(custom, '.dev-harness/tools/archon/0.14.0', asset[0]));
+});
 
 test('real Archon failed task is recorded after a newer activation', async () => {
   assert.ok(available, `pinned Archon 0.14 executable is required at ${installed ?? `an unsupported platform (${platform})`}`);

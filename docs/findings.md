@@ -6,7 +6,8 @@ the harness learned about each of them, the evidence it learned it from, the pro
 should observe while the fact still holds.
 
 The same rows live in the code registry in `src/probe.mjs`; `test/probe.test.mjs` fails when the two differ on a
-finding id, its service, its probe ids or its expected observation, and when a finding has no probe. A probe result
+finding's id, service, version, evidence, probe ids or expected observation, in either direction, and when a finding
+has no probe. A probe result
 that differs from its expected observation is reported as **finding changed**: it exits 0, writes no backlog, and
 names the command that files it (`hb task new`, tracked by DH-32). A probe that cannot answer is an error or a
 refusal and exits 1.

@@ -2733,7 +2733,7 @@ const commands = {
       const m = (verify?.checks ?? []).map((c) => String(c?.source ?? '').match(/(\d+)\s+tests?,\s*(\d+)\s+pass/i)).find(Boolean);
       done.push({
         id: t.id, outcome: 'accepted',
-        result: `${m ? `${m[2]}/${m[1]} tests` : 'tests not recorded'}, ${verify?.harness?.release || 'release not recorded'}`,
+        result: `${m ? `${m[2]}/${m[1]} tests recorded in verify receipt` : 'test count not recorded in verify receipt'}, release used for verification: ${verify?.harness?.release || 'not recorded'}`,
         at: acceptance.at, order: acceptance.order,
       });
     }

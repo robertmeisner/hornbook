@@ -13,6 +13,7 @@ async function offlineProject(dir, { checks } = {}) {
   await fs.cp(path.resolve('components/backlog'), path.join(dir, 'backlog-component'), { recursive: true });
   await fs.writeFile(path.join(dir, 'harness.json'), JSON.stringify({
     extends: 'hb:default', name: 'shop', version: '1.0.0', agents: ['claude', 'codex'], ...(checks && { checks }),
+    archon: { workflowPlugins: [] }, // read-guard, which the default profile lists, is removed below
     components: {
       archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, core: null, 'read-guard': null, 'shell-guard': null, delivery: null, workflows: null,
       policy: { kind: 'policy', source: { type: 'local', path: 'policy' } },
@@ -411,7 +412,7 @@ test('setup creates and seeds a disposable trial project', async () => {
   await fs.writeFile(path.join(project, 'workflow-models.yaml'), 'default: codex/terra high\n');
   await fs.writeFile(path.join(project, 'harness.json'), JSON.stringify({
     extends: 'hb:default', name: 'shop', version: '1.0.0', agents: ['codex'],
-    archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: [] },
+    archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: [], workflowPlugins: [] },
     components: {
       archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, core: null, 'read-guard': null, 'shell-guard': null, delivery: null, workflows: { kind: 'workflows', source: { type: 'local', path: 'flows' }, shared: {} },
       policy: { kind: 'policy', source: { type: 'local', path: path.join(project, 'policy') } },

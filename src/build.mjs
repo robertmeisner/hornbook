@@ -536,7 +536,7 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd)
 
 // archon.workflowPlugins names plugin components; the ones Claude workflow steps load are those enabled and built for Claude.
 function resolveWorkflowPlugins(manifest, plugins) {
-  const given = manifest.archon.workflowPlugins ?? [];
+  const given = manifest.archon?.workflowPlugins ?? [];
   if (!Array.isArray(given)) throw new Error('archon.workflowPlugins must be an array of plugin component ids');
   const listed = [...new Set(given)];
   for (const id of listed) {
@@ -719,7 +719,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   const costsFile = path.join(builderRoot, 'docs/costs.md');
   const estimate = estimateFromCosts(exists(costsFile) ? fs.readFileSync(costsFile, 'utf8') : '');
   // Recorded only where the project (or its profile) sets the key, so other projects' release.json stays as it was.
-  const archon = manifest.archon.workflowPlugins === undefined ? manifest.archon : { ...manifest.archon, workflowPlugins: workflowPlugins.map((p) => p.id) };
+  const archon = manifest.archon?.workflowPlugins === undefined ? manifest.archon : { ...manifest.archon, workflowPlugins: workflowPlugins.map((p) => p.id) };
   writeJson(path.join(tmp, 'release.json'), {
     id, name: manifest.name, version: manifest.version, content, lockFingerprint: lock.fingerprint, builder,
     components, plugins, skills, tools, gates, sessions, sessionFallbacks, agents, backlog,

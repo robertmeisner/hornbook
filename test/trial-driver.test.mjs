@@ -499,7 +499,7 @@ test('real sandbox setup retains a complete linked offline handoff after cleanup
   for (const name of ['policy', 'backlog']) fs.cpSync(path.join(root, 'components', name), path.join(project, name), { recursive: true });
   fs.mkdirSync(path.join(project, 'flows', 'sample'), { recursive: true });
   fs.writeFileSync(path.join(project, 'flows', 'sample', 'sample.yaml'), 'name: sample\nprovider: {{provider}}\nnodes:\n  - id: gate # hb:gate\n    bash: true\n');
-  fs.writeFileSync(path.join(project, 'harness.json'), JSON.stringify({ extends: 'hb:default', name: 'shop', version: '1.0.0', agents: ['codex'], archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: [] }, components: { archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, core: null, 'read-guard': null, delivery: null, workflows: { kind: 'workflows', source: { type: 'local', path: 'flows' }, shared: {} }, policy: { kind: 'policy', source: { type: 'local', path: 'policy' } }, backlog: { kind: 'backlog', source: { type: 'local', path: 'backlog' } } } }));
+  fs.writeFileSync(path.join(project, 'harness.json'), JSON.stringify({ extends: 'hb:default', name: 'shop', version: '1.0.0', agents: ['codex'], archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: [], workflowPlugins: [] }, components: { archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, core: null, 'read-guard': null, delivery: null, workflows: { kind: 'workflows', source: { type: 'local', path: 'flows' }, shared: {} }, policy: { kind: 'policy', source: { type: 'local', path: 'policy' } }, backlog: { kind: 'backlog', source: { type: 'local', path: 'backlog' } } } }));
   const script = `
     import fs from 'node:fs';
     import path from 'node:path';

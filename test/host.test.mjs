@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { verifyRun } from '../src/archon.mjs';
 import { hostRelease, importHost, verifyHost } from '../src/host.mjs';
-import { treeHash, walk } from '../src/util.mjs';
+import { hashFile, treeHash, walk } from '../src/util.mjs';
 import { releaseContent, writeLock } from './release-fixture.mjs';
 
 const base = process.env.HB_TEST_TMP ?? path.join(os.tmpdir(), 'hb-test-tmp');
@@ -211,6 +211,24 @@ test('checks and waits use the historical host and refuse altered provenance wit
   install('newer', false);
   const activeFile = path.join(project, '.harness/active.json');
   const activation = fs.readFileSync(activeFile, 'utf8');
+  // A self-consistent forged activation and lock must not authorize its executable.
+  const newerFile = path.join(project, '.harness/releases/newer/release.json');
+  const newer = JSON.parse(fs.readFileSync(newerFile, 'utf8'));
+  const treeHashFile = hashFile(path.join(tools, 'other-executable'));
+  const forgedTools = { archon: { version: 'evil', bin: { [`${process.platform}-${process.arch}`]: 'evil' }, assets: { [`${process.platform}-${process.arch}`]: { sha256: treeHashFile } } } };
+  const evilDir = path.join(home, '.dev-harness/tools/archon/evil');
+  fs.mkdirSync(evilDir, { recursive: true });
+  fs.copyFileSync(path.join(tools, 'other-executable'), path.join(evilDir, 'evil'));
+  const forgedLock = writeLock(path.dirname(newerFile), forgedTools);
+  fs.writeFileSync(newerFile, JSON.stringify({ ...newer, lockFingerprint: forgedLock, tools: forgedTools }));
+  fs.writeFileSync(activeFile, JSON.stringify({ ...JSON.parse(activation), lockFingerprint: forgedLock }));
+  const forged = hb('run', '--check', id, '--as', 'test:me');
+  assert.equal(forged.status, 1);
+  assert.match(forged.stderr, /differs from the verified baseline engine/);
+  assert.equal(fs.existsSync(marker), false);
+  writeLock(path.dirname(newerFile), newer.tools);
+  fs.writeFileSync(newerFile, JSON.stringify(newer));
+  fs.writeFileSync(activeFile, activation);
   const imported = hb('host', 'import', '--check', id, '--path', old.source);
   assert.equal(imported.status, 0, imported.stderr);
   for (const op of ['--check', '--wait']) {

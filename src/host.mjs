@@ -203,7 +203,7 @@ export function releaseFacts(release, dir, parser = {}) {
 }
 
 // Bind the host to the activation at the run's own Git baseline, not the unhashed release.json builder.
-export function hostRelease(project, { baseline = 'HEAD', provenance } = {}) {
+export function hostRelease(project, { baseline = 'HEAD', provenance, query = false } = {}) {
   const refuse = (why) => { throw new Error(`${why}; restore the recorded release and its baseline before retrying`); };
   if (baseline !== 'HEAD' && !/^[a-f0-9]{40,64}$/.test(baseline ?? '')) refuse('run baseline is missing or ambiguous');
   const at = (file) => {
@@ -214,10 +214,10 @@ export function hostRelease(project, { baseline = 'HEAD', provenance } = {}) {
   const active = at('active');
   const ledger = at('ledger');
   if (!active?.release || ledger?.release !== active.release) refuse('baseline release and ledger do not agree');
-  if (!provenance) {
+  if (!provenance && !query) {
     const current = readActive(project);
     if (['release', 'content', 'lockFingerprint', 'builder'].some((k) => JSON.stringify(current[k]) !== JSON.stringify(active[k]))) refuse('active release differs from the project baseline');
-  } else {
+  } else if (provenance) {
     if (provenance.release !== active.release || provenance.lockFingerprint !== active.lockFingerprint || JSON.stringify(provenance.builder) !== JSON.stringify(active.builder)) refuse('run provenance differs from its baseline activation');
   }
   const found = readRelease(project, active.release);

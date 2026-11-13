@@ -31,7 +31,8 @@ import { MODELS_FILE } from '../src/models.mjs';
 import { formatOutdated, outdatedReport } from '../src/outdated.mjs';
 import { readQueue } from '../src/suggestions.mjs';
 import { report as buildReport, render as renderReport, flowOf, flowText } from '../src/report.mjs';
-import { exists } from '../src/util.mjs';
+import { exists, hashFile } from '../src/util.mjs';
+import { toolPath } from '../src/tools.mjs';
 import { formatUpgrade, updateReport, upgrade } from '../src/upgrade.mjs';
 import { validateRelease } from '../src/validate.mjs';
 
@@ -419,12 +420,15 @@ function isoTime(flag, value) {
 
 function hostForRun(id) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new Error('invalid run id; no host selected');
-  // The current release supplies the engine used to read the run's provenance; verify it before the first query.
+  // Use the committed baseline's verified engine to discover the run, independent of the active release.
+  const query = hostRelease(project, { query: true });
+  const trustedTools = releaseTools(query.release, query.dir);
   const active = readActive(project);
   const found = readRelease(project, active.release);
   if (found.missing || found.mismatch || found.release.id !== active.release || found.release.content !== active.content || found.release.lockFingerprint !== active.lockFingerprint) throw new Error('active query engine release is missing or changed');
-  releaseTools(found.release, found.dir);
-  const detail = archonJson(project, ['workflow', 'get', id, '--verbose']);
+  const activeTools = releaseTools(found.release, found.dir);
+  if (!trustedTools.archon || !activeTools.archon || hashFile(toolPath('archon', trustedTools.archon)) !== hashFile(toolPath('archon', activeTools.archon))) throw new Error('active query engine differs from the verified baseline engine; nothing was started');
+  const detail = archonJson(project, ['workflow', 'get', id, '--verbose'], undefined, query.release);
   const artifacts = runArtifacts(detail, id);
   let provenance;
   try { provenance = JSON.parse(fs.readFileSync(path.join(artifacts, 'provenance.json'), 'utf8')); }

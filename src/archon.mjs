@@ -191,7 +191,7 @@ function stopMessage({ signal, id, status }, bin, log) {
 export const STATUS_READ_MS = 60000;
 // Every Archon call here is bounded: killed at the timeout, which fails the call. 120 s by default; status reads pass 60 s,
 // because a read that takes 10 s is healthy on a busy machine (DH-695).
-export const archonJson = (project, args, timeout = 120000) => JSON.parse(run(archonBin(project), [...args, '--json'], { env: archonEnv(), cwd: project, timeout, killSignal: 'SIGKILL' }).stdout);
+export const archonJson = (project, args, timeout = 120000, release) => JSON.parse(run(release ? archonBinFor(release) : archonBin(project), [...args, '--json'], { env: archonEnv(), cwd: project, timeout, killSignal: 'SIGKILL' }).stdout);
 
 // The release a run started on, from its provenance.json, and the surface ledger at the run's baseline commit. A run on
 // another release is checked against that release's installed copy and its baseline ledger; a run on the active release

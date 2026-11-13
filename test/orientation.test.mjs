@@ -11,7 +11,7 @@ import { compareHb, compareVersions, hbId, projectsList, releaseChanges, thisHb,
 import { unknownWhy } from '../src/identity.mjs';
 import { activate } from '../src/project.mjs';
 import { agentSession, clearSession, markOriented, orientation, readsOnly, releaseGate, workflowStep } from '../src/session.mjs';
-import { hashFile, sha256, walk } from '../src/util.mjs';
+import { hashFile, sha256, treeHash, walk } from '../src/util.mjs';
 import { fixtures } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -464,13 +464,25 @@ test('legacy start guidance permits a decision, and another activation requires 
   const script = path.join(project, '.harness/bin/task.mjs');
   const original = fs.readFileSync(script, 'utf8');
   fs.writeFileSync(script, original.replace(/^(#![^\n]*\n)?/, "$1if (process.argv[2] === 'start') { console.log('usage: task.mjs <command>'); process.exit(1); }\n"));
-  const guide = path.join(project, '.agents/skills/hb-guide/SKILL.md');
+  const stale = path.join(project, '.agents/skills/hb-guide/SKILL.md');
+  fs.mkdirSync(path.dirname(stale), { recursive: true });
+  fs.writeFileSync(stale, 'Stale unrelated guidance');
+  const missing = hb('start', '--as', 'claude:coord');
+  assert.notEqual(missing.status, 0);
+  assert.doesNotMatch(missing.stdout, /Stale unrelated guidance/);
+  fs.writeFileSync(script, original);
+  assert.match(hb('task', 'new', 'Unoriented', '--as', 'claude:coord').stderr, /has not read how the harness works/);
+  fs.writeFileSync(script, original.replace(/^(#![^\n]*\n)?/, "$1if (process.argv[2] === 'start') { console.log('usage: task.mjs <command>'); process.exit(1); }\n"));
+  const guide = path.join(project, '.harness/releases/fx-1.0.0/skills/hb-guide/SKILL.md');
   fs.mkdirSync(path.dirname(guide), { recursive: true });
-  fs.writeFileSync(guide, 'Legacy guidance');
+  fs.writeFileSync(guide, '---\nname: hb-guide\n---\nLegacy guidance');
+  const releaseDir = path.join(project, '.harness/releases/fx-1.0.0');
+  fs.writeFileSync(path.join(releaseDir, 'release.json'), JSON.stringify({ skills: { 'hb-guide': {} }, content: treeHash(releaseDir, []) }));
   const start = hb('start', '--as', 'claude:coord');
   assert.equal(start.status, 0, start.stderr);
   assert.match(start.stdout, /active release: fx-1\.0\.0/);
   assert.match(start.stdout, /Legacy guidance/);
+  assert.doesNotMatch(start.stdout, /Stale unrelated guidance/);
   fs.writeFileSync(script, original);
   const decision = hb('task', 'new', 'Legacy decision', '--as', 'claude:coord');
   assert.equal(decision.status, 0, decision.stderr);

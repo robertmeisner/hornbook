@@ -876,13 +876,13 @@ const commands = {
     const res = spawnSync(process.execPath, [script, 'start', ...(opts.as ? ['--as', opts.as] : []), ...(opts['no-fetch'] ? ['--no-fetch'] : []), ...(opts.json ? ['--json'] : [])],
       { cwd: project, encoding: 'utf8', env: { ...process.env, HB_PROJECT: project }, windowsHide: true });
     if (res.status !== 0 && String(res.stdout).startsWith('usage: task.mjs')) {
-      const guide = ['.agents/skills/hb-guide/SKILL.md', '.claude/skills/hb-guide/SKILL.md'].find((p) => exists(path.join(project, p)));
-      if (!guide) throw new Error(`${NO_START}; installed hb-guide is unavailable`);
-      const guidance = fs.readFileSync(path.join(project, guide), 'utf8');
-      if (!guidance.trim()) throw new Error(`${NO_START}; installed hb-guide is empty`);
       const release = readActive(project).release;
       if (!release) throw new Error('active release is unavailable');
-      const message = `active release: ${release}\nThis release has no start screen; read its installed guidance (${guide}):\n${guidance}`;
+      const found = readRelease(project, release);
+      if (!found.release) throw new Error(`${NO_START}; active release ${release} is missing or damaged`);
+      const guidance = readGuide(found.dir);
+      if (!guidance.trim()) throw new Error(`${NO_START}; release hb-guide is empty`);
+      const message = `active release: ${release}\nThis release has no start screen; read its stored guidance:\n${guidance}`;
       if (opts.json) show({ release, guidance: message }); else console.log(message);
       if (opts.as) {
         const session = agentSession();

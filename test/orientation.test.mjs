@@ -478,6 +478,18 @@ test('legacy start guidance permits a decision, and another activation requires 
   fs.writeFileSync(guide, '---\nname: hb-guide\n---\nLegacy guidance');
   const releaseDir = path.join(project, '.harness/releases/fx-1.0.0');
   fs.writeFileSync(path.join(releaseDir, 'release.json'), JSON.stringify({ skills: { 'hb-guide': {} }, content: treeHash(releaseDir, []) }));
+  for (const failure of [
+    "process.kill(process.pid, 'SIGTERM');",
+    "console.error('unrelated failure'); process.exit(1);",
+  ]) {
+    fs.writeFileSync(script, original.replace(/^(#![^\n]*\n)?/, `$1if (process.argv[2] === 'start') { console.log('usage: task.mjs <command>'); ${failure} }\n`));
+    const failed = hb('start', '--as', 'claude:coord');
+    assert.notEqual(failed.status, 0);
+    assert.doesNotMatch(failed.stdout, /Legacy guidance/);
+    fs.writeFileSync(script, original);
+    assert.match(hb('task', 'new', 'Still unoriented', '--as', 'claude:coord').stderr, /has not read how the harness works/);
+  }
+  fs.writeFileSync(script, original.replace(/^(#![^\n]*\n)?/, "$1if (process.argv[2] === 'start') { console.log('usage: task.mjs <command>'); process.exit(1); }\n"));
   const start = hb('start', '--as', 'claude:coord');
   assert.equal(start.status, 0, start.stderr);
   assert.match(start.stdout, /active release: fx-1\.0\.0/);

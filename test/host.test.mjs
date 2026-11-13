@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { verifyRun } from '../src/archon.mjs';
 import { hostRelease, importHost, verifyHost } from '../src/host.mjs';
 import { treeHash, walk } from '../src/util.mjs';
 import { releaseContent, writeLock } from './release-fixture.mjs';
@@ -148,7 +149,7 @@ test('checks and waits use the historical host and refuse altered provenance wit
     return r.stdout.trim();
   };
   git('init', '-q');
-  const install = (id) => {
+  const install = (id, commit = true) => {
     const source = path.join(root, `${id} source`);
     for (const f of ['bin/hb.mjs', 'src/archon.mjs', 'src/util.mjs', 'components/backlog/lib/process-tree.mjs', 'package.json']) {
       fs.mkdirSync(path.dirname(path.join(source, f)), { recursive: true });
@@ -166,8 +167,10 @@ test('checks and waits use the historical host and refuse altered provenance wit
     fs.writeFileSync(path.join(dir, 'release.json'), JSON.stringify(release));
     fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: id, content, lockFingerprint, builder }));
     fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: id, files: {}, preexisting: {}, reused: {} }));
-    git('add', '-f', '.harness/active.json', '.harness/ledger.json');
-    git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', id);
+    if (commit) {
+      git('add', '-f', '.harness/active.json', '.harness/ledger.json');
+      git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', id);
+    }
     return { source, builder, baseline: git('rev-parse', 'HEAD'), lockFingerprint };
   };
   const old = install('old');
@@ -179,7 +182,7 @@ test('checks and waits use the historical host and refuse altered provenance wit
   fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify(provenance));
   const receipt = path.join(artifacts, 'receipt.json');
   fs.writeFileSync(receipt, 'preserved');
-  const detail = { checkout_baseline: { commit: old.baseline }, transcript_path: path.join(root, 'historic artifacts/logs', `${id}.jsonl`) };
+  const detail = { status: 'failed', nodes: [{ nodeId: 'implement', state: 'failed' }], checkout_baseline: { commit: old.baseline }, transcript_path: path.join(root, 'historic artifacts/logs', `${id}.jsonl`) };
   const shim = path.join(root, 'historic-shim.cjs');
   fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) { process.stdout.write(${JSON.stringify(JSON.stringify(detail))}); process.exit(0); }`);
   const env = { ...process.env, HB_HOME: home, NODE_OPTIONS: `--require=${JSON.stringify(shim)}` };
@@ -205,9 +208,9 @@ test('checks and waits use the historical host and refuse altered provenance wit
   assert.equal(fs.readFileSync(receipt, 'utf8'), 'preserved');
   fs.writeFileSync(currentFile, JSON.stringify(current));
   // The current activation may be newer than HEAD and must survive historical checks.
+  install('newer', false);
   const activeFile = path.join(project, '.harness/active.json');
   const activation = fs.readFileSync(activeFile, 'utf8');
-  fs.writeFileSync(activeFile, JSON.stringify({ ...JSON.parse(activation), builder: { changed: true } }));
   const imported = hb('host', 'import', '--check', id, '--path', old.source);
   assert.equal(imported.status, 0, imported.stderr);
   for (const op of ['--check', '--wait']) {
@@ -215,7 +218,18 @@ test('checks and waits use the historical host and refuse altered provenance wit
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /host old/);
   }
-  assert.equal(fs.readFileSync(activeFile, 'utf8'), JSON.stringify({ ...JSON.parse(activation), builder: { changed: true } }));
+  assert.equal(fs.readFileSync(activeFile, 'utf8'), activation);
+  const savedEnv = { HB_HOME: process.env.HB_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS };
+  Object.assign(process.env, env);
+  try {
+    const failed = verifyRun(project, id, 'harness-task');
+    assert.equal(failed.status, 'failed');
+    assert.equal(failed.verdict, 'blocked');
+    assert.equal(failed.provenance.release, 'old');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(artifacts, 'run-record.json'))).verdict, 'blocked');
+  } finally {
+    for (const [key, value] of Object.entries(savedEnv)) value === undefined ? delete process.env[key] : process.env[key] = value;
+  }
   const waiting = spawn(process.execPath, [cli, 'run', '--wait', id, '--as', 'test:me', '--project', project], { env: { ...env, HB_HOST_SIGNAL_TEST: '1' }, windowsHide: true });
   let output = '', errors = '', hostPid;
   waiting.stderr.on('data', (bytes) => { errors += bytes; });

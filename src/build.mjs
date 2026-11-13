@@ -533,9 +533,35 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd)
 }
 
 // guideSources is the test seam for renderGuide: when given, the skill and guide.md are built from its texts, not the builder's documents.
-export async function buildRelease(dir, { bump, outDir, recovery = false, legacy = false, guideSources } = {}) {
-  // Validates first, so a refused build leaves harness.json as it was.
-  if (bump) { loadManifest(dir); bumpVersion(dir, bump); }
+export async function buildRelease(dir, options = {}) {
+  const own = !options.recovery && fs.realpathSync(dir) === fs.realpathSync(builderRoot) && readProjectManifest(dir).name === 'hornbook';
+  const files = ['harness.json', LOCK, '.harness/.gitignore', ...(own ? ['package.json', 'package-lock.json'] : [])];
+  const saved = Object.fromEntries(files.map((f) => [f, exists(path.join(dir, f)) ? fs.readFileSync(path.join(dir, f)) : null]));
+  try {
+    if (options.bump) { loadManifest(dir); bumpVersion(dir, options.bump); }
+    if (own) {
+      const version = readProjectManifest(dir).version;
+      for (const f of ['package.json', 'package-lock.json']) {
+        const file = path.join(dir, f);
+        if (!exists(file)) continue;
+        const data = readJson(file);
+        if (data.version === version && (!data.packages?.[''] || data.packages[''].version === version)) continue;
+        data.version = version;
+        if (data.packages?.['']) data.packages[''].version = version;
+        writeJson(file, data);
+      }
+    }
+    return await buildReleasePrepared(dir, options);
+  } catch (err) {
+    for (const [f, data] of Object.entries(saved)) {
+      if (data !== null) writeFile(path.join(dir, f), data);
+      else fs.rmSync(path.join(dir, f), { force: true });
+    }
+    throw err;
+  }
+}
+
+async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = false, guideSources } = {}) {
   const { manifest, lock, diff } = await lockProject(dir, { write: !recovery });
   const limits = resolveLimits(manifest.limits);
   const id = releaseId(manifest);

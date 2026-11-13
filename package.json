@@ -1,10 +1,14 @@
 {
   "name": "hornbook",
-  "version": "0.8.0",
+  "version": "0.12.129",
   "description": "Builds versioned, locally installable AI coding harnesses from remote and local components.",
   "type": "module",
-  "bin": { "hb": "bin/hb.mjs" },
-  "engines": { "node": ">=22" },
+  "bin": {
+    "hb": "bin/hb.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "test": "node test/run-suite.mjs"
   },

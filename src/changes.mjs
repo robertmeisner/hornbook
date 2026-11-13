@@ -279,8 +279,8 @@ export function changesText(c) {
 // source fingerprint of everything a release takes from it (src/identity.mjs): what a release records as its builder.
 export function thisHb() {
   try {
-    const { version, fingerprint, revision, source } = builderIdentity();
-    return { version, fingerprint, revision, source };
+    const { version, fingerprint, revision, source, sourceContent } = builderIdentity();
+    return { version, fingerprint, revision, source, sourceContent };
   } catch { return { version: null, fingerprint: null, revision: null, source: null }; } // a copy without package.json: unknown
 }
 
@@ -361,7 +361,7 @@ export function touchProject(project, { env = process.env, me = thisHb(), now = 
     const identity = identityOf(project);
     const projects = (Array.isArray(list.projects) ? list.projects : []).filter((p) => p.identity !== identity);
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    writeJsonAtomic(file, { projects: [...projects, { identity, path: path.resolve(project), hb: { version: me.version, fingerprint: me.fingerprint, source: me.source }, release: active.release, builder: active.builder ?? null, activatedBy: active.activatedBy ?? null, at: now }] });
+    writeJsonAtomic(file, { projects: [...projects, { identity, path: path.resolve(project), hb: { version: me.version, fingerprint: me.fingerprint, source: me.source, sourceContent: me.sourceContent }, release: active.release, builder: active.builder ?? null, activatedBy: active.activatedBy ?? null, at: now }] });
     return null;
   } catch (e) { return `cannot record this project in ${file}: ${e.message.split('\n')[0]}`; }
 }

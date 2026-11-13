@@ -810,6 +810,8 @@ test('own release prepares one version and remains current after its inputs are 
   const { install: installOwn } = await import(new URL(`file://${own}/src/project.mjs`));
   installOwn(own, built.dir);
   sh(own, 'add', '.'); sh(own, 'commit', '-qm', 'activate');
+  const doctorCli = spawnSync(process.execPath, [path.join(own, 'bin/hb.mjs'), 'doctor', '--project', own], { cwd: own, encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_HOME: path.join(tmp, 'hb-home') } });
+  assert.match(doctorCli.stdout, /versions:.*; the same/);
   const before = snapshot(own, ['harness.json', 'package.json', 'package-lock.json']);
   const result = await upgrade(own, { locked: true, bump: 'patch', validate: () => { throw new Error('unexpected validation'); } });
   assert.equal(result.upToDate, true);

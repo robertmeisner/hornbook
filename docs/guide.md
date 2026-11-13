@@ -1622,3 +1622,9 @@ For coordinator delivery and recovery, see the [coordinator playbook](../compone
 ### Agent guidance after an update
 
 Start with `hb guide` or the installed `.agents/skills/hb-guide/SKILL.md` or `.claude/skills/hb-guide/SKILL.md`. Coordinators can read `.agents/skills/hb-delivery/coordinator-playbook.md` (Codex) or `.claude/skills/hb-delivery/skills/hb-delivery/coordinator-playbook.md` (Claude) for delivery and recovery. When the prior version is known, `hb diff .harness/releases/<previous> .harness/releases/<current> --json` compares available stored guidance copies along the activation sequence. Copies are unverified and may have been rebuilt; treat history as incomplete, not as proof of release-time changes. Read the current guide and available history if the previous version or documents are unavailable. Normal sessions need not load the accumulated history.
+
+### Yielded commands
+
+When a command yields, retain its complete result and command, session or cell handle. Use the host continuation facility until a terminal result or reported interruption or failure. Pending alone is not failure or a reason to duplicate work; actual timeouts and refusals still apply.
+
+For example, in Codex, retain the whole `exec_command` result, including its output and `session_id`. If it reports a session, pass that `session_id` to `write_stdin` and retain each result until it exits. If an outer exec cell yields a cell ID, use that ID with its documented `wait` operation instead. These are host-specific facilities; other hosts can name them differently.

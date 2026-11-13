@@ -25,6 +25,9 @@ const nodes = (src) => ({
 });
 
 const SHARED = [
+  'retain the complete result and any command, session or cell handle',
+  'host continuation facility',
+  'pending alone is not failure or a reason to duplicate work',
   'a time or speed finding never justifies removing or weakening an assertion or a case',
   'make the test faster instead',
   'closest to your change',

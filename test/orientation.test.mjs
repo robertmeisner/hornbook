@@ -492,7 +492,8 @@ test('legacy start guidance permits a decision, and another activation requires 
     fs.writeFileSync(script, original);
     assert.match(hb('task', 'new', 'Still unoriented', '--as', 'claude:coord').stderr, /has not read how the harness works/);
   }
-  fs.writeFileSync(script, original.replace(/^(#![^\n]*\n)?/, `$1if (process.argv[2] === 'start') { ${usage} process.exit(1); }\n`));
+  const crlfLegacy = original.replace(/const HELP = `(usage: task\.mjs <command> \[args\][^`]*?)`;/, `$&\nif (process.argv[2] === 'start') { console.log(HELP); process.exit(1); }`).replace(/\r?\n/g, '\r\n');
+  fs.writeFileSync(script, crlfLegacy);
   const start = hb('start', '--as', 'claude:coord');
   assert.equal(start.status, 0, start.stderr);
   assert.match(start.stdout, /active release: fx-1\.0\.0/);

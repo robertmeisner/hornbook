@@ -101,6 +101,14 @@ test('current CLI records a historical failed task with committed and uncommitte
       return detail;
     } };
     assert.throws(() => verifyRun(project, id, 'harness-task', { recovery }), /binding invalidated/);
+    let boundaries = 0;
+    const partial = { read: () => detail, verify() {
+      if (++boundaries === 2) throw Object.assign(new Error('binding invalidated; inspect completed writes'), { recoveryBinding: true });
+    } };
+    assert.throws(() => verifyRun(project, id, 'harness-task', { recovery: partial }), /inspect completed writes/);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(art, 'run-record.json'))).run, id);
+    assert.equal(fs.readFileSync(path.join(project, '.harness/runs.jsonl'), 'utf8'), before);
+    fs.rmSync(path.join(art, 'run-record.json'));
   } finally { if (previousHome === undefined) delete process.env.HB_HOME; else process.env.HB_HOME = previousHome; }
   assert.equal(fs.readFileSync(path.join(project, '.harness/runs.jsonl'), 'utf8'), before);
   assert.equal(fs.existsSync(path.join(art, 'run-record.json')), false);

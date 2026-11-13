@@ -41,6 +41,13 @@ test('coverage of a finding invalidated by a scope change is dropped, not refuse
   const source = task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'review').at(-1).receipt;
   task(project, ['scope-change', 'DH-1', '--reason', 'changed', '--channel', 'chat: yes'], { as: 'human:robert' });
   const repaired = commitOnTaskBranch(project, 'DH-1');
+  const entry = (node, coverage) => ({ type: 'recheck', task: 'DH-1', actor: { id: `archon:stale:${node}`, kind: 'agent', host: 'archon', session: 'stale', model: 'unknown' }, role: 'reviewer', run: 'stale', node, subject: 'code', head: repaired, findings: [], coverage });
+  const valid = { receipt: `${source}#F1`, finding: 'F1', result: 'resolved' };
+  const invalid = { receipt: `${source}#NOT_A_FINDING`, finding: 'NOT_A_FINDING', result: 'resolved' };
+  const before = git(project, 'rev-parse', 'origin/hb/backlog');
+  const batch = { receipts: [entry('one', [valid]), entry('two', [invalid])] };
+  assert.throws(() => task(project, ['record-batch', '--file', writeJsonFile(t, 'stale-batch.json', batch)], { as: 'claude:coord' }), /unknown code finding/);
+  assert.equal(git(project, 'rev-parse', 'origin/hb/backlog'), before);
   const out = task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'stale.json', { subject: 'code', head: repaired, findings: [], coverage: [{ receipt: source, finding: 'F1', result: 'resolved' }] })], { as: 'claude:reviewer' });
   assert.doesNotMatch(String(out), /unknown code finding/);
   const recorded = task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'recheck').at(-1);

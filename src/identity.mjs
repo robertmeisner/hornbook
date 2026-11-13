@@ -54,6 +54,7 @@ function compute() {
     fingerprint: treeHash(builderRoot, listed(['bin', 'src', 'package.json'])),
     hostFingerprint: treeHash(builderRoot, listed(CODE)),
     revision: clean ? head.stdout.trim() : null,
+    sourceContent: treeHash(builderRoot, listed(SOURCE)),
     source: ids?.ok ? `git:${sha256(ids.stdout)}` : `files:${treeHash(builderRoot, listed(SOURCE))}`,
   };
 }
@@ -68,7 +69,7 @@ export function builderIdentity() {
   let cache = {};
   try { cache = readJson(file, {}); } catch { cache = {}; }
   const hit = cache[builderRoot];
-  const identity = hit?.stamp === stamp && hit.identity?.version && hit.identity.source ? hit.identity : compute();
+  const identity = hit?.stamp === stamp && hit.identity?.version && hit.identity.source && hit.identity.sourceContent ? hit.identity : compute();
   if (identity !== hit?.identity) {
     try { fs.mkdirSync(path.dirname(file), { recursive: true }); writeJsonAtomic(file, { ...cache, [builderRoot]: { stamp, identity } }); } catch { /* the next process computes it again */ }
   }
@@ -96,11 +97,13 @@ const fromCommit = (b) => !!b.revision && !String(b.source ?? '').startsWith('fi
 // own repository, where both were built from committed files.
 export function compareHb(me, built, repo = builderRoot) {
   if (!built?.version || !me?.version) return 'unknown';
-  // A release recorded before the source was is compared by its code alone.
+  // A legacy code fingerprint cannot prove that the release's other source files match.
   const id = (b) => (built.source ? b.source : b.fingerprint);
-  if (id(built) && id(built) === id(me)) return 'same';
+  if ((!me.source || built.source) && id(built) && id(built) === id(me)) return 'same';
   const v = compareVersions(me.version, built.version);
   if (v) return v > 0 ? 'newer' : 'older';
+  if (me.source && !built.source) return 'unknown';
+  if (built.sourceContent && me.sourceContent && built.sourceContent === me.sourceContent) return 'same';
   if (fromCommit(me) && fromCommit(built) && me.revision !== built.revision) {
     if (git(repo, 'merge-base', '--is-ancestor', built.revision, me.revision).ok) return 'newer';
     if (git(repo, 'merge-base', '--is-ancestor', me.revision, built.revision).ok) return 'older';
@@ -111,6 +114,7 @@ export function compareHb(me, built, repo = builderRoot) {
 // Why compareHb said 'unknown' for two hbs of the same version, as it is in this case.
 export function unknownWhy(me, built, repo = builderRoot) {
   const at = `the same version ${me.version} with other content`;
+  if (!built.source && me.source) return `${at}, and the release records only a code fingerprint, not its complete source`;
   if (!fromCommit(me) || !fromCommit(built)) return `${at}, and ${fromCommit(me) ? 'the hb that built the release' : 'this hb'} ran from files git has not committed (or without git), so there is no commit to compare`;
   if (me.revision === built.revision) return `${at} on the same commit ${me.revision.slice(0, 12)} (files git does not track differ)`;
   if (!git(repo, 'cat-file', '-e', `${built.revision}^{commit}`).ok) return `${at}, and this hb's repository does not have commit ${built.revision.slice(0, 12)} that built the release (a shallow clone, or a commit made in another clone)`;

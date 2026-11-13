@@ -8,7 +8,7 @@ import { builderIdentity, builderRoot, compareHb, hbId } from './identity.mjs';
 
 // The hb that activates: version, code fingerprint, commit and source; null when it cannot be told (a copy without
 // package.json).
-const activatingHb = () => { try { const { version, fingerprint, revision, source } = builderIdentity(); return { version, fingerprint, revision, source }; } catch { return null; } };
+const activatingHb = () => { try { const { version, fingerprint, revision, source, sourceContent } = builderIdentity(); return { version, fingerprint, revision, source, sourceContent }; } catch { return null; } };
 
 const stateDir = (p) => path.join(p, '.harness');
 const releasesDir = (p) => path.join(stateDir(p), 'releases');

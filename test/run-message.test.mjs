@@ -231,7 +231,7 @@ test('#1 the file route gives Archon two lines and the full message from a file,
   assert.ok(call.length >= 100000, `${call.length}`);
   const bytes = Buffer.from(call.bytes, 'base64').toString('utf8');
   assert.ok(bytes.includes(marker));
-  for (const label of ['Paths (the only files and folders this task may change):', 'Permissions (what this task may do beyond editing its paths and running the project\'s checks):', 'Environment (where the acceptance checks run):', 'Dependencies:']) assert.ok(bytes.includes(label), label);
+  for (const label of ['Paths (planning and ownership guidance):', 'Permissions (additional authority beyond ordinary local implementation):', 'Environment (where the acceptance checks run):', 'Dependencies:']) assert.ok(bytes.includes(label), label);
   const input = bytes.match(/\nRun input: (?:\d+ notes?, encoded for the workflow steps: )?([A-Za-z0-9+/=]+)(?=\n\nClaim baseline: )/);
   assert.ok(input, 'the full message carries the run input');
   assert.deepEqual(JSON.parse(Buffer.from(input[1], 'base64').toString('utf8')), ['original words']);
@@ -410,6 +410,18 @@ test('#4 the built workflows read the whole run message and keep their gates', a
   const promptIds = blocks(task).map((b) => b.id).filter((id) => /^(plan|design-review|implement|review|fix)(-r\d+)?$/.test(id));
   for (const id of promptIds) assert.ok(block(task, id).includes(READ_ALL), `the ${id} prompt reads the whole task`);
   for (const id of ['implement', 'review-r1', 'review-r2', 'review-r3', 'fix-r1', 'fix-r2', 'fix-r3']) assert.ok(promptIds.includes(id), `${id} is a prompt node`);
+  const implement = block(task, 'implement');
+  const input = taskRunMessage({ id: 'DH-59', version: VERSION, title: 'T',
+    sections: { description: 'D', scope: 'Keep scope', excluded: 'No publication', acceptance: [{ text: 'A' }], dod: [], plan: 'P' },
+    meta: { paths: ['src/a.mjs'], permissions: 'none' } }, { batchBaseline: 'b'.repeat(40), integration: 'main' });
+  assert.ok(input.includes('Paths (planning and ownership guidance):\n- src/a.mjs'));
+  assert.ok(input.includes('Permissions (additional authority beyond ordinary local implementation): none'));
+  assert.ok(input.includes('Scope:\nKeep scope'));
+  assert.ok(input.includes('Excluded:\nNo publication'));
+  assert.match(implement, /When additional touched paths become known[\s\S]*path-ownership[\s\S]*Proceed on clear or shared[\s\S]*blocked, unavailable or unknown/);
+  assert.match(implement, /Scope, Excluded, read-only roles and restrictions on secrets/);
+  assert.ok('Paths (planning and ownership guidance):'.length + 'Permissions (additional authority beyond ordinary local implementation):'.length <=
+    'Paths (the only files and folders this task may change):'.length + "Permissions (what this task may do beyond editing its paths and running the project's checks):".length);
   // This release has no plan or design-review node (commit a4304ae7 removed them); if one returns, the check above covers it.
   for (const id of ['plan', 'design-review']) assert.equal(promptIds.includes(id), false, `${id} is not in this release`);
   // The selftest fails a required check and rejects a structured output when the message says so.
@@ -670,9 +682,9 @@ Review range: origin/main...HEAD
 Outcome:
 do the thing
 
-Paths (the only files and folders this task may change): none
+Paths (planning and ownership guidance): none
 
-Permissions (what this task may do beyond editing its paths and running the project's checks): none
+Permissions (additional authority beyond ordinary local implementation): none
 
 Environment (where the acceptance checks run): none
 
@@ -718,8 +730,8 @@ test('#12 the four new blocks sit between Excluded and Acceptance criteria, with
   const end = message.indexOf('Acceptance criteria:');
   assert.ok(start >= 0 && end > start);
   const middle = message.slice(start, end);
-  assert.ok(middle.includes('Paths (the only files and folders this task may change):\n- src/a.mjs\n- docs/b.md'));
-  assert.ok(middle.includes("Permissions (what this task may do beyond editing its paths and running the project's checks): Local edits only."));
+  assert.ok(middle.includes('Paths (planning and ownership guidance):\n- src/a.mjs\n- docs/b.md'));
+  assert.ok(middle.includes("Permissions (additional authority beyond ordinary local implementation): Local edits only."));
   assert.ok(middle.includes('Environment (where the acceptance checks run): Local Node 22.'));
   assert.ok(middle.includes('Dependencies: DH-1, DH-2'));
   const order = ['Paths (', 'Permissions (', 'Environment (', 'Dependencies:'].map((l) => middle.indexOf(l));
@@ -730,6 +742,6 @@ test('#12 the four new blocks sit between Excluded and Acceptance criteria, with
   assert.deepEqual(at, [...at].sort((a, b) => a - b));
   for (const meta of [{}, { paths: [], permissions: '', environment: '', dependencies: [] }]) {
     const none = taskRunMessage({ id: 'DH-59', version: VERSION, title: 'T', sections, meta }, { batchBaseline: 'b'.repeat(40), integration: 'main' });
-    assert.match(none, /Paths \(the only files and folders this task may change\): none\n\nPermissions \(what this task may do beyond editing its paths and running the project's checks\): none\n\nEnvironment \(where the acceptance checks run\): none\n\nDependencies: none/);
+    assert.match(none, /Paths \(planning and ownership guidance\): none\n\nPermissions \(additional authority beyond ordinary local implementation\): none\n\nEnvironment \(where the acceptance checks run\): none\n\nDependencies: none/);
   }
 });

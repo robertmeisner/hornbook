@@ -215,6 +215,9 @@ export function openQuestions(task) {
     .filter(([, mark]) => mark === ' ').map(([, , text]) => ({ text, material: /^material:/i.test(text) }));
 }
 
+// How to settle an open owner question: Open Questions is not normative, so the ticked decision saves without a new version.
+export const settleLine = (id) => `write the decision on the question's line in the task file under backlog/tasks/ in the backlog checkout, tick it and run hb task save ${id} --as the owner or PO; no new version is made`;
+
 // Any comment shaped like a section marker, defined or not, and a line that is one such comment and nothing else.
 const MARKER = /<!--\s*([^>]*?)\s*:\s*(BEGIN|END)\s*-->/gi;
 const LONE = new RegExp(`^${MARKER.source}$`, 'i');

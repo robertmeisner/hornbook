@@ -1,19 +1,19 @@
 name: harness-task
 description: Implement the approved task, check, then review, fix and re-review in a bounded loop, final gate. Use for substantive repository changes; not for questions.
 provider: claude
-model: deepseek-flash
+model: sonnet
 effort: high
 nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.133 530e569bd6ae90fc9dead92a7e2bcd2b516d08d7ec3f02e23ebe6ecb16080cde
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.134 3d37cabd3f146085fec1aeab378d48b5d590f66d67100af3e5ee018ab6776ddf
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-task "$ARGUMENTS"
       node .archon/workflows/harness/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 
   - id: implement
     provider: claude
-    model: "deepseek-flash"
+    model: "sonnet"
     depends_on: [provenance]
     loop:
       fresh_context: false
@@ -191,7 +191,7 @@ nodes:
   - id: review-r1
     depends_on: [review-head-r1]
     provider: claude
-    model: "deepseek-flash"
+    model: "sonnet"
     effort: high
     context: fresh
     mutates_checkout: false
@@ -316,7 +316,7 @@ nodes:
   - id: fix-r1
     depends_on: [save-review-r1]
     provider: claude
-    model: "deepseek-flash"
+    model: "sonnet"
     effort: high
     when: "$save-review-r1.output == 'fix'"
     context: { resume: implement }
@@ -398,7 +398,7 @@ nodes:
   - id: review-r2
     depends_on: [review-head-r2]
     provider: claude
-    model: "deepseek-flash"
+    model: "sonnet"
     effort: high
     context: { resume: review-r1 }
     mutates_checkout: false
@@ -523,7 +523,7 @@ nodes:
   - id: fix-r2
     depends_on: [save-review-r2]
     provider: claude
-    model: "deepseek-flash"
+    model: "sonnet"
     effort: high
     when: "$save-review-r2.output == 'fix'"
     context: { resume: implement }
@@ -605,7 +605,7 @@ nodes:
   - id: review-r3
     depends_on: [review-head-r3]
     provider: claude
-    model: "deepseek-flash"
+    model: "sonnet"
     effort: high
     context: { resume: review-r2 }
     mutates_checkout: false
@@ -730,7 +730,7 @@ nodes:
   - id: fix-r3
     depends_on: [save-review-r3]
     provider: claude
-    model: "deepseek-flash"
+    model: "sonnet"
     effort: high
     when: "$save-review-r3.output == 'fix'"
     context: { resume: implement }
@@ -812,7 +812,7 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/harness/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final 15
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.133 530e569bd6ae90fc9dead92a7e2bcd2b516d08d7ec3f02e23ebe6ecb16080cde
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.134 3d37cabd3f146085fec1aeab378d48b5d590f66d67100af3e5ee018ab6776ddf
       node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse

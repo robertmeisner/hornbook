@@ -1,6 +1,6 @@
 {
   "name": "hornbook",
-  "version": "0.12.133",
+  "version": "0.12.134",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -11,7 +11,7 @@
   },
   "archon": {
     "provider": "claude",
-    "model": "deepseek-flash",
+    "model": "sonnet",
     "effort": "high"
   },
   "components": {
@@ -24,7 +24,7 @@
     "file_to": "project",
     "suggestions": "keep"
   },
-  "modelSet": "deepseek-only",
+  "modelSet": "sonnet-only",
   "jev": true,
   "limits": {
     "dayTokens": 4000000000,

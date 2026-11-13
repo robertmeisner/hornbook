@@ -101,4 +101,63 @@ describe('backlog authority and pauses', () => {
     assert.ok(files.includes('tasks/dh-1 - Renamed.md'));
     assert.ok(!files.includes(`tasks/${old}`));
   });
+
+  describe('delegation feedback and coordinators', () => {
+    const delegate = (project, scope, who, as) => task(project, ['delegate', scope, '--role', 'coordinator', '--delegate', who, '--channel', 'chat: delegate', '--json'], { as });
+    const coordinators = (project, id) => task(project, ['show', id, '--json']).coordinators;
+    const twoTasks = () => {
+      const { project } = fixtures.tasks(2);
+      refine(project, 'DH-1', 'claude:coord', { coordinator: 'human:lead' });
+      return project;
+    };
+
+    test('an agent delegation is recorded, reported as granting no authority, and lists no coordinator', () => {
+      const project = twoTasks();
+      const r = delegate(project, 'DH-1', 'codex:deputy', 'claude:coord');
+      assert.equal(r.effective, false);
+      assert.deepEqual(r.tasks, []);
+      assert.match(r.route, /as human:<holder>.*appoint-coordinator/);
+      const text = task(project, ['delegate', 'DH-1', '--role', 'coordinator', '--delegate', 'codex:deputy', '--channel', 'chat: again'], { as: 'claude:coord' });
+      assert.match(text, /recorded delegation for DH-1, but it grants no authority.*hb task delegate DH-1.*appoint-coordinator/);
+      assert.deepEqual(coordinators(project, 'DH-1'), []);
+    });
+
+    test('the coordinator person delegating for a task or for * lists the delegate for that task only', () => {
+      const project = twoTasks();
+      const r = delegate(project, 'DH-1', 'codex:deputy', 'human:lead');
+      assert.deepEqual([r.effective, r.tasks], [true, ['DH-1']]);
+      assert.deepEqual(coordinators(project, 'DH-1'), ['codex:deputy']);
+      assert.deepEqual(coordinators(project, 'DH-2'), [], 'a delegation for another task adds nothing');
+      const wide = delegate(project, '*', 'codex:wide', 'human:lead');
+      assert.deepEqual([wide.effective, wide.tasks], [true, ['DH-1']], 'only the task whose coordinator is the delegating person');
+      assert.match(task(project, ['delegate', '*', '--role', 'coordinator', '--delegate', 'codex:wide', '--channel', 'x'], { as: 'human:lead' }), /effective.*DH-1.*applies only to the tasks where the delegating person holds the role/);
+      assert.deepEqual(coordinators(project, 'DH-1').sort(), ['codex:deputy', 'codex:wide']);
+      assert.deepEqual(coordinators(project, 'DH-2'), []);
+    });
+
+    test('a delegation by a person who does not hold the role is reported ineffective and lists nothing', () => {
+      const project = twoTasks();
+      const r = delegate(project, 'DH-1', 'codex:deputy', 'human:mallory');
+      assert.deepEqual([r.effective, r.tasks], [false, []]);
+      const wide = delegate(project, '*', 'codex:deputy', 'human:mallory');
+      assert.deepEqual([wide.effective, wide.tasks], [false, []]);
+      assert.deepEqual(coordinators(project, 'DH-1'), []);
+    });
+
+    test('an owner-backed appointment still appears in coordinators', () => {
+      const project = twoTasks();
+      task(project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', 'codex:deputy', '--channel', 'chat: delegated'], { as: 'human:robert' });
+      task(project, ['appoint-coordinator', 'DH-1', '--delegate', 'codex:deputy', '--channel', 'chat: appointed'], { as: 'codex:deputy' });
+      assert.deepEqual(coordinators(project, 'DH-1'), ['codex:deputy']);
+      assert.deepEqual(coordinators(project, 'DH-2'), []);
+    });
+
+    test('the effect of a po or owner delegation is reported too', () => {
+      const { project } = fixtures.tasks(1);
+      const r = task(project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', 'codex:x', '--channel', 'c', '--json'], { as: 'human:robert' });
+      assert.deepEqual([r.effective, r.tasks], [true, ['DH-1']]);
+      const bad = task(project, ['delegate', 'DH-1', '--role', 'po', '--delegate', 'codex:x', '--channel', 'c', '--json'], { as: 'claude:coord' });
+      assert.equal(bad.effective, false);
+    });
+  });
 });

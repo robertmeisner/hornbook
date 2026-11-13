@@ -803,7 +803,7 @@ test('own release prepares one version and remains current after its inputs are 
   assert.equal(release.builder.version, '1.2.3');
   assert.equal(readJson(path.join(own, 'package.json')).version, '1.2.3');
   assert.equal(readJson(path.join(own, 'package-lock.json')).packages[''].version, '1.2.3');
-  assert.match(execFileSync(process.execPath, [path.join(own, 'bin/hb.mjs'), '--version'], { cwd: own, encoding: 'utf8' }), /^hb 1\.2\.3 /);
+  assert.match(execFileSync(process.execPath, [path.join(own, 'bin/hb.mjs'), '--version'], { cwd: own, encoding: 'utf8', windowsHide: true }), /^hb 1\.2\.3 /);
   const { importHost } = await import(new URL(`file://${own}/src/host.mjs`));
   const host = importHost(own, release.builder);
   assert.equal(readJson(path.join(host, 'package.json')).version, '1.2.3');

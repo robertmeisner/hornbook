@@ -229,9 +229,27 @@ export function stepLine(s) {
   return `${head}: shell ${c.shell}, rewritten ${c.rewritten}, piped ${c.piped} (rewritten part ${c.rewrittenPart}, of which partly ${c.partly}; raw ${c.raw}${align}), unmatched hook ${c.unmatchedHook}, skills ${c.skills.length ? c.skills.join(', ') : 'none'}${other}.`;
 }
 
+// The branch Archon makes workflow worktrees from.
+const baseBranch = (project) => git(project, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD').stdout.trim()
+  || (git(project, 'rev-parse', '--verify', 'origin/main').ok ? 'origin/main' : '');
+
+// Claude workflow steps name these plugins, and a worktree sees only what is on the base branch, so a folder that is
+// not committed and pushed makes the step fail instead of running unguarded. pushState reports a missing remote.
+export function workflowPluginWarnings(project, release) {
+  const listed = release.archon?.workflowPlugins ?? [];
+  const base = listed.length ? baseBranch(project) : '';
+  if (!base) return [];
+  return listed.flatMap((id) => {
+    const dir = release.plugins.find((p) => p.id === id)?.dir;
+    if (!dir) return [];
+    const tree = git(project, 'ls-tree', '-r', '--name-only', base, '--', `.claude/skills/${dir}/`);
+    if (!tree.ok) return []; // a base ref that cannot be read is reported by pushState
+    return tree.stdout.trim() ? [] : [`workflow plugin ${id} is not on ${base}: commit and push .claude/skills/${dir}; Claude workflow steps run in worktrees made from ${base} and fail with "Claude plugin not installed"`];
+  });
+}
+
 function pushState(project, id) {
-  const base = git(project, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD').stdout.trim()
-    || (git(project, 'rev-parse', '--verify', 'origin/main').ok ? 'origin/main' : '');
+  const base = baseBranch(project);
   if (!base) return 'no git remote: worktree runs need one (or --no-worktree)';
   const shown = git(project, 'show', `${base}:.harness/ledger.json`);
   if (!shown.ok) return `not pushed: ${base} has no ledger`;
@@ -559,6 +577,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
     return report;
   }
   const release = readJson(path.join(releasePath(project, active.release), 'release.json'));
+  report.warnings.push(...workflowPluginWarnings(project, release));
   const checks = readJson(path.join(releasePath(project, active.release), 'archon/harness/.shared/checks.json'), {});
   if (!Object.keys(checks).length) report.warnings.push('set checks in harness.json');
   // An edit of checks or modelSet in harness.json reaches the workflows only in a new release.

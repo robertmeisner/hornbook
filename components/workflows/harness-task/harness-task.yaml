@@ -104,6 +104,7 @@ nodes:
           hb_resume: previous
           mutates_checkout: false
           systemPrompt: {{policy}}
+          #hb-claude plugins: {{workflowPlugins}}
           output_format:
             type: object
             properties:
@@ -185,6 +186,7 @@ nodes:
           depends_on: [save-review]
           when: "$save-review.output == 'fix'"
           context: { resume: implement }
+          #hb-claude plugins: {{workflowPlugins}}
           prompt: |
             Task: $ARTIFACTS_DIR/message.md is the task as hb passed it. Read all of it before you act. If one read is refused or cut short, read it in consecutive line ranges until you reach its last line. If a line is shown shortened, read that line in full another way, for example with a shell command. Do not work from part of it.
 

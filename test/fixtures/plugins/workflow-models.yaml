@@ -1,0 +1,5 @@
+# The mixed fixture: one AI node of each workflow on Codex, the rest on Claude.
+default: claude/opus high
+draft: codex/gpt-6.1-sol high
+review: codex/gpt-6.1-sol high
+propose: codex/gpt-6.1-sol high

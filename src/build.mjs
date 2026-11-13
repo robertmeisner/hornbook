@@ -506,6 +506,8 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd)
       .filter((l) => !(jev ? /^[ \t]*#hb-nojev\b/.test(l) : /^[ \t]*#hb-jev\b/.test(l)))
       .map((l) => l.replace(/^([ \t]*)#hb-(?:jev|nojev)\b[ \t]+/, '$1'))
       .join('\n');
+    // No listed plugin: the lines go before the #hb-claude rendering, so a project without any renders as if they never existed.
+    if (tokens.workflowPlugins === '[]') source = source.replace(/^[ \t]*#hb-claude plugins:.*\n/gm, '');
     if (models) {
       const fb = sessionFallback(source, models[name(f)]);
       source = applyModels(fb.text, models[name(f)], provider);
@@ -530,6 +532,17 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd)
     writeFile(path.join(dir, f), text);
   }
   return { gates, models, sessions, sessionFallbacks, descriptions };
+}
+
+// archon.workflowPlugins names plugin components; the ones Claude workflow steps load are those enabled and built for Claude.
+function resolveWorkflowPlugins(manifest, plugins) {
+  const given = manifest.archon.workflowPlugins ?? [];
+  if (!Array.isArray(given)) throw new Error('archon.workflowPlugins must be an array of plugin component ids');
+  const listed = [...new Set(given)];
+  for (const id of listed) {
+    if (manifest.components[id]?.kind !== 'plugin') throw new Error(`archon.workflowPlugins: ${JSON.stringify(id)} is not a component of kind plugin`);
+  }
+  return listed.flatMap((id) => plugins.filter((p) => p.id === id));
 }
 
 // guideSources is the test seam for renderGuide: when given, the skill and guide.md are built from its texts, not the builder's documents.
@@ -620,6 +633,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
       policy = fs.readFileSync(path.join(content.root, 'policy.md'), 'utf8').replace(/\r\n/g, '\n');
     }
   }
+  const workflowPlugins = resolveWorkflowPlugins(manifest, plugins);
   for (const line of manifest.policy?.append ?? []) policy += `\n${line}\n`;
   if (!policy) throw new Error('a policy component is required');
   writeFile(path.join(tmp, 'policy.md'), policy);
@@ -677,6 +691,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
     });
     ({ gates, models, sessions, sessionFallbacks, descriptions } = renderWorkflows(manifest, tmp, {
       provider: manifest.archon.provider, model: manifest.archon.model, effort: manifest.archon.effort,
+      workflowPlugins: `[${workflowPlugins.map((p) => JSON.stringify(`${p.name}@skills-dir`)).join(', ')}]`,
       implementMaxTries: manifest.implementMaxTries ?? 20, releaseId: id, coreDigest: coreDigest(tmp), policy: JSON.stringify(policy),
     }, mapping, agents, limits.stepUsd));
   }
@@ -703,11 +718,13 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   writeJson(path.join(tmp, LOCK), lock);
   const costsFile = path.join(builderRoot, 'docs/costs.md');
   const estimate = estimateFromCosts(exists(costsFile) ? fs.readFileSync(costsFile, 'utf8') : '');
+  // Recorded only where the project (or its profile) sets the key, so other projects' release.json stays as it was.
+  const archon = manifest.archon.workflowPlugins === undefined ? manifest.archon : { ...manifest.archon, workflowPlugins: workflowPlugins.map((p) => p.id) };
   writeJson(path.join(tmp, 'release.json'), {
     id, name: manifest.name, version: manifest.version, content, lockFingerprint: lock.fingerprint, builder,
     components, plugins, skills, tools, gates, sessions, sessionFallbacks, agents, backlog,
     improvement: manifest.improvement ?? null, jev, estimate,
-    archon: models ? { ...manifest.archon, models, modelSource, providers: [...new Set([manifest.archon.provider, ...Object.values(models).flatMap((w) => Object.values(w).map((m) => m.provider))])] } : manifest.archon,
+    archon: models ? { ...archon, models, modelSource, providers: [...new Set([manifest.archon.provider, ...Object.values(models).flatMap((w) => Object.values(w).map((m) => m.provider))])] } : archon,
   });
   const source = { ...(modelSource && { modelSource }), ...(modelSetIgnored && { modelSetIgnored }) };
   if (exists(out)) {

@@ -332,10 +332,9 @@ function archonPin(project) {
 }
 
 function gitRepo(dir) {
-  const quiet = { cwd: dir, encoding: 'utf8', windowsHide: true };
-  spawnSync('git', ['init', '-q', '-b', 'main'], quiet);
-  spawnSync('git', ['add', '-A'], quiet);
-  spawnSync('git', ['-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid', 'commit', '-q', '-m', 'probe fixture'], quiet);
+  spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: dir, encoding: 'utf8', windowsHide: true });
+  spawnSync('git', ['add', '-A'], { cwd: dir, encoding: 'utf8', windowsHide: true });
+  spawnSync('git', ['-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid', 'commit', '-q', '-m', 'probe fixture'], { cwd: dir, encoding: 'utf8', windowsHide: true });
 }
 
 function firstLines(text, n = 1) {

@@ -140,10 +140,10 @@ test('the history file is ignored by git', () => {
   const dir = project('ignore');
   fs.writeFileSync(path.join(dir, '.gitignore'), HARNESS_GITIGNORE);
   fs.writeFileSync(path.join(dir, 'keep.txt'), 'keep\n');
-  assert.equal(spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: dir }).status, 0);
+  assert.equal(spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: dir, windowsHide: true }).status, 0);
   fs.mkdirSync(path.join(dir, '.harness'), { recursive: true });
   fs.writeFileSync(path.join(dir, '.harness/probe-history.jsonl'), `${JSON.stringify(line())}\n`);
-  const res = spawnSync('git', ['check-ignore', HISTORY_FILE], { cwd: dir, encoding: 'utf8' });
+  const res = spawnSync('git', ['check-ignore', HISTORY_FILE], { cwd: dir, encoding: 'utf8', windowsHide: true });
   assert.equal(res.status, 0, 'git check-ignore finds the history file');
   assert.equal(res.stdout.trim(), HISTORY_FILE);
 });

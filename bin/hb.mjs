@@ -427,7 +427,7 @@ function hostForRun(id) {
   const found = readRelease(project, active.release);
   if (found.missing || found.mismatch || found.release.id !== active.release || found.release.content !== active.content || found.release.lockFingerprint !== active.lockFingerprint) throw new Error('active query engine release is missing or changed');
   const activeTools = releaseTools(found.release, found.dir);
-  if (!trustedTools.archon || !activeTools.archon || hashFile(toolPath('archon', trustedTools.archon)) !== hashFile(toolPath('archon', activeTools.archon))) throw new Error('active query engine differs from the verified baseline engine; nothing was started');
+  if (!trustedTools.archon || !activeTools.archon || hashFile(toolPath('archon', trustedTools.archon)) !== hashFile(toolPath('archon', activeTools.archon))) throw new Error(`unsupported external-engine change: verified query release ${query.release.id} uses a different Archon executable; engine upgrades require separate qualification; nothing was started`);
   const detail = archonJson(project, ['workflow', 'get', id, '--verbose'], undefined, query.release);
   const artifacts = runArtifacts(detail, id);
   let provenance;

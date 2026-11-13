@@ -224,7 +224,7 @@ test('checks and waits use the historical host and refuse altered provenance wit
   fs.writeFileSync(activeFile, JSON.stringify({ ...JSON.parse(activation), lockFingerprint: forgedLock }));
   const forged = hb('run', '--check', id, '--as', 'test:me');
   assert.equal(forged.status, 1);
-  assert.match(forged.stderr, /differs from the verified baseline engine/);
+  assert.match(forged.stderr, /unsupported external-engine change.*verified query release current.*separate.*qualification/);
   assert.equal(fs.existsSync(marker), false);
   writeLock(path.dirname(newerFile), newer.tools);
   fs.writeFileSync(newerFile, JSON.stringify(newer));

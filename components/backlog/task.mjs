@@ -236,7 +236,9 @@ function attestCoverage(model, id, fields, actor, earlier = [], type) {
   });
   const coverage = normalized.filter((c) => !stale(c)).map((c) => {
     if (!c || typeof c.receipt !== 'string' || typeof c.finding !== 'string' || !['resolved', 'unresolved'].includes(c.result)) throw new Error('malformed coverage');
-    const source = sources.find((r) => r.file === c.receipt || runRef(r) === c.receipt);
+    const matches = sources.filter((r) => r.file === c.receipt || runRef(r) === c.receipt);
+    if (matches.length > 1) throw new Error(`ambiguous code finding ${c.receipt}#${c.finding}`);
+    const source = matches[0];
     if (!source || !(source.type === 'review' || (source.type === 'recheck' && source.subject === 'code')) || !(source.findings ?? []).some((f) => f.id === c.finding)) throw new Error(`unknown code finding ${c.receipt}#${c.finding}`);
     const head = fields.head;
     const full = (h) => typeof h === 'string' && /^[0-9a-f]{40,64}$/.test(h) && git(call.project, ['rev-parse', '--verify', `${h}^{commit}`], { allowFail: true }).out === h;

@@ -165,6 +165,22 @@ describe('hb run delivers a passing harness-task run to its task branch', () => 
   });
 });
 
+test('a passed run reports recording refusal in JSON and text', () => {
+  const { hb, runCase } = project();
+  const run = runCase();
+  const review = path.join(run.art, 'reviews/1.json');
+  const data = JSON.parse(fs.readFileSync(review));
+  data.coverage = [{ receipt: 'receipts/DH-1/missing.json', finding: 'F1', result: 'resolved' }];
+  fs.writeFileSync(review, JSON.stringify(data));
+  const result = hb('--check', run.run, '--as', 'claude:coord', '--json');
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(result.out.run, run.run);
+  assert.match(result.out.actionable.blockers[0].message, /unknown code finding/);
+  const text = hb('--check', run.run, '--as', 'claude:coord');
+  assert.equal(text.status, 1, text.stderr);
+  assert.match(text.stderr, /recording refused:.*unknown code finding/);
+});
+
 describe('hb run keeps per-step token accounting (DH-23)', () => {
   const spend = (input, cacheRead, output, cost) => ({ spend: { tokens: { source: 'provider', value: { input, output, cacheRead, cacheWrite: 0 } }, costUsd: cost === undefined ? { source: 'unavailable', reason: 'not_reported' } : { source: 'provider', value: cost } } });
   const script = { spend: { tokens: { source: 'unavailable', reason: 'not_applicable' } } };

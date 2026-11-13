@@ -65,11 +65,13 @@ test('a later unresolved recheck reopens an accepted finding', () => {
   assert.match(record('earlier', base, covered), /cannot prove newer descendant/);
   assert.match(record('missing', '0'.repeat(40), covered), /cannot prove newer descendant/);
   assert.match(record('unknown', first, [{ ...covered[0], finding: 'other' }]), /unknown code finding/);
+  assert.match(record('mismatch', first, [{ ...covered[0], receipt: `${source}#other` }]), /mismatched or ambiguous/);
+  assert.match(record('joined-unknown', first, [{ ...covered[0], receipt: `${source}#other`, finding: 'other' }]), /unknown code finding/);
   const repaired = commitOnTaskBranch(project, 'DH-1');
   assert.match(record('author', repaired, covered, 'codex:w1'), /independent/);
   task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'legacy.json', { subject: 'code', head: repaired, findings: [] })], { as: 'claude:reviewer' });
   assert.equal(status().stage, 'REVIEW');
-  recheck(repaired, 'resolved');
+  task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'joined.json', { subject: 'code', head: repaired, findings: [], coverage: [{ receipt: `${source}#F1`, finding: 'F1', result: 'resolved' }] })], { as: 'claude:reviewer' });
   assert.equal(status().stage, 'VERIFY');
   recheck(commitOnTaskBranch(project, 'DH-1'), 'unresolved');
   const state = status();
@@ -260,10 +262,15 @@ test('a branch recheck finding prevents finished release without Git', () => {
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(artifacts, 'reviews/01.json'))).coverage, []);
     const second = commitOnTaskBranch(project, 'DH-1');
     gate('head', 2);
-    gate('save-review', 2, { verdict: 'approve', findings: [], coverage: ['A', 'B'].map((finding) => ({ receipt: 'run:r1:review-r1', finding, result: 'resolved' })) });
+    gate('save-review', 2, { verdict: 'approve', findings: [], coverage: ['A', 'B'].map((finding) => ({ receipt: finding === 'A' ? 'run:r1:review-r1#A' : 'run:r1:review-r1', finding, result: 'resolved' })) });
     const { batch } = buildBatch({ workflow: 'harness-task', run: 'r1', provenance: { task: 'DH-1' }, nodes: {} },
       { actor: 'claude:coord', artifacts, status: { batchBaseline: base }, head: second, tree: git(project, 'rev-parse', 'HEAD^{tree}') });
     batch.receipts = batch.receipts.filter((receipt) => receipt.type !== 'run');
+    const bad = structuredClone(batch);
+    bad.receipts.at(-1).coverage[0].receipt = 'run:r1:review-r1#wrong';
+    const before = task(project, ['history', '--task', 'DH-1', '--json']).history.length;
+    assert.throws(() => task(project, ['record-batch', '--file', writeJsonFile(t, 'bad-batch.json', bad)], { as: 'claude:coord' }), /mismatched or ambiguous/);
+    assert.equal(task(project, ['history', '--task', 'DH-1', '--json']).history.length, before);
     const file = writeJsonFile(t, 'batch.json', batch);
     task(project, ['record-batch', '--file', file], { as: 'claude:coord' });
     const history = task(project, ['history', '--task', 'DH-1', '--json']).history;

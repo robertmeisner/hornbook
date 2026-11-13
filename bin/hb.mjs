@@ -42,7 +42,7 @@ const USAGE = `hb <command> [--project dir] [--help]
   init [--local-remote]                 write harness.json for this project
   apply                                 install and configure the complete harness
   build [--bump patch|minor|major]      build a candidate release; activates nothing
-  upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate]
+  upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe]
     update pins, build, validate, activate; one step
   update [component...]                 re-resolve remote versions and show the diff
   diff <release-a> <release-b> [--json] compare two releases
@@ -220,7 +220,7 @@ const HELP = {
   init: 'hb init [--local-remote]',
   apply: 'hb apply [--force] [--as host:name]',
   build: 'hb build [--bump patch|minor|major]',
-  upgrade: 'hb upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate]',
+  upgrade: 'hb upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe]',
   update: 'hb update [component...]',
   diff: 'hb diff <release-a> <release-b> [--json]',
   validate: 'hb validate <release-dir>',

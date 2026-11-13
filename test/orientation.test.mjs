@@ -11,7 +11,7 @@ import { compareHb, compareVersions, hbId, projectsList, releaseChanges, thisHb,
 import { unknownWhy } from '../src/identity.mjs';
 import { activate } from '../src/project.mjs';
 import { agentSession, clearSession, markOriented, orientation, readsOnly, releaseGate, workflowStep } from '../src/session.mjs';
-import { hashFile, sha256, walk } from '../src/util.mjs';
+import { hashFile, sha256, treeHash, walk } from '../src/util.mjs';
 import { fixtures } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -456,6 +456,57 @@ test('an agent inside WSL: its hb start also marks the relay session, so its bac
   const orphan = hbIn(project, { ...env, HB_PROC_START: '100' })('task', 'new', 'Background', '--as', 'claude:coord');
   assert.equal(orphan.status, 0, orphan.stderr);
   assert.doesNotMatch(orphan.stderr, GATES);
+});
+
+test('legacy start guidance permits a decision, and another activation requires it again', () => {
+  const { project } = releasedProject(thisHb(), thisHb());
+  const hb = hbIn(project, withAgent());
+  const script = path.join(project, '.harness/bin/task.mjs');
+  const original = fs.readFileSync(script, 'utf8');
+  const help = original.match(/const HELP = `(usage: task\.mjs <command> \[args\][^`]*?)`;/)[1];
+  const usage = `process.stdout.write(${JSON.stringify(help + '\n')});`;
+  fs.writeFileSync(script, original.replace(/^(#![^\n]*\n)?/, `$1if (process.argv[2] === 'start') { ${usage} process.exit(1); }\n`));
+  const stale = path.join(project, '.agents/skills/hb-guide/SKILL.md');
+  fs.mkdirSync(path.dirname(stale), { recursive: true });
+  fs.writeFileSync(stale, 'Stale unrelated guidance');
+  const missing = hb('start', '--as', 'claude:coord');
+  assert.notEqual(missing.status, 0);
+  assert.doesNotMatch(missing.stdout, /Stale unrelated guidance/);
+  fs.writeFileSync(script, original);
+  assert.match(hb('task', 'new', 'Unoriented', '--as', 'claude:coord').stderr, /has not read how the harness works/);
+  fs.writeFileSync(script, original.replace(/^(#![^\n]*\n)?/, `$1if (process.argv[2] === 'start') { ${usage} process.exit(1); }\n`));
+  const guide = path.join(project, '.harness/releases/fx-1.0.0/skills/hb-guide/SKILL.md');
+  fs.mkdirSync(path.dirname(guide), { recursive: true });
+  fs.writeFileSync(guide, '---\nname: hb-guide\n---\nLegacy guidance');
+  const releaseDir = path.join(project, '.harness/releases/fx-1.0.0');
+  fs.writeFileSync(path.join(releaseDir, 'release.json'), JSON.stringify({ skills: { 'hb-guide': {} }, content: treeHash(releaseDir, []) }));
+  for (const failure of [
+    "process.kill(process.pid, 'SIGTERM');",
+    "console.error('unrelated failure'); process.exit(1);",
+    "console.log('fatal: ledger corrupt'); process.exit(1);",
+  ]) {
+    fs.writeFileSync(script, original.replace(/^(#![^\n]*\n)?/, `$1if (process.argv[2] === 'start') { ${usage} ${failure} }\n`));
+    const failed = hb('start', '--as', 'claude:coord');
+    assert.notEqual(failed.status, 0);
+    assert.doesNotMatch(failed.stdout, /Legacy guidance/);
+    fs.writeFileSync(script, original);
+    assert.match(hb('task', 'new', 'Still unoriented', '--as', 'claude:coord').stderr, /has not read how the harness works/);
+  }
+  const crlfLegacy = original.replace(/const HELP = `(usage: task\.mjs <command> \[args\][^`]*?)`;/, `$&\nif (process.argv[2] === 'start') { console.log(HELP); process.exit(1); }`).replace(/\r?\n/g, '\r\n');
+  fs.writeFileSync(script, crlfLegacy);
+  const start = hb('start', '--as', 'claude:coord');
+  assert.equal(start.status, 0, start.stderr);
+  assert.match(start.stdout, /active release: fx-1\.0\.0/);
+  assert.match(start.stdout, /Legacy guidance/);
+  assert.doesNotMatch(start.stdout, /Stale unrelated guidance/);
+  fs.writeFileSync(script, original);
+  const decision = hb('task', 'new', 'Legacy decision', '--as', 'claude:coord');
+  assert.equal(decision.status, 0, decision.stderr);
+  const activePath = path.join(project, '.harness/active.json');
+  const active = JSON.parse(fs.readFileSync(activePath, 'utf8'));
+  active.history = [{ release: active.release, action: 'rollback', at: '9999-01-01T00:00:00.000Z' }];
+  fs.writeFileSync(activePath, JSON.stringify(active));
+  assert.match(hb('task', 'new', 'Again', '--as', 'claude:coord').stderr, /has not read how the harness works/);
 });
 
 test('after a rollback to a release the session marked before, it is asked again: it learnt newer rules since', () => {

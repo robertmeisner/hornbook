@@ -8,6 +8,7 @@ import test from 'node:test';
 import { ADMISSION, APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, nextStep, roleTableMarkdown } from '../components/backlog/lib/next-step.mjs';
 import { NO_START, OLDER_RELEASE, POINTER_LINES, brief, briefText } from '../src/brief.mjs';
 import { usageBlock } from '../src/guide.mjs';
+import { treeHash } from '../src/util.mjs';
 import { flowOf, flowText } from '../src/report.mjs';
 import { advance, fixtures, git, makeProject, makeReady, refine, run, setup, snapshot, stageOf, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -435,12 +436,19 @@ test('a product owner by delegation is shown as such, with the person who delega
 test('hb brief --as under a release whose task script has no start screen says what hb start says, with the upgrade', () => {
   const { project } = fixtures.ready();
   // A task script two releases back: no start command, so it prints its usage and exits 1.
-  fs.writeFileSync(path.join(project, '.harness/bin/task.mjs'), "if (process.argv[2] === 'start') { console.log('usage: task.mjs <command> [args]'); process.exit(1); }\nprocess.exit(1);\n");
+  const releaseDir = path.join(project, '.harness/releases/legacy');
+  fs.mkdirSync(path.join(releaseDir, 'skills/hb-guide'), { recursive: true });
+  fs.writeFileSync(path.join(releaseDir, 'skills/hb-guide/SKILL.md'), '---\nname: hb-guide\n---\nInstalled legacy guidance');
+  fs.writeFileSync(path.join(releaseDir, 'release.json'), JSON.stringify({ skills: { 'hb-guide': {} }, content: treeHash(releaseDir, []) }));
+  fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'legacy', history: [] }));
+  fs.writeFileSync(path.join(project, '.harness/bin/task.mjs'), "const HELP = `usage: task.mjs <command> [args]`;\nif (process.argv[2] === 'start') { console.log(HELP); process.exit(1); }\nprocess.exit(1);\n");
   const text = briefText(brief(project, { fetch: false, archon: { runs: () => ({ runs: [] }), get: () => ({}) }, as: 'codex:w1' }));
   // The you part says what hb start says, not "the backlog script exited 1" (the other parts of this stub fail as they may).
   assert.ok(text.startsWith(`you\nunavailable: ${NO_START}\n`), text.slice(0, 300));
   const start = spawnSync(process.execPath, [HB, 'start', '--as', 'codex:w1', '--project', project], { encoding: 'utf8', windowsHide: true });
-  assert.ok(start.stderr.includes(NO_START), start.stderr);
+  assert.equal(start.status, 0, start.stderr);
+  assert.match(start.stdout, /active release: .+\nThis release has no start screen/);
+  assert.doesNotMatch(start.stdout, /role card:/);
 });
 
 test('under a release older than this hb, brief and start name no role skill and give the update in one line', () => {

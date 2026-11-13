@@ -584,7 +584,7 @@ const commands = {
   // Each activation says, on stderr after its JSON, what the release changed for agents.
   install: () => { show(install(project, path.resolve(args[0]), { activateNow: !opts['no-activate'], force: opts.force, ignoreUnreadableRuns: unreadOk })); if (!opts['no-activate']) afterActivation(toStderr); },
   activate: () => { show(activate(project, args[0], { force: opts.force, ignoreUnreadableRuns: unreadOk })); afterActivation(toStderr); },
-  rollback: () => { show(rollback(project, { to: opts.to, force: opts.force, ignoreUnreadableRuns: unreadOk })); afterActivation(toStderr); },
+  rollback: () => { show(rollback(project, { to: opts.to, force: opts.force, ignoreUnreadableRuns: unreadOk })); toStderr('Rollback changes active state and release-owned files, including .harness/.gitignore; harness.json and harness.lock.json remain as they were. Inspect git status and git diff, including your edits, before deciding what to keep.'); afterActivation(toStderr); },
   uninstall: () => show(uninstall(project)),
   async doctor() {
     // Read only: the lines to append to AGENTS.md, and nothing else, so they can be redirected into the file.
@@ -890,7 +890,26 @@ const commands = {
     if (!exists(script)) throw new Error('this project has no backlog component; add it to harness.json and activate');
     const res = spawnSync(process.execPath, [script, 'start', ...(opts.as ? ['--as', opts.as] : []), ...(opts['no-fetch'] ? ['--no-fetch'] : []), ...(opts.json ? ['--json'] : [])],
       { cwd: project, encoding: 'utf8', env: { ...process.env, HB_PROJECT: project }, windowsHide: true });
-    if (res.status !== 0 && String(res.stdout).startsWith('usage: task.mjs')) throw new Error(NO_START);
+    const legacyHelp = fs.readFileSync(script, 'utf8').match(/const HELP = `(usage: task\.mjs <command> \[args\][^`]*?)`;/)?.[1];
+    if (res.status === 1 && !res.signal && !res.error && !res.stderr && legacyHelp && res.stdout === `${legacyHelp.replace(/\r\n?/g, '\n')}\n`) {
+      const release = readActive(project).release;
+      if (!release) throw new Error('active release is unavailable');
+      const found = readRelease(project, release);
+      if (!found.release) throw new Error(`${NO_START}; active release ${release} is missing or damaged`);
+      const guidance = readGuide(found.dir);
+      if (!guidance.trim()) throw new Error(`${NO_START}; release hb-guide is empty`);
+      const message = `active release: ${release}\nThis release has no start screen; read its stored guidance:\n${guidance}`;
+      if (opts.json) show({ release, guidance: message }); else console.log(message);
+      if (opts.as) {
+        const session = agentSession();
+        if (session && !session.unknown) {
+          const mark = markOriented(session, { project, hb: hbId(thisHb()), release, actor: opts.as });
+          if (!session.pseudo) markOriented({ pseudo: true }, { project, hb: hbId(thisHb()), release, actor: opts.as });
+          if (mark.error) toStderr(`hb cannot record orientation: ${mark.error}`);
+        }
+      }
+      return;
+    }
     // An agent session that knew another release (or none) is told what changed, counted on the first line and listed after the role card.
     const plan = opts.as ? changesPlan() : null;
     const count = plan?.change ? countLine(plan.change) : null;

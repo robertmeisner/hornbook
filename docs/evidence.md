@@ -102,3 +102,18 @@ The task branch at the commit that adds this section (code in `143c7d3af`). On a
 _Recorded terminal output omitted from the public copy._
 
 `diff` of each file before and after the edit shows one changed line, `status: accepted -> rejected` (decision-1 and decision-3) and `status: superseded -> rejected` (decision-2). Every other line is byte-identical: the `task`, `partly_superseded_by`, `partly_supersedes`, `replaces`, `superseded_by` and `supersedes` fields and the Context, Decision and Consequences text. The three rewritten files are the inline samples of `test/backlog-decisions.test.mjs`, which asserts each equals the recorded file with only its status line changed and that `hb task decision list` and `show` read them. `hb task decision list` on the recorded chain prints each decision with its id, status, task and title, and `hb task verify` passes on it (the first test of that file).
+
+## Plugins in Claude workflow steps (DH-81 probe)
+
+2026-11-13, Linux (WSL), Claude Code 2.1.323, Archon CLI and Claude provider 0.14.0 (the installed provider is 0.14.0, so the CLI 0.13.2 refuses to validate with it), a disposable repository in the system temp folder with a local bare `origin`, pushed before each run, Archon's default worktree mode, its own Archon home (a copy of the installed provider plugin; no project was registered in the person's home). The probe workflow has one Claude node whose prompt reads `probe.txt` (600 lines, no trailing newline) once with no offset or limit and replies with the last line of the result or the refusal text verbatim. `.claude/skills/hb-read-guard` (limit 500 lines) and `hb-core` (unnamed) are committed and pushed. Single-run observations, no threshold.
+
+`claude plugin list --json` in the probe repository reported only `(suppressed)@skills-dir` with the note "2 project-scope directories under ./.claude/skills/ that may load as plugins were skipped because this workspace was not trusted when plugins were scanned". The id `read-guard@skills-dir` was therefore not reported there, which the plan names as a stop condition; run 2 was still started to settle it.
+
+| Run | Workflow | Archon run id | Outcome |
+|---|---|---|---|
+| 1 | `probe1`, no `plugins:` | `096081ac-60f4-4071-84be-2310b7f26074` | Completed. Output `600	line 600`: the unbounded read was allowed, so no guard ran. |
+| 2 | `probe2`, `plugins: ["read-guard@skills-dir"]` | `b0ddc359-db33-4d3a-b388-31a31ebf3592` | Failed, `failureClass: misconfigured`: `Claude plugin not installed: read-guard@skills-dir. Installed: (suppressed)@skills-dir. Name plugins by their exact name@marketplace id from claude plugin list.` The output has no `has 600 lines (limit 500)`. |
+| 3 | `probe3`, `plugins:` on a `loop:` node | not started | The stop rule ended the probe at run 2. `archon validate workflows probe3` (0.14.0) reported no error but `WARNING [parse_warning] Node 'probe': 'plugins' is not supported on this node type (loop) — it is ignored at run time.` |
+| 4 | `probe2` after removing the plugin folder from origin | not started | Stop rule. Run 2's message is the nearest evidence: a named plugin that Claude Code does not list fails the node. |
+
+Runs used: 2 of 5; none was repeated. Run 2's failure answers the question the probe was meant to settle: in an untrusted worktree Claude Code does not scan project plugins, so a node that names a skills-directory plugin fails instead of running guarded. Whether the same node passes where the workspace is trusted (the Windows machine of the 2026-11-04 groom run listed all five ids in its worktree) is not settled by this probe.

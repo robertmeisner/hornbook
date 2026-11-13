@@ -1258,6 +1258,21 @@ hb apply
 
 A skill that is not in `archon.workflowSkills`, and a path inside a plugin folder such as `.claude/skills/hb-ponytail/`, keep the collision message without this route.
 
+### Guards in workflow steps
+
+Claude Code loads a project's plugins for a person working in it, but a workflow step is a separate Claude session that Archon starts, and Archon switches off every installed plugin the step does not name. A step that names none therefore runs with all of them off, `read-guard` included. `archon.workflowPlugins` in `harness.json` lists the plugin components whose plugins the Claude steps name:
+
+```json
+{ "archon": { "workflowPlugins": ["read-guard"] } }
+```
+
+- **Default.** The default profile lists `["read-guard"]`. The `archon` block merges key by key, so a project's own `workflowPlugins` replaces the list; `[]` turns the feature off and the generated workflows are then the same as before it existed. `core` is not listed because its only content is the policy, which every AI step already receives as its `systemPrompt`.
+- **What the build writes.** `hb build` puts `plugins: ["read-guard@skills-dir"]` on every AI step of `harness-groom`, `harness-task` and `harness-adjudicate` that is bound to Claude (rounds included), using the id Claude Code reports for each plugin, `<plugin.json name>@skills-dir`, in the order listed. A step mapped to Codex in `workflow-models.yaml`, a script step and a gate get no such line, because Archon's validator would not catch a `plugins:` line on a Codex step. The `implement` step is a loop step, where Archon ignores `plugins` and warns, so it gets none: the guard does not run there.
+- **Disabled and unknown ids.** A plugin component that is disabled (`hb component disable read-guard`) is left out of every step and out of the `archon.workflowPlugins` that `release.json` records. An id that is not a component of kind `plugin` fails the build and names the id.
+- **Commit and push the folder.** Archon makes each run's worktree from `origin/<base>`, so a plugin folder such as `.claude/skills/hb-read-guard` reaches a workflow step only when it is committed and pushed. `hb doctor` warns, naming the id and the base branch, while a listed folder has no files there.
+- **What a step does when the plugin is missing.** It fails; it does not run unguarded. Archon reports `Claude plugin not installed: <id>. Installed: ...` and the step ends as misconfigured. The probe for this task (2026-11-13, Linux, Archon 0.14.0) saw exactly that for `read-guard@skills-dir` in a worktree whose folder Claude Code did not trust: `claude plugin list` there reports only `(suppressed)@skills-dir`, because project plugins are not scanned in an untrusted workspace. Accept Claude Code's workspace trust for the folder that holds your Archon worktrees, or set `workflowPlugins` to `[]`; hb does not change trust settings.
+- **Ponytail.** A project may list `ponytail`, but hb has not checked its hooks inside workflow steps, and those hooks write Ponytail's mode flag to your own Claude config folder, which interactive sessions share.
+
 ### Spend limits
 
 A workflow run can use millions of tokens, and a broken loop keeps spending until it ends. So every run stops at a spending limit, and a project stops starting new runs once a day's spending reaches its daily limit. A mistake then costs a known amount.

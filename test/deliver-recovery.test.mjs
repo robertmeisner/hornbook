@@ -1,0 +1,53 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { commitOnTaskBranch, task } from './backlog-helpers.mjs';
+import { project } from './deliver-fixture.mjs';
+
+test('retained passed review records joined coverage after the old recorder refused it', () => {
+  const { p, hb, runCase, receipts, fixture, launches } = project();
+  const base = task(p, ['status', 'DH-1', '--json']).batchBaseline;
+  const first = commitOnTaskBranch(p, 'DH-1', 'src/dh-1/source.txt');
+  const sourceFile = path.join(path.dirname(fixture), 'source-review.json');
+  fs.writeFileSync(sourceFile, JSON.stringify({ base, head: first, findings: [{ id: 'F1', severity: 'blocker', text: 'broken' }] }));
+  task(p, ['record', 'DH-1', 'review', '--file', sourceFile], { as: 'claude:reviewer' });
+  const source = task(p, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'review').at(-1).receipt;
+  const run = runCase();
+  const reviewFile = path.join(run.art, 'reviews/1.json');
+  const review = JSON.parse(fs.readFileSync(reviewFile));
+  review.coverage = [{ receipt: `${source}#F1`, finding: 'F1', result: 'resolved' }];
+  fs.writeFileSync(reviewFile, JSON.stringify(review));
+  const detail = JSON.parse(fs.readFileSync(fixture));
+  detail.events.find((e) => e.event_type === 'node_completed').data.node_output = JSON.stringify({ verdict: 'approve', coverage: review.coverage });
+  fs.writeFileSync(fixture, JSON.stringify(detail));
+  const provenance = fs.readFileSync(path.join(run.art, 'provenance.json'));
+  const originalReview = fs.readFileSync(reviewFile);
+  const originalDetail = fs.readFileSync(fixture);
+  const script = path.join(p, '.harness/bin/task.mjs');
+  const current = fs.readFileSync(script, 'utf8');
+  const start = current.indexOf('  const normalized = fields.coverage.map((c) => {');
+  const end = current.indexOf('  const coverage = normalized.filter', start);
+  const old = start >= 0 && end > start ? current.slice(0, start) + current.slice(end).replace('const coverage = normalized.filter', 'const coverage = fields.coverage.filter') : current;
+  let refused;
+  try {
+    fs.writeFileSync(script, old);
+    refused = hb('--check', run.run, '--as', 'claude:coord', '--json');
+  } finally { fs.writeFileSync(script, current); }
+  assert.equal(refused.status, 1, refused.stderr);
+  assert.equal(refused.out.verdict, 'passed');
+  assert.match(refused.out.recorded.refused, /unknown code finding .*#F1#F1/);
+  assert.deepEqual(receipts(run.run), []);
+  const recorded = hb('--check', run.run, '--as', 'claude:coord', '--json');
+  assert.equal(recorded.status, 0, recorded.stderr);
+  assert.equal(recorded.out.verdict, 'passed');
+  const saved = receipts(run.run);
+  assert.deepEqual(saved.find((r) => r.type === 'review').coverage.map(({ receipt, finding, result }) => ({ receipt, finding, result })), [{ receipt: source, finding: 'F1', result: 'resolved' }]);
+  const repeat = hb('--check', run.run, '--as', 'claude:coord', '--reverify', '--json');
+  assert.equal(repeat.status, 0, repeat.stderr);
+  assert.deepEqual(receipts(run.run), saved);
+  assert.deepEqual(fs.readFileSync(reviewFile), originalReview);
+  assert.deepEqual(fs.readFileSync(path.join(run.art, 'provenance.json')), provenance);
+  assert.deepEqual(fs.readFileSync(fixture), originalDetail);
+  assert.equal(fs.existsSync(launches), false, 'no provider run was launched');
+});

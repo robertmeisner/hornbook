@@ -152,6 +152,27 @@ describe('backlog authority and pauses', () => {
       assert.deepEqual(coordinators(project, 'DH-2'), []);
     });
 
+    test('an omitted --role is judged as the coordinator role it is recorded with', () => {
+      const project = twoTasks();
+      const run = (as, who) => task(project, ['delegate', 'DH-1', '--delegate', who, '--channel', 'chat: delegate', '--json'], { as });
+      const ok = run('human:lead', 'codex:deputy');
+      assert.deepEqual([ok.effective, ok.tasks], [true, ['DH-1']]);
+      assert.deepEqual(coordinators(project, 'DH-1'), ['codex:deputy']);
+      const bad = run('claude:coord', 'codex:other');
+      assert.equal(bad.effective, false);
+      assert.match(bad.route, /--role coordinator /);
+      assert.doesNotMatch(JSON.stringify(bad), /undefined/);
+    });
+
+    test('an agent that holds the role itself cannot delegate it; an appointee who is also the coordinator field stays listed', () => {
+      const project = twoTasks();
+      assert.equal(delegate(project, 'DH-2', 'codex:x', 'claude:coord').effective, false, 'the agent holds the coordinator role of DH-2, but only a person delegates');
+      refine(project, 'DH-2', 'claude:coord', { coordinator: 'codex:deputy' });
+      task(project, ['delegate', 'DH-2', '--role', 'owner', '--delegate', 'codex:deputy', '--channel', 'chat: delegated'], { as: 'human:robert' });
+      task(project, ['appoint-coordinator', 'DH-2', '--delegate', 'codex:deputy', '--channel', 'chat: appointed'], { as: 'codex:deputy' });
+      assert.deepEqual(coordinators(project, 'DH-2'), ['codex:deputy']);
+    });
+
     test('the effect of a po or owner delegation is reported too', () => {
       const { project } = fixtures.tasks(1);
       const r = task(project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', 'codex:x', '--channel', 'c', '--json'], { as: 'human:robert' });

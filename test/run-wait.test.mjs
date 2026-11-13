@@ -225,6 +225,102 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
   });
 });
 
+describe('hb run --retire settles a run whose artifacts are gone', () => {
+  const HB = path.join(ROOT, 'bin/hb.mjs');
+  const OTHER = '11111111-2222-4333-8444-555555555555';
+  const artifactsOf = (id) => path.join(root, 'artifacts/runs', id);
+  const journal = () => path.join(p, '.harness/runs.jsonl');
+  const NO_ACTOR = (() => { const env = { ...process.env }; delete env.HB_ACTOR; return env; })();
+  const retire = (extra = []) => spawnSync(process.execPath, [HB, 'run', '--retire', OTHER, '--as', 'claude:retire', '--reason', 'the run folder was deleted', ...extra, '--project', p], { encoding: 'utf8', windowsHide: true, env: NO_ACTOR });
+  const cli = (args) => spawnSync(process.execPath, [HB, 'run', ...args, '--project', p], { encoding: 'utf8', windowsHide: true, env: NO_ACTOR });
+
+  beforeEach(() => {
+    runs([run('completed', { id: OTHER, working_path: p, nodes: [] })]);
+    fs.rmSync(artifactsOf(OTHER), { recursive: true, force: true });
+  });
+
+  test('records one retirement line and writes no verdict or run record', () => {
+    const result = retire();
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, new RegExp(`run ${OTHER} retired by claude:retire`));
+    assert.match(result.stdout, /the run folder was deleted/);
+    const [line, ...rest] = runsLines();
+    assert.equal(rest.length, 0, 'exactly one line');
+    assert.equal(line.run, OTHER);
+    assert.equal(line.retired, true);
+    assert.equal(line.reason, 'the run folder was deleted');
+    assert.equal(line.by, 'claude:retire');
+    assert.ok(Number.isFinite(Date.parse(line.retiredAt)), 'the line carries a time');
+    assert.ok(!('verdict' in line), 'no verdict is invented');
+    assert.ok(!fs.existsSync(path.join(artifactsOf(OTHER), 'run-record.json')), 'no run record is written');
+  });
+
+  test('refuses a run that is not settled, writing nothing', () => {
+    runs([run('running', { id: OTHER })]);
+    const result = retire();
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /not settled/);
+    assert.ok(!fs.existsSync(journal()), 'nothing is written');
+  });
+
+  test('refuses a readable provenance, naming hb run --check, writing nothing', () => {
+    fs.mkdirSync(artifactsOf(OTHER), { recursive: true });
+    fs.writeFileSync(path.join(artifactsOf(OTHER), 'provenance.json'), JSON.stringify({ run: OTHER }));
+    const result = retire();
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, new RegExp(`hb run --check ${OTHER}`));
+    assert.ok(!fs.existsSync(journal()));
+  });
+
+  test('a readable provenance keeps the hb run --check route', () => {
+    fs.mkdirSync(artifactsOf(OTHER), { recursive: true });
+    fs.writeFileSync(path.join(artifactsOf(OTHER), 'provenance.json'), JSON.stringify({ release: 'test', lockFingerprint, builder, baseline }));
+    assert.equal(retire().status, 1, 'retirement refuses a run that can still be checked');
+    assert.ok(!fs.existsSync(journal()));
+    const checked = cli(['--check', OTHER, '--as', 'claude:check', '--json']);
+    const summary = JSON.parse(checked.stdout);
+    assert.equal(summary.run, OTHER);
+    assert.equal(summary.verdict, 'blocked');
+    assert.ok(!/no readable provenance/.test(JSON.stringify(summary)), 'the check still reads its artifacts');
+    assert.equal(runsLines().filter((l) => l.run === OTHER && l.verdict).length, 1, 'the check records its verdict');
+  });
+
+  test('refuses without an actor or a nonblank reason, writing nothing', () => {
+    const noActor = cli(['--retire', OTHER, '--reason', 'gone']);
+    assert.equal(noActor.status, 1);
+    assert.match(noActor.stderr, /needs --as/);
+    const blankReason = cli(['--retire', OTHER, '--as', 'claude:retire', '--reason', '   ']);
+    assert.equal(blankReason.status, 1);
+    assert.match(blankReason.stderr, /needs --reason/);
+    const noReason = cli(['--retire', OTHER, '--as', 'claude:retire']);
+    assert.equal(noReason.status, 1);
+    assert.match(noReason.stderr, /needs --reason/);
+    assert.ok(!fs.existsSync(journal()));
+  });
+
+  test('refuses an unknown run id, writing nothing', () => {
+    const result = cli(['--retire', '99999999-9999-4999-8999-999999999999', '--as', 'claude:retire', '--reason', 'gone']);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /not one of this project's runs/);
+    assert.ok(!fs.existsSync(journal()));
+  });
+
+  test('refuses a recorded run but retires one whose only line is a paused verdict, and refuses a second retirement', () => {
+    fs.writeFileSync(journal(), `${JSON.stringify({ run: OTHER, verdict: 'passed', at: new Date().toISOString() })}\n`);
+    const recorded = retire();
+    assert.equal(recorded.status, 1);
+    assert.match(recorded.stderr, /already recorded with verdict passed/);
+    assert.equal(runsLines().length, 1);
+    fs.writeFileSync(journal(), `${JSON.stringify({ run: OTHER, verdict: 'paused', at: new Date().toISOString() })}\n`);
+    assert.equal(retire().status, 0, 'a paused verdict is not a record');
+    assert.equal(runsLines().length, 2);
+    const again = retire();
+    assert.equal(again.status, 1);
+    assert.match(again.stderr, /already retired/);
+    assert.equal(runsLines().length, 2);
+  });
+});
+
 describe('one record lock per run', () => {
   const holder = (pid, host = os.hostname()) => {
     const blob = spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: p, input: JSON.stringify({ host, pid, token: 'x', at: new Date().toISOString() }) + '\n', encoding: 'utf8', windowsHide: true }).stdout.trim();

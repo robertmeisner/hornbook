@@ -35,7 +35,7 @@ if (process.argv.includes('--supervise')) {
     if (has('status.hang')) hang();
     out({ runs: state().runs.filter((r) => ['running', 'paused'].includes(r.status)) });
   }
-  if (sub === 'runs') out({ runs: state().runs });
+  if (sub === 'runs') { const rs = state().runs; out({ runs: rs, total: rs.length }); }
   // spend.hang and spend.grandchild act on the spend reads only (--verbose): the read hangs, and spend.grandchild starts a
   // descendant that inherits its output, so the output stays open until the descendant ends.
   if (sub === 'get') {

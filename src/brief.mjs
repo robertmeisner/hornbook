@@ -2,7 +2,7 @@
 // The backlog part comes from the release's own task script; this module adds release, Archon, git and cost facts.
 import fs from 'node:fs';
 import path from 'node:path';
-import { archonBin, archonEnv, runArtifacts } from './archon.mjs';
+import { archonBin, archonEnv, runArtifacts, settledRunLine } from './archon.mjs';
 import { readActive, releasePath, verify } from './project.mjs';
 import { parseNodes } from './models.mjs';
 import { exists, git, readJson, run, writeJsonAtomic } from './util.mjs';
@@ -142,8 +142,8 @@ const runMapOf = (listing) => Object.fromEntries(listing.map((r) => [r.id, {
   status: r.status, startedAt: r.started_at ?? null, completedAt: r.completed_at ?? null,
 }]));
 
-// The .harness/runs.jsonl entries that count as a check of their run: a verdict, and not a paused one, with a time.
-// Map run -> the last such verdict.
+// The .harness/runs.jsonl entries that settle their run: a verdict, and not a paused one, with a time, or a complete
+// retirement. Map run -> the last such line, as settledRunLine reads it.
 function checkedRuns(project) {
   const file = path.join(project, '.harness/runs.jsonl');
   const done = new Map();
@@ -152,7 +152,8 @@ function checkedRuns(project) {
     if (!line.trim()) continue;
     try {
       const r = JSON.parse(line);
-      if (r?.run && typeof r.verdict === 'string' && r.verdict !== 'paused' && r.at != null) done.set(r.run, r.verdict);
+      const settled = settledRunLine(r);
+      if (settled) done.set(r.run, settled);
     } catch { /* a blank or partial line */ }
   }
   return done;
@@ -485,6 +486,8 @@ export function recentRuns(project, { limit = 20, now = new Date().toISOString()
   for (const r of ended) if (taskOf(r) && r.status !== 'cancelled' && !newest.has(taskOf(r))) newest.set(taskOf(r), r.id);
   const owed = (r, task) => {
     if (r.status === 'cancelled') return null;
+    // A retirement settles the run without a verdict, so it owes no step, not even a check.
+    if (verdicts.get(r.id)?.verdict === 'retired') return null;
     const assessment = ASSESSED.includes(r.workflow_name);
     const confirm = `adjudicate: hb run --check ${r.id} --as <coordinator> prints the proposal and its digest; --digest <sha256> confirms it`;
     if (!verdicts.has(r.id) && !named.has(r.id)) {
@@ -493,19 +496,20 @@ export function recentRuns(project, { limit = 20, now = new Date().toISOString()
     }
     // A task's own next step goes with its newest ended run only, and with none while another run of it is going.
     if (!task || newest.get(task) !== r.id || busy.has(task)) return null;
-    if (assessment && verdicts.get(r.id) === 'passed' && !named.has(r.id)) return confirm;
+    if (assessment && verdicts.get(r.id)?.verdict === 'passed' && !named.has(r.id)) return confirm;
     const decision = backlog.decisions?.find((d) => d.task === task);
     if (decision) return decision.kind === 'po-approval' ? `approve: hb task ready ${task} --channel "<approval>" --as <po>` : decision.kind === 'acceptance' ? `accept: ${decision.text}` : `answer: ${decision.text}`;
     const next = backlog.next?.find((n) => n.id === task);
     if (next) return next.action;
-    if (r.workflow_name === 'harness-groom' && verdicts.get(r.id) === 'passed' && tasks.get?.(task)?.stage === 'REFINING') return `adjudicate: hb run harness-adjudicate --task ${task} --subject task --as <coordinator>`;
+    if (r.workflow_name === 'harness-groom' && verdicts.get(r.id)?.verdict === 'passed' && tasks.get?.(task)?.stage === 'REFINING') return `adjudicate: hb run harness-adjudicate --task ${task} --subject task --as <coordinator>`;
     return null;
   };
   const rows = ended.slice(0, limit).map((r) => {
     const task = taskOf(r);
-    const verdict = verdicts.get(r.id) ?? (named.has(r.id) ? 'recorded' : r.status === 'cancelled' ? 'cancelled' : `${r.status}, not recorded`);
+    const settled = verdicts.get(r.id);
+    const verdict = settled?.verdict ?? (named.has(r.id) ? 'recorded' : r.status === 'cancelled' ? 'cancelled' : `${r.status}, not recorded`);
     return { run: r.id, ended: new Date(r.completed_at).toISOString(), task, title: tasks.get?.(task)?.title ?? null, workflow: r.workflow_name ?? null,
-      verdict, duration: elapsed(r.started_at, r.completed_at), next: owed(r, task) };
+      verdict, ...(settled?.verdict === 'retired' && { reason: settled.reason, by: settled.by }), duration: elapsed(r.started_at, r.completed_at), next: owed(r, task) };
   });
   return { rows, ...(unavailable.length && { unavailable }) };
 }
@@ -513,7 +517,7 @@ export function recentRuns(project, { limit = 20, now = new Date().toISOString()
 export function recentText({ rows, unavailable = [] }) {
   const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
   return [...unavailable.map((u) => `unavailable: ${u}`), 'Ended (UTC) | Task | Title | Workflow | Verdict | Duration | Next',
-    ...rows.map((r) => [r.ended.slice(0, 16).replace('T', ' '), r.task ?? '-', cut(r.title ?? '-', 60), r.workflow ?? '-', r.verdict, r.duration ?? '-', r.next ?? '-'].join(' | ')),
+    ...rows.map((r) => [r.ended.slice(0, 16).replace('T', ' '), r.task ?? '-', cut(r.title ?? '-', 60), r.workflow ?? '-', r.verdict === 'retired' ? `retired by ${r.by}: ${r.reason}` : r.verdict, r.duration ?? '-', r.next ?? '-'].join(' | ')),
     ...(rows.length ? [] : ['no ended runs'])].join('\n');
 }
 

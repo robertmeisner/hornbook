@@ -602,6 +602,15 @@ function recordedStop(project, runId) {
   return found;
 }
 
+// One journal line that settles its run for the brief: a verdict, unless it was paused, with a time, or a complete
+// retirement (run, retired: true, a nonblank reason and actor, and a time). Anything less leaves the run to record.
+export function settledRunLine(row) {
+  if (!row || typeof row.run !== 'string' || !row.run) return null;
+  if (typeof row.verdict === 'string' && row.verdict !== 'paused' && row.at != null) return { verdict: row.verdict };
+  if (row.retired === true && typeof row.reason === 'string' && row.reason.trim() && typeof row.by === 'string' && row.by.trim() && row.retiredAt != null) return { verdict: 'retired', reason: row.reason, by: row.by };
+  return null;
+}
+
 // Every well-formed journal line, in the order it was written.
 export function journalLines(project) {
   const file = RUNS(project);
@@ -1577,6 +1586,40 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
       nodes: (detail.nodes ?? []).map((n) => `${n.nodeId}:${n.state}`).join(','),
     },
   };
+}
+
+// Retire a settled run whose recorded artifacts are gone, so the brief stops asking for a check that cannot work. The
+// journal line says only what is true: no verdict, no run record, no invented outcome. A readable provenance.json means
+// the run can still be checked, so the call refuses toward hb run --check instead.
+export function retireSettledRun(project, { runId, actor, reason, runs } = {}) {
+  const id = String(runId ?? '');
+  const by = String(actor ?? '').trim();
+  const why = String(reason ?? '').trim();
+  if (!by) throw new Error('--retire needs --as <host>:<name>: the actor deciding the retirement; nothing recorded');
+  if (!why) throw new Error('--retire needs --reason "<why>": the reason the result cannot be inspected; nothing recorded');
+  const run = (Array.isArray(runs) ? runs : []).find((r) => r.id === id);
+  if (!run) throw new Error(`run ${id || '(none)'} is not one of this project's runs; nothing recorded`);
+  if (!TERMINAL_RUN.includes(run.status)) throw new Error(`run ${id} is ${run.status}, not settled; only a completed, failed or cancelled run can be retired; nothing recorded`);
+  for (const row of journalLines(project)) {
+    if (row.run !== id) continue;
+    const settled = settledRunLine(row);
+    if (!settled) continue;
+    throw new Error(settled.verdict === 'retired'
+      ? `run ${id} is already retired; nothing recorded`
+      : `run ${id} is already recorded with verdict ${settled.verdict}; nothing recorded`);
+  }
+  let detail;
+  try { detail = archonJson(project, ['workflow', 'get', id, '--verbose'], STATUS_READ_MS); }
+  catch (e) { throw new Error(`run ${id} cannot be read from Archon (${e.message}); nothing recorded`); }
+  if (!detail?.transcript_path) throw new Error(`run ${id} has no transcript_path, so its artifacts cannot be located; nothing recorded`);
+  const artifacts = runArtifacts(detail, id);
+  const provenance = (() => { try { return readJson(path.join(artifacts, 'provenance.json'), null); } catch { return null; } })();
+  if (provenance && typeof provenance === 'object' && !Array.isArray(provenance)) {
+    throw new Error(`run ${id} has a readable provenance.json at ${artifacts}; its result can be checked: hb run --check ${id} --as ${by}; nothing recorded`);
+  }
+  const line = { run: id, workflow: run.workflow ?? detail.workflow_name ?? null, retired: true, reason: why, by, retiredAt: new Date().toISOString() };
+  appendRunsLine(project, line);
+  return line;
 }
 
 // The command for a process that is not a child of Archon: cancel, then abandon a run still active. Archon 0.13.2 refuses

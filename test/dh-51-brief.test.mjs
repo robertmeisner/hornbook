@@ -455,6 +455,8 @@ describe('hb brief: the whole project', () => {
       JSON.stringify({ run: 'run-untimed', workflow: 'harness-task', verdict: 'passed' }),
       JSON.stringify({ run: 'run-paused', workflow: 'harness-task', verdict: 'paused', at: NOW }),
       JSON.stringify({ launch: 'x', run: 'run-launch', workflow: 'harness-task', at: NOW }),
+      JSON.stringify({ run: 'run-retired', workflow: 'harness-task', retired: true, reason: 'its run folder was deleted', by: 'claude:coordinator', retiredAt: NOW }),
+      JSON.stringify({ run: 'run-retired-partial', workflow: 'harness-task', retired: true, reason: '', by: 'claude:coordinator', retiredAt: NOW }),
     ].join('\n') + '\n');
     const t = tmp();
     const log = path.join(t, 'logs', 'run.jsonl');
@@ -469,6 +471,8 @@ describe('hb brief: the whole project', () => {
       runRow('run-paused'),
       runRow('run-named', { user_message: 'Backlog task DH-1' }),
       runRow('run-launch'),
+      runRow('run-retired'),
+      runRow('run-retired-partial'),
       { ...runRow('run-groom', { user_message: 'Backlog task DH-1' }), workflow_name: 'harness-groom', status: 'failed' },
       { ...runRow('run-cancelled'), status: 'cancelled' },
       { ...runRow('run-blocked'), status: 'blocked' },
@@ -482,6 +486,7 @@ describe('hb brief: the whole project', () => {
       { kind: 'run', run: 'run-untimed', workflow: 'harness-task', task: null, status: 'completed', action: 'record: hb run --check run-untimed --as <you>' },
       { kind: 'run', run: 'run-paused', workflow: 'harness-task', task: null, status: 'completed', action: 'record: hb run --check run-paused --as <you>' },
       { kind: 'run', run: 'run-launch', workflow: 'harness-task', task: null, status: 'completed', action: 'record: hb run --check run-launch --as <you>' },
+      { kind: 'run', run: 'run-retired-partial', workflow: 'harness-task', task: null, status: 'completed', action: 'record: hb run --check run-retired-partial --as <you>' },
       { kind: 'run', run: 'run-groom', workflow: 'harness-groom', task: 'DH-1', status: 'failed', action: 'record: hb run --check run-groom --as <you>' },
       { kind: 'run', run: 'run-cancelled', workflow: 'harness-task', task: null, status: 'cancelled', action: 'record: hb run --check run-cancelled --as <you>' },
       { kind: 'adjudication', run: 'run-adj', workflow: 'harness-adjudicate', task: 'DH-1', status: 'completed', action: 'inspect: hb run --check run-adj --as <coordinator>' },

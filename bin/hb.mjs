@@ -420,8 +420,10 @@ function isoTime(flag, value) {
 function hostForRun(id) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new Error('invalid run id; no host selected');
   // The current release supplies the engine used to read the run's provenance; verify it before the first query.
-  const active = hostRelease(project);
-  releaseTools(active.release, active.dir);
+  const active = readActive(project);
+  const found = readRelease(project, active.release);
+  if (found.missing || found.mismatch || found.release.id !== active.release || found.release.content !== active.content || found.release.lockFingerprint !== active.lockFingerprint) throw new Error('active query engine release is missing or changed');
+  releaseTools(found.release, found.dir);
   const detail = archonJson(project, ['workflow', 'get', id, '--verbose']);
   const artifacts = runArtifacts(detail, id);
   let provenance;

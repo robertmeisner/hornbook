@@ -204,6 +204,10 @@ test('checks and waits use the historical host and refuse altered provenance wit
   assert.match(badImport.stderr, /executable.*pinned asset bytes/);
   assert.equal(fs.readFileSync(receipt, 'utf8'), 'preserved');
   fs.writeFileSync(currentFile, JSON.stringify(current));
+  // The current activation may be newer than HEAD and must survive historical checks.
+  const activeFile = path.join(project, '.harness/active.json');
+  const activation = fs.readFileSync(activeFile, 'utf8');
+  fs.writeFileSync(activeFile, JSON.stringify({ ...JSON.parse(activation), builder: { changed: true } }));
   const imported = hb('host', 'import', '--check', id, '--path', old.source);
   assert.equal(imported.status, 0, imported.stderr);
   for (const op of ['--check', '--wait']) {
@@ -211,6 +215,7 @@ test('checks and waits use the historical host and refuse altered provenance wit
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /host old/);
   }
+  assert.equal(fs.readFileSync(activeFile, 'utf8'), JSON.stringify({ ...JSON.parse(activation), builder: { changed: true } }));
   const waiting = spawn(process.execPath, [cli, 'run', '--wait', id, '--as', 'test:me', '--project', project], { env: { ...env, HB_HOST_SIGNAL_TEST: '1' }, windowsHide: true });
   let output = '', errors = '', hostPid;
   waiting.stderr.on('data', (bytes) => { errors += bytes; });

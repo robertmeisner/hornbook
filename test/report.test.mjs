@@ -214,6 +214,25 @@ test('done: the verify receipt the acceptance binds supplies the count and the r
   assert.deepEqual(done[0], { id: 'DH-1', outcome: 'accepted', result: '120/123 tests recorded in verify receipt, release used for verification: rel-ds' });
 });
 
+test('done: a missing bound verify does not borrow other evidence', async () => {
+  const { project } = fixture();
+  const acceptance = task(project, ['history', '--task', 'DH-1', '--json', '--no-fetch']).history.find((r) => r.type === 'owner-decision');
+  const file = path.join(project, 'backlog', acceptance.receipt);
+  const receipt = read(file);
+  receipt.verify = 'receipts/DH-1/missing.json';
+  receipt.channel = '123 tests, 120 pass';
+  fs.writeFileSync(file, JSON.stringify(receipt));
+  const migrated = path.join(path.dirname(file), '20261107T160000000Z-migrated-00000000.json');
+  fs.writeFileSync(migrated, JSON.stringify({ ...receipt, type: 'migrated', legacyStage: 'DONE', history: 'historical migration', actor: { ...receipt.actor, id: 'claude:coord', kind: 'agent', host: 'claude' }, role: 'coordinator' }));
+  git(path.join(project, 'backlog'), 'add', acceptance.receipt, path.relative(path.join(project, 'backlog'), migrated));
+  git(path.join(project, 'backlog'), 'commit', '-qm', 'fixture with missing bound verify');
+  git(path.join(project, 'backlog'), 'push', '-q', 'origin', 'HEAD:refs/heads/hb/backlog');
+  const data = await panel(project);
+  const result = 'test count not recorded in verify receipt, release used for verification: not recorded';
+  assert.deepEqual(data.done[0], { id: 'DH-1', outcome: 'accepted', result });
+  assert.ok(render(data).includes(`DH-1 — accepted: ${result}`));
+});
+
 test('done: an acceptance whose verify names no count, newest acceptance first', async () => {
   const { project } = fixture();
   freeze(AT(6));

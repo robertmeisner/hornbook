@@ -30,6 +30,7 @@ import { readGuide } from '../src/guide.mjs';
 import { hostPath, hostRelease, importHost, recoveryBinding, releaseFacts, releaseTools, verifyHost } from '../src/host.mjs';
 import { MODELS_FILE } from '../src/models.mjs';
 import { formatOutdated, outdatedReport } from '../src/outdated.mjs';
+import { createContext, printRecord, probeAfterUpgrade, probeExit, registry, runProbes, selectProbes } from '../src/probe.mjs';
 import { readQueue } from '../src/suggestions.mjs';
 import { report as buildReport, render as renderReport, flowOf, flowText } from '../src/report.mjs';
 import { exists, run } from '../src/util.mjs';
@@ -41,7 +42,7 @@ const USAGE = `hb <command> [--project dir] [--help]
   init [--local-remote]                 write harness.json for this project
   apply                                 install and configure the complete harness
   build [--bump patch|minor|major]      build a candidate release; activates nothing
-  upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate]
+  upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe]
     update pins, build, validate, activate; one step
   update [component...]                 re-resolve remote versions and show the diff
   diff <release-a> <release-b> [--json] compare two releases
@@ -52,6 +53,8 @@ const USAGE = `hb <command> [--project dir] [--help]
   --ignore-unreadable-runs              activating commands: go on when Archon cannot list runs
   uninstall                             remove harness-owned content
   doctor [--json]                       report components, drift and blockers
+  probe [--only <id>[,<id>]] [--paid] [--json] [--list]
+    re-check the Jev, DeepSeek and Archon findings; free probes unless --paid or --only
   outdated [--json]                     check pinned components against newest upstream
   report [--since <iso>] [--now <iso>] [--json]
     the status panel: what needs you, what finished, active runs and claims,
@@ -217,7 +220,7 @@ const HELP = {
   init: 'hb init [--local-remote]',
   apply: 'hb apply [--force] [--as host:name]',
   build: 'hb build [--bump patch|minor|major]',
-  upgrade: 'hb upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate]',
+  upgrade: 'hb upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe]',
   update: 'hb update [component...]',
   diff: 'hb diff <release-a> <release-b> [--json]',
   validate: 'hb validate <release-dir>',
@@ -226,6 +229,7 @@ const HELP = {
   rollback: 'hb rollback [--to <release-id>] [--force]',
   uninstall: 'hb uninstall',
   doctor: 'hb doctor [--json] | hb doctor --pointer',
+  probe: 'hb probe [--only <id>[,<id>]] [--paid] [--json] [--list]',
   outdated: 'hb outdated [--json]',
   report: 'hb report [--since <iso>] [--now <iso>] [--json] | hb report --flow [--since <iso>] [--json]',
   clean: 'hb clean [--yes] [--json]',
@@ -264,6 +268,7 @@ const EXAMPLE = {
   rollback: 'hb rollback',
   uninstall: 'hb uninstall',
   doctor: 'hb doctor',
+  probe: 'hb probe --list',
   outdated: 'hb outdated',
   report: 'hb report --since 2026-11-10',
   clean: 'hb clean (lists; --yes removes)',
@@ -310,6 +315,7 @@ try {
       builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' },
       'give-up': { type: 'string' },
       limit: { type: 'string' },
+      only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
     },
   }));
 } catch (err) {
@@ -562,6 +568,12 @@ const commands = {
     else console.log(formatUpgrade(r));
     if (r.activated === false && r.failed?.length) process.exitCode = 1;
     else if (r.activated) afterActivation(opts.json ? toStderr : (line) => console.log(line));
+    // A release whose Archon version was never probed re-checks the Archon findings once. The upgrade's result and
+    // --no-activate say whether it got that far; a probe error never changes the upgrade's outcome, and under --json
+    // its lines go to stderr so stdout stays valid JSON.
+    const print = opts.json ? toStderr : (line) => console.log(line);
+    const results = await probeAfterUpgrade(project, { noProbe: opts['no-probe'], noActivate: opts['no-activate'], result: r, print });
+    for (const result of results) printRecord(result, print);
   },
   async update() {
     show(await updateReport(project, { only: args }));
@@ -597,6 +609,26 @@ const commands = {
     if (opts.json) show(r);
     else printDoctor(r);
     if (r.drift.length) process.exitCode = 1;
+  },
+  // Re-check the findings about the outside services. Free probes unless --paid or --only; one history line per
+  // attempt; a changed finding exits 0 and names how to file it, an error or refusal exits 1.
+  async probe() {
+    if (opts.list) {
+      if (opts.json) return show(registry());
+      for (const probe of registry().probes) console.log(`${probe.id} ${probe.service} ${probe.paid ? 'paid' : 'free'} ${probe.findings.join(',')} ${probe.expected}`);
+      return;
+    }
+    const probes = selectProbes({ only: opts.only, paid: opts.paid });
+    if (!probes.length) {
+      console.error(`hb: no paid probe among --only ${opts.only}; run: hb probe --list`);
+      process.exitCode = 1;
+      return;
+    }
+    const ctx = createContext(project, { print: opts.json ? toStderr : (line) => console.log(line) });
+    const results = await runProbes(probes, ctx);
+    for (const result of results) printRecord(result, ctx.print);
+    if (opts.json) show(results.map((r) => ({ ...r.record, checks: r.checks })));
+    process.exitCode = probeExit(results);
   },
   async outdated() {
     const result = await outdatedReport(project);

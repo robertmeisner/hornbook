@@ -2665,7 +2665,21 @@ const commands = {
     });
     print(opts, { scope, delegate: opts.delegate }, `recorded coordinator appointment for ${scope}`);
   },
-  delegate(opts) { control(opts, 'delegation', { role: opts.role, delegate: opts.delegate, scope: opts._[0], channel: opts.channel }, opts._[0] === '*' ? '*' : undefined); },
+  delegate(opts) {
+    const scope = opts._[0], actor = makeActor(opts, call.env);
+    let receipt = null, tasks = [];
+    write(opts, actor, (model) => {
+      if (scope !== '*') task(model, scope);
+      receipt = newReceipt('delegation', scope === '*' ? '*' : scope, { role: opts.role, delegate: opts.delegate, scope, channel: opts.channel }, actor, opts.role ?? 'coordinator');
+      return { message: `delegation ${scope}`, changes: [receipt], check: (after) => { const r = JSON.parse(receipt[1]); tasks = [...after.tasks.values()].filter((t) => (scope === '*' || t.id === scope) && delegated([r], opts.role, { id: opts.delegate }, withOwner(after, t))).map((t) => t.id).sort(idOrder); } };
+    });
+    const effective = tasks.length > 0;
+    const route = `a delegation counts only from the person who holds the role, as a human (hb task delegate ${scope === '*' ? "'*'" : scope} --role ${opts.role} --delegate ${opts.delegate} --channel "<words>" --as human:<holder>)${opts.role === 'coordinator' ? ' or from an owner-backed appointment (hb task appoint-coordinator)' : ''}`;
+    const shown = tasks.length > 10 ? `${tasks.slice(0, 10).join(', ')} and ${tasks.length - 10} more` : tasks.join(', ');
+    print(opts, { id: scope, type: 'delegation', effective, tasks, ...(effective ? {} : { route }) }, effective
+      ? `recorded delegation for ${scope}: effective, ${opts.delegate} acts as ${opts.role} on ${shown}${scope === '*' ? ' (applies only to the tasks where the delegating person holds the role)' : ''}`
+      : `recorded delegation for ${scope}, but it grants no authority: ${actor.id} ${scope === '*' ? 'holds the role on no task' : `does not hold the ${opts.role} role of ${scope}`} as a person; ${route}`);
+  },
   override(opts) { control(opts, 'dependency-override', { dependency: opts.dependency, reason: opts.reason, channel: opts.channel }); },
 
   list(opts) {
@@ -2782,7 +2796,7 @@ const commands = {
     const d = model.derived(t.id);
     const size = sizeOf(t, model.hb);
     // owner: the owner in force (the field, else the project's owner default), beside the raw field in meta.
-    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, owner: ownerOf(model, t) || null, coordinators: [...new Set((model.receipts.get('*') ?? []).filter((r) => r.type === 'appointment').map((r) => r.delegate).filter((id) => appointedFor(model, t, id)))], sections: t.sections, derived: d, size, raw: t.raw, ...((decisions) => decisions.length ? { interpretations: decisions } : {})(countedReceipts(model, t.id).valid.filter((r) => r.type === 'interpretation' && r.taskVersion === t.version)) }, () => `${t.raw}\n${t.id} ${d.stage}\n${linkText(d)}${gateText(d)}`);
+    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, owner: ownerOf(model, t) || null, coordinators: [...new Set(roleReceipts(model, t).filter((r) => r.type === 'appointment' || (r.type === 'delegation' && r.role === 'coordinator')).map((r) => r.delegate).filter((id) => id && t.meta.coordinator !== id && delegated(roleReceipts(model, t), 'coordinator', { id }, withOwner(model, t))))], sections: t.sections, derived: d, size, raw: t.raw, ...((decisions) => decisions.length ? { interpretations: decisions } : {})(countedReceipts(model, t.id).valid.filter((r) => r.type === 'interpretation' && r.taskVersion === t.version)) }, () => `${t.raw}\n${t.id} ${d.stage}\n${linkText(d)}${gateText(d)}`);
   },
 
   // Prepare an object only; the host pushes it together with the integration ref under leases.

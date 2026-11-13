@@ -458,6 +458,29 @@ test('an agent inside WSL: its hb start also marks the relay session, so its bac
   assert.doesNotMatch(orphan.stderr, GATES);
 });
 
+test('legacy start guidance permits a decision, and another activation requires it again', () => {
+  const { project } = releasedProject(thisHb(), thisHb());
+  const hb = hbIn(project, withAgent());
+  const script = path.join(project, '.harness/bin/task.mjs');
+  const original = fs.readFileSync(script, 'utf8');
+  fs.writeFileSync(script, original.replace(/^(#![^\n]*\n)?/, "$1if (process.argv[2] === 'start') { console.log('usage: task.mjs <command>'); process.exit(1); }\n"));
+  const guide = path.join(project, '.agents/skills/hb-guide/SKILL.md');
+  fs.mkdirSync(path.dirname(guide), { recursive: true });
+  fs.writeFileSync(guide, 'Legacy guidance');
+  const start = hb('start', '--as', 'claude:coord');
+  assert.equal(start.status, 0, start.stderr);
+  assert.match(start.stdout, /active release: fx-1\.0\.0/);
+  assert.match(start.stdout, /Legacy guidance/);
+  fs.writeFileSync(script, original);
+  const decision = hb('task', 'new', 'Legacy decision', '--as', 'claude:coord');
+  assert.equal(decision.status, 0, decision.stderr);
+  const activePath = path.join(project, '.harness/active.json');
+  const active = JSON.parse(fs.readFileSync(activePath, 'utf8'));
+  active.history = [{ release: active.release, action: 'rollback', at: '9999-01-01T00:00:00.000Z' }];
+  fs.writeFileSync(activePath, JSON.stringify(active));
+  assert.match(hb('task', 'new', 'Again', '--as', 'claude:coord').stderr, /has not read how the harness works/);
+});
+
 test('after a rollback to a release the session marked before, it is asked again: it learnt newer rules since', () => {
   const { project } = releasedProject(thisHb(), thisHb());
   const hb = hbIn(project, withAgent());

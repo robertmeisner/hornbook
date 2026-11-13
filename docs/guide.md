@@ -1522,14 +1522,7 @@ Its `harness.json` extends the builder by a git reference, which [Making it your
 
    `hb update` re-resolves every base, including the builder that the domain extends, and writes the new pins into `harness.lock.json`. When a base moves it prints a line such as `~ git:<repository>@0.12//profiles/default 0.12.38 -> 0.12.39`; review that diff before the next step. `hb upgrade` builds the next minor release, validates it and activates it, and it bumps the project's own `version` in `harness.json` (0.1.0 to 0.2.0 in the example). Commit `harness.json` and `harness.lock.json` together.
 
-8. **Undo with `hb rollback`.** `hb rollback` makes the previous release active again (`2d-game-demo-0.2.0` back to `2d-game-demo-0.1.0` in the example). It rewrites the release's files in the project, but it changes no `harness.json` or `harness.lock.json`: those keep the new pins, so the lock names the newer builder until you restore them. To return to the earlier base as well, restore both files from the commit made in step 6, before `hb update`, then run `hb apply`:
-
-   ```bash
-   git checkout <commit from step 6> -- harness.json harness.lock.json
-   hb apply
-   ```
-
-   In the example that reactivated `2d-game-demo-0.1.0`, and the lock returned to the earlier pins.
+8. **Undo with `hb rollback`.** The previous installed release becomes active. `harness.json` and `harness.lock.json` stay as they were; inspect their changes and the rest of the working tree before deciding what to keep.
 
 **The worked example.** The `2d-game` example was built outside this repository, in scratch folders with their own Archon homes, and checked with the builder tag `v0.12.38`, which is the `harness.json` version at the tested commit, and the domain release `2d-game-demo-0.1.0`. It ran a local check, then an install by git reference from a local bare repository, then an update to a second builder tag and a rollback. Its files are not part of this repository.
 
@@ -1617,3 +1610,5 @@ For coordinator delivery and recovery, see the [coordinator playbook](../compone
 ### Agent guidance after an update
 
 Start with `hb guide` or the installed `.agents/skills/hb-guide/SKILL.md` or `.claude/skills/hb-guide/SKILL.md`. Coordinators can read `.agents/skills/hb-delivery/coordinator-playbook.md` (Codex) or `.claude/skills/hb-delivery/skills/hb-delivery/coordinator-playbook.md` (Claude) for delivery and recovery. When the prior version is known, `hb diff .harness/releases/<previous> .harness/releases/<current> --json` compares available stored guidance copies along the activation sequence. Copies are unverified and may have been rebuilt; treat history as incomplete, not as proof of release-time changes. Read the current guide and available history if the previous version or documents are unavailable. Normal sessions need not load the accumulated history.
+
+After `hb rollback`, inspect `git status` and `git diff` before deciding what to keep: `harness.json` and `harness.lock.json` remain unchanged, while active state, release-owned files and `.harness/.gitignore` may change. If the active legacy release has no start screen, `hb start` prints its installed guide and identifies the release.

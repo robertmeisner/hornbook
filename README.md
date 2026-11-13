@@ -576,3 +576,5 @@ Task-bound `hb run harness-groom` and `hb run harness-task` accept a run-local m
 For coordinator delivery and recovery, see the [coordinator playbook](components/delivery/skills/hb-delivery/coordinator-playbook.md).
 
 An owner-appointed coordinator can continue existing tasks without changing their contracts: record the explicit appointment with `hb task appoint-coordinator <id|'*'> --delegate <actor> --channel "<appointment and where>" --as <actor>`. An agent may record only itself and needs a human-issued owner delegation covering that scope. The integration target allow-list remains separate; see the [guide](docs/guide.md).
+
+After `hb rollback`, inspect `git status` and `git diff` before deciding what to keep: `harness.json` and `harness.lock.json` remain unchanged, while active state, release-owned files and `.harness/.gitignore` may change. If the active legacy release has no start screen, `hb start` prints its installed guide and identifies the release.

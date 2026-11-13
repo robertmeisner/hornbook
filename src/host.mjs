@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { ledgerProblems, readActive, readRelease } from './project.mjs';
 import { lockFingerprint } from './resolve.mjs';
 import { toolPath } from './tools.mjs';
-import { copyFile, git, sha256, storeDir, treeHash, walk } from './util.mjs';
+import { copyFile, git, hashFile, sha256, storeDir, treeHash, walk } from './util.mjs';
 
 const hostFiles = (root) => walk(root).filter((f) => /^(bin|src|components\/backlog\/lib)\/|^package\.json$/.test(f));
 const required = ['bin/hb.mjs', 'src/archon.mjs', 'src/util.mjs', 'components/backlog/lib/process-tree.mjs', 'package.json'];
@@ -240,12 +240,16 @@ export function recoveryBinding(project, query, active, historical = query) {
   const expected = identity(query);
   if (!same(expected, identity(active)) || !same(expected, identity(historical))) throw new Error('unsupported external-engine change: historical, active and verified query engine identities differ');
   const bin = fs.realpathSync(toolPath('archon', expected.tool));
+  const binaryHash = hashFile(bin);
+  const releases = [query, active, historical].map((bound) => ({ ...bound, lockHash: hashFile(path.join(bound.dir, 'harness.lock.json')) }));
   const verify = () => {
     try {
       if (!same(readActive(project), originalActive)) throw new Error('active release changed');
-      const current = readRelease(project, originalActive.release);
-      if (current.missing || current.mismatch || current.release.content !== originalActive.content || current.release.lockFingerprint !== originalActive.lockFingerprint || !same(identity(current), expected)) throw new Error('active engine changed');
-      if (!same(identity(historical), expected) || !same(identity(query), expected) || fs.realpathSync(toolPath('archon', expected.tool)) !== bin) throw new Error('query engine changed');
+      for (const bound of releases) {
+        const now = readRelease(project, bound.release.id);
+        if (now.missing || now.mismatch || !same(now.release, bound.release) || hashFile(path.join(bound.dir, 'harness.lock.json')) !== bound.lockHash) throw new Error('verified release or lock changed');
+      }
+      if (fs.realpathSync(toolPath('archon', expected.tool)) !== bin || hashFile(bin) !== binaryHash) throw new Error('query engine changed');
     } catch (e) {
       throw Object.assign(new Error(`recovery binding invalidated (${e.message}); stop recording and inspect any completed writes`), { recoveryBinding: true });
     }

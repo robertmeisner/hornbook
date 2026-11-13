@@ -443,6 +443,7 @@ function hostForRun(id) {
   if (!baseline || provenance.baseline !== baseline) throw new Error(`run ${id} has missing or mismatched baseline evidence; restore its recorded artifacts and retry`);
   const bound = hostRelease(project, { baseline, provenance });
   if (binding) {
+    binding.verify();
     const verified = recoveryBinding(project, query, found, bound);
     return { bound, detail, provenance, binding: { ...verified, read: (args, timeout = 120000) => {
       verified.verify();
@@ -769,6 +770,7 @@ const commands = {
     }
     const r = opts.wait !== undefined ? await waitRun(project, opts.wait, actor)
       : await checkRun(project, opts.check, actor, { digest: opts.digest, reconcile: opts.reconcile, close: opts.close, reverify: opts.reverify, recovery });
+    const recoveryCosts = recovery && r.tokens ? updateCostRecord(project, () => recovery.read(['workflow', 'runs', '--limit', '10000']), undefined, recovery.verify) : null;
     if (opts.check && opts.json && opts.close) return show({ ...r, actionable: { blockers: [], next_action: null, references: r.run ? [{ kind: 'run', value: r.run }] : [] } });
     if (opts.check && opts.json) {
       const reference = { kind: 'run', value: r.artifacts && exists(path.join(r.artifacts, 'run-record.json')) ? `${r.run}:run-record.json` : r.run };
@@ -798,7 +800,7 @@ const commands = {
       if (r.verdict !== 'running' && r.tokens) {
         console.error(stepTable(r.tokens));
         if (r.retrospective?.line) console.error(r.retrospective.line);
-        const c = updateCostRecord(project, recovery ? () => recovery.read(['workflow', 'runs', '--limit', '10000']) : undefined, undefined, recovery?.verify);
+        const c = recoveryCosts ?? updateCostRecord(project);
         if (c.updated !== undefined) console.error(`cost record updated: ${c.updated} runs`);
         else if (c.error) console.error(`cost record not updated: ${c.error}`);
       }
@@ -835,7 +837,7 @@ const commands = {
     const costs = () => {
       console.error(stepTable(r.tokens));
       if (r.retrospective?.line) console.error(r.retrospective.line);
-      const c = updateCostRecord(project, recovery ? () => recovery.read(['workflow', 'runs', '--limit', '10000']) : undefined, undefined, recovery?.verify);
+      const c = recoveryCosts ?? updateCostRecord(project);
       if (c.updated !== undefined) console.error(`cost record updated: ${c.updated} runs`);
       else if (c.error) console.error(`cost record not updated: ${c.error}`);
     };

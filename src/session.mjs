@@ -65,7 +65,7 @@ export function personNameRefusal({ actor, command, name, session, project, env 
 const WAY_OUT = new Set(['apply', 'upgrade', 'install', 'activate', 'rollback', 'build', 'validate', 'diff', 'sync', 'doctor', 'changes', 'help', 'version', 'projects', 'suggestions', 'start']);
 // hb run forms that act on a run that exists: finishing or cancelling a run is what unblocks an update, and a run
 // finishes on the release it started on.
-const RUN_FLAGS = ['wait', 'check', 'cancel', 'resume', 'adopt', 'recover-launch'];
+const RUN_FLAGS = ['wait', 'check', 'cancel', 'resume', 'adopt', 'recover-launch', 'retire'];
 const onRun = (cmd, opts) => cmd === 'run' && RUN_FLAGS.some((k) => opts[k] !== undefined);
 export const wayOut = (cmd, args = [], opts = {}) => WAY_OUT.has(cmd) || !!opts.help || !!opts.version
   || (cmd === 'task' && (!args[0] || args[0] === 'help')) || onRun(cmd, opts);

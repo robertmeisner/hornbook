@@ -176,15 +176,21 @@ test('unsupported checks refuse and waits use the historical host, preserving pr
   const old = install('old');
   install('current');
   const id = '12345678-1234-4123-8123-123456789abc';
+  const doneId = 'abcdef01-2345-4789-abcd-ef0123456789';
   const artifacts = path.join(root, 'historic artifacts', 'artifacts/runs', id);
+  const doneArtifacts = path.join(root, 'historic artifacts', 'artifacts/runs', doneId);
   fs.mkdirSync(artifacts, { recursive: true });
-  const provenance = { release: 'old', lockFingerprint: old.lockFingerprint, builder: old.builder, baseline: old.baseline };
+  fs.mkdirSync(doneArtifacts, { recursive: true });
+  const provenance = { run: id, workflow: 'harness-task', release: 'old', lockFingerprint: old.lockFingerprint, builder: old.builder, baseline: old.baseline };
   fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify(provenance));
+  fs.writeFileSync(path.join(doneArtifacts, 'provenance.json'), JSON.stringify({ ...provenance, run: doneId }));
   const receipt = path.join(artifacts, 'receipt.json');
   fs.writeFileSync(receipt, 'preserved');
-  const detail = { status: 'failed', nodes: [{ nodeId: 'implement', state: 'failed' }], checkout_baseline: { commit: old.baseline }, transcript_path: path.join(root, 'historic artifacts/logs', `${id}.jsonl`) };
+  const detail = { id, workflow_name: 'harness-task', status: 'failed', nodes: [{ nodeId: 'implement', state: 'failed' }], checkout_baseline: { commit: old.baseline }, transcript_path: path.join(root, 'historic artifacts/logs', `${id}.jsonl`) };
+  const done = { id: doneId, workflow_name: 'harness-task', status: 'passed', nodes: [{ nodeId: 'implement', state: 'completed' }], checkout_baseline: { commit: old.baseline }, transcript_path: path.join(root, 'historic artifacts/logs', `${doneId}.jsonl`) };
+  const runs = { [id]: detail, [doneId]: done };
   const shim = path.join(root, 'historic-shim.cjs');
-  fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) { process.stdout.write(${JSON.stringify(JSON.stringify(detail))}); process.exit(0); }`);
+  fs.writeFileSync(shim, `const runs=${JSON.stringify(runs)};if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) { const hit=Object.keys(runs).find((k) => process.argv.includes(k)); process.stdout.write(JSON.stringify(hit ? runs[hit] : ${JSON.stringify(detail)})); process.exit(0); }`);
   const env = { ...process.env, HB_HOME: home, NODE_OPTIONS: `--require=${JSON.stringify(shim)}` };
   const cli = path.resolve('bin/hb.mjs');
   const hb = (...args) => spawnSync(process.execPath, [cli, ...args, '--project', project], { encoding: 'utf8', env, windowsHide: true });
@@ -207,6 +213,8 @@ test('unsupported checks refuse and waits use the historical host, preserving pr
   assert.match(badImport.stderr, /executable.*pinned asset bytes/);
   assert.equal(fs.readFileSync(receipt, 'utf8'), 'preserved');
   fs.writeFileSync(currentFile, JSON.stringify(current));
+  const imported = hb('host', 'import', '--check', id, '--path', old.source);
+  assert.equal(imported.status, 0, imported.stderr);
   // The current activation may be newer than HEAD and must survive historical checks.
   install('newer', false);
   const activeFile = path.join(project, '.harness/active.json');
@@ -224,16 +232,19 @@ test('unsupported checks refuse and waits use the historical host, preserving pr
   fs.writeFileSync(activeFile, JSON.stringify({ ...JSON.parse(activation), lockFingerprint: forgedLock }));
   const forged = hb('run', '--check', id, '--as', 'test:me');
   assert.equal(forged.status, 1);
-  assert.match(forged.stderr, /unsupported external-engine change.*verified query release current.*separate.*qualification/);
+  assert.match(forged.stderr, /recovery requires the verified Archon 0\.14\.0 record contract/);
   assert.equal(fs.existsSync(marker), false);
   writeLock(path.dirname(newerFile), newer.tools);
   fs.writeFileSync(newerFile, JSON.stringify(newer));
   fs.writeFileSync(activeFile, activation);
-  const imported = hb('host', 'import', '--check', id, '--path', old.source);
-  assert.equal(imported.status, 0, imported.stderr);
   const unsupported = hb('run', '--check', id, '--as', 'test:me');
   assert.equal(unsupported.status, 1);
-  assert.match(unsupported.stderr, /compatible Archon 0.14.0 contract/);
+  assert.match(unsupported.stderr, /recovery requires the verified Archon 0\.14\.0 record contract/);
+  // An older correctly completed run is not the recovery case: its recorded host is delegated, and it records nothing here.
+  const completed = hb('run', '--check', doneId, '--as', 'test:me');
+  assert.equal(completed.status, 0, completed.stderr);
+  assert.match(completed.stdout, /host old/);
+  assert.equal(fs.existsSync(path.join(doneArtifacts, 'run-record.json')), false);
   const waited = hb('run', '--wait', id, '--as', 'test:me');
   assert.equal(waited.status, 0, waited.stderr);
   assert.match(waited.stdout, /host old/);

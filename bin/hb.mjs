@@ -32,8 +32,7 @@ import { MODELS_FILE } from '../src/models.mjs';
 import { formatOutdated, outdatedReport } from '../src/outdated.mjs';
 import { readQueue } from '../src/suggestions.mjs';
 import { report as buildReport, render as renderReport, flowOf, flowText } from '../src/report.mjs';
-import { exists, hashFile, run } from '../src/util.mjs';
-import { toolPath } from '../src/tools.mjs';
+import { exists, run } from '../src/util.mjs';
 import { formatUpgrade, updateReport, upgrade } from '../src/upgrade.mjs';
 import { validateRelease } from '../src/validate.mjs';
 
@@ -421,20 +420,12 @@ function isoTime(flag, value) {
 
 function hostForRun(id) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new Error('invalid run id; no host selected');
-  // Use the committed baseline's verified engine to discover the run, independent of the active release.
+  // Use the committed baseline's verified engine to discover the run, independent of the active release. The strict
+  // recovery binding is built only for the ordinary terminal failed-run recovery; every other older run keeps the
+  // historical route: the host recorded for its own release.
   const query = hostRelease(project, { query: true });
-  const trustedTools = releaseTools(query.release, query.dir);
-  const active = readActive(project);
-  const found = readRelease(project, active.release);
-  if (found.missing || found.mismatch || found.release.id !== active.release || found.release.content !== active.content || found.release.lockFingerprint !== active.lockFingerprint) throw new Error('active query engine release is missing or changed');
-  const activeTools = releaseTools(found.release, found.dir);
-  if (!trustedTools.archon || !activeTools.archon || hashFile(toolPath('archon', trustedTools.archon)) !== hashFile(toolPath('archon', activeTools.archon))) throw new Error(`unsupported external-engine change: verified query release ${query.release.id} uses a different Archon executable; engine upgrades require separate qualification; nothing was started`);
-  const binding = trustedTools.archon?.version === '0.14.0' ? recoveryBinding(project, query, found) : null;
-  const read = (args, timeout = 120000) => {
-    binding.verify();
-    return JSON.parse(run(binding.bin, [...args, '--json'], { cwd: project, env: archonEnv(), timeout, killSignal: 'SIGKILL' }).stdout);
-  };
-  const detail = binding ? read(['workflow', 'get', id, '--verbose']) : archonJson(project, ['workflow', 'get', id, '--verbose'], undefined, query.release);
+  releaseTools(query.release, query.dir);
+  const detail = archonJson(project, ['workflow', 'get', id, '--verbose'], undefined, query.release);
   const artifacts = runArtifacts(detail, id);
   let provenance;
   try { provenance = JSON.parse(fs.readFileSync(path.join(artifacts, 'provenance.json'), 'utf8')); }
@@ -442,15 +433,15 @@ function hostForRun(id) {
   const baseline = detail.checkout_baseline?.commit;
   if (!baseline || provenance.baseline !== baseline) throw new Error(`run ${id} has missing or mismatched baseline evidence; restore its recorded artifacts and retry`);
   const bound = hostRelease(project, { baseline, provenance });
-  if (binding) {
+  return { bound, detail, provenance, query };
+}
+
+// Every read of the supported recording path uses the one verified engine, and each read rechecks the binding first.
+function boundReader(binding) {
+  return { ...binding, read: (args, timeout = 120000) => {
     binding.verify();
-    const verified = recoveryBinding(project, query, found, bound);
-    return { bound, detail, provenance, binding: { ...verified, read: (args, timeout = 120000) => {
-      verified.verify();
-      return JSON.parse(run(verified.bin, [...args, '--json'], { cwd: project, env: archonEnv(), timeout, killSignal: 'SIGKILL' }).stdout);
-    } } };
-  }
-  return { bound, detail, provenance, binding: null };
+    return JSON.parse(run(binding.bin, [...args, '--json'], { cwd: project, env: archonEnv(), timeout, killSignal: 'SIGKILL' }).stdout);
+  } };
 }
 
 function hostSnapshot(builder) {
@@ -715,16 +706,16 @@ const commands = {
       return show(await cancelDetached(project, opts.cancel));
     }
     if (opts.resume !== undefined && opts.adopt !== undefined) throw new Error('--resume and --adopt are different recoveries; give one');
-    const recovery = opts.resume !== undefined ? 'resume' : opts.adopt !== undefined ? 'adopt' : null;
-    if (recovery) {
-      const runId = opts[recovery];
-      if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'task', 'branch', 'no-worktree', 'reconcile', 'reverify', 'close', 'recover-launch', 'preflight', recovery === 'resume' ? 'adopt' : 'resume'].some(given)) {
-        throw new Error(`--${recovery} takes only a run id and --as, not a workflow or another run flag`);
+    const resumeMode = opts.resume !== undefined ? 'resume' : opts.adopt !== undefined ? 'adopt' : null;
+    if (resumeMode) {
+      const runId = opts[resumeMode];
+      if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'task', 'branch', 'no-worktree', 'reconcile', 'reverify', 'close', 'recover-launch', 'preflight', resumeMode === 'resume' ? 'adopt' : 'resume'].some(given)) {
+        throw new Error(`--${resumeMode} takes only a run id and --as, not a workflow or another run flag`);
       }
-      if (!actor) throw new Error(`--${recovery} <run-id> needs --as host:name: the active claimant whose run is continued`);
+      if (!actor) throw new Error(`--${resumeMode} <run-id> needs --as host:name: the active claimant whose run is continued`);
       // The active release validates the recovery; prepareRecovery refuses when it is not the release the run started on.
       await recoverRelease(project);
-      const result = await recoverRun(project, { mode: recovery, runId, actor });
+      const result = await recoverRun(project, { mode: resumeMode, runId, actor });
       if (result.error) { console.error(`hb: ${result.error}`); process.exitCode = 1; return; }
       const { supervisorPid, ...started } = result.started;
       return show(started);
@@ -963,22 +954,33 @@ if (asked) {
       if (cmd === 'run' && opts.check) {
         const selected = hostForRun(opts.check);
         snapshot = await verifiedHost(selected.bound);
-        if (selected.bound.release.id !== readActive(project).release) {
-          if (args.length || ['wait', 'digest', 'reconcile', 'close', 'reverify', 'detach', 'preflight', 'task', 'branch', 'no-worktree', 'subject', 'head'].some((k) => opts[k] !== undefined)) throw new Error('historical recovery supports only ordinary --check and --as');
-          if (!selected.binding || selected.detail.id !== opts.check || selected.detail.workflow_name !== 'harness-task' || selected.detail.status !== 'failed' || selected.provenance.run !== opts.check || selected.provenance.workflow !== 'harness-task') throw new Error('historical recovery requires a verified terminal failed harness-task run using the compatible Archon 0.14.0 contract');
+        // Only the ordinary check of a terminal failed harness-task run uses the current reader. Every other older
+        // run, including a correctly completed one and another workflow, keeps its historical route: the host recorded
+        // for its own release, below. A different or unqualified active engine, a special check mode or mismatched
+        // evidence refuses here, before any recording.
+        const ordinary = !args.length && !['wait', 'digest', 'reconcile', 'close', 'reverify', 'detach', 'preflight', 'task', 'branch', 'no-worktree', 'subject', 'head'].some((k) => opts[k] !== undefined);
+        const failedTask = selected.detail.id === opts.check && selected.detail.workflow_name === 'harness-task' && selected.detail.status === 'failed' && selected.provenance.run === opts.check && selected.provenance.workflow === 'harness-task';
+        if (failedTask && selected.bound.release.id !== readActive(project).release) {
+          if (!ordinary) throw new Error('historical recovery supports only ordinary --check and --as');
+          const active = readActive(project);
+          const found = readRelease(project, active.release);
+          if (found.missing || found.mismatch || found.release.id !== active.release || found.release.content !== active.content || found.release.lockFingerprint !== active.lockFingerprint) throw new Error('active query engine release is missing or changed');
+          const reader = boundReader(recoveryBinding(project, selected.query, found, selected.bound));
+          const detail = reader.read(['workflow', 'get', opts.check, '--verbose']);
+          if (detail.id !== opts.check || detail.workflow_name !== 'harness-task' || detail.status !== 'failed' || selected.provenance.run !== opts.check || selected.provenance.workflow !== 'harness-task') throw new Error('historical run evidence changed before recording');
           const workflow = path.join(selected.bound.dir, 'archon/harness/harness-task/harness-task.yaml');
           if (!exists(workflow)) throw new Error('historical recovery cannot verify the recorded workflow contract');
           const workflowText = fs.readFileSync(workflow, 'utf8');
           if (!reviewContract(workflowText)) throw new Error('historical recovery cannot verify the recorded workflow contract');
-          const message = String(selected.detail.user_message ?? '');
+          const message = String(detail.user_message ?? '');
           const task = message.match(/^Backlog task (\S+) /)?.[1];
           const journal = path.join(project, '.harness/runs.jsonl');
           const launches = exists(journal) ? fs.readFileSync(journal, 'utf8').split('\n').flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }) : [];
           const proof = launches.filter((row) => row.run === opts.check && row.workflow === 'harness-task' && row.deliveryLaunch).at(-1)?.deliveryLaunch;
           if (!opts.as && !process.env.HB_ACTOR) throw new Error('historical recovery needs --as host:name');
-          const fullMessage = workflowText.includes('gate.mjs run-message') ? recordedFullMessage(runArtifacts(selected.detail, opts.check), message) : message;
+          const fullMessage = workflowText.includes('gate.mjs run-message') ? recordedFullMessage(runArtifacts(detail, opts.check), message) : message;
           if (!task || selected.provenance.task !== message || !proof || proof.task !== task || proof.branch !== selected.provenance.branch || proof.release !== selected.provenance.release || proof.baseline !== selected.provenance.baseline || proof.claimBaseline !== selected.provenance.claimBaseline || !/^[a-f0-9]{64}$/.test(proof.version ?? '') || selected.provenance.criteriaSnapshot?.id !== task || selected.provenance.criteriaSnapshot?.version !== proof.version.slice(0, 12) || !proof.actor || !fullMessage || proof.messageHash !== createHash('sha256').update(fullMessage).digest('hex')) throw new Error('historical recovery requires matching original task and project launch evidence');
-          recovery = selected.binding;
+          recovery = reader;
         }
       } else snapshot = await selectedHost(opts.wait ?? opts.check);
       if (recovery) await handler();

@@ -27,8 +27,9 @@ test('retained passed review records joined coverage after the old recorder refu
   const script = path.join(p, '.harness/bin/task.mjs');
   const current = fs.readFileSync(script, 'utf8');
   const start = current.indexOf('  const normalized = fields.coverage.map((c) => {');
-  const end = current.indexOf('  const coverage = normalized.filter', start);
-  const old = start >= 0 && end > start ? current.slice(0, start) + current.slice(end).replace('const coverage = normalized.filter', 'const coverage = fields.coverage.filter') : current;
+  const end = current.indexOf('  const coverage = normalized.map', start);
+  assert.ok(start >= 0 && end > start, 'recorder normalization is present');
+  const old = current.slice(0, start) + current.slice(end).replace('const coverage = normalized.map', 'const coverage = fields.coverage.map');
   let refused;
   try {
     fs.writeFileSync(script, old);

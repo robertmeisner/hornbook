@@ -441,7 +441,7 @@ test('hb brief --as under a release whose task script has no start screen says w
   fs.writeFileSync(path.join(releaseDir, 'skills/hb-guide/SKILL.md'), '---\nname: hb-guide\n---\nInstalled legacy guidance');
   fs.writeFileSync(path.join(releaseDir, 'release.json'), JSON.stringify({ skills: { 'hb-guide': {} }, content: treeHash(releaseDir, []) }));
   fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'legacy', history: [] }));
-  fs.writeFileSync(path.join(project, '.harness/bin/task.mjs'), "if (process.argv[2] === 'start') { console.log('usage: task.mjs <command> [args]'); process.exit(1); }\nprocess.exit(1);\n");
+  fs.writeFileSync(path.join(project, '.harness/bin/task.mjs'), "const HELP = `usage: task.mjs <command> [args]`;\nif (process.argv[2] === 'start') { console.log(HELP); process.exit(1); }\nprocess.exit(1);\n");
   const text = briefText(brief(project, { fetch: false, archon: { runs: () => ({ runs: [] }), get: () => ({}) }, as: 'codex:w1' }));
   // The you part says what hb start says, not "the backlog script exited 1" (the other parts of this stub fail as they may).
   assert.ok(text.startsWith(`you\nunavailable: ${NO_START}\n`), text.slice(0, 300));

@@ -463,7 +463,9 @@ test('legacy start guidance permits a decision, and another activation requires 
   const hb = hbIn(project, withAgent());
   const script = path.join(project, '.harness/bin/task.mjs');
   const original = fs.readFileSync(script, 'utf8');
-  fs.writeFileSync(script, original.replace(/^(#![^\n]*\n)?/, "$1if (process.argv[2] === 'start') { console.log('usage: task.mjs <command>'); process.exit(1); }\n"));
+  const help = original.match(/const HELP = `(usage: task\.mjs <command> \[args\][^`]*?)`;/)[1];
+  const usage = `process.stdout.write(${JSON.stringify(help + '\n')});`;
+  fs.writeFileSync(script, original.replace(/^(#![^\n]*\n)?/, `$1if (process.argv[2] === 'start') { ${usage} process.exit(1); }\n`));
   const stale = path.join(project, '.agents/skills/hb-guide/SKILL.md');
   fs.mkdirSync(path.dirname(stale), { recursive: true });
   fs.writeFileSync(stale, 'Stale unrelated guidance');
@@ -472,7 +474,7 @@ test('legacy start guidance permits a decision, and another activation requires 
   assert.doesNotMatch(missing.stdout, /Stale unrelated guidance/);
   fs.writeFileSync(script, original);
   assert.match(hb('task', 'new', 'Unoriented', '--as', 'claude:coord').stderr, /has not read how the harness works/);
-  fs.writeFileSync(script, original.replace(/^(#![^\n]*\n)?/, "$1if (process.argv[2] === 'start') { console.log('usage: task.mjs <command>'); process.exit(1); }\n"));
+  fs.writeFileSync(script, original.replace(/^(#![^\n]*\n)?/, `$1if (process.argv[2] === 'start') { ${usage} process.exit(1); }\n`));
   const guide = path.join(project, '.harness/releases/fx-1.0.0/skills/hb-guide/SKILL.md');
   fs.mkdirSync(path.dirname(guide), { recursive: true });
   fs.writeFileSync(guide, '---\nname: hb-guide\n---\nLegacy guidance');
@@ -481,15 +483,16 @@ test('legacy start guidance permits a decision, and another activation requires 
   for (const failure of [
     "process.kill(process.pid, 'SIGTERM');",
     "console.error('unrelated failure'); process.exit(1);",
+    "console.log('fatal: ledger corrupt'); process.exit(1);",
   ]) {
-    fs.writeFileSync(script, original.replace(/^(#![^\n]*\n)?/, `$1if (process.argv[2] === 'start') { console.log('usage: task.mjs <command>'); ${failure} }\n`));
+    fs.writeFileSync(script, original.replace(/^(#![^\n]*\n)?/, `$1if (process.argv[2] === 'start') { ${usage} ${failure} }\n`));
     const failed = hb('start', '--as', 'claude:coord');
     assert.notEqual(failed.status, 0);
     assert.doesNotMatch(failed.stdout, /Legacy guidance/);
     fs.writeFileSync(script, original);
     assert.match(hb('task', 'new', 'Still unoriented', '--as', 'claude:coord').stderr, /has not read how the harness works/);
   }
-  fs.writeFileSync(script, original.replace(/^(#![^\n]*\n)?/, "$1if (process.argv[2] === 'start') { console.log('usage: task.mjs <command>'); process.exit(1); }\n"));
+  fs.writeFileSync(script, original.replace(/^(#![^\n]*\n)?/, `$1if (process.argv[2] === 'start') { ${usage} process.exit(1); }\n`));
   const start = hb('start', '--as', 'claude:coord');
   assert.equal(start.status, 0, start.stderr);
   assert.match(start.stdout, /active release: fx-1\.0\.0/);

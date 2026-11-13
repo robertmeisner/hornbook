@@ -875,7 +875,8 @@ const commands = {
     if (!exists(script)) throw new Error('this project has no backlog component; add it to harness.json and activate');
     const res = spawnSync(process.execPath, [script, 'start', ...(opts.as ? ['--as', opts.as] : []), ...(opts['no-fetch'] ? ['--no-fetch'] : []), ...(opts.json ? ['--json'] : [])],
       { cwd: project, encoding: 'utf8', env: { ...process.env, HB_PROJECT: project }, windowsHide: true });
-    if (res.status === 1 && !res.signal && !res.error && !res.stderr && String(res.stdout).startsWith('usage: task.mjs')) {
+    const legacyHelp = fs.readFileSync(script, 'utf8').match(/const HELP = `(usage: task\.mjs <command> \[args\][^`]*?)`;/)?.[1];
+    if (res.status === 1 && !res.signal && !res.error && !res.stderr && legacyHelp && res.stdout === `${legacyHelp}\n`) {
       const release = readActive(project).release;
       if (!release) throw new Error('active release is unavailable');
       const found = readRelease(project, release);

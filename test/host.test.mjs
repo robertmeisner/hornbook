@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { verifyRun } from '../src/archon.mjs';
-import { hostRelease, importHost, verifyHost } from '../src/host.mjs';
+import { hostRelease, importHost, recoveryBinding, verifyHost } from '../src/host.mjs';
 import { hashFile, treeHash, walk } from '../src/util.mjs';
 import { releaseContent, writeLock } from './release-fixture.mjs';
 
@@ -290,4 +290,40 @@ test('checks and waits use the historical host and refuse altered provenance wit
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /no readable provenance/);
   assert.equal(fs.readFileSync(receipt, 'utf8'), 'preserved');
+});
+
+
+test('recovery binding detects a changed activation or engine identity', () => {
+  const project = path.join(root, 'binding project');
+  const home = path.join(root, 'binding home');
+  const previous = process.env.HB_HOME;
+  process.env.HB_HOME = home;
+  try {
+    const tool = { version: '0.14.0', bin: { [`${process.platform}-${process.arch}`]: path.basename(process.execPath) } };
+    const bin = path.join(home, '.dev-harness/tools/archon/0.14.0', path.basename(process.execPath));
+    fs.mkdirSync(path.dirname(bin), { recursive: true });
+    fs.copyFileSync(process.execPath, bin);
+    const make = (id) => {
+      const dir = path.join(project, '.harness/releases', id);
+      fs.mkdirSync(dir, { recursive: true });
+      const lockFingerprint = writeLock(dir, { archon: tool });
+      const content = releaseContent(dir);
+      const release = { id, content, lockFingerprint, tools: { archon: tool } };
+      fs.writeFileSync(path.join(dir, 'release.json'), JSON.stringify(release));
+      return { dir, release };
+    };
+    const query = make('old'), active = make('new');
+    const activation = { release: 'new', content: active.release.content, lockFingerprint: active.release.lockFingerprint };
+    fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify(activation));
+    const binding = recoveryBinding(project, query, active);
+    assert.equal(binding.bin, fs.realpathSync(bin));
+    binding.verify();
+    fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ ...activation, release: 'old' }));
+    assert.throws(() => binding.verify(), /binding invalidated.*active release changed/);
+    fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify(activation));
+    fs.appendFileSync(bin, 'changed');
+    assert.throws(() => binding.verify(), /binding invalidated/);
+  } finally {
+    if (previous === undefined) delete process.env.HB_HOME; else process.env.HB_HOME = previous;
+  }
 });

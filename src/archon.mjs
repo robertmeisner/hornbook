@@ -191,7 +191,7 @@ function stopMessage({ signal, id, status }, bin, log) {
 export const STATUS_READ_MS = 60000;
 // Every Archon call here is bounded: killed at the timeout, which fails the call. 120 s by default; status reads pass 60 s,
 // because a read that takes 10 s is healthy on a busy machine (DH-695).
-export const archonJson = (project, args, timeout = 120000) => JSON.parse(run(archonBin(project), [...args, '--json'], { env: archonEnv(), cwd: project, timeout, killSignal: 'SIGKILL' }).stdout);
+export const archonJson = (project, args, timeout = 120000, release) => JSON.parse(run(release ? archonBinFor(release) : archonBin(project), [...args, '--json'], { env: archonEnv(), cwd: project, timeout, killSignal: 'SIGKILL' }).stdout);
 
 // The release a run started on, from its provenance.json, and the surface ledger at the run's baseline commit. A run on
 // another release is checked against that release's installed copy and its baseline ledger; a run on the active release
@@ -341,11 +341,14 @@ function passedBefore(artifacts, wt) {
   return before?.verdict === 'passed' && typeof wt === 'string' && before.workingPath === wt;
 }
 
-export function verifyRun(project, runId, workflow, { surfaces = true, actor } = {}) {
-  const detail = archonJson(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS);
+export function verifyRun(project, runId, workflow, { surfaces = true, actor, recovery } = {}) {
+  const query = recovery ? (_project, args, timeout) => recovery.read(args, timeout) : archonJson;
+  const detail = query(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS);
   const artifacts = runArtifacts(detail, runId);
   const provenance = readJson(path.join(artifacts, 'provenance.json'), null);
+  if (recovery && (detail.id !== runId || detail.workflow_name !== workflow || detail.status !== 'failed' || provenance?.run !== runId || provenance?.baseline !== detail.checkout_baseline?.commit)) throw new Error('historical run evidence changed before recording');
   const started = runRelease(project, provenance, detail.checkout_baseline?.commit ?? null);
+  if (recovery && started.problems.length) throw new Error(`historical release evidence cannot be verified: ${started.problems.join('; ')}`);
   const { release, ledger } = started;
   const required = release?.gates[workflow] ?? [];
   const states = Object.fromEntries((detail.nodes ?? []).map((n) => [n.nodeId, n.state]));
@@ -379,10 +382,10 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor } =
     const reviews = readDir(path.join(artifacts, 'reviews')).map((f) => readReview(path.join(artifacts, 'reviews', f)));
     let events;
     try {
-      const evidence = archonJson(project, ['workflow', 'get', runId, '--verbose', '--events'], STATUS_READ_MS);
+      const evidence = query(project, ['workflow', 'get', runId, '--verbose', '--events'], STATUS_READ_MS);
       // Archon 0.13.2: workflow-node-summaries.ts listRunEvents requests all rows; file-store/transaction-reads.ts does not paginate.
       if (!evidence.truncated && !evidence.has_more && !evidence.next_page && !evidence.next_cursor) events = evidence.events;
-    } catch { /* unavailable evidence */ }
+    } catch (e) { if (e.recoveryBinding) throw e; /* unavailable evidence */ }
     let contract = null;
     if (release && started.problems.length === 0) {
       const file = path.join(releasePath(project, started.id), 'archon/harness/harness-task/harness-task.yaml');
@@ -554,7 +557,9 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor } =
       return [n.nodeId, { durationMs: Number.isFinite(n.durationMs) ? n.durationMs : null, inputTokens: Number.isFinite(input) ? input : null, at: n.startedAt ?? detail.started_at ?? null }];
     })),
   };
+  recovery?.verify();
   if (exists(artifacts)) writeJsonAtomic(path.join(artifacts, 'run-record.json'), record);
+  recovery?.verify();
   appendRunsLine(project, { run: runId, workflow, verdict: record.verdict, release: started.id, ...(continuation && { attempt: continuation.attempt }), ...(modelSource && { modelSource }), artifacts: record.artifacts, at: detail.completed_at, usd: spend.usd, tokens: spend.tokens, stopped: record.stopped });
   return record;
 }
@@ -1681,10 +1686,10 @@ async function verifyAndRecord(project, runId, workflow, opts = {}) {
 // The recording pass alone: verify, write the receipts and collect suggestions under the run's record lock. The
 // retrospective is not part of it, so a caller that takes the lock around a status read can release it before the
 // retrospective's filing call, which may take minutes.
-async function recordPieces(project, runId, workflow, { actor, trustedId, message, records = true, digest, lock, filingExec } = {}) {
+async function recordPieces(project, runId, workflow, { actor, trustedId, message, records = true, digest, lock, filingExec, recovery } = {}) {
   // Suggestions share the record lock so concurrent checks cannot file or note the same item twice.
   return withRecordLock(project, runId, () => {
-    const record = verifyRun(project, runId, workflow, { actor });
+    const record = verifyRun(project, runId, workflow, { actor, recovery });
     if (workflow === ADJUDICATE || workflow === RECHECK) {
       if (digest === undefined) return { result: { ...record, recorded: null, proposal: inspectProposal(record) }, record, retro: false };
       const detail = archonJson(project, ['workflow', 'get', runId], STATUS_READ_MS);
@@ -1696,9 +1701,13 @@ async function recordPieces(project, runId, workflow, { actor, trustedId, messag
     // the plain check that the delivery refusal names still retries it.
     const unfinished = (why) => { if (record.artifacts && exists(record.artifacts)) writeJsonAtomic(path.join(record.artifacts, 'run-record.json'), { ...record, unfinished: why }); };
     let recorded = null;
-    try { recorded = !records || record.status === 'paused' ? null : recordRun(project, record, actor, trustedId, message); } catch (e) { unfinished('receipts not recorded'); throw e; }
+    recovery?.verify();
+    try { recorded = !records || record.status === 'paused' ? null : recordRun(project, record, actor, trustedId, message, recovery); } catch (e) { if (e.recoveryBinding) throw e; unfinished('receipts not recorded'); throw e; }
     if (recorded?.delivery?.outcome === 'refused' || recorded?.refused) unfinished('delivery or receipts refused');
-    return { result: { ...record, recorded }, record, retro: true, stepsError: stepRows(project, record),
+    recovery?.verify();
+    const stepsError = stepRows(project, record);
+    recovery?.verify();
+    return { result: { ...record, recorded }, record, retro: true, stepsError,
         suggestions: finalRun(record) ? fileSuggestions(project, record, { runTask: filer(project, filingExec) }) : null };
   }, lock);
 }
@@ -1706,7 +1715,8 @@ async function recordPieces(project, runId, workflow, { actor, trustedId, messag
 // The retrospective runs after release, including for confirmed adjudications but not inspections. A step row that could
 // not be written is the retrospective's failure; the verdict and receipts above stand. Suggestions follow the same rule:
 // only a final run is read, and their failure never changes the verdict.
-function finishRecord(project, { result, record, retro, stepsError, suggestions }, filingExec) {
+function finishRecord(project, { result, record, retro, stepsError, suggestions }, filingExec, recovery) {
+  recovery?.verify();
   return retro ? {
     ...result,
     retrospective: stepsError ? failedRetrospective(stepsError) : afterRun(project, { record, runTask: filer(project, filingExec) }),
@@ -1735,9 +1745,12 @@ async function settle(project, runId, ms = 60000) {
 // record lock, the lock recovery also takes: a check cannot record a run while a continuation is starting, and a
 // continuation cannot start under a check that is recording. The retrospective runs after the lock is released, so its
 // filing call never holds up a recovery.
-export async function checkRun(project, runId, actor, { digest, reconcile, close, reverify, lock, filingExec } = {}) {
+export async function checkRun(project, runId, actor, { digest, reconcile, close, reverify, lock, filingExec, recovery } = {}) {
+  const query = recovery ? (_project, args, timeout) => recovery.read(args, timeout) : archonJson;
+  recovery?.verify();
   const settled = await withRecordLock(project, runId, async () => {
-    const detail = archonJson(project, ['workflow', 'get', runId], STATUS_READ_MS);
+    const detail = query(project, ['workflow', 'get', runId], STATUS_READ_MS);
+    if (recovery && (detail.id !== runId || detail.workflow_name !== 'harness-task' || detail.status !== 'failed')) throw new Error('historical run changed before recording');
     if (reconcile && detail.workflow_name !== INTEGRATE) throw new Error(`--reconcile applies only to ${INTEGRATE} runs; ${runId} is ${detail.workflow_name}`);
     if (close && detail.workflow_name !== INTEGRATE) throw new Error(`--close applies only to ${INTEGRATE} runs; ${runId} is ${detail.workflow_name}`);
     if (close && reconcile) throw new Error('--close and --reconcile are different recoveries; give one');
@@ -1758,15 +1771,15 @@ export async function checkRun(project, runId, actor, { digest, reconcile, close
     // A run recorded as passed whose worktree hb gave back is only read: a second verification has nothing to compare and
     // would record nothing new. --reverify verifies it again; a record marked unfinished (delivery refused, receipts not recorded) is checked as before.
     if (!reverify && digest === undefined && !reconcile && detail.workflow_name !== ADJUDICATE && detail.workflow_name !== RECHECK) {
-      const artifacts = runArtifacts(archonJson(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS), runId);
+      const artifacts = runArtifacts(query(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS), runId);
       const stored = readJson(path.join(artifacts, 'run-record.json'), null);
       if (stored?.verdict === 'passed' && !stored.unfinished && stored.run === runId && stored.workingPath && !exists(stored.workingPath)) return { result: { ...stored, recorded: null, readOnly: true } };
     }
     // The task to deliver comes from Archon's record of the run message hb built, not from a file inside the run.
     const trustedId = String(detail.user_message ?? '').trim().match(/^Backlog task (\S+) /)?.[1] ?? null;
-    return { pieces: await recordPieces(project, runId, detail.workflow_name, { actor, trustedId, message: detail.user_message, digest, lock, filingExec }) };
+    return { pieces: await recordPieces(project, runId, detail.workflow_name, { actor, trustedId, message: detail.user_message, digest, lock, filingExec, recovery }) };
   }, lock);
-  return settled.pieces ? finishRecord(project, settled.pieces, filingExec) : settled.result;
+  return settled.pieces ? finishRecord(project, settled.pieces, filingExec, recovery) : settled.result;
 }
 
 // The launch line hb run --detach wrote for a run (or for a launch), from .harness/runs.jsonl: the last one that matches.
@@ -1946,7 +1959,7 @@ export function resumeDecision({
 
 // Recover an interrupted source launch only from a single durable intent and independent
 // backend and run-artifact evidence. A missing or ambiguous fact leaves the intent pending.
-export function recoverSourceIntent(project, record, actor, message, status, list = (limit) => archonJson(project, ['workflow', 'runs', '--limit', String(limit)])) {
+export function recoverSourceIntent(project, record, actor, message, status, list = (limit) => archonJson(project, ['workflow', 'runs', '--limit', String(limit)]), verify = () => {}) {
   try {
     if (record.workflow !== 'harness-task' || typeof message !== 'string') return false;
     const p = record.provenance;
@@ -1978,9 +1991,10 @@ export function recoverSourceIntent(project, record, actor, message, status, lis
     if (!all) return false;
     const matches = all.filter((r) => r.workflow_name === 'harness-task' && r.user_message === message);
     if (matches.length !== 1 || matches[0].id !== record.run) return false;
+    verify();
     writeDeliveryLine(project, { run: record.run, workflow: 'harness-task', deliveryLaunch: d });
     return true;
-  } catch { return false; }
+  } catch (e) { if (e.recoveryBinding) throw e; return false; }
 }
 
 export const SUPERVISED_FRESH_MS = 90000;
@@ -2683,7 +2697,7 @@ export function checkpointWork(wt, runId, branch, { problems = [], paths = [] } 
 }
 
 // trustedId is the task named by hb's own run message; only delivery depends on it.
-function recordRun(project, record, actor, trustedId, message) {
+function recordRun(project, record, actor, trustedId, message, recovery) {
   if (!actor) throw new Error('name the recording actor with --as');
   if (!['completed', 'failed', 'cancelled'].includes(record.status)) return { skipped: `run is ${record.status}; recorded nothing` };
   if (!record.artifacts || !record.provenance) {
@@ -2707,12 +2721,13 @@ function recordRun(project, record, actor, trustedId, message) {
   if (record.workflow === 'harness-task' && (trustedId || record.verdict === 'passed')) {
     const runBranch = record.provenance.branch;
     // Before the run head is read, so the delivered head holds the checkpoint.
+    recovery?.verify();
     if (trustedId && record.verdict !== 'passed') checkpoint = checkpointWork(wt, record.run, runBranch, { problems: record.problems, paths: status.claim?.paths ?? [] });
     let proof = null;
     for (const line of (exists(RUNS(project)) ? fs.readFileSync(RUNS(project), 'utf8').split('\n') : [])) {
       try { const row = JSON.parse(line); if (row.run === record.run && row.workflow === 'harness-task' && row.deliveryLaunch) proof = row.deliveryLaunch; } catch { /* partial journal line */ }
     }
-    if (!proof && recoverSourceIntent(project, record, actor, message, status)) {
+    if (!proof && recoverSourceIntent(project, record, actor, message, status, recovery ? (limit) => recovery.read(['workflow', 'runs', '--limit', String(limit)]) : undefined, recovery?.verify)) {
       proof = deliveryLines(project, trustedId).find((r) => r.run === record.run)?.deliveryLaunch ?? null;
     }
     let cause = !runBranch ? 'provenance names no run branch' : !proof || proof.task !== trustedId || proof.branch !== runBranch || !/^hb\/harness-task-\d+$/.test(runBranch) ? 'missing or mismatched host launch proof' : null;
@@ -2720,6 +2735,7 @@ function recordRun(project, record, actor, trustedId, message) {
     if (!cause && !resolved.ok) cause = 'run branch is missing';
     head = cause ? null : resolved.stdout.trim();
     tree = head ? git(project, 'rev-parse', `${head}^{tree}`).stdout.trim() : null;
+    recovery?.verify();
     delivery = deliver(project, trustedId, provenanceId, status, head, runBranch, record.run, cause);
     if (delivery.outcome === 'refused') { head = null; tree = null; }
   }
@@ -2759,7 +2775,9 @@ function recordRun(project, record, actor, trustedId, message) {
     }
   }
   const file = path.join(record.artifacts, 'receipts-batch.json');
+  recovery?.verify();
   writeJsonAtomic(file, batch);
+  recovery?.verify();
   const written = taskScript(project, ['record-batch', '--file', file, '--as', actor, '--json']);
   return { task: id, receipts: batch.receipts.length, proposalApplied: !!batch.proposal, ...(questions.length && { questions: questions.map(questionLine) }), status: taskScript(project, ['status', id, '--json']).stage, delivery, deferred, unchanged: !!written.unchanged, ...(checkpoint && { checkpoint }), ...(written.groomedWhileClaimed && { groomedWhileClaimed: written.groomedWhileClaimed }) };
 }
@@ -2781,7 +2799,7 @@ function taskSizes(project) {
 // Regenerates the marked part of docs/costs.md from one run-list call and the task sizes. Never throws: the outcome is only
 // reported. The run list is checked before the sizes are read, so a refused list reports its own reason.
 // Each process writes its own temporary file and renames it, so the record is never half-written.
-export function updateCostRecord(project, listRuns = () => archonJson(project, ['workflow', 'runs', '--limit', '10000']), readSizes = taskSizes) {
+export function updateCostRecord(project, listRuns = () => archonJson(project, ['workflow', 'runs', '--limit', '10000']), readSizes = taskSizes, verify = () => {}) {
   const file = path.join(project, 'docs/costs.md');
   let bytes;
   try { bytes = fs.readFileSync(file); } catch { return { skipped: true }; }
@@ -2792,13 +2810,14 @@ export function updateCostRecord(project, listRuns = () => archonJson(project, [
   const end = begin ? COSTS_END.exec(text.slice(from)) : null;
   if (!end) return { skipped: true };
   let list;
-  try { list = listRuns(); } catch (e) { return { error: `archon workflow runs failed: ${e.message}` }; }
+  try { list = listRuns(); } catch (e) { if (e.recoveryBinding) throw e; return { error: `archon workflow runs failed: ${e.message}` }; }
   const refused = checkRunList(list);
   if (refused) return { error: refused };
   let sizes;
   try { sizes = readSizes(project); } catch (e) { return { error: `sizes: ${e.message}` }; }
   const out = renderCosts(list, sizes);
   if (out.refused) return { error: out.refused };
+  verify();
   const tmp = path.join(path.dirname(file), `.costs.md.${process.pid}.tmp`);
   try {
     fs.writeFileSync(tmp, Buffer.concat([bytes.subarray(0, from), Buffer.from(out.text, 'utf8'), bytes.subarray(from + end.index)]));

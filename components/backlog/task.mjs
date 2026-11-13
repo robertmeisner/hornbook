@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { CHECKLIST, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
+import { CHECKLIST, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, settleLine, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, assertCheckoutFree, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, gitPath, isLockRace, lockRetry, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
@@ -817,7 +817,7 @@ function briefDecisions(model, ordered) {
   for (const t of ordered) {
     const d = model.derived(t.id);
     if (ended(d.stage)) continue;
-    for (const q of openQuestions(t)) if (q.text.startsWith('material: owner:')) out.push({ task: t.id, kind: 'owner-question', text: q.text });
+    for (const q of openQuestions(t)) if (q.text.startsWith('material: owner:')) out.push({ task: t.id, kind: 'owner-question', text: q.text, settle: settleLine(t.id) });
     if (d.stage === 'REFINING') {
       const gate = d.gates.find((g) => g.into === 'READY');
       if (gate && !gate.ok && gate.reasons.length === 1 && gate.reasons[0] === 'no PO approval for the current version') {
@@ -876,7 +876,7 @@ export function briefOf(model) {
     'next', ...(next.length ? next.map((n) => `  ${n.id} ${n.stage}${n.route ? ' (direct)' : ''} ${n.action}`) : ['  none']),
     'plan', `  claim ${ids(plan.claim)}`, `  parallel ${ids(plan.parallel)}`, `  refine ${ids(plan.refine)}`,
     ...mismatches.map((m) => `  warning: ${mismatchText(m)}`),
-    'decisions', ...(decisions.length ? decisions.map((d) => `  ${d.task} ${d.kind}: ${d.text}`) : ['  none']),
+    'decisions', ...(decisions.length ? decisions.flatMap((d) => [`  ${d.task} ${d.kind}: ${d.text}`, ...(d.settle ? [`    settle: ${d.settle}`] : [])]) : ['  none']),
     'delegations', ...(delegations.length ? delegations.map((d) => `  ${d.role} ${d.delegate} scope ${d.scope} by ${d.actor} at ${d.at}`) : ['  none']),
   ].join('\n');
   const short = [
@@ -2716,7 +2716,7 @@ const commands = {
     // AC #3: one item per reason, tasks in ordinal order and Decision before PO approval before Acceptance.
     for (const t of byOrdinal(model)) {
       const d = model.derived(t.id);
-      for (const q of openQuestions(t).filter((x) => x.material)) needsYou.push({ id: t.id, outcome: 'Decision', result: material(q.text) });
+      for (const q of openQuestions(t).filter((x) => x.material)) needsYou.push({ id: t.id, outcome: 'Decision', result: `${material(q.text)} — ${settleLine(t.id)}` });
       if (d.stage === 'REFINING') {
         const ready = d.gates.find((g) => g.into === 'READY');
         if (ready?.reasons.length === 1 && ready.reasons[0] === 'no PO approval for the current version') needsYou.push({ id: t.id, outcome: 'PO approval', result: t.meta.title });
@@ -3284,7 +3284,8 @@ const HELP = `usage: task.mjs <command> [args]
                                        create or adopt the ledger and the backlog/ checkout; --prefix sets it while the ledger holds no task, --initial-prefix only when creating
   new --batch FILE --as ACTOR --json    create tasks in one ledger write from a JSON array of {title, description?}
   new <title> [--source-task ID] [--priority high|medium|low] [--po A] [--owner A] [--coordinator A] [--implementer A] | save <id>
-                                       add a task, its roles set by flags or project defaults; commit your edit of backlog/tasks/<file>
+                                       add a task, its roles set by flags or project defaults; commit your edit of backlog/tasks/<file>;
+                                       Open Questions and Implementation Notes are edited and saved without a new task version
   split <parent> --run RUN --as <po-or-coordinator>
                                        create the child tasks of a settled groom run's last-round split drafts in one write
   role-default <role> <value> | <role> --clear  set or clear a default as a human

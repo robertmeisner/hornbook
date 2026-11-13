@@ -253,9 +253,10 @@ describe('hb task brief: the backlog part', () => {
   test('decisions name an owner question, a missing PO approval and an acceptance; the delegations and runs receipts are listed', () => {
     const { project } = fixtures.decisions();
     const b = briefJson(project);
+    const settle = "write the decision on the question's line in the task file under backlog/tasks/ in the backlog checkout, tick it and run hb task save DH-2 --as the owner or PO; no new version is made";
     assert.deepEqual(b.decisions, [
       { task: 'DH-1', kind: 'po-approval', text: 'no PO approval for the current version' },
-      { task: 'DH-2', kind: 'owner-question', text: 'material: owner: pick the approach' },
+      { task: 'DH-2', kind: 'owner-question', text: 'material: owner: pick the approach', settle },
     ]);
     assert.equal(b.delegations.length, 1);
     assert.deepEqual(Object.keys(b.delegations[0]), ['role', 'delegate', 'scope', 'actor', 'at']);
@@ -264,7 +265,21 @@ describe('hb task brief: the backlog part', () => {
     assert.equal(b.delegations[0].scope, '*');
     assert.equal(b.delegations[0].actor, 'human:robert');
     assert.deepEqual(b.runs, [{ run: 'run-1', task: 'DH-1', type: 'run', verdict: 'passed', head: git(project, 'rev-parse', 'origin/main') }]);
-    assert.match(b.text, /(?:^|\n)decisions\n {2}DH-1 po-approval: no PO approval for the current version\n {2}DH-2 owner-question: material: owner: pick the approach/);
+    assert.match(b.text, /(?:^|\n)decisions\n {2}DH-1 po-approval: no PO approval for the current version\n {2}DH-2 owner-question: material: owner: pick the approach\n {4}settle: write the decision on the question's line in the task file under backlog\/tasks\/ in the backlog checkout, tick it and run hb task save DH-2 --as the owner or PO; no new version is made/);
+  });
+
+  test('ticking an owner question removes it from the brief decisions and saves without a new task version', () => {
+    const { project } = fixtures.decisions();
+    const versionOf = () => task(project, ['show', 'DH-2', '--json']).version;
+    const before = versionOf();
+    assert.ok(briefJson(project).decisions.some((d) => d.task === 'DH-2' && d.kind === 'owner-question'));
+    const file = taskPath(project, 'DH-2');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8')
+      .replace('- [ ] material: owner: pick the approach', '- [x] material: owner: pick the approach Decided: take the first approach'));
+    task(project, ['save', 'DH-2', '--json'], { as: 'claude:coord' });
+    const after = briefJson(project);
+    assert.ok(!after.decisions.some((d) => d.task === 'DH-2' && d.kind === 'owner-question'));
+    assert.equal(versionOf(), before);
   });
 
   test('a DONE task has no decision and no next action', () => {

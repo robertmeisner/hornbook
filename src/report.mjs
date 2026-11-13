@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
+import { settleLine } from '../components/backlog/lib/format.mjs';
 import { archonBin, archonEnv, taskScript } from './archon.mjs';
 import { onDeepseek } from './models.mjs';
 import { run, writeJsonAtomic } from './util.mjs';
@@ -26,6 +27,7 @@ export const flowText = (f) => [
   `flow since ${f.since}: stage, count, moved`,
   ...f.stages.map((s) => `  ${s.stage.padEnd(12)} ${String(s.count).padStart(3)}${s.moved.length ? `  moved: ${s.moved.join(', ')}` : ''}`),
   f.waitingOnPerson.length ? `waiting on a person: ${f.waitingOnPerson.map((d) => `${d.task} ${d.kind}`).join(', ')}` : 'waiting on a person: none',
+  ...f.waitingOnPerson.filter((d) => d.kind === 'owner-question').map((d) => `  ${d.task} owner-question: ${d.settle ?? settleLine(d.task)}`),
 ].join('\n');
 
 const IN_FLIGHT = new Set(['running', 'pending', 'queued']);

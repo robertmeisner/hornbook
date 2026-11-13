@@ -203,7 +203,7 @@ test('needs you: a material question and a PO approval, in ordinal order', async
   assert.deepEqual(needsYou, [
     { id: 'DH-2', outcome: 'Acceptance', result: 'Task 2' },
     { id: 'DH-3', outcome: 'PO approval', result: 'Task 3' },
-    { id: 'DH-4', outcome: 'Decision', result: 'Which path should ship first?' },
+    { id: 'DH-4', outcome: 'Decision', result: "Which path should ship first? — write the decision on the question's line in the task file under backlog/tasks/ in the backlog checkout, tick it and run hb task save DH-4 --as the owner or PO; no new version is made" },
   ]);
 });
 

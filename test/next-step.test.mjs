@@ -471,12 +471,13 @@ console.log(a.includes('--json') ? JSON.stringify(s) : 'hb start: an older scree
 test('hb report --flow gives each stage, its count, the tasks that moved since, and what waits on a person', () => {
   const read = (args) => (args[0] === 'list' ? { tasks: [{ id: 'A-1', stage: 'READY' }, { id: 'A-2', stage: 'READY' }, { id: 'A-3', stage: 'DONE' }] }
     : args[0] === 'history' ? { history: [{ task: 'A-2', at: '2026-11-11T10:00:00Z' }, { task: 'A-3', at: '2026-11-01T00:00:00Z' }] }
-      : { decisions: [{ task: 'A-1', kind: 'po-approval' }] });
+      : { decisions: [{ task: 'A-1', kind: 'po-approval' }, { task: 'A-2', kind: 'owner-question' }] });
   const f = flowOf('/nowhere', { since: '2026-11-10T00:00:00Z', read });
   assert.deepEqual(f.stages.find((s) => s.stage === 'READY'), { stage: 'READY', count: 2, tasks: ['A-1', 'A-2'], moved: ['A-2'] });
   assert.deepEqual(f.stages.find((s) => s.stage === 'DONE').moved, []);
   assert.match(flowText(f), /\n {2}READY +2 {2}moved: A-2\n/);
-  assert.match(flowText(f), /waiting on a person: A-1 po-approval$/);
+  assert.match(flowText(f), /waiting on a person: A-1 po-approval, A-2 owner-question\n/);
+  assert.match(flowText(f), /\n {2}A-2 owner-question: write the decision on the question's line in the task file under backlog\/tasks\/ in the backlog checkout, tick it and run hb task save A-2 --as the owner or PO; no new version is made$/);
 });
 
 test('hb start in a folder with no harness prints the setup route', () => {
@@ -507,6 +508,9 @@ test('hb help <command> prints the usage and one example of every command, and h
   const claim = spawnSync(process.execPath, [HB, 'help', 'task', 'claim', '--project', project], { encoding: 'utf8', windowsHide: true });
   assert.equal(claim.status, 0, claim.stderr);
   assert.match(claim.stdout, /^usage: hb task <command>\n {2}claim <id> \|[^\n]*\nexample: hb task claim APP-3 --as codex:worker-1\n/);
+  const save = spawnSync(process.execPath, [HB, 'help', 'task', 'save', '--project', project], { encoding: 'utf8', windowsHide: true });
+  assert.equal(save.status, 0, save.stderr);
+  assert.match(save.stdout, /Open Questions and Implementation Notes are edited and saved without a new task version/);
   const all = run(project, ['help']);
   assert.equal(all.status, 0);
   assert.match(all.stdout, /^usage: task\.mjs/);

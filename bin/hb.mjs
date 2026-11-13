@@ -3,8 +3,9 @@ import { adoptBacklog, applyNext, applyProject, printApply } from '../src/apply.
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
+import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
-import { archonJson, checkRun, runArtifacts, proposalRouteLine, serve, installTools, preflightReport, taskScript, updateCostRecord, waitRun } from '../src/archon.mjs';
+import { archonEnv, archonJson, checkRun, recordedFullMessage, reviewContract, runArtifacts, proposalRouteLine, serve, installTools, preflightReport, taskScript, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { listRuns, pump } from '../src/pump.mjs';
 import { brief, briefText, noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT, NO_START, OLDER_RELEASE, POINTER_LINES, recentRuns, recentText } from '../src/brief.mjs';
@@ -26,12 +27,12 @@ import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { activate, install, readActive, readRelease, releasePath, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
 import { readGuide } from '../src/guide.mjs';
-import { hostPath, hostRelease, importHost, releaseFacts, releaseTools, verifyHost } from '../src/host.mjs';
+import { hostPath, hostRelease, importHost, recoveryBinding, releaseFacts, releaseTools, verifyHost } from '../src/host.mjs';
 import { MODELS_FILE } from '../src/models.mjs';
 import { formatOutdated, outdatedReport } from '../src/outdated.mjs';
 import { readQueue } from '../src/suggestions.mjs';
 import { report as buildReport, render as renderReport, flowOf, flowText } from '../src/report.mjs';
-import { exists, hashFile } from '../src/util.mjs';
+import { exists, hashFile, run } from '../src/util.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { formatUpgrade, updateReport, upgrade } from '../src/upgrade.mjs';
 import { validateRelease } from '../src/validate.mjs';
@@ -428,14 +429,27 @@ function hostForRun(id) {
   if (found.missing || found.mismatch || found.release.id !== active.release || found.release.content !== active.content || found.release.lockFingerprint !== active.lockFingerprint) throw new Error('active query engine release is missing or changed');
   const activeTools = releaseTools(found.release, found.dir);
   if (!trustedTools.archon || !activeTools.archon || hashFile(toolPath('archon', trustedTools.archon)) !== hashFile(toolPath('archon', activeTools.archon))) throw new Error(`unsupported external-engine change: verified query release ${query.release.id} uses a different Archon executable; engine upgrades require separate qualification; nothing was started`);
-  const detail = archonJson(project, ['workflow', 'get', id, '--verbose'], undefined, query.release);
+  const binding = trustedTools.archon?.version === '0.14.0' ? recoveryBinding(project, query, found) : null;
+  const read = (args, timeout = 120000) => {
+    binding.verify();
+    return JSON.parse(run(binding.bin, [...args, '--json'], { cwd: project, env: archonEnv(), timeout, killSignal: 'SIGKILL' }).stdout);
+  };
+  const detail = binding ? read(['workflow', 'get', id, '--verbose']) : archonJson(project, ['workflow', 'get', id, '--verbose'], undefined, query.release);
   const artifacts = runArtifacts(detail, id);
   let provenance;
   try { provenance = JSON.parse(fs.readFileSync(path.join(artifacts, 'provenance.json'), 'utf8')); }
   catch { throw new Error(`run ${id} has no readable provenance; restore its recorded artifacts and retry`); }
   const baseline = detail.checkout_baseline?.commit;
   if (!baseline || provenance.baseline !== baseline) throw new Error(`run ${id} has missing or mismatched baseline evidence; restore its recorded artifacts and retry`);
-  return hostRelease(project, { baseline, provenance });
+  const bound = hostRelease(project, { baseline, provenance });
+  if (binding) {
+    const verified = recoveryBinding(project, query, found, bound);
+    return { bound, detail, provenance, binding: { ...verified, read: (args, timeout = 120000) => {
+      verified.verify();
+      return JSON.parse(run(verified.bin, [...args, '--json'], { cwd: project, env: archonEnv(), timeout, killSignal: 'SIGKILL' }).stdout);
+    } } };
+  }
+  return { bound, detail, provenance, binding: null };
 }
 
 function hostSnapshot(builder) {
@@ -464,7 +478,7 @@ async function verifiedHost(bound) {
 
 async function selectedHost(runId) {
   if (!runId) return verifiedHost(hostRelease(project));
-  return verifiedHost(hostForRun(runId));
+  return verifiedHost(hostForRun(runId).bound);
 }
 
 async function runHost(snapshot) {
@@ -506,10 +520,12 @@ function groomNext(r, actor) {
   console.error(`next: its proposal.md and split/ drafts are in ${last === null ? path.join(r.artifacts, 'rounds') : path.join(rounds, String(last))}`);
 }
 
+let recovery = null;
+
 const commands = {
   host() {
     if (args.length !== 1 || args[0] !== 'import') throw new Error('usage: hb host import [--path source] [--check run-id]');
-    const { builder } = opts.check ? hostForRun(opts.check) : hostRelease(project);
+    const { builder } = opts.check ? hostForRun(opts.check).bound : hostRelease(project);
     show({ host: importHost(path.resolve(opts.path ?? builderRoot), builder) });
   },
   runs: () => {
@@ -752,7 +768,7 @@ const commands = {
       return show(started);
     }
     const r = opts.wait !== undefined ? await waitRun(project, opts.wait, actor)
-      : await checkRun(project, opts.check, actor, { digest: opts.digest, reconcile: opts.reconcile, close: opts.close, reverify: opts.reverify });
+      : await checkRun(project, opts.check, actor, { digest: opts.digest, reconcile: opts.reconcile, close: opts.close, reverify: opts.reverify, recovery });
     if (opts.check && opts.json && opts.close) return show({ ...r, actionable: { blockers: [], next_action: null, references: r.run ? [{ kind: 'run', value: r.run }] : [] } });
     if (opts.check && opts.json) {
       const reference = { kind: 'run', value: r.artifacts && exists(path.join(r.artifacts, 'run-record.json')) ? `${r.run}:run-record.json` : r.run };
@@ -782,7 +798,7 @@ const commands = {
       if (r.verdict !== 'running' && r.tokens) {
         console.error(stepTable(r.tokens));
         if (r.retrospective?.line) console.error(r.retrospective.line);
-        const c = updateCostRecord(project);
+        const c = updateCostRecord(project, recovery ? () => recovery.read(['workflow', 'runs', '--limit', '10000']) : undefined, undefined, recovery?.verify);
         if (c.updated !== undefined) console.error(`cost record updated: ${c.updated} runs`);
         else if (c.error) console.error(`cost record not updated: ${c.error}`);
       }
@@ -819,7 +835,7 @@ const commands = {
     const costs = () => {
       console.error(stepTable(r.tokens));
       if (r.retrospective?.line) console.error(r.retrospective.line);
-      const c = updateCostRecord(project);
+      const c = updateCostRecord(project, recovery ? () => recovery.read(['workflow', 'runs', '--limit', '10000']) : undefined, undefined, recovery?.verify);
       if (c.updated !== undefined) console.error(`cost record updated: ${c.updated} runs`);
       else if (c.error) console.error(`cost record not updated: ${c.error}`);
     };
@@ -941,8 +957,30 @@ if (asked) {
       // A missing active release is rebuilt from the recorded manifest and lock before a host is chosen, as the run
       // and deliver handlers did before selecting a host; the rebuild is accepted only at the recorded content hash.
       await recoverRelease(project);
-      const snapshot = await selectedHost(opts.wait ?? opts.check);
-      if (fs.realpathSync(builderRoot) !== fs.realpathSync(snapshot)) {
+      let snapshot;
+      if (cmd === 'run' && opts.check) {
+        const selected = hostForRun(opts.check);
+        snapshot = await verifiedHost(selected.bound);
+        if (selected.bound.release.id !== readActive(project).release) {
+          if (args.length || ['wait', 'digest', 'reconcile', 'close', 'reverify', 'detach', 'preflight', 'task', 'branch', 'no-worktree', 'subject', 'head'].some((k) => opts[k] !== undefined)) throw new Error('historical recovery supports only ordinary --check and --as');
+          if (!selected.binding || selected.detail.id !== opts.check || selected.detail.workflow_name !== 'harness-task' || selected.detail.status !== 'failed' || selected.provenance.run !== opts.check || selected.provenance.workflow !== 'harness-task') throw new Error('historical recovery requires a verified terminal failed harness-task run using the compatible Archon 0.14.0 contract');
+          const workflow = path.join(selected.bound.dir, 'archon/harness/harness-task/harness-task.yaml');
+          if (!exists(workflow)) throw new Error('historical recovery cannot verify the recorded workflow contract');
+          const workflowText = fs.readFileSync(workflow, 'utf8');
+          if (!reviewContract(workflowText)) throw new Error('historical recovery cannot verify the recorded workflow contract');
+          const message = String(selected.detail.user_message ?? '');
+          const task = message.match(/^Backlog task (\S+) /)?.[1];
+          const journal = path.join(project, '.harness/runs.jsonl');
+          const launches = exists(journal) ? fs.readFileSync(journal, 'utf8').split('\n').flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }) : [];
+          const proof = launches.filter((row) => row.run === opts.check && row.workflow === 'harness-task' && row.deliveryLaunch).at(-1)?.deliveryLaunch;
+          if (!opts.as && !process.env.HB_ACTOR) throw new Error('historical recovery needs --as host:name');
+          const fullMessage = workflowText.includes('gate.mjs run-message') ? recordedFullMessage(runArtifacts(selected.detail, opts.check), message) : message;
+          if (!task || selected.provenance.task !== message || !proof || proof.task !== task || proof.branch !== selected.provenance.branch || proof.release !== selected.provenance.release || proof.baseline !== selected.provenance.baseline || proof.claimBaseline !== selected.provenance.claimBaseline || !/^[a-f0-9]{64}$/.test(proof.version ?? '') || selected.provenance.criteriaSnapshot?.id !== task || selected.provenance.criteriaSnapshot?.version !== proof.version.slice(0, 12) || !proof.actor || !fullMessage || proof.messageHash !== createHash('sha256').update(fullMessage).digest('hex')) throw new Error('historical recovery requires matching original task and project launch evidence');
+          recovery = selected.binding;
+        }
+      } else snapshot = await selectedHost(opts.wait ?? opts.check);
+      if (recovery) await handler();
+      else if (fs.realpathSync(builderRoot) !== fs.realpathSync(snapshot)) {
         // A release built before hb lane existed has a host without it; that host would only print the usage text.
         if (cmd === 'lane' && !exists(path.join(snapshot, 'src/lane.mjs'))) throw new Error('the active release was built by a builder without hb lane; build and activate a release with a current builder (hb upgrade), then run hb lane again');
         process.exitCode = await runHost(snapshot);

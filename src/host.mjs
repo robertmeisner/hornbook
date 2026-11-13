@@ -229,7 +229,7 @@ export function hostRelease(project, { baseline = 'HEAD', provenance, query = fa
 }
 
 // Bind the terminal recovery to the engine proven by both releases, and recheck it before each query or write.
-export function recoveryBinding(project, query, active) {
+export function recoveryBinding(project, query, active, historical = query) {
   const identity = (bound) => {
     const tool = releaseTools(bound.release, bound.dir).archon;
     const lock = JSON.parse(fs.readFileSync(path.join(bound.dir, 'harness.lock.json'), 'utf8'));
@@ -238,14 +238,14 @@ export function recoveryBinding(project, query, active) {
   };
   const originalActive = readActive(project);
   const expected = identity(query);
-  if (!same(expected, identity(active))) throw new Error('unsupported external-engine change: active and verified query engine identities differ');
+  if (!same(expected, identity(active)) || !same(expected, identity(historical))) throw new Error('unsupported external-engine change: historical, active and verified query engine identities differ');
   const bin = fs.realpathSync(toolPath('archon', expected.tool));
   const verify = () => {
     try {
       if (!same(readActive(project), originalActive)) throw new Error('active release changed');
       const current = readRelease(project, originalActive.release);
       if (current.missing || current.mismatch || current.release.content !== originalActive.content || current.release.lockFingerprint !== originalActive.lockFingerprint || !same(identity(current), expected)) throw new Error('active engine changed');
-      if (!same(identity(query), expected) || fs.realpathSync(toolPath('archon', expected.tool)) !== bin) throw new Error('query engine changed');
+      if (!same(identity(historical), expected) || !same(identity(query), expected) || fs.realpathSync(toolPath('archon', expected.tool)) !== bin) throw new Error('query engine changed');
     } catch (e) {
       throw Object.assign(new Error(`recovery binding invalidated (${e.message}); stop recording and inspect any completed writes`), { recoveryBinding: true });
     }

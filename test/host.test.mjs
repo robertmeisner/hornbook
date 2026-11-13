@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { verifyRun } from '../src/archon.mjs';
 import { hostRelease, importHost, recoveryBinding, verifyHost } from '../src/host.mjs';
 import { hashFile, treeHash, walk } from '../src/util.mjs';
-import { releaseContent, writeLock } from './release-fixture.mjs';
+import { git, makeReady, setup, task } from './backlog-helpers.mjs';
+import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 
 const base = process.env.HB_TEST_TMP ?? path.join(os.tmpdir(), 'hb-test-tmp');
 fs.mkdirSync(base, { recursive: true });
@@ -136,7 +138,7 @@ test('ordinary CLI imports and invokes the recorded host while source differs', 
   assert.doesNotMatch(refused.stdout, /paired host invoked/);
 });
 
-test('checks and waits use the historical host and refuse altered provenance without writing receipts', async () => {
+test('unsupported checks refuse and waits use the historical host, preserving provenance checks', async () => {
   const project = path.join(root, 'historic project');
   const home = path.join(root, 'historic home');
   const tools = path.join(home, '.dev-harness/tools/archon/test');
@@ -231,11 +233,12 @@ test('checks and waits use the historical host and refuse altered provenance wit
   fs.writeFileSync(activeFile, activation);
   const imported = hb('host', 'import', '--check', id, '--path', old.source);
   assert.equal(imported.status, 0, imported.stderr);
-  for (const op of ['--check', '--wait']) {
-    const result = hb('run', op, id, '--as', 'test:me');
-    assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /host old/);
-  }
+  const unsupported = hb('run', '--check', id, '--as', 'test:me');
+  assert.equal(unsupported.status, 1);
+  assert.match(unsupported.stderr, /compatible Archon 0.14.0 contract/);
+  const waited = hb('run', '--wait', id, '--as', 'test:me');
+  assert.equal(waited.status, 0, waited.stderr);
+  assert.match(waited.stdout, /host old/);
   assert.equal(fs.readFileSync(activeFile, 'utf8'), activation);
   const savedEnv = { HB_HOME: process.env.HB_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS };
   Object.assign(process.env, env);
@@ -326,4 +329,118 @@ test('recovery binding detects a changed activation or engine identity', () => {
   } finally {
     if (previous === undefined) delete process.env.HB_HOME; else process.env.HB_HOME = previous;
   }
+});
+
+
+test('current CLI records a historical failed task with committed and uncommitted activations', () => {
+  const { project } = setup(1);
+  const home = path.join(root, 'real-recovery-home');
+  const platform = `${process.platform}-${process.arch}`;
+  const binary = path.join(home, '.dev-harness/tools/archon/0.14.0', path.basename(process.execPath));
+  fs.mkdirSync(path.dirname(binary), { recursive: true });
+  fs.copyFileSync(process.execPath, binary);
+  const historical = path.join(root, 'historical-source');
+  fs.mkdirSync(historical);
+  const revision = git(process.cwd(), 'rev-parse', 'cd9b31de06c87ee1fa6d298940bd2ea3bf4fe6d1');
+  const archive = spawnSync('git', ['archive', revision, 'bin', 'src', 'components/backlog/lib', 'package.json'], { cwd: process.cwd(), maxBuffer: 64 * 1024 * 1024 });
+  assert.equal(archive.status, 0, String(archive.stderr));
+  const unpack = spawnSync('tar', ['-xf', '-', '-C', historical], { input: archive.stdout });
+  assert.equal(unpack.status, 0, String(unpack.stderr));
+  const builder = { revision, fingerprint: treeHash(historical, walk(historical).filter((f) => /^(bin|src)\/|^package\.json$/.test(f))) };
+  importHost(process.cwd(), builder, { HB_HOME: home });
+  const tools = { archon: { version: '0.14.0', bin: { [platform]: path.basename(process.execPath) } } };
+  const oldPrefix = `${revision}:.harness/releases/hornbook-0.12.127`;
+  const workflow = git(process.cwd(), 'show', `${oldPrefix}/archon/harness/harness-task/harness-task.yaml`) + '\n';
+  const originalRelease = JSON.parse(git(process.cwd(), 'show', `${oldPrefix}/release.json`));
+  const install = (id) => {
+    const dir = path.join(project, '.harness/releases', id);
+    fs.mkdirSync(dir, { recursive: true });
+    const gates = { 'harness-task': ['provenance', 'verify', 'final-gate'] };
+    const facts = writeWorkflows(dir, gates, { 'harness-task': workflow });
+    const lockFingerprint = writeLock(dir, tools);
+    const content = releaseContent(dir);
+    fs.writeFileSync(path.join(dir, 'release.json'), JSON.stringify({ id, content, lockFingerprint, builder, skills: {}, ...facts, archon: { models: { 'harness-task': originalRelease.archon.models['harness-task'] } }, tools }));
+    installWorkflows(project, dir);
+    const active = { release: id, content, lockFingerprint, builder };
+    fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify(active));
+    fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: id, files: ledgerFiles(dir), preexisting: {}, reused: {} }));
+    return active;
+  };
+  const old = install('old-real');
+  git(project, 'add', '-f', '.harness/active.json', '.harness/ledger.json', '.archon/workflows/harness');
+  git(project, 'commit', '-qm', 'old release');
+  git(project, 'push', '-q', 'origin', 'main');
+  makeReady(project, 'DH-1');
+  task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+  const shown = task(project, ['show', 'DH-1', '--json']);
+  const claim = task(project, ['status', 'DH-1', '--json']).claim;
+  git(project, 'fetch', '-q', 'origin');
+  const branch = 'hb/harness-task-759';
+  const wt = path.join(root, 'historic-real-wt');
+  git(project, 'worktree', 'add', '-q', '-b', branch, wt, 'origin/hb/task/DH-1');
+  const baseline = git(wt, 'rev-parse', 'HEAD');
+  const id = 'abcdef01-2345-4789-abcd-ef0123456789';
+  const message = `Backlog task DH-1 (version ${shown.version.slice(0, 12)}): Task 1\nHost launch branch: ${branch}`;
+  const pointer = `${message.split('\n')[0]}\nRun message: sha256 ${createHash('sha256').update(message).digest('hex')} at /tmp/hb-run-message-fixture/message.md`;
+  const proof = { task: 'DH-1', branch, actor: 'codex:w1', baseline, release: old.release, claimBaseline: claim.baseline, version: shown.version, messageHash: createHash('sha256').update(message).digest('hex') };
+  fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), JSON.stringify({ run: id, workflow: 'harness-task', deliveryLaunch: proof }) + '\n');
+  const art = path.join(root, 'real-archon/artifacts/runs', id);
+  fs.mkdirSync(art, { recursive: true });
+  fs.writeFileSync(path.join(art, 'message.md'), message);
+  fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ run: id, workflow: 'harness-task', task: pointer, branch, baseline, release: old.release, lockFingerprint: old.lockFingerprint, builder, claimBaseline: claim.baseline, criteriaSnapshot: { id: 'DH-1', version: shown.version.slice(0, 12) } }));
+  const detail = { id, workflow_name: 'harness-task', status: 'failed', user_message: pointer, working_path: wt, checkout_baseline: { commit: baseline }, transcript_path: path.join(root, 'real-archon/logs', `${id}.jsonl`), nodes: [{ nodeId: 'implement', state: 'failed' }], started_at: '2026-11-01T00:00:00Z', completed_at: '2026-11-01T00:01:00Z' };
+  const shim = path.join(root, 'real-archon-shim.cjs');
+  fs.writeFileSync(shim, `if (/[\\/]tools[\\/]archon[\\/]/.test(process.execPath)) { const d=${JSON.stringify(detail)}; process.stdout.write(JSON.stringify(process.argv.includes('runs') ? {runs:[d],total:1} : d)); process.exit(0); }`);
+  const env = { ...process.env, HB_HOME: home, ARCHON_HOME: path.join(root, 'isolated-archon-home'), NODE_OPTIONS: `--require=${JSON.stringify(shim)}` };
+  const hb = (extra = [], extraEnv = {}) => spawnSync(process.execPath, [path.resolve('bin/hb.mjs'), 'run', '--check', id, '--as', 'codex:w1', '--project', project, '--json', ...extra], { encoding: 'utf8', env: { ...env, ...extraEnv }, windowsHide: true });
+  const current = install('current-real');
+  git(project, 'add', '-f', '.harness/active.json', '.harness/ledger.json', '.archon/workflows/harness');
+  git(project, 'commit', '-qm', 'new release');
+  const before = fs.readFileSync(path.join(project, '.harness/runs.jsonl'), 'utf8');
+  const provenanceFile = path.join(art, 'provenance.json');
+  const saved = fs.readFileSync(provenanceFile);
+  fs.rmSync(provenanceFile);
+  const missing = JSON.parse(hb().stdout);
+  assert.match(missing.problems.join(' '), /no readable provenance/);
+  fs.writeFileSync(provenanceFile, saved);
+  const mode = JSON.parse(hb(['--reverify']).stdout);
+  assert.match(mode.problems.join(' '), /ordinary --check/);
+  assert.equal(fs.readFileSync(path.join(project, '.harness/runs.jsonl'), 'utf8'), before);
+  assert.equal(fs.existsSync(path.join(art, 'run-record.json')), false);
+  const previousHome = process.env.HB_HOME;
+  process.env.HB_HOME = home;
+  try {
+    const recovery = { verify() {}, read(args) {
+      if (args.includes('--events')) throw Object.assign(new Error('binding invalidated'), { recoveryBinding: true });
+      return detail;
+    } };
+    assert.throws(() => verifyRun(project, id, 'harness-task', { recovery }), /binding invalidated/);
+  } finally { if (previousHome === undefined) delete process.env.HB_HOME; else process.env.HB_HOME = previousHome; }
+  assert.equal(fs.readFileSync(path.join(project, '.harness/runs.jsonl'), 'utf8'), before);
+  assert.equal(fs.existsSync(path.join(art, 'run-record.json')), false);
+  for (const which of ['committed', 'uncommitted']) {
+    const active = which === 'committed' ? current : install('uncommitted-real');
+    const result = hb();
+    assert.equal(result.status, 1, result.stderr);
+    const output = JSON.parse(result.stdout);
+    assert.equal(output.status, 'failed');
+    assert.equal(output.verdict, 'blocked');
+    assert.equal(output.recorded.task, 'DH-1');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(project, '.harness/active.json'))).release, active.release);
+    const record = JSON.parse(fs.readFileSync(path.join(art, 'run-record.json')));
+    assert.equal(record.provenance.release, old.release);
+    assert.equal(record.baseline, baseline);
+    assert.equal(record.provenance.builder.revision, revision);
+    assert.ok(fs.existsSync(path.join(art, 'receipts-batch.json')));
+  }
+  const history = task(project, ['history', '--task', 'DH-1', '--json']);
+  const entry = history.history.find((item) => item.type === 'run');
+  assert.ok(entry);
+  const receipt = JSON.parse(git(project, 'show', `${history.ledger}:${entry.receipt}`));
+  assert.equal(receipt.run, id);
+  assert.equal(receipt.verdict, 'blocked');
+  assert.equal(receipt.release, old.release);
+  assert.equal(receipt.checkout_baseline, baseline);
+  const lines = fs.readFileSync(path.join(project, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+  assert.ok(lines.some((row) => row.run === id && row.verdict === 'blocked' && row.release === old.release));
 });

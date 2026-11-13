@@ -592,6 +592,9 @@ describe('hb run harness-recheck', () => {
     const r = hb('harness-recheck', '--task', 'DH-1', '--subject', 'task', '--as', 'claude:coord');
     assert.equal(r.status, 0, err(r));
     assert.equal(r.stdout.toString().trim(), 'DH-1 has no selected task finding and no uncovered task target; nothing to recheck (no independent grill names a version; groom the task before rechecking it)');
+    const json = hb('harness-recheck', '--task', 'DH-1', '--subject', 'task', '--as', 'claude:coord', '--json');
+    assert.equal(json.status, 0, err(json));
+    assert.equal(JSON.parse(json.stdout.toString()).message, r.stdout.toString().trim());
     assert.deepEqual(started(), [], 'Archon is never started');
     assert.equal(fs.existsSync(path.join(p, '.harness/runs.jsonl')), false);
   });

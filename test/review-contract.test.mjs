@@ -55,6 +55,11 @@ test('a gate routes advice-only forward and a blocker to repair', () => {
     env: { ...process.env, WORKFLOW_ID: run, ARCHON_NODE_EXECUTION: JSON.stringify({ runId: run, path: (cmd === 'head' ? 'review-head' : cmd) + '-r' + n }) },
   });
   assert.equal(call('head', 1).status, 0);
+  const joined = { ...output, coverage: [{ receipt: 'run:r1:review-r1#F1', finding: 'F1', result: 'resolved' }] };
+  assert.notEqual(call('save-review', 1, { ...joined, coverage: [{ ...joined.coverage[0], finding: 'F2' }] }).status, 0);
+  assert.equal(call('save-review', 1, joined).status, 0);
+  fs.rmSync(path.join(dir, 'art'), { recursive: true });
+  assert.equal(call('head', 1).status, 0);
   assert.equal(call('save-review', 1, output).status, 0);
   assert.equal(call('fix-route', 1).stdout.trim(), 'skip');
   const review = JSON.parse(fs.readFileSync(path.join(dir, 'art/reviews/01.json')));

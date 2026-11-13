@@ -1305,7 +1305,7 @@ function receiptProblem(data, n, { strings = ['head', 'tree'], verdict, findings
   for (const k of strings) if (typeof data[k] !== 'string') return `has no string ${k}`;
   if (verdict && !verdict.includes(data.verdict)) return `says ${data.verdict}, not ${verdict.join(' or ')}`;
   if (!findings) return null;
-  if (data.coverage !== undefined && (!Array.isArray(data.coverage) || data.coverage.some((c) => !c || typeof c.receipt !== 'string' || !c.receipt || typeof c.finding !== 'string' || !c.finding || !['resolved', 'unresolved'].includes(c.result)))) return 'has malformed coverage';
+  if (data.coverage !== undefined && (!Array.isArray(data.coverage) || data.coverage.some((c) => !c || typeof c.receipt !== 'string' || !c.receipt || typeof c.finding !== 'string' || !c.finding || (c.receipt.includes('#') && (c.receipt.split('#').length !== 2 || c.receipt.split('#')[0] === '' || c.receipt.split('#')[1] !== c.finding)) || !['resolved', 'unresolved'].includes(c.result)))) return 'has malformed coverage';
   if (!Array.isArray(data.findings)) return 'has no findings array';
   for (const f of data.findings) {
     if (!f || typeof f !== 'object' || typeof f.id !== 'string' || !SEVERITIES.has(f.severity) || typeof f.text !== 'string') return 'has a malformed finding';

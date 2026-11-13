@@ -2760,7 +2760,9 @@ function recordRun(project, record, actor, trustedId, message) {
   }
   const file = path.join(record.artifacts, 'receipts-batch.json');
   writeJsonAtomic(file, batch);
-  const written = taskScript(project, ['record-batch', '--file', file, '--as', actor, '--json']);
+  let written;
+  try { written = taskScript(project, ['record-batch', '--file', file, '--as', actor, '--json']); }
+  catch (e) { return { task: id, refused: e.message, delivery }; }
   return { task: id, receipts: batch.receipts.length, proposalApplied: !!batch.proposal, ...(questions.length && { questions: questions.map(questionLine) }), status: taskScript(project, ['status', id, '--json']).stage, delivery, deferred, unchanged: !!written.unchanged, ...(checkpoint && { checkpoint }), ...(written.groomedWhileClaimed && { groomedWhileClaimed: written.groomedWhileClaimed }) };
 }
 

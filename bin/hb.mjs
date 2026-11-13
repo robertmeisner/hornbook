@@ -741,7 +741,7 @@ const commands = {
     if (opts.wait === undefined && !opts.check) {
       const d = await launchDetached(project, args[0], fileMessage ?? args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject, head: opts.head, claimed: opts.claimed });
       if (d.error) { console.error(`hb: ${d.error}`); process.exitCode = 1; return; }
-      if (d.noWork) return console.log(d.noWork.message);
+      if (d.noWork) return opts.json ? show(d.noWork) : console.log(d.noWork.message);
       const { supervisorPid, ...started } = d.started;
       return show(started);
     }
@@ -756,10 +756,12 @@ const commands = {
       const blockers = (r.problems ?? []).map((message) => ({ message, references }));
       if (['failed', 'blocked'].includes(r.verdict) && !blockers.length) blockers.push({ message: `Run status is ${r.status}; no problem details recorded`, references });
       if (r.verdict === 'paused') blockers.push({ message: 'Run is paused', references });
+      if (r.recorded?.refused) blockers.push({ message: `Recording refused: ${r.recorded.refused}`, references });
       if (delivery?.outcome === 'refused') blockers.push({ message: `Delivery refused: ${delivery.reason}`, references });
       const check = `hb run --check ${r.run} --as <you>`;
       const next_action = r.verdict === 'running' ? `Check again later: ${check}`
         : r.verdict === 'paused' ? `Resolve the pause in the run, then check again: ${check}`
+          : r.recorded?.refused ? `Resolve the recording refusal and retry: ${check}`
           : delivery?.outcome === 'refused' ? `Inspect the delivery refusal and retry: ${check}`
             : r.proposal ? `Inspect the proposal and confirm it: ${check} --digest ${r.proposal.digest}`
               : r.verdict === 'passed' ? null : `Inspect the run evidence, then check again: ${check}`;
@@ -781,11 +783,11 @@ const commands = {
         else if (c.error) console.error(`cost record not updated: ${c.error}`);
       }
       retire(r);
-      if (delivery?.outcome === 'refused' || !['passed', 'paused', 'running'].includes(r.verdict)) process.exitCode = r.exitCode ?? 1;
+      if (r.recorded?.refused || delivery?.outcome === 'refused' || !['passed', 'paused', 'running'].includes(r.verdict)) process.exitCode = r.exitCode ?? 1;
       return;
     }
     if (opts.close) return show(r);
-    if (r.status === 'no-work') return console.log(r.message);
+    if (r.status === 'no-work') return opts.json ? show(r) : console.log(r.message);
     // A run stopped by a signal was cancelled in Archon, or is left running by a wait; its receipts are not recorded.
     if (r.verdict === 'cancelled' || r.verdict === 'interrupted') { console.error(r.message); process.exitCode = r.exitCode; return; }
     if (r.verdict === 'stale') { console.error(r.message); process.exitCode = 1; return; }
@@ -835,6 +837,7 @@ const commands = {
     costs();
     retire(r);
     const delivery = r.recorded?.delivery;
+    if (r.recorded?.refused) { console.error(`run ${r.run} recording refused: ${r.recorded.refused}`); process.exitCode = 1; }
     if (delivery?.outcome === 'refused') {
       console.error(`task branch not delivered: ${delivery.reason}`);
       process.exitCode = 1;

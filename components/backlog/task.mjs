@@ -228,7 +228,13 @@ function attestCoverage(model, id, fields, actor, earlier = [], type) {
   const runRef = (r) => `run:${r.run}${attemptOf(r) ? `@${attemptOf(r)}` : ''}:${r.node}`;
   const cites = (c) => (r) => r.file === c?.receipt || runRef(r) === c?.receipt;
   const stale = (c) => typeof c?.receipt === 'string' && !sources.some(cites(c)) && (model.receipts.get(id) ?? []).some(cites(c));
-  const coverage = fields.coverage.filter((c) => !stale(c)).map((c) => {
+  const normalized = fields.coverage.map((c) => {
+    if (!c || typeof c.receipt !== 'string' || !c.receipt.includes('#')) return c;
+    const parts = c.receipt.split('#');
+    if (parts.length !== 2 || !parts[0] || parts[1] !== c.finding) throw new Error('mismatched or ambiguous coverage reference');
+    return { ...c, receipt: parts[0] };
+  });
+  const coverage = normalized.filter((c) => !stale(c)).map((c) => {
     if (!c || typeof c.receipt !== 'string' || typeof c.finding !== 'string' || !['resolved', 'unresolved'].includes(c.result)) throw new Error('malformed coverage');
     const source = sources.find((r) => r.file === c.receipt || runRef(r) === c.receipt);
     if (!source || !(source.type === 'review' || (source.type === 'recheck' && source.subject === 'code')) || !(source.findings ?? []).some((f) => f.id === c.finding)) throw new Error(`unknown code finding ${c.receipt}#${c.finding}`);
@@ -1724,6 +1730,7 @@ const commands = {
       const runRef = (source) => `run:${source.run}${attemptOf(source) ? `@${attemptOf(source)}` : ''}:${source.node}`;
       const value = (key, v, id) => key === 'coverage' && Array.isArray(v)
         ? v.map(({ receipt, finding, result }) => {
+          if (typeof receipt === 'string' && receipt.endsWith(`#${finding}`) && receipt.split('#').length === 2) receipt = receipt.slice(0, -finding.length - 1);
           const source = (model.receipts.get(id) ?? []).find((entry) => entry.file === receipt);
           return { receipt: source?.run && source?.node ? runRef(source) : receipt, finding, result };
         }) : v;

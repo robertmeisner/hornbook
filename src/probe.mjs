@@ -691,14 +691,25 @@ async function deepseekNeeds(probe, ctx) {
 
 async function deepseekProbe(probe, ctx) {
   const before = await deepseekNeeds(probe, ctx);
-  const outcome = await ctx.deepseek.run(probe, before);
-  let after;
-  try { after = await ctx.deepseek.balance(); }
-  catch (e) {
+  // A run that fails may still have spent: keep the known request and starting balance, and read what is left so the
+  // history line carries the spend and the monthly cap sees it.
+  const failed = async (cause) => {
+    const e = cause instanceof Error ? cause : new Error(String(cause));
     e.requests = 1;
     e.balanceBefore = before.usd;
+    try {
+      const after = await ctx.deepseek.balance();
+      e.balanceAfter = after.usd;
+      e.balanceDifference = round(before.usd - after.usd);
+    } catch { /* the balance cannot be read: the record keeps what it already knew */ }
     throw e;
-  }
+  };
+  let outcome;
+  try { outcome = await ctx.deepseek.run(probe, before); }
+  catch (e) { await failed(e); }
+  let after;
+  try { after = await ctx.deepseek.balance(); }
+  catch (e) { await failed(e); }
   // The balance falls as the run spends, so the difference is the spend itself: before minus after.
   return { outcome, before, after, difference: round(before.usd - after.usd) };
 }
@@ -721,13 +732,21 @@ function deepseekChecks(probe, outcome) {
   if (probe.id === 'deepseek-groom') {
     checks.push(check('F-DS-1', completed(outcome) && allDeepseek(outcome.bindings), `${completed(outcome) ? 'the run completed' : `the run ended ${outcome.status ?? outcome.verdict ?? 'unknown'}`}; bindings ${bindingLine(outcome.bindings)}`));
   } else {
-    let findings = [];
-    try {
-      const data = JSON.parse(fs.readFileSync(path.join(outcome.artifacts ?? '', 'review.json'), 'utf8'));
-      findings = Array.isArray(data) ? data : data?.findings ?? [];
-    } catch { /* the run wrote no readable review.json */ }
-    const named = findings.some((f) => typeof f?.file === 'string' && f.file.replaceAll('\\', '/').replace(/^\.\//, '') === 'src/wrong.mjs');
-    checks.push(check('F-DS-2', named, named ? 'a finding names src/wrong.mjs' : `review.json findings name ${findings.map((f) => f?.file).filter(Boolean).join(', ') || 'nothing'}`));
+    // A record without an artifacts folder has no review.json to read: never fall back to the process's working
+    // directory, where an unrelated review.json could pass the check.
+    let findings = null;
+    if (typeof outcome.artifacts === 'string' && outcome.artifacts !== '') {
+      findings = [];
+      try {
+        const data = JSON.parse(fs.readFileSync(path.join(outcome.artifacts, 'review.json'), 'utf8'));
+        findings = Array.isArray(data) ? data : data?.findings ?? [];
+      } catch { /* the run wrote no readable review.json */ }
+    }
+    if (findings === null) checks.push(check('F-DS-2', false, 'the run recorded no artifacts directory'));
+    else {
+      const named = findings.some((f) => typeof f?.file === 'string' && f.file.replaceAll('\\', '/').replace(/^\.\//, '') === 'src/wrong.mjs');
+      checks.push(check('F-DS-2', named, named ? 'a finding names src/wrong.mjs' : `review.json findings name ${findings.map((f) => f?.file).filter(Boolean).join(', ') || 'nothing'}`));
+    }
   }
   checks.push(check('F-DS-3', outcome.costUsd === null, `costUsd ${outcome.costUsd === null ? 'is null' : `is ${JSON.stringify(outcome.costUsd)}`}`));
   return checks;
@@ -757,9 +776,11 @@ async function deepseekReview(ctx) {
 
 // After an hb upgrade that activated a release, the four free Archon probes run once when the lock names a version
 // other than the last successful Archon observation. An upgrade that finds nothing to do retries them while the lock
-// version is still unprobed. Nothing here throws or changes the upgrade's exit code.
-export async function probeAfterUpgrade(project, { noProbe = false, env = process.env, now = () => new Date(), print = console.log, context } = {}) {
-  if (noProbe) return [];
+// version is still unprobed. The upgrade's own result decides whether it got that far: --no-activate, a failed
+// validation, and a build or install that threw never reach the probes. Nothing here throws or changes the exit code.
+export async function probeAfterUpgrade(project, { noProbe = false, noActivate = false, result, env = process.env, now = () => new Date(), print = console.log, context } = {}) {
+  if (noProbe || noActivate) return [];
+  if (result && !result.activated && !result.upToDate) return [];
   let locked;
   try { locked = readJson(path.join(project, 'harness.lock.json'), {}).components?.archon?.version ?? null; } catch { return []; }
   if (!locked) return [];

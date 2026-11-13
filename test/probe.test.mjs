@@ -298,6 +298,55 @@ test('a DeepSeek review that names another file, or reports a cost, is a changed
   assert.equal(probeExit([result]), 0, 'a changed finding alone exits 0');
 });
 
+test('a DeepSeek review whose run recorded no artifacts directory is a changed finding', async () => {
+  const dir = project('ds-review-no-artifacts');
+  const { ctx } = deepseekContext(dir, {
+    balances: [{ is_available: true, usd: 10, other: [] }, { is_available: true, usd: 9.9, other: [] }],
+    run: async () => ({
+      status: 'completed', verdict: 'passed', costUsd: null,
+      bindings: { review: { provider: 'claude', requestedModel: DEEPSEEK_MODEL } },
+    }),
+  });
+  const result = await runProbe(probeOf('deepseek-review'), ctx);
+  assert.equal(result.record.result, 'changed');
+  assert.match(result.record.detail, /F-DS-2: .*observed the run recorded no artifacts directory/);
+  assert.doesNotMatch(result.record.detail, /F-DS-3/, 'the cost finding still holds');
+});
+
+test('a DeepSeek run that throws still records the request and the balance it spent', async () => {
+  const dir = project('ds-run-error');
+  const { ctx, calls } = deepseekContext(dir, {
+    balances: [{ is_available: true, usd: 10, other: [] }, { is_available: true, usd: 9.94, other: [] }],
+    run: async () => { throw new Error('the workflow run failed\nat a node'); },
+  });
+  const result = await runProbe(probeOf('deepseek-groom'), ctx);
+  assert.equal(result.record.result, 'error');
+  assert.equal(result.record.detail, 'error: the workflow run failed');
+  assert.equal(result.record.requests, 1);
+  assert.equal(result.record.balanceBefore, 10);
+  assert.equal(result.record.balanceAfter, 9.94);
+  assert.equal(result.record.balanceDifference, 0.06);
+  assert.equal(calls.balance, 2, 'the balance is read again after the failed run');
+  assert.equal(monthSpend(readHistory(dir), new Date(NOW)), 0.06, 'the spend counts toward the monthly cap');
+  assert.equal(probeExit([result]), 1);
+});
+
+test('a failed DeepSeek run and an unreadable balance still record the known request and starting balance', async () => {
+  const dir = project('ds-run-error-no-balance');
+  const { ctx, calls } = deepseekContext(dir, {
+    balances: [{ is_available: true, usd: 10, other: [] }, new Error('cannot read the DeepSeek balance: down')],
+    run: async () => { throw new Error('the workflow run failed'); },
+  });
+  const result = await runProbe(probeOf('deepseek-review'), ctx);
+  assert.equal(result.record.result, 'error');
+  assert.equal(result.record.requests, 1);
+  assert.equal(result.record.balanceBefore, 10);
+  assert.equal('balanceAfter' in result.record, false);
+  assert.equal('balanceDifference' in result.record, false);
+  assert.equal(calls.balance, 2);
+  assert.equal(probeExit([result]), 1);
+});
+
 // --- Jev -------------------------------------------------------------------------------------------
 
 const jevEnv = (over = {}) => ({

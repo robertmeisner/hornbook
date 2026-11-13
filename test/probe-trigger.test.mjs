@@ -66,6 +66,19 @@ test('the Archon probes are skipped when the lock version was already observed, 
   assert.deepEqual(await probeAfterUpgrade(noLock, { env: archonEnv(), now: fixedNow }), []);
 });
 
+test('--no-activate and a failed validation never reach the Archon probes, even when the release is current', async () => {
+  const dir = project('upgrade-no-activate');
+  lock(dir, '9.9.9');
+  const nothing = await probeAfterUpgrade(dir, { env: archonEnv(), now: fixedNow, result: { upToDate: true }, noActivate: true });
+  assert.deepEqual(nothing, []);
+  assert.deepEqual(readHistory(dir), [], '--no-activate skips the probes of an up-to-date upgrade');
+  const failed = project('upgrade-failed');
+  lock(failed, '9.9.9');
+  const notActivated = await probeAfterUpgrade(failed, { env: archonEnv(), now: fixedNow, result: { activated: false, failed: [{ ok: false }] } });
+  assert.deepEqual(notActivated, []);
+  assert.deepEqual(readHistory(failed), [], 'a failed validation activates nothing and probes nothing');
+});
+
 test('a probe error after an upgrade is printed and leaves the upgrade successful', async () => {
   const dir = project('upgrade-error');
   lock(dir, '9.9.9');

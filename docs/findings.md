@@ -82,5 +82,5 @@ hb probe --json                       the run records as JSON; --list --json pri
 
 Two triggers run probes without being asked. After an `hb upgrade` that activates a release (or finds it up to date)
 whose lock names an Archon version other than the last successful Archon observation, the four Archon probes run once;
-`--no-probe` skips them. When a Jev answer reports a model other than the last successful Jev observation, both Jev
+`--no-probe` skips them, and `--no-activate`, a failed validation and an install error never reach them. When a Jev answer reports a model other than the last successful Jev observation, both Jev
 probes run once in that invocation, even when `--only` named one. Nothing else runs a paid probe automatically.

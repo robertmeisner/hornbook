@@ -568,13 +568,12 @@ const commands = {
     else console.log(formatUpgrade(r));
     if (r.activated === false && r.failed?.length) process.exitCode = 1;
     else if (r.activated) afterActivation(opts.json ? toStderr : (line) => console.log(line));
-    // A release whose Archon version was never probed re-checks the Archon findings once. A probe error never
-    // changes the upgrade's outcome, and under --json its lines go to stderr so stdout stays valid JSON.
-    if (r.activated || r.upToDate) {
-      const print = opts.json ? toStderr : (line) => console.log(line);
-      const results = await probeAfterUpgrade(project, { noProbe: opts['no-probe'], print });
-      for (const result of results) printRecord(result, print);
-    }
+    // A release whose Archon version was never probed re-checks the Archon findings once. The upgrade's result and
+    // --no-activate say whether it got that far; a probe error never changes the upgrade's outcome, and under --json
+    // its lines go to stderr so stdout stays valid JSON.
+    const print = opts.json ? toStderr : (line) => console.log(line);
+    const results = await probeAfterUpgrade(project, { noProbe: opts['no-probe'], noActivate: opts['no-activate'], result: r, print });
+    for (const result of results) printRecord(result, print);
   },
   async update() {
     show(await updateReport(project, { only: args }));

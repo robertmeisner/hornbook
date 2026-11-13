@@ -248,7 +248,14 @@ test('candidates and component edits leave the active harness pinned; rollback r
   assert.match(fs.readFileSync(path.join(p, '.agents/skills/my-skill/SKILL.md'), 'utf8'), /edited/);
   activate(p, id2);
   assert.equal(readActive(p).previous, 'fixture-1.0.0');
-  rollback(p);
+  writeFile(path.join(p, 'harness.json'), 'user config edit');
+  writeFile(path.join(p, 'harness.lock.json'), 'user lock edit');
+  const result = spawnSync(process.execPath, [path.join(repoRoot, 'bin/hb.mjs'), 'rollback', '--project', p], { encoding: 'utf8', windowsHide: true });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /harness.json and harness.lock.json remain as they were/);
+  assert.match(result.stderr, /git status and git diff/);
+  assert.equal(fs.readFileSync(path.join(p, 'harness.json'), 'utf8'), 'user config edit');
+  assert.equal(fs.readFileSync(path.join(p, 'harness.lock.json'), 'utf8'), 'user lock edit');
   assert.equal(readActive(p).release, 'fixture-1.0.0');
   assert.equal(fs.readFileSync(path.join(p, '.agents/skills/my-skill/SKILL.md'), 'utf8'), pinned);
   assert.deepEqual(readActive(p).history.map((h) => h.action), ['activate', 'activate', 'activate', 'rollback']);

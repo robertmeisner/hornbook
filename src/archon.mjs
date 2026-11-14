@@ -1141,6 +1141,22 @@ function estimateText(estimate, { workflow, sizeClass, deepseek }) {
   return lines;
 }
 
+// `hb run` prints the estimate by itself for a project's first run (no journal line names a run) and for a run whose
+// estimated cost, the larger of the workflow and task class mean, reaches this share of `limits.runUsd`. A launch-only
+// line has no `run`, so a first launch that died before starting still counts as no earlier run.
+const ESTIMATE_SHARE = 0.5;
+export function launchEstimateLines(project, release, workflow, { task, deepseek, limits }) {
+  const first = !readRuns(RUNS(project)).lines.some((l) => typeof l?.run === 'string');
+  const sizeClass = taskSizeClass(project, task);
+  const means = deepseek ? [] : [release.estimate?.workflows?.[workflow]?.usd, sizeClass && release.estimate?.classes?.[sizeClass]?.usd].filter((u) => typeof u === 'number');
+  const usd = Math.max(0, ...means);
+  const heavy = means.length > 0 && usd >= limits.runUsd * ESTIMATE_SHARE;
+  if (!first && !heavy) return [];
+  const lines = estimateText(release.estimate, { workflow, sizeClass, deepseek });
+  if (heavy) lines.push(`estimate: this run is estimated at about $${usd.toFixed(2)}, ${Math.round((usd / limits.runUsd) * 100)}% of the $${limits.runUsd} run limit (limits.runUsd); hb prints the estimate for a run that reaches ${ESTIMATE_SHARE * 100}% of the limit and for a project's first run, and never stops a run for it`);
+  return lines;
+}
+
 // `hb run --preflight`: read what the run would need, print it, and stop before any Archon process, run record or
 // model call. Launch refusals are reported as unmet requirements. Returns { ok, lines }; the caller prints and exits.
 export function preflightReport(project, workflow, { task, actor, subject, branch, claimed, message = '', noWorktree = false, env = process.env, auth = () => ({}) } = {}) {
@@ -1302,6 +1318,7 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
   const dayBefore = daySpend(listing, (id) => archonJson(project, ['workflow', 'get', id, '--verbose']));
   const refusal = dayRefusal(dayBefore, limits);
   if (refusal) throw new Error(refusal);
+  const estimateLines = launchEstimateLines(project, activeRelease(project), workflow, { task, deepseek: aiSteps.some(onDeepseek), limits });
   const gitConfig = harnessGitConfig(process.env);
   // Archon requires an origin base; the pinned local base is the cut point.
   const where = launch ? ['--branch', branch ?? `hb/${workflow}-${launch.launch}`, '--base', launch.integration, '--from', launch.base]
@@ -1324,7 +1341,7 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
       messageHash: createHash('sha256').update(launchMessage).digest('hex') };
   }
   const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: stepEnv(runChildEnv(env, origin, pre.integration)), gitConfig,
-    limits, dayBefore, where, before, ledgerBefore: ledgerTip(project), deliveryLaunch, warnings: [...(claude.line ? [claude.line] : []), ...(pre.warnings ?? [])],
+    limits, dayBefore, where, before, ledgerBefore: ledgerTip(project), deliveryLaunch, warnings: [...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...estimateLines],
     claudeConfig: claude.config };
   // Both foreground and detached launchers use this preparation. Persist before
   // either can start a supervisor or Archon.

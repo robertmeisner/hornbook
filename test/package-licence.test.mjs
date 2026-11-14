@@ -125,7 +125,7 @@ test('activation owns .harness/LICENSES.md: it equals the release manifest, veri
 });
 
 test('the package holds only its closed list, and its archive builds a minimal project', () => {
-  const run = (cmd, args, options) => execFileSync(cmd, args, { encoding: 'utf8', stdio: 'pipe', windowsHide: true, shell: process.platform === 'win32', ...options });
+  const run = (cmd, args, options) => execFileSync(cmd, args, { encoding: 'utf8', stdio: 'pipe', shell: process.platform === 'win32', ...options, windowsHide: true });
   const [{ files }] = JSON.parse(run('npm', ['pack', '--dry-run', '--json'], { cwd: builderRoot }));
   const listed = ['bin', 'src', 'components', 'profiles', 'model-sets', 'docs/guide.md', 'docs/agent-guide.md', 'docs/model-guidance.json', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'TRADEMARKS.md', 'package.json', 'README.md'];
   const outside = files.map((f) => f.path).filter((f) => !listed.some((p) => f === p || f.startsWith(`${p}/`)));

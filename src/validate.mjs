@@ -5,7 +5,6 @@ import { archonEnv } from './archon.mjs';
 import { PROVIDER_CLI } from './provider-cli.mjs';
 import { install, verify } from './project.mjs';
 import { toolInstalled, toolPath } from './tools.mjs';
-import { manifestName } from './names.mjs';
 import { git, readJson, run } from './util.mjs';
 
 // A program that could not be started has no output to show, so the step says what is missing and what to do.
@@ -61,7 +60,7 @@ export function validateRelease(releaseDir, runCommand = run) {
       const load = loadInClaude(dir, release, runCommand);
       step('claude session loads plugins and hooks', load.problems.length === 0, load.problems.join('; '), load.cause);
     }
-    if (!release.tools?.archon) step('archon validate', false, `the release pins no Archon tool; add an archon tool component to ${manifestName(dir)}`);
+    if (!release.tools?.archon) step('archon validate', false, 'the release pins no Archon tool; add an archon tool component to the manifest');
     else if (toolInstalled('archon', release.tools.archon)) {
       for (const workflow of Object.keys(release.gates)) {
         const res = run(toolPath('archon', release.tools.archon), ['validate', 'workflows', workflow, '--cwd', dir], { allowFail: true, env: archonEnv() });

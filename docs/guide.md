@@ -64,7 +64,7 @@ if (!existsSync('node_modules')) {
 }
 ```
 
-This assumes `node_modules` is gitignored and the worktrees are on the same filesystem. When a task changes dependencies, use an offline install instead, such as `pnpm install --frozen-lockfile --offline --silent`, or the project's equivalent.
+This assumes the worktrees are on the same filesystem and that `node_modules` is ignored by the pattern `node_modules` or `/node_modules`, with no trailing slash: Git treats the link as a file, so `node_modules/` does not match it, the setup would leave the worktree dirty, and the next check or `gate implement-complete` reports that it is not clean. If your `.gitignore` uses the trailing-slash form, change it or add the link name to `.git/info/exclude`. When a task changes dependencies, use an offline install instead, such as `pnpm install --frozen-lockfile --offline --silent`, or the project's equivalent.
 
 ## Why it is worth having
 

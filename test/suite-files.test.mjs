@@ -109,3 +109,14 @@ test('passing quick scans print nothing of their own, and the whole suite follow
   // The scan ran before the suite and again inside it.
   assert.deepEqual(r.ran, [path.basename(SCANS[0]), path.basename(SCANS[0]), 'other.test.mjs']);
 });
+
+test('--quick runs the quick tier alone: with a file or another option it is refused and no test runs (DH-824)', () => {
+  const dir = fixture({ 'test/a.test.mjs': true });
+  for (const args of [['--quick', 'test/a.test.mjs'], ['test/a.test.mjs', '--quick'], ['--quick', '--watch']]) {
+    assert.match(argumentProblem(args), /^npm test did not run: --quick runs the quick tier alone and takes no other argument\./);
+    const r = run(dir, ...args);
+    assert.equal(r.status, 2, r.out);
+    assert.deepEqual(r.ran, []);
+  }
+  assert.equal(argumentProblem(['--quick']), null);
+});

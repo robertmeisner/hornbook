@@ -1,13 +1,13 @@
 // DH-811: who owned a task, or what its text was, when an old decision was recorded is asked of git for that one commit
 // (two files), never by rebuilding the whole ledger as it was; the cost of a command does not grow with the history.
-import { describe, test } from 'node:test';
+import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
-import { pointReader, readLedger } from '../components/backlog/lib/ledger.mjs';
+import { pointReader, readLedger, setGitSpawn } from '../components/backlog/lib/ledger.mjs';
 import { asker, buildModel, countedReceipts, deriveTask, versionAt } from '../components/backlog/lib/state.mjs';
 import { decisionOf } from '../components/backlog/lib/acceptance.mjs';
 import { bulkLedger, git, importCommits, makeProject, makeReady, receiptFile, run, setup, snapshot, task, taskFile, tmp } from './backlog-helpers.mjs';
@@ -220,7 +220,7 @@ describe('a commit or file git cannot give is never replaced by today\'s answer'
   test('a task file or config.yml absent at a readable commit gives no owner, so the appointment does not count', () => {
     const project = fixture();
     const [empty, withFile] = importCommits(project, 'refs/hb-test/ledger-4', [{ files: { 'notes.txt': 'x\n' } }, { files: Object.fromEntries([taskFile('DH-1', { owner: '' })]) }]);
-    assert.deepEqual(lookup(project, empty), [{ config: null, task: null }]);
+    assert.deepEqual(lookup(project, empty), [{ config: null, task: null, broken: false }]);
     const found = lookup(project, withFile)[0];
     assert.equal(found.config, null);
     assert.ok(!found.task.meta.owner);
@@ -238,5 +238,70 @@ describe('a commit or file git cannot give is never replaced by today\'s answer'
       assert.deepEqual(valid, []);
       assert.match(ignored[0].reason, /is not the coordinator/);
     }
+  });
+});
+
+describe('git failing part-way, or an object it cannot read, is an error and never an absent file', () => {
+  afterEach(() => setGitSpawn());
+  const lookup = (project, commit, options) => pointReader(project).read([{ commit, id: 'DH-1', file: 'tasks/dh-1 - Task-1.md' }], options);
+  const plumb = (project, args, input) => execFileSync('git', args, { cwd: project, input, encoding: 'utf8', windowsHide: true }).trim();
+  // A commit holding config.yml (when given) and tasks/dh-1 - Task-1.md, written as loose objects; the blob ids by name.
+  const plumbing = (project, config, taskText) => {
+    const blobs = { task: plumb(project, ['hash-object', '-w', '--stdin'], taskText), ...(config === undefined ? {} : { config: plumb(project, ['hash-object', '-w', '--stdin'], config) }) };
+    const tasks = plumb(project, ['mktree'], `100644 blob ${blobs.task}\ttasks/dh-1 - Task-1.md\n`.replace('\ttasks/', '\t'));
+    const root = plumb(project, ['mktree'], `${blobs.config ? `100644 blob ${blobs.config}\tconfig.yml\n` : ''}040000 tree ${tasks}\ttasks\n`);
+    return { commit: plumb(project, ['commit-tree', root, '-m', 'plumbing']), blobs };
+  };
+  const dropLoose = (project, blob) => fs.rmSync(path.resolve(project, git(project, 'rev-parse', '--git-path', `objects/${blob.slice(0, 2)}/${blob.slice(2)}`)), { force: true });
+
+  test('a blob the tree lists but git cannot read throws, naming the commit, instead of reading as absent', () => {
+    const project = fixture();
+    const { commit, blobs } = plumbing(project, 'role_defaults:\n  owner: human:robert\n', taskFile('DH-1')[1]);
+    assert.equal(lookup(project, commit)[0].config, 'role_defaults:\n  owner: human:robert\n');
+    dropLoose(project, blobs.config);
+    assert.throws(() => lookup(project, commit), new RegExp(`cannot read config.yml at ledger commit ${commit}`));
+    assert.deepEqual(lookup(project, commit, { lenient: true }), [null]);
+    // The task file's blob likewise.
+    const other = plumbing(project, undefined, `${taskFile('DH-1')[1]}\nmore\n`);
+    dropLoose(project, other.blobs.task);
+    assert.throws(() => lookup(project, other.commit), new RegExp(`cannot read tasks/dh-1 - Task-1.md at ledger commit ${other.commit}`));
+  });
+
+  test('a git process killed part-way, ending with an error or printing to stderr, or a batch that answers less than asked, throws', () => {
+    const project = fixture();
+    const [first] = importCommits(project, 'refs/hb-test/ledger-6', [{ files: Object.fromEntries([taskFile('DH-1')]) }]);
+    assert.equal(lookup(project, first)[0].task.meta.id, 'DH-1');
+    const damage = {
+      killed: (res) => ({ ...res, stdout: res.stdout.subarray(0, res.stdout.length >> 1), status: null, signal: 'SIGKILL' }),
+      'exit status': (res) => ({ ...res, status: 128 }),
+      stderr: (res) => ({ ...res, stderr: Buffer.from('error: unable to read\n') }),
+      'cut short': (res) => ({ ...res, stdout: res.stdout.subarray(0, res.stdout.length - 3) }),
+      'one answer short': (res) => ({ ...res, stdout: res.stdout.subarray(0, res.stdout.indexOf(10, res.stdout.indexOf(10) + 1) + 1) }),
+      'extra output': (res) => ({ ...res, stdout: Buffer.concat([res.stdout, Buffer.from('x missing\n')]) }),
+    };
+    for (const [name, hurt] of Object.entries(damage)) {
+      setGitSpawn({ spawn: (command, args, options) => { const res = spawnSync(command, args, { ...options, windowsHide: true }); return args[0] === 'cat-file' ? hurt(res) : res; } });
+      assert.throws(() => lookup(project, first), Error, name);
+      assert.throws(() => lookup(project, first, { lenient: true }), Error, `${name}, lenient`);
+    }
+    setGitSpawn();
+    assert.equal(lookup(project, first)[0].task.meta.id, 'DH-1');
+  });
+
+  test('a task file that does not parse at an old commit gives no version and no owner: a strict owner lookup throws, as before', () => {
+    const project = fixture();
+    const [commit] = importCommits(project, 'refs/hb-test/ledger-7', [{ files: { 'tasks/dh-1 - Task-1.md': 'not a task\n' } }]);
+    const [res] = lookup(project, commit);
+    assert.deepEqual([res.task, res.broken], [null, true]);
+    const model = buildModel(new Map(readLedger(project, commit).files.map(([p, , c]) => [p, c])), new Map());
+    model.ask = asker(project);
+    model.point = pointReader(project);
+    model.tasks.set('DH-1', { id: 'DH-1', file: 'tasks/dh-1 - Task-1.md', meta: { id: 'DH-1' } });
+    assert.equal(versionAt(model, commit, 'DH-1'), null);
+    const make = (type, n, actor, fields, role) => ({ ...JSON.parse(receiptFile(type === 'appointment' ? '*' : 'DH-1', type, actor, n, fields, role)[1]), file: `r${n}.json`, order: n, commit });
+    model.receipts = new Map([['*', [make('appointment', 0, 'human:robert', { delegate: D1, scope: '*', owner: 'human:robert', channel: 'chat: appointed' }, 'owner')]],
+      ['DH-1', [make('adjudication', 1, D1, { subject: 'task', dispositions: [] })]]]);
+    delete model.pointState;
+    assert.throws(() => countedReceipts(model, 'DH-1'), new RegExp(`cannot parse the task file of DH-1 at ledger commit ${commit}`));
   });
 });

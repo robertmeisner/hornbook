@@ -60,7 +60,7 @@ export function validateRelease(releaseDir, runCommand = run) {
       const load = loadInClaude(dir, release, runCommand);
       step('claude session loads plugins and hooks', load.problems.length === 0, load.problems.join('; '), load.cause);
     }
-    if (!release.tools?.archon) step('archon validate', false, 'the release pins no Archon tool; add an archon tool component to harness.json');
+    if (!release.tools?.archon) step('archon validate', false, 'the release pins no Archon tool; add an archon tool component to the manifest');
     else if (toolInstalled('archon', release.tools.archon)) {
       for (const workflow of Object.keys(release.gates)) {
         const res = run(toolPath('archon', release.tools.archon), ['validate', 'workflows', workflow, '--cwd', dir], { allowFail: true, env: archonEnv() });

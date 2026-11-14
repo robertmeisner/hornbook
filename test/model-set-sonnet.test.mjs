@@ -23,7 +23,7 @@ test('sonnet-only puts every AI step of the shipped workflows on claude/sonnet a
 
 test('a project whose archon.effort is not high is refused, naming the loop step, the set and both efforts', () => {
   assert.throws(() => resolveModels(readModelSet('sonnet-only'), workflows, archon('max'), AGENTS),
-    /harness-task: node \S+ is a loop node and Archon ignores node effort there; model set sonnet-only:2: default asks for effort high but harness\.json archon\.effort is max/);
+    /harness-task: node \S+ is a loop node and Archon ignores node effort there; model set sonnet-only:2: default asks for effort high but the manifest's archon\.effort is max/);
 });
 
 test("this repository's own model set resolves with its own archon settings", () => {

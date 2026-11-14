@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { baseManifestPath } from './names.mjs';
 import { exists, readJson, run, sha256, storeDir } from './util.mjs';
 
 const platform = () => `${process.platform}-${process.arch}`;
@@ -14,7 +15,7 @@ export const supportedPlatforms = (tools) => {
 
 // The tools a project with no release yet will pin: the builder's own default profile.
 export const builderTools = () => {
-  const profile = readJson(path.join(import.meta.dirname, '..', 'profiles/default/harness.json'));
+  const profile = readJson(baseManifestPath(path.join(import.meta.dirname, '..', 'profiles/default')));
   return Object.fromEntries(Object.entries(profile.components).filter(([, c]) => c.kind === 'tool'));
 };
 

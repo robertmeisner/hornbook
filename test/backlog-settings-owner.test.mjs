@@ -72,12 +72,12 @@ test('a person needs no channel, and every setting key is open to the owner agen
   assert.deepEqual([hb(remote).goalFit, hb(remote).maxRunChars, hb(remote).pumpConfirm], ['required', 30000, true]);
 });
 
-test('parallel.exclusive says the list replaces the defaults, prints the resulting list and names the four defaults it drops', () => {
+test('parallel.exclusive says the list replaces the defaults, prints the resulting list and names the six defaults it drops', () => {
   const { project: pr } = project();
   const text = task(pr, ['set', 'parallel.exclusive', '["x"]', '--channel', 'chat: x'], { as: 'claude:coord' });
-  assert.match(text, /replaces the default list; the resulting list is \["x"\]; it drops the defaults package\.json, package-lock\.json, harness\.json, harness\.lock\.json/);
+  assert.match(text, /replaces the default list; the resulting list is \["x"\]; it drops the defaults package\.json, package-lock\.json, hornbook\.json, harness\.json, hornbook\.lock\.json, harness\.lock\.json/);
   const json = task(pr, ['set', 'parallel.exclusive', '["x","package.json"]', '--json', '--channel', 'chat: y'], { as: 'claude:coord' });
-  assert.deepEqual(json.dropped, ['package-lock.json', 'harness.json', 'harness.lock.json']);
+  assert.deepEqual(json.dropped, ['package-lock.json', 'hornbook.json', 'harness.json', 'hornbook.lock.json', 'harness.lock.json']);
 });
 
 test('the owner agent changes and clears the po, coordinator and implementer defaults; an implementer agent and a missing channel are refused', () => {

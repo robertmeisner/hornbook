@@ -86,8 +86,8 @@ describe('graded overlap', () => {
       paths.map((p) => ({ path: p, with: 'A' })));
   });
 
-  test('settings default to max 3 and the four exclusive files, and an invalid value names its key', () => {
-    assert.deepEqual(parallelSettings({}), { max: 3, exclusive: ['package.json', 'package-lock.json', 'harness.json', 'harness.lock.json'] });
+  test('settings default to max 3 and the six exclusive files, and an invalid value names its key', () => {
+    assert.deepEqual(parallelSettings({}), { max: 3, exclusive: ['package.json', 'package-lock.json', 'hornbook.json', 'harness.json', 'hornbook.lock.json', 'harness.lock.json'] });
     assert.deepEqual(parallelSettings({ parallel: { exclusive: ['CHANGELOG.md'] } }), { max: 3, exclusive: ['CHANGELOG.md'] });
     for (const [bad, key] of [[{ max: 0 }, 'parallel\\.max'], [{ max: 1.5 }, 'parallel\\.max'], [{ max: '3' }, 'parallel\\.max'],
       [{ exclusive: 'x' }, 'parallel\\.exclusive'], [{ exclusive: ['a', 1] }, 'parallel\\.exclusive'], ['x', 'parallel '], [null, 'parallel ']]) {

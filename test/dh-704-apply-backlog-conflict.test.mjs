@@ -86,7 +86,8 @@ test('the command line prints one hb: line and exits 1', () => {
   board(dir);
   const res = cli(dir);
   assert.equal(res.status, 1);
-  const lines = res.stderr.trim().split('\n');
+  // The fixture holds the old file names, so hb also prints its one notice line (DH-803).
+  const lines = res.stderr.trim().split('\n').filter((l) => !l.startsWith('hb: this project still uses '));
   assert.equal(lines.length, 1, res.stderr);
   assert.match(lines[0], /^hb: .*backlog.*move it aside.*hb task migrate/);
   assert.equal(exists(path.join(dir, '.harness/active.json')), false);

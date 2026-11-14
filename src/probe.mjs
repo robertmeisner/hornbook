@@ -8,6 +8,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { activeRelease, archonBin, runWorkflow, workflowSteps } from './archon.mjs';
 import { callJev, MAX_REQUEST_CHARS, requestSize } from '../components/backlog/lib/jev.mjs';
 import { parseNodes } from './models.mjs';
+import { lockPath, manifestPath } from './names.mjs';
 import { copyTree, exists, readJson, userHome, writeJson } from './util.mjs';
 
 export const HISTORY_FILE = '.harness/probe-history.jsonl';
@@ -328,7 +329,7 @@ function fixtureRoot(project) {
 
 function archonPin(project) {
   try { return activeRelease(project).components?.archon?.version ?? null; } catch { /* no active release */ }
-  try { return readJson(path.join(project, 'harness.lock.json'), {}).components?.archon?.version ?? null; } catch { return null; }
+  try { return readJson(lockPath(project), {}).components?.archon?.version ?? null; } catch { return null; }
 }
 
 function gitRepo(dir) {
@@ -433,14 +434,14 @@ export function createContext(project, options = {}) {
     fs.writeFileSync(path.join(dir, 'README.md'), `# ${probe.id}\n\nA disposable project for hb probe.\n`);
     gitRepo(dir);
     hb(dir, ['init', '--local-remote']);
-    const manifest = readJson(path.join(dir, 'harness.json'));
+    const manifest = readJson(manifestPath(dir));
     manifest.modelSet = 'deepseek-only';
     manifest.jev = false;
     manifest.checks = { test: 'node --version' };
     delete manifest.testBudget;
     const pin = archonPin(project);
     if (pin) manifest.components = { ...(manifest.components ?? {}), archon: { ...(manifest.components?.archon ?? {}), source: { type: 'github-release', repo: 'coleam00/Archon', constraint: pin } } };
-    writeJson(path.join(dir, 'harness.json'), manifest);
+    writeJson(manifestPath(dir), manifest);
     hb(dir, ['apply', '--as', 'probe:coordinator']);
     hb(dir, ['tools']);
     return dir;
@@ -782,7 +783,7 @@ export async function probeAfterUpgrade(project, { noProbe = false, noActivate =
   if (noProbe || noActivate) return [];
   if (result && !result.activated && !result.upToDate) return [];
   let locked;
-  try { locked = readJson(path.join(project, 'harness.lock.json'), {}).components?.archon?.version ?? null; } catch { return []; }
+  try { locked = readJson(lockPath(project), {}).components?.archon?.version ?? null; } catch { return []; }
   if (!locked) return [];
   const last = lastSuccessful(readHistory(project), 'archon');
   if (last?.version === locked) return [];

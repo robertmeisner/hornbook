@@ -2,16 +2,17 @@
 // Pure apart from one `git remote get-url origin`, whose failure is ignored. Returns rule names, never the text found.
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
+import { manifestPath } from './names.mjs';
 import { readJson } from './util.mjs';
 
 const HARNESS_PATHS = ['.archon/workflows/harness/', '.claude/skills/hb-', '.agents/skills/hb-', '.harness/'];
 // Punctuation around a word in prose is not part of the token.
 const trim = (t) => t.replace(/^["'`([{<]+/, '').replace(/[\]"'`)}>.,;:!?]+$/, '');
 
-// The project's names: harness.json `name`, its folder, and the origin repository's owner and name.
+// The project's names: the manifest's `name`, its folder, and the origin repository's owner and name.
 export function projectNames(project) {
   const names = [path.basename(project)];
-  try { names.push(readJson(path.join(project, 'harness.json'), {}).name); } catch { /* an unreadable manifest names nothing */ }
+  try { names.push(readJson(manifestPath(project), {}).name); } catch { /* an unreadable manifest names nothing */ }
   const origin = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd: project, encoding: 'utf8', windowsHide: true, timeout: 5000 });
   if (origin.status === 0) {
     const parts = origin.stdout.trim().replace(/\.git$/, '').split(/[/:\\]/).filter(Boolean);

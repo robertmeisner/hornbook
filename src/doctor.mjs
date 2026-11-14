@@ -23,6 +23,7 @@ import { JEV_MARKER, RTK_SKIP, liveSkips, readActive, readLedger, readLocal, rel
 import { builderTools, hostPlatform, platformRefusal, supportedPlatforms, toolInstalled, toolPath } from './tools.mjs';
 import { exists, git, hashFile, readJson, run, treeHash, userHome } from './util.mjs';
 import { gitVersion } from './git-version.mjs';
+import { manifestName, manifestPath } from './names.mjs';
 
 function backlogReport(project) {
   const script = path.resolve(project, '.harness/bin/task.mjs');
@@ -411,7 +412,7 @@ function providerSteps({ providers, deepseek, probe, env }) {
   const has = (p) => providers.includes(p);
   if (has('claude') && !probe.onPath('claude')) items.push(nextStep('claude-cli', PROVIDER_CLI.claude.title, 'the project runs AI steps on Claude Code', 'person', PROVIDER_CLI.claude.install, 'claude --version'));
   // A Claude-only project needs no Codex: its agent sets the model set instead of asking the person to install it.
-  const codexWhy = 'the project runs AI steps on Codex (a project that runs on Claude Code only sets "modelSet": "claude-only" in harness.json instead, then hb build --bump patch and hb apply)';
+  const codexWhy = 'the project runs AI steps on Codex (a project that runs on Claude Code only sets "modelSet": "claude-only" in the manifest instead, then hb build --bump patch and hb apply)';
   if (has('codex') && !probe.onPath('codex')) items.push(nextStep('codex-cli', PROVIDER_CLI.codex.title, codexWhy, 'person', PROVIDER_CLI.codex.install, 'codex --version'));
   const folder = probe.claude?.() ?? {};
   if (has('claude') && !deepseek && probe.onPath('claude') && folder.error) items.push(nextStep('claude-login', 'the Claude config folder of a run is unusable', 'the project runs AI steps on Claude Code', 'person', folder.error, 'hb doctor no longer lists claude-login'));
@@ -520,7 +521,7 @@ function manifestNextSteps(project, probe, env) {
   }
 }
 
-// The next steps for a project: derived from its active release when one is installed, otherwise from harness.json.
+// The next steps for a project: derived from its active release when one is installed, otherwise from the manifest.
 // `manifestOnly` is for `hb init`, which lists only what exists before a release.
 export function nextSteps(project, { probe, env = process.env, manifestOnly = false } = {}) {
   probe ??= doctorProbe(project, env);
@@ -613,14 +614,14 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   }
   const release = readJson(path.join(releasePath(project, active.release), 'release.json'));
   const checks = readJson(path.join(releasePath(project, active.release), 'archon/harness/.shared/checks.json'), {});
-  if (!Object.keys(checks).length) report.warnings.push('set checks in harness.json');
-  // An edit of checks or modelSet in harness.json reaches the workflows only in a new release.
+  if (!Object.keys(checks).length) report.warnings.push(`set checks in ${manifestName(project)}`);
+  // An edit of checks or modelSet in the manifest reaches the workflows only in a new release.
   try {
     const manifest = loadManifest(project);
     const sorted = (o) => JSON.stringify(Object.entries(o ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
     const built = typeof release.archon?.modelSource === 'string' && release.archon.modelSource.startsWith('set:') ? release.archon.modelSource.slice(4) : null;
     const edited = [...(sorted(manifest.checkTiers?.full ?? manifest.checks) !== sorted(checks) ? ['checks'] : []), ...((manifest.modelSet ?? null) !== built ? ['modelSet'] : [])];
-    if (edited.length) report.warnings.push(`harness.json changed since ${release.id} was built (${edited.join(', ')}); it takes effect in a new release: hb build --bump patch, then hb apply`);
+    if (edited.length) report.warnings.push(`${manifestName(project)} changed since ${release.id} was built (${edited.join(', ')}); it takes effect in a new release: hb build --bump patch, then hb apply`);
   } catch { /* an unreadable manifest is reported by the build that reads it */ }
   const local = probe.local();
   const authState = probe.auth();
@@ -743,8 +744,8 @@ export function printDoctor(r) {
 // The person's choice between Claude Code alone and Codex too, as one question with its two answers: before hb apply
 // (hb init's next line) and after it (doctor, while a Codex step is open).
 export const CODEX_QUESTION = {
-  before: 'ask the person: "Should the AI steps run on Claude Code only, or on Codex too?" Claude Code only: set "modelSet": "claude-only" in harness.json now, so no step needs Codex; Codex too: the person installs and signs in to Codex (hb doctor names the step)',
-  after: 'ask the person: "Should the AI steps run on Claude Code only, or on Codex too?" Claude Code only: set "modelSet": "claude-only" in harness.json, then hb build --bump patch and hb apply, and the Codex step above is gone; Codex too: the Codex step above is the person\'s (install and sign in)',
+  before: 'ask the person: "Should the AI steps run on Claude Code only, or on Codex too?" Claude Code only: set "modelSet": "claude-only" in the manifest now, so no step needs Codex; Codex too: the person installs and signs in to Codex (hb doctor names the step)',
+  after: 'ask the person: "Should the AI steps run on Claude Code only, or on Codex too?" Claude Code only: set "modelSet": "claude-only" in the manifest, then hb build --bump patch and hb apply, and the Codex step above is gone; Codex too: the Codex step above is the person\'s (install and sign in)',
 };
 
 // Only what is known is said: hb run from inside its own repository is that checkout (no choice to report); a folder
@@ -756,7 +757,7 @@ export function hbOrigin(project, argv1 = process.argv[1]) {
   const kind = inside(here, builderRoot) ? 'self' : self.startsWith(path.join(here, 'node_modules') + path.sep) ? 'project' : 'shared';
   let pinned = null;
   try { const pkg = JSON.parse(fs.readFileSync(path.join(project, 'package.json'), 'utf8')); pinned = pkg.devDependencies?.hornbook ?? pkg.dependencies?.hornbook ?? null; } catch { /* no package.json: the central route */ }
-  const chosen = kind === 'self' ? null : pinned ? 'project' : exists(path.join(project, 'harness.json')) ? 'central' : null;
+  const chosen = kind === 'self' ? null : pinned ? 'project' : exists(manifestPath(project)) ? 'central' : null;
   const warning = chosen === 'project' && kind === 'shared'
     ? `this project keeps its own hb (package.json: hornbook ${pinned}), but the shared hb at ${builderRoot} ran; run the project's own: npx hb <command> (or ./node_modules/.bin/hb)` : null;
   return { path: builderRoot, kind, chosen, pinned, warning };
@@ -773,8 +774,8 @@ export function doctorNext(r) {
     else if (w.startsWith('CLAUDE.md neither names hb')) out.push('add the line @AGENTS.md to CLAUDE.md, then commit it');
     // Only the files that exist: git add stages nothing when one named file is missing.
     else if (w.startsWith('project instruction file not committed')) out.push(`git add ${/not committed: (.+?) exist only/.exec(w)[1].split(', ').join(' ')} and commit them`);
-    else if (w === 'set checks in harness.json') out.push('set checks in harness.json, then hb build --bump patch and hb apply');
-    else if (w.startsWith('harness.json changed since')) out.push('hb build --bump patch, then hb apply');
+    else if (w.startsWith('set checks in ')) out.push(`${w}, then hb build --bump patch and hb apply`);
+    else if (/^\S+ changed since \S+ was built/.test(w)) out.push('hb build --bump patch, then hb apply');
     else if (w.startsWith('this project keeps its own hb')) out.push('npx hb doctor');
   }
   if (r.versions?.order === 'newer') out.push("hb upgrade --bump patch (the project's coordinator, in its main checkout), then hb changes and hb start --as <host>:<name>");

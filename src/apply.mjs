@@ -8,6 +8,7 @@ import { doctor as inspect } from './doctor.mjs';
 import { initProject } from './edit.mjs';
 import { readRuns } from './evidence.mjs';
 import { loadManifest } from './manifest.mjs';
+import { lockName, manifestName, manifestPath } from './names.mjs';
 import { forcedLines, install, readActive, readLedger, readPending, readRelease, skipAdvice, syncLocal, verify } from './project.mjs';
 import { exists, git, readJson, run, walk, writeJson } from './util.mjs';
 import { gitVersion } from './git-version.mjs';
@@ -39,7 +40,7 @@ function neverActivated(project, id) {
 }
 
 // The state files a later apply or a fresh worktree reads, besides the release's own files in the ledger.
-const SETUP_STATE = ['harness.json', 'harness.lock.json', '.harness/.gitignore', '.harness/active.json', '.harness/ledger.json'];
+const SETUP_STATE = ['.harness/.gitignore', '.harness/active.json', '.harness/ledger.json'];
 
 // Repo-relative paths Git reports as changed against HEAD or the index, staged and unstaged, each untracked file
 // under its own name, mapped to its two status letters. With -z Git never quotes a path, so spaces, metacharacters
@@ -119,7 +120,7 @@ function applySetup(project) {
   const owned = new Set(Object.keys(readLedger(project).files ?? {}));
   const changed = changedPaths(project);
   const ignored = new Set(ignoredOwned(project, owned));
-  const paths = new Set([...owned, ...SETUP_STATE].filter((rel) => changed.has(rel)));
+  const paths = new Set([...owned, manifestName(project), lockName(project), ...SETUP_STATE].filter((rel) => changed.has(rel)));
   for (const rel of ignored) paths.add(rel);
   const removals = new Set();
   for (const rel of [...ledgerPaths(project, 'HEAD'), ...ledgerPaths(project, ':0')]) {
@@ -151,14 +152,14 @@ function applySetup(project) {
 // either way task init gets no fallback name, so it never creates the ledger under anyone else's.
 function createsLedger(project) {
   if (git(project, 'ls-remote', '--exit-code', 'origin', 'refs/heads/hb/backlog').status !== 2) return false;
-  try { return !exists(path.join(project, 'harness.json')) || Boolean(loadManifest(project).components?.backlog); } catch { return true; }
+  try { return !exists(manifestPath(project)) || Boolean(loadManifest(project).components?.backlog); } catch { return true; }
 }
 
 export async function applyProject(project, { force, actor, ignoreUnreadableRuns, installTools = installPinnedTools, doctor = inspect, platform = hostPlatform() } = {}) {
   // An empty name would reach the ledger's first commit; an agent's write is never put on a person's name instead.
   if ((actor ?? process.env.HB_ACTOR) === '') throw new Error('apply refused, nothing written: the actor is empty (HB_ACTOR is set to nothing); give --as <host>:<name> or unset HB_ACTOR');
   // The ledger's first commit carries a name; without one it would be a person's (the OS user's), so it is asked for,
-  // before any write: before hb init's harness.json here, else after the manifest's own checks below.
+  // before any write: before hb init's manifest here, else after the manifest's own checks below.
   const unnamed = (actor ?? process.env.HB_ACTOR) == null;
   const noName = () => new Error("apply refused, nothing written: this apply creates the project's backlog ledger, and its first commit needs your name: give --as <host>:<name> (an agent its own name, such as claude:coordinator; a person at a terminal human:<their name>), or set HB_ACTOR");
   // DH-704: a backlog/ folder that is not the ledger checkout is refused before anything is written.
@@ -166,18 +167,18 @@ export async function applyProject(project, { force, actor, ignoreUnreadableRuns
     try { assertCheckoutFree(project); }
     catch (err) { throw new Error(`${err.message}; move it aside (mv backlog <scratch>/backlog-aside), run hb apply again, then hb task migrate to bring its tasks over`); }
   };
-  // Without harness.json both refusals come before hb init writes one (it extends hb:default, which has a backlog), the
+  // Without a manifest both refusals come before hb init writes one (it extends hb:default, which has a backlog), the
   // folder first, as below.
-  if (!exists(path.join(project, 'harness.json'))) {
+  if (!exists(manifestPath(project))) {
     foreignBacklog();
     if (unnamed && createsLedger(project)) throw noName();
   }
-  if (!exists(path.join(project, 'harness.json'))) initProject(project, { platform });
+  if (!exists(manifestPath(project))) initProject(project, { platform });
   const workTree = git(project, 'rev-parse', '--is-inside-work-tree');
   if (!workTree.ok || workTree.stdout.trim() !== 'true') throw new Error('not a git work tree; run git init, then hb init --local-remote');
   if (!git(project, 'remote', 'get-url', 'origin').ok) throw new Error('no origin remote; run hb init --local-remote or git remote add origin');
   const manifest = loadManifest(project);
-  if (!Object.keys(manifest.checks ?? {}).length) throw new Error('no checks; set checks in harness.json');
+  if (!Object.keys(manifest.checks ?? {}).length) throw new Error(`no checks; set checks in ${manifestName(project)}`);
   // The backlog init after activation refuses this folder; refuse it now, before anything is written.
   if (Object.values(manifest.components ?? {}).some((c) => c.kind === 'backlog' && c.enabled !== false)) foreignBacklog();
   // The apply that creates the ledger also records the roles of the first setup (below), under the name it was given.

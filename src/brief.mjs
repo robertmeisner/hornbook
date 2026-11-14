@@ -5,6 +5,7 @@ import path from 'node:path';
 import { archonBin, archonEnv, runArtifacts, settledRunLine } from './archon.mjs';
 import { readActive, releasePath, verify } from './project.mjs';
 import { parseNodes } from './models.mjs';
+import { manifestName, manifestPath } from './names.mjs';
 import { exists, git, readJson, run, writeJsonAtomic } from './util.mjs';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { DEFAULT, NAMES, RECORDING } from '../components/backlog/lib/next-step.mjs';
@@ -19,7 +20,7 @@ const part = (read) => {
 // --- no harness yet ---
 
 // None of the files an installation writes exists, so there is nothing to read and no script to run.
-export const noHarnessProject = (project) => !exists(path.join(project, 'harness.json'))
+export const noHarnessProject = (project) => !exists(manifestPath(project))
   && !exists(path.join(project, '.harness/active.json')) && !exists(path.join(project, '.harness/bin/task.mjs'));
 
 // The install question comes first, where an agent meets hb in a project that has none: the person decides.
@@ -380,9 +381,9 @@ function rulesOf(project, backlog) {
   const tracked = (rel) => git(project, 'cat-file', '-e', `HEAD:${rel}`).ok;
   let policyAppend = 0;
   try {
-    const manifest = readJson(path.join(project, 'harness.json'), {});
+    const manifest = readJson(manifestPath(project), {});
     policyAppend = Array.isArray(manifest?.policy?.append) ? manifest.policy.append.length : 0;
-  } catch (e) { throw new Error(`harness.json: ${firstLine(e.message)}`); }
+  } catch (e) { throw new Error(`${manifestName(project)}: ${firstLine(e.message)}`); }
   const pointerMissing = missingPointer(project);
   return {
     agents: tracked('AGENTS.md'), claude: tracked('CLAUDE.md'), policyAppend,

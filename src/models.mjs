@@ -137,7 +137,7 @@ export function resolveModels(mapping, workflows, archon, agents) {
   const { entries, label } = mapping;
   const at = (e) => `${label}:${e.line}: ${e.key}`;
   for (const e of entries) {
-    if (!agents.includes(e.provider)) throw new Error(`${at(e)}: provider ${e.provider} is not in harness.json agents`);
+    if (!agents.includes(e.provider)) throw new Error(`${at(e)}: provider ${e.provider} is not in the manifest's agents`);
     if (e.workflow && !(e.workflow in workflows)) throw new Error(`${at(e)}: no workflow ${e.workflow} in this release`);
   }
   const used = new Set();
@@ -155,7 +155,7 @@ export function resolveModels(mapping, workflows, archon, agents) {
       const pick = { provider: e.provider, model: e.model, effort: e.effort ?? effortHint(lines, node, name) ?? archon.effort };
       const kept = node.keys.find((k) => !k.claudeOnly && CLAUDE_ONLY_KEYS.includes(k.name));
       if (pick.provider === 'codex' && kept) throw new Error(`${name} keeps ${kept.name}: on line ${kept.line + 1}, which Codex cannot load; ${at(e)} maps it to codex. Mark the line #hb-claude or map the node to claude`);
-      if (node.loop && pick.effort !== archon.effort) throw new Error(`${name} is a loop node and Archon ignores node effort there; ${at(e)} asks for effort ${pick.effort} but harness.json archon.effort is ${archon.effort}`);
+      if (node.loop && pick.effort !== archon.effort) throw new Error(`${name} is a loop node and Archon ignores node effort there; ${at(e)} asks for effort ${pick.effort} but the manifest's archon.effort is ${archon.effort}`);
       models[workflow][node.id] = pick;
       (onDeepseek(pick) ? on : off).push(`${workflow}.${node.id}`);
     }

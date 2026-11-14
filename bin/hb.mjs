@@ -558,7 +558,7 @@ const commands = {
     toStderr(platformLine(result.platforms));
     printNextSteps(items, note, toStderr);
     // After the JSON, so a clipped screen still shows them.
-    toStderr('next: check the checks hb init wrote into the manifest: the commands that test this project');
+    toStderr(`next: check the checks hb init wrote into ${manifestName(project)}: the commands that test this project`);
     toStderr(`next: ${CODEX_QUESTION.before}`);
     // The ledger's first commit carries this name: an agent its own, a person at a terminal theirs.
     toStderr('next: hb apply --as <host>:<name> (your own name; a person at a terminal gives human:<their name>)');

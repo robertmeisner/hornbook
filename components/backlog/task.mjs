@@ -1857,7 +1857,7 @@ const commands = {
     if (images.length && mode !== 'acceptance') throw new Error('--image takes PNG or JPEG files for --for acceptance');
     const files = images.map((p) => path.resolve(call.cwd, p));
     for (const f of files) if (!/\.(?:png|jpe?g)$/i.test(f)) throw new Error('--image takes PNG or JPEG files for --for acceptance');
-    if (!fs.existsSync(path.join(call.project, '.archon/workflows/harness/.shared/jev.json'))) throw new Error('Jev is off in this project; set "jev": true in the manifest');
+    if (!fs.existsSync(path.join(call.project, '.archon/workflows/harness/.shared/jev.json'))) throw new Error(`Jev is off in this project; set "jev": true in ${manifestName(call.project)}`);
     const model = load(opts);
     const t = task(model, id);
     const ledger = model.commit;

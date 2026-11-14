@@ -100,7 +100,7 @@ When `workflow-models.yaml` or a model set gives a continued node another provid
 
 ### Plugins in Claude steps
 
-Archon switches off every installed Claude plugin that a step does not name. A Claude step of `harness-groom`, `harness-task` or `harness-adjudicate` therefore names the plugins `archon.workflowPlugins` lists (the default profile lists `read-guard`) in a `plugins:` line that `hb build` writes, and every other plugin is off in it. Codex steps, script steps and the `implement` loop step have no such line. See [Guards in workflow steps](guide.md#guards-in-workflow-steps) for the setting, the committed-and-pushed requirement and what a step does when a listed plugin is missing.
+Archon switches off every installed Claude plugin that a step does not name. A Claude prompt step of `harness-groom`, `harness-task` or `harness-adjudicate` therefore loads the plugins `archon.workflowPlugins` lists, through a `plugins:` line that `hb build` writes, and all other plugins are off in it. The default profile lists none, so a project opts in (this project lists `read-guard`). Codex steps, script steps and the `implement` loop step have no such line. See [Guards in workflow steps](guide.md#guards-in-workflow-steps) for the setting, the committed-and-pushed requirement, the trust that counts and what a step does when a listed plugin is missing.
 
 ### What `hb run` reports
 

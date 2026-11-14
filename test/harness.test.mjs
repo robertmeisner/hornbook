@@ -792,7 +792,7 @@ test('switching targets retains pending hashes before copy', async () => {
 test('own release prepares one version and remains current after its inputs are committed', async () => {
   const own = path.join(tmp, 'own-source');
   fs.mkdirSync(own);
-  for (const name of ['bin', 'src', 'components', 'profiles', 'model-sets', 'docs', 'package.json']) {
+  for (const name of ['bin', 'src', 'components', 'profiles', 'model-sets', 'docs', 'package.json', 'LICENSE']) {
     fs.cpSync(path.join(repoRoot, name), path.join(own, name), { recursive: true });
   }
   writeJson(path.join(own, 'package-lock.json'), { name: 'hornbook', version: '0.8.0', lockfileVersion: 3, packages: { '': { name: 'hornbook', version: '0.8.0' } } });

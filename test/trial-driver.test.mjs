@@ -490,7 +490,7 @@ test('real sandbox setup retains a complete linked offline handoff after cleanup
   const project = path.join(inputs, 'project');
   const root = path.dirname(new URL('../package.json', import.meta.url).pathname);
   fs.mkdirSync(source);
-  for (const name of ['src', 'bin', 'profiles', 'components', 'fixtures', 'docs', 'package.json', 'README.md']) fs.cpSync(path.join(root, name), path.join(source, name), { recursive: true });
+  for (const name of ['src', 'bin', 'profiles', 'components', 'fixtures', 'docs', 'package.json', 'README.md', 'LICENSE']) fs.cpSync(path.join(root, name), path.join(source, name), { recursive: true });
   const sourceGit = (...args) => execFileSync('git', args, { cwd: source, windowsHide: true, stdio: 'pipe' });
   sourceGit('init', '-q');
   sourceGit('add', '.');

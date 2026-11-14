@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { guardActivation } from './activation.mjs';
 import { GUIDE_DIR } from './guide.mjs';
+import { LICENCE_MANIFEST, isLicenceFile } from './licences.mjs';
 import { toolInstalled, toolPath } from './tools.mjs';
 import { HARNESS_GITIGNORE, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson } from './util.mjs';
 import { builderIdentity, builderRoot, compareHb, hbId } from './identity.mjs';
@@ -61,6 +62,8 @@ function desiredFiles(release, dir, { reuse = true } = {}) {
   add('.archon/workflows/harness', 'archon/harness');
   add('.harness/bin', 'bin');
   add('.harness/rules', 'rules');
+  // The release's licence manifest, owned so verify reports it missing or modified. Releases built before it have none.
+  if (exists(path.join(dir, LICENCE_MANIFEST))) files.set(`.harness/${LICENCE_MANIFEST}`, path.join(dir, LICENCE_MANIFEST));
   for (const [name, s] of Object.entries(release.skills)) {
     const src = path.join(dir, 'skills', name);
     const hash = treeHash(src);
@@ -85,7 +88,8 @@ function plan(project, desired, ledger, force, pending, release) {
   for (const [rel, src] of desired) {
     const target = path.join(project, rel);
     const want = hashFile(src);
-    roots.add(OWN_ROOTS(rel));
+    // A root-level file such as .harness/LICENSES.md has no folder of its own to sweep.
+    if (OWN_ROOTS(rel)) roots.add(OWN_ROOTS(rel));
     if (!exists(target)) continue;
     const have = hashFile(target);
     if (have === want) {
@@ -319,7 +323,7 @@ export function readRelease(project, id) {
   // A release with the built-in guide leaves its skills/hb-guide out of the hash, as buildRelease does. Older releases
   // hash every file, including a component's own skill named hb-guide, which has a component entry.
   const builtInGuide = release.skills?.['hb-guide'] && !release.skills['hb-guide'].component;
-  const inHash = (f) => f !== 'release.json' && f !== 'harness.lock.json' && !(builtInGuide && f.startsWith(GUIDE_DIR));
+  const inHash = (f) => f !== 'release.json' && f !== 'harness.lock.json' && !isLicenceFile(f) && !(builtInGuide && f.startsWith(GUIDE_DIR));
   if (treeHash(dir, walk(dir).filter(inHash)) !== release.content) return { mismatch: true };
   // A run is judged by the hashed settings. A release.json whose copy differs from them is no release that was built.
   const hashed = hashedSettings(dir);

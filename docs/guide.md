@@ -1588,6 +1588,10 @@ Its `harness.json` extends the builder by a git reference, which [Making it your
 
 **The worked example.** The `2d-game` example was built outside this repository, in scratch folders with their own Archon homes, and checked with the builder tag `v0.12.38`, which is the `harness.json` version at the tested commit, and the domain release `2d-game-demo-0.1.0`. It ran a local check, then an install by git reference from a local bare repository, then an update to a second builder tag and a rollback. Its files are not part of this repository.
 
+### Licences in a release
+
+Every built release carries `LICENSES.md`: Hornbook's own LICENSE text first, then the id, pin, licence id and upstream licence text of each component it copies from a git source. The texts also sit under `licenses/<component>/` in the release (the build looks in the component's root, then in its repository root), and activation copies the manifest to `.harness/LICENSES.md`, which `hb verify` reports like any owned file. Neither is part of the release content hash. A copied component with no licence file, or whose licence is not MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause or ISC, stops the build and names the component; to accept it anyway, put `licenseDecision` with your reason on its entry in `harness.json`, and the reason is written into `LICENSES.md`. A component that declares no `license` takes the one the builder detects (MIT or Apache-2.0 only), so declare any other id in the profile. `node src/licences.mjs` regenerates THIRD-PARTY-NOTICES.md in the Hornbook source.
+
 ## What it does not promise
 
 - **Tamper-evident, not tamper-proof.** Agents can edit files, so the harness detects and reports changes to its records but cannot prevent them. Names such as `--as claude:me` are declared by whoever runs the command.

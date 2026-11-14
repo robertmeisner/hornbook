@@ -585,6 +585,7 @@ test('DH29-01: a baseline ledger with no built-in guide copies is reported, and 
   fs.cpSync(release.dir, legacy, { recursive: true });
   const rel = releaseOf({ dir: legacy });
   rel.skills['hb-guide'] = { surfaces: ['claude'], component: 'mine', reuse: false };
+  fs.rmSync(path.join(legacy, 'LICENSES.md')); // a release built before the guide has no licence manifest
   rel.content = treeHash(legacy, walk(legacy).filter((f) => f !== 'release.json' && f !== 'harness.lock.json'));
   writeJson(path.join(legacy, 'release.json'), rel);
   const other = copyOf(base.dir);
@@ -647,6 +648,7 @@ test('AC14: a release built before the built-in guide still hashes every file, i
   const rel = releaseOf({ dir: legacy });
   // Before the built-in guide, a component's own skill named hb-guide was part of the content hash.
   rel.skills['hb-guide'] = { surfaces: ['claude'], component: 'mine', reuse: false };
+  fs.rmSync(path.join(legacy, 'LICENSES.md')); // a release built before the guide has no licence manifest
   rel.content = treeHash(legacy, walk(legacy).filter((f) => f !== 'release.json' && f !== 'harness.lock.json'));
   writeJson(path.join(legacy, 'release.json'), rel);
   install(dir, legacy, { activateNow: false });

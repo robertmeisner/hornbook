@@ -371,7 +371,7 @@ test('absolute inherited manifest is rebuilt within the isolated sandbox', async
   try {
     assert.notEqual(sandbox.parent.id, sandbox.derived.id);
     // The derived project's manifest chain, including the inherited layer, resolves inside the isolated root.
-    const derivedManifest = JSON.parse(await fs.readFile(path.join(sandbox.project, 'harness.json'), 'utf8'));
+    const derivedManifest = JSON.parse(await fs.readFile(path.join(sandbox.project, 'hornbook.json'), 'utf8'));
     assert.ok(derivedManifest.extends.startsWith(sandbox.root + path.sep));
     const parentManifest = JSON.parse(await fs.readFile(derivedManifest.extends, 'utf8'));
     assert.ok(!path.isAbsolute(parentManifest.extends));
@@ -431,7 +431,7 @@ test('setup creates and seeds a disposable trial project', async () => {
     const release = JSON.parse(await fs.readFile(path.join(sandbox.project, '.harness', 'releases', sandbox.derived.id, 'release.json'), 'utf8'));
     assert.deepEqual(release.archon.models.sample.review, { provider: 'codex', model: 'terra', effort: 'high' });
     const { loadManifest } = await import('../src/manifest.mjs');
-    const derivedManifest = JSON.parse(await fs.readFile(path.join(sandbox.project, 'harness.json'), 'utf8'));
+    const derivedManifest = JSON.parse(await fs.readFile(path.join(sandbox.project, 'hornbook.json'), 'utf8'));
     const parentManifest = JSON.parse(await fs.readFile(derivedManifest.extends, 'utf8'));
     const inherited = path.resolve(path.dirname(derivedManifest.extends), parentManifest.extends);
     assert.ok(inherited.startsWith(sandbox.root + path.sep));

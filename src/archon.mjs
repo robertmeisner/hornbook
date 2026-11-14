@@ -12,8 +12,9 @@ import { DETACHED, STOP_SIGNALS, endTree } from '../components/backlog/lib/proce
 import { capStop, dayRefusal, daySpend, releaseLimits, runSpend, spendStop, weighedRunTokens } from './limits.mjs';
 import { accounting, checkRunList, renderCosts } from './costs.mjs';
 import { readRuns } from './evidence.mjs';
+import { HB_VAR, claudeConfig, claudeConfigLine, claudeConfigMismatch, claudeEnv, claudeLoginCommand, namedFolder } from './claude-config.mjs';
 import { DEEPSEEK, deepseekRelease, onDeepseek, parseNodes } from './models.mjs';
-import { ledgerProblems, readActive, readLedger, readRelease, releaseJev, releasePath, surfaceFiles, verifyReused } from './project.mjs';
+import { ledgerProblems, readActive, readLedger, readRelease, releaseJev, releasePath, surfaceFiles, verifyReused, claudeSkillsRoot } from './project.mjs';
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
 import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, settleLaunch } from './integrate.mjs';
@@ -41,7 +42,11 @@ export function archonEnv() {
 }
 
 // Archon 0.13.2 has no per-step base URL or key, so a DeepSeek release points the whole Archon process at DeepSeek.
+// An applying release whose HB_CLAUDE_CONFIG_DIR is set runs on that Claude config folder instead (src/claude-config.mjs);
+// a DeepSeek release is never an applying one, so it keeps its own path below.
 export function runEnv(release, env) {
+  const chosen = claudeEnv(claudeConfig(release.archon, env), env);
+  if (chosen.env !== env) return chosen.env;
   if (!deepseekRelease(release.archon?.models)) return env;
   const token = (env[DEEPSEEK.key] ?? '').trim();
   if (!token) throw new Error(`${DEEPSEEK.key} is not set; this release runs every AI step on DeepSeek. Set it in your environment, not in a file`);
@@ -49,6 +54,20 @@ export function runEnv(release, env) {
   for (const k of ['ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL']) out[k] = DEEPSEEK.background;
   for (const k of ['ANTHROPIC_API_KEY', 'CLAUDE_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN']) delete out[k];
   return out;
+}
+
+// The folder a launch records and the one line it prints (only when hb chose the folder) for an applying release.
+function claudeLaunch(release, plain) {
+  const config = claudeConfig(release.archon, plain);
+  return { config, line: config?.source === HB_VAR ? claudeConfigLine(config, claudeEnv(config, plain).removed) : null };
+}
+
+// The Archon environment and Claude config folder of a launch. A harness-integrate launch of a release that binds no model
+// to it (unbound) starts no Claude step and its host checks may need the variables, so it keeps the plain environment and
+// prints no folder line; it still records the folder in force, like any other launch of an applying release.
+export function launchEnv(release, plain, unbound) {
+  const claude = claudeLaunch(release, plain);
+  return unbound ? { claude: { ...claude, line: null }, env: plain } : { claude, env: runEnv(release, plain) };
 }
 
 function archonBinFor(release) {
@@ -376,7 +395,9 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
       }
       for (const f of surfaceFiles(wt, ledger)) if (!ledger.files[f] && !ledger.preexisting?.[f]) problems.push(`surface changed in run: ${f}`);
     } else if (!passedBefore(artifacts, wt)) problems.push(`worktree ${wt} is gone; surfaces not verified`);
-    problems.push(...verifyReused(ledger));
+    // The reused skills are those of the folder the run recorded, not of this shell's environment.
+    const recorded = claudeConfigOf(project, runId);
+    problems.push(...verifyReused(ledger, recorded && recorded.source !== 'default' ? path.join(recorded.dir, 'skills') : claudeSkillsRoot(release.archon, { HB_HOME: process.env.HB_HOME })));
   }
   if (workflow === 'harness-task' && detail.status !== 'paused') {
     const reviews = readDir(path.join(artifacts, 'reviews')).map((f) => readReview(path.join(artifacts, 'reviews', f)));
@@ -520,6 +541,8 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
   // its creation time is not evidence about this run and never blocks it. hb doctor names leftovers by folder instead.
   const tokens = accounting(detail);
   const modelSource = release?.archon?.modelSource;
+  // The folder is the launch's own, not this check's environment.
+  const claudeConfig = claudeConfigOf(project, runId);
   // The delivery launch the run started with carries the rerun recovery decision, so the record keeps it with the run.
   const deliveredLaunch = workflow === 'harness-task' ? deliveryLaunchOf(project, runId) : null;
   // A continuation is identified by its durable attempt; a legacy run has none and is attempt zero. A run whose latest
@@ -541,6 +564,7 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
     ...(deliveredLaunch?.recovery && { recovery: deliveredLaunch.recovery }),
     ...(modelSource && { modelSource }),
     baseline: detail.checkout_baseline?.commit ?? null, workingPath: wt,
+    ...(claudeConfig && { claudeConfig }),
     provenance,
     ...(baselineEvidence && { baselineEvidence: baselineEvidence.digest, baselineSource: { source: baselineEvidence.source, run: baselineEvidence.run }, baselineFailures: baselineEvidence.failures }),
     checks: readJson(path.join(artifacts, 'checks.json'), null),
@@ -560,7 +584,7 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
   recovery?.verify();
   if (exists(artifacts)) writeJsonAtomic(path.join(artifacts, 'run-record.json'), record);
   recovery?.verify();
-  appendRunsLine(project, { run: runId, workflow, verdict: record.verdict, release: started.id, ...(continuation && { attempt: continuation.attempt }), ...(modelSource && { modelSource }), artifacts: record.artifacts, at: detail.completed_at, usd: spend.usd, tokens: spend.tokens, stopped: record.stopped });
+  appendRunsLine(project, { run: runId, workflow, verdict: record.verdict, release: started.id, ...(claudeConfig && { claudeConfig }), ...(continuation && { attempt: continuation.attempt }), ...(modelSource && { modelSource }), artifacts: record.artifacts, at: detail.completed_at, usd: spend.usd, tokens: spend.tokens, stopped: record.stopped });
   return record;
 }
 
@@ -587,6 +611,19 @@ export function deliveryLaunchOf(project, runId) {
     try { const row = JSON.parse(line); if (row.run === runId && row.workflow === 'harness-task' && row.deliveryLaunch) found = row.deliveryLaunch; } catch { /* a partial journal line */ }
   }
   return found;
+}
+
+// The Claude config folder a run recorded at launch, from the first journal line that names one: a resume appends lines of
+// its own, and the original launch decides. Null for a run of a release that does not apply, or recorded before this existed.
+export function claudeConfigOf(project, runId) {
+  const file = RUNS(project);
+  for (const line of exists(file) ? fs.readFileSync(file, 'utf8').split('\n') : []) {
+    try {
+      const c = JSON.parse(line);
+      if (c?.run === runId && typeof c.claudeConfig?.dir === 'string' && typeof c.claudeConfig.source === 'string') return { dir: c.claudeConfig.dir, source: c.claudeConfig.source };
+    } catch { /* a blank or partial line */ }
+  }
+  return null;
 }
 
 // The last stop reason .harness/runs.jsonl holds for a run, so hb run --check decides as hb run did.
@@ -924,6 +961,9 @@ export function checkRunMessage(workflow, route, message) {
   if (/^Run message:/m.test(text)) throw refused(RUN_MESSAGE_LINE_REFUSAL, 'message-too-long');
 }
 
+// A task's integration is part of its approved text, so the fix for a wrong one is a scope change, not the ledger default.
+const originMissing = (branch, id) => `origin has no ${branch}. If ${branch} exists locally, push it: git push origin ${branch}. If ${id}'s integration names the wrong branch, correct it: hb task scope-change ${id} --reason <reason> --regrill`;
+
 // Every check a new run needs before any Archon process starts. Returns the run message, the base branch, the task's
 // integration branch for a task run, which the run's gate checks against, and warnings to print before the run starts.
 // Every harness-task run with a task refreshes its integration branch; a worktree run also checks the task branch.
@@ -950,7 +990,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     integration = show.meta.integration || 'main';
     sourceFacts = { version: show.version, claimBaseline: status.claim.baseline ?? null, claimReceipt: status.claim.receipt ?? null };
     // The run's gate resolves origin/<integration>, so a missing branch is refused here, before any Archon call.
-    if (fetchBranch(project, integration).missing) throw new Error(`origin has no ${integration}; push that branch or correct the task's integration field, then run again`);
+    if (fetchBranch(project, integration).missing) throw new Error(originMissing(integration, task));
     // A managed run (no --branch, no --no-worktree) alone records the host launch proof delivery needs and cuts a fresh
     // worktree from the task branch, so the two warnings name what such a run would otherwise discover after it started.
     if (noWorktree) warnings.push(`hb: warning: a --no-worktree run cannot deliver its task branch automatically: delivery needs a host launch proof that only a managed run records. The run still starts; rerun it as a managed run (hb run harness-task --task ${task} --as ${actor}) to deliver.`);
@@ -987,18 +1027,22 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     message += `\n\nClaim baseline: ${status.claim.baseline ?? 'unavailable'}`;
     base = `hb/task/${task}`;
   } else if (task && workflow === 'harness-groom') {
-    // A groom proposal must keep the task's po, so a task without one can never settle: refuse before any model step. The
-    // owner may still be unnamed; acceptance waits for it, the groom does not.
+    // A groom proposal must keep the task's roles, so a task with an empty po or owner (the owner in force: the field, else
+    // the project default) can never settle: refuse before any model step, in the preflight form too, and say how to fix it.
     const shown = taskScript(project, ['show', task, '--json']);
     // A closed task takes no groom until its PO reopens it.
     if (shown.derived?.stage === 'CLOSED') throw refused(`${task} is closed; nothing to groom. Its PO reopens it with hb task reopen ${task} --channel "<words>" --as <po>`, 'task-closed');
-    if (!shown.meta?.po) throw refused(`${task} has no product owner yet, and a groom proposal must keep the one it has; hb task next-step ${task} names who fills its role fields, then run again`, 'roles-missing');
+    const emptyRoles = [['po', 'product owner', shown.meta?.po], ['owner', 'owner', shown.owner ?? shown.meta?.owner]].filter(([, , who]) => !who);
+    if (emptyRoles.length) throw refused(`${task} has no ${emptyRoles.map((r) => r[1]).join(' and no ')} yet, and a groom proposal must keep the roles it has. Nothing launched. Set the defaults new tasks get with hb task role-default ${emptyRoles.map((r) => `${r[0]}=<name>`).join(' ')} --channel "<their words and where>" --as <you> (hb task who lists them), then set this task's roles: write ${emptyRoles.map((r) => `${r[0]}: '<name>'`).join(' and ')} in its task file and run hb task save ${task} --as <you>; hb task next-step ${task} names who fills each role. Then run again`, 'roles-missing');
     // A groom changes the task version a claim was made for, so a claimed task is groomed only on the explicit word of
     // its coordinator or PO; the result is then applied and noted on the task. Refused here, before any model step.
     const claimant = shown.derived?.claim?.actor?.id;
     if (claimant && !claimed) throw refused(`${task} is claimed by ${claimant}, and a groom changes the task version that claim was made for. Release the claim first (hb task release ${task} --reason "<why>" --as <coordinator>), or have the task's coordinator or PO groom it as it is with --claimed: the result is applied and noted on the task`, 'task-claimed');
     if (claimant && ![shown.meta?.coordinator, shown.meta?.po, ...(shown.coordinators ?? [])].filter(Boolean).includes(actor)) throw refused(`--claimed is for ${task}'s coordinator (${shown.meta?.coordinator || 'none'}) or PO (${shown.meta?.po || 'none'}); ${actor} is neither, and ${task} is claimed by ${claimant}`, 'claimed-authority');
     // The admission travels in the run message, which hb alone writes for a --task run; recording checks it again.
+    // The groom's task is later claimed on its integration branch, so a missing one is refused before any paid step.
+    const groomBranch = shown.meta?.integration || 'main';
+    if (fetchBranch(project, groomBranch).missing) throw new Error(originMissing(groomBranch, task));
     message = `${task}${claimant ? `\n${CLAIMED_LINE} ${actor}` : ''}\n${runInputLine([originalMessage].filter(Boolean))}`;
   } else if (workflow === 'harness-groom') {
     // A groom whose message names a task records on that task, so its claim is checked here as well. Only hb writes
@@ -1041,7 +1085,7 @@ const scalar = (text) => {
 };
 
 // The AI steps the run would take, as the installed release renders them. A mapped release writes provider/model next
-// to each AI node; an unmapped one has only the file's top level, filled from harness.json archon, which applies to
+// to each AI node; an unmapped one has only the file's top level, filled from the manifest's archon, which applies to
 // every step. The per-node line wins, exactly as Archon reads it.
 export function workflowSteps(project, workflow) {
   if (!/^[A-Za-z0-9][\w-]*$/.test(workflow)) throw new Error(`invalid workflow name ${JSON.stringify(workflow)}`);
@@ -1068,9 +1112,10 @@ export function workflowSteps(project, workflow) {
 // What a step needs before it can run: the DeepSeek key for a deepseek-* model (the release points the whole Archon
 // process at DeepSeek), otherwise the provider's own login. `auth` is injected: agentAuth from doctor.mjs in the CLI,
 // a fake in tests, because doctor.mjs already imports this module.
-function stepNeed(step, authState, env) {
+// `named` is the Claude config folder of a run when it is not the default.
+function stepNeed(step, authState, env, named) {
   if (onDeepseek(step)) return { id: 'deepseek', label: DEEPSEEK.key, present: Boolean((env[DEEPSEEK.key] ?? '').trim()), how: `set ${DEEPSEEK.key} in the environment, not in a file` };
-  if (step.provider === 'claude') return { id: 'claude', label: 'Claude login', present: authState.claude === true, how: 'run claude auth login' };
+  if (step.provider === 'claude') return { id: 'claude', label: 'Claude login', present: authState.claude === true, how: named ? `run ${claudeLoginCommand(named)}` : 'run claude auth login' };
   if (step.provider === 'codex') return { id: 'codex', label: 'Codex login', present: authState.codex === true, how: 'run codex login' };
   return { id: step.provider, label: `${step.provider} sign-in`, present: false, how: `install and sign in the ${step.provider} provider` };
 }
@@ -1097,22 +1142,47 @@ function estimateText(estimate, { workflow, sizeClass, deepseek }) {
   return lines;
 }
 
+// `hb run` prints the estimate by itself for a project's first run (no journal line names a run) and for a run whose
+// estimated cost, the larger of the workflow and task class mean, reaches this share of `limits.runUsd`. A launch-only
+// line has no `run`, so a first launch that died before starting still counts as no earlier run.
+const ESTIMATE_SHARE = 0.5;
+export function launchEstimateLines(project, release, workflow, { task, deepseek, limits }) {
+  const first = !readRuns(RUNS(project)).lines.some((l) => typeof l?.run === 'string');
+  const sizeClass = taskSizeClass(project, task);
+  const means = deepseek ? [] : [release.estimate?.workflows?.[workflow]?.usd, sizeClass && release.estimate?.classes?.[sizeClass]?.usd].filter((u) => typeof u === 'number');
+  const usd = Math.max(0, ...means);
+  const heavy = means.length > 0 && usd >= limits.runUsd * ESTIMATE_SHARE;
+  if (!first && !heavy) return [];
+  const lines = estimateText(release.estimate, { workflow, sizeClass, deepseek });
+  if (heavy) lines.push(`estimate: this run is estimated at about $${usd.toFixed(2)}, ${Math.round((usd / limits.runUsd) * 100)}% of the $${limits.runUsd} run limit (limits.runUsd); hb prints the estimate for a run that reaches ${ESTIMATE_SHARE * 100}% of the limit and for a project's first run, and never stops a run for it`);
+  return lines;
+}
+
 // `hb run --preflight`: read what the run would need, print it, and stop before any Archon process, run record or
 // model call. Launch refusals are reported as unmet requirements. Returns { ok, lines }; the caller prints and exits.
 export function preflightReport(project, workflow, { task, actor, subject, branch, claimed, message = '', noWorktree = false, env = process.env, auth = () => ({}) } = {}) {
   const release = activeRelease(project);
   const steps = workflowSteps(project, workflow);
-  const authState = auth(env) ?? {};
+  // The login is judged with the environment a run gets, so the folder a run uses is the one asked; an unusable
+  // HB_CLAUDE_CONFIG_DIR is reported as the refusal a run would give, and the default folder is not asked instead.
+  let claude = { env, named: null };
+  let refusal = null;
+  try {
+    const config = claudeConfig(release.archon, env);
+    claude = { env: claudeEnv(config, env).env, named: namedFolder(config) };
+  } catch (err) { refusal = err.message; }
+  const authState = (refusal ? auth(env, null) : auth(env, claude.env)) ?? {};
   const lines = [`preflight ${workflow}${task ? ` for ${task}` : ''}`];
   const needs = new Map();
   for (const step of steps) {
-    const need = stepNeed(step, authState, env);
+    const need = stepNeed(step, authState, env, claude.named);
     needs.set(need.id, need);
     lines.push(`step ${step.node}: ${step.provider}/${step.model}; ${need.label} ${need.present ? 'present' : 'missing'}`);
   }
   if (!steps.length) lines.push('steps: none; this workflow has no AI step that needs a sign-in or key');
   const deepseek = steps.some(onDeepseek);
-  for (const need of needs.values()) if (!need.present) lines.push(`unmet: ${need.label} is missing; ${need.how}`);
+  if (refusal && needs.has('claude')) lines.push(`unmet: ${refusal}`);
+  for (const need of needs.values()) if (!need.present && !(refusal && need.id === 'claude')) lines.push(`unmet: ${need.label} is missing; ${need.how}`);
   lines.push(...estimateText(release.estimate, { workflow, sizeClass: taskSizeClass(project, task), deepseek }));
   lines.push(noWorktree
     ? 'worktree: --no-worktree was requested; the run works in the current checkout, which it may change'
@@ -1168,7 +1238,7 @@ export const branchName = (workflow, now = Date.now(), pid = process.pid) => `hb
 export function taskRunLimitCheck(config, list) {
   if (config === undefined) return null;
   if (!config || typeof config !== 'object' || Array.isArray(config) || !Number.isSafeInteger(config.limit) || config.limit <= 0 || !['warn', 'refuse'].includes(config.mode) || Object.keys(config).some((k) => !['limit', 'mode'].includes(k)))
-    throw new Error('harness.json: taskRunLimit requires a positive integer limit and mode warn or refuse');
+    throw new Error('taskRunLimit in the manifest requires a positive integer limit and mode warn or refuse');
   let count;
   try {
     for (let limit = 1000; limit <= 100000; limit *= 10) {
@@ -1226,8 +1296,8 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
   // record a resume that never happened.
   if (pre.recovery?.action === 'resume') throw new Error('this release reports a cross-run implement resume mechanism, but this hb has no launch wiring for it; nothing launched');
   const plain = archonEnv();
-  // A release that binds no model to harness-integrate runs it with the plain Archon environment.
-  const env = launch && !Object.keys(activeRelease(project).archon?.models?.[INTEGRATE] ?? {}).length ? plain : runEnv(activeRelease(project), plain);
+  const release = activeRelease(project);
+  const { env, claude } = launchEnv(release, plain, launch && !Object.keys(release.archon?.models?.[INTEGRATE] ?? {}).length);
   const bin = archonBin(project);
   // A workflow hb cannot read names no agent CLI, so nothing is asked for it.
   let aiSteps = [];
@@ -1249,6 +1319,7 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
   const dayBefore = daySpend(listing, (id) => archonJson(project, ['workflow', 'get', id, '--verbose']));
   const refusal = dayRefusal(dayBefore, limits);
   if (refusal) throw new Error(refusal);
+  const estimateLines = launchEstimateLines(project, activeRelease(project), workflow, { task, deepseek: aiSteps.some(onDeepseek), limits });
   const gitConfig = harnessGitConfig(process.env);
   // Archon requires an origin base; the pinned local base is the cut point.
   const where = launch ? ['--branch', branch ?? `hb/${workflow}-${launch.launch}`, '--base', launch.integration, '--from', launch.base]
@@ -1271,7 +1342,8 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
       messageHash: createHash('sha256').update(launchMessage).digest('hex') };
   }
   const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: stepEnv(runChildEnv(env, origin, pre.integration)), gitConfig,
-    limits, dayBefore, where, before, ledgerBefore: ledgerTip(project), deliveryLaunch, warnings: pre.warnings ?? [] };
+    limits, dayBefore, where, before, ledgerBefore: ledgerTip(project), deliveryLaunch, warnings: [...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...estimateLines],
+    claudeConfig: claude.config };
   // Both foreground and detached launchers use this preparation. Persist before
   // either can start a supervisor or Archon.
   if (deliveryLaunch) writeDeliveryLine(project, { workflow, deliveryLaunch });
@@ -1316,6 +1388,15 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   const handlers = {};
   let code;
   if (launch) launch.started = true;
+  // The run's launch line, written once its id is known by whichever route finds it; the folder rides on it, so every
+  // run of an applying release records its Claude config folder, found from the output or from the run list alike.
+  const writeFoundRunLine = (id) => {
+    const folder = prep.claudeConfig && { claudeConfig: prep.claudeConfig };
+    if (prep.deliveryLaunch) writeDeliveryLine(project, { run: id, workflow, deliveryLaunch: prep.deliveryLaunch, ...folder });
+    // Any other run given a task says so too, so the task counts as having a run until its verdict is recorded (DH-383).
+    else if (task && !launch) writeDeliveryLine(project, { run: id, workflow, task, ...folder });
+    else if (folder) writeDeliveryLine(project, { run: id, workflow, ...folder });
+  };
   try {
     code = await new Promise((resolve, reject) => {
       const child = spawn(bin, ['workflow', 'run', workflow, ...where, prep.message], { cwd: project, env: { ...env, GIT_CONFIG_GLOBAL: gitConfig }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: DETACHED });
@@ -1328,9 +1409,8 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         carry[name] = text.slice(-120);
         if (!runId && (runId = text.match(RUN_ID)?.[1] ?? null)) {
           if (launch) { try { bindLaunch(project, launch, runId); } catch (e) { bindingError = e; } }
-          if (prep.deliveryLaunch) writeDeliveryLine(project, { run: runId, workflow, deliveryLaunch: prep.deliveryLaunch });
-          // Any other run given a task says so too, so the task counts as having a run until its verdict is recorded (DH-383).
-          else if (task && !launch) writeDeliveryLine(project, { run: runId, workflow, task });
+          // The folder is recorded at launch, on the line that names the run; a run that gets no other line gets its own.
+          writeFoundRunLine(runId);
           console.error(`hb: run ${runId} started`);
         }
         for (const line of d.toString().split('\n')) if (/^\[[\w-]+\] (Started|Completed|Failed|Skipped)/.test(line)) console.log(line);
@@ -1352,7 +1432,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         ended ??= endTree(child).then(() => {
           if (stop) {
             stop.id = runId ?? own();
-            if (!runId && stop.id && prep.deliveryLaunch) writeDeliveryLine(project, { run: stop.id, workflow, deliveryLaunch: prep.deliveryLaunch });
+            if (!runId && stop.id) writeFoundRunLine(stop.id);
             if (stop.id) stop.status = cancel(stop.id);
           } else if (limited) cancelStopped();
           finish();
@@ -1406,7 +1486,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   }
   const candidates = archonJson(project, ['workflow', 'runs']).runs.filter((r) => !before.has(r.id) && r.workflow_name === workflow && (!(launch || prep.deliveryLaunch) || String(r.user_message ?? '').trim() === message));
   const id = runId ?? (candidates.length === 1 ? candidates[0].id : null);
-  if (!runId && id && prep.deliveryLaunch) writeDeliveryLine(project, { run: id, workflow, deliveryLaunch: prep.deliveryLaunch });
+  if (!runId && id) writeFoundRunLine(id);
   if (launch) settleLaunch(project, launch, id, candidates.length);
   if (!id) throw new Error(`cannot tell which run this was (${candidates.length} new runs); see ${log}`);
   await settle(project, id);
@@ -1547,6 +1627,10 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   }
   const plain = archonEnv();
   const release = current;
+  // A resume continues under the folder the run was launched with, and never switches silently.
+  const claude = claudeLaunch(release, plain);
+  const switched = mode === 'resume' ? claudeConfigMismatch(claudeConfigOf(project, runId), claude.config) : null;
+  if (switched) throw recoveryRefused(`run ${runId} ${switched}`);
   const env = runEnv(release, plain);
   const bin = archonBin(project);
   const listing = archonJson(project, ['workflow', 'runs', '--limit', '1000']);
@@ -1578,7 +1662,7 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   const integration = show.meta?.integration || 'main';
   return {
     mode, runId, actor, originalActor: proof.actor, task, message, messageText, workingPath, branch,
-    proof, adoptProof, artifacts, detail, release: current.id, bin, plain, env,
+    proof, adoptProof, artifacts, detail, release: current.id, bin, plain, env, claudeConfig: claude.config, claudeLine: claude.line,
     envForRun: stepEnv(runChildEnv(env, origin, integration)), gitConfig: harnessGitConfig(process.env),
     limits, dayBefore, ledgerBefore: ledgerTip(project),
     before: {
@@ -1802,7 +1886,10 @@ export async function checkRun(project, runId, actor, { digest, reconcile, close
       throw new Error(`--digest confirms only ${ADJUDICATE} or ${RECHECK} runs; ${runId} is ${detail.workflow_name}`);
     }
     if (close) return { result: await closeIntegrate(project, runId, actor) };
-    if (ACTIVE.includes(detail.status)) return { result: { run: runId, status: detail.status, workflow: detail.workflow_name, verdict: 'running', problems: [], recorded: null } };
+    if (ACTIVE.includes(detail.status)) {
+      const claudeConfig = claudeConfigOf(project, runId);
+      return { result: { run: runId, status: detail.status, workflow: detail.workflow_name, verdict: 'running', problems: [], recorded: null, ...(claudeConfig && { claudeConfig }) } };
+    }
     // An ownerless source run that a later run adopted is history: its continuation is checked, not recorded again.
     const continuedAs = detail.workflow_name === 'harness-task' ? adoptionOf(project, runId) : null;
     if (continuedAs) {

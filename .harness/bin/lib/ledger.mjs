@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir, forgetFetch, recordFetch } from './cache.mjs';
+import { parseTask } from './format.mjs';
 import { fetchFailure, isLockRace, lockRetry } from './ref-lock.mjs';
 
 export { fetchFailure, isLockRace, lockRetry } from './ref-lock.mjs';
@@ -175,6 +176,111 @@ export function readLedger(repo, commit, cache) {
   return snap;
 }
 
+// A point reader answers "what did the ledger hold at this commit?" for one task: the parsed task file and the text of
+// config.yml, read straight from the commit's objects, so no snapshot of that commit is built (DH-811). `requests` are
+// { commit, id, file }; the result lists, in the same order, { config, task, broken } (null where the commit has no such
+// file; `broken` when the task is not there but a file that could have held it does not parse) or null for a request
+// git cannot read when `lenient`, else that request throws, naming the commit. A commit is probed as <commit>^{commit},
+// because cat-file prints "missing" alike for an absent path and an absent commit, and an absent path is confirmed
+// against the commit's tree before it counts as absent, because it prints "missing" for an unreadable blob too. Any git
+// process that exits non-zero, is killed, prints to stderr or answers fewer or more objects than asked throws, so a
+// partial batch gives no answer at all. A task whose file is gone or holds another id at that commit is looked for in
+// that commit's tasks/ folder only; only the parsed task is kept. Requests are read in chunks, one git process each,
+// so memory stays bounded.
+export const POINT_CHUNK = 200;
+const HEADER = /^([0-9a-f]+) (\w+) (\d+)$/;
+export function pointReader(repo) {
+  const run = (args, input) => {
+    const res = spawnGit(args, { cwd: repo, input, maxBuffer: 1 << 28, env: callEnv, windowsHide: true });
+    const err = (res.stderr ?? '').toString().trim();
+    if (res.status !== 0 || res.signal || err) throw new Error(`git ${args.join(' ')}: ${err || silentEnd(res)}`);
+    return res.stdout;
+  };
+  // One cat-file --batch over `names`: each object's text (a blob, or a commit when `commits`), false for another
+  // kind of object, null for a missing one.
+  const batch = (names, { commits = false } = {}) => {
+    const buf = run(['cat-file', '--batch'], names.map((n) => `${n}\n`).join(''));
+    let pos = 0;
+    const out = names.map((name) => {
+      const nl = buf.indexOf(10, pos);
+      const line = nl < 0 ? '' : buf.subarray(pos, nl).toString();
+      if (line === `${name} missing`) { pos = nl + 1; return null; }
+      const m = HEADER.exec(line);
+      const end = m ? nl + 1 + Number(m[3]) : -1;
+      if (!m || buf[end] !== 10) throw new Error(`git cat-file --batch gave ${line ? JSON.stringify(line) : 'no complete answer'} for ${name}`);
+      pos = end + 1;
+      return m[2] === 'blob' || (commits && m[2] === 'commit') ? buf.subarray(nl + 1, end).toString('utf8') : false;
+    });
+    if (pos !== buf.length) throw new Error(`git cat-file --batch answered more than the ${names.length} objects asked for`);
+    return out;
+  };
+  // The files of one commit that a path names, by ls-tree: what cat-file calls missing but the tree lists is unreadable.
+  const listed = (commit, paths) => run(['ls-tree', '-z', commit, '--', ...paths], undefined).toString('utf8').split('\0').filter(Boolean).map((l) => l.slice(l.indexOf('\t') + 1));
+  // Task files of one commit's tasks/ folder, by id, for the ids asked about; `broken` when a file does not parse.
+  const scan = (commit, ids) => {
+    const entries = run(['ls-tree', '-z', commit, 'tasks/'], undefined).toString('utf8').split('\0').filter(Boolean)
+      .map((line) => ({ type: line.split(' ')[1], oid: line.split(' ')[2].split('\t')[0], file: line.slice(line.indexOf('\t') + 1) }))
+      .filter((e) => e.type === 'blob' && /^tasks\/[^/]+\.md$/.test(e.file));
+    const found = new Map();
+    let broken = false;
+    batch(entries.map((e) => e.oid)).forEach((text, i) => {
+      if (text === null) throw new Error(`cannot read ${entries[i].file} at ledger commit ${commit}`);
+      try { const t = parseTask(text); if (ids.has(t.meta.id) && !found.has(t.meta.id)) found.set(t.meta.id, t); } catch { broken = true; }
+    });
+    return { found, broken };
+  };
+  return {
+    read(requests, { lenient = false } = {}) {
+      const out = [];
+      for (let i = 0; i < requests.length; i += POINT_CHUNK) {
+        const chunk = requests.slice(i, i + POINT_CHUNK);
+        // The names of three objects per request: the commit itself, its config.yml, its task file.
+        const names = chunk.flatMap((q) => [`${q.commit}^{commit}`, `${q.commit}:config.yml`, q.file ? `${q.commit}:${q.file}` : `${q.commit}:`]);
+        const texts = batch(names, { commits: true });
+        const text = (k, n) => (typeof texts[3 * k + n] === 'string' ? texts[3 * k + n] : null);
+        const results = chunk.map((q, k) => {
+          if (texts[3 * k] !== null) return { config: text(k, 1), task: null, broken: false };
+          if (lenient) return null;
+          throw new Error(`cannot read ledger commit ${q.commit}`);
+        });
+        // Absent paths, confirmed against each commit's tree.
+        const absent = new Map();
+        chunk.forEach((q, k) => {
+          if (!results[k]) return;
+          const paths = [texts[3 * k + 1] === null && 'config.yml', q.file && texts[3 * k + 2] === null && q.file].filter(Boolean);
+          if (paths.length) absent.set(q.commit, [...new Set([...(absent.get(q.commit) ?? []), ...paths])]);
+        });
+        for (const [commit, paths] of absent) {
+          const present = listed(commit, paths);
+          chunk.forEach((q, k) => {
+            if (!results[k] || q.commit !== commit || !present.some((p) => (p === 'config.yml' && texts[3 * k + 1] === null) || (p === q.file && texts[3 * k + 2] === null))) return;
+            if (!lenient) throw new Error(`cannot read ${present.join(', ')} at ledger commit ${commit}`);
+            results[k] = null;
+          });
+        }
+        const lost = new Map();
+        chunk.forEach((q, k) => {
+          if (!results[k]) return;
+          const raw = text(k, 2);
+          let t = null;
+          try { t = raw === null ? null : parseTask(raw); } catch { results[k].broken = true; }
+          if (t?.meta.id === q.id) results[k].task = t;
+          else lost.set(q.commit, [...(lost.get(q.commit) ?? []), k]);
+        });
+        for (const [commit, ks] of lost) {
+          const { found, broken } = scan(commit, new Set(ks.map((k) => chunk[k].id)));
+          for (const k of ks) {
+            results[k].task = found.get(chunk[k].id) ?? null;
+            results[k].broken = !results[k].task && (results[k].broken || broken);
+          }
+        }
+        out.push(...results);
+      }
+      return out;
+    },
+  };
+}
+
 export const readTree = (repo, commit) => new Map(readLedger(repo, commit).files.map(([p, , c]) => [p, c]));
 
 // Order of receipt files by the ledger commit that added them.
@@ -190,16 +296,10 @@ export function addedOrder(repo, commit) {
   return order;
 }
 
-// Only "someone wrote first" is retried: a non-fast-forward, or a remote that lost the race to update the ref.
-// A hook or permission refusal is reported as it is.
-function isRejection(output, base) {
-  const ledger = output.split('\n').find((line) => line.includes(':refs/heads/hb/backlog\t'));
-  if (/\[rejected\] \((fetch first|non-fast-forward|stale info)\)/i.test(ledger ?? '')) return true;
-  return /\[remote rejected\] \((atomic transaction failed|failed to update ref|incorrect old value provided)\)/.test(ledger ?? '')
-    && output.includes(`cannot lock ref 'refs/heads/hb/backlog': is at `)
-    && output.includes(` but expected ${base}`)
-    && (output.match(/cannot lock ref /g) ?? []).length === 1;
-}
+// Whether git printed a rejection of the ledger ref, in whatever words (a non-fast-forward, a lost ref lock, a
+// hook): the caller retries only when the ledger has also moved since the push was built, so a refusal that left
+// the ledger as it was is reported as it is. Output that holds no rejection line (a lost connection) is never retried.
+const rejectedLedger = (output) => output.split('\n').some((line) => line.includes(`:refs/heads/${BRANCH}\t`) && /\[(remote )?rejected\] /.test(line));
 
 // An atomic claim can also lose its explicitly leased task branch; prepare must read it again.
 function leasedRefMoved(repo, output, plan) {
@@ -278,11 +378,11 @@ export function casWrite(repo, prepare, { attempts = 5, trailers = {}, cache } =
     }
     lastErr = `${res.err}\n${res.out}`;
     if (!Number.isInteger(res.status)) throw new Error(`push failed: ${lastErr.trim()}`);
-    const ledgerRace = isRejection(lastErr, base) && fetchLedger(repo) !== base;
+    const ledgerRace = rejectedLedger(lastErr) && fetchLedger(repo) !== base;
     if (!ledgerRace && !leasedRefMoved(repo, lastErr, plan)) throw new Error(`push failed: ${lastErr.trim()}`);
     if (i + 1 < attempts) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * 2 ** i);
   }
-  const e = new Error(`contention: refs changed during ${attempts} attempts; try again`);
+  const e = new Error(`contention: the ledger moved during ${attempts} attempts; run the command again`);
   e.contention = true;
   throw e;
 }

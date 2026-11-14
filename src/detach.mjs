@@ -88,7 +88,7 @@ export async function launchDetached(project, workflow, message, opts = {}) {
   const spec = {
     // The task the launch was given goes into the run's launch line, so hb's records say which task a run works on.
     launch, token, host: os.hostname(), project, bin: prep.bin, workflow, task: opts.task, args: [...prep.where, prep.message],
-    limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, deliveryLaunch: prep.deliveryLaunch, log, timing,
+    limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, deliveryLaunch: prep.deliveryLaunch, claudeConfig: prep.claudeConfig, log, timing,
     // The supervisor owns the run message folder once it starts; it removes the folder when Archon exits.
     ...(prep.messageFile && { messageDir: prep.messageFile.dir }),
   };
@@ -159,6 +159,7 @@ export async function recoverRun(project, { mode, runId, actor, timing: override
   const timing = { ...TIMING, ...overrides };
   return withRecordLock(project, runId, async () => {
     const prep = prepareRecovery(project, { mode, runId, actor });
+    if (prep.claudeLine) console.error(prep.claudeLine);
     const attempt = lastAttemptOf(project, runId) + 1;
     const row = {
       run: runId, workflow: 'harness-task', recovery: mode, attempt, actor, originalActor: prep.originalActor,
@@ -207,6 +208,8 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
     expectedRun: adopt ? null : prep.runId,
     limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore,
     deliveryLaunch: adopt ? prep.adoptProof : null, continuation, log, timing,
+    // An adopted run is a new run and records its folder; a resumed one keeps the line of its original launch.
+    ...(adopt && prep.claudeConfig && { claudeConfig: prep.claudeConfig }),
     ...(messageFile && { messageDir: messageFile.dir }),
   };
   let child;
@@ -324,7 +327,7 @@ const readStdin = () => new Promise((resolve, reject) => {
 // exits when Archon exits. Its log is the only place the wait reads from; nothing here writes a verdict.
 export async function supervise() {
   const spec = JSON.parse(await readStdin());
-  const { project, bin, token, launch, workflow, task, args, argv, expectedRun, continuation, log, limits, dayBefore, ledgerBefore, deliveryLaunch, messageDir, timing } = spec;
+  const { project, bin, token, launch, workflow, task, args, argv, expectedRun, continuation, log, limits, dayBefore, ledgerBefore, deliveryLaunch, claudeConfig, messageDir, timing } = spec;
   // The detached launcher created the run message folder and hands it to this supervisor, which removes it after Archon
   // has exited, on every exit path the supervisor itself takes.
   if (messageDir) process.on('exit', () => removeMessageFile(messageDir));
@@ -364,25 +367,40 @@ export async function supervise() {
   beat();
   const beatTimer = setInterval(beat, timing.heartbeatMs);
   const child = spawn(bin, argv ?? ['workflow', 'run', workflow, ...args], { cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: DETACHED });
+  // The run's launch line, written once its id is known by whichever route finds it, so the folder it carries is recorded
+  // for a run found from the run list as for one Archon names.
+  const nameRun = (id) => {
+    runId = id;
+    appendRunsLine(project, { launch, run: runId, workflow, host: os.hostname(), token, log, ledger: ledgerBefore,
+      ...(task && { task }), ...(deliveryLaunch && { deliveryLaunch }), ...(claudeConfig && { claudeConfig }),
+      ...(continuation && { recovery: continuation.mode, attempt: continuation.attempt, actor: continuation.actor, originalActor: continuation.originalActor, ...(continuation.sourceRun && { sourceRun: continuation.sourceRun }) }),
+      at: new Date().toISOString() });
+  };
   const onData = (d) => {
     out(d);
     if (runId) return;
     const seen = carry + d.toString();
     carry = seen.slice(-120);
-    runId = seen.match(RUN_ID)?.[1] ?? null;
-    if (runId) appendRunsLine(project, { launch, run: runId, workflow, host: os.hostname(), token, log, ledger: ledgerBefore,
-      ...(task && { task }), ...(deliveryLaunch && { deliveryLaunch }),
-      ...(continuation && { recovery: continuation.mode, attempt: continuation.attempt, actor: continuation.actor, originalActor: continuation.originalActor, ...(continuation.sourceRun && { sourceRun: continuation.sourceRun }) }),
-      at: new Date().toISOString() });
+    const id = seen.match(RUN_ID)?.[1];
+    if (id) nameRun(id);
+  };
+  // When Archon prints no id, the run is the one its list shows owned by this Archon process (as in the foreground run).
+  const findRun = async () => {
+    if (runId) return;
+    const runs = (await readAsync(bin, ['workflow', 'runs', '--json'], plain, timing.readMs))?.runs;
+    const mine = Array.isArray(runs) ? runs.filter((r) => r?.metadata?.execution_owner?.host === os.hostname() && r.metadata.execution_owner.pid === child.pid) : [];
+    if (!runId && mine.length === 1) nameRun(mine[0].id);
   };
   child.stdout.on('data', onData);
   child.stderr.on('data', onData);
   // A failed status read writes no spend line, so the wait sees the limit as not enforced.
   let reading = false;
   const spendTimer = setInterval(async () => {
-    if (!runId || limited || reading) return;
+    if (limited || reading) return;
     reading = true;
     try {
+      await findRun();
+      if (!runId) return;
       const detail = await readAsync(bin, ['workflow', 'get', runId, '--verbose', '--json'], plain, timing.readMs);
       if (!detail) return;
       out(`spend ${token} ${new Date().toISOString()}\n`);
@@ -412,7 +430,7 @@ export async function supervise() {
     process.exit(code ?? 1);
   };
   child.on('error', (e) => { out(`hb: cannot start Archon: ${e.message}\n`); finish(1); });
-  child.on('exit', (code) => setTimeout(() => finish(code), 200));
+  child.on('exit', (code) => setTimeout(async () => { await findRun().catch(() => {}); finish(code); }, 200));
 }
 
 if (process.argv[2] === '--supervise' && path.resolve(process.argv[1] ?? '') === HERE) {

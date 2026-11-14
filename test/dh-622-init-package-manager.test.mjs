@@ -10,9 +10,9 @@ const CLI = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
 const SCRIPTS = { lint: 'eslint .', typecheck: 'tsc --noEmit', test: 'node --test' };
 const COMMANDS = { npm: 'npm run', pnpm: 'pnpm', yarn: 'yarn', bun: 'bun run' };
 const allChecks = (manager) => Object.fromEntries(Object.keys(SCRIPTS).map((s) => [s, `${COMMANDS[manager]} ${s}`]));
-const note = (manager) => `checks were derived with ${manager}; review them in harness.json before hb apply`;
-const GENERIC = 'checks were derived; review them in harness.json before hb apply';
-const CREATED_KEYS = ['checks', 'checksNote', 'manifest', 'nextSteps', 'nextStepsNote', 'remote'];
+const note = (manager) => `checks were derived with ${manager}; review them in hornbook.json before hb apply`;
+const GENERIC = 'checks were derived; review them in hornbook.json before hb apply';
+const CREATED_KEYS = ['checks', 'checksNote', 'manifest', 'nextSteps', 'nextStepsNote', 'platforms', 'remote'];
 
 let n = 0;
 function project(files) {
@@ -49,7 +49,7 @@ function assertDerived(dir, { json, stderr }, checks, expectedNote) {
     const next = stderr.indexOf('Next steps (');
     if (next >= 0) assert.ok(stderr.indexOf(expectedNote) < next, 'the checks note is printed before the next-steps output');
   }
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'harness.json'), 'utf8')).checks, checks);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'hornbook.json'), 'utf8')).checks, checks);
 }
 
 test('AC 1: packageManager pnpm writes pnpm commands', () => {
@@ -129,13 +129,13 @@ test('AC 5: nothing to derive leaves checksNote null and prints no note', () => 
 test('AC 5: a second run keeps the manifest and prints no note', () => {
   const dir = project({ 'package.json': { scripts: SCRIPTS }, 'pnpm-lock.yaml': '' });
   assertDerived(dir, init(dir), allChecks('pnpm'), note('pnpm'));
-  const before = fs.readFileSync(path.join(dir, 'harness.json'), 'utf8');
+  const before = fs.readFileSync(path.join(dir, 'hornbook.json'), 'utf8');
   const second = init(dir);
   assert.equal(second.json.manifest, 'exists');
   assert.equal(second.json.checksNote, null);
-  assert.deepEqual(Object.keys(second.json).sort(), ['checksNote', 'manifest', 'nextSteps', 'nextStepsNote', 'remote']);
+  assert.deepEqual(Object.keys(second.json).sort(), ['checksNote', 'manifest', 'nextSteps', 'nextStepsNote', 'platforms', 'remote']);
   assert.equal(second.json.remote, null);
   assert.ok(Array.isArray(second.json.nextSteps));
   assert.deepEqual(noteLines(second.stderr), []);
-  assert.equal(fs.readFileSync(path.join(dir, 'harness.json'), 'utf8'), before);
+  assert.equal(fs.readFileSync(path.join(dir, 'hornbook.json'), 'utf8'), before);
 });

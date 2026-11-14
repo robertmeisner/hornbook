@@ -474,3 +474,19 @@ test('check-proposal keeps every value the drafter wrote, and the filled proposa
   const unfilled = groomProposal({});
   assert.notEqual(filled.version, unfilled.version);
 });
+
+test('a failing check setup leaves the deferred fix round retryable', () => {
+  const cwd = repo();
+  const setup = path.join(cwd, '.archon/workflows/harness/.shared/check-setup.json');
+  reviewed(cwd, 1);
+  commit(cwd, 'fix');
+  deferredFix(cwd, 1);
+  reviewed(cwd, 2, 'approve');
+  writeJson(setup, ['node', '-e', 'process.exit(3)']);
+  assert.equal(route(cwd, 2).status, 1);
+  assert.ok(fs.existsSync(path.join(art(cwd), 'post-fix/1/check-setup.log')));
+  writeJson(setup, ['node', '-e', '']);
+  assert.equal(ok(route(cwd, 2)).stdout, 'skip\n');
+  assert.equal(readJson(path.join(art(cwd), 'post-fix/1/checks.json'))[0].exitCode, 0);
+  ok(approved(cwd));
+});

@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { validate, loadManifest } from '../src/manifest.mjs';
+import { buildRelease } from '../src/build.mjs';
+import { TEST_TMP } from './temp-root.mjs';
+
+const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const gate = path.join(root, 'components/workflows/.shared/gate.mjs');
+const json = (p, x) => fs.writeFileSync(p, JSON.stringify(x));
+
+test('setup validation, inheritance and release digest', async (t) => {
+  const m = { name: 'p', version: '1.0.0', components: {} };
+  for (const checkSetup of [[], [''], [1], 'node x', {}, null]) assert.throws(() => validate({ ...m, checkSetup }), /checkSetup/);
+  assert.doesNotThrow(() => validate({ ...m, checkSetup: ['node', 'setup.mjs'] }));
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-setup-build-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const component = (name, kind) => ({ kind, source: { type: 'local', path: path.join(root, 'components', name) } });
+  const base = { ...m, agents: ['codex'], archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: [] }, components: { core: component('core', 'plugin'), policy: component('policy', 'policy'), workflows: { ...component('workflows', 'workflows'), include: ['.shared', 'harness-selftest'] } }, checks: { test: 'node -e 0' } };
+  json(path.join(dir, 'harness.json'), base);
+  const a = await buildRelease(dir, { outDir: path.join(dir, 'a') });
+  assert.equal(fs.existsSync(path.join(a.dir, 'archon/harness/.shared/check-setup.json')), false);
+  json(path.join(dir, 'harness.json'), { ...base, checkSetup: ['node', 'scripts/setup.mjs'] });
+  const b = await buildRelease(dir, { outDir: path.join(dir, 'b') });
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(b.dir, 'archon/harness/.shared/check-setup.json'))), ['node', 'scripts/setup.mjs']);
+  assert.notEqual(fs.readFileSync(path.join(a.dir, 'archon/harness/harness-selftest/harness-selftest.yaml'), 'utf8'), fs.readFileSync(path.join(b.dir, 'archon/harness/harness-selftest/harness-selftest.yaml'), 'utf8'));
+  const child = path.join(dir, 'child'); fs.mkdirSync(child);
+  json(path.join(child, 'harness.json'), { extends: '..', checkSetup: ['node', 'other'] });
+  assert.deepEqual(loadManifest(child).checkSetup, ['node', 'other']);
+});
+
+test('setup runs before checks, baseline setup and reuse; failures stop checks', (t) => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-setup-gate-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const repo = path.join(dir, 'repo'), out = path.join(dir, 'out'), shared = path.join(repo, '.archon/workflows/harness/.shared');
+  fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
+  const run = (cmd, args) => spawnSync(cmd, args, { cwd: repo, encoding: 'utf8', windowsHide: true });
+  const git = (...args) => { const r = run('git', args); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  git('init', '-q'); fs.writeFileSync(path.join(repo, '.git/info/exclude'), '.archon/\nmarker\n');
+  fs.writeFileSync(path.join(repo, 'setup.cjs'), `const fs=require('fs');fs.writeFileSync('marker','ok');fs.appendFileSync(${JSON.stringify(path.join(dir, 'order'))},'s')`);
+  fs.writeFileSync(path.join(repo, 'check.cjs'), `const fs=require('fs');if(fs.readFileSync('marker','utf8')!=='ok')process.exit(1);fs.appendFileSync(${JSON.stringify(path.join(dir, 'order'))},'c');if(process.env.HB_TEST_RESULTS)fs.writeFileSync(process.env.HB_TEST_RESULTS,'[]')`);
+  git('add', 'setup.cjs', 'check.cjs'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base');
+  json(path.join(out, 'provenance.json'), { claimBaseline: git('rev-parse', 'HEAD') });
+  json(path.join(shared, 'identity.json'), { release: 'r' }); json(path.join(shared, 'checks.json'), { test: 'node check.cjs' });
+  json(path.join(shared, 'check-setup.json'), ['node', 'setup.cjs']);
+  const check = (o, ...args) => run(process.execPath, [gate, 'checks', o, ...args]);
+  assert.equal(check(out, 'verify').status, 0); assert.equal(fs.readFileSync(path.join(dir, 'order'), 'utf8'), 'sc');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(out, 'check-setup.json'))).exitCode, 0);
+  assert.equal(check(out, 'verify', '--reuse').status, 0); assert.equal(fs.readFileSync(path.join(dir, 'order'), 'utf8'), 'sc');
+  fs.unlinkSync(path.join(repo, 'marker'));
+  json(path.join(shared, 'check-tiers.json'), { quick: { q: 'node check.cjs' }, full: { f: 'node check.cjs' }, singleTest: ['node', '{test}'], baselineSetup: ['node', '-e', `require('fs').appendFileSync(${JSON.stringify(path.join(dir, 'order'))},'b')`] });
+  const seen = () => fs.readFileSync(path.join(dir, 'order'), 'utf8');
+  assert.equal(check(out, 'implement').status, 0); assert.equal(seen(), 'scsbcsc');
+  // A cached baseline with both logs present runs no baseline setup again, and a reused tiered result runs no setup at all.
+  assert.equal(check(out, 'verify').status, 0); assert.equal(seen(), 'scsbcscsc');
+  assert.equal(check(out, 'verify', '--reuse').status, 0); assert.equal(seen(), 'scsbcscsc');
+  let baseline = JSON.parse(fs.readFileSync(path.join(out, 'baseline/results.json'))); assert.equal(baseline.checkSetup.exitCode, 0); assert.ok(fs.existsSync(baseline.checkSetup.log));
+  fs.unlinkSync(baseline.checkSetup.log); assert.equal(check(out, 'verify').status, 0); assert.equal(seen(), 'scsbcscscsbcsc');
+  baseline = JSON.parse(fs.readFileSync(path.join(out, 'baseline/results.json'))); fs.unlinkSync(baseline.setup.log);
+  assert.equal(check(out, 'verify').status, 0); assert.equal(seen(), 'scsbcscscsbcscsbcsc');
+  json(path.join(shared, 'check-setup.json'), ['node', '-e', `if(process.cwd()!==${JSON.stringify(repo)})process.exit(4);require('fs').writeFileSync('marker','ok')`]);
+  baseline = JSON.parse(fs.readFileSync(path.join(out, 'baseline/results.json'))); fs.unlinkSync(baseline.checkSetup.log);
+  assert.equal(check(out, 'verify').status, 0);
+  baseline = JSON.parse(fs.readFileSync(path.join(out, 'baseline/results.json'))); assert.match(baseline.reason, /check setup failed/); assert.equal(baseline.checks.length, 0);
+  json(path.join(shared, 'check-setup.json'), ['node', '-e', 'process.stderr.write("broken");process.exit(3)']);
+  let r = check(out, 'verify'); assert.equal(r.status, 1); assert.match(r.stdout, /FAIL setup.*\nbroken/);
+  baseline = JSON.parse(fs.readFileSync(path.join(out, 'baseline/results.json'))); assert.match(baseline.reason, /check setup failed/); assert.equal(baseline.checks.length, 0);
+  fs.unlinkSync(path.join(shared, 'check-tiers.json')); json(path.join(shared, 'check-limit.json'), { seconds: 0.2 });
+  json(path.join(shared, 'check-setup.json'), ['node', '-e', 'setInterval(()=>{},1000)']);
+  r = check(out, 'verify'); assert.equal(r.status, 1); assert.match(r.stdout, /FAIL setup/); assert.equal(JSON.parse(fs.readFileSync(path.join(out, 'check-setup.json'))).timedOut, true);
+  json(path.join(shared, 'check-setup.json'), ['node', '-e', 'process.exit(3)']);
+  const post = path.join(out, 'post-fix/1'); fs.mkdirSync(post, { recursive: true }); r = check(post, 'post-fix'); assert.equal(r.status, 1); assert.match(r.stdout, /FAIL setup/); assert.ok(fs.existsSync(path.join(post, 'check-setup.log')));
+});
+
+test('implement and fix prompts describe setup and evidence', () => {
+  const yaml = fs.readFileSync(path.join(root, 'components/workflows/harness-task/harness-task.yaml'), 'utf8');
+  assert.equal((yaml.match(/If \.archon\/workflows\/harness\/\.shared\/check-setup\.json exists/g) ?? []).length, 2);
+  for (const text of [
+    'Failure evidence: setup evidence is in `$ARTIFACTS_DIR/check-setup.json` and `$ARTIFACTS_DIR/check-setup.log`.',
+    'The verify step\'s setup evidence is in $ARTIFACTS_DIR/check-setup.json and $ARTIFACTS_DIR/check-setup.log.',
+    'Setup evidence for post-fix is in $ARTIFACTS_DIR/post-fix/<round>/check-setup.json and $ARTIFACTS_DIR/post-fix/<round>/check-setup.log.',
+  ]) assert.equal(yaml.split(text).length, 2, text);
+});

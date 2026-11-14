@@ -154,7 +154,7 @@ export function buildModel(files, order) {
   for (const list of receipts.values()) list.sort((a, b) => a.order - b.order);
   let defaults = {};
   try { defaults = roleDefaults(files); } catch { /* an invalid setting names nobody */ }
-  return { tasks, receipts, errors, taskErrors, newer, versions, versionRaw, config, hb, defaults, ...linkTasks(tasks) };
+  return { tasks, receipts, errors, taskErrors, newer, versions, versionRaw, config, hb, defaults, pointState: newPointState(receipts), ...linkTasks(tasks) };
 }
 
 // Why a task at ACCEPTANCE cannot be accepted yet: no person is named to accept it.
@@ -402,11 +402,100 @@ function classifyRelease(model, id, release) {
   return finished;
 }
 
+// --- historical lookups ---
+
+// Who owned a task ('o': its owner field, else config.yml's role_defaults.owner, else nobody) and what its version was
+// ('v': a hash or null) at a ledger commit, read as that commit's task file and config.yml through model.point (a
+// point reader, ledger.mjs) and kept for good in the model's answers store: both depend only on the commit. A commit
+// that cannot be read throws, naming it; a task file or config.yml absent at a readable commit gives no owner and no
+// version, never today's. Both answers of a pair come from the same read.
+const pointKey = (kind, commit, id, file) => `${kind}:${commit}:${sha256(`${id}\0${file ?? ''}`)}`;
+// The state is shared by a model's copies (classifyRelease makes some) and holds the model's own receipts, so a copy
+// with fewer receipts never prefetches for the whole.
+const newPointState = (receipts) => ({ memo: new Map(), prefetched: false, receipts });
+const pointState = (model) => (model.pointState ??= newPointState(model.receipts));
+const pointKnown = (model, q) => {
+  const key = pointKey(q.kind, q.commit, q.id, q.file);
+  const { memo } = pointState(model);
+  return memo.has(key) ? memo.get(key) : model.ask?.store?.answer(key);
+};
+
+function pointRead(model, requests, lenient) {
+  const { memo } = pointState(model);
+  const keep = (key, value) => { memo.set(key, value); model.ask?.store?.remember(key, value); };
+  const todo = [...new Map(requests.filter((q) => pointKnown(model, q) === undefined).map((q) => [pointKey(q.kind, q.commit, q.id, q.file), q])).values()];
+  const results = todo.length ? model.point.read(todo, { lenient }) : [];
+  todo.forEach((q, i) => {
+    const res = results[i];
+    if (!res) return;
+    // A task file that does not parse: the version is none, as always; the owner is unknown, so a strict read throws.
+    if (res.broken) {
+      keep(pointKey('v', q.commit, q.id, q.file), null);
+      if (lenient || q.kind === 'v') return;
+      throw new Error(`cannot parse the task file of ${q.id} at ledger commit ${q.commit}`);
+    }
+    let defaults = {};
+    try { defaults = roleDefaults(new Map([['config.yml', res.config ?? '']])); } catch { /* invalid defaults confer no authority */ }
+    keep(pointKey('o', q.commit, q.id, q.file), res.task ? ownerOf({ defaults }, res.task) : '');
+    keep(pointKey('v', q.commit, q.id, q.file), res.task ? taskVersion(res.task) : null);
+  });
+}
+
+// Reads every pair holds() or binds() could ask about in this model in chunks, before the first one is asked for, so
+// the git processes do not grow with the number of old decisions. The set is a superset (every receipt after an
+// appointment of its actor, every versionless accepted decision, valid or not); a pair git cannot answer is left for
+// its own strict read, so a receipt nobody asks about never fails a command.
+function pointPrefetch(model) {
+  const state = pointState(model);
+  if (state.prefetched) return;
+  state.prefetched = true;
+  const globals = state.receipts.get('*') ?? [];
+  const requests = new Map();
+  for (const [id, list] of state.receipts) {
+    const task = model.tasks.get(id);
+    if (!task) continue;
+    const appointments = [...globals, ...list].filter((a) => a.type === 'appointment');
+    for (const r of list) {
+      if (!r.commit) continue;
+      const owner = appointments.some((a) => a.delegate === r.actor?.id && (a.scope === '*' || a.scope === id) && a.order < r.order);
+      const version = r.type === 'owner-decision' && r.outcome === 'accept' && r.taskVersion === undefined;
+      if (owner || version) requests.set(`${r.commit}:${id}`, { kind: owner ? 'o' : 'v', commit: r.commit, id, file: task.file });
+    }
+  }
+  pointRead(model, [...requests.values()], true);
+}
+
+function pointAnswer(model, q) {
+  if (pointKnown(model, q) === undefined) {
+    pointPrefetch(model);
+    if (pointKnown(model, q) === undefined) pointRead(model, [q], false);
+  }
+  return pointKnown(model, q);
+}
+
+// The task's version at a ledger commit, null when the task has no file there.
+export function versionAt(model, commit, id) {
+  if (!commit) return null;
+  if (model.point) return pointAnswer(model, { kind: 'v', commit, id, file: model.tasks.get(id)?.file });
+  // The snapshot path, for a driver that supplies no point reader: task versions of one commit, read once per commit.
+  const cache = (model.versionsAt ??= new Map());
+  if (!cache.has(commit)) {
+    const versions = new Map();
+    for (const [p, , c] of model.history(commit).files) {
+      if (!/^tasks\/[^/]+\.md$/.test(p)) continue;
+      try { const task = parseTask(c); versions.set(task.meta.id, taskVersion(task)); } catch { /* not a task file */ }
+    }
+    cache.set(commit, versions);
+  }
+  return cache.get(commit).get(id) ?? null;
+}
+
 // The receipts that count for one task, with each release classified and appointment authority checked at the time.
 export function countedReceipts(model, id) {
   const task = model.tasks.get(id);
   const ownerAt = (r) => {
-    if (!r.commit || !model.history) return ownerOf(model, task);
+    if (!r.commit || !(model.point || model.history)) return ownerOf(model, task);
+    if (model.point) return pointAnswer(model, { kind: 'o', commit: r.commit, id, file: task?.file });
     const cached = (model.ownerHistory ??= new Map());
     const key = `${r.commit}:${id}`;
     if (!cached.has(key)) {
@@ -589,6 +678,7 @@ export function asker(repo, store = memoryStore()) {
     return value;
   };
   return {
+    store,
     isAncestor: (a, b) => ask('a', a, b, () => {
       const res = git(repo, ['merge-base', '--is-ancestor', a, b], { allowFail: true });
       return { value: res.ok, keep: res.status === 0 || res.status === 1 };

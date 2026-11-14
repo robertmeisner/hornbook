@@ -2,12 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { LOCK, checkLimitSeconds, loadManifest, readProjectManifest, writeProjectManifest } from './manifest.mjs';
+import { checkLimitSeconds, loadManifest, readProjectManifest, writeProjectManifest } from './manifest.mjs';
+import { RELEASE_LOCK, lockName, lockPath, manifestName } from './names.mjs';
 import { componentContent, diffLocks, lockFingerprint, resolveComponent, sourceKey } from './resolve.mjs';
 import { LIMITS_FILE, resolveLimits } from './limits.mjs';
 import { MODELS_FILE, applyModels, parseNodes, readModelSet, readModels, resolveModels, writeEffortHints } from './models.mjs';
 import { JEV_MARKER, SETTINGS_FILE } from './project.mjs';
 import { GUIDE_DIR, readGuideSources, renderGuide, sameGuide } from './guide.mjs';
+import { LICENCE_DIR, LICENCE_MANIFEST, collectLicences, isLicenceFile, readOwnLicence, renderLicenseManifest } from './licences.mjs';
 import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, treeHash, walk, writeFile, writeJson } from './util.mjs';
 
 // The builder's identity lives in identity.mjs, which every command asks cheaply; build and activation import it here.
@@ -77,7 +79,7 @@ export function estimateFromCosts(text) {
 // `hb update <component>` names components only, so it leaves every base at its pin.
 export async function lockProject(dir, { refresh = false, only, write = true, locked = false } = {}) {
   const manifest = loadManifest(dir, { refresh: refresh && !only?.length, locked });
-  const file = path.join(dir, LOCK);
+  const file = lockPath(dir);
   const saved = readJson(file, { components: {} });
   const before = saved.components ?? {};
   if (locked) for (const [id, c] of Object.entries(manifest.components)) {
@@ -548,7 +550,7 @@ function resolveWorkflowPlugins(manifest, plugins) {
 // guideSources is the test seam for renderGuide: when given, the skill and guide.md are built from its texts, not the builder's documents.
 export async function buildRelease(dir, options = {}) {
   const own = !options.recovery && fs.realpathSync(dir) === fs.realpathSync(builderRoot) && readProjectManifest(dir).name === 'hornbook';
-  const files = ['harness.json', LOCK, '.harness/.gitignore', ...(own ? ['package.json', 'package-lock.json'] : [])];
+  const files = [manifestName(dir), lockName(dir), '.harness/.gitignore', ...(own ? ['package.json', 'package-lock.json'] : [])];
   const saved = Object.fromEntries(files.map((f) => [f, exists(path.join(dir, f)) ? fs.readFileSync(path.join(dir, f)) : null]));
   try {
     if (options.bump) { loadManifest(dir); bumpVersion(dir, options.bump); }
@@ -576,7 +578,7 @@ export async function buildRelease(dir, options = {}) {
 
 async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = false, guideSources } = {}) {
   const { manifest, lock, diff } = await lockProject(dir, { write: !recovery });
-  const limits = resolveLimits(manifest.limits);
+  const limits = resolveLimits(manifest.limits, manifestName(dir));
   const id = releaseId(manifest);
   const out = path.resolve(outDir ?? path.join(dir, '.harness/build'), id);
   const tmp = `${out}.tmp`;
@@ -666,7 +668,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   let modelSetIgnored;
   let descriptions = {};
   if (workflows) {
-    // A project's own workflow-models.yaml wins over harness.json modelSet.
+    // A project's own workflow-models.yaml wins over the manifest's modelSet.
     const file = readModels(dir);
     const set = manifest.modelSet ?? null;
     const mapping = file ?? (set ? readModelSet(set) : null);
@@ -682,6 +684,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
     // Loop nodes ignore systemPrompt, so they read the policy from this file.
     writeFile(path.join(tmp, 'archon/harness/.shared/policy.md'), policy);
     writeJson(path.join(tmp, 'archon/harness/.shared/checks.json'), manifest.checkTiers?.full ?? manifest.checks ?? {});
+    if (manifest.checkSetup !== undefined) writeJson(path.join(tmp, 'archon/harness/.shared/check-setup.json'), manifest.checkSetup);
     if (manifest.checkTiers) writeJson(path.join(tmp, 'archon/harness/.shared/check-tiers.json'), manifest.checkTiers);
     writeJson(path.join(tmp, 'archon/harness/.shared/test-budget.json'), manifest.testBudget ?? {});
     writeJson(path.join(tmp, 'archon/harness/.shared/check-limit.json'), { seconds: checkLimitSeconds(manifest) });
@@ -715,7 +718,11 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   if (manifest.taskRunLimit !== undefined) writeJson(path.join(tmp, 'task-run-limit.json'), manifest.taskRunLimit);
 
   const content = treeHash(tmp, walk(tmp).filter((f) => !f.startsWith(GUIDE_DIR)));
-  writeJson(path.join(tmp, LOCK), lock);
+  // After the hash, like the guide: the licence files are not release content (isLicenceFile), so older releases still rebuild to their content.
+  const licences = collectLicences(manifest, lock);
+  for (const l of licences) if (l.text !== null) writeFile(path.join(tmp, LICENCE_DIR, l.id, l.file), l.text);
+  writeFile(path.join(tmp, LICENCE_MANIFEST), renderLicenseManifest(readOwnLicence(), licences));
+  writeJson(path.join(tmp, RELEASE_LOCK), lock);
   const costsFile = path.join(builderRoot, 'docs/costs.md');
   const estimate = estimateFromCosts(exists(costsFile) ? fs.readFileSync(costsFile, 'utf8') : '');
   // Recorded only where the project (or its profile) sets the key, so other projects' release.json stays as it was.
@@ -762,7 +769,7 @@ export async function recoverRelease(project) {
   const active = readJson(path.join(project, '.harness/active.json'), {});
   if (!active.release || exists(path.join(project, '.harness/releases', active.release))) return false;
   if (!active.content) throw new Error('active release has no content hash; reinstall it');
-  const saved = readJson(path.join(project, LOCK));
+  const saved = readJson(lockPath(project));
   const temps = [];
   // A rebuild in its own temp folder: its result when its content and lock are the recorded ones, otherwise null.
   const rebuild = async (legacy) => {
@@ -770,7 +777,7 @@ export async function recoverRelease(project) {
     temps.push(temp);
     const result = await buildRelease(project, { outDir: temp, recovery: true, legacy });
     const release = readJson(path.join(result.dir, 'release.json'));
-    const rebuiltLock = readJson(path.join(result.dir, LOCK));
+    const rebuiltLock = readJson(path.join(result.dir, RELEASE_LOCK));
     return result.id === active.release && release.content === active.content && JSON.stringify(saved) === JSON.stringify(rebuiltLock) ? result : null;
   };
   try {

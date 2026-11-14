@@ -18,6 +18,7 @@ import { laneCheck, laneDrop, laneLand, lanePrep, laneSplit, laneStatus } from '
 import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
 import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine } from '../src/build.mjs';
+import { platformLine } from '../src/tools.mjs';
 import { addComponent, initProject, setComponent } from '../src/edit.mjs';
 import { stopNext, stopNotice } from '../src/limits.mjs';
 import { cleanPlan, cleanRemove, formatClean, retireRun } from '../src/clean.mjs';
@@ -33,13 +34,14 @@ import { formatOutdated, outdatedReport } from '../src/outdated.mjs';
 import { createContext, printRecord, probeAfterUpgrade, probeExit, registry, runProbes, selectProbes } from '../src/probe.mjs';
 import { readQueue } from '../src/suggestions.mjs';
 import { report as buildReport, render as renderReport, flowOf, flowText } from '../src/report.mjs';
+import { manifestName, oldNamesNotice } from '../src/names.mjs';
 import { exists, run } from '../src/util.mjs';
 import { formatUpgrade, updateReport, upgrade } from '../src/upgrade.mjs';
 import { validateRelease } from '../src/validate.mjs';
 
 const USAGE = `hb <command> [--project dir] [--help]
 
-  init [--local-remote]                 write harness.json for this project
+  init [--local-remote]                 write the project's manifest, hornbook.json
   apply                                 install and configure the complete harness
   build [--bump patch|minor|major]      build a candidate release; activates nothing
   upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe]
@@ -177,6 +179,15 @@ function orientationGate(projectDir, name, rest, flags, called = process.argv.sl
   if (check.refuse) process.exit(1);
 }
 
+// A project that still uses the old file names gets one notice line on stderr (stdout and --json are untouched); a project
+// holding both names of a file is refused (DH-803).
+{
+  const at = process.argv.findIndex((a) => a === '--project' || a.startsWith('--project='));
+  const value = at < 0 ? '.' : process.argv[at] === '--project' ? process.argv[at + 1] ?? '.' : process.argv[at].slice(10);
+  try { const line = oldNamesNotice(path.resolve(value)); if (line) console.error(line); }
+  catch (e) { console.error(`hb: ${e.message}`); process.exit(1); }
+}
+
 // hb task forwards to the project's pinned script, after checking it against the installed release.
 const taskAt = process.argv.indexOf('task');
 if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--project' || all[i - 1] === '--project')) {
@@ -189,7 +200,7 @@ if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--pr
   orientationGate(projectDir, 'task', [], {}, called, true);
   if (!exists(script)) {
     if (noHarnessProject(projectDir)) { console.error(NO_HARNESS_LINE); process.exit(1); }
-    console.error('hb: this project has no backlog component; add it to harness.json and activate'); process.exit(1);
+    console.error(`hb: this project has no backlog component; add it to ${manifestName(projectDir)} and activate`); process.exit(1);
   }
   // The gates first: a project behind this hb is told so before any other check of its files.
   const asAt = process.argv.findIndex((a) => a === '--as' || a.startsWith('--as='));
@@ -544,9 +555,10 @@ const commands = {
     const { items, note } = nextSteps(project, { manifestOnly: true });
     show({ ...result, nextSteps: items, nextStepsNote: note });
     if (typeof result.checksNote === 'string') toStderr(result.checksNote);
+    toStderr(platformLine(result.platforms));
     printNextSteps(items, note, toStderr);
     // After the JSON, so a clipped screen still shows them.
-    toStderr('next: check the checks hb init wrote into harness.json: the commands that test this project');
+    toStderr(`next: check the checks hb init wrote into ${manifestName(project)}: the commands that test this project`);
     toStderr(`next: ${CODEX_QUESTION.before}`);
     // The ledger's first commit carries this name: an agent its own, a person at a terminal theirs.
     toStderr('next: hb apply --as <host>:<name> (your own name; a person at a terminal gives human:<their name>)');
@@ -598,7 +610,7 @@ const commands = {
   // Each activation says, on stderr after its JSON, what the release changed for agents.
   install: () => { show(install(project, path.resolve(args[0]), { activateNow: !opts['no-activate'], force: opts.force, ignoreUnreadableRuns: unreadOk })); if (!opts['no-activate']) afterActivation(toStderr); },
   activate: () => { show(activate(project, args[0], { force: opts.force, ignoreUnreadableRuns: unreadOk })); afterActivation(toStderr); },
-  rollback: () => { show(rollback(project, { to: opts.to, force: opts.force, ignoreUnreadableRuns: unreadOk })); toStderr('Rollback changes active state and release-owned files, including .harness/.gitignore; harness.json and harness.lock.json remain as they were. Inspect git status and git diff, including your edits, before deciding what to keep.'); afterActivation(toStderr); },
+  rollback: () => { show(rollback(project, { to: opts.to, force: opts.force, ignoreUnreadableRuns: unreadOk })); toStderr('Rollback changes active state and release-owned files, including .harness/.gitignore; the manifest and the lock remain as they were. Inspect git status and git diff, including your edits, before deciding what to keep.'); afterActivation(toStderr); },
   uninstall: () => show(uninstall(project)),
   async doctor() {
     // Read only: the lines to append to AGENTS.md, and nothing else, so they can be redirected into the file.
@@ -690,7 +702,7 @@ const commands = {
     else if (sub === 'disable') setComponent(project, id, { enabled: false });
     else if (sub === 'set') setComponent(project, id, { [rest[0]]: JSON.parse(rest[1]) });
     else throw new Error(USAGE);
-    console.log(`harness.json updated; run hb build to produce a candidate`);
+    console.log(`${manifestName(project)} updated; run hb build to produce a candidate`);
   },
   async deliver() {
     if (args.length !== 1) throw new Error('usage: hb deliver <task> --as host:name');
@@ -821,6 +833,7 @@ const commands = {
             : r.proposal ? `Inspect the proposal and confirm it: ${check} --digest ${r.proposal.digest}`
               : r.verdict === 'passed' ? null : `Inspect the run evidence, then check again: ${check}`;
       const summary = { run: r.run, status: r.status, verdict: r.verdict, problems: r.problems, failedChecks: r.failedChecks, baselineFailures: r.baselineFailures, gates: r.gates,
+        ...(r.claudeConfig && { claudeConfig: r.claudeConfig }),
         ...(r.tokens && { tokens: { total: r.tokens.total, run: r.tokens.run } }),
         ...(r.spend !== undefined && { spend: r.spend && { usd: r.spend.usd, tokens: r.spend.tokens } }),
         stopped: r.stopped, recorded: r.recorded, retrospective: r.retrospective ? { line: r.retrospective.line, findings: r.retrospective.findings, filed: r.retrospective.filed, alreadyOpen: r.retrospective.alreadyOpen, upstream: r.retrospective.upstream } : null,
@@ -847,12 +860,13 @@ const commands = {
     if (r.verdict === 'cancelled' || r.verdict === 'interrupted') { console.error(r.message); process.exitCode = r.exitCode; return; }
     if (r.verdict === 'stale') { console.error(r.message); process.exitCode = 1; return; }
     if (r.verdict === 'running') {
-      show({ run: r.run, status: r.status, verdict: 'running', recorded: null });
+      show({ run: r.run, status: r.status, verdict: 'running', ...(r.claudeConfig && { claudeConfig: r.claudeConfig }), recorded: null });
       console.error(`hb: run ${r.run} is ${r.status}; nothing is recorded yet; check it again later with: hb run --check ${r.run} --as <you>`);
       return;
     }
     const summary = {
       run: r.run, status: r.status, verdict: r.verdict, problems: r.problems, failedChecks: r.failedChecks, baselineFailures: r.baselineFailures, gates: r.gates, tokens: { total: r.tokens.total, run: r.tokens.run },
+      ...(r.claudeConfig && { claudeConfig: r.claudeConfig }),
       spend: r.spend && { usd: r.spend.usd, tokens: r.spend.tokens }, stopped: r.stopped, recorded: r.recorded,
       // What the run's retrospective found and filed; it never changes the exit code.
       retrospective: r.retrospective ? { line: r.retrospective.line, findings: r.retrospective.findings, filed: r.retrospective.filed, alreadyOpen: r.retrospective.alreadyOpen, upstream: r.retrospective.upstream } : null,
@@ -914,7 +928,7 @@ const commands = {
     const found = readRelease(project, id);
     if (found.missing) throw new Error(`release ${id} is not installed in ${project}; run hb apply`);
     // A damaged folder is repaired by moving it aside and rebuilding it: install never replaces a stored release with the same id.
-    if (found.mismatch) throw new Error(`release ${id} fails its content hash: a file in ${releasePath(project, id)} no longer matches the hash it was built with. Move that folder out of .harness/releases (keep it for review), then run hb sync: it rebuilds the release for the current commit from harness.json and harness.lock.json, and checks it against the active release.`);
+    if (found.mismatch) throw new Error(`release ${id} fails its content hash: a file in ${releasePath(project, id)} no longer matches the hash it was built with. Move that folder out of .harness/releases (keep it for review), then run hb sync: it rebuilds the release for the current commit from the manifest and the lock, and checks it against the active release.`);
     process.stdout.write(readGuide(found.dir));
   },
   async ui() { process.exitCode = await serve(project, opts.port); },
@@ -929,7 +943,7 @@ const commands = {
   start() {
     if (noHarnessProject(project)) return console.log(NO_HARNESS_TEXT);
     const script = path.join(project, '.harness/bin/task.mjs');
-    if (!exists(script)) throw new Error('this project has no backlog component; add it to harness.json and activate');
+    if (!exists(script)) throw new Error(`this project has no backlog component; add it to ${manifestName(project)} and activate`);
     const res = spawnSync(process.execPath, [script, 'start', ...(opts.as ? ['--as', opts.as] : []), ...(opts['no-fetch'] ? ['--no-fetch'] : []), ...(opts.json ? ['--json'] : [])],
       { cwd: project, encoding: 'utf8', env: { ...process.env, HB_PROJECT: project }, windowsHide: true });
     const legacyHelp = fs.readFileSync(script, 'utf8').match(/const HELP = `(usage: task\.mjs <command> \[args\][^`]*?)`;/)?.[1];

@@ -9,7 +9,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { acquireHeavyCheckSync } from '../components/backlog/lib/heavy-checks.mjs';
+import { runTimed } from '../components/backlog/lib/process-tree.mjs';
 import { actorOf, archonJson, checksKey, fetchBranch, gone, taskScript, verifyRun } from './archon.mjs';
+import { checkLimitSeconds } from './manifest.mjs';
+import { MANIFEST_NAMES } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
 import { exists, git, readJson, sha256 } from './util.mjs';
 
@@ -110,14 +113,20 @@ export const targetLock = (project, integration) => path.join(lockDir(project), 
 const rev = (project, ref) => git(project, 'rev-parse', '-q', '--verify', `${ref}^{commit}`).stdout.trim() || null;
 const isAncestor = (project, a, b) => git(project, 'merge-base', '--is-ancestor', a, b).status === 0;
 
-// Whether harness.json at `commit` lets `actor` update `branch`: one exact entry, no patterns.
+// The manifest at `commit` under either name, the new one first: { ok, stdout, name }.
+const manifestAt = (project, commit) => {
+  const shown = MANIFEST_NAMES.map((name) => ({ ...git(project, 'show', `${commit}:${name}`), name }));
+  return shown.find((s) => s.ok) ?? shown[0];
+};
+
+// Whether the manifest at `commit` lets `actor` update `branch`: one exact entry, no patterns.
 export function permission(project, commit, branch, actor) {
   const no = (reason) => ({ ok: false, reason });
-  const shown = git(project, 'show', `${commit}:harness.json`);
-  if (!shown.ok) return no(`harness.json is missing at ${commit.slice(0, 12)}`);
+  const shown = manifestAt(project, commit);
+  if (!shown.ok) return no(`${MANIFEST_NAMES.join(' or ')} is missing at ${commit.slice(0, 12)}`);
   let allow;
-  try { allow = JSON.parse(shown.stdout).integration?.allow; } catch { return no(`harness.json at ${commit.slice(0, 12)} is not valid JSON`); }
-  if (allow === undefined) return no(`harness.json at ${commit.slice(0, 12)} has no integration.allow`);
+  try { allow = JSON.parse(shown.stdout).integration?.allow; } catch { return no(`${shown.name} at ${commit.slice(0, 12)} is not valid JSON`); }
+  if (allow === undefined) return no(`${shown.name} at ${commit.slice(0, 12)} has no integration.allow`);
   const words = (e) => [e?.target, ...(Array.isArray(e?.actors) ? e.actors : [])];
   if (!Array.isArray(allow) || allow.some((e) => typeof e?.target !== 'string' || !Array.isArray(e.actors) || words(e).some((w) => typeof w !== 'string' || !w) || e.actors.some((actor) => !ACTOR.test(actor)))) {
     return no('integration.allow is malformed: expected [{"target": "<name>", "actors": ["<host>:<name>"]}]');
@@ -130,12 +139,12 @@ export function permission(project, commit, branch, actor) {
   return { ok: true, reason: `integration.allow names ${actor} for ${branch}` };
 }
 
-// The optional subject suffix for the integration merge, read from harness.json at the pinned target commit beside
+// The optional subject suffix for the integration merge, read from the manifest at the pinned target commit beside
 // integration.allow. The value is opaque text; absent, null or empty means none. A missing or unparsable file yields
 // none too, so the permission read decides that launch. A present value must be a short string whose percent-encoding
 // keeps it one token of the run message.
 export function mergeSuffix(project, commit) {
-  const shown = git(project, 'show', `${commit}:harness.json`);
+  const shown = manifestAt(project, commit);
   if (!shown.ok) return { ok: true, suffix: '' };
   let value;
   try { value = JSON.parse(shown.stdout)?.integration?.mergeMessageSuffix; } catch { return { ok: true, suffix: '' }; }
@@ -164,6 +173,12 @@ const freshRead = (project, args, fail) => {
 const throwRefusal = (code, message) => { throw new Refusal(code, message); };
 
 export const checksOf = (project, release) => readJson(path.join(releasePath(project, release), 'archon/harness/.shared/checks.json'), {});
+const setupOf = (project, release) => {
+  const file = path.join(releasePath(project, release), 'archon/harness/.shared/check-setup.json');
+  if (!fs.existsSync(file)) return null;
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')) ?? false; } catch { return false; }
+};
+const validSetup = (v) => v === null || (Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'string' && x.trim()));
 
 // The run message Archon records for a launch; gate.mjs parses the same shape. The optional suffix is percent-encoded,
 // so the field stays one token. The launch actor is in it, so the run itself says who launched it, whatever the
@@ -201,6 +216,8 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns, pr
     const target = rev(project, fetched.ref);
     const release = readActive(project).release;
     const checks = checksOf(project, release);
+    const checkSetup = setupOf(project, release);
+    if (!validSetup(checkSetup)) throw new Refusal('no-checks', `release ${release} has malformed checkSetup`);
     if (!Object.keys(checks).length) throw new Refusal('no-checks', `release ${release} configures no checks; the host has nothing to re-run before it updates ${meta.integration}`);
     const suffix = mergeSuffix(project, target);
     if (!suffix.ok) throw new Refusal('bad-merge-suffix', suffix.reason);
@@ -208,7 +225,7 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns, pr
     const launch = `${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
     const j = {
       v: 1, launch, run: null, message: runMessage({ task, target, reviewed: d.reviewedHead, launch, actor, suffix: suffix.suffix }), actor, task, ...pinned,
-      ledger: show.ledger, integration: meta.integration, target, release, workflow: INTEGRATE, checks, fastLaneDigest: d.fastLane?.digest ?? null,
+      ledger: show.ledger, integration: meta.integration, target, release, workflow: INTEGRATE, checks, checkSetup, fastLaneDigest: d.fastLane?.digest ?? null,
       ...(suffix.suffix && { mergeSuffix: suffix.suffix }),
       base: `hb/integrate-base/${launch}`, permissionAtLaunch: permission(project, target, meta.integration, actor),
       phase: 'launching', refusal: null, candidate: null, evidence: null, hostChecks: [], intent: null, pushProof: null, reconciled: false, receipt: null, at: now(),
@@ -478,15 +495,35 @@ function hostChecks(project, at, candidate) {
   const { j } = at;
   if (!Object.keys(j.checks).length) refuse('no-checks', `release ${j.release} configures no checks`, at);
   if (JSON.stringify(checksOf(project, j.release)) !== JSON.stringify(j.checks)) refuse('checks-altered', `the checks of release ${j.release} differ from the ones pinned at launch`, at);
+  if (JSON.stringify(setupOf(project, j.release)) !== JSON.stringify(j.checkSetup ?? null)) refuse('checks-altered', `the check setup of release ${j.release} differs from the one pinned at launch`, at);
   const execution = checkExecution(project, j.release);
   const wt = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-integrate-')), 'wt');
   const added = git(project, 'worktree', 'add', '-q', '--detach', wt, candidate);
   if (!added.ok) refuse('check-failed', `cannot check out the candidate: ${added.stderr.trim()}`, at);
+  let cleanupConfirmed = true;
   try {
+    if (j.checkSetup) {
+      const t = performance.now();
+      const shared = path.join(releasePath(project, j.release), 'archon/harness/.shared');
+      const limit = readJson(path.join(shared, 'check-limit.json'), null)?.seconds ?? checkLimitSeconds({ testBudget: readJson(path.join(shared, 'test-budget.json'), {}) });
+      if (!(typeof limit === 'number' && Number.isFinite(limit) && limit > 0)) refuse('no-checks', `release ${j.release} has an invalid check limit`, at);
+      const resultFile = path.join(path.dirname(wt), 'setup-result.json');
+      // shortcut: limits above the timer maximum are capped, upgrade if longer setups are needed.
+      const ms = Math.max(1, Math.min(0x7fffffff, Math.ceil(limit * 1000)));
+      cleanupConfirmed = false;
+      const res = runTimed(process.execPath, [path.join(import.meta.dirname, 'setup-supervisor.mjs'), resultFile, String(ms), ...j.checkSetup], { cwd: wt, encoding: 'utf8', maxBuffer: 1 << 28 });
+      const result = readJson(resultFile, null);
+      cleanupConfirmed = result?.cleanupConfirmed === true;
+      j.hostSetup = { command: j.checkSetup, exitCode: res.error ? 1 : result?.status ?? 1, durationMs: Math.round(performance.now() - t), outputSha256: sha256(`${res.stdout ?? ''}${res.stderr ?? ''}`), ...(result?.timedOut && { timedOut: true }) };
+      save(at.file, j);
+      if (!cleanupConfirmed || j.hostSetup.exitCode !== 0) refuse('check-failed', `setup ${j.checkSetup.join(' ')} exited ${j.hostSetup.exitCode}${j.hostSetup.timedOut ? ` (timed out after ${limit} s)` : ''}${cleanupConfirmed ? '' : `; process cleanup unconfirmed, worktree retained at ${wt}`}`, at);
+    }
     return Object.entries(j.checks).map(([name, command]) => keptHostCheck(project, j.run, { name, command, cwd: wt, candidate, execution }));
   } finally {
-    git(project, 'worktree', 'remove', '--force', wt);
-    fs.rmSync(path.dirname(wt), { recursive: true, force: true });
+    if (cleanupConfirmed) {
+      git(project, 'worktree', 'remove', '--force', wt);
+      fs.rmSync(path.dirname(wt), { recursive: true, force: true });
+    }
   }
 }
 
@@ -575,6 +612,7 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     if (UNFINISHED_RUN.includes(detail.status)) stray('run-active', `run ${runId} is ${detail.status}; hb run --check finishes it once it has ended`);
     if (readActive(project).release !== j.release) fail('release-changed', `the active release is ${readActive(project).release}, not ${j.release}`);
     if (JSON.stringify(checksOf(project, j.release)) !== JSON.stringify(j.checks)) fail('checks-altered', `the checks of release ${j.release} differ from the ones pinned at launch`);
+    if (JSON.stringify(setupOf(project, j.release)) !== JSON.stringify(j.checkSetup ?? null)) fail('checks-altered', `the check setup of release ${j.release} differs from the one pinned at launch`);
     if (!Object.values(j.checks).length || Object.values(j.checks).some((command) => typeof command !== 'string' || !command.trim())) fail('no-checks', `release ${j.release} contains an empty or invalid check command`);
     // Once a candidate is pinned, the run is verified again from its host evidence and git, since its worktree may be gone.
     if (j.candidate && !evidenceOf(project, j)) fail('evidence-missing', `the host's verification evidence for ${runId} is missing or does not match the journal`);

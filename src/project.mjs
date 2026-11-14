@@ -1,10 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { guardActivation } from './activation.mjs';
+import { claudeConfig, namedFolder } from './claude-config.mjs';
 import { GUIDE_DIR } from './guide.mjs';
+import { LICENCE_MANIFEST, isLicenceFile } from './licences.mjs';
 import { toolInstalled, toolPath } from './tools.mjs';
 import { HARNESS_GITIGNORE, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson } from './util.mjs';
 import { builderIdentity, builderRoot, compareHb, hbId } from './identity.mjs';
+import { RELEASE_LOCK } from './names.mjs';
 
 // The hb that activates: version, code fingerprint, commit and source; null when it cannot be told (a copy without
 // package.json).
@@ -44,14 +47,30 @@ function skillCollisionNote(release, rel) {
   return `; component ${id} supplies the workflow skill ${m[2]}. ${workflowSkillRoute(release, id, [m[2]], `.${m[1]}/skills`)}`;
 }
 
-function userSkillHash(surface, name) {
-  const dir = path.join(userHome(), skillFolder(surface), name);
-  return exists(dir) ? treeHash(fs.realpathSync(dir)) : null;
+// The user-level skills folder of the Claude surface for a release: that of the Claude config folder a run uses (src/claude-config.mjs),
+// the default one when none is named. Null when HB_CLAUDE_CONFIG_DIR is unusable, so no copy is reused from the wrong folder.
+export function claudeSkillsRoot(archon, env = process.env) {
+  try { return path.join(namedFolder(claudeConfig(archon, env)) ?? path.join(userHome(env), '.claude'), 'skills'); } catch { return null; }
+}
+
+// The active release's Archon facts, or undefined when none can be read (a verify must not fail on unreadable state).
+function activeArchon(project) {
+  try {
+    const id = readActive(project).release;
+    return id ? readJson(path.join(releasePath(project, id), 'release.json')).archon : undefined;
+  } catch { return undefined; }
+}
+
+function userSkillHash(surface, name, claudeSkills) {
+  const root = surface === 'claude' ? claudeSkills : path.join(userHome(), skillFolder(surface));
+  const dir = root && path.join(root, name);
+  return dir && exists(dir) ? treeHash(fs.realpathSync(dir)) : null;
 }
 
 // Maps every project path the release owns to its source file in the release.
 // With reuse off, every skill is mapped on every surface, as if no user copy matched.
 function desiredFiles(release, dir, { reuse = true } = {}) {
+  const claudeSkills = reuse ? claudeSkillsRoot(release.archon) : null;
   const files = new Map();
   const reused = {};
   const add = (prefix, root) => {
@@ -61,11 +80,13 @@ function desiredFiles(release, dir, { reuse = true } = {}) {
   add('.archon/workflows/harness', 'archon/harness');
   add('.harness/bin', 'bin');
   add('.harness/rules', 'rules');
+  // The release's licence manifest, owned so verify reports it missing or modified. Releases built before it have none.
+  if (exists(path.join(dir, LICENCE_MANIFEST))) files.set(`.harness/${LICENCE_MANIFEST}`, path.join(dir, LICENCE_MANIFEST));
   for (const [name, s] of Object.entries(release.skills)) {
     const src = path.join(dir, 'skills', name);
     const hash = treeHash(src);
     for (const surface of s.surfaces) {
-      if (reuse && s.reuse && userSkillHash(surface, name) === hash) {
+      if (reuse && s.reuse && userSkillHash(surface, name, claudeSkills) === hash) {
         reused[`${surface}:${name}`] = hash;
         continue;
       }
@@ -85,7 +106,8 @@ function plan(project, desired, ledger, force, pending, release) {
   for (const [rel, src] of desired) {
     const target = path.join(project, rel);
     const want = hashFile(src);
-    roots.add(OWN_ROOTS(rel));
+    // A root-level file such as .harness/LICENSES.md has no folder of its own to sweep.
+    if (OWN_ROOTS(rel)) roots.add(OWN_ROOTS(rel));
     if (!exists(target)) continue;
     const have = hashFile(target);
     if (have === want) {
@@ -231,7 +253,7 @@ const SKIP_CONFIG_TRACKED = '.codex/config.toml is tracked; policy not added';
 const SKIP_HOOK_TRACKED = '.codex/hooks.json is tracked; machine-local RTK hook not added';
 const SKIP_HOOK_JSON = '.codex/hooks.json is invalid JSON; hook not added';
 const SKIP_HOOK_SHAPE = '.codex/hooks.json is invalid JSON or has invalid shape; hook not added';
-const RTK_SKIP = 'RTK tool not installed; Codex hook not added (run hb tools)';
+export const RTK_SKIP = 'RTK tool not installed; Codex hook not added (run hb tools)';
 const FILE_SKIPS = new Set([SKIP_DEV_INSTRUCTIONS, SKIP_CONFIG_TRACKED, SKIP_HOOK_TRACKED, SKIP_HOOK_JSON, SKIP_HOOK_SHAPE]);
 
 // One plain action per skip above; a skip recorded by another release has none and is printed alone.
@@ -319,7 +341,7 @@ export function readRelease(project, id) {
   // A release with the built-in guide leaves its skills/hb-guide out of the hash, as buildRelease does. Older releases
   // hash every file, including a component's own skill named hb-guide, which has a component entry.
   const builtInGuide = release.skills?.['hb-guide'] && !release.skills['hb-guide'].component;
-  const inHash = (f) => f !== 'release.json' && f !== 'harness.lock.json' && !(builtInGuide && f.startsWith(GUIDE_DIR));
+  const inHash = (f) => f !== 'release.json' && f !== RELEASE_LOCK && !isLicenceFile(f) && !(builtInGuide && f.startsWith(GUIDE_DIR));
   if (treeHash(dir, walk(dir).filter(inHash)) !== release.content) return { mismatch: true };
   // A run is judged by the hashed settings. A release.json whose copy differs from them is no release that was built.
   const hashed = hashedSettings(dir);
@@ -524,10 +546,10 @@ export function surfaceFiles(project, ledger = readLedger(project)) {
 }
 
 // One line per reused copy that changed or went missing; hb apply writes the release's own copy into the project.
-export function verifyReused(ledger) {
+export function verifyReused(ledger, claudeSkills = claudeSkillsRoot(undefined)) {
   return Object.entries(ledger.reused).flatMap(([key, hash]) => {
     const [surface, name] = key.split(':');
-    return userSkillHash(surface, name) !== hash
+    return userSkillHash(surface, name, claudeSkills) !== hash
       ? [`reused skill ${skillFolder(surface)}/${name}: your own copy changed or is missing; run hb apply`] : [];
   });
 }
@@ -541,7 +563,7 @@ export function verify(project) {
     else if (hashFile(file) !== hash) problems.push(`modified: ${rel}`);
   }
   for (const rel of surfaceFiles(project)) if (!ledger.files[rel] && !ledger.preexisting?.[rel]) problems.push(`unowned: ${rel}`);
-  problems.push(...verifyReused(ledger));
+  problems.push(...verifyReused(ledger, claudeSkillsRoot(Object.keys(ledger.reused ?? {}).length ? activeArchon(project) : undefined)));
   if (exists(pendingFile(project))) problems.push(`interrupted activation: ${readJson(pendingFile(project)).target}`);
   return problems;
 }

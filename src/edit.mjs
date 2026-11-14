@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { MANIFEST, readProjectManifest, writeProjectManifest } from './manifest.mjs';
+import { manifestPath } from './names.mjs';
+import { readProjectManifest, writeProjectManifest } from './manifest.mjs';
 import { readActive, releasePath, workflowSkillRoute } from './project.mjs';
+import { builderTools, assertPlatform, hostPlatform, supportedPlatforms } from './tools.mjs';
 import { exists, git, readJson, run, storeDir, writeJson, sha256 } from './util.mjs';
 
 const MANAGER_COMMANDS = { npm: 'npm run', pnpm: 'pnpm', yarn: 'yarn', bun: 'bun run' };
@@ -37,20 +39,33 @@ function detectChecks(dir) {
   return { checks, packageManager };
 }
 
-function noteFor({ checks, packageManager }) {
+function noteFor({ checks, packageManager }, manifest) {
   if (!Object.keys(checks).length) return null;
   return packageManager
-    ? `checks were derived with ${packageManager}; review them in harness.json before hb apply`
-    : 'checks were derived; review them in harness.json before hb apply';
+    ? `checks were derived with ${packageManager}; review them in ${manifest} before hb apply`
+    : `checks were derived; review them in ${manifest} before hb apply`;
 }
 
 function addLocalRemote(dir) {
   if (git(dir, 'remote', 'get-url', 'origin').ok) return null;
+  // Refuse before any folder is made, with the sentence hb apply uses.
+  const workTree = git(dir, 'rev-parse', '--is-inside-work-tree');
+  if (!workTree.ok || workTree.stdout.trim() !== 'true') throw new Error('not a git work tree; run git init, then hb init --local-remote');
+  // A new folder inside another repository would give that repository a private remote; git init makes this folder its own.
+  const top = git(dir, 'rev-parse', '--show-toplevel').stdout.trim();
+  if (fs.realpathSync(top) !== fs.realpathSync(dir)) throw new Error(`${dir} is inside the git work tree ${top}, not its root; run git init in ${dir} to make it its own repository, then hb init --local-remote (no remote was added to ${top})`);
   const bare = path.join(storeDir(), 'remotes', `${path.basename(dir)}-${sha256(path.resolve(dir)).slice(0, 8)}.git`);
   const branch = git(dir, 'branch', '--show-current').stdout.trim();
-  if (!exists(bare)) {
-    fs.mkdirSync(bare, { recursive: true });
-    run('git', ['init', '-q', '--bare', '-b', branch, bare]);
+  // A folder without a valid bare repository counts as absent, so a rerun after a failed attempt repairs it.
+  if (git(bare, 'rev-parse', '--is-bare-repository').stdout.trim() !== 'true') {
+    const created = !exists(bare);
+    try {
+      fs.mkdirSync(bare, { recursive: true });
+      run('git', ['init', '-q', '--bare', '-b', branch, bare]);
+    } catch (err) {
+      if (created) fs.rmSync(bare, { recursive: true, force: true });
+      throw err;
+    }
   }
   run('git', ['remote', 'add', 'origin', bare], { cwd: dir });
   // Archon needs origin/HEAD to pick a worktree base.
@@ -58,14 +73,18 @@ function addLocalRemote(dir) {
   return bare;
 }
 
-export function initProject(dir, { localRemote } = {}) {
-  const file = path.join(dir, MANIFEST);
+export function initProject(dir, { localRemote, platform = hostPlatform() } = {}) {
+  // Before the remote and the manifest: an unsupported machine is refused with nothing written.
+  const tools = builderTools();
+  assertPlatform(tools, platform);
+  const platforms = supportedPlatforms(tools);
+  const file = manifestPath(dir);
   const remote = localRemote ? addLocalRemote(dir) : null;
-  if (exists(file)) return { manifest: 'exists', remote, checksNote: null };
+  if (exists(file)) return { manifest: 'exists', remote, checksNote: null, platforms };
   const name = path.basename(dir).toLowerCase().replace(/[^a-z0-9-]+/g, '-');
   const detected = detectChecks(dir);
   writeJson(file, { name, version: '0.1.0', extends: 'hb:default', checks: detected.checks });
-  return { manifest: 'created', checks: detected.checks, remote, checksNote: noteFor(detected) };
+  return { manifest: 'created', checks: detected.checks, remote, checksNote: noteFor(detected, path.basename(file)), platforms };
 }
 
 export function addComponent(dir, id, kind, { git: repo, local, path: sub }) {

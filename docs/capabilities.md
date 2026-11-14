@@ -1,8 +1,23 @@
 # Capabilities
 
-Environment tested: Windows 11, Node 24, Claude Code 2.1.312, Codex CLI 0.165.0, Archon 0.13.2, RTK 1.1.0 (`rtk-oss`, pinned download, and a WinGet build of 1.1.0 on PATH, which the user's Claude hook runs).
+Environments tested: Windows 11 (win32-x64), Node 24, Claude Code 2.1.312, Codex CLI 0.165.0, Archon 0.13.2, RTK 1.1.0 (`rtk-oss`, pinned download, and a WinGet build of 1.1.0 on PATH, which the user's Claude hook runs); and Linux x64 (WSL2), Node v24.22.2, where this repository's own runs and `npm test` go.
+
+## Supported platforms
+
+hb supports `win32-x64`, `linux-x64` and `darwin-arm64`: the platforms every pinned tool (Archon, RTK) has a download for. The list comes from the `assets` of the pinned tools in `profiles/default/harness.json`, not from a second list. On any other platform `hb init` prints the list and refuses before it writes `harness.json` or adds a remote; `hb apply` refuses after the build and before the release is activated (the build has already written `harness.lock.json`, `.harness/.gitignore` and the build folder); `hb doctor` prints a platform line, warns and gives one next step in place of the `hb tools` steps. Every refusal names this machine's platform, the list and the options: use a machine, VM or container of a supported platform (for example a linux/amd64 container), or ask for the platform to be pinned.
+
+| Platform | State | Evidence or reason |
+|---|---|---|
+| `win32-x64` | Tested and supported | The Windows rows below: `docs/evidence.md` run ids and `npm test` |
+| `linux-x64` | Tested and supported | This repository's own workflow runs and `npm test` run on Linux x64; the guide's [Checked on](guide.md#checked-on) section (2026-11-11, Node v24.22.2, Linux x64 under WSL2) ran every guide command live |
+| `darwin-arm64` | Supported, untested | The assets are pinned; nothing has run on macOS |
+| `darwin-x64` | Unsupported | The pinned tools have no download for it (an Intel Mac) |
+| `linux-arm64` | Unsupported | The pinned tools have no download for it (an ARM Linux machine) |
+| `win32-arm64` | Unsupported | The pinned tools have no download for it |
 
 ## Support matrix
+
+The rows below are for Windows with the Windows-side evidence; platform rows are in [Supported platforms](#supported-platforms).
 
 | Combination | State | Evidence or reason |
 |---|---|---|
@@ -12,7 +27,6 @@ Environment tested: Windows 11, Node 24, Claude Code 2.1.312, Codex CLI 0.165.0,
 | Archon Web UI on Windows | Tested | `hb ui`, port 3090 |
 | Build, install, activate, rollback, uninstall in temp projects | Tested | `npm test`, acceptance run |
 | Archon + Claude provider | Blocked | `claude auth status` is logged out. Run `claude auth login`, set `archon.provider` to `claude`, rebuild |
-| Linux and macOS | Untested | Assets are pinned; nothing has run there |
 | Interactive Codex policy block | Untested in a session | Needs the project trusted in Codex |
 | Project `.codex/hooks.json` RTK hook | Untested in a session | Needs `/hooks` trust per hash; Archon has no bypass |
 | Portal CLI with AiKA (original Shunt) | Blocked | No Spotify Portal instance, no `portal-cli`, no `jq` |

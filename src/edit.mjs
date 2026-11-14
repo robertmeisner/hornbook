@@ -69,6 +69,9 @@ function addLocalRemote(dir) {
   return bare;
 }
 
+// A new project starts small; the owner raises these in harness.json (DH-814). stepUsd must not exceed runUsd.
+export const NEW_PROJECT_LIMITS = { runUsd: 10, stepUsd: 5, dayUsd: 25 };
+
 export function initProject(dir, { localRemote, platform = hostPlatform() } = {}) {
   // Before the remote and the manifest: an unsupported machine is refused with nothing written.
   const tools = builderTools();
@@ -79,7 +82,7 @@ export function initProject(dir, { localRemote, platform = hostPlatform() } = {}
   if (exists(file)) return { manifest: 'exists', remote, checksNote: null, platforms };
   const name = path.basename(dir).toLowerCase().replace(/[^a-z0-9-]+/g, '-');
   const detected = detectChecks(dir);
-  writeJson(file, { name, version: '0.1.0', extends: 'hb:default', checks: detected.checks });
+  writeJson(file, { name, version: '0.1.0', extends: 'hb:default', checks: detected.checks, limits: NEW_PROJECT_LIMITS });
   return { manifest: 'created', checks: detected.checks, remote, checksNote: noteFor(detected), platforms };
 }
 

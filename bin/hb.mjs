@@ -19,7 +19,7 @@ import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
 import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine } from '../src/build.mjs';
 import { platformLine } from '../src/tools.mjs';
-import { addComponent, initProject, setComponent } from '../src/edit.mjs';
+import { NEW_PROJECT_LIMITS, addComponent, initProject, setComponent } from '../src/edit.mjs';
 import { stopNext, stopNotice } from '../src/limits.mjs';
 import { cleanPlan, cleanRemove, formatClean, retireRun } from '../src/clean.mjs';
 import { CODEX_QUESTION, agentAuth, doctor, hbOrigin, nextSteps, originLine, printDoctor, printNextSteps } from '../src/doctor.mjs';
@@ -546,6 +546,10 @@ const commands = {
     show({ ...result, nextSteps: items, nextStepsNote: note });
     if (typeof result.checksNote === 'string') toStderr(result.checksNote);
     toStderr(platformLine(result.platforms));
+    if (result.manifest === 'created') {
+      const { runUsd, stepUsd, dayUsd } = NEW_PROJECT_LIMITS;
+      toStderr(`spend limits: $${runUsd} a run, $${stepUsd} a step, $${dayUsd} a day; to raise them, edit limits in harness.json, then run hb build --bump patch and hb apply`);
+    }
     printNextSteps(items, note, toStderr);
     // After the JSON, so a clipped screen still shows them.
     toStderr('next: check the checks hb init wrote into harness.json: the commands that test this project');

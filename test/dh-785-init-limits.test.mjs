@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { TEST_TMP } from './temp-root.mjs';
+import { initProject } from '../src/edit.mjs';
+import { DEFAULT_LIMITS, resolveLimits } from '../src/limits.mjs';
+
+const CLI = path.resolve('bin/hb.mjs');
+let n = 0;
+const project = () => {
+  const dir = path.join(TEST_TMP, `dh785-${++n}`);
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+};
+const manifest = (dir) => path.join(dir, 'harness.json');
+
+test('AC 1: a new harness.json holds the small limits and resolveLimits accepts them', () => {
+  const dir = project();
+  initProject(dir);
+  const { limits } = JSON.parse(fs.readFileSync(manifest(dir), 'utf8'));
+  assert.deepEqual(limits, { runUsd: 10, stepUsd: 5, dayUsd: 25 });
+  assert.deepEqual(resolveLimits(limits), { ...DEFAULT_LIMITS, runUsd: 10, stepUsd: 5, dayUsd: 25 });
+});
+
+test('AC 2: an existing harness.json is left byte for byte unchanged', () => {
+  const dir = project();
+  const own = '{"name":"mine","version":"2.0.0",\n  "extends":"hb:default"}';
+  fs.writeFileSync(manifest(dir), own);
+  assert.equal(initProject(dir).manifest, 'exists');
+  assert.equal(fs.readFileSync(manifest(dir), 'utf8'), own);
+});
+
+test('AC 3: hb init prints one stderr line with the limits and how to raise them, only when it wrote the file', () => {
+  const dir = project();
+  const init = () => spawnSync(process.execPath, [CLI, 'init', '--project', dir], { encoding: 'utf8', windowsHide: true });
+  const lines = (r) => r.stderr.split('\n').filter((l) => l.startsWith('spend limits:'));
+  const first = init();
+  assert.equal(first.status, 0, first.stderr);
+  assert.deepEqual(lines(first), ['spend limits: $10 a run, $5 a step, $25 a day; to raise them, edit limits in harness.json, then run hb build --bump patch and hb apply']);
+  assert.deepEqual(lines(init()), []);
+});
+
+test('AC 4: the defaults are unchanged', () => {
+  assert.deepEqual(DEFAULT_LIMITS, { runUsd: 30, runTokens: 400000000, stepUsd: 10, dayUsd: 1000, dayTokens: 4000000000 });
+});

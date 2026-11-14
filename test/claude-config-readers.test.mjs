@@ -208,7 +208,7 @@ const skill = (root, name, text) => writeFile(path.join(root, name, 'SKILL.md'),
 test('AC 4: the personal-skill check and the reuse read the skills of the effective folder', () => {
   const p = path.join(ROOT, 'skills-project');
   skill(path.join(p, '.claude/skills'), 'mine', 'pinned\n');
-  execFileSync('git', ['init', '-q'], { cwd: p });
+  execFileSync('git', ['init', '-q'], { cwd: p, windowsHide: true });
   const ledger = { files: { '.claude/skills/mine/SKILL.md': 'x' }, reused: {} };
   skill(path.join(DEFAULT, 'skills'), 'mine', 'default copy\n');
   skill(path.join(WORK, 'skills'), 'mine', 'pinned\n');
@@ -240,7 +240,7 @@ test('AC 4: install reuses a skill copy from the chosen folder and not from the 
     for (const d of folders) skill(path.join(d, 'skills'), 'shared', SKILL);
     const p = path.join(ROOT, `install-${++n}`);
     fs.mkdirSync(p, { recursive: true });
-    execFileSync('git', ['init', '-q'], { cwd: p });
+    execFileSync('git', ['init', '-q'], { cwd: p, windowsHide: true });
     const saved = { ...process.env };
     Object.assign(process.env, extra);
     try { install(p, src); } finally { for (const k of Object.keys(extra)) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } }

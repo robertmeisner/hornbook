@@ -12,9 +12,9 @@ import { DETACHED, STOP_SIGNALS, endTree } from '../components/backlog/lib/proce
 import { capStop, dayRefusal, daySpend, releaseLimits, runSpend, spendStop, weighedRunTokens } from './limits.mjs';
 import { accounting, checkRunList, renderCosts } from './costs.mjs';
 import { readRuns } from './evidence.mjs';
-import { HB_VAR, claudeConfig, claudeConfigLine, claudeConfigMismatch, claudeEnv } from './claude-config.mjs';
+import { HB_VAR, claudeConfig, claudeConfigLine, claudeConfigMismatch, claudeEnv, claudeLoginCommand, namedFolder } from './claude-config.mjs';
 import { DEEPSEEK, deepseekRelease, onDeepseek, parseNodes } from './models.mjs';
-import { ledgerProblems, readActive, readLedger, readRelease, releaseJev, releasePath, surfaceFiles, verifyReused } from './project.mjs';
+import { ledgerProblems, readActive, readLedger, readRelease, releaseJev, releasePath, surfaceFiles, verifyReused, claudeSkillsRoot } from './project.mjs';
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
 import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, settleLaunch } from './integrate.mjs';
@@ -395,7 +395,9 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
       }
       for (const f of surfaceFiles(wt, ledger)) if (!ledger.files[f] && !ledger.preexisting?.[f]) problems.push(`surface changed in run: ${f}`);
     } else if (!passedBefore(artifacts, wt)) problems.push(`worktree ${wt} is gone; surfaces not verified`);
-    problems.push(...verifyReused(ledger));
+    // The reused skills are those of the folder the run recorded, not of this shell's environment.
+    const recorded = claudeConfigOf(project, runId);
+    problems.push(...verifyReused(ledger, recorded && recorded.source !== 'default' ? path.join(recorded.dir, 'skills') : claudeSkillsRoot(release.archon, {})));
   }
   if (workflow === 'harness-task' && detail.status !== 'paused') {
     const reviews = readDir(path.join(artifacts, 'reviews')).map((f) => readReview(path.join(artifacts, 'reviews', f)));
@@ -1109,9 +1111,10 @@ export function workflowSteps(project, workflow) {
 // What a step needs before it can run: the DeepSeek key for a deepseek-* model (the release points the whole Archon
 // process at DeepSeek), otherwise the provider's own login. `auth` is injected: agentAuth from doctor.mjs in the CLI,
 // a fake in tests, because doctor.mjs already imports this module.
-function stepNeed(step, authState, env) {
+// `named` is the Claude config folder of a run when it is not the default.
+function stepNeed(step, authState, env, named) {
   if (onDeepseek(step)) return { id: 'deepseek', label: DEEPSEEK.key, present: Boolean((env[DEEPSEEK.key] ?? '').trim()), how: `set ${DEEPSEEK.key} in the environment, not in a file` };
-  if (step.provider === 'claude') return { id: 'claude', label: 'Claude login', present: authState.claude === true, how: 'run claude auth login' };
+  if (step.provider === 'claude') return { id: 'claude', label: 'Claude login', present: authState.claude === true, how: named ? `run ${claudeLoginCommand(named)}` : 'run claude auth login' };
   if (step.provider === 'codex') return { id: 'codex', label: 'Codex login', present: authState.codex === true, how: 'run codex login' };
   return { id: step.provider, label: `${step.provider} sign-in`, present: false, how: `install and sign in the ${step.provider} provider` };
 }
@@ -1143,17 +1146,26 @@ function estimateText(estimate, { workflow, sizeClass, deepseek }) {
 export function preflightReport(project, workflow, { task, actor, subject, branch, claimed, message = '', noWorktree = false, env = process.env, auth = () => ({}) } = {}) {
   const release = activeRelease(project);
   const steps = workflowSteps(project, workflow);
-  const authState = auth(env) ?? {};
+  // The login is judged with the environment a run gets, so the folder a run uses is the one asked; an unusable
+  // HB_CLAUDE_CONFIG_DIR is reported as the refusal a run would give, and the default folder is not asked instead.
+  let claude = { env, named: null };
+  let refusal = null;
+  try {
+    const config = claudeConfig(release.archon, env);
+    claude = { env: claudeEnv(config, env).env, named: namedFolder(config) };
+  } catch (err) { refusal = err.message; }
+  const authState = (refusal ? auth(env, null) : auth(env, claude.env)) ?? {};
   const lines = [`preflight ${workflow}${task ? ` for ${task}` : ''}`];
   const needs = new Map();
   for (const step of steps) {
-    const need = stepNeed(step, authState, env);
+    const need = stepNeed(step, authState, env, claude.named);
     needs.set(need.id, need);
     lines.push(`step ${step.node}: ${step.provider}/${step.model}; ${need.label} ${need.present ? 'present' : 'missing'}`);
   }
   if (!steps.length) lines.push('steps: none; this workflow has no AI step that needs a sign-in or key');
   const deepseek = steps.some(onDeepseek);
-  for (const need of needs.values()) if (!need.present) lines.push(`unmet: ${need.label} is missing; ${need.how}`);
+  if (refusal && needs.has('claude')) lines.push(`unmet: ${refusal}`);
+  for (const need of needs.values()) if (!need.present && !(refusal && need.id === 'claude')) lines.push(`unmet: ${need.label} is missing; ${need.how}`);
   lines.push(...estimateText(release.estimate, { workflow, sizeClass: taskSizeClass(project, task), deepseek }));
   lines.push(noWorktree
     ? 'worktree: --no-worktree was requested; the run works in the current checkout, which it may change'

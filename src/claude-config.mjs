@@ -63,3 +63,10 @@ export function claudeConfigMismatch(recorded, config) {
   return `was launched with Claude config folder ${recorded.dir} (from ${recorded.source}), but this environment resolves ${config.dir} (from ${config.source}); `
     + `${fix} (or restore the environment of the original launch) and resume again, or start a new run`;
 }
+
+// The folder a reader (doctor, preflight, evidence) looks in, or null when the person's default Claude home applies. The
+// readers keep their own default path then, so they behave as before; any other folder is read instead of it.
+export const namedFolder = (config) => (config && config.source !== 'default' ? config.dir : null);
+
+// The sign-in command for a folder that is not the default.
+export const claudeLoginCommand = (dir) => `CLAUDE_CONFIG_DIR=${/\s/.test(dir) ? JSON.stringify(dir) : dir} claude auth login`;

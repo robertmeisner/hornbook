@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { archonProjects, todaySpend } from './archon.mjs';
+import { claudeConfig, claudeEnv, claudeLoginCommand, namedFolder } from './claude-config.mjs';
 import { POINTER_LINES, missingPointer, needsBlock, pointerAdvice } from './brief.mjs';
 import { partsOf, versionsOf } from './changes.mjs';
 
@@ -72,10 +73,13 @@ function claimReleases(project, backlog, active) {
   return { state: 'ok', guidance: claimGuidance, claims };
 }
 
-export function agentAuth(env = process.env) {
-  const claude = run('claude', ['auth', 'status'], { allowFail: true, env });
+// `claudeEnv` is the environment the Claude run uses; null when its Claude config folder is unusable, so Claude is not asked.
+export function agentAuth(env = process.env, claudeEnv = env) {
   let loggedIn = false;
-  try { loggedIn = JSON.parse(claude.stdout).loggedIn; } catch {}
+  if (claudeEnv) {
+    const claude = run('claude', ['auth', 'status'], { allowFail: true, env: claudeEnv });
+    try { loggedIn = JSON.parse(claude.stdout).loggedIn; } catch {}
+  }
   const codex = run('codex', ['login', 'status'], { allowFail: true, env });
   return { claude: loggedIn, codex: codex.ok && /logged in/i.test(codex.stdout + codex.stderr) };
 }
@@ -187,8 +191,8 @@ export function codexHookStatus(project, entries, env = process.env, home = user
 }
 
 // The RTK that the user's Claude hook runs: its executable (a bare rtk resolves on PATH) and its version.
-export function claudeRtk(home, versionOf) {
-  const file = path.join(home, '.claude/settings.json');
+export function claudeRtk(claudeDir, versionOf) {
+  const file = path.join(claudeDir, 'settings.json');
   if (!exists(file)) return null;
   let settings;
   try { settings = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return { unreadable: true }; }
@@ -238,7 +242,7 @@ function pushState(project, id) {
   return JSON.parse(shown.stdout).release === id ? `pushed to ${base}` : `not pushed: ${base} has ${JSON.parse(shown.stdout).release}`;
 }
 
-export function skillWarnings(project, ledger) {
+export function skillWarnings(project, ledger, claudeDir = path.join(userHome(), '.claude')) {
   const warnings = [];
   const root = path.join(project, '.claude/skills');
   const owned = new Set(Object.keys(ledger.files).map((file) => /^\.claude\/skills\/([^/]+)\//.exec(file)?.[1]).filter(Boolean));
@@ -255,8 +259,8 @@ export function skillWarnings(project, ledger) {
   for (const name of owned) {
     if (name.startsWith('hb-')) continue;
     const local = path.join(root, name);
-    const personal = path.join(userHome(), '.claude/skills', name);
-    if (exists(local) && exists(personal) && treeHash(local) !== treeHash(personal)) warnings.push(`personal skill ${name} takes precedence over the pinned project copy and has different content`);
+    const personal = claudeDir && path.join(claudeDir, 'skills', name);
+    if (personal && exists(local) && exists(personal) && treeHash(local) !== treeHash(personal)) warnings.push(`personal skill ${name} takes precedence over the pinned project copy and has different content`);
   }
   return warnings;
 }
@@ -338,11 +342,31 @@ function cliIdentity(env, timeout) {
   return { state: builder.fingerprint === builderIdentity().fingerprint ? 'same' : 'different', command, version: builder.version, revision: typeof builder.revision === 'string' ? builder.revision : null, fingerprint: builder.fingerprint };
 }
 
+// The release's Archon facts, or those of harness.json before a release: what claudeConfig reads to tell whether a Claude step runs.
+function archonFacts(project) {
+  try {
+    const id = readActive(project).release;
+    const file = id && path.join(releasePath(project, id), 'release.json');
+    if (file && exists(file)) return readJson(file).archon;
+    const manifest = loadManifest(project);
+    const entries = (readModels(project) ?? (manifest.modelSet ? readModelSet(manifest.modelSet) : null))?.entries ?? [];
+    return { provider: manifest.archon?.provider, ...(entries.length && { models: { all: Object.fromEntries(entries.map((e, i) => [i, e])) } }) };
+  } catch { return null; }
+}
+
 // The checks the next steps ask for, bound to one project and environment. `home`, `versionOf` and `cliTimeout` are the
 // user's home, the RTK version reader and the bound on the hb on PATH, injected by tests.
 export function doctorProbe(project, env = process.env, { home = userHome(env), versionOf = rtkVersion, cliTimeout = CLI_TIMEOUT_MS, platform = hostPlatform() } = {}) {
   const once = (fn) => { let done = false; let value; return () => (done ? value : ((done = true), (value = fn()))); };
   const paths = new Map();
+  // The Claude config folder a run of this project uses (src/claude-config.mjs), with the env its claude calls get. Nothing
+  // reads the default folder when another applies. `dir` is the default folder's own path unless one is named.
+  const claude = once(() => {
+    try {
+      const config = claudeConfig(archonFacts(project), env);
+      return { config, named: namedFolder(config), env: claudeEnv(config, env).env, dir: namedFolder(config) ?? path.join(home, '.claude') };
+    } catch (e) { return { error: e.message }; }
+  });
   return {
     platform,
     onPath: (cmd) => {
@@ -350,10 +374,11 @@ export function doctorProbe(project, env = process.env, { home = userHome(env), 
       return paths.get(cmd);
     },
     cli: once(() => cliIdentity(env, cliTimeout)),
-    auth: once(() => agentAuth(env)),
-    plugins: once(() => claudePlugins(project, env)),
+    claude,
+    auth: once(() => agentAuth(env, claude().error ? null : claude().env)),
+    plugins: once(() => (claude().error ? null : claudePlugins(project, claude().env))),
     codexTrusted: once(() => codexTrusted(project, env)),
-    claudeHook: once(() => claudeRtk(home, versionOf)),
+    claudeHook: once(() => (claude().error ? null : claudeRtk(claude().dir, versionOf))),
     local: once(() => readLocal(project)),
     toolInstalled: (name, tool) => toolInstalled(name, tool, env),
     jevLauncher: once(() => { const file = launcher(env); return file && exists(file) ? file : null; }),
@@ -387,7 +412,11 @@ function providerSteps({ providers, deepseek, probe, env }) {
   // A Claude-only project needs no Codex: its agent sets the model set instead of asking the person to install it.
   const codexWhy = 'the project runs AI steps on Codex (a project that runs on Claude Code only sets "modelSet": "claude-only" in harness.json instead, then hb build --bump patch and hb apply)';
   if (has('codex') && !probe.onPath('codex')) items.push(nextStep('codex-cli', PROVIDER_CLI.codex.title, codexWhy, 'person', PROVIDER_CLI.codex.install, 'codex --version'));
-  if (has('claude') && !deepseek && probe.onPath('claude') && !probe.auth().claude) items.push(nextStep('claude-login', 'Claude Code is not signed in', 'the project runs AI steps on Claude Code', 'person', 'claude auth login', 'claude auth status reports "loggedIn": true'));
+  const folder = probe.claude?.() ?? {};
+  if (has('claude') && !deepseek && probe.onPath('claude') && folder.error) items.push(nextStep('claude-login', 'the Claude config folder of a run is unusable', 'the project runs AI steps on Claude Code', 'person', folder.error, 'hb doctor no longer lists claude-login'));
+  else if (has('claude') && !deepseek && probe.onPath('claude') && !probe.auth().claude) items.push(folder.named
+    ? nextStep('claude-login', `Claude Code is not signed in in ${folder.named}`, 'the project runs AI steps on Claude Code', 'person', claudeLoginCommand(folder.named), `claude auth status, run with CLAUDE_CONFIG_DIR=${folder.named}, reports "loggedIn": true`)
+    : nextStep('claude-login', 'Claude Code is not signed in', 'the project runs AI steps on Claude Code', 'person', 'claude auth login', 'claude auth status reports "loggedIn": true'));
   if (has('codex') && probe.onPath('codex') && !probe.auth().codex) items.push(nextStep('codex-login', 'Codex is not signed in', codexWhy, 'person', 'codex login', 'codex login status reports logged in'));
   if (deepseek && !(env.DEEPSEEK_API_KEY ?? '').trim()) items.push(nextStep('deepseek-key', 'DEEPSEEK_API_KEY is not set', 'every AI step is mapped to DeepSeek', 'person', 'set DEEPSEEK_API_KEY in the shell profile or the system environment, not in a file', 'hb doctor reports no deepseek-key'));
   return items;
@@ -424,20 +453,23 @@ function releaseSteps(release, { tools, agents, plugins, jev, probe, env }) {
   if (plugins.length && probe.onPath('claude')) {
     const list = probe.plugins();
     if (list && !list.some((p) => p.id === 'hb-core@skills-dir')) {
-      items.push(nextStep('claude-trust', 'Claude Code has not been trusted in this folder', 'without the trust dialog the hb-* plugins do not load', 'person', "accept Claude Code's workspace trust prompt in this folder", 'the "hb-* plugins are not loading" warning is gone'));
+      const named = probe.claude?.().named;
+      items.push(nextStep('claude-trust', 'Claude Code has not been trusted in this folder', 'without the trust dialog the hb-* plugins do not load', 'person', named ? `start claude in this folder with CLAUDE_CONFIG_DIR=${named} and accept its workspace trust prompt` : "accept Claude Code's workspace trust prompt in this folder", 'the "hb-* plugins are not loading" warning is gone'));
     }
   }
   const rtk = tools.find(([id]) => id === 'rtk')?.[1];
-  if (agents.includes('claude') && rtk && probe.toolInstalled('rtk', rtk)) {
+  const claude = probe.claude?.() ?? {};
+  if (agents.includes('claude') && rtk && !claude.error && probe.toolInstalled('rtk', rtk)) {
     const hook = probe.claudeHook();
     const pinned = `"${toolPath('rtk', rtk, env)}"`;
     if (!hook) {
       // `rtk init` installs the hook; `rtk hook claude` is only the command the installed hook then runs.
-      const step = `${probe.onPath('rtk') ? 'rtk' : pinned} init -g --auto-patch`;
+      const init = `${probe.onPath('rtk') ? 'rtk' : pinned} init -g --auto-patch`;
+      const step = claude.named ? `CLAUDE_CONFIG_DIR=${claude.named} ${init}, then check that ${path.join(claude.named, 'settings.json')} holds the hook (if rtk wrote the default Claude settings instead, move the hook entry into that file)` : init;
       items.push(nextStep('claude-rtk-hook', 'the Claude Code user hook for RTK is missing', 'the release pins RTK and expects Claude commands to run through it', 'person', step, 'the rtk row no longer says "claude: no hook" and names the installed rtk'));
     } else if (rtk.version && hook.version !== rtk.version) {
       // An unreadable version gets the same step, so the warning that names "the hook command doctor names" is true.
-      items.push(nextStep('claude-rtk-version', `the Claude Code user hook runs rtk ${hook.version ?? 'of unknown version'}, not the pinned ${rtk.version}`, 'the release pins RTK, and Claude commands should run through that version', 'person', `in the user Claude settings (.claude/settings.json in your home folder) change the RTK hook command to: ${pinned} hook claude (written inside a JSON string, each quote is \\")`, 'hb doctor no longer warns that the Claude hook runs another rtk'));
+      items.push(nextStep('claude-rtk-version', `the Claude Code user hook runs rtk ${hook.version ?? 'of unknown version'}, not the pinned ${rtk.version}`, 'the release pins RTK, and Claude commands should run through that version', 'person', `in the user Claude settings (${claude.named ? path.join(claude.named, 'settings.json') : '.claude/settings.json in your home folder'}) change the RTK hook command to: ${pinned} hook claude (written inside a JSON string, each quote is \\")`, 'hb doctor no longer warns that the Claude hook runs another rtk'));
     }
   }
   if (agents.includes('codex') && rtk && !probe.local().entries.some((e) => e.kind === 'codex-hook')) {
@@ -553,7 +585,10 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   if (cli?.state === 'different' || cli?.state === 'unverified') report.warnings.push(cliWarning(cli, builderIdentity()));
   try { report.spend = spend(); } catch (e) { report.spend = { unavailable: e.message.split('\n')[0].trim() }; }
   if (report.backlog.state === 'ok') report.warnings.push(...report.backlog.verify.problems.map((p) => `backlog: ${p}`));
-  report.warnings.push(...skillWarnings(project, ledger));
+  // The user-level skills of the folder a run uses; none are read while that folder is unusable.
+  const claude = probe.claude?.() ?? {};
+  const claudeDir = claude.error ? null : claude.named ?? path.join(userHome(), '.claude');
+  report.warnings.push(...skillWarnings(project, ledger, claudeDir));
   report.warnings.push(...instructionWarnings(project));
   // hb never writes the project's instruction files; it prints the lines that let an agent reading only them find hb.
   const pointer = missingPointer(project);
@@ -609,9 +644,10 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
         row.active = hook.active;
         report.warnings.push(...hook.warnings);
         row.exercised = rtk.reason ? `${rtk.value} (${rtk.reason})` : rtk.value;
+        if (claude.named) row.active = row.active.replace(/^claude:/, `claude (${claude.named}):`);
         row.active += `, codex: ${codexHookStatus(project, local.entries, env, home)}`;
       }
-      if (id === 'archon') row.authenticated = `codex ${authState.codex}, claude ${authState.claude}`;
+      if (id === 'archon') row.authenticated = `codex ${authState.codex}, claude ${claude.error ? `unknown (${claude.error})` : authState.claude}${claude.named ? ` (${claude.named})` : ''}`;
     } else if (c.kind === 'plugin' && c.enabled) {
       const plugin = release.plugins.find((p) => p.id === id);
       if (!plugin) { report.components.push(row); continue; }
@@ -626,7 +662,9 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
       row.installed = `${names.length} skills, ${reused} surface copies reused from user`;
       for (const [key, hash] of Object.entries(ledger.reused)) {
         const [surface, name] = key.split(':');
-        const dir = path.join(userHome(), surface === 'claude' ? '.claude/skills' : '.agents/skills', name);
+        const base = surface === 'claude' ? claudeDir && path.join(claudeDir, 'skills') : path.join(userHome(), '.agents/skills');
+        if (!base) continue;
+        const dir = path.join(base, name);
         if (!exists(dir) || treeHash(fs.realpathSync(dir)) !== hash) report.warnings.push(`user copy of ${name} (${surface}) no longer matches the lock`);
       }
     } else if (!c.enabled) {

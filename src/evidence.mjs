@@ -6,8 +6,9 @@ import path from 'node:path';
 import { exists, readJson } from './util.mjs';
 
 // Claude Code names a working path's transcript folder with every character that is not a letter or digit as a hyphen.
-// Claude Code keeps its folders under the OS home, not under HB_HOME, which only moves the harness store.
-export const transcriptFolder = (workingPath, home = os.homedir()) => path.join(home, '.claude', 'projects', workingPath.replace(/[^A-Za-z0-9]/g, '-'));
+// Claude Code keeps its folders under its config folder (a run's claudeConfig, else the OS home's .claude), not under HB_HOME,
+// which only moves the harness store.
+export const transcriptFolder = (workingPath, claudeDir = path.join(os.homedir(), '.claude')) => path.join(claudeDir, 'projects', workingPath.replace(/[^A-Za-z0-9]/g, '-'));
 
 // Rows of one session's transcript. A line that does not parse is skipped and counted, never echoed.
 export function readTranscript(folder, sessionId) {
@@ -242,7 +243,9 @@ export function workflowEvidence({ workflow, release, lines, malformed, home }) 
   if (!record) return { workflow, run: line.run, problem: 'run record missing' };
   if (record.run !== line.run || record.verdict !== 'passed') return { workflow, run: line.run, problem: 'run record disagrees' };
   if (!record.steps) return { workflow, run: line.run, problem: 'no step records (verified before this change)' };
-  const folder = record.workingPath ? transcriptFolder(record.workingPath, home) : null;
+  // The folder the record names, else the default folder under `home` as before.
+  const claudeDir = typeof record.claudeConfig?.dir === 'string' ? record.claudeConfig.dir : path.join(home ?? os.homedir(), '.claude');
+  const folder = record.workingPath ? transcriptFolder(record.workingPath, claudeDir) : null;
   // A rerun that continued an earlier run's implement session counts only the records this run added, read from the
   // source run's own transcript folder; a fresh start has no source and keeps the new run's transcript whole.
   const sources = {};
@@ -250,7 +253,7 @@ export function workflowEvidence({ workflow, release, lines, malformed, home }) 
   if (recovery?.action === 'resume' && recovery.source?.run) {
     const source = recovery.source;
     const ids = (source.sessionIds?.length ? source.sessionIds : [source.sessionId]).filter((id) => typeof id === 'string' && id);
-    sources.implement = { run: source.run, sessionIds: ids, folder: source.workingPath ? transcriptFolder(source.workingPath, home) : null };
+    sources.implement = { run: source.run, sessionIds: ids, folder: source.workingPath ? transcriptFolder(source.workingPath, claudeDir) : null };
   }
   return { workflow, run: line.run, at: line.at, steps: Object.keys(record.steps).map((n) => stepRead(n, record.steps, folder, sources)) };
 }

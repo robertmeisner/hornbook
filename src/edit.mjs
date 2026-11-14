@@ -46,11 +46,21 @@ function noteFor({ checks, packageManager }) {
 
 function addLocalRemote(dir) {
   if (git(dir, 'remote', 'get-url', 'origin').ok) return null;
+  // Refuse before any folder is made, with the sentence hb apply uses.
+  const workTree = git(dir, 'rev-parse', '--is-inside-work-tree');
+  if (!workTree.ok || workTree.stdout.trim() !== 'true') throw new Error('not a git work tree; run git init, then hb init --local-remote');
   const bare = path.join(storeDir(), 'remotes', `${path.basename(dir)}-${sha256(path.resolve(dir)).slice(0, 8)}.git`);
   const branch = git(dir, 'branch', '--show-current').stdout.trim();
-  if (!exists(bare)) {
-    fs.mkdirSync(bare, { recursive: true });
-    run('git', ['init', '-q', '--bare', '-b', branch, bare]);
+  // A folder without a valid bare repository counts as absent, so a rerun after a failed attempt repairs it.
+  if (git(bare, 'rev-parse', '--is-bare-repository').stdout.trim() !== 'true') {
+    const created = !exists(bare);
+    try {
+      fs.mkdirSync(bare, { recursive: true });
+      run('git', ['init', '-q', '--bare', '-b', branch, bare]);
+    } catch (err) {
+      if (created) fs.rmSync(bare, { recursive: true, force: true });
+      throw err;
+    }
   }
   run('git', ['remote', 'add', 'origin', bare], { cwd: dir });
   // Archon needs origin/HEAD to pick a worktree base.

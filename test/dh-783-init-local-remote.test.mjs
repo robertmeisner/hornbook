@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test, { after, before } from 'node:test';
+import { TEST_TMP } from './temp-root.mjs';
+import { initProject } from '../src/edit.mjs';
+import { sha256, storeDir } from '../src/util.mjs';
+
+const sh = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
+const REFUSAL = 'not a git work tree; run git init, then hb init --local-remote';
+const savedHome = process.env.HB_HOME;
+let n = 0;
+
+before(() => { process.env.HB_HOME = path.join(TEST_TMP, 'home'); });
+after(() => {
+  if (savedHome === undefined) delete process.env.HB_HOME; else process.env.HB_HOME = savedHome;
+});
+
+const project = () => {
+  const dir = path.join(TEST_TMP, `p${++n}`, 'proj');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+};
+const bareOf = (dir) => path.join(storeDir(), 'remotes', `proj-${sha256(path.resolve(dir)).slice(0, 8)}.git`);
+
+test('refuses outside a git work tree, writes nothing, and a rerun after git init works', () => {
+  const dir = project();
+  assert.throws(() => initProject(dir, { localRemote: true }), { message: REFUSAL });
+  assert.equal(fs.existsSync(path.join(dir, 'harness.json')), false);
+  assert.equal(fs.existsSync(path.join(storeDir(), 'remotes')), false);
+  sh(dir, 'init', '-q', '-b', 'main');
+  const { remote } = initProject(dir, { localRemote: true });
+  assert.equal(sh(remote, 'rev-parse', '--is-bare-repository'), 'true');
+  assert.equal(sh(dir, 'remote', 'get-url', 'origin'), remote);
+});
+
+test('a store folder that is empty or not a repository is initialised', () => {
+  for (const fill of [false, true]) {
+    const dir = project();
+    sh(dir, 'init', '-q', '-b', 'main');
+    const bare = bareOf(dir);
+    fs.mkdirSync(bare, { recursive: true });
+    if (fill) fs.writeFileSync(path.join(bare, 'stray.txt'), 'x');
+    assert.equal(initProject(dir, { localRemote: true }).remote, bare);
+    assert.equal(sh(bare, 'rev-parse', '--is-bare-repository'), 'true');
+  }
+});
+
+test('a failed bare init removes the folder this call created and adds no remote', () => {
+  const dir = project();
+  sh(dir, 'init', '-q', '-b', 'main');
+  sh(dir, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'first');
+  sh(dir, 'checkout', '-q', '--detach');
+  assert.throws(() => initProject(dir, { localRemote: true }));
+  assert.equal(fs.existsSync(bareOf(dir)), false);
+  assert.throws(() => sh(dir, 'remote', 'get-url', 'origin'));
+});

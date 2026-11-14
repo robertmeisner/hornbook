@@ -46,6 +46,26 @@ Full checks from several projects on one machine share a bounded number of slots
 
 A waiter is told once which projects and runs hold the slots (`heavy checks: waiting for a slot; held by <project> (run <run>); without one after 30 minutes`), is told its elapsed wait when admitted (`heavy checks: slot N admitted after <s> s`), and after 30 minutes reports `still waiting after 30 minutes; running without a slot` and runs without one, so it is never blocked forever; this wait is outside the check's own time limit. A slot is reclaimed only when its holder and supervisor are both confirmed gone and the supervised process tree has stopped; a live or unverifiable identity, including incomplete lock metadata, is never reclaimed, and the waiter uses the bounded fallback. If the coordination folder cannot be used, the gate reports that and runs the check without a slot. Each executed full check records `durationMs` and `loadAverage`, the one-minute machine load sampled immediately before it, in its check evidence, including the `harness-integrate` host evidence.
 
+## Check setup
+
+Set `"checkSetup": ["node", "scripts/check-setup.mjs"]` in `harness.json` to run a project-owned argv command once before each real check run, including the tiered baseline and integration host worktrees. A reused passing result runs no setup. The command runs under `checkLimitSeconds`, must be offline and repeatable, and must leave the worktree clean. Its result and output are recorded in `check-setup.json` and `check-setup.log`; a failure stops that check run. The harness installs nothing.
+
+For example, commit `scripts/check-setup.mjs` to link the primary checkout's dependencies:
+
+```js
+import { execFileSync } from 'node:child_process';
+import { existsSync, symlinkSync } from 'node:fs';
+import path from 'node:path';
+
+if (!existsSync('node_modules')) {
+  const primary = execFileSync('git', ['worktree', 'list', '--porcelain'], { encoding: 'utf8' })
+    .split('\n').find((line) => line.startsWith('worktree ')).slice(9);
+  symlinkSync(path.join(primary, 'node_modules'), 'node_modules', process.platform === 'win32' ? 'junction' : 'dir');
+}
+```
+
+This assumes `node_modules` is gitignored and the worktrees are on the same filesystem. When a task changes dependencies, use an offline install instead, such as `pnpm install --frozen-lockfile --offline --silent`, or the project's equivalent.
+
 ## Why it is worth having
 
 - **The same good setup everywhere.** Without it, each project and each person configures their agents differently, and quality depends on who set things up. With it, one definition is built once and installed everywhere, and an improvement reaches every project with one command.
@@ -1427,7 +1447,7 @@ On Linux, retrospective filing claims identify their live holder by the boot ID 
 
 A domain harness is a repository of your own that builds on this builder for another field, such as 2D games, video or promotional material. Its `harness.json` extends the builder at a version, and it adds that field's skills, plugins, checks and policy text. It receives the builder's updates by moving its pin, and keeps no copy of the builder. Readers need read access to the builder repository; this guide grants none.
 
-**What a domain harness can change.** Through its `harness.json` it can add a component, or change one by id; remove one by id with `null`; add `checks`, `limits`, `testBudget` values, `checkLimitSeconds`, `archon` settings (provider, model, effort) and `policy.append` lines.
+**What a domain harness can change.** Through its `harness.json` it can add a component, or change one by id; remove one by id with `null`; add `checks`, `checkSetup`, `limits`, `testBudget` values, `checkLimitSeconds`, `archon` settings (provider, model, effort) and `policy.append` lines.
 
 **What it cannot change.** Projects cannot change or remove shipped workflows; add domain-specific workflows of their own and propose improvements upstream. Task types with their own checks, review mode and artifact storage are a separate planned change and are not covered here. Spend for image or video generation services is the owner's decision, not a setting of a domain harness. The program that builds, validates and activates a release is the hb installed on the reader's machine; each release records that version and revision as `builder` in `release.json`. A base tag supplies only its profile, components, workflows, checks and policy text.
 

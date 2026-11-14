@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { TEST_TMP } from './temp-root.mjs';
 import { finishIntegrate } from '../src/integrate.mjs';
 import { CHECK_LIMIT_SECONDS, COORD, check, fixture, hb, integrate, journal, journalFiles, originMain, refusal, useArchon, verifies } from './integrate-helpers.mjs';
 
@@ -271,4 +272,71 @@ test('an attested small documentation change integrates and waits for owner acce
   assert.equal(result.recorded.status, 'ACCEPTANCE');
   task(project, ['accept', 'DH-1', '--channel', 'accepted'], { as: 'human:robert' });
   assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'DONE');
+});
+
+test('host runs pinned setup before checks and refuses a changed setup', async () => {
+  const setup = ['node', '-e', "require('fs').writeFileSync('setup-marker','ok')"];
+  const p = fixture({ checkSetup: setup, hostCheck: 'node -e "if(!require(\'fs\').existsSync(\'setup-marker\'))process.exit(9)"' }); useArchon(p);
+  const shared = path.join(p.project, '.harness/releases/test/archon/harness/.shared');
+  const r = await integrate(p);
+  const j = journal(p, r.run);
+  assert.deepEqual(j.hostSetup.command, setup); assert.equal(j.hostSetup.exitCode, 0); assert.match(j.hostSetup.outputSha256, /^[a-f0-9]{64}$/);
+  fs.writeFileSync(path.join(shared, 'check-setup.json'), JSON.stringify(['node', '-e', '0']));
+  assert.equal(await refusal(check(p, r.run)), 'checks-altered');
+});
+
+test('malformed and failing host setup refuse safely', async () => {
+  {
+    const p = fixture({ checkSetup: {} }); const st = useArchon(p);
+    const r = hb(p, ['run', 'harness-integrate', '--task', 'DH-1', '--as', COORD]);
+    assert.match(r.stderr, /integrate refused \[no-checks\]/); assert.equal(st.argv().some((x) => x[0] === 'run'), false);
+  }
+  {
+    const p = fixture({ checkSetup: ['node', '-e', 'process.exit(7)'] }); useArchon(p); const before = originMain(p);
+    assert.equal(await refusal(integrate(p)), 'check-failed');
+    const j = journal(p, journalFiles(p)[0].replace('.json', ''));
+    assert.equal(j.hostSetup.exitCode, 7); assert.match(j.refusal.message, /setup .* exited 7/); assert.equal(originMain(p), before); assert.equal(verifies(p).length, 0);
+  }
+});
+
+test('host setup exceeding the release check limit refuses before checks or update', async () => {
+  const setup = ['node', '-e', 'const end=Date.now()+2000;while(Date.now()<end){}'];
+  const p = fixture({ checkSetup: setup, checkLimit: 0.1 });
+  const st = useArchon(p); const before = originMain(p);
+  assert.equal(await refusal(integrate(p)), 'check-failed');
+  const j = journal(p, journalFiles(p)[0].replace('.json', ''));
+  assert.deepEqual(j.hostSetup.command, setup);
+  assert.equal(j.hostSetup.timedOut, true);
+  assert.match(j.refusal.message, /timed out after 0\.1 s/);
+  assert.equal(st.checksRun(), 0);
+  assert.equal(originMain(p), before);
+  assert.equal(verifies(p).length, 0);
+});
+
+
+test('timed out host setup ends its descendant before refusing', async () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-setup-tree-'));
+  const ready = path.join(dir, 'ready');
+  const code = `const {spawn}=require('child_process'); const c=spawn(process.execPath,['-e', ${JSON.stringify("require('fs').writeFileSync(process.argv[1], String(process.pid));setInterval(()=>{},1000)")},${JSON.stringify(ready)}],{stdio:'ignore',windowsHide:true}); setInterval(()=>{},1000);`;
+  const p = fixture({ checkSetup: ['node', '-e', code], checkLimit: 1 });
+  useArchon(p); const before = originMain(p);
+  process.env.HB_TEST_SETUP_READY_FILE = ready;
+  let pid; let needsCleanup = true;
+  try {
+    assert.equal(await refusal(integrate(p)), 'check-failed');
+    pid = Number(fs.readFileSync(ready, 'utf8'));
+    const state = (() => {
+      if (process.platform === 'linux') { try { return fs.readFileSync(`/proc/${pid}/stat`, 'utf8').split(' ')[2]; } catch (e) { if (e.code === 'ENOENT') return null; throw e; } }
+      try { process.kill(pid, 0); return 'running'; } catch (e) { if (e.code === 'ESRCH') return null; throw e; }
+    })();
+    needsCleanup = state !== null && state !== 'Z';
+    assert.equal(needsCleanup, false, `setup descendant ${pid} is still running (${state})`);
+    const j = journal(p, journalFiles(p)[0].replace('.json', ''));
+    assert.equal(j.hostSetup.timedOut, true); assert.equal(originMain(p), before); assert.equal(verifies(p).length, 0);
+  } finally {
+    delete process.env.HB_TEST_SETUP_READY_FILE;
+    if (!pid && fs.existsSync(ready)) pid = Number(fs.readFileSync(ready, 'utf8'));
+    if (pid && needsCleanup) { try { process.kill(pid, 'SIGKILL'); } catch {} }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

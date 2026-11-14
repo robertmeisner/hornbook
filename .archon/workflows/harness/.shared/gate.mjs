@@ -770,7 +770,7 @@ async function groomBaseline(outDir) {
   if (!result.checks.length) console.error(`baseline ${baseline}: no configured checks`);
 }
 
-async function baselineEvidence(root, tiers, release, seconds, env) {
+async function baselineEvidence(root, tiers, release, seconds, env, checkSetup) {
   const dir = path.resolve(root, 'baseline');
   fs.mkdirSync(dir, { recursive: true });
   let baseline;
@@ -779,7 +779,7 @@ async function baselineEvidence(root, tiers, release, seconds, env) {
   const file = path.join(dir, 'results.json');
   try {
     const saved = readJson(file);
-    if (saved.key === key && saved.complete && (!tiers.baselineSetup || (saved.setup?.exitCode === 0 && fs.existsSync(saved.setup.log))) && saved.checks.length === Object.keys(tiers.full).length && saved.checks.every((x) => fs.existsSync(x.log) && testResults(x.results))) return saved;
+    if (saved.key === key && saved.complete && (!checkSetup || (saved.checkSetup?.exitCode === 0 && fs.existsSync(saved.checkSetup.log))) && (!tiers.baselineSetup || (saved.setup?.exitCode === 0 && fs.existsSync(saved.setup.log))) && saved.checks.length === Object.keys(tiers.full).length && saved.checks.every((x) => fs.existsSync(x.log) && testResults(x.results))) return saved;
   } catch {}
   const record = { key, baseline, complete: false, checks: [], reason: 'baseline unavailable' };
   const temp = baselineTemp('hb-baseline-', root);
@@ -791,6 +791,12 @@ async function baselineEvidence(root, tiers, release, seconds, env) {
     if (add.status !== 0) throw new Error('cannot create baseline worktree');
     added = true;
     baselineWorktree = { worktree, temp };
+    if (checkSetup) {
+      const setup = await runCheck('check-setup', checkSetup, env, seconds, { cwd: worktree });
+      record.checkSetup = { command: checkSetup, exitCode: setup.status, timedOut: setup.timedOut, log: path.join(dir, 'check-setup.log') };
+      fs.writeFileSync(record.checkSetup.log, `${setup.stdout}${setup.stderr}`);
+      if (setup.status !== 0) throw new Error('check setup failed or timed out');
+    }
     if (tiers.baselineSetup) {
       const setup = await runCheck('baseline-setup', tiers.baselineSetup, env, seconds, { cwd: worktree });
       record.setup = { exitCode: setup.status, timedOut: setup.timedOut, log: path.join(dir, 'setup.log') };
@@ -923,6 +929,7 @@ async function checks(outDir, step = null, flag) {
   const clean = st.status === 0 && !st.stdout.trim();
   const release = fs.existsSync(`${SHARED}/identity.json`) ? readJson(`${SHARED}/identity.json`).release ?? null : null;
   const tiers = tierConfig();
+  const checkSetup = fs.existsSync(`${SHARED}/check-setup.json`) ? readJson(`${SHARED}/check-setup.json`) : null;
   const config = selectedChecks(tiers, step);
   const list = Object.entries(config);
   const keyConfig = checkKeyConfig(tiers, step, config);
@@ -948,17 +955,17 @@ async function checks(outDir, step = null, flag) {
     console.log(`checks key ${key} reused from ${from}`);
     for (const r of entries) { console.log(`reused ${r.name} (${r.command})`); slow(r); }
   };
-  let baseline = null;
-  if (tiers) {
-    const releaseStop = stoppable();
-    try { baseline = await baselineEvidence(root, tiers, release, seconds, process.env); } finally { releaseStop(); }
-  }
   if (flag === '--reuse' && key) {
     if (reusable(prev, list, { key, head, tree, execution, root })) return reuse(prev, prev[0].step);
     // A fix's post-fix result is full checks for that committed fix: a later gate may reuse it at the same clean commit
     // (DH-55). Anything partial, failed, corrupt or unprovable declines reuse and the checks run below.
     const post = step === 'post-fix' ? null : latestPostFix(outDir, list, { key, head, tree, execution, root });
     if (post) return reuse(post, 'post-fix');
+  }
+  let baseline = null;
+  if (tiers) {
+    const releaseStop = stoppable();
+    try { baseline = await baselineEvidence(root, tiers, release, seconds, process.env, checkSetup); } finally { releaseStop(); }
   }
   console.log(`checks key ${key ?? 'none'}`);
   // Time budgets only report; they never change an exit code or the key. test-budget.json is not in the key.
@@ -970,6 +977,19 @@ async function checks(outDir, step = null, flag) {
   const results = [];
   const stopHandlers = stoppable();
   if (baseline?.reason) console.log(`baseline evidence unavailable: ${baseline.reason}`);
+  if (checkSetup) {
+    const t = performance.now();
+    const res = await runCheck('check-setup', checkSetup, process.env, seconds);
+    const log = path.join(outDir, 'check-setup.log');
+    const text = `${res.stdout ?? ''}${res.stderr ?? ''}`;
+    fs.writeFileSync(log, text);
+    fs.writeFileSync(path.join(outDir, 'check-setup.json'), JSON.stringify({ command: checkSetup, exitCode: res.status, timedOut: res.timedOut, durationMs: Math.round(performance.now() - t), log }, null, 2));
+    if (res.status !== 0) {
+      console.log(`FAIL setup (${checkSetup.join(' ')})\n${text.slice(-2000)}`);
+      stopHandlers();
+      process.exit(1);
+    }
+  }
   for (const [name, command] of list) {
     // Full-tier checks share the machine-wide heavy-check limit; a quick-tier implement check does not (DH-636).
     const heavy = !tiers || step !== 'implement';

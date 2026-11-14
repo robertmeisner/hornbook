@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.136 45680c304b43d490f445578704c64989d1688938ebf60166cb277473b3643c22
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.137 f93fb21a9201d0b85b0c919300f9aa11a662a63d7e007c32144a329af00dd098
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-task "$ARGUMENTS"
       node .archon/workflows/harness/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 
@@ -45,11 +45,13 @@ nodes:
 
         A commit on this branch whose subject starts with `hb checkpoint:` holds edits an earlier run left uncommitted when it stopped; the host committed them so they were not lost. They are unfinished and unreviewed: read that commit, finish or correct its work, and commit your changes. The commits gate does not count that commit as work of this run.
 
+        If .archon/workflows/harness/.shared/check-setup.json exists, run its argv command once before your closest checks.
+
         Maintain $ARTIFACTS_DIR/progress.md across tries with completed work, next action and blockers. Commit checkpoints and continue until the source requirements are met or a coordinator decision blocks you. External, historical and operator-only verification belongs to delivery; report it as pending verification, not unfinished source. Do not assume an unknown source requirement is complete.
 
         Previous iteration: $LOOP_PREV_OUTPUT
 
-        Failure evidence: if an earlier try's checks failed, `$ARTIFACTS_DIR/checks.json` lists each check's result. An entry failed when its exitCode is other than 0, null included. Its log is the entry's `log` path, which holds that check's output (`$ARTIFACTS_DIR/check-<name>.log`; a post-fix result's log is under `$ARTIFACTS_DIR/post-fix/<round>/`); that output is not passed to you, so read each failing log in full. An entry is evidence about the current code only when its key is not null and its head is the current HEAD. Otherwise it describes uncommitted content or an earlier commit, so rerun that failing test file or focused check on its own and read its output.
+        Failure evidence: setup evidence is in `$ARTIFACTS_DIR/check-setup.json` and `$ARTIFACTS_DIR/check-setup.log`. If an earlier try's checks failed, `$ARTIFACTS_DIR/checks.json` lists each check's result. An entry failed when its exitCode is other than 0, null included. Its log is the entry's `log` path, which holds that check's output (`$ARTIFACTS_DIR/check-<name>.log`; a post-fix result's log is under `$ARTIFACTS_DIR/post-fix/<round>/`); that output is not passed to you, so read each failing log in full. An entry is evidence about the current code only when its key is not null and its head is the current HEAD. Otherwise it describes uncommitted content or an earlier commit, so rerun that failing test file or focused check on its own and read its output.
 
         `$ARTIFACTS_DIR/implement-diagnostic.json` records what the stop check did: `checks` is `passed`, `failed`, or `not-run`. When it is `not-run`, no configured check ran, because the report was incomplete or malformed, the commits gate refused the branch, or the worktree was not clean. Finish and commit the work, leave the worktree clean, then report complete; the stop check runs the configured checks for a complete report on a clean committed candidate, and verify reuses a passing result from this run.
 
@@ -339,6 +341,10 @@ nodes:
 
       If this session continues the implementer's, .archon/workflows/harness/.shared/policy.md still applies; otherwise read and follow it first. Either way, read `git log` and `git diff origin/<integration>...HEAD` before you edit (`git diff origin/$BASE_BRANCH` when the message names no review range), because earlier fixes may have changed the code. Implement required behaviour that review reports missing within the task Scope, even when it is outside the review diff; that is the repair. Do not make unrelated repairs to integrated code outside the review range, except a defect in the task's own work that a merge resolution lost or broke, which the reviewer's merge walk shows; repair that defect and leave the integrated code around it as it is.
 
+      If .archon/workflows/harness/.shared/check-setup.json exists, run its argv command once before your closest checks.
+
+      The verify step's setup evidence is in $ARTIFACTS_DIR/check-setup.json and $ARTIFACTS_DIR/check-setup.log.
+
       The verify step's full results are in $ARTIFACTS_DIR/checks.json and $ARTIFACTS_DIR/check-<name>.log. Run only the checks closest to your change. Do not run the full project checks: the post-fix checks are full checks for your committed fix (they run when the next review approves, or at once when this is the last allowed round), and the final gate reuses them when that clean HEAD, the check contract, release and runtime match, and otherwise runs the checks. When you write or change tests, follow the hb-testing skill, and run each check closest to your change on its own, one at a time: the test files that cover the files you changed, and any focused check given only those files.
 
       When present, read `$ARTIFACTS_DIR/classification/results.json` and its baseline and isolated logs; use its guidance to investigate baseline, suite-only, regression and unknown evidence.
@@ -368,6 +374,8 @@ nodes:
       Never push the task branch: commit on this branch only. For a claimed task, hb run tries to publish the branch to origin when the run passes.
 
       For a finding you will not fix, because it is outside the task, mistaken, or asks for evidence only the coordinator produces at integration, change no code for it: write $ARTIFACTS_DIR/declined/1.json (the round number padded to two digits, as reviews/ uses) as a JSON array of {"id": "<finding id>", "reason": "<why>"}. The next review checks those reasons. Every finding is either fixed in a commit or declined there.
+
+      Setup evidence for post-fix is in $ARTIFACTS_DIR/post-fix/<round>/check-setup.json and $ARTIFACTS_DIR/post-fix/<round>/check-setup.log.
 
       Fix any failures in the latest $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs as well as these review findings, run the checks closest to the change, then commit: $review-r1.output.blockers
 
@@ -546,6 +554,10 @@ nodes:
 
       If this session continues the implementer's, .archon/workflows/harness/.shared/policy.md still applies; otherwise read and follow it first. Either way, read `git log` and `git diff origin/<integration>...HEAD` before you edit (`git diff origin/$BASE_BRANCH` when the message names no review range), because earlier fixes may have changed the code. Implement required behaviour that review reports missing within the task Scope, even when it is outside the review diff; that is the repair. Do not make unrelated repairs to integrated code outside the review range, except a defect in the task's own work that a merge resolution lost or broke, which the reviewer's merge walk shows; repair that defect and leave the integrated code around it as it is.
 
+      If .archon/workflows/harness/.shared/check-setup.json exists, run its argv command once before your closest checks.
+
+      The verify step's setup evidence is in $ARTIFACTS_DIR/check-setup.json and $ARTIFACTS_DIR/check-setup.log.
+
       The verify step's full results are in $ARTIFACTS_DIR/checks.json and $ARTIFACTS_DIR/check-<name>.log. Run only the checks closest to your change. Do not run the full project checks: the post-fix checks are full checks for your committed fix (they run when the next review approves, or at once when this is the last allowed round), and the final gate reuses them when that clean HEAD, the check contract, release and runtime match, and otherwise runs the checks. When you write or change tests, follow the hb-testing skill, and run each check closest to your change on its own, one at a time: the test files that cover the files you changed, and any focused check given only those files.
 
       When present, read `$ARTIFACTS_DIR/classification/results.json` and its baseline and isolated logs; use its guidance to investigate baseline, suite-only, regression and unknown evidence.
@@ -575,6 +587,8 @@ nodes:
       Never push the task branch: commit on this branch only. For a claimed task, hb run tries to publish the branch to origin when the run passes.
 
       For a finding you will not fix, because it is outside the task, mistaken, or asks for evidence only the coordinator produces at integration, change no code for it: write $ARTIFACTS_DIR/declined/2.json (the round number padded to two digits, as reviews/ uses) as a JSON array of {"id": "<finding id>", "reason": "<why>"}. The next review checks those reasons. Every finding is either fixed in a commit or declined there.
+
+      Setup evidence for post-fix is in $ARTIFACTS_DIR/post-fix/<round>/check-setup.json and $ARTIFACTS_DIR/post-fix/<round>/check-setup.log.
 
       Fix any failures in the latest $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs as well as these review findings, run the checks closest to the change, then commit: $review-r2.output.blockers
 
@@ -753,6 +767,10 @@ nodes:
 
       If this session continues the implementer's, .archon/workflows/harness/.shared/policy.md still applies; otherwise read and follow it first. Either way, read `git log` and `git diff origin/<integration>...HEAD` before you edit (`git diff origin/$BASE_BRANCH` when the message names no review range), because earlier fixes may have changed the code. Implement required behaviour that review reports missing within the task Scope, even when it is outside the review diff; that is the repair. Do not make unrelated repairs to integrated code outside the review range, except a defect in the task's own work that a merge resolution lost or broke, which the reviewer's merge walk shows; repair that defect and leave the integrated code around it as it is.
 
+      If .archon/workflows/harness/.shared/check-setup.json exists, run its argv command once before your closest checks.
+
+      The verify step's setup evidence is in $ARTIFACTS_DIR/check-setup.json and $ARTIFACTS_DIR/check-setup.log.
+
       The verify step's full results are in $ARTIFACTS_DIR/checks.json and $ARTIFACTS_DIR/check-<name>.log. Run only the checks closest to your change. Do not run the full project checks: the post-fix checks are full checks for your committed fix (they run when the next review approves, or at once when this is the last allowed round), and the final gate reuses them when that clean HEAD, the check contract, release and runtime match, and otherwise runs the checks. When you write or change tests, follow the hb-testing skill, and run each check closest to your change on its own, one at a time: the test files that cover the files you changed, and any focused check given only those files.
 
       When present, read `$ARTIFACTS_DIR/classification/results.json` and its baseline and isolated logs; use its guidance to investigate baseline, suite-only, regression and unknown evidence.
@@ -783,6 +801,8 @@ nodes:
 
       For a finding you will not fix, because it is outside the task, mistaken, or asks for evidence only the coordinator produces at integration, change no code for it: write $ARTIFACTS_DIR/declined/3.json (the round number padded to two digits, as reviews/ uses) as a JSON array of {"id": "<finding id>", "reason": "<why>"}. The next review checks those reasons. Every finding is either fixed in a commit or declined there.
 
+      Setup evidence for post-fix is in $ARTIFACTS_DIR/post-fix/<round>/check-setup.json and $ARTIFACTS_DIR/post-fix/<round>/check-setup.log.
+
       Fix any failures in the latest $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs as well as these review findings, run the checks closest to the change, then commit: $review-r3.output.blockers
 
   - id: fix-check-r3
@@ -812,7 +832,7 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/harness/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final 15
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.136 45680c304b43d490f445578704c64989d1688938ebf60166cb277473b3643c22
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.137 f93fb21a9201d0b85b0c919300f9aa11a662a63d7e007c32144a329af00dd098
       node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse

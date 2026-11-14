@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s harness-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.136.
+Applies to builder 0.12.137.
 
 The Hornbook builder repository keeps its [logo](assets/logo.png), [hero](assets/hero.png), [social preview](assets/social-preview.png) and [image prompts](assets/prompts.md) under `docs/assets/`. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -45,6 +45,26 @@ Host integration checks retain each execution under `.harness/integration/host-c
 Full checks from several projects on one machine share a bounded number of slots. Configure the limit with `heavyChecks` in `<hb home>/.dev-harness/machine.json`, a positive integer, 2 by default; `HB_HEAVY_CHECKS` overrides it for one run, and `0` disables the limit. Slots are `locks/heavy-checks-v1/slot-1.lock` through `slot-N.lock` in that store. Every full-tier command the checks gate runs counts, including the baseline checks and the stop, verify and post-fix checks of `harness-task`, the host re-run in `harness-integrate` and the required check of `harness-selftest`; baseline setup and isolated reruns do not. The scope is one machine user, not several users: each contender uses its own effective setting, so a shared limit holds only while the participants use the same positive value, and lowering it does not interrupt a check already running. Older builders do not take part, and there is no version negotiation.
 
 A waiter is told once which projects and runs hold the slots (`heavy checks: waiting for a slot; held by <project> (run <run>); without one after 30 minutes`), is told its elapsed wait when admitted (`heavy checks: slot N admitted after <s> s`), and after 30 minutes reports `still waiting after 30 minutes; running without a slot` and runs without one, so it is never blocked forever; this wait is outside the check's own time limit. A slot is reclaimed only when its holder and supervisor are both confirmed gone and the supervised process tree has stopped; a live or unverifiable identity, including incomplete lock metadata, is never reclaimed, and the waiter uses the bounded fallback. If the coordination folder cannot be used, the gate reports that and runs the check without a slot. Each executed full check records `durationMs` and `loadAverage`, the one-minute machine load sampled immediately before it, in its check evidence, including the `harness-integrate` host evidence.
+
+## Check setup
+
+Set `"checkSetup": ["node", "scripts/check-setup.mjs"]` in `harness.json` to run a project-owned argv command once before each real check run, including the tiered baseline and integration host worktrees. A reused passing result runs no setup. The command runs under `checkLimitSeconds`, must be offline and repeatable, and must leave the worktree clean. Its result and output are recorded in `check-setup.json` and `check-setup.log`; a failure stops that check run. The harness installs nothing.
+
+For example, commit `scripts/check-setup.mjs` to link the primary checkout's dependencies:
+
+```js
+import { execFileSync } from 'node:child_process';
+import { existsSync, symlinkSync } from 'node:fs';
+import path from 'node:path';
+
+if (!existsSync('node_modules')) {
+  const primary = execFileSync('git', ['worktree', 'list', '--porcelain'], { encoding: 'utf8' })
+    .split('\n').find((line) => line.startsWith('worktree ')).slice(9);
+  symlinkSync(path.join(primary, 'node_modules'), 'node_modules', process.platform === 'win32' ? 'junction' : 'dir');
+}
+```
+
+This assumes `node_modules` is gitignored and the worktrees are on the same filesystem. When a task changes dependencies, use an offline install instead, such as `pnpm install --frozen-lockfile --offline --silent`, or the project's equivalent.
 
 ## Why it is worth having
 
@@ -1334,6 +1354,8 @@ The sets live in the builder's `model-sets/` folder, use the same syntax and get
 
 **DeepSeek.** `deepseek-only` runs the steps in Claude Code against DeepSeek's Anthropic-compatible API, which costs far less than Claude or OpenAI. Set your DeepSeek key as `DEEPSEEK_API_KEY` in your environment, not in a file; the harness never writes it down, and `hb run` stops before Archon starts when it is not set. Archon cannot give one step its own endpoint or key, so `hb run` points the whole Archon process at `https://api.deepseek.com/anthropic`: it passes the key as `ANTHROPIC_AUTH_TOKEN`, sets Claude Code's background and subagent models to `deepseek-flash`, and removes any Anthropic credential, for that process only. A release therefore cannot mix DeepSeek with other steps: when some AI steps are on a `claude/deepseek-*` model and others are not, `hb build` fails and names both groups. Runs started from `hb serve` are not covered, because Archon's web server keeps its own environment. Claude plugins, hooks and skills still load, because the steps still run in Claude Code. DeepSeek has no per-key spending limit; it refuses requests once the prepaid balance is spent.
 
+**Claude config folder.** `HB_CLAUDE_CONFIG_DIR` runs hb's AI steps on a Claude config folder of your choosing, for example a second Claude login such as a work subscription, without changing your own Claude Code. The folder in force is `HB_CLAUDE_CONFIG_DIR`, else your ambient `CLAUDE_CONFIG_DIR`, else the default folder under your home (`~/.claude`). It is the whole user-level Claude configuration (trust, settings and hooks, user skills and user memory), not only the login, so the run sees that folder's settings and nothing of the default one's. When `HB_CLAUDE_CONFIG_DIR` is set, `hb run` hands that folder to the Archon process as `CLAUDE_CONFIG_DIR` and removes from that process `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY`, `CLAUDE_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `DEEPSEEK_API_KEY` and the Anthropic model overrides (`ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL`), so the folder's own login is the one used; the launch prints one line naming the folder and the variables it removed, never their values. It stops before Archon starts when the value is not an absolute path, does not exist or is not a folder. It is not for API-key, gateway, Bedrock or Vertex users, whose access comes from those variables. It applies to a release with a Claude AI step (a mapped step on `claude`, or no mapping and `archon.provider` `claude`) that is not a DeepSeek release; for a DeepSeek release, a release whose AI steps are all on Codex, and a launch of `harness-integrate` that has no model bound, the variable is ignored and the environment is as without it. With it unset, nothing changes, and an ambient `CLAUDE_CONFIG_DIR` passes through untouched and is never checked. Runs started from `hb serve` are not covered, because Archon's web server keeps its own environment. Every run of such a release records `claudeConfig` as `{dir, source}`, where `source` is `HB_CLAUDE_CONFIG_DIR`, `CLAUDE_CONFIG_DIR` or `default`, on its launch line in `.harness/runs.jsonl`, in `run-record.json` and on its verdict line; `hb run --check` reports the value of the launch, not of its own environment. `hb run --resume` refuses, naming the recorded and the resolved folder, when they differ, so a resume never switches folder silently; a run recorded before this field existed resumes as before. The record says which Claude config folder was used, not which account.
+
 The `mix` set (`model-sets/mix.yaml`):
 
 ```yaml
@@ -1427,7 +1449,7 @@ On Linux, retrospective filing claims identify their live holder by the boot ID 
 
 A domain harness is a repository of your own that builds on this builder for another field, such as 2D games, video or promotional material. Its `harness.json` extends the builder at a version, and it adds that field's skills, plugins, checks and policy text. It receives the builder's updates by moving its pin, and keeps no copy of the builder. Readers need read access to the builder repository; this guide grants none.
 
-**What a domain harness can change.** Through its `harness.json` it can add a component, or change one by id; remove one by id with `null`; add `checks`, `limits`, `testBudget` values, `checkLimitSeconds`, `archon` settings (provider, model, effort) and `policy.append` lines.
+**What a domain harness can change.** Through its `harness.json` it can add a component, or change one by id; remove one by id with `null`; add `checks`, `checkSetup`, `limits`, `testBudget` values, `checkLimitSeconds`, `archon` settings (provider, model, effort) and `policy.append` lines.
 
 **What it cannot change.** Projects cannot change or remove shipped workflows; add domain-specific workflows of their own and propose improvements upstream. Task types with their own checks, review mode and artifact storage are a separate planned change and are not covered here. Spend for image or video generation services is the owner's decision, not a setting of a domain harness. The program that builds, validates and activates a release is the hb installed on the reader's machine; each release records that version and revision as `builder` in `release.json`. A base tag supplies only its profile, components, workflows, checks and policy text.
 
@@ -1565,6 +1587,10 @@ Its `harness.json` extends the builder by a git reference, which [Making it your
 8. **Undo with `hb rollback`.** The previous installed release becomes active. `harness.json` and `harness.lock.json` stay as they were; inspect their changes and the rest of the working tree before deciding what to keep.
 
 **The worked example.** The `2d-game` example was built outside this repository, in scratch folders with their own Archon homes, and checked with the builder tag `v0.12.38`, which is the `harness.json` version at the tested commit, and the domain release `2d-game-demo-0.1.0`. It ran a local check, then an install by git reference from a local bare repository, then an update to a second builder tag and a rollback. Its files are not part of this repository.
+
+### Licences in a release
+
+Every built release carries `LICENSES.md`: Hornbook's own LICENSE text first, then the id, pin, licence id and upstream licence text of each component it copies from a git source. The texts also sit under `licenses/<component>/` in the release (the build looks in the component's root, then in its repository root), and activation copies the manifest to `.harness/LICENSES.md`, which `hb verify` reports like any owned file. Neither is part of the release content hash. A copied component with no licence file, or whose licence is not MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause or ISC, stops the build and names the component; to accept it anyway, put `licenseDecision` with your reason on its entry in `harness.json`, and the reason is written into `LICENSES.md`. A component that declares no `license` takes the one the builder detects (MIT or Apache-2.0 only), so declare any other id in the profile. `node src/licences.mjs` regenerates THIRD-PARTY-NOTICES.md in the Hornbook source.
 
 ## What it does not promise
 

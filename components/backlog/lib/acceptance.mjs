@@ -1,8 +1,8 @@
 // What a task page shows of its owner's acceptance: the ticked criteria and Definition of Done items and one fenced
 // record in the Final Summary. Both are derived from the receipts and sit outside the task version, so writing them
 // changes no version and drops no approval.
-import { CHECKLIST, SECTIONS, parseTask, taskVersion } from './format.mjs';
-import { countedReceipts, delegated, withOwner } from './state.mjs';
+import { CHECKLIST, SECTIONS } from './format.mjs';
+import { countedReceipts, delegated, versionAt, withOwner } from './state.mjs';
 
 const TICKED = ['acceptance', 'dod'];
 const SUMMARY = SECTIONS.summary.marker;
@@ -29,21 +29,6 @@ function binds(model, t, r) {
   if (r.taskVersion !== undefined) return r.taskVersion === t.version;
   if (model.children.has(t.id)) return false;
   return versionAt(model, r.commit, t.id) === t.version;
-}
-
-// Task versions of one ledger commit, read once per commit through the model's snapshot cache. Null when unknown.
-const versionsOf = new Map();
-function versionAt(model, commit, id) {
-  if (!commit) return null;
-  if (!versionsOf.has(commit)) {
-    const versions = new Map();
-    for (const [p, , c] of model.history(commit).files) {
-      if (!/^tasks\/[^/]+\.md$/.test(p)) continue;
-      try { const task = parseTask(c); versions.set(task.meta.id, taskVersion(task)); } catch { /* not a task file */ }
-    }
-    versionsOf.set(commit, versions);
-  }
-  return versionsOf.get(commit).get(id) ?? null;
 }
 
 // The record of an accepted task, as lines: who accepted and by which delegation, the decision, the version it names,

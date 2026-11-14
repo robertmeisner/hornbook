@@ -241,6 +241,22 @@ describe('ledger cache', () => {
   });
 });
 
+test('one command keeps at most 3 snapshots in memory, and blobs() reads the held ones, not the newest file again (DH-811)', () => {
+  const common = tmp();
+  const id = (n) => n.toString(16).padStart(40, '0');
+  const snap = (n) => ({ commit: id(n), files: [[`f${n}`, id(100 + n), `text ${n}`]], order: [] });
+  const cache = openCache(common, 'bounded');
+  for (let n = 1; n <= 5; n++) cache.putSnapshot(snap(n));
+  const dir = path.join(common, 'hb/cache/bounded');
+  for (const f of fs.readdirSync(dir).filter((f) => f.startsWith('snapshot-'))) fs.rmSync(path.join(dir, f));
+  assert.deepEqual([1, 2, 3, 4, 5].map((n) => !!cache.snapshot(id(n))), [false, false, true, true, true]);
+  assert.deepEqual([...cache.blobs(id(5))].map(([, text]) => text), ['text 3', 'text 4']);
+  // A command with nothing in memory reads the newest file once.
+  cache.putSnapshot(snap(6));
+  const fresh = openCache(common, 'bounded');
+  assert.deepEqual([...fresh.blobs(id(7))].map(([, text]) => text), ['text 6']);
+});
+
 test('merge-base answers survive reopening and malformed answers miss', () => {
   const common = tmp();
   const a = 'a'.repeat(40), b = 'b'.repeat(40);

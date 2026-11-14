@@ -44,7 +44,9 @@ async function checkLedger(project, active, candidate) {
       model.refs = new Map(refs);
       model.commit = commit;
       model.ask = reader.state.asker(project);
-      model.history = (at) => reader.ledger.readLedger(project, at, null);
+      // A reader that exports a point reader reads old commits through its own; an older one gets whole snapshots.
+      if (typeof reader.ledger.pointReader === 'function') model.point = reader.ledger.pointReader(project);
+      else model.history = (at) => reader.ledger.readLedger(project, at, null);
       const memo = new Map();
       return new Map([...model.tasks.keys()].map((id) => {
         const stage = reader.state.deriveTask(model, id, { repo: project, memo }).stage;

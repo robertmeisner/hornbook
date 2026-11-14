@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import { lockFingerprint, resolveComponent } from './resolve.mjs';
 import { parseGitRef } from './manifest.mjs';
 import { GUIDE_DIR } from './guide.mjs';
+import { isLicenceFile } from './licences.mjs';
 import { pathToFileURL } from 'node:url';
 
 const execFileAsync = (command, args, options) => new Promise((resolve, reject) => {
@@ -119,7 +120,7 @@ async function rebuildCandidate({ root, source, parentProject, candidate, manife
   const rebuilt = JSON.parse(await fs.readFile(path.join(result.dir, 'release.json'), 'utf8'));
   const rebuiltLock = JSON.parse(await fs.readFile(path.join(result.dir, 'harness.lock.json'), 'utf8'));
   const builtInGuide = rebuilt.skills?.['hb-guide'] && !rebuilt.skills['hb-guide'].component;
-  const files = walk(result.dir).filter(f => f !== 'release.json' && f !== 'harness.lock.json' && !(builtInGuide && f.startsWith(GUIDE_DIR)));
+  const files = walk(result.dir).filter(f => f !== 'release.json' && f !== 'harness.lock.json' && !isLicenceFile(f) && !(builtInGuide && f.startsWith(GUIDE_DIR)));
   const guide = path.join(GUIDE_DIR, 'SKILL.md');
   const normalizeGuide = text => text.replace(/(### Project checks\n\n)([\s\S]*?)(\n### Backlog and task roles)/, (_, before, checks, after) => before + checks.trimEnd().split('\n').sort().join('\n') + '\n' + after);
   let guideMatches = true;
@@ -267,7 +268,7 @@ export async function setupSandbox({ candidate, source, fixture, scenario, arm, 
       throw new Error('sandbox: candidate lock fingerprint mismatch');
     }
     const builtInGuide = release.skills?.['hb-guide'] && !release.skills['hb-guide'].component;
-    const files = walk(candidate).filter(f => f !== 'release.json' && f !== 'harness.lock.json' && !(builtInGuide && f.startsWith(GUIDE_DIR)));
+    const files = walk(candidate).filter(f => f !== 'release.json' && f !== 'harness.lock.json' && !isLicenceFile(f) && !(builtInGuide && f.startsWith(GUIDE_DIR)));
     if (treeHash(candidate, files) !== release.content) throw new Error('sandbox: candidate release content mismatch');
     let sourceIdentity;
     try {

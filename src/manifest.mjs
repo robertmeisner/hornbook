@@ -199,6 +199,7 @@ export function validate(m) {
     for (const [file, patch] of Object.entries(c.overlay ?? {})) {
       if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) fail(`${id}: overlay.${file} must be an object patch`);
     }
+    if (c.licenseDecision !== undefined && !(typeof c.licenseDecision === 'string' && c.licenseDecision.trim())) fail(`${id}: licenseDecision must be a reason string`);
     if (c.source.commit !== undefined) {
       if (c.source.type !== 'git') fail(`${id}: commit is for a git source`);
       if (c.source.constraint !== undefined) fail(`${id}: constraint and commit both pin one source; keep one`);

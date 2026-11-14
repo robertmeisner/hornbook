@@ -6,6 +6,19 @@
   "bin": {
     "hb": "bin/hb.mjs"
   },
+  "files": [
+    "bin",
+    "src",
+    "components",
+    "profiles",
+    "model-sets",
+    "docs/guide.md",
+    "docs/agent-guide.md",
+    "docs/model-guidance.json",
+    "LICENSE",
+    "THIRD-PARTY-NOTICES.md",
+    "TRADEMARKS.md"
+  ],
   "engines": {
     "node": ">=22"
   },

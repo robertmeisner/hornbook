@@ -8,6 +8,7 @@ import { LIMITS_FILE, resolveLimits } from './limits.mjs';
 import { MODELS_FILE, applyModels, parseNodes, readModelSet, readModels, resolveModels, writeEffortHints } from './models.mjs';
 import { JEV_MARKER, SETTINGS_FILE } from './project.mjs';
 import { GUIDE_DIR, readGuideSources, renderGuide, sameGuide } from './guide.mjs';
+import { LICENCE_DIR, LICENCE_MANIFEST, collectLicences, isLicenceFile, readOwnLicence, renderLicenseManifest } from './licences.mjs';
 import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, treeHash, walk, writeFile, writeJson } from './util.mjs';
 
 // The builder's identity lives in identity.mjs, which every command asks cheaply; build and activation import it here.
@@ -700,6 +701,10 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   if (manifest.taskRunLimit !== undefined) writeJson(path.join(tmp, 'task-run-limit.json'), manifest.taskRunLimit);
 
   const content = treeHash(tmp, walk(tmp).filter((f) => !f.startsWith(GUIDE_DIR)));
+  // After the hash, like the guide: the licence files are not release content (isLicenceFile), so older releases still rebuild to their content.
+  const licences = collectLicences(manifest, lock);
+  for (const l of licences) if (l.text !== null) writeFile(path.join(tmp, LICENCE_DIR, l.id, l.file), l.text);
+  writeFile(path.join(tmp, LICENCE_MANIFEST), renderLicenseManifest(readOwnLicence(), licences));
   writeJson(path.join(tmp, LOCK), lock);
   const costsFile = path.join(builderRoot, 'docs/costs.md');
   const estimate = estimateFromCosts(exists(costsFile) ? fs.readFileSync(costsFile, 'utf8') : '');

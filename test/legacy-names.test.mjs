@@ -139,6 +139,8 @@ test('baseline release remains installed, activates, rolls back and verifies run
   for (const skill of lock.components.ds.include) {
     fs.cpSync(path.join(clone, '.agents/skills', skill), path.join(ds, 'skills', skill), { recursive: true });
   }
+  // The ds licence sits at the repository root, outside the pinned skills path; the baseline install does not carry it, and the build now refuses a copied component without one.
+  writeFile(path.join(ds, 'LICENSE'), 'MIT License\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software.\n');
   writeFile(path.join(ds, '.hb-complete'), '');
   execFileSync(process.execPath, ['bin/hb.mjs', 'build'], { cwd: clone, encoding: 'utf8', stdio: 'pipe', windowsHide: true });
   assert.equal(git(clone, 'diff', '--', 'harness.json', 'profiles/default/harness.json'), '');

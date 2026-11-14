@@ -35,6 +35,9 @@ test('without an integration.allow entry the checks run but the update is refuse
   assert.deepEqual([j.refusal.code, j.refusal.kind, j.refusal.from, j.permissionAtLaunch.ok], ['permission', 'retry', 'checked', false]);
   assert.match(j.refusal.message, /has no integration\.allow/);
   assert.equal(st.checksRun(), 1);
+  // The retry meets the same refusal and reuses the passed checks instead of running them again (DH-697).
+  assert.equal(await refusal(check(p, j.run)), 'permission');
+  assert.equal(st.checksRun(), 1);
   assert.equal(j.intent, null);
   assert.equal(originMain(p), before);
   assert.equal(verifies(p).length, 0);
@@ -87,9 +90,14 @@ test('a DH-2-like batch whose merged patch differs needs a covering recheck and 
   assert.equal(await refusal(integrate(p)), 'range-differs');
   const run = journalFiles(p)[0].replace('.json', '');
   const j = journal(p, run);
+  // The recheck is asked for before the checks are spent on the candidate (DH-697).
+  assert.equal(st.checksRun(), 0);
+  assert.deepEqual([j.refusal.from, j.hostChecks], ['prepared', []]);
   assert.match(j.refusal.message, /differs from the reviewed one and has no recheck/);
   const candidate = git(p.project, 'rev-parse', `refs/hb/integrate/${run}`);
   assert.equal(candidate, j.candidate);
+  assert.ok(j.refusal.message.includes(candidate));
+  assert.match(j.refusal.message, /hb task record DH-1 recheck --file/);
   const t = tmp();
   task(p.project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'r.json', { subject: 'code', head: candidate, findings: [{ id: 'F1', severity: 'should', text: 'check the merged context' }] })], { as: 'claude:reviewer' });
   assert.equal(await refusal(check(p, run)), 'range-differs');
@@ -102,7 +110,7 @@ test('a DH-2-like batch whose merged patch differs needs a covering recheck and 
   const r = await check(p, run);
   assert.equal(r.recorded.status, 'ACCEPTANCE');
   assert.equal(originMain(p), candidate);
-  assert.equal(st.checksRun(), 4);
+  assert.equal(st.checksRun(), 1);
   assert.equal(verifies(p).length, 1);
 });
 

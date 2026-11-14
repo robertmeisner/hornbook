@@ -194,7 +194,7 @@ test('panel: status line, blocks in order, empty blocks out, table and line form
   assert.match(text, /### Next\n- DH-7 — /);
   assert.doesNotMatch(text, /### Next\n\| ID/);
   // Done has one item and is a line.
-  assert.match(text, /### Done\n- DH-1 — accepted: 120\/123 tests, rel-ds\n/);
+  assert.match(text, /### Done\n- DH-1 — accepted: 120\/123 tests recorded in verify receipt, release used for verification: rel-ds\n/);
 });
 
 test('needs you: a material question and a PO approval, in ordinal order', async () => {
@@ -203,7 +203,7 @@ test('needs you: a material question and a PO approval, in ordinal order', async
   assert.deepEqual(needsYou, [
     { id: 'DH-2', outcome: 'Acceptance', result: 'Task 2' },
     { id: 'DH-3', outcome: 'PO approval', result: 'Task 3' },
-    { id: 'DH-4', outcome: 'Decision', result: 'Which path should ship first?' },
+    { id: 'DH-4', outcome: 'Decision', result: "Which path should ship first? — write the decision on the question's line in the task file under backlog/tasks/ in the backlog checkout, tick it and run hb task save DH-4 --as the owner or PO; no new version is made" },
   ]);
 });
 
@@ -211,7 +211,26 @@ test('done: the verify receipt the acceptance binds supplies the count and the r
   const { project } = readOnlyFixture();
   const { done } = await panel(project);
   assert.equal(done.length, 1);
-  assert.deepEqual(done[0], { id: 'DH-1', outcome: 'accepted', result: '120/123 tests, rel-ds' });
+  assert.deepEqual(done[0], { id: 'DH-1', outcome: 'accepted', result: '120/123 tests recorded in verify receipt, release used for verification: rel-ds' });
+});
+
+test('done: a missing bound verify does not borrow other evidence', async () => {
+  const { project } = fixture();
+  const acceptance = task(project, ['history', '--task', 'DH-1', '--json', '--no-fetch']).history.find((r) => r.type === 'owner-decision');
+  const file = path.join(project, 'backlog', acceptance.receipt);
+  const receipt = read(file);
+  receipt.verify = 'receipts/DH-1/missing.json';
+  receipt.channel = '123 tests, 120 pass';
+  fs.writeFileSync(file, JSON.stringify(receipt));
+  const migrated = path.join(path.dirname(file), '20261107T160000000Z-migrated-00000000.json');
+  fs.writeFileSync(migrated, JSON.stringify({ ...receipt, type: 'migrated', legacyStage: 'DONE', history: 'historical migration', actor: { ...receipt.actor, id: 'claude:coord', kind: 'agent', host: 'claude' }, role: 'coordinator' }));
+  git(path.join(project, 'backlog'), 'add', acceptance.receipt, path.relative(path.join(project, 'backlog'), migrated));
+  git(path.join(project, 'backlog'), 'commit', '-qm', 'fixture with missing bound verify');
+  git(path.join(project, 'backlog'), 'push', '-q', 'origin', 'HEAD:refs/heads/hb/backlog');
+  const data = await panel(project);
+  const result = 'test count not recorded in verify receipt, release used for verification: not recorded';
+  assert.deepEqual(data.done[0], { id: 'DH-1', outcome: 'accepted', result });
+  assert.ok(render(data).includes(`DH-1 — accepted: ${result}`));
 });
 
 test('done: an acceptance whose verify names no count, newest acceptance first', async () => {
@@ -221,7 +240,7 @@ test('done: an acceptance whose verify names no count, newest acceptance first',
   const { done } = await panel(project);
   assert.deepEqual(done.map((d) => d.id), ['DH-2', 'DH-1']);
   // The verify was recorded before this project had an active release, so its harness says unknown.
-  assert.deepEqual(done[0], { id: 'DH-2', outcome: 'accepted', result: 'tests not recorded, unknown' });
+  assert.deepEqual(done[0], { id: 'DH-2', outcome: 'accepted', result: 'test count not recorded in verify receipt, release used for verification: unknown' });
 });
 
 test('done: a parsed count with no release names the release as not recorded', async () => {
@@ -239,7 +258,7 @@ test('done: a parsed count with no release names the release as not recorded', a
   task(project, ['accept', 'DH-2', '--channel', 'chat: accepted'], { as: 'human:robert' });
   } finally { mock.timers.reset(); }
   const { done } = await panel(project);
-  assert.deepEqual(done[0], { id: 'DH-2', outcome: 'accepted', result: '8/9 tests, release not recorded' });
+  assert.deepEqual(done[0], { id: 'DH-2', outcome: 'accepted', result: '8/9 tests recorded in verify receipt, release used for verification: not recorded' });
 });
 
 test('running: runs in flight for this checkout newest first, then claims with elapsed time', async () => {

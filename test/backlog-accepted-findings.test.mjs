@@ -128,6 +128,86 @@ test('integration coverage supersedes branch repair for acceptance, including le
 });
 
 
+// hornbook issue 82: a task already integrated when a task-branch recheck's finding was accepted. The repair lands on
+// the integration branch, so repeated task-branch rechecks cannot close it; only an independent recheck at the repaired
+// integration head does, and a fresh verify covering that head then reaches acceptance.
+test('an integration-head recheck closes a branch-raised accepted finding (issue 82)', () => {
+  const { project } = fixtures.claimed();
+  const t = tmp();
+  const state = () => task(project, ['status', 'DH-1', '--json']);
+  const mentions = (pattern) => pattern.test(JSON.stringify(state().gates));
+  const base = state().batchBaseline;
+  const reviewHead = commitOnTaskBranch(project, 'DH-1');
+  task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(t, 'review.json', { base, head: reviewHead, findings: [] })], { as: 'claude:reviewer' });
+  const sourceHead = commitOnTaskBranch(project, 'DH-1');
+  task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'finding.json', { subject: 'code', head: sourceHead, findings: [{ id: 'F1', severity: 'blocker', text: 'broken' }] })], { as: 'claude:reviewer' });
+  const source = task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'recheck').at(-1).receipt;
+  task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(t, 'accepted.json', { subject: 'code', dispositions: [{ receipt: source, finding: 'F1', disposition: 'accepted' }] })], { as: 'claude:coord' });
+  assert.ok(mentions(/accepted findings need independent repair evidence/), 'a finding with no coverage entry still blocks');
+  // Coverage at the source head or an earlier commit is refused at recording time.
+  const refused = (head, name) => task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, `${name}.json`, { subject: 'code', head, findings: [], coverage: [{ receipt: source, finding: 'F1', result: 'resolved' }] })], { as: 'claude:reviewer', fail: true });
+  assert.match(refused(sourceHead, 'source-head'), /cannot prove newer descendant head/);
+  assert.match(refused(base, 'earlier'), /cannot prove newer descendant head/);
+  const recheck = (head, result, as = 'claude:reviewer', name = `${result}-${head.slice(0, 8)}`) => task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, `${name}.json`, { subject: 'code', head, findings: [], coverage: [{ receipt: source, finding: 'F1', result }] })], { as, fail: as === 'codex:w1' });
+  // The reported loop: repeated task-branch rechecks keep recording the finding unresolved.
+  recheck(commitOnTaskBranch(project, 'DH-1'), 'unresolved');
+  const reviewedHead = commitOnTaskBranch(project, 'DH-1');
+  recheck(reviewedHead, 'unresolved');
+  assert.equal(state().stage, 'REVIEW');
+  assert.ok(mentions(/accepted findings need independent repair evidence/));
+  // The task was already integrated, so the coordinator repairs it on the integration branch.
+  git(project, 'checkout', '-q', 'main');
+  const before = git(project, 'rev-parse', 'HEAD');
+  git(project, 'merge', '-q', '--no-ff', '-m', 'integrate', 'origin/hb/task/DH-1');
+  git(project, 'push', '-q', 'origin', 'main');
+  const integrated = git(project, 'rev-parse', 'HEAD');
+  fs.writeFileSync(path.join(project, 'repair.txt'), 'repair\n');
+  git(project, 'add', 'repair.txt');
+  git(project, 'commit', '-qm', 'repair on integration');
+  git(project, 'push', '-q', 'origin', 'main');
+  const repaired = git(project, 'rev-parse', 'HEAD');
+  assert.ok(mentions(/accepted findings need independent repair evidence/), 'the integration repair alone closes nothing');
+  // A recheck at a head on neither the task branch nor the integration branch does not close it.
+  git(project, 'checkout', '-q', '-b', 'scratch', repaired);
+  fs.writeFileSync(path.join(project, 'scratch.txt'), 'scratch\n');
+  git(project, 'add', 'scratch.txt');
+  git(project, 'commit', '-qm', 'repair off to the side');
+  recheck(git(project, 'rev-parse', 'HEAD'), 'resolved', 'claude:reviewer', 'off-branch');
+  assert.ok(mentions(/accepted findings need independent repair evidence/), 'a head off the integration branch closes nothing');
+  git(project, 'checkout', '-q', 'main');
+  // Coverage authored by an implementer is still refused at recording time.
+  assert.match(recheck(repaired, 'resolved', 'codex:w1', 'implementer'), /independent/);
+  // Only the independent recheck at the repaired integration head closes it.
+  recheck(repaired, 'resolved');
+  const closed = state();
+  assert.equal(closed.stage, 'VERIFY');
+  assert.doesNotMatch(JSON.stringify(closed.gates), /accepted findings need independent repair evidence/);
+  const repair = closed.repairs.find((r) => r.receipt === source && r.finding === 'F1').repair;
+  assert.equal(repair.head, repaired);
+  assert.equal(JSON.parse(git(project, 'show', `origin/hb/backlog:${repair.receipt}`)).actor.id, 'claude:reviewer');
+  // A verify whose integrated head does not contain the repaired head does not reach acceptance.
+  task(project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(t, 'early-verify.json', { integrated, integration: 'main', range: { base: before, head: integrated }, reviewedHead, checks: [] })], { as: 'claude:coord' });
+  assert.equal(state().stage, 'VERIFY');
+  assert.ok(mentions(/verify must cover repaired head/));
+  // A fresh verify whose integrated head contains the repaired head does.
+  fs.writeFileSync(path.join(project, 'after.txt'), 'after\n');
+  git(project, 'add', 'after.txt');
+  git(project, 'commit', '-qm', 'later integration work');
+  git(project, 'push', '-q', 'origin', 'main');
+  const after = git(project, 'rev-parse', 'HEAD');
+  task(project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(t, 'verify.json', { integrated: after, integration: 'main', range: { base: before, head: repaired }, reviewedHead, checks: [] })], { as: 'claude:coord' });
+  assert.equal(state().stage, 'ACCEPTANCE');
+  task(project, ['accept', 'DH-1', '--channel', 'chat: accepted'], { as: 'human:robert' });
+  assert.equal(state().stage, 'DONE');
+  // The ledger alone reaches the same stage, so a later finished release keeps the work.
+  const history = task(project, ['history', '--task', 'DH-1', '--json']).history;
+  const names = git(project, 'ls-tree', '-r', '--name-only', 'origin/hb/backlog').split('\n');
+  const files = new Map(names.map((name) => [name, git(project, 'show', `origin/hb/backlog:${name}`)]));
+  const order = new Map(history.map((r, index) => [r.receipt, { index }]));
+  assert.equal(deriveTask(buildModel(files, order), 'DH-1', { repo: null, ledgerOnly: true }).stage, 'DONE');
+  assert.equal(JSON.parse(run(project, ['release', 'DH-1', '--reason', 'finished', '--json'], { as: 'claude:coord' }).stdout).finished, true);
+});
+
 test('successive branch repairs stay finished without Git', () => {
   const { project } = fixtures.claimed();
   const t = tmp();

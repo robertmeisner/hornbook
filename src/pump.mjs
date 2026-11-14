@@ -1,0 +1,334 @@
+// hb pump: keeps a project's build and groom places full between a coordinator's decisions. Each cycle it records the
+// runs that ended, starts the adjudication of a groom that passed, starts builds of READY tasks and grooms of tasks in
+// refining, and prints one line per action. What only a coordinator may decide (confirming an adjudication, approving
+// READY, integrating, accepting) is never done here: each is printed once as a line beginning NEEDS COORDINATOR. The one
+// exception is opt-in: under the ledger setting pumpConfirm, the task's PO confirms an adjudication that rejects every
+// finding and records READY.
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { commonDir } from '../components/backlog/lib/cache.mjs';
+import { ACTIVE, archonJson, gone, taskScript } from './archon.mjs';
+import { run } from './util.mjs';
+
+const HB = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
+const TASK_ID = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
+const STATUSES = [...ACTIVE, 'paused', 'completed', 'failed', 'cancelled'];
+// Checking one of these records receipts and decides nothing. An integration run is finished by its check, which
+// updates the integration branch, so that check stays with the coordinator.
+const RECORDED = ['harness-task', 'harness-groom', 'harness-adjudicate', 'harness-recheck'];
+// shortcut: a run that ended more than a day ago is left to the coordinator, so the first pump in an old project does
+// not record its whole history; make it an option when a project needs another window.
+const RECENT_MS = 24 * 60 * 60 * 1000;
+const GROOMS = 2;
+const CYCLES = 360;
+
+const norm = (p) => { const s = path.resolve(String(p)).replaceAll('\\', '/'); return process.platform === 'win32' ? s.toLowerCase() : s; };
+
+// The task a run message names: hb writes "Backlog task <id> ..." for a build and "<id> ..." for every other task run.
+export function taskOf(message) {
+  const words = String(message ?? '').trim().split(/\s+/);
+  const id = words[0] === 'Backlog' && words[1] === 'task' ? words[2] : words[0];
+  return TASK_ID.test(id ?? '') ? id : null;
+}
+
+// The repository a folder belongs to: its Git common directory, which every linked worktree shares; null when the
+// folder is not a checkout's top folder.
+function repositoryOf(dir) {
+  const common = commonDir(String(dir));
+  if (!common) return null;
+  try { return norm(fs.realpathSync(common)); } catch { return norm(common); }
+}
+
+// This project's runs. As everywhere in hb, a run belongs to the project whose folder Archon listed it for: the list
+// is the complete, project-scoped one. A run is dropped only when its recorded source is a checkout of another
+// repository; the project and the source may each be the main checkout or any linked worktree. A run shown as running
+// whose owner process on this machine is gone is stale, not live. A run with a status this code does not know stops
+// the count, because a place could then be filled twice.
+export function projectRuns(runs, project, { isGone = gone, host = os.hostname() } = {}) {
+  const own = repositoryOf(project);
+  const repositories = new Map();
+  const foreign = (origin) => {
+    if (!origin || !own) return false;
+    if (!repositories.has(origin)) repositories.set(origin, repositoryOf(origin));
+    return repositories.get(origin) !== null && repositories.get(origin) !== own;
+  };
+  const out = [];
+  for (const r of runs) {
+    if (foreign(r?.metadata?.workflow_source?.origin)) continue;
+    if (typeof r?.id !== 'string' || typeof r.workflow_name !== 'string' || !STATUSES.includes(r.status)) throw new Error(`Archon lists a run this pump cannot read (${r?.id ?? 'no id'}, status ${r?.status ?? 'none'})`);
+    const owner = r.metadata?.execution_owner;
+    const stale = r.status === 'running' && owner?.host === host && isGone(owner.pid);
+    out.push({ id: r.id, workflow: r.workflow_name, task: taskOf(r.user_message), status: r.status, stale, live: ACTIVE.includes(r.status) && !stale,
+      started: Date.parse(r.started_at) || 0, ended: Date.parse(r.completed_at ?? r.started_at) || 0 });
+  }
+  return out;
+}
+
+// One cycle. io supplies the facts and the actions, so the decisions here are tested with fakes:
+//   runs() -> projectRuns(...)            recorded() -> Map(run id -> 'passed' | 'blocked')
+//   check(runId) -> the summary of hb run --check    start(workflow, task) -> { run } | { noWork } | { error }
+//   propose(n) -> { ids, free }: up to n READY tasks hb task next would claim, and the ledger's free places
+//   claim(id) -> claims the task for the actor    roles(id) -> { coordinator, po } of the task
+//   refining() -> [{ id, condition }] in the ledger's order    brief() -> the ledger's brief
+// memo lasts for the life of one pump, so a line is said once and a failed start is not repeated every cycle.
+export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said: new Set(), tried: new Set() }, now = Date.now() }) {
+  const need = (key, text) => { if (!memo.said.has(key)) { memo.said.add(key); say(`NEEDS COORDINATOR: ${text}`); } };
+  const once = (key) => !memo.tried.has(key) && !!memo.tried.add(key);
+  // The pump acts on a task only as its coordinator or PO, the rule hb deliver applies to its actor; any other task
+  // is named once and left alone: no run of it is recorded, and it is not claimed, groomed or adjudicated here.
+  const mine = (id, what) => {
+    let roles = (memo.roles ??= new Map()).get(id);
+    if (!roles) { try { roles = io.roles(id); } catch { roles = {}; } }
+    memo.roles.set(id, roles);
+    if ([roles?.coordinator, roles?.po, ...(roles?.coordinators ?? [])].includes(actor)) return true;
+    need(`roles:${id}`, `${id} has coordinator ${roles?.coordinator || 'none'} and PO ${roles?.po || 'none'}; ${actor} is neither, so this pump leaves ${what} to them`);
+    return false;
+  };
+  let runs;
+  try { runs = io.runs(); } catch (e) {
+    say(`cannot count this project's runs (${e.message}); nothing recorded or started in this cycle`);
+    return { builds: null, grooms: null };
+  }
+  const recorded = io.recorded();
+  const of = (r) => (r.task ? ` of ${r.task}` : '');
+
+  // (a) Record what ended.
+  for (const r of runs) {
+    if (r.stale) need(`stale:${r.id}`, `run ${r.id}${of(r)} is shown as running but its process is gone; end it with hb run --cancel ${r.id}, or continue a build with hb run --resume ${r.id} --as ${actor}`);
+    if (r.status === 'paused') need(`paused:${r.id}`, `run ${r.id}${of(r)} is paused; open it in hb ui, then run hb run --check ${r.id} --as ${actor}`);
+    if (!['completed', 'failed'].includes(r.status) || recorded.has(r.id) || now - r.ended > RECENT_MS) continue;
+    if (r.workflow === 'harness-integrate') need(`integrate:${r.id}`, `integration run ${r.id}${of(r)} ended; finish it with hb run --check ${r.id} --as ${actor}`);
+    if (!RECORDED.includes(r.workflow) || !once(`check:${r.id}`)) continue;
+    if (r.task && !mine(r.task, `run ${r.id}`)) continue;
+    let out;
+    try { out = await io.check(r.id); } catch (e) { need(`check:${r.id}`, `run ${r.id}${of(r)} ended but could not be recorded: ${e.message}`); continue; }
+    if (out?.verdict === 'running') { memo.tried.delete(`check:${r.id}`); continue; }
+    const settled = ['passed', 'blocked'].includes(out?.verdict);
+    if (settled) recorded.set(r.id, out.verdict);
+    say(`${settled ? 'recorded' : 'checked'} ${r.task ?? 'run'} ${r.workflow} ${r.id.slice(0, 8)}: ${out?.verdict ?? 'no verdict'}${out?.problems?.length ? ` (${String(out.problems[0]).slice(0, 200)})` : ''}`);
+  }
+
+  const live = (workflow) => runs.filter((r) => r.live && r.workflow === workflow);
+  const busy = (task) => runs.some((r) => r.live && r.task === task);
+  // A cancelled run produced nothing, so it does not count as a task's last groom or adjudication.
+  const last = (workflow, task) => runs.filter((r) => r.workflow === workflow && r.task === task && r.status !== 'cancelled').sort((a, b) => b.started - a.started)[0] ?? null;
+  const started = async (what, workflow, task) => {
+    const s = await io.start(workflow, task);
+    if (s?.run) {
+      say(`${what} of ${task} started: run ${s.run}`);
+      runs.push({ id: s.run, workflow, task, status: 'running', live: true, stale: false, started: now, ended: now });
+      return true;
+    }
+    if (!s?.noWork) need(`start:${workflow}:${task}`, `the ${what} of ${task} did not start: ${String(s?.error ?? 'no reason given').slice(0, 300)}`);
+    return false;
+  };
+
+  // The decisions only a coordinator may take, from the ledger's own brief, read after the recording above.
+  const brief = io.brief();
+  const holders = new Map((brief.claims ?? []).map((c) => [c.task, c.actor?.id ?? null]));
+  const waits = new Set();
+  for (const d of brief.decisions ?? []) {
+    if (d.kind !== 'acceptance') waits.add(d.task);
+    need(`${d.kind}:${d.task}`, d.kind === 'po-approval' ? `approve READY for ${d.task}: hb task ready ${d.task} --channel "<approval>" --as <po>`
+      : d.kind === 'acceptance' ? `${d.task} waits for acceptance: ${d.text}` : `${d.task} has an open question for the owner: ${d.text}`);
+  }
+  for (const n of brief.next ?? []) {
+    if (!['IMPLEMENTING', 'REVIEW', 'VERIFY'].includes(n.stage) || busy(n.id)) continue;
+    // Another actor's claimed work is that actor's to run.
+    if (n.stage === 'IMPLEMENTING' && holders.has(n.id) && holders.get(n.id) !== actor) continue;
+    const build = n.stage === 'IMPLEMENTING' ? last('harness-task', n.id) : null;
+    need(`${n.stage}:${n.id}:${build?.id ?? ''}`, `${n.id} is ${n.stage}${build ? ` and its last build ${build.id.slice(0, 8)} ended ${recorded.get(build.id) ?? build.status}` : ''}: ${n.action}`);
+  }
+
+  // Under the ledger setting pumpConfirm, an adjudication that accepts and defers no finding needs no judgement: when
+  // this pump's actor is the task's PO or a PO delegate the PO recorded, it confirms the proposal by its digest and
+  // records READY on the version the adjudication weighed. True when done; otherwise why not, or false when the setting
+  // is off or this adjudication was tried before. Both writes refuse on their own if the task version moved.
+  const confirmed = async (id, run) => {
+    if (brief.pumpConfirm !== true) return false;
+    if (memo.tried.has(`confirmed:${run.id}`)) return true;
+    if (!once(`confirm:${run.id}`)) return false;
+    let roles;
+    try { roles = io.roles(id); } catch (e) { return `its roles could not be read: ${e.message}`; }
+    const delegate = (brief.delegations ?? []).some((d) => d.role === 'po' && d.delegate === actor && (d.scope === '*' || d.scope === id) && d.actor === roles?.po && String(d.actor).startsWith('human:'));
+    if (roles?.po !== actor && !delegate) return `${actor} is neither the PO of ${id} (${roles?.po || 'none'}) nor a PO delegate it recorded`;
+    let out;
+    try { out = await io.check(run.id); } catch (e) { return `it could not be read: ${e.message}`; }
+    let proposal;
+    try { proposal = JSON.parse(out?.proposal?.text); } catch { return 'it has no readable proposal'; }
+    const findings = Array.isArray(proposal?.findings) ? proposal.findings : [];
+    if (out.verdict !== 'passed' || proposal.subject !== 'task' || !findings.length) return 'it has no passed proposal on task findings';
+    const kept = findings.filter((f) => f?.disposition !== 'rejected');
+    if (kept.length) return `it ${[...new Set(kept.map((f) => f?.disposition))].join(' and ')} ${kept.length} of ${findings.length} findings, which needs judgement`;
+    if (proposal.taskVersion !== roles.version) return `${id} changed since the adjudication weighed it`;
+    try { await io.confirm(run.id, out.proposal.digest); } catch (e) { return `its confirmation was refused: ${e.message}`; }
+    const channel = `confirmed by hb pump under the ledger setting pumpConfirm: adjudication run ${run.id} rejects all ${findings.length} findings and accepts or defers none (proposal sha256 ${out.proposal.digest}); READY recorded by ${actor} as the PO of ${id} or a PO delegate it recorded`;
+    try { io.ready(id, proposal.taskVersion, channel); } catch (e) { return `the adjudication is confirmed, but READY was refused: ${e.message}`; }
+    say(`confirmed adjudication ${run.id.slice(0, 8)} of ${id} (${findings.length} findings rejected, none accepted or deferred) and recorded READY under pumpConfirm`);
+    memo.tried.add(`confirmed:${run.id}`);
+    return true;
+  };
+
+  // (b) A groom that passed is followed by its adjudication; an adjudication that ended waits for the coordinator.
+  const refining = io.refining().filter((t) => !t.condition && !waits.has(t.id));
+  const groomed = new Set();
+  for (const t of refining) {
+    const groom = last('harness-groom', t.id);
+    if (!groom) continue;
+    groomed.add(t.id);
+    if (busy(t.id) || !recorded.has(groom.id)) continue;
+    const adjudication = last('harness-adjudicate', t.id);
+    if (recorded.get(groom.id) !== 'passed') need(`groom:${groom.id}`, `the groom of ${t.id} did not pass (run ${groom.id}); read it with hb run --check ${groom.id} --as ${actor}, fix the cause, then start it again with hb run harness-groom --task ${t.id} --as ${actor}`);
+    else if (adjudication && adjudication.started >= groom.started) {
+      const why = await confirmed(t.id, adjudication);
+      if (why !== true) need(`adjudication:${adjudication.id}`, `the adjudication of ${t.id} ended (run ${adjudication.id}); hb run --check ${adjudication.id} --as ${actor} prints the proposal and its digest, and --digest confirms it; then groom ${t.id} again or approve READY${why ? ` (not confirmed by the pump: ${why})` : ''}`);
+    } else if (once(`adjudicate:${groom.id}`) && mine(t.id, 'its adjudication')) await started('adjudication', 'harness-adjudicate', t.id);
+  }
+
+  // (c) Builds first: claim and start the READY tasks hb task next proposes while a build place is free. With no
+  // build place at all, or when the ledger proposes fewer tasks than it has free places, nothing more is READY to
+  // build, and the grooms are not held back by the builds.
+  let nb = live('harness-task').length, noneReady = builds === 0;
+  if (nb < builds && !memo.tried.has('build-start-failed')) {
+    let proposed = { ids: [], free: 0 };
+    try { proposed = io.propose(builds - nb); } catch (e) { need(`next:${e.message}`, `the next READY tasks could not be read: ${e.message.slice(0, 300)}`); }
+    noneReady = proposed.ids.length < Math.min(builds - nb, proposed.free);
+    for (const id of proposed.ids) {
+      if (!mine(id, 'its build')) continue;
+      try { io.claim(id); } catch (e) { need(`claim:${id}`, `${id} could not be claimed: ${e.message.slice(0, 300)}`); continue; }
+      if (await started('build', 'harness-task', id)) { nb++; continue; }
+      // The task stays claimed. A start that fails may fail for every task, so this pump claims no further task.
+      memo.tried.add('build-start-failed');
+      need(`claimed:${id}`, `${id} stays claimed by ${actor} without a build, and this pump claims no further task; start the build with hb run harness-task --task ${id} --as ${actor}, then start the pump again`);
+      break;
+    }
+  }
+
+  // (d) Grooms: up to the limit, and never more grooms than builds unless nothing is READY to build.
+  let ng = live('harness-groom').length;
+  for (const t of refining) {
+    if (ng >= grooms || !(nb > ng || noneReady)) break;
+    // A task groomed before is not groomed again here: what follows a groom is a coordinator's decision.
+    if (groomed.has(t.id) || busy(t.id) || !once(`groom:${t.id}`) || !mine(t.id, 'its groom')) continue;
+    if (await started('groom', 'harness-groom', t.id)) ng++;
+  }
+  return { builds: nb, grooms: ng };
+}
+
+// One pump per project: a listening socket named after the repository. The system frees it when the process ends, so
+// a killed pump leaves nothing to clear. Resolves to the release function, or rejects when a pump already runs.
+// shortcut: on macOS the socket is a file a killed pump leaves behind; remove the file the refusal names.
+export function pumpLock(project) {
+  const common = commonDir(project);
+  if (!common) return Promise.reject(new Error('cannot identify the project Git common directory; no pump started'));
+  const key = createHash('sha256').update(norm(fs.realpathSync(common))).digest('hex').slice(0, 24);
+  const at = process.platform === 'win32' ? `\\\\.\\pipe\\hb-pump-${key}` : process.platform === 'linux' ? `\0hb-pump-${key}` : path.join(os.tmpdir(), `hb-pump-${key}.sock`);
+  return new Promise((resolve, reject) => {
+    // The holder answers a connection with its process id, so the refusal can name the process to end.
+    const server = net.createServer((socket) => { socket.on('error', () => {}); socket.end(String(process.pid)); });
+    server.once('error', (e) => {
+      if (e.code !== 'EADDRINUSE') return reject(e);
+      let pid = '';
+      const socket = net.createConnection(at);
+      socket.setTimeout(2000, () => socket.destroy());
+      socket.on('data', (d) => { pid += d; });
+      socket.on('error', () => {});
+      socket.on('close', () => reject(new Error(`a pump is already running for this project${/^\d+$/.test(pid) ? ` (process ${pid})` : ''}; one pump per project${at.startsWith('/') ? `; if none runs, remove ${at}` : ''}`)));
+    });
+    server.listen(at, () => { server.unref(); resolve(() => new Promise((done) => server.close(() => done()))); });
+  });
+}
+
+// Every run of this project as projectRuns reads it, from Archon's whole list; throws when the list is not whole.
+export function listRuns(project) {
+  for (let limit = 1000; limit <= 100000; limit *= 10) {
+    const res = archonJson(project, ['workflow', 'runs', '--limit', String(limit)]);
+    if (!Array.isArray(res?.runs) || res.scopeFallback === true || !Number.isInteger(res.total) || res.total < res.runs.length) break;
+    if (res.runs.length === res.total) return projectRuns(res.runs, project);
+    if (res.runs.length < limit) break;
+  }
+  throw new Error("Archon's run list for this project is incomplete");
+}
+
+// The facts and actions of a real project. Every run is checked and started through the hb command itself, so a check
+// here is the same code, on the same host snapshot, as hb run --check.
+function projectIo(project, actor) {
+  const hb = (args, timeout) => run(process.execPath, [HB, ...args, '--project', project], { cwd: project, allowFail: true, timeout });
+  const reason = (r) => (r.stderr.trim().split('\n').filter((l) => l.startsWith('hb: ')).pop() ?? (r.stderr.trim().split('\n').pop() || `exited ${r.status}`)).replace(/^hb: /, '');
+  return {
+    runs: () => listRuns(project),
+    recorded() {
+      const out = new Map();
+      let text = '';
+      try { text = fs.readFileSync(path.join(project, '.harness/runs.jsonl'), 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+      for (const line of text.split('\n')) {
+        try { const r = JSON.parse(line); if (r?.run && ['passed', 'blocked'].includes(r.verdict)) out.set(r.run, r.verdict); } catch { /* a blank or partial line */ }
+      }
+      return out;
+    },
+    check(id) {
+      const r = hb(['run', '--check', id, '--as', actor, '--json'], 30 * 60000);
+      try { return JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }
+    },
+    start(workflow, task) {
+      const r = hb(['run', workflow, '--task', task, '--as', actor, ...(workflow === 'harness-adjudicate' ? ['--subject', 'task'] : [])], 10 * 60000);
+      if (!r.ok) return { error: reason(r) };
+      // A started run prints its JSON; a run with nothing to do prints one plain line.
+      try { return { run: JSON.parse(r.stdout).run }; } catch { return { noWork: r.stdout.trim() }; }
+    },
+    propose(n) {
+      const p = taskScript(project, ['next', '--parallel', String(n), '--as', actor, '--no-fetch', '--json']);
+      return { ids: p.tasks.map((t) => t.id), free: p.free };
+    },
+    claim(id) {
+      for (let attempt = 1; ; attempt++) {
+        try { return taskScript(project, ['claim', id, '--as', actor, '--json']); } catch (e) {
+          if (attempt >= 3 || !/contention|push failed/.test(e.message)) throw e;
+        }
+      }
+    },
+    roles: (id) => { const t = taskScript(project, ['show', id, '--no-fetch', '--json']); return { ...t.meta, coordinators: t.coordinators, version: t.version }; },
+    // Confirms an adjudication by the digest of the proposal just read, through hb run --check as a coordinator would.
+    confirm(id, digest) {
+      const r = hb(['run', '--check', id, '--as', actor, '--digest', digest, '--json'], 30 * 60000);
+      let out;
+      try { out = JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }
+      if (!r.ok || !out?.recorded?.receipt) throw new Error(String(out?.problems?.[0] ?? reason(r)));
+      return out;
+    },
+    ready: (id, version, channel) => taskScript(project, ['ready', id, '--channel', channel, '--expect-version', version, '--as', actor, '--json']),
+    // The brief is the cycle's first read of the ledger and fetches it; the list then reads the same snapshot.
+    brief: () => taskScript(project, ['brief', '--json']),
+    refining: () => taskScript(project, ['list', '--status', 'REFINING', '--no-fetch', '--json']).tasks,
+    max: () => taskScript(project, ['next', '--parallel', '1', '--json']).max,
+  };
+}
+
+// Runs the cycles. It ends after its cycle limit and says so; the runs it started keep going without it.
+export async function pump(project, actor, {
+  builds, grooms = GROOMS, cycles = CYCLES, once = false, intervalMs = 60000, io = projectIo(project, actor), lock = pumpLock, env = process.env,
+  say = (line) => console.log(`${new Date().toISOString().slice(11, 19)} ${line}`), sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+} = {}) {
+  // A workflow node performs its own assignment; it starts no runs and claims nothing.
+  if (env.HB_READONLY) throw new Error('hb pump cannot run inside a workflow run (HB_READONLY is set)');
+  if (!/^[a-z]+:\S+$/.test(actor ?? '')) throw new Error('pump needs --as <host>:<name>: the coordinator its claims and runs are recorded as');
+  const release = await lock(project);
+  try {
+    // The ledger's parallel.max is the number of builds unless the command names one.
+    builds ??= io.max();
+    const limit = once ? 1 : cycles;
+    const memo = { said: new Set(), tried: new Set() };
+    say(`pump started for ${limit} cycle${limit === 1 ? '' : 's'} (builds ${builds}, grooms ${grooms})`);
+    let places = { builds: null, grooms: null };
+    for (let c = 1; c <= limit; c++) {
+      try { places = await pumpCycle({ actor, builds, grooms, io, say, memo }); } catch (e) { say(`cycle ${c} stopped: ${e.message}`); }
+      if (c < limit) await sleep(intervalMs);
+    }
+    say(`pump ended after its limit of ${limit} cycle${limit === 1 ? '' : 's'}, with ${places.builds ?? 'unknown'} builds and ${places.grooms ?? 'unknown'} grooms running; start it again or the places will empty`);
+    return places;
+  } finally { await release(); }
+}

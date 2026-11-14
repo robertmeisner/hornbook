@@ -1,0 +1,15 @@
+name: probe-context-resume
+description: A loop node asks to resume an earlier node's context, which Archon 0.13.2 refuses.
+provider: claude
+nodes:
+  - id: seed
+    bash: |
+      set -euo pipefail
+      echo seed
+  - id: looped
+    depends_on: [seed]
+    context: { resume: seed }
+    loop:
+      max_iterations: 2
+      prompt: |
+        Continue from the seed.

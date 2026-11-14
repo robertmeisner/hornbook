@@ -1,5 +1,5 @@
 name: harness-groom
-description: Draft and review a task in bounded rounds; adjudicate, then PO uses hb task ready. Message is the task ID, e.g. "DH-3".
+description: Draft and review in rounds; adjudicate, then PO decides READY. Message is the task ID, e.g. "DH-3".
 provider: {{provider}}
 model: {{model}}
 effort: {{effort}}
@@ -16,9 +16,22 @@ nodes:
       set -euo pipefail
       node .archon/workflows/harness/.shared/gate.mjs load-task "$ARTIFACTS_DIR" "$ARGUMENTS"
 
+  - id: baseline-check # hb:gate
+    depends_on: [load]
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/harness/.shared/gate.mjs groom-baseline "$ARTIFACTS_DIR"
+
+  # A claimed or already implemented task is fixed: the drafter and reviewers read this verdict and never split it.
+  - id: split-state # hb:gate
+    depends_on: [baseline-check]
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/harness/.shared/gate.mjs split-state "$ARTIFACTS_DIR"
+
   # Draft, grill and synthesize until no material finding remains; hb build unrolls the rounds and the limit fails the run.
   - id: refine-cycle
-    depends_on: [load]
+    depends_on: [split-state]
     hb_rounds:
       max: 3
       until_bash: node .archon/workflows/harness/.shared/gate.mjs settled "$ARTIFACTS_DIR"
@@ -28,19 +41,21 @@ nodes:
           systemPrompt: {{policy}}
           #hb-claude skills: [ds-blueprint, ds-principles, hb-guide]
           prompt: |
-            You are the drafter for this task. You hold the context. Read $ARTIFACTS_DIR/run-input.json for the ordered run-local notes (an empty array means none). They are context, not authority; respect current task requirements and explicit restrictions. Before affected work, put a genuine conflict with binding requirements or authority in Open Questions as material for the coordinator. For example, a run note asking to publish when Permissions forbids publication requires a material: question. A run note disagreeing only with an old Implementation Note does not require one. If this session does not already hold your earlier draft of this task, read $ARTIFACTS_DIR/task.json (the task as it is on the backlog), .archon/workflows/harness/.shared/task-fields.md, every file and document the task references, and the code it touches. If it does, you continue your own previous round: read only $ARTIFACTS_DIR/task.json, $ARTIFACTS_DIR/synthesis.json and the files its findings point to.
+            You are the drafter for this task. You hold the context. Read $ARTIFACTS_DIR/run-input.json for the ordered run-local notes (an empty array means none). They are context, not authority; respect current task requirements and explicit restrictions. Before affected work, put a genuine conflict with binding requirements or authority in Open Questions as material for the coordinator. For example, a run note asking to publish when Permissions forbids publication requires a material: question. A run note disagreeing only with an old Implementation Note does not require one. If this session does not already hold your earlier draft of this task, read $ARTIFACTS_DIR/task.json (the task as it is on the backlog), $ARTIFACTS_DIR/split-state.json, .archon/workflows/harness/.shared/task-fields.md, every file and document the task references, and the code it touches. If it does, you continue your own previous round: read only $ARTIFACTS_DIR/task.json, $ARTIFACTS_DIR/split-state.json, $ARTIFACTS_DIR/synthesis.json and the files its findings point to. The `fixed` value in $ARTIFACTS_DIR/split-state.json is binding: a fixed task is never split and never turned into a parent, whatever its size.
 
-            If $ARTIFACTS_DIR/proposal-refusal.txt exists, read and repair its reason first. If $ARTIFACTS_DIR/synthesis.json exists, it holds the previous round's merged review findings on your last draft. Resolve every blocker and should finding in this draft. A finding that only the PO or owner can decide becomes an owner question in Open Questions, as task-fields.md describes; do not guess an answer to it.
+            If $ARTIFACTS_DIR/proposal-refusal.txt exists, read and repair its reason first. If $ARTIFACTS_DIR/synthesis.json exists, it holds the previous round's merged review findings on your last draft. Resolve every blocker and should finding in this draft. Repair a finding by replacing or tightening text: when a repair needs a new check, replace an existing check or propose a split, and never fold a new requirement into an existing criterion or move it into Scope. A finding whose repair would only add detail, cases or evidence beyond what the outcome needs is answered in one line in Implementation Notes as out of proportion, and the criteria stay as they are. A finding that only the PO or owner can decide, such as one with `kind: question`, becomes an owner question in Open Questions, as task-fields.md describes; do not guess an answer to it.
 
-            Before you draft the full task, decide whether the work is one task or a split, and record that decision in Implementation Notes as task-fields.md describes. Propose a split when either acceptance criteria or plan steps exceed 6, regardless of character or path size, unless Implementation Notes record a coordinator decision to keep the task whole. For smaller tasks retain the split decision and budget rules.
+            An entry of synthesis.json that carries a `ref` is an earlier finding, from an earlier groom run or an earlier round of this one, that no reviewer of the last round found resolved: it is still open, so resolve it the same way. In round 1 a $ARTIFACTS_DIR/synthesis.json marked `carried` holds the task's open findings from earlier reviews instead: resolve them the same way. An entry's `draft`, a path under $ARTIFACTS_DIR, names the draft it was raised against when this machine still holds it, and its file and line citations point into that draft.
 
-            Write the complete task file to $ARTIFACTS_DIR/proposal.md, with the front matter keys and id from the "raw" field plus priority in task.json. The raw field shows only the sections that already have text, so take the section format from this list. Every section uses exactly the marker pair listed here, under its heading, in this order: ## Description with <!-- SECTION:DESCRIPTION:BEGIN --> and <!-- SECTION:DESCRIPTION:END -->; ## Scope with <!-- SECTION:HB_SCOPE:BEGIN --> and <!-- SECTION:HB_SCOPE:END -->; ## Excluded with <!-- SECTION:HB_EXCLUDED:BEGIN --> and <!-- SECTION:HB_EXCLUDED:END -->; ## Acceptance Criteria with <!-- AC:BEGIN --> and <!-- AC:END -->; ## Definition of Done with <!-- DOD:BEGIN --> and <!-- DOD:END -->; ## Implementation Plan with <!-- SECTION:PLAN:BEGIN --> and <!-- SECTION:PLAN:END -->; ## Open Questions with <!-- SECTION:HB_QUESTIONS:BEGIN --> and <!-- SECTION:HB_QUESTIONS:END -->; ## Implementation Notes with <!-- SECTION:NOTES:BEGIN --> and <!-- SECTION:NOTES:END -->; ## Final Summary with <!-- SECTION:FINAL_SUMMARY:BEGIN --> and <!-- SECTION:FINAL_SUMMARY:END -->. No text sits outside the marker pairs other than the `## <Title>` headings. Acceptance Criteria and Definition of Done lines take the form `- [ ] #1 text`. No other marker comment may appear: mention a marker in prose by its name only, such as AC:BEGIN, without the comment brackets. The workflow refuses a draft whose sections do not read back. Fill Description, opening with the plain summary for a person that task-fields.md describes and followed by the outcome, Scope, Excluded, Acceptance Criteria (observable, one per line), Definition of Done, Implementation Plan, and the fields priority, po, owner, coordinator, implementer, baseline, integration, environment, paths and permissions. Set priority to high, medium or low and give the reason in Implementation Notes. High means work the owner asked for now, work blocking delivery or another task, a safety rule, or an answer to measured speed or quality loss; medium means planned improvements; low means branding, long-term research, and work waiting on upstream. Keep an existing priority unless the work changes it. Keep the po and owner the task already names. Prefix blocking questions with "material:".
+            Before you draft the full task, decide whether the work is one task or a split, and record that decision in Implementation Notes as task-fields.md describes. Read $ARTIFACTS_DIR/split-state.json first: its `fixed` value is binding. Propose a split when either acceptance criteria or plan steps exceed 6, regardless of character or path size, unless Implementation Notes record a coordinator decision to keep the task whole or split-state says `fixed`. For smaller tasks retain the split decision and budget rules. Keep the task small enough for one build: aim for at most 5 acceptance criteria and about 10 separate checks in the acceptance criteria, where one check is one observable thing that can pass or fail and a criterion that joins several holds that many. Write each criterion as one or two sentences with one check. Above that, propose a split when split-state says open. A task that is itself the child of a split is never split again, also when the split rule above or the size budget would ask for it: shorten it, and if it still cannot fit, put a material: question for the coordinator in Open Questions. A fixed task is never split and never turned into a parent, also when the split rule above or the size budget would ask for it: tighten the text, move what does not fit into Excluded, and put a material: question for the coordinator in Open Questions if it still cannot fit. A run note or coordinator note that bounds the task to a slice is binding for its size: write that slice only and name what is left out in Excluded.
+
+            Read `red` in $ARTIFACTS_DIR/groom-baseline/results.json; an expected pre-change failure on a red check is not evidence. Write the complete task file to $ARTIFACTS_DIR/proposal.md, with the front matter keys and id from the "raw" field plus priority in task.json. The raw field shows only the sections that already have text, so take the section format from this list. Every section uses exactly the marker pair listed here, under its heading, in this order: ## Description with <!-- SECTION:DESCRIPTION:BEGIN --> and <!-- SECTION:DESCRIPTION:END -->; ## Scope with <!-- SECTION:HB_SCOPE:BEGIN --> and <!-- SECTION:HB_SCOPE:END -->; ## Excluded with <!-- SECTION:HB_EXCLUDED:BEGIN --> and <!-- SECTION:HB_EXCLUDED:END -->; ## Acceptance Criteria with <!-- AC:BEGIN --> and <!-- AC:END -->; ## Definition of Done with <!-- DOD:BEGIN --> and <!-- DOD:END -->; ## Implementation Plan with <!-- SECTION:PLAN:BEGIN --> and <!-- SECTION:PLAN:END -->; ## Open Questions with <!-- SECTION:HB_QUESTIONS:BEGIN --> and <!-- SECTION:HB_QUESTIONS:END -->; ## Implementation Notes with <!-- SECTION:NOTES:BEGIN --> and <!-- SECTION:NOTES:END -->; ## Final Summary with <!-- SECTION:FINAL_SUMMARY:BEGIN --> and <!-- SECTION:FINAL_SUMMARY:END -->. No text sits outside the marker pairs other than the `## <Title>` headings. Acceptance Criteria and Definition of Done lines take the form `- [ ] #1 text`. No other marker comment may appear: mention a marker in prose by its name only, such as AC:BEGIN, without the comment brackets. The workflow refuses a draft whose sections do not read back. Fill Description, opening with the plain summary for a person that task-fields.md describes and followed by the outcome, Scope, Excluded, Acceptance Criteria (observable, one per line), Definition of Done, Implementation Plan, and the fields priority, po, owner, coordinator, implementer, baseline, integration, environment, paths and permissions. Set priority to high, medium or low and give the reason in Implementation Notes. High means work the owner asked for now, work blocking delivery or another task, a safety rule, or an answer to measured speed or quality loss; medium means planned improvements; low means branding, long-term research, and work waiting on upstream. Keep an existing priority unless the work changes it. Keep the po and owner the task already names. Prefix blocking questions with "material:".
 
             Name existing tests whose expectations must change for the new behavior, and state the expected changes in the plan.
 
-            Paths and the Implementation Plan guide planning and ownership, not an exhaustive file or method restriction. The implementer may choose ordinary local files, helpers and proportionate related improvements needed for the approved outcome. Respect Scope, Excluded, explicit user and file restrictions, read-only roles, secrets and external authority; notes alone grant no authority. List known paths for planning without predicting every file. When additional paths become known, batch them in hb task path-ownership <task> <path...> --json before edits; blocked or unknown ownership stops, while clear or shared proceeds. This snapshot grants no permission or reservation. Specify meaningful checks for the outcome, including tests and documentation where appropriate.
+            Paths and the Implementation Plan guide planning and ownership, not an exhaustive file or method restriction. The implementer may choose ordinary local files, helpers and proportionate related improvements needed for the approved outcome. Respect Scope, Excluded, explicit user and file restrictions, read-only roles, secrets and external authority; notes alone grant no authority. List known paths for planning without predicting every file. Name the narrowest files or folders this task itself writes, and a new file by its intended path; never a whole tree such as `src` or `tests/e2e` for a task that adds or edits a few files, because a claimed path blocks every other task that writes below it. When additional paths become known, batch them in hb task path-ownership <task> <path...> --json before edits; blocked or unknown ownership stops, while clear or shared proceeds. This snapshot grants no permission or reservation. Specify meaningful checks for the outcome, including tests and documentation where appropriate.
 
-            The run-text size budget is `size.budget` in task.json. The size counts the title line, Description, Scope, Excluded, the paths, permissions, environment and dependencies fields, Acceptance Criteria, Definition of Done and Implementation Plan with their labels and list numbering, but not the other fields, Open Questions or Notes. Repair by replacing or tightening text rather than only adding. If the task cannot fit, or the split rule above applies, split it: write a short parent in $ARTIFACTS_DIR/proposal.md and the complete children in $ARTIFACTS_DIR/split/<k>.md (k = 1, 2, ...), each with id <task id>.<k>, the task's po and owner, every front-matter list written inline, such as `paths: ['a.mjs', 'test/a.test.mjs']`, and within the budget. The parent must have acceptance criteria naming its children, a definition of done, and an ordered delivery plan for the children. Write the split drafts again in every round that still splits; the previous round's are in $ARTIFACTS_DIR/rounds/<n-1>/split/, where <n-1> is the highest round number under $ARTIFACTS_DIR/rounds/. An over-budget draft comes back as the SIZE blocker.
+            The run-text size budget is `size.budget` in task.json. The size counts the title line, Description, Scope, Excluded, the paths, permissions, environment and dependencies fields, Acceptance Criteria, Definition of Done and Implementation Plan with their labels and list numbering, but not the other fields, Open Questions or Notes. Repair by replacing or tightening text rather than only adding. When $ARTIFACTS_DIR/split-state.json says open and the task cannot fit, or the split rule above applies, split it: write a short parent in $ARTIFACTS_DIR/proposal.md and the complete children in $ARTIFACTS_DIR/split/<k>.md (k = 1, 2, ...), each with id <task id>.<k>, the task's po and owner, every front-matter list written inline, such as `paths: ['a.mjs', 'test/a.test.mjs']`, and within the budget. The parent must have acceptance criteria naming its children, a definition of done, and an ordered delivery plan for the children. Write the split drafts again in every round that still splits; the previous round's are in $ARTIFACTS_DIR/rounds/<n-1>/split/, where <n-1> is the highest round number under $ARTIFACTS_DIR/rounds/. When it says fixed, write no split drafts: tighten the text and move what does not fit into Excluded, and put a material: question for the coordinator in Open Questions if it still cannot fit. An over-budget draft comes back as the SIZE blocker.
 
             Do not edit the repository or the backlog/ folder. Do not run the scripts in .archon/workflows/harness/.shared/; the workflow's own steps check your draft.
 
@@ -60,9 +75,19 @@ nodes:
             }
             rm -f "$ARTIFACTS_DIR/proposal-refusal.txt"
 
+        # From round 2 on: whether the reviewers and the synthesis continue their previous round (resume) or start fresh
+        # (fresh), because that round was refused or itself ran fresh and left no session to continue (DH-744).
+        - id: resume-route
+          depends_on: [check-proposal]
+          hb_from_round: 2
+          bash: |
+            set -euo pipefail
+            node .archon/workflows/harness/.shared/gate.mjs resume-route "$ARTIFACTS_DIR" {{round}}
+
         - id: grill-structure
           depends_on: [check-proposal]
-          context: fresh
+          hb_resume: previous
+          hb_fresh_twin: resume-route resume fresh
           mutates_checkout: false
           systemPrompt: {{policy}}
           output_format:
@@ -76,20 +101,40 @@ nodes:
                     id: { type: string }
                     severity: { type: string, enum: [blocker, should, nit] }
                     text: { type: string }
-                  required: [id, severity, text]
+                    section: { type: string, enum: [description, scope, excluded, acceptance, dod, plan, none] }
+                    kind: { type: string, enum: [defect, question] }
+                  required: [id, severity, text, section, kind]
                   additionalProperties: false
-            required: [findings]
+              observations:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    criterion: { type: string }
+                    intent: { type: string, enum: [change, prerequisite] }
+                    result: { type: string, enum: [pass, fail, untestable] }
+                    evidence: { type: string }
+                  required: [criterion, intent, result, evidence]
+                  additionalProperties: false
+              rechecked:
+                type: array
+                items: { type: string }
+            required: [findings, observations, rechecked]
             additionalProperties: false
           prompt: |
-            You have no earlier context and did not write this task. Read .archon/workflows/harness/.shared/task-fields.md, .archon/workflows/harness/.shared/egm/structural.md and .archon/workflows/harness/.shared/egm/design_critic.md, and apply them in review mode, read-only, to the task in $ARTIFACTS_DIR/proposal.md and the code it references.
+            You did not write this task. In round 1 you start fresh; a later round continues its own previous round. If this conversation holds your earlier review of this task, read $ARTIFACTS_DIR/proposal.md and $ARTIFACTS_DIR/round/open.json, and add a new finding only if it is a blocker, or a should finding about text that is new or changed since your last review. Otherwise read $ARTIFACTS_DIR/split-state.json, .archon/workflows/harness/.shared/task-fields.md, .archon/workflows/harness/.shared/egm/structural.md and .archon/workflows/harness/.shared/egm/design_critic.md, and apply them in review mode, read-only, to the task in $ARTIFACTS_DIR/proposal.md and the code it references. The `fixed` value in $ARTIFACTS_DIR/split-state.json is binding: a fixed task is never split or turned into a parent, so a proposal, split draft or finding that splits it is a blocker. When this round has split drafts, they are the files $ARTIFACTS_DIR/rounds/{{round}}/split/<k>.md: the check step moved them there, so $ARTIFACTS_DIR/split/ is empty. Read them with the parent in every round.
 
-            If $ARTIFACTS_DIR/synthesis.json does not exist, this is the first round: find missing or contradictory scope, unobservable acceptance criteria, unstated assumptions and an unclear outcome. A Description that does not open with a plain summary a person without context understands is a should finding. Missing meaningful checks for the outcome is a should finding; missing filenames from the advisory path list alone is not.
-            Check that a task with more than 6 criteria or more than 6 plan steps has a parent and complete inline-list child drafts, unless Implementation Notes record a coordinator decision to keep it whole. If it exists, this is a recheck: for each blocker or should finding in it, decide whether the new proposal resolves it, and report only the unresolved ones, keeping their original id and severity. Add a new finding only if it is a blocker.
-            Check the size budget and split rule, including parent criteria naming children, definition of done and ordered delivery plan. Flag material contradictions between scope, criteria and plan, and steps requiring another task coordinator or unavailable resources; cite evidence. Never report a question the proposal already lists as an owner question. Give new findings an id starting with S. Do not edit anything.
+            If this is round 1, find missing or contradictory scope, unobservable acceptance criteria, unstated assumptions and an unclear outcome. A Description that does not open with a plain summary a person without context understands is a should finding. Missing meaningful checks for the outcome is a should finding; missing filenames from the advisory path list alone is not. A check is missing when an outcome or criterion has none; a wish for more checks, cases or evidence where one exists is a nit.
+            Check that a task with more than 6 criteria or more than 6 plan steps has a parent and complete inline-list child drafts, unless Implementation Notes record a coordinator decision to keep it whole, $ARTIFACTS_DIR/split-state.json says `fixed`, or the task is itself the child of a split, which is shortened and never split again; a split of a fixed task is a blocker.
+            Read `red` in $ARTIFACTS_DIR/groom-baseline/results.json; an expected pre-change failure on a red check is not evidence. Test mechanical criteria against the baseline commit in $ARTIFACTS_DIR/groom-baseline/results.json, using read-only commands or file inspection of that commit. Distinguish an expected pre-change failure from a contradicted prerequisite or invariant, and record already-passing work as potentially delivered in observations only, never as a finding. For each observation give the criterion, command or file and line, and result. Put each observation in observations: criterion, intent (change or prerequisite), result (pass, fail or untestable), and evidence (command or file and line with its result, or why it is untestable); identify untestable criteria without inventing evidence. The save step records the observations beside your findings, and only a contradicted prerequisite or invariant among them also as a blocker finding. In a recheck return only observations needed for unresolved findings or new blockers.
+            Check the size budget and split rule, including parent criteria naming children, definition of done and ordered delivery plan. Severity blocker or should is for a defect that would make the build fail, be unsafe or leave the builder to guess a decision; a wish for more detail, more cases or more evidence than the outcome needs is a nit. The size, class, criteria, plan steps and separate checks of this draft and of each split draft are in `sizes` in $ARTIFACTS_DIR/round/round.json; the `size` in task.json is the task before the draft. Text in quotes or backticks is one piece of a check, and Scope lines are not checks. A task with more than about 10 separate checks in its acceptance criteria is a should finding that asks for a split or a shorter task, never for more text, and for a fixed task or a task that is itself the child of a split it asks for a shorter task only, as neither is ever split, whatever its count of criteria or plan steps; a path that names a whole tree for a task that writes a few files is a should finding. Flag material contradictions between scope, criteria and plan, and steps requiring another task coordinator or unavailable resources; cite evidence. Never report a question the proposal already lists as an owner question. Set `kind` to `defect` or `question`; `question` only for a decision no implementer can take, one that only the owner, PO or coordinator can make and that Open Questions does not already list; give every defect `kind: defect`, and a question the severity that fits its effect. Give new findings an id starting with S. Start each finding's text with the file and section it concerns and a few of its words in quotes, because line numbers move with every repair. Also set the finding's `section` to the one task section it cites (description, scope, excluded, acceptance, dod or plan); use `none` for a finding about the paths, permissions, environment or several sections, as the gate then reopens it on any change. Do not edit anything.
+
+            In every round, read $ARTIFACTS_DIR/round/open.json. It lists the task's earlier blocker and should findings that no adjudication has decided: from earlier groom runs, from rechecks and from the earlier rounds of this run, also those found resolved in an earlier draft, because only a check of the current draft counts. Each has its full reference in `ref`, and its `draft`, a path under $ARTIFACTS_DIR, names the draft its citations point into when this machine still holds it. Check each against the current draft. List in rechecked the `ref` of each one you checked and found resolved, exactly as written there; leave out one you did not check or that is not resolved. Do not report an earlier finding again: an unresolved one stays open as it was recorded, and only a reference you name in rechecked leaves the READY list. Report only new problems as new findings, with ids that none of the listed findings uses.
 
         - id: grill-risk
           depends_on: [check-proposal]
-          context: fresh
+          hb_resume: previous
+          hb_fresh_twin: resume-route resume fresh
           mutates_checkout: false
           systemPrompt: {{policy}}
           output_format:
@@ -103,16 +148,34 @@ nodes:
                     id: { type: string }
                     severity: { type: string, enum: [blocker, should, nit] }
                     text: { type: string }
-                  required: [id, severity, text]
+                    section: { type: string, enum: [description, scope, excluded, acceptance, dod, plan, none] }
+                    kind: { type: string, enum: [defect, question] }
+                  required: [id, severity, text, section, kind]
                   additionalProperties: false
-            required: [findings]
+              observations:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    criterion: { type: string }
+                    intent: { type: string, enum: [change, prerequisite] }
+                    result: { type: string, enum: [pass, fail, untestable] }
+                    evidence: { type: string }
+                  required: [criterion, intent, result, evidence]
+                  additionalProperties: false
+              rechecked:
+                type: array
+                items: { type: string }
+            required: [findings, observations, rechecked]
             additionalProperties: false
           prompt: |
-            You have no earlier context and did not write this task. Read .archon/workflows/harness/.shared/task-fields.md, .archon/workflows/harness/.shared/egm/implementation_readiness.md and .archon/workflows/harness/.shared/egm/codebase_details.md, and apply them in review mode, read-only, to the task in $ARTIFACTS_DIR/proposal.md against the actual code.
+            You did not write this task. In round 1 you start fresh; a later round continues its own previous round. If this conversation holds your earlier review of this task, read $ARTIFACTS_DIR/proposal.md and $ARTIFACTS_DIR/round/open.json, and add a new finding only if it is a blocker, or a should finding about text that is new or changed since your last review. Otherwise read .archon/workflows/harness/.shared/task-fields.md, .archon/workflows/harness/.shared/egm/implementation_readiness.md and .archon/workflows/harness/.shared/egm/codebase_details.md, and apply them in review mode, read-only, to the task in $ARTIFACTS_DIR/proposal.md against the actual code. When this round has split drafts, they are the files $ARTIFACTS_DIR/rounds/{{round}}/split/<k>.md: the check step moved them there, so $ARTIFACTS_DIR/split/ is empty. Read them with the parent in every round.
 
-            If $ARTIFACTS_DIR/synthesis.json does not exist, this is the first round: find what an implementer would have to guess, such as ownership, paths, dependencies, permissions, risky interactions and missing checks. Search for affected tests and documentation; a missing meaningful check is a should finding, not a filename absent from the advisory path list.
-            If it exists, this is a recheck: for each blocker or should finding in it, decide whether the new proposal resolves it, and report only the unresolved ones, keeping their original id and severity. Add a new finding only if it is a blocker.
-            Compare criteria with integration-branch code and tests; cite conflicts and identify intentional changes to existing behavior. Estimate proposed test states, operations and runtime against enabled limits in .archon/workflows/harness/.shared/test-budget.json; missing or disabled limits impose no numeric threshold. Flag unbounded or impractical exponential workloads with evidence. Apply the size budget and split rules. Never report a question the proposal already lists as an owner question. Give new findings an id starting with R. Do not edit anything.
+            If this is round 1, find what an implementer would have to guess, such as ownership, paths, dependencies, permissions, risky interactions and missing checks. Search for affected tests and documentation; a missing meaningful check is a should finding, not a filename absent from the advisory path list. A check is missing when an outcome or criterion has none; a wish for more checks, cases or evidence where one exists is a nit.
+            Read `red` in $ARTIFACTS_DIR/groom-baseline/results.json; an expected pre-change failure on a red check is not evidence. Test mechanical criteria against the baseline commit in $ARTIFACTS_DIR/groom-baseline/results.json, using read-only commands or file inspection of that commit. Distinguish an expected pre-change failure from a contradicted prerequisite or invariant, and record already-passing work as potentially delivered in observations only, never as a finding. For each observation give the criterion, command or file and line, and result. Put each observation in observations: criterion, intent (change or prerequisite), result (pass, fail or untestable), and evidence (command or file and line with its result, or why it is untestable); identify untestable criteria without inventing evidence. The save step records the observations beside your findings, and only a contradicted prerequisite or invariant among them also as a blocker finding. In a recheck return only observations needed for unresolved findings or new blockers.
+            Compare criteria with integration-branch code and tests; cite conflicts and identify intentional changes to existing behavior. Estimate proposed test states, operations and runtime against enabled limits in .archon/workflows/harness/.shared/test-budget.json; missing or disabled limits impose no numeric threshold. Flag unbounded or impractical exponential workloads with evidence. Apply the size budget and split rules, reading this draft's size and class from `sizes` in $ARTIFACTS_DIR/round/round.json; the `size` in task.json is the task before the draft. Severity blocker or should is for a defect that would make the build fail, be unsafe or leave the builder to guess a decision; a wish for more detail, more cases or more evidence than the outcome needs is a nit. Never report a question the proposal already lists as an owner question. Set `kind` to `defect` or `question`; `question` only for a decision no implementer can take, one that only the owner, PO or coordinator can make and that Open Questions does not already list; give every defect `kind: defect`, and a question the severity that fits its effect. Give new findings an id starting with R. Start each finding's text with the file and section it concerns and a few of its words in quotes, because line numbers move with every repair. Also set the finding's `section` to the one task section it cites (description, scope, excluded, acceptance, dod or plan); use `none` for a finding about the paths, permissions, environment or several sections, as the gate then reopens it on any change. Do not edit anything.
+
+            In every round, read $ARTIFACTS_DIR/round/open.json. It lists the task's earlier blocker and should findings that no adjudication has decided: from earlier groom runs, from rechecks and from the earlier rounds of this run, also those found resolved in an earlier draft, because only a check of the current draft counts. Each has its full reference in `ref`, and its `draft`, a path under $ARTIFACTS_DIR, names the draft its citations point into when this machine still holds it. Check each against the current draft. List in rechecked the `ref` of each one you checked and found resolved, exactly as written there; leave out one you did not check or that is not resolved. Do not report an earlier finding again: an unresolved one stays open as it was recorded, and only a reference you name in rechecked leaves the READY list. Report only new problems as new findings, with ids that none of the listed findings uses.
 
         - id: save-grills
           depends_on: [grill-structure, grill-risk]
@@ -123,10 +186,19 @@ nodes:
             printf '%s' "$a" | node .archon/workflows/harness/.shared/gate.mjs save-grill "$ARTIFACTS_DIR" grill-structure {{round}}
             printf '%s' "$b" | node .archon/workflows/harness/.shared/gate.mjs save-grill "$ARTIFACTS_DIR" grill-risk {{round}}
 
-        - id: synthesize
+        - id: synthesis-route
           depends_on: [save-grills]
-          context: fresh
+          bash: |
+            set -euo pipefail
+            node .archon/workflows/harness/.shared/gate.mjs synthesis-route "$ARTIFACTS_DIR" {{round}}
+
+        - id: synthesize
+          depends_on: [synthesis-route]
+          when: "$synthesis-route.output == 'merge'"
+          hb_resume: previous
+          hb_fresh_twin: synthesis-route merge merge_fresh
           mutates_checkout: false
+          hb_effort: medium
           systemPrompt: {{policy}}
           output_format:
             type: object
@@ -139,15 +211,17 @@ nodes:
                     id: { type: string }
                     severity: { type: string, enum: [blocker, should, nit] }
                     text: { type: string }
-                  required: [id, severity, text]
+                    kind: { type: string, enum: [defect, question] }
+                  required: [id, severity, text, kind]
                   additionalProperties: false
             required: [findings]
             additionalProperties: false
           prompt: |
-            You have no earlier context. Read .archon/workflows/harness/.shared/egm/synthesizer.md. Merge and deduplicate the reviewer findings in $ARTIFACTS_DIR/round/grill-structure.json and $ARTIFACTS_DIR/round/grill-risk.json. Keep each finding's strongest severity and reference the original ids in the text. A finding that needs more text in the task says what can be shortened or replaced. A finding that concerns the task file's format names the section markers exactly: <!-- SECTION:DESCRIPTION:BEGIN -->, <!-- SECTION:DESCRIPTION:END -->, <!-- SECTION:HB_SCOPE:BEGIN -->, <!-- SECTION:HB_SCOPE:END -->, <!-- SECTION:HB_EXCLUDED:BEGIN -->, <!-- SECTION:HB_EXCLUDED:END -->, <!-- AC:BEGIN -->, <!-- AC:END -->, <!-- DOD:BEGIN -->, <!-- DOD:END -->, <!-- SECTION:PLAN:BEGIN -->, <!-- SECTION:PLAN:END -->, <!-- SECTION:HB_QUESTIONS:BEGIN -->, <!-- SECTION:HB_QUESTIONS:END -->, <!-- SECTION:NOTES:BEGIN -->, <!-- SECTION:NOTES:END -->, <!-- SECTION:FINAL_SUMMARY:BEGIN --> and <!-- SECTION:FINAL_SUMMARY:END -->. Do not add findings of your own, and do not decide dispositions. Do not edit anything.
+            In round 1 you start fresh; a later round continues its own previous round. Your whole answer is the JSON object of this step's output format: a findings list whose items each have an id, a severity (blocker, should or nit) and a text. Write no report file and no Markdown, and start no reviewers or subagents. Merge only this round's two files, $ARTIFACTS_DIR/round/grill-structure.json and $ARTIFACTS_DIR/round/grill-risk.json, and deduplicate their findings; do not carry forward a finding from your earlier synthesis that neither file reports. Keep each finding's strongest severity and reference the original ids in the text. Keep `kind: question` on a merged finding only when every finding merged into it has it. A finding that needs more text in the task says what can be shortened or replaced. A finding that concerns the task file's format names the section markers exactly: <!-- SECTION:DESCRIPTION:BEGIN -->, <!-- SECTION:DESCRIPTION:END -->, <!-- SECTION:HB_SCOPE:BEGIN -->, <!-- SECTION:HB_SCOPE:END -->, <!-- SECTION:HB_EXCLUDED:BEGIN -->, <!-- SECTION:HB_EXCLUDED:END -->, <!-- AC:BEGIN -->, <!-- AC:END -->, <!-- DOD:BEGIN -->, <!-- DOD:END -->, <!-- SECTION:PLAN:BEGIN -->, <!-- SECTION:PLAN:END -->, <!-- SECTION:HB_QUESTIONS:BEGIN -->, <!-- SECTION:HB_QUESTIONS:END -->, <!-- SECTION:NOTES:BEGIN -->, <!-- SECTION:NOTES:END -->, <!-- SECTION:FINAL_SUMMARY:BEGIN --> and <!-- SECTION:FINAL_SUMMARY:END -->. Do not add findings of your own, and do not decide dispositions. Keep the quoted words a finding starts with. Do not edit anything.
 
         - id: save-synthesis
-          depends_on: [synthesize]
+          depends_on: [synthesis-route, synthesize]
+          trigger_rule: none_failed_min_one_success
           bash: |
             set -euo pipefail
             s=$synthesize.output
@@ -170,3 +244,4 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/harness/.shared/gate.mjs settled "$ARTIFACTS_DIR"
+      node .archon/workflows/harness/.shared/gate.mjs groom-baseline-report "$ARTIFACTS_DIR"

@@ -77,7 +77,7 @@ const failed = (r) => {
 describe('adjudication final gate', () => {
   test('a finding recorded while proposing fails with its receipt and id, and confirmation still refuses later', () => {
     const { project: p } = fixtures.tasks(1);
-    grill(p, [{ id: 'F1', severity: 'should', text: 'a' }]);
+    grill(p, [{ id: 'F1', severity: 'blocker', text: 'a' }]);
     const prop = propose(p, 'task', 'run-1');
     assert.equal(prop.res.status, 0, prop.res.stderr);
     assert.equal(final(p, prop).status, 0, 'an unchanged selection passes');
@@ -91,7 +91,7 @@ describe('adjudication final gate', () => {
 
   test('a removed finding fails naming it', () => {
     const { project: p } = fixtures.tasks(1);
-    const receipt = grill(p, [{ id: 'F1', severity: 'should', text: 'a' }, { id: 'F2', severity: 'blocker', text: 'b' }]);
+    const receipt = grill(p, [{ id: 'F1', severity: 'blocker', text: 'a' }, { id: 'F2', severity: 'blocker', text: 'b' }]);
     const prop = propose(p, 'task', 'run-1');
     assert.equal(prop.res.status, 0, prop.res.stderr);
     task(p, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(tmp(), 'a.json', { subject: 'task', dispositions: [{ receipt, finding: 'F2', disposition: 'rejected', note: 'n/a' }] })], { as: 'claude:coord' });
@@ -102,7 +102,7 @@ describe('adjudication final gate', () => {
 
   test('a changed source hash fails naming it', () => {
     const fx = fixtures.tasks(1);
-    const receipt = grill(fx.project, [{ id: 'F1', severity: 'should', text: 'a' }]);
+    const receipt = grill(fx.project, [{ id: 'F1', severity: 'blocker', text: 'a' }]);
     const prop = propose(fx.project, 'task', 'run-1');
     assert.equal(prop.res.status, 0, prop.res.stderr);
     editReceipt(fx, receipt);
@@ -113,7 +113,7 @@ describe('adjudication final gate', () => {
 
   test('a changed task version fails with retry guidance', () => {
     const { project: p } = fixtures.tasks(1);
-    grill(p, [{ id: 'F1', severity: 'should', text: 'a' }]);
+    grill(p, [{ id: 'F1', severity: 'blocker', text: 'a' }]);
     const prop = propose(p, 'task', 'run-1');
     assert.equal(prop.res.status, 0, prop.res.stderr);
     refine(p, 'DH-1', 'claude:coord', { description: 'Rewritten while the run was proposing.' });
@@ -124,7 +124,7 @@ describe('adjudication final gate', () => {
 
   test('a paused task fails with resume guidance', () => {
     const { project: p } = fixtures.tasks(1);
-    grill(p, [{ id: 'F1', severity: 'should', text: 'a' }]);
+    grill(p, [{ id: 'F1', severity: 'blocker', text: 'a' }]);
     const prop = propose(p, 'task', 'run-1');
     assert.equal(prop.res.status, 0, prop.res.stderr);
     task(p, ['pause', 'DH-1', '--reason', 'hold'], { as: 'claude:coord' });
@@ -136,7 +136,7 @@ describe('adjudication final gate', () => {
   test('a fetch or findings read failure fails the gate clearly', () => {
     const fx = fixtures.tasks(1);
     const p = fx.project;
-    grill(p, [{ id: 'F1', severity: 'should', text: 'a' }]);
+    grill(p, [{ id: 'F1', severity: 'blocker', text: 'a' }]);
     const prop = propose(p, 'task', 'run-1');
     assert.equal(prop.res.status, 0, prop.res.stderr);
     const url = git(p, 'remote', 'get-url', 'origin');
@@ -154,14 +154,14 @@ describe('adjudication final gate', () => {
 
   test('unchanged findings after an unrelated ledger write pass for both subjects', () => {
     const { project: p } = fixtures.tasks(1);
-    grill(p, [{ id: 'F1', severity: 'should', text: 'a' }]);
+    grill(p, [{ id: 'F1', severity: 'blocker', text: 'a' }]);
     const prop = propose(p, 'task', 'task-run');
     assert.equal(prop.res.status, 0, prop.res.stderr);
     task(p, ['new', 'Unrelated task'], { as: 'claude:coord' });
     assert.equal(final(p, prop).status, 0, 'the task subject passes after an unrelated write');
     // The code subject goes through the same final gate.
     const p2 = fixtures.tasks(1).project;
-    grill(p2, [{ id: 'F1', severity: 'should', text: 'a' }]);
+    grill(p2, [{ id: 'F1', severity: 'blocker', text: 'a' }]);
     const head = toReview(p2, [{ id: 'R1', severity: 'blocker', text: 'breaks' }]);
     const code = propose(p2, 'code', 'code-run', () => ({ disposition: 'rejected', reason: 'x.txt is fine', evidence: [`${head}:src/x.txt:1`] }));
     assert.equal(code.res.status, 0, code.res.stderr);

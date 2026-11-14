@@ -136,7 +136,7 @@ const bytes = (dir) => ['harness.json', 'harness.lock.json'].map((f) => (fs.exis
 function builderCopy(name, edit = () => {}) {
   const dir = path.join(tmp, 'builders', name);
   // The built-in hb-guide skill reads these two documents from the builder root, so a build of the copy needs them.
-  for (const f of ['bin', 'src', 'profiles', 'components', 'model-sets', 'package.json', 'docs/agent-guide.md', 'docs/guide.md']) {
+  for (const f of ['bin', 'src', 'profiles', 'components', 'model-sets', 'package.json', 'docs/agent-guide.md', 'docs/guide.md', 'docs/model-guidance.json']) {
     fs.cpSync(path.join(repoRoot, f), path.join(dir, f), { recursive: true });
   }
   const file = path.join(dir, 'profiles/default/harness.json');
@@ -518,7 +518,10 @@ test('locked upgrade reuses a cached pin and refuses missing or changed pins and
   const dir = project('locked', { up: gitUp(upstream, { constraint: '1.0.0' }), archon: { ...tool(upstream, '1.0.0'), bin: { 'linux-x64': 'archon' } }, policy: { kind: 'policy', source: { type: 'local', path: policy } } });
   releaseSums('a'.repeat(64));
   await lockProject(dir);
-  writeFile(path.join(process.env.HB_HOME, '.dev-harness/tools/archon/1.0.0/archon'), 'cached fixture');
+  // The cached Archon answers an empty run list, as an activation beside an installed Archon asks it (DH-663).
+  const cached = path.join(process.env.HB_HOME, '.dev-harness/tools/archon/1.0.0/archon');
+  writeFile(cached, '#!/bin/sh\necho \'{"runs":[],"total":0}\'\n');
+  fs.chmodSync(cached, 0o755);
   const original = bytes(dir);
   await assert.rejects(upgrade(dir, { locked: true, only: ['up'] }), /cannot be combined/);
   const cli = spawnSync(process.execPath, [path.join(repoRoot, 'bin/hb.mjs'), 'upgrade', 'up', '--locked', '--project', dir], { encoding: 'utf8', windowsHide: true });

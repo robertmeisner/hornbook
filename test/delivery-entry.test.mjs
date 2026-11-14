@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import { fork, spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,7 +10,14 @@ import { TEST_TMP } from './temp-root.mjs';
 import { deliveryLines, writeDeliveryLine } from '../src/archon.mjs';
 import * as sourceApi from '../src/archon.mjs';
 import { deliver } from '../src/deliver.mjs';
+import { ON_BRANCH } from '../src/limits.mjs';
+import { builderIdentity } from '../src/build.mjs';
+import { importHost } from '../src/host.mjs';
+import { hashFile, treeHash } from '../src/util.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
+import { DEAD_PID } from './dead-pid.mjs';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
 
 const LEDGER = 'l';
 const INTEGRATED = 'i'.repeat(40);
@@ -24,7 +32,8 @@ const baseReceipts = () => ({
 function fixture({
   stage = 'IMPLEMENTING', claim = 'codex:worker', coordinator = 'codex:worker', owner = 'human:owner',
   journals = [], active = [], sourceOutcome = 'pushed', sourceVerdict = 'passed', finalStage = 'ACCEPTANCE',
-  history, delegated = true, receipts = {}, deliveryRuns = [], resume: resumeResult, recover: recoverResult, admission = 'coordinator confirmed the project instruction and capacity',
+  history, delegated = true, receipts = {}, deliveryRuns = [], fastLane = null, resume: resumeResult, recover: recoverResult, admission = 'coordinator confirmed the project instruction and capacity',
+  status: derived = {},
 } = {}) {
   const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-'));
   fs.mkdirSync(path.join(project, '.git'));
@@ -40,7 +49,7 @@ function fixture({
     task: (_project, args) => {
       if (args[0] === 'show') return { ledger: LEDGER, version: 'v', meta: { coordinator, po: 'human:po', owner }, sections: { acceptance: 'criteria' } };
       if (args[0] === 'history') return { ledger: LEDGER, history: args[args.indexOf('--task') + 1] === '*' ? globalRows : rows };
-      return { ledger: LEDGER, version: 'v', stage: current, claim: claim && { actor: { id: claim } }, open: { task: [], code: [] }, children: [] };
+      return { ledger: LEDGER, version: 'v', stage: current, fastLane, claim: claim && { actor: { id: claim } }, open: { task: [], code: [] }, children: [], ...derived };
     },
     runs: () => ({ runs: active, total: active.length }),
     readJournals: () => journals,
@@ -105,6 +114,14 @@ test('does not mistake a passed source run for delivered code', async () => {
 test('a failed source stops before integration', async () => {
   const f = fixture({ sourceVerdict: 'blocked' });
   assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'blocked');
+  assert.deepEqual(f.calls, ['harness-task']);
+});
+
+test('a failed fast lane source names the full-route recovery', async () => {
+  const f = fixture({ sourceVerdict: 'blocked', fastLane: { selected: true, eligible: false } });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /hb task fast-lane DH-1 --full/);
   assert.deepEqual(f.calls, ['harness-task']);
 });
 
@@ -424,7 +441,7 @@ test('concurrent delivery attempts launch once and release the lock', async () =
   await started;
   const second = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.equal(second.outcome, 'blocked');
-  assert.match(second.reason, /already running/);
+  assert.match(second.reason, new RegExp(`held by process ${process.pid} on .* for task DH-1; inspect it with hb task status DH-1 --json`));
   assert.deepEqual(f.calls, []);
   proceed();
   assert.equal((await first).outcome, 'admission-required');
@@ -444,7 +461,8 @@ test('delivery releases its lock when a launch throws', async () => {
   assert.equal((await completeDelivery(retry, f.project)).outcome, 'acceptance-required');
 });
 
-test('separate task deliveries in linked worktrees cannot run concurrently', async () => {
+// The locks live in the Git common directory, so linked worktrees share them. A build holds only its task's lock (DH-693).
+test('from a linked worktree, a task being built is not delivered twice, and another task builds beside it', async () => {
   const project = fs.mkdtempSync(path.join(TEST_TMP, 'process-deliver-'));
   const git = (...args) => {
     const result = spawnSync('git', ['-C', project, ...args], { encoding: 'utf8', windowsHide: true });
@@ -493,14 +511,17 @@ test('separate task deliveries in linked worktrees cannot run concurrently', asy
   let second;
   try {
     assert.equal((await receive(first)).event, 'launch');
+    const sameResult = await receive(start(linked, 'DH-1'));
+    assert.equal(sameResult.event, 'result');
+    assert.equal(sameResult.result.outcome, 'blocked');
+    assert.match(sameResult.result.reason, /held by process \d+ on .* for task DH-1; inspect it with hb task status DH-1 --json/);
     second = start(linked, 'DH-2');
-    const secondResult = await receive(second);
-    assert.equal(secondResult.event, 'result');
-    assert.equal(secondResult.result.outcome, 'blocked');
-    assert.match(secondResult.result.reason, /already running/);
-    const ended = receive(first);
-    first.send('continue');
-    assert.equal((await ended).result.outcome, 'blocked');
+    assert.equal((await receive(second)).event, 'launch');
+    for (const child of [second, first]) {
+      const ended = receive(child);
+      child.send('continue');
+      assert.equal((await ended).result.outcome, 'blocked');
+    }
     await Promise.all(children.map(({ exited }) => exited));
   } finally {
     await Promise.all(children.map(async ({ child, exited }) => {
@@ -533,17 +554,182 @@ test('different projects can deliver concurrently', async () => {
   }
 });
 
-test('a stale project lock refuses visibly and remains untouched', async () => {
-  const f = fixture();
+// The lock file and the metadata a test gives it; each lock case runs against a fresh fixture.
+const lockAt = (f, body) => {
   const dir = path.join(f.project, '.git', 'hb');
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, 'delivery.lock');
-  fs.writeFileSync(file, 'prior owner');
+  const text = typeof body === 'string' ? body : JSON.stringify(body);
+  fs.writeFileSync(file, text);
+  return { file, text };
+};
+const holder = (overrides = {}) => ({ host: os.hostname(), pid: DEAD_PID, started: '2026-01-01T00:00:00.000Z', task: 'DH-9', ...overrides });
+
+test('an unreadable project lock refuses with manual clearing instructions and remains untouched', async () => {
+  const f = fixture();
+  const { file, text } = lockAt(f, 'prior owner');
   const result = await deliver(f.project, 'DH-2', 'codex:worker', f.deps);
   assert.equal(result.outcome, 'blocked');
-  assert.match(result.reason, /lock needs inspection/);
-  assert.equal(fs.readFileSync(file, 'utf8'), 'prior owner');
+  assert.match(result.reason, /is unreadable/);
+  assert.match(result.reason, /remove .*delivery\.lock by hand/);
+  assert.match(result.nextAction, /remove .*delivery\.lock by hand \(rm ".*"\), then run hb deliver DH-2 --as codex:worker/);
+  assert.equal(fs.readFileSync(file, 'utf8'), text);
   assert.deepEqual(f.calls, []);
+});
+
+test('an older lock without a host name is never taken over', async () => {
+  const f = fixture();
+  const { file, text } = lockAt(f, `pid ${process.pid}\n`);
+  const result = await deliver(f.project, 'DH-2', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /records no host name \(the older format\)/);
+  assert.match(result.reason, /remove .*delivery\.lock by hand/);
+  assert.equal(fs.readFileSync(file, 'utf8'), text);
+  assert.deepEqual(f.calls, []);
+});
+
+test('a lock without a readable pid refuses with manual clearing instructions', async () => {
+  for (const held of [{ host: os.hostname(), task: 'DH-9' }, { host: os.hostname(), pid: '123', task: 'DH-9' }]) {
+    const f = fixture();
+    const { file, text } = lockAt(f, held);
+    const result = await deliver(f.project, 'DH-2', 'codex:worker', f.deps);
+    assert.equal(result.outcome, 'blocked');
+    assert.match(result.reason, /records no readable process id/);
+    assert.match(result.reason, /remove .*delivery\.lock by hand/);
+    assert.equal(fs.readFileSync(file, 'utf8'), text);
+    assert.deepEqual(f.calls, []);
+  }
+});
+
+test('a lock from another host refuses with manual clearing instructions and is kept', async () => {
+  const f = fixture();
+  const { file, text } = lockAt(f, holder({ host: 'another-host', pid: process.pid }));
+  const result = await deliver(f.project, 'DH-2', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /belongs to host another-host/);
+  assert.match(result.reason, /remove .*delivery\.lock by hand/);
+  assert.equal(fs.readFileSync(file, 'utf8'), text);
+  assert.deepEqual(f.calls, []);
+});
+
+test('a live local holder refuses with its pid, task and inspection command', async () => {
+  const f = fixture();
+  const { file, text } = lockAt(f, holder({ pid: process.pid }));
+  const result = await deliver(f.project, 'DH-2', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, new RegExp(`held by process ${process.pid} on .* for task DH-9; inspect it with hb task status DH-9 --json`));
+  assert.match(result.nextAction, new RegExp(`if process ${process.pid} is stuck, end it yourself, then run hb deliver DH-2 --as codex:worker`));
+  assert.equal(fs.readFileSync(file, 'utf8'), text);
+  assert.deepEqual(f.calls, []);
+});
+
+test('an indeterminate holder is refused rather than taken over', async () => {
+  const f = fixture();
+  const pid = 42424242;
+  const { file, text } = lockAt(f, holder({ pid }));
+  const real = process.kill;
+  process.kill = (target, signal) => {
+    if (target === pid) throw Object.assign(new Error('kill EINVAL'), { code: 'EINVAL' });
+    return real.call(process, target, signal);
+  };
+  try {
+    const result = await deliver(f.project, 'DH-2', 'codex:worker', f.deps);
+    assert.equal(result.outcome, 'blocked');
+    assert.match(result.reason, new RegExp(`cannot determine whether delivery process ${pid} on .* still exists`));
+    assert.match(result.reason, /remove .*delivery\.lock by hand/);
+    assert.equal(fs.readFileSync(file, 'utf8'), text);
+    assert.deepEqual(f.calls, []);
+  } finally { process.kill = real; }
+});
+
+test('a lock left by a dead local process is taken over once with one line naming it', async () => {
+  const f = fixture();
+  const prior = holder();
+  const { file } = lockAt(f, prior);
+  const lines = [];
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', { ...f.deps, sayLock: (line) => lines.push(line) });
+  assert.equal(result.outcome, 'admission-required');
+  assert.equal(lines.length, 1);
+  assert.ok(lines[0].startsWith(`hb: took over the delivery lock from process ${DEAD_PID} on host ${os.hostname()} for task DH-9 (started 2026-01-01T00:00:00.000Z); continuing delivery`), lines[0]);
+  assert.ok(!lines[0].includes('\n'), 'the notice is one line');
+  assert.equal(fs.existsSync(file), false);
+  assert.equal(fs.existsSync(`${file}.${process.pid}.stale`), false);
+  assert.equal(fs.existsSync(`${file}.${DEAD_PID}.takeover`), false);
+  assert.deepEqual(f.calls, ['harness-task']);
+});
+
+test('a takeover completed between reading a dead lock and renaming is never stolen', async () => {
+  const f = fixture();
+  const { file } = lockAt(f, holder());
+  const fresh = holder({ pid: process.pid, task: 'DH-B', started: '2026-01-01T00:00:01.000Z' });
+  const lines = [];
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', {
+    ...f.deps,
+    sayLock: (line) => lines.push(line),
+    // Another delivery finishes its own takeover inside this process's read-to-rename window.
+    beforeTakeover: () => {
+      fs.rmSync(file);
+      fs.writeFileSync(file, JSON.stringify(fresh));
+    },
+  });
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, new RegExp(`held by process ${process.pid} on .* for task DH-B`));
+  assert.equal(fs.readFileSync(file, 'utf8'), JSON.stringify(fresh), 'the live lock the other delivery installed is kept');
+  assert.deepEqual(lines, [], 'no takeover is announced');
+  assert.deepEqual(f.calls, []);
+});
+
+test('a dead lock claimed by another takeover refuses without stealing it', async () => {
+  const f = fixture();
+  const { file, text } = lockAt(f, holder());
+  const claim = `${file}.${DEAD_PID}.takeover`;
+  fs.writeFileSync(claim, JSON.stringify({ pid: process.pid, task: 'DH-8' }));
+  const result = await deliver(f.project, 'DH-2', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, new RegExp(`another delivery \\(process ${process.pid}\\) is taking over the stale delivery lock .* for task DH-9`));
+  assert.ok(result.nextAction.includes(claim), result.nextAction);
+  assert.match(result.nextAction, /remove .* by hand \(rm ".*"; rm ".*"\), then run hb deliver DH-2 --as codex:worker again/);
+  assert.equal(fs.readFileSync(file, 'utf8'), text, 'the dead lock is not renamed');
+  assert.deepEqual(f.calls, []);
+});
+
+test('a delivery releases only the lock it wrote', async () => {
+  const f = fixture();
+  const file = path.join(f.project, '.git', 'hb', 'delivery.lock');
+  const foreign = JSON.stringify(holder({ pid: process.pid, task: 'DH-B', started: '2026-01-01T00:00:01.000Z' }));
+  const task = f.deps.task;
+  f.deps.task = (...args) => {
+    const result = task(...args);
+    fs.writeFileSync(file, foreign);
+    return result;
+  };
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'admission-required');
+  assert.equal(fs.readFileSync(file, 'utf8'), foreign, 'a lock this process did not write is kept');
+});
+
+test('two deliveries racing for a dead lock take over once', async () => {
+  const f = fixture();
+  lockAt(f, holder());
+  const launch = f.deps.launch;
+  let entered;
+  const startedRun = new Promise((resolve) => { entered = resolve; });
+  let proceed;
+  const barrier = new Promise((resolve) => { proceed = resolve; });
+  f.deps.launch = async (...args) => {
+    if (args[1] === 'harness-task') { entered(); await barrier; }
+    return launch(...args);
+  };
+  const lines = [];
+  const deps = { ...f.deps, sayLock: (line) => lines.push(line) };
+  const first = deliver(f.project, 'DH-1', 'codex:worker', deps);
+  await startedRun;
+  const second = await deliver(f.project, 'DH-1', 'codex:worker', deps);
+  assert.equal(second.outcome, 'blocked');
+  assert.match(second.reason, new RegExp(`held by process ${process.pid} on .* for task DH-1`));
+  assert.equal(lines.length, 1, 'only the winning process names the takeover');
+  proceed();
+  assert.equal((await first).outcome, 'admission-required');
 });
 
 test('missing Git identity refuses before a launch', async () => {
@@ -724,6 +910,73 @@ test('changed inventory requires a fresh decision before integration', async () 
   assert.match(decisions[1].basis, /integration allowed/);
 });
 
+// A project the real CLI accepts before delivery runs: an installed release, its ledger and the retained host the
+// command verifies. The stub task script answers show, status and history; STUB_PAUSED makes the task paused.
+const TASK_STUB = `const kind = process.argv[2];
+if (kind === 'show') console.log(JSON.stringify({ ledger: 'HEAD', version: 'v', meta: { coordinator: 'codex:worker', po: 'human:po', owner: 'human:owner' }, sections: { acceptance: 'criteria' } }));
+else if (kind === 'history') console.log(JSON.stringify({ ledger: 'HEAD', history: process.argv.includes('*') ? [] : [{ type: 'verify', receipt: 'receipts/DH-1/verify/01.json' }] }));
+else if (process.env.STUB_PAUSED) console.log(JSON.stringify({ ledger: 'HEAD', version: 'v', stage: 'IMPLEMENTING', condition: 'PAUSED', claim: { actor: { id: 'codex:worker' } }, open: { task: [], code: [] }, children: [] }));
+else console.log(JSON.stringify({ ledger: 'HEAD', version: 'v', stage: 'ACCEPTANCE', claim: { actor: { id: 'codex:worker' } }, open: { task: [], code: [] }, children: [] }));
+`;
+
+function cliDeliveryProject() {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-cli-'));
+  const home = path.join(project, 'home');
+  const rel = path.join(project, '.harness/releases/test');
+  fs.mkdirSync(path.join(rel, 'bin'), { recursive: true });
+  fs.writeFileSync(path.join(rel, 'bin/task.mjs'), TASK_STUB);
+  fs.mkdirSync(path.join(project, '.harness/bin'), { recursive: true });
+  fs.copyFileSync(path.join(rel, 'bin/task.mjs'), path.join(project, '.harness/bin/task.mjs'));
+  const content = treeHash(rel);
+  fs.writeFileSync(path.join(rel, 'release.json'), JSON.stringify({ id: 'test', content, lockFingerprint: 'lock', skills: {}, gates: {} }));
+  const receipt = 'receipts/DH-1/verify/01.json';
+  fs.mkdirSync(path.join(project, path.dirname(receipt)), { recursive: true });
+  fs.writeFileSync(path.join(project, receipt), JSON.stringify({ task: 'DH-1', type: 'verify', run: 'source-1', integration: 'main', integrated: 'i'.repeat(40),
+    reviewedHead: 'r'.repeat(40), range: { base: 'b'.repeat(40), head: 'i'.repeat(40) }, checks: [{ name: 'test', command: 'node test', exitCode: 0 }], launch: 'l1' }));
+  const builder = builderIdentity();
+  fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'test', content, lockFingerprint: 'lock', builder }));
+  fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'test',
+    files: { '.harness/bin/task.mjs': hashFile(path.join(project, '.harness/bin/task.mjs')) }, preexisting: {}, reused: {} }));
+  const git = (...args) => {
+    const r = spawnSync('git', ['-C', project, ...args], { encoding: 'utf8', windowsHide: true });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  git('init', '-q');
+  git('add', '-f', '.harness/active.json', '.harness/ledger.json', '.harness/bin/task.mjs', receipt);
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'installed release');
+  importHost(ROOT, builder, { HB_HOME: home });
+  return { project, home };
+}
+
+const runCli = (f, args, extraEnv = {}) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), ...args, '--project', f.project],
+  { encoding: 'utf8', env: { ...process.env, HB_HOME: f.home, ...extraEnv }, windowsHide: true });
+const lastLine = (text) => text.trimEnd().split(/\r?\n/).at(-1);
+
+test('a CLI lock refusal exits nonzero and its last line names the stop and the next command', () => {
+  const f = cliDeliveryProject();
+  lockAt(f, holder({ host: 'another-host', pid: process.pid }));
+  const result = runCli(f, ['deliver', 'DH-1', '--as', 'codex:worker']);
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(JSON.parse(result.stdout).outcome, 'blocked');
+  assert.match(lastLine(result.stderr), /^hb: blocked: the delivery lock .* belongs to host another-host .*; next: if no delivery is running, remove .*delivery\.lock by hand \(rm .*\), then run hb deliver DH-1 --as codex:worker$/);
+});
+
+test('a CLI task-state refusal exits nonzero and its last line names the stop and the next command', () => {
+  const f = cliDeliveryProject();
+  const result = runCli(f, ['deliver', 'DH-1', '--as', 'codex:worker'], { STUB_PAUSED: '1' });
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(JSON.parse(result.stdout).outcome, 'blocked');
+  assert.equal(lastLine(result.stderr), 'hb: blocked: task is paused; next: run hb task status DH-1 --json, fix what it reports, then run hb deliver DH-1 --as codex:worker again');
+});
+
+test('the CLI keeps exit zero for a delivery that hands off with acceptance-required', () => {
+  const f = cliDeliveryProject();
+  const result = runCli(f, ['deliver', 'DH-1', '--as', 'codex:worker']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).outcome, 'acceptance-required');
+  assert.doesNotMatch(result.stderr, /hb: blocked:/);
+});
+
 test('the CLI exposes admission only for delivery', () => {
   const cli = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
   const usage = spawnSync(process.execPath, [cli], { encoding: 'utf8', windowsHide: true });
@@ -764,4 +1017,188 @@ test('a completed source resume hands off before any integration admission', asy
   assert.deepEqual(f.calls, []);
   assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'blocked');
   assert.deepEqual(f.calls, []);
+});
+
+
+test('a reviewed fast lane hands off to diff inspection before integration', async () => {
+  const f = fixture({ fastLane: { selected: true, eligible: false, reason: 'diff attestation missing or stale' } });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'attestation-required');
+  assert.match(result.nextAction, /hb task fast-lane-diff DH-1/);
+  assert.match(result.nextAction, /hb task fast-lane DH-1 --full/);
+  assert.deepEqual(f.calls, ['harness-task']);
+});
+
+test('a passing fast lane review with advice directs the coordinator to adjudication', async () => {
+  const f = fixture({ fastLane: { selected: true } });
+  let reviewed = false;
+  const originalTask = f.deps.task;
+  f.deps.task = (project, args) => {
+    const result = originalTask(project, args);
+    if (reviewed && args[0] === 'status') return { ...result, stage: 'REVIEW', open: { task: [], code: [{ finding: 'A1' }] } };
+    return result;
+  };
+  const launch = f.deps.launch;
+  f.deps.launch = async (...args) => { const result = await launch(...args); reviewed = true; return result; };
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /hb run harness-adjudicate --task DH-1 --subject code --as codex:worker/);
+  assert.deepEqual(f.calls, ['harness-task']);
+  const again = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.match(again.reason, /hb run harness-adjudicate/);
+  assert.deepEqual(f.calls, ['harness-task']);
+});
+
+const batchBaseline = 'b'.repeat(40);
+const reviewStatus = (reason = `no review covering the batch from ${batchBaseline}`) => ({
+  batchBaseline, reviewedHead: null, gates: [{ into: 'VERIFY', ok: false, reasons: [reason] }],
+});
+
+test('a REVIEW task whose batch has no independent review names the harness-task next command', async () => {
+  const f = fixture({ stage: 'REVIEW', status: reviewStatus() });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, new RegExp(`hb run harness-task --task DH-1 --as codex:worker`));
+  assert.equal(result.nextAction, 'hb run harness-task --task DH-1 --as codex:worker');
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(f.resumed, []);
+});
+
+test('a REVIEW task with an unsettled source attempt directs recovery and suggests no new run', async () => {
+  const runReceipt = 'receipts/DH-1/run/blocked.json';
+  const cases = [
+    { name: 'active', config: { active: [{ id: 'active-run', status: 'running', workflow_name: 'harness-task', user_message: 'Backlog task DH-1 (version v): task' }] }, run: 'active-run' },
+    { name: 'paused', config: { active: [{ id: 'paused-run', status: 'paused', workflow_name: 'harness-task', user_message: 'Backlog task DH-1 (version v): task' }] }, run: 'paused-run' },
+    { name: 'unrecorded', config: { active: [{ id: 'lost-run', status: 'completed', workflow_name: 'harness-task', user_message: 'Backlog task DH-1 (version v): task' }] }, run: 'lost-run' },
+    { name: 'blocked', config: {
+      deliveryRuns: [{ run: 'blocked-run', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-1' } }],
+      history: [{ task: 'DH-1', type: 'run', receipt: runReceipt }],
+      receipts: { [runReceipt]: { task: 'DH-1', type: 'run', run: 'blocked-run', verdict: 'blocked', delivery: { outcome: 'refused', reason: 'review found a blocker' } } },
+    }, run: 'blocked-run' },
+  ];
+  for (const { name, config, run } of cases) {
+    const f = fixture({ stage: 'REVIEW', status: reviewStatus(), ...config });
+    const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+    assert.equal(result.outcome, 'blocked', name);
+    assert.match(result.reason, new RegExp(`unresolved source attempt .*${run}`), name);
+    assert.doesNotMatch(result.reason, /hb run harness-task --task DH-1/, name);
+    assert.deepEqual(f.calls, [], name);
+    assert.deepEqual(f.resumed, [], name);
+  }
+});
+
+const startOver = 'hb run harness-task --task DH-1 --as codex:worker';
+const buildRun = (run, receipt, extra = {}) => ({
+  deliveryRuns: [{ run, workflow: 'harness-task', release: 'r1', deliveryLaunch: { task: 'DH-1', branch: `hb/${run}` } }],
+  history: [{ task: 'DH-1', type: 'run', receipt }],
+  receipts: { [receipt]: { task: 'DH-1', type: 'run', run, verdict: 'blocked', release: 'r1', ...extra } },
+});
+
+test('a REVIEW task never takes a groom run for its source attempt', async () => {
+  const groomReceipt = 'receipts/DH-1/run/groom.json';
+  const f = fixture({ stage: 'REVIEW', status: reviewStatus(),
+    active: [{ id: 'groom-1', status: 'completed', workflow_name: 'harness-groom', user_message: 'DH-1' }],
+    history: [{ task: 'DH-1', type: 'run', receipt: groomReceipt }],
+    receipts: { [groomReceipt]: { task: 'DH-1', type: 'run', run: 'groom-1', verdict: 'passed' } },
+    deliveryRuns: [{ run: 'groom-1', workflow: 'harness-groom', deliveryLaunch: { task: 'DH-1', branch: 'hb/groom-1' } }],
+    journals: [{ j: { task: 'DH-1', phase: 'done', run: 'groom-1', launch: 'lg' } }] });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.equal(result.nextAction, startOver);
+  assert.doesNotMatch(result.reason, /groom-1/);
+  assert.deepEqual(f.resumed, []);
+  assert.deepEqual(f.calls, []);
+});
+
+test('a REVIEW task whose build run was spend-stopped or started on another release starts over, resuming nothing', async () => {
+  const receipt = 'receipts/DH-1/run/stale.json';
+  const cases = [
+    { name: 'spend stop', config: buildRun('run-s', receipt, { stopped: 'cost limit 5 USD reached' }), match: /spend-stopped \(cost limit 5 USD reached\)/ },
+    { name: 'other release', config: buildRun('run-o', receipt), match: /started on release r1, but the active release is r2/ },
+  ];
+  for (const { name, config, match } of cases) {
+    const f = fixture({ stage: 'REVIEW', status: reviewStatus(), ...config });
+    // A spend-stopped run is not resumable even on the active release.
+    f.deps.active = () => ({ release: name === 'spend stop' ? 'r1' : 'r2' });
+    const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+    assert.equal(result.outcome, 'blocked', name);
+    assert.match(result.reason, match, name);
+    assert.match(result.reason, /hb run harness-task --task DH-1 --as codex:worker/, name);
+    // DH-741: it says what the new run does with those commits: implement only what is missing, then check and review them.
+    assert.ok(result.reason.includes(ON_BRANCH), name);
+    assert.equal(result.nextAction, startOver, name);
+    assert.deepEqual(f.resumed, [], name);
+    assert.deepEqual(f.calls, [], name);
+  }
+});
+
+test('a REVIEW task whose resumed source run changes nothing names the start-over command, not hb deliver again', async () => {
+  const f = fixture({ stage: 'REVIEW', status: reviewStatus(),
+    deliveryRuns: [{ run: 'run-9', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-9' } }],
+    resume: (run) => ({ run, verdict: 'unavailable', message: `source run ${run} cannot be resumed: started on an older release` }) });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.deepEqual(f.resumed, ['run-9']);
+  assert.equal(result.nextAction, startOver);
+  assert.match(result.reason, /hb run harness-task --task DH-1 --as codex:worker/);
+  assert.doesNotMatch(`${result.reason} ${result.nextAction}`, /hb deliver DH-1/);
+});
+
+test('a REVIEW task with an unfinished integration directs its journal recovery, not a new run', async () => {
+  const f = fixture({ stage: 'REVIEW', status: reviewStatus(),
+    journals: [{ j: { task: 'DH-1', phase: 'checked', run: 'int-1', launch: 'l1', integration: 'main' } }] });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /unfinished integration: int-1/);
+  assert.doesNotMatch(result.reason, /hb run harness-task --task DH-1/);
+  assert.deepEqual(f.calls, []);
+});
+
+test('a REVIEW task resumes its one recorded source attempt before naming a new review run', async () => {
+  const f = fixture({ stage: 'REVIEW', status: reviewStatus(),
+    deliveryRuns: [{ run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }],
+    resume: (runId) => ({ run: runId, verdict: 'running', status: 'running' }) });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /hb run --wait run-8 --as codex:worker/);
+  assert.doesNotMatch(result.reason, /hb run harness-task --task DH-1/);
+  assert.deepEqual(f.resumed, ['run-8']);
+  assert.deepEqual(f.calls, []);
+});
+
+test('other REVIEW blocks and separately claimed work keep their refusal', async () => {
+  const otherReason = fixture({ stage: 'REVIEW', status: reviewStatus('accepted findings need independent repair evidence: receipts/DH-1/review/01.json#F1') });
+  const untouched = await deliver(otherReason.project, 'DH-1', 'codex:worker', otherReason.deps);
+  assert.equal(untouched.outcome, 'blocked');
+  assert.equal(untouched.reason, 'task needs a different action before delivery');
+  // DH-645: every blocked hb deliver names a next command; for this block it is the status route, never a new launch.
+  assert.equal(untouched.nextAction, 'run hb task status DH-1 --json, fix what it reports, then run hb deliver DH-1 --as codex:worker again');
+  assert.doesNotMatch(untouched.nextAction, /hb run harness-task/);
+  assert.deepEqual(otherReason.calls, []);
+
+  const claimed = fixture({ stage: 'REVIEW', status: reviewStatus(), claim: 'codex:other' });
+  const claimResult = await deliver(claimed.project, 'DH-1', 'codex:worker', claimed.deps);
+  assert.match(claimResult.reason, /actor does not hold the task claim/);
+  assert.deepEqual(claimed.calls, []);
+
+  const authority = fixture({ stage: 'REVIEW', status: reviewStatus(), coordinator: 'codex:other' });
+  const authorityResult = await deliver(authority.project, 'DH-1', 'codex:worker', authority.deps);
+  assert.match(authorityResult.reason, /actor is not the task coordinator or PO/);
+  assert.deepEqual(authority.calls, []);
+});
+
+test('acceptance packet uses the reviewed run interpretations, not a later decision', async () => {
+  const review = 'receipts/DH-1/review.json', run = 'receipts/DH-1/run.json', later = 'receipts/DH-1/later.json';
+  const pinned = [{ question: 'coordinator: Which?', criterion: 1, answer: 'A' }];
+  const f = fixture({
+    stage: 'ACCEPTANCE',
+    history: [{ type: 'verify', receipt: VERIFY }, { type: 'review', receipt: review }, { type: 'run', receipt: run }, { type: 'interpretation', receipt: later }],
+    receipts: {
+      [review]: { type: 'review', run: 'source', head: 'r'.repeat(40), findings: [] },
+      [run]: { type: 'run', run: 'source', interpretations: pinned },
+      [later]: { type: 'interpretation', answer: 'B' },
+    },
+  });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.deepEqual(result.packet.interpretations, pinned);
 });

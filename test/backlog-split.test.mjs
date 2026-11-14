@@ -1,0 +1,213 @@
+// hb task split: a settled groom run's last-round split drafts become real child tasks in one ledger write.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { git, ledgerTip, refine, run, setup, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { parseTask, renderTask, sha256 } from '../components/backlog/lib/format.mjs';
+
+const COORD = 'claude:coord';
+const PO = 'human:robert';
+const hash32 = (bytes) => createHash('sha256').update(bytes).digest('hex').slice(0, 32);
+
+// The gate's split hash, written here independently of the command's helper: names in order, each by raw-byte hash.
+const gateSplitHash = (dir, names) => sha256(names.map((f) => `${f}\0${hash32(fs.readFileSync(path.join(dir, f)))}\n`).join('')).slice(0, 32);
+
+let seq = 0;
+const runId = () => `0000000${++seq}-1111-2222-3333-444444444444`;
+
+// Gives the refined parent the criteria and description the drafts are built from: placeholders, a tenth draft and
+// one criterion that names no child.
+function prepareParent(project, id) {
+  const file = taskPath(project, id);
+  let text = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+  const body = (marker, content) => `<!-- ${marker}:BEGIN -->\n${content}\n<!-- ${marker}:END -->`;
+  text = text.replace(/<!-- SECTION:DESCRIPTION:BEGIN -->[\s\S]*?<!-- SECTION:DESCRIPTION:END -->/, body('SECTION:DESCRIPTION', `Builds ${id}.1; the last piece is ${id}.10.`));
+  text = text.replace(/<!-- AC:BEGIN -->[\s\S]*?<!-- AC:END -->/, body('AC', [
+    `- [ ] #1 ${id}.1 builds`,
+    `- [ ] #2 ${id}.2 checks`,
+    `- [ ] #3 ${id}.10 ships`,
+    '- [ ] #4 the rest is delivered elsewhere',
+  ].join('\n')));
+  fs.writeFileSync(file, text);
+  return task(project, ['save', id, '--json'], { as: COORD });
+}
+
+// Writes one settled groom run's artifacts and its .harness/runs.jsonl line. `mutate` changes the artifacts after the
+// run record and evidence are written, to prove the command rechecks them.
+function writeRun(project, id, { drafts = 2, version, status = 'completed', verdict = 'passed', problems = [], taskId = id, workflow = 'harness-groom', mutate, owner } = {}) {
+  const run = runId();
+  const artifacts = tmp();
+  const round = path.join(artifacts, 'rounds', '1');
+  const split = path.join(round, 'split');
+  fs.mkdirSync(split, { recursive: true });
+  const parentRaw = fs.readFileSync(taskPath(project, id), 'utf8');
+  const parent = parseTask(parentRaw);
+  const roundVersion = version ?? task(project, ['status', id, '--json']).version;
+  fs.writeFileSync(path.join(round, 'proposal.md'), parentRaw);
+  const texts = Array.from({ length: drafts }, (_, i) => {
+    const k = i + 1;
+    const meta = { ...parent.meta, id: `${id}.${k}`, title: `Child ${id}.${k}`, status: 'TO DO', dependencies: k === 1 ? [] : [`${id}.${k - 1}`], ...(owner !== undefined && { owner }) };
+    return renderTask(meta, parent.sections);
+  });
+  const names = texts.map((text, i) => `${i + 1}.md`);
+  texts.forEach((text, i) => fs.writeFileSync(path.join(split, names[i]), text));
+  writeJsonFile(round, 'round.json', { n: 1, version: roundVersion });
+  for (const reviewer of ['grill-structure', 'grill-risk']) writeJsonFile(round, `${reviewer}.json`, { node: reviewer, round: 1, version: roundVersion, findings: [] });
+  writeJsonFile(artifacts, 'task.json', { id: taskId, version: roundVersion });
+  writeJsonFile(artifacts, 'run-record.json', {
+    run, workflow, status, verdict, problems, artifacts,
+    outputs: {
+      'check-proposal-r1': `round 1: proposal version ${roundVersion} sha256 ${hash32(fs.readFileSync(path.join(round, 'proposal.md')))}\nround 1: split ${drafts} sha256 ${gateSplitHash(split, names)}`,
+      'save-grills-r1': ['grill-structure', 'grill-risk'].map((reviewer) => `${reviewer} round 1 sha256 ${hash32(fs.readFileSync(path.join(round, `${reviewer}.json`)))}`).join('\n'),
+    },
+    nodes: { 'draft-r1': 'completed', 'grill-structure-r1': 'completed', 'grill-risk-r1': 'completed' },
+    bindings: { 'draft-r1': { provider: 'stub', requestedModel: 'stub-draft' }, 'grill-structure-r1': { provider: 'stub', requestedModel: 'stub-grill' }, 'grill-risk-r1': { provider: 'stub', requestedModel: 'stub-grill' } },
+    provenance: { provider: 'stub', requestedModel: 'stub' },
+  });
+  mutate?.(round, artifacts);
+  fs.appendFileSync(path.join(project, '.harness/runs.jsonl'), `${JSON.stringify({ run, workflow, verdict, artifacts, at: '2026-11-11T00:00:00Z' })}\n`);
+  return { run, artifacts, version: roundVersion };
+}
+
+const receiptOf = (project, rel) => JSON.parse(fs.readFileSync(path.join(project, 'backlog', rel), 'utf8'));
+
+// One refusal with nothing written: the ledger tip and the task list stay as they were.
+function refuses(project, args, pattern) {
+  const before = ledgerTip(project.remote);
+  const message = task(project, args, { as: PO, fail: true });
+  assert.match(message, pattern);
+  assert.equal(ledgerTip(project.remote), before, 'a refusal writes nothing');
+  return message;
+}
+
+test('split creates one child per draft in one commit, rewrites every placeholder and transfers the receipts', () => {
+  const p = setup(1);
+  prepareParent(p.project, 'DH-1');
+  const parentVersion = task(p.project, ['status', 'DH-1', '--json']).version;
+  const { run: runId } = writeRun(p.project, 'DH-1', { drafts: 10, version: parentVersion });
+  const before = ledgerTip(p.remote);
+
+  // --dry-run reports every file and receipt and writes nothing.
+  const dry = task(p.project, ['split', 'DH-1', '--run', runId, '--dry-run', '--json'], { as: PO });
+  assert.equal(dry.dryRun, true);
+  assert.equal(dry.files.filter((f) => f.action === 'add' && f.path.startsWith('tasks/')).length, 10);
+  assert.equal(dry.files.filter((f) => f.action === 'add' && f.path.startsWith('versions/')).length, 10);
+  assert.equal(dry.receipts.length, 30);
+  assert.equal(ledgerTip(p.remote), before, 'a dry run writes nothing');
+  assert.equal(task(p.project, ['show', 'DH-2', '--json'], { fail: true }).includes('no task DH-2'), true);
+
+  const out = task(p.project, ['split', 'DH-1', '--run', runId], { as: PO });
+  for (const id of Array.from({ length: 10 }, (_, i) => `DH-${i + 2}`)) assert.ok(out.includes(id), out);
+  // One ledger write: exactly one commit lands on the ledger branch.
+  assert.equal(git(p.project, 'rev-list', '--count', `${before}..${ledgerTip(p.remote)}`), '1');
+
+  // AC#2: the parent's sections and each child's title and dependencies name the real ids, longest placeholder first.
+  const show = (id) => task(p.project, ['show', id, '--json']);
+  const dh1 = show('DH-1');
+  assert.match(dh1.sections.description, /Builds DH-2; the last piece is DH-11\./);
+  assert.match(dh1.sections.acceptance.map((c) => c.text).join('\n'), /DH-2 builds/);
+  assert.match(dh1.sections.acceptance.map((c) => c.text).join('\n'), /DH-3 checks/);
+  assert.match(dh1.sections.acceptance.map((c) => c.text).join('\n'), /DH-11 ships/);
+  assert.equal(/\bDH-1\.\d/.test(dh1.raw), false);
+  assert.equal(/DH-20/.test(dh1.raw), false, 'DH-1.10 is one replacement, not DH-2 followed by 0');
+  const children = [2, 3, 11].map((n) => show(`DH-${n}`));
+  children.forEach((child, i) => assert.equal(child.meta.title, `Child DH-${[2, 3, 11][i]}`));
+  assert.deepEqual(show('DH-2').meta.dependencies, []);
+  assert.deepEqual(show('DH-3').meta.dependencies, ['DH-2']);
+  assert.deepEqual(show('DH-11').meta.dependencies, ['DH-10']);
+  for (let n = 2; n <= 11; n++) {
+    const child = show(`DH-${n}`);
+    assert.ok(fs.readFileSync(path.join(p.project, 'backlog', child.file), 'utf8').includes(`parent_task_id: DH-1`));
+    assert.equal(/\bDH-1\.\d/.test(child.raw), false, `DH-${n} keeps no placeholder`);
+    assert.equal(child.meta.ordinal, n);
+  }
+  assert.deepEqual(show('DH-1').derived.children.map((c) => c.id), Array.from({ length: 10 }, (_, i) => `DH-${i + 2}`));
+
+  // AC#2: parent-coverage passes for the criteria that named a placeholder and still reports the one that named none.
+  const coverage = task(p.project, ['groom', 'DH-1', '--json']).findings.filter((f) => f.rule === 'parent-coverage');
+  assert.deepEqual(coverage.map((f) => f.message), ['criterion #4 names no child: the rest is delivered elsewhere']);
+
+  // AC#3: each child holds the round's draft and both grills, bound to its final version.
+  for (const id of ['DH-2', 'DH-10']) {
+    const version = show(id).version;
+    const history = task(p.project, ['history', '--task', id, '--json']).history;
+    assert.deepEqual(history.map((r) => r.type).sort(), ['draft', 'grill', 'grill']);
+    const draft = receiptOf(p.project, history.find((r) => r.type === 'draft').receipt);
+    assert.equal(draft.run, runId);
+    assert.equal(draft.node, 'draft-r1');
+    assert.equal(draft.actor.id, `archon:${runId}:draft-r1`);
+    assert.equal(draft.actor.session, `${runId}:draft-r1`);
+    assert.equal(draft.role, 'drafter');
+    assert.equal(draft.taskVersion, version);
+    for (const node of ['grill-structure-r1', 'grill-risk-r1']) {
+      const row = history.find((r) => r.type === 'grill' && r.actor.id === `archon:${runId}:${node}`);
+      assert.ok(row, node);
+      const grill = receiptOf(p.project, row.receipt);
+      assert.equal(grill.actor.session, `${runId}:${node}`);
+      assert.equal(grill.role, 'reviewer');
+      assert.equal(grill.taskVersion, version);
+      assert.equal(grill.round, 1);
+      assert.deepEqual(grill.findings, []);
+    }
+    // Only the PO's approval is missing: no draft, grill, recheck or finding reason.
+    const ready = task(p.project, ['status', id, '--json']).gates.find((g) => g.into === 'READY');
+    assert.equal(task(p.project, ['status', id, '--json']).stage, 'REFINING');
+    assert.deepEqual(ready.reasons, ['no PO approval for the current version']);
+  }
+
+  // A parent with children refuses a second split.
+  refuses(p.project, ['split', 'DH-1', '--run', runId], /already has children/);
+});
+
+// DH-711: split takes no person's words, so an agent's split keeps the parent's owner; a person's may name another.
+test('split children keep the parent\'s owner when an agent splits; a person may name another', () => {
+  const p = setup(2);
+  const version = (id) => task(p.project, ['status', id, '--json']).version;
+  const other = writeRun(p.project, 'DH-1', { version: version('DH-1'), owner: 'claude:other' });
+  const before = ledgerTip(p.remote);
+  assert.match(task(p.project, ['split', 'DH-1', '--run', other.run], { as: COORD, fail: true }), /claude:coord may not change the owner of DH-3 \(human:robert\)/);
+  assert.equal(ledgerTip(p.remote), before);
+  task(p.project, ['split', 'DH-1', '--run', writeRun(p.project, 'DH-1', { version: version('DH-1') }).run], { as: COORD });
+  task(p.project, ['split', 'DH-2', '--run', writeRun(p.project, 'DH-2', { version: version('DH-2'), owner: 'claude:other' }).run], { as: PO });
+  assert.deepEqual(['DH-3', 'DH-4', 'DH-5', 'DH-6'].map((id) => task(p.project, ['show', id, '--json']).meta.owner), ['human:robert', 'human:robert', 'claude:other', 'claude:other']);
+});
+
+test('split refuses an ineligible run, changed evidence, a moved parent and an unauthorized actor, writing nothing', () => {
+  const p = setup(1);
+  prepareParent(p.project, 'DH-1');
+  const version = task(p.project, ['status', 'DH-1', '--json']).version;
+
+  refuses(p.project, ['split', 'DH-1', '--run', 'no-such-run'], /cannot find harness-groom run no-such-run/);
+
+  const failed = writeRun(p.project, 'DH-1', { version, status: 'failed', verdict: 'blocked' });
+  refuses(p.project, ['split', 'DH-1', '--run', failed.run], /only a completed, passed run/);
+
+  const problems = writeRun(p.project, 'DH-1', { version, problems: ['gate final-gate is failed'] });
+  refuses(p.project, ['split', 'DH-1', '--run', problems.run], /recorded problems: gate final-gate is failed/);
+
+  const other = writeRun(p.project, 'DH-1', { version, taskId: 'DH-999' });
+  refuses(p.project, ['split', 'DH-1', '--run', other.run], /groomed DH-999, not DH-1/);
+
+  const noDrafts = writeRun(p.project, 'DH-1', { version, drafts: 0 });
+  refuses(p.project, ['split', 'DH-1', '--run', noDrafts.run], /holds no split drafts/);
+
+  const moved = writeRun(p.project, 'DH-1', { version: 'a'.repeat(64) });
+  refuses(p.project, ['split', 'DH-1', '--run', moved.run], /last round settled at aaaaaaaaaaaa.*hb run --check/s);
+
+  // Changed evidence: the proposal, one draft and one grill no longer hash to what the run recorded.
+  const changedProposal = writeRun(p.project, 'DH-1', { version, mutate: (round) => fs.appendFileSync(path.join(round, 'proposal.md'), '\n') });
+  refuses(p.project, ['split', 'DH-1', '--run', changedProposal.run], /proposal changed since the run recorded it/);
+  const changedDraft = writeRun(p.project, 'DH-1', { version, mutate: (round) => fs.appendFileSync(path.join(round, 'split', '2.md'), '\n') });
+  refuses(p.project, ['split', 'DH-1', '--run', changedDraft.run], /split drafts changed since the run recorded them/);
+  const changedGrill = writeRun(p.project, 'DH-1', { version, mutate: (round) => fs.appendFileSync(path.join(round, 'grill-risk.json'), ' ') });
+  refuses(p.project, ['split', 'DH-1', '--run', changedGrill.run], /grill-risk evidence changed since the run recorded it/);
+
+  // Authority: the parent's PO, coordinator or a recorded delegate, not anyone else.
+  const good = writeRun(p.project, 'DH-1', { version });
+  const before = ledgerTip(p.remote);
+  assert.match(task(p.project, ['split', 'DH-1', '--run', good.run], { as: 'codex:stranger', fail: true }), /may not split DH-1/);
+  assert.equal(ledgerTip(p.remote), before);
+  assert.equal(run(p.project, ['show', 'DH-2', '--json']).status !== 0, true);
+});

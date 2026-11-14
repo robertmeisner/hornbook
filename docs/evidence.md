@@ -94,3 +94,11 @@ Two actual subagents with fresh context reviewed `4b19073..81385dd`. The core re
 ## RTK measurement
 
 `rtk gain` on this machine, global scope, RTK's own estimate: 233.6M of 2,329M tokens saved (10.0%). This measures command output compression. It is not a measurement of total model tokens or cost.
+
+## Decision records and Backlog.md 1.55.3 (DH-182)
+
+The task branch at the commit that adds this section (code in `143c7d3af`). On a new temporary ledger (the test helpers' `setup`, with a local bare remote) one task, DH-1, was created and a chain recorded with `hb task decision record --now 2026-11-12T08:00:00.000Z --consequences <file> --as claude:coord`: decision-1 (`--task DH-1`), decision-2 (`--task DH-1 --partly-supersedes decision-1 --replaces "the runtime version"`) and decision-3 (`--supersedes decision-2`). The three files were copied to `backlog/decisions/` of a scratch Backlog.md project (a `config.yml` and no other file) in a temporary folder, and Backlog.md 1.55.3 was run on that copy:
+
+_Recorded terminal output omitted from the public copy._
+
+`diff` of each file before and after the edit shows one changed line, `status: accepted -> rejected` (decision-1 and decision-3) and `status: superseded -> rejected` (decision-2). Every other line is byte-identical: the `task`, `partly_superseded_by`, `partly_supersedes`, `replaces`, `superseded_by` and `supersedes` fields and the Context, Decision and Consequences text. The three rewritten files are the inline samples of `test/backlog-decisions.test.mjs`, which asserts each equals the recorded file with only its status line changed and that `hb task decision list` and `show` read them. `hb task decision list` on the recorded chain prints each decision with its id, status, task and title, and `hb task verify` passes on it (the first test of that file).

@@ -1,7 +1,8 @@
 {
-  "release": "hornbook-0.12.96",
-  "lockFingerprint": "ff02db658438ba9b658bf1b457c5be57ea2da68523f547a6d760a4c8c5369b22",
-  "provider": "codex",
-  "model": "gpt-6.1-terra",
-  "effort": "high"
+  "release": "hornbook-0.12.136",
+  "lockFingerprint": "0c7d707bc501f413588defd2ab863c3244a622a7717092907b4fc655c07f5319",
+  "provider": "claude",
+  "model": "sonnet",
+  "effort": "high",
+  "modelSource": "set:sonnet-only"
 }

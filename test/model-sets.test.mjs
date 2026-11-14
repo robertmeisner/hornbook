@@ -25,8 +25,9 @@ const sol = (effort) => ({ ...SOL, effort });
 // The mix set resolved against this repository's workflows; test/models.test.mjs checks the same object.
 const MIX = {
   'harness-adjudicate': { propose: sol('high') },
-  'harness-groom': { draft: repo(OPUS), 'grill-structure': sol('medium'), 'grill-risk': sol('high'), synthesize: repo(OPUS) },
+  'harness-groom': { draft: repo(OPUS), 'grill-structure': sol('medium'), 'grill-risk': sol('high'), synthesize: { ...OPUS, effort: 'medium' } },
   'harness-integrate': {},
+  'harness-recheck': { review: sol('high') },
   'harness-selftest': {},
   'harness-task': { implement: repo(OPUS), review: sol('high'), fix: repo(OPUS) },
 };
@@ -52,19 +53,22 @@ const every = (pick) => ({ 'fixture-flow': Object.fromEntries(FLOW_NODES.map((n)
 const lineOf = (name, key) => read(path.join(SETS_DIR, `${name}.yaml`)).split('\n').findIndex((l) => l.startsWith(`${key}:`)) + 1;
 const body = (name) => read(path.join(SETS_DIR, `${name}.yaml`)).split('\n').filter((l) => l && !l.startsWith('#'));
 
-test('the builder ships claude-only, deepseek-only, mix and openai-only, each with one comment line', () => {
-  assert.deepEqual(fs.readdirSync(SETS_DIR).sort(), ['claude-only.yaml', 'deepseek-only.yaml', 'mix.yaml', 'openai-only.yaml']);
-  assert.deepEqual(modelSets(), ['claude-only', 'deepseek-only', 'mix', 'openai-only']);
+test('the builder ships claude-only, deepseek-only, mix, openai-only, sonnet-only and terra-haiku, each with one comment line', () => {
+  assert.deepEqual(fs.readdirSync(SETS_DIR).sort(), ['claude-only.yaml', 'deepseek-only.yaml', 'mix.yaml', 'openai-only.yaml', 'sonnet-only.yaml', 'terra-haiku.yaml']);
+  assert.deepEqual(modelSets(), ['claude-only', 'deepseek-only', 'mix', 'openai-only', 'sonnet-only', 'terra-haiku']);
+  assert.deepEqual(body('sonnet-only'), ['default: claude/sonnet high']);
   for (const name of modelSets()) assert.match(read(path.join(SETS_DIR, `${name}.yaml`)), /^# [^\n]+\n[^#]/, name);
   assert.deepEqual(body('claude-only'), ['default: claude/opus']);
   assert.deepEqual(body('openai-only'), ['default: codex/gpt-6.1-sol']);
   assert.deepEqual(body('deepseek-only'), ['default: claude/deepseek-flash']);
+  assert.deepEqual(body('terra-haiku'), ['default: codex/gpt-6.1-terra', 'harness-groom.draft: claude/haiku medium']);
   assert.deepEqual(body('mix'), [
     'default: claude/opus',
     'harness-task.review: codex/gpt-6.1-sol high',
     'harness-groom.grill-risk: codex/gpt-6.1-sol high',
     'harness-groom.grill-structure: codex/gpt-6.1-sol medium',
     'harness-adjudicate.propose: codex/gpt-6.1-sol high',
+    'harness-recheck.review: codex/gpt-6.1-sol high',
   ]);
 });
 
@@ -74,7 +78,8 @@ test("each set resolves against this repository's workflows; mix gives the mix s
   const resolve = (mapping) => resolveModels(mapping, workflows, manifest.archon, manifest.agents);
   assert.deepEqual(resolve(readModelSet('mix')), MIX);
   const all = (pick, models) => {
-    for (const [w, nodes] of Object.entries(models)) for (const [n, got] of Object.entries(nodes)) assert.deepEqual(got, pick, `${w}.${n}`);
+    // The groom synthesis hints its own effort (hb_effort: medium), which stands in for the repository's.
+    for (const [w, nodes] of Object.entries(models)) for (const [n, got] of Object.entries(nodes)) assert.deepEqual(got, `${w}.${n}` === 'harness-groom.synthesize' ? { ...pick, effort: 'medium' } : pick, `${w}.${n}`);
   };
   const claude = resolve(readModelSet('claude-only'));
   all(repo(OPUS), claude);
@@ -148,7 +153,7 @@ test('a set that cannot be applied is refused naming the set and its line', asyn
 });
 
 test('harness.json modelSet must name a shipped set or be null', () => {
-  assert.throws(() => loadManifest(project({ modelSet: 'gemini-only' })), { message: 'harness.json: modelSet gemini-only is not a model set; use one of claude-only, deepseek-only, mix, openai-only' });
+  assert.throws(() => loadManifest(project({ modelSet: 'gemini-only' })), { message: 'harness.json: modelSet gemini-only is not a model set; use one of claude-only, deepseek-only, mix, openai-only, sonnet-only, terra-haiku' });
   for (const value of [1, ['mix'], { name: 'mix' }]) {
     assert.throws(() => loadManifest(project({ modelSet: value })), { message: 'harness.json: modelSet must be a set name or null' }, JSON.stringify(value));
   }

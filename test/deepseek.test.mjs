@@ -47,10 +47,11 @@ test("deepseek-only puts every AI step of this repository's workflows on claude/
   const dir = path.join(REPO, 'components/workflows');
   const workflows = Object.fromEntries(fs.readdirSync(dir).filter((w) => fs.existsSync(path.join(dir, w, `${w}.yaml`))).map((w) => [w, read(path.join(dir, w, `${w}.yaml`))]));
   const models = resolveModels(readModelSet('deepseek-only'), workflows, manifest.archon, manifest.agents);
-  // The set gives no effort, so every pick takes this repository's archon effort.
-  const expected = { ...DS, effort: manifest.archon.effort };
+  // The set gives no effort, so every pick takes this repository's archon effort, except the groom synthesis, whose
+  // workflow source hints medium (hb_effort).
+  const expected = (step) => ({ ...DS, effort: step === 'harness-groom.synthesize' ? 'medium' : manifest.archon.effort });
   assert.ok(Object.keys(models['harness-groom']).includes('draft'));
-  for (const [w, nodes] of Object.entries(models)) for (const [n, got] of Object.entries(nodes)) assert.deepEqual(got, expected, `${w}.${n}`);
+  for (const [w, nodes] of Object.entries(models)) for (const [n, got] of Object.entries(nodes)) assert.deepEqual(got, expected(`${w}.${n}`), `${w}.${n}`);
   await build(project({ modelSet: 'deepseek-only', agents: ['claude'] }));
 });
 

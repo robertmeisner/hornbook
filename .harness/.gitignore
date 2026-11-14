@@ -12,3 +12,5 @@ retrospective/
 upstream/
 integration/
 task-context/
+replaced/
+probe-history.jsonl

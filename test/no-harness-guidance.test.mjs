@@ -14,7 +14,8 @@ import { hashFile, walk } from '../src/util.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const hb = (...args) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), ...args], { encoding: 'utf8', windowsHide: true });
 // The route the task criteria require, word for word: the file, one stage per heading, and the actor its writes need.
-const IMPORT = 'hb task migrate <file> --stage <ID>=<status> ... --po <po> --coordinator <name> --as <host:name>';
+// It writes people into roles, so the person runs it as themselves (the role rule); an agent shows the line.
+const IMPORT = 'hb task migrate <file> --stage <ID>=<status> ... --po <po> --coordinator <coordinator> --as human:<name>';
 const PART_HEADINGS = ['release', 'runs in progress', 'runs to record', 'task branches on another release', 'backlog', 'changed', 'spend', 'rules'];
 
 // One commit, optionally pushed to a bare origin; no harness.json, .harness/active.json or .harness/bin/task.mjs.
@@ -126,11 +127,12 @@ describe('hb brief: a project with no harness yet', () => {
   test('the printed import form runs with --dry-run against a ledger', () => {
     const { project: printed } = freshRepo();
     const form = briefTextOf(printed).split('\n').find((line) => line.includes('hb task migrate'));
-    const runnable = form.slice(form.indexOf('hb task migrate '), form.indexOf(' imports a Markdown task list one time')).trimEnd();
+    const runnable = form.slice(form.indexOf('hb task migrate ')).trimEnd();
     assert.equal(runnable, IMPORT);
+    assert.match(form, /the person then imports a Markdown task list one time, as themselves/);
     // The placeholders are replaced; the ... stands for the further --stage pairs a multi-heading file needs.
     const args = runnable.split(' ').slice(2).map((token) => ({
-      '<file>': 'sample.md', '<ID>=<status>': 'XX-1=DONE', '<po>': 'human:robert', '<name>': 'claude:coord', '<host:name>': 'claude:coord',
+      '<file>': 'sample.md', '<ID>=<status>': 'XX-1=DONE', '<po>': 'human:robert', '<coordinator>': 'claude:coord', 'human:<name>': 'human:robert',
     })[token] ?? token);
     const p = setup(0);
     writeInstallLedger(p.project);

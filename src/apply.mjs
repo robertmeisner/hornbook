@@ -1,15 +1,16 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { gone, installTools as installPinnedTools } from './archon.mjs';
 import { buildRelease, releaseId } from './build.mjs';
+import { assertCheckoutFree } from '../components/backlog/lib/ledger.mjs';
 import { doctor as inspect } from './doctor.mjs';
 import { initProject } from './edit.mjs';
 import { readRuns } from './evidence.mjs';
 import { loadManifest } from './manifest.mjs';
-import { install, readActive, readLedger, readPending, readRelease, syncLocal, verify } from './project.mjs';
-import { exists, git, readJson, writeJson } from './util.mjs';
+import { forcedLines, install, readActive, readLedger, readPending, readRelease, skipAdvice, syncLocal, verify } from './project.mjs';
+import { exists, git, readJson, run, walk, writeJson } from './util.mjs';
+import { gitVersion } from './git-version.mjs';
 import { toolInstalled } from './tools.mjs';
 
 export function adoptBacklog(dir) {
@@ -37,15 +38,154 @@ function neverActivated(project, id) {
   } catch { return false; }
 }
 
-export async function applyProject(project, { force, actor, installTools = installPinnedTools, doctor = inspect } = {}) {
+// The state files a later apply or a fresh worktree reads, besides the release's own files in the ledger.
+const SETUP_STATE = ['harness.json', 'harness.lock.json', '.harness/.gitignore', '.harness/active.json', '.harness/ledger.json'];
+
+// Repo-relative paths Git reports as changed against HEAD or the index, staged and unstaged, each untracked file
+// under its own name, mapped to its two status letters. With -z Git never quotes a path, so spaces, metacharacters
+// and leading dashes survive.
+function changedPaths(project) {
+  const res = git(project, 'status', '--porcelain', '-z', '--untracked-files=all');
+  if (!res.ok) return new Map();
+  const parts = res.stdout.split('\0');
+  const out = new Map();
+  for (let i = 0; i < parts.length; i++) {
+    const entry = parts[i];
+    if (entry.length < 4) continue;
+    const xy = entry.slice(0, 2);
+    out.set(entry.slice(3), xy);
+    // A rename or copy names its source in the next entry. A renamed source is gone, so it stages like a deletion.
+    if (/^[RC]/.test(xy)) out.set(parts[++i], xy[0] === 'R' ? 'D ' : xy);
+  }
+  return out;
+}
+
+// The paths a ledger names, from a commit or the index; an absent or unreadable ledger names nothing.
+function ledgerPaths(project, ref) {
+  const res = git(project, 'show', `${ref}:.harness/ledger.json`);
+  if (!res.ok) return [];
+  try { return Object.keys(JSON.parse(res.stdout).files ?? {}); } catch { return []; }
+}
+
+// Activation-owned files a project's own ignore rules hide: `git status` never reports them, so a fresh worktree would
+// lack them until they are force-added and committed too. Both sides are NUL-separated: without -z Git C-quotes a
+// non-ASCII, quote or backslash path, and the quoted string is not a pathname Git accepts back.
+function ignoredOwned(project, owned) {
+  const rels = [...owned].filter((rel) => exists(path.join(project, rel)));
+  if (!rels.length) return [];
+  const res = run('git', ['check-ignore', '-z', '--stdin'], { cwd: project, allowFail: true, input: rels.map((rel) => `${rel}\0`).join('') });
+  return res.status === 0 ? res.stdout.split('\0').filter(Boolean) : [];
+}
+
+// The active release payload is ignored by `.harness/.gitignore`, so it is outstanding until force-added and committed.
+function payloadChanged(project, rel, changed) {
+  const tracked = new Set(git(project, 'ls-files', '-z', '--', `:(literal)${rel}`).stdout.split('\0').filter(Boolean));
+  return walk(path.join(project, rel)).some((f) => !tracked.has(`${rel}/${f}`) || changed.has(`${rel}/${f}`));
+}
+
+const SHELL_SAFE = /^[A-Za-z0-9_./@+=,:-]+$/;
+const shellArg = (arg) => (SHELL_SAFE.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`);
+
+// A literal pathspec, so a `*`, `?`, `[` or leading `:` in a project path never widens the staging command. The paths
+// go into a file in the git folder (machine-local, never staged), one NUL-separated literal pathspec each, so the
+// command stays short enough for any shell or wrapper and stages exactly the listed set; hb apply --json lists them.
+// The release folder alone is forced by name, as before.
+function stagingCommands(project, paths, ignored, release, version = gitVersion()) {
+  const literal = (rel) => `:(literal)${rel}`;
+  // --pathspec-from-file came with Git 2.26; an older or unreadable Git gets the long commands with every path.
+  const [major, minor] = String(version ?? '0.0').split('.').map(Number);
+  if (major < 2 || (major === 2 && minor < 26)) {
+    const forced = [...ignored, ...(release ? [release] : [])];
+    return [...(paths.length ? [`git add -A -- ${paths.map((rel) => shellArg(literal(rel))).join(' ')}`] : []),
+      ...(forced.length ? [`git add -f -- ${forced.map((rel) => shellArg(literal(rel))).join(' ')}`] : [])];
+  }
+  const gitDir = git(project, 'rev-parse', '--absolute-git-dir').stdout.trim();
+  const fromFile = (mode, list, name) => {
+    const file = path.join(gitDir, name);
+    fs.writeFileSync(file, list.map(literal).join('\0'));
+    return `git add ${mode} --pathspec-from-file=${shellArg(file)} --pathspec-file-nul`;
+  };
+  const commands = [];
+  if (paths.length) commands.push(fromFile('-A', paths, 'hb-setup-paths'));
+  if (ignored.length) commands.push(fromFile('-f', [...ignored, ...(release ? [release] : [])], 'hb-setup-paths-forced'));
+  else if (release) commands.push(`git add -f -- ${shellArg(literal(release))}`);
+  return commands;
+}
+
+// What a fresh worktree needs from this checkout: the release's files, the state apply writes, the active release
+// payload, and the removals an earlier activation made. HEAD and index ledgers still name a removal after a no-op.
+function applySetup(project) {
+  const id = readActive(project).release;
+  const owned = new Set(Object.keys(readLedger(project).files ?? {}));
+  const changed = changedPaths(project);
+  const ignored = new Set(ignoredOwned(project, owned));
+  const paths = new Set([...owned, ...SETUP_STATE].filter((rel) => changed.has(rel)));
+  for (const rel of ignored) paths.add(rel);
+  const removals = new Set();
+  for (const rel of [...ledgerPaths(project, 'HEAD'), ...ledgerPaths(project, ':0')]) {
+    if (owned.has(rel) || exists(path.join(project, rel)) || !changed.has(rel)) continue;
+    paths.add(rel);
+    removals.add(rel);
+  }
+  const payload = id && `.harness/releases/${id}`;
+  const release = payload && exists(path.join(project, payload)) && payloadChanged(project, payload, changed) ? payload : null;
+  const branch = git(project, 'symbolic-ref', '--quiet', '--short', 'HEAD');
+  const sorted = [...paths].sort();
+  // A removal already staged has nothing left to add, and Git refuses an explicit path that matches no file. An ignored
+  // path needs -f, so the plain command never names it.
+  const addable = sorted.filter((rel) => !ignored.has(rel) && !(removals.has(rel) && changed.get(rel) === 'D '));
+  return {
+    branch: branch.ok ? branch.stdout.trim() : null,
+    detached: !branch.ok,
+    paths: sorted,
+    removals: [...removals].sort(),
+    ignored: [...ignored].sort(),
+    release,
+    commands: stagingCommands(project, addable, [...ignored].sort(), release),
+  };
+}
+
+// Whether this apply would create the backlog ledger: origin has no hb/backlog and the harness has a backlog. Origin is
+// asked, never a local remote-tracking ref, which can be stale (the branch deleted on origin, origin re-pointed).
+// Without an origin, or offline, it does not say so: apply refuses for the missing origin, or the backlog init fails;
+// either way task init gets no fallback name, so it never creates the ledger under anyone else's.
+function createsLedger(project) {
+  if (git(project, 'ls-remote', '--exit-code', 'origin', 'refs/heads/hb/backlog').status !== 2) return false;
+  try { return !exists(path.join(project, 'harness.json')) || Boolean(loadManifest(project).components?.backlog); } catch { return true; }
+}
+
+export async function applyProject(project, { force, actor, ignoreUnreadableRuns, installTools = installPinnedTools, doctor = inspect } = {}) {
+  // An empty name would reach the ledger's first commit; an agent's write is never put on a person's name instead.
+  if ((actor ?? process.env.HB_ACTOR) === '') throw new Error('apply refused, nothing written: the actor is empty (HB_ACTOR is set to nothing); give --as <host>:<name> or unset HB_ACTOR');
+  // The ledger's first commit carries a name; without one it would be a person's (the OS user's), so it is asked for,
+  // before any write: before hb init's harness.json here, else after the manifest's own checks below.
+  const unnamed = (actor ?? process.env.HB_ACTOR) == null;
+  const noName = () => new Error("apply refused, nothing written: this apply creates the project's backlog ledger, and its first commit needs your name: give --as <host>:<name> (an agent its own name, such as claude:coordinator; a person at a terminal human:<their name>), or set HB_ACTOR");
+  // DH-704: a backlog/ folder that is not the ledger checkout is refused before anything is written.
+  const foreignBacklog = () => {
+    try { assertCheckoutFree(project); }
+    catch (err) { throw new Error(`${err.message}; move it aside (mv backlog <scratch>/backlog-aside), run hb apply again, then hb task migrate to bring its tasks over`); }
+  };
+  // Without harness.json both refusals come before hb init writes one (it extends hb:default, which has a backlog), the
+  // folder first, as below.
+  if (!exists(path.join(project, 'harness.json'))) {
+    foreignBacklog();
+    if (unnamed && createsLedger(project)) throw noName();
+  }
   if (!exists(path.join(project, 'harness.json'))) initProject(project, {});
   const workTree = git(project, 'rev-parse', '--is-inside-work-tree');
   if (!workTree.ok || workTree.stdout.trim() !== 'true') throw new Error('not a git work tree; run git init, then hb init --local-remote');
   if (!git(project, 'remote', 'get-url', 'origin').ok) throw new Error('no origin remote; run hb init --local-remote or git remote add origin');
   const manifest = loadManifest(project);
   if (!Object.keys(manifest.checks ?? {}).length) throw new Error('no checks; set checks in harness.json');
+  // The backlog init after activation refuses this folder; refuse it now, before anything is written.
+  if (Object.values(manifest.components ?? {}).some((c) => c.kind === 'backlog' && c.enabled !== false)) foreignBacklog();
+  // The apply that creates the ledger also records the roles of the first setup (below), under the name it was given.
+  const creating = createsLedger(project);
+  if (unnamed && creating) throw noName();
+  // --force replaces harness files edited after activation (docs/guide.md, "drift modified"); without it apply refuses.
   const modified = verify(project).filter((p) => p.startsWith('modified:'));
-  if (modified.length) throw new Error(`apply refused, nothing written:\n  ${modified.join('\n  ')}`);
+  if (modified.length && !force) throw new Error(`apply refused, nothing written:\n  ${modified.join('\n  ')}\n  hb apply --force replaces them with the release's copies`);
   const id = releaseId(manifest);
   const leftovers = [path.join(project, '.harness/build', id), path.join(project, '.harness/releases', id)];
   let replaced = null;
@@ -54,7 +194,7 @@ export async function applyProject(project, { force, actor, installTools = insta
     replaced = id;
   }
   const built = await buildRelease(project);
-  const activation = install(project, built.dir, { force });
+  const activation = install(project, built.dir, { force, ignoreUnreadableRuns });
   const release = readRelease(project, readActive(project).release).release;
   const state = path.join(project, '.harness/providers.json');
   const uiFile = path.join(project, '.harness/ui.json');
@@ -81,28 +221,73 @@ export async function applyProject(project, { force, actor, installTools = insta
   const script = path.join(project, '.harness/bin/task.mjs');
   let backlog = null;
   if (exists(script)) {
-    const user = os.userInfo().username.toLowerCase().replace(/[^a-z0-9_-]+/g, '-') || 'unknown';
-    const res = spawnSync(process.execPath, [script, 'init', '--prefix', prefix(manifest.name ?? ''), '--as', actor ?? process.env.HB_ACTOR ?? `human:${user}`, '--json'], { cwd: project, encoding: 'utf8', windowsHide: true });
+    // No fallback name: an existing ledger needs none, and a ledger task init creates refuses an unnamed first commit.
+    const name = actor ?? process.env.HB_ACTOR;
+    const res = spawnSync(process.execPath, [script, 'init', '--initial-prefix', prefix(manifest.name ?? ''), ...(name ? ['--as', name] : []), '--json'], { cwd: project, encoding: 'utf8', windowsHide: true });
     if (res.status !== 0) throw new Error(`backlog init failed: ${res.stderr.trim()}`);
     backlog = JSON.parse(res.stdout);
   }
+  const roles = creating && exists(script) ? firstRoles(project, script, actor ?? process.env.HB_ACTOR) : null;
   const report = doctor(project);
   const { manual, nextSteps, nextStepsNote } = report;
   const restartWarning = warning();
   if (record.pending) { delete record.pending; writeJson(state, record); }
   const noop = Boolean(activation.noop && !missingTools && registeredBefore === record.registered.length && previousLocal === fs.readFileSync(localFile, 'utf8') && (hadBacklog || !exists(script)));
-  return { ...activation, noop, replaced, tools, providers: release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : []), local, backlog, restartWarning, manual, nextSteps, nextStepsNote };
+  const setup = applySetup(project);
+  return { ...activation, noop, replaced, tools, providers: release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : []), local, backlog, roles, restartWarning, manual, nextSteps, nextStepsNote, setup };
 }
+
+// The roles of the first setup, recorded by the apply that created the ledger, under the name it was given. By default
+// the agent that sets the harness up is the coordinator and the product owner, and a person is the owner: an agent
+// records itself and pool:agents as implementer, and the owner stays for the person to name. A person who sets the
+// harness up is product owner and owner, and names the coordinator. Returns { recorded, lines } for the output.
+function firstRoles(project, script, name) {
+  const person = /^human:\S+$/.test(name);
+  const values = person ? { po: name, owner: name, implementer: 'pool:agents' } : { coordinator: name, po: name, implementer: 'pool:agents' };
+  const args = ['role-default', ...Object.entries(values).map(([r, v]) => `${r}=${v}`), ...(person ? ['--channel', `hb apply --as ${name}: this person set the harness up`] : []), '--as', name, '--json'];
+  const res = spawnSync(process.execPath, [script, ...args], { cwd: project, encoding: 'utf8', windowsHide: true });
+  if (res.status !== 0) return { recorded: null, lines: [`Roles: not recorded (${res.stderr.trim().split('\n')[0]}); hb start --as ${name} shows how to record them`] };
+  const change = 'a person changes any role with one command: hb task role-default po=<value> coordinator=<value> --channel "<their words and where>" --as human:<name>';
+  return { recorded: values, lines: person
+    ? [`Roles for new tasks: product owner and owner ${name}, implementer pool:agents; name the coordinator: hb task role-default coordinator=<host>:<name> --as ${name}.`, `Then ${change}.`]
+    : [`Roles for new tasks: coordinator and product owner ${name}, implementer pool:agents. The owner is a person, still to be named: ask "Under what name do you accept the work?" and record the answer: hb task role-default owner=human:<name> --channel "<their words and where>" --as ${name}.`, `Then ${change}.`] };
+}
+
+function printSetup(setup) {
+  const where = setup.detached ? 'detached HEAD' : `branch ${setup.branch}`;
+  if (!setup.paths.length && !setup.release) return console.log(`Setup files to save (${where}): none.`);
+  // The counts here; every path in hb apply --json, which can run to hundreds.
+  const removals = setup.removals.length ? `, ${setup.removals.length} of them removals` : '';
+  const ignored = setup.ignored?.length ? `, ${setup.ignored.length} the project's .gitignore hides (forced)` : '';
+  console.log(`Setup files to save (${where}): ${setup.paths.length} path(s)${removals}${ignored}${setup.release ? `, and the release folder ${setup.release} (forced)` : ''}; hb apply --json lists them. Stage them with:`);
+  for (const command of setup.commands) console.log(`  ${command}`);
+}
+
+// The lines hb apply ends with: save the setup when there is some, then check the project.
+export const applyNext = (result) => [
+  ...(result.setup?.commands?.length ? ['next: save the setup: run the commands listed under "Setup files to save", in order'] : []),
+  'next: hb doctor',
+];
 
 export function printApply(result) {
   if (result.replaced) console.log(`Replaced never-activated ${result.replaced}.`);
   console.log(result.noop ? 'Nothing added or changed.' : `Activated ${result.id}.`);
+  for (const line of forcedLines(result.forced)) console.log(line);
+  for (const line of result.roles?.lines ?? []) console.log(line);
   if (!result.noop) {
     console.log(`Tools: ${Object.keys(result.tools).join(', ') || 'none'}`);
     console.log(`Providers: ${result.providers.join(', ') || 'none'}`);
     if (result.backlog) console.log(`Backlog: ${result.backlog.ledger}`);
   }
   if (result.restartWarning) console.log(result.restartWarning);
-  console.log('Manual steps:');
+  if (result.manual?.length) console.log('Manual steps:');
   for (const step of result.manual ?? []) console.log(`  ${step}`);
+  const skipped = result.local?.skipped ?? [];
+  if (skipped.length) console.log('Skipped machine-local entries:');
+  for (const skip of skipped) {
+    console.log(`  ${skip}`);
+    const advice = skipAdvice(skip);
+    if (advice) console.log(`    ${advice}`);
+  }
+  printSetup(result.setup);
 }

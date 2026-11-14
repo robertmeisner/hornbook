@@ -47,9 +47,6 @@ function userSkills(copied = 'my copied\n') {
 
 before(() => {
   process.env.HB_HOME = path.join(TEST_TMP, 'home');
-  const bin = path.join(process.env.HB_HOME, '.dev-harness/tools/archon/test', path.basename(process.execPath));
-  fs.mkdirSync(path.dirname(bin), { recursive: true });
-  try { fs.linkSync(process.execPath, bin); } catch { fs.copyFileSync(process.execPath, bin); }
   const srcA = makeRelease(A, { gates: ['done'], rule: 'rule a\n', checks: 'npm test', model: { provider: 'claude', model: 'opus' } });
   const srcB = makeRelease(B, { gates: ['done', 'other'], rule: 'rule b\n', checks: 'npm run all', model: { provider: 'codex', model: 'x' } });
   userSkills();
@@ -64,6 +61,11 @@ before(() => {
   sh(base, 'commit', '-qm', 'activate A');
   baseline = sh(base, 'rev-parse', 'HEAD');
   activate(base, B);
+  // The stand-in Archon comes after the fixture's activations: it answers no run list, and an activation beside an
+  // installed Archon asks it for the runs in progress (DH-663).
+  const bin = path.join(process.env.HB_HOME, '.dev-harness/tools/archon/test', path.basename(process.execPath));
+  fs.mkdirSync(path.dirname(bin), { recursive: true });
+  try { fs.linkSync(process.execPath, bin); } catch { fs.copyFileSync(process.execPath, bin); }
 });
 
 // A copy of the base project (A committed as the baseline, B active), a run worktree at the baseline and a fake Archon.

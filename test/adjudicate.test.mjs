@@ -75,7 +75,8 @@ describe('harness-adjudicate selection', () => {
     assert.equal(sel.stage, 'REFINING');
     assert.equal(sel.subject, 'task');
     assert.equal(sel.taskVersion, status(p).version);
-    assert.deepEqual(sel.findings.map((f) => f.finding), ['F1', 'F2'], 'only material findings');
+    assert.deepEqual(sel.findings.map((f) => f.finding), ['F2'], 'only blockers of a task');
+    assert.deepEqual(sel.advice.map((f) => f.id), ['F1'], 'a should finding of a task is advice');
     assert.ok(sel.findings.every((f) => f.receipt === g && f.hash === sha(blob(p, `${sel.ledger}:${g}`))), 'the hash is of the raw receipt blob');
     assert.deepEqual(task(p, ['findings', 'DH-1', '--subject', 'code', '--json']).findings, []);
     assert.match(task(p, ['findings', 'DH-1', '--subject', 'x'], { fail: true }), /must be task or code/);
@@ -94,10 +95,20 @@ describe('harness-adjudicate selection', () => {
   });
 });
 
+describe('legacy code should findings (DH-726)', () => {
+  test('a should finding of a code review still blocks the review gate until it is adjudicated', () => {
+    const { project: p } = fixtures.tasks(1);
+    grill(p, [{ id: 'F1', severity: 'blocker', text: 'task blocker, adjudicated by toReview' }]);
+    toReview(p, [{ id: 'R1', severity: 'should', text: 'legacy advice on code' }]);
+    assert.deepEqual(task(p, ['findings', 'DH-1', '--subject', 'code', '--json']).findings.map((f) => [f.finding, f.severity]), [['R1', 'should']]);
+    assert.match(gate(p, 'DH-1', 'VERIFY').reasons.join('\n'), /unadjudicated material findings: .*R1/);
+  });
+});
+
 describe('harness-adjudicate proposal gate', () => {
   test('missing, duplicate, extra, malformed and unresolvable entries fail closed without a proposal', () => {
     const { project: p } = fixtures.tasks(1);
-    grill(p, [{ id: 'F1', severity: 'should', text: 'a' }, { id: 'F2', severity: 'blocker', text: 'b' }]);
+    grill(p, [{ id: 'F1', severity: 'blocker', text: 'a' }, { id: 'F2', severity: 'blocker', text: 'b' }]);
     const good = propose(p, 'task', 'run-1');
     assert.equal(good.res.status, 0, good.res.stderr);
     assert.match(good.res.stdout, new RegExp(`proposal sha256 ${good.digest}`));
@@ -202,7 +213,7 @@ const err = (r) => r.stderr.toString();
 describe('hb run with harness-adjudicate', () => {
   test('inspection prints the exact bytes and records nothing; only a matching digest from the coordinator confirms', () => {
     const { project: p, root } = fixtures.tasks(1);
-    grill(p, [{ id: 'F1', severity: 'should', text: 'a' }]);
+    grill(p, [{ id: 'F1', severity: 'blocker', text: 'a' }]);
     const run = '11111111-2222-3333-4444-555555555555';
     const prop = propose(p, 'task', run);
     const { hb, detail } = fakeArchon(p, root, run, prop, 'task');

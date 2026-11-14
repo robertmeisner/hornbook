@@ -15,9 +15,37 @@ let callEnv = process.env;
 export const setGitEnv = (env = process.env) => { callEnv = env; };
 export const gitEnv = () => callEnv;
 
+// One policy for every git start in this file (DH-17). A start the computer refused for lack of resources (EAGAIN or
+// ENOMEM, as on a busy machine) is tried again up to four times, 25, 50, 100 and 200 ms apart; when it is still refused
+// the call throws, so a caller never reads a start that did not happen as a git answer such as "not an ancestor". A
+// process that started is never run again, whatever its exit. Any other start error throws too, with its code, unless
+// the caller asked for failures back (allowFail), which keeps what such a caller gets today.
+const RETRY_MS = [25, 50, 100, 200];
+const pause = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
+const spawnHidden = (command, args, options) => spawnSync(command, args, { ...options, windowsHide: true });
+let starter = { spawn: spawnHidden, sleep: pause };
+// Test seam: replace the spawn and the sleep; no argument restores them.
+export const setGitSpawn = (over = {}) => { starter = { spawn: spawnHidden, sleep: pause, ...over }; };
+const notStarted = (res) => res.error?.syscall === 'spawnSync git' && res.status === null && res.signal === null;
+const refused = (res) => notStarted(res) && ['EAGAIN', 'ENOMEM'].includes(res.error.code);
+export function spawnGit(args, options, { allowFail = false } = {}) {
+  let res = starter.spawn('git', args, options);
+  for (const ms of RETRY_MS) {
+    if (!refused(res)) break;
+    starter.sleep(ms);
+    res = starter.spawn('git', args, options);
+  }
+  if (res.error && (refused(res) || !allowFail)) {
+    throw new Error(`git ${args.join(' ')}: Git ${notStarted(res) ? 'could not run' : 'did not complete'} (${res.error.code ?? 'no code'}: ${res.error.message})`);
+  }
+  return res;
+}
+// How a git process that printed nothing ended, so the next such failure can be told apart.
+const silentEnd = (res) => `Git printed nothing; ${res.signal ? `it was ended by signal ${res.signal}` : `exit status ${res.status}`}`;
+
 export function git(cwd, args, { input, env, allowFail = false } = {}) {
-  const res = spawnSync('git', args, { cwd, input, encoding: 'utf8', maxBuffer: 1 << 28, env: { ...callEnv, ...env }, windowsHide: true });
-  if (res.status !== 0 && !allowFail) throw new Error(`git ${args.join(' ')}: ${(res.stderr || res.stdout).trim()}`);
+  const res = spawnGit(args, { cwd, input, encoding: 'utf8', maxBuffer: 1 << 28, env: { ...callEnv, ...env }, windowsHide: true }, { allowFail });
+  if (res.status !== 0 && !allowFail) throw new Error(`git ${args.join(' ')}: ${(res.stderr || res.stdout || '').trim() || silentEnd(res)}`);
   return { ok: res.status === 0, status: res.status, out: (res.stdout ?? '').trim(), err: (res.stderr ?? '').trim() };
 }
 
@@ -132,7 +160,7 @@ export function readLedger(repo, commit, cache) {
   const known = cache?.blobs(commit) ?? new Map();
   const wanted = [...new Set(entries.map(([, blob]) => blob).filter((b) => !known.has(b)))];
   if (wanted.length) {
-    const buf = spawnSync('git', ['cat-file', '--batch'], { cwd: repo, input: `${wanted.join('\n')}\n`, maxBuffer: 1 << 28, env: callEnv, windowsHide: true }).stdout;
+    const buf = spawnGit(['cat-file', '--batch'], { cwd: repo, input: `${wanted.join('\n')}\n`, maxBuffer: 1 << 28, env: callEnv, windowsHide: true }).stdout;
     let pos = 0;
     for (const blob of wanted) {
       const nl = buf.indexOf(10, pos);
@@ -164,10 +192,34 @@ export function addedOrder(repo, commit) {
 
 // Only "someone wrote first" is retried: a non-fast-forward, or a remote that lost the race to update the ref.
 // A hook or permission refusal is reported as it is.
-function isRejection(output) {
-  if (/is at [0-9a-f]+ but expected/i.test(output)) return true;
-  if (/\[remote rejected\]/.test(output)) return false;
-  return /\[rejected\][^\n]*(fetch first|non-fast-forward|stale info)|\(stale info\)/i.test(output);
+function isRejection(output, base) {
+  const ledger = output.split('\n').find((line) => line.includes(':refs/heads/hb/backlog\t'));
+  if (/\[rejected\] \((fetch first|non-fast-forward|stale info)\)/i.test(ledger ?? '')) return true;
+  return /\[remote rejected\] \((atomic transaction failed|failed to update ref|incorrect old value provided)\)/.test(ledger ?? '')
+    && output.includes(`cannot lock ref 'refs/heads/hb/backlog': is at `)
+    && output.includes(` but expected ${base}`)
+    && (output.match(/cannot lock ref /g) ?? []).length === 1;
+}
+
+// An atomic claim can also lose its explicitly leased task branch; prepare must read it again.
+function leasedRefMoved(repo, output, plan) {
+  const lines = output.split('\n').filter((line) => line.startsWith('!\t'));
+  const lock = output.match(/cannot lock ref '(refs\/heads\/[^']+)': is at ([0-9a-f]+) but expected ([0-9a-f]+)/);
+  for (const lease of plan.leases ?? []) {
+    const [ref, expected] = lease.split(':');
+    const stale = lines.some((line) => line.includes(`:${ref}\t[rejected] (stale info)`))
+      && lines.some((line) => line.includes(':refs/heads/hb/backlog\t[rejected] (atomic push failed)'))
+      && lines.every((line) => /\[rejected\] \((stale info|atomic push failed)\)$/.test(line));
+    const locked = lock && lock[1] === ref && lock[3] === expected && (output.match(/cannot lock ref /g) ?? []).length === 1
+      && lines.some((line) => line.includes(`:${ref}\t[remote rejected] (atomic transaction failed)`))
+      && lines.some((line) => line.includes(':refs/heads/hb/backlog\t[remote rejected] (atomic transaction failed)'))
+      && lines.every((line) => line.endsWith('[remote rejected] (atomic transaction failed)'));
+    if (!stale && !locked) continue;
+    const remote = git(repo, ['ls-remote', '--refs', 'origin', ref], { allowFail: true });
+    const actual = remote.out.split('\t')[0];
+    if (remote.ok && actual !== expected && (!locked || actual === lock[2])) return true;
+  }
+  return false;
 }
 
 // One git fast-import stores the blobs, the tree on top of base and the commit, and prints their ids; it writes no ref.
@@ -200,7 +252,7 @@ function buildCommit(repo, base, changes, message) {
 
 // Builds a commit on top of the fetched tip without touching any working tree, then pushes it.
 // prepare(tip) returns { changes: Map<path, content|null>, message, extraRefs: [refspec], leases: [lease] } or throws.
-export function casWrite(repo, prepare, { attempts = 3, trailers = {}, cache } = {}) {
+export function casWrite(repo, prepare, { attempts = 5, trailers = {}, cache } = {}) {
   let lastErr = '';
   for (let i = 0; i < attempts; i++) {
     const base = fetchLedger(repo);
@@ -225,9 +277,12 @@ export function casWrite(repo, prepare, { attempts = 3, trailers = {}, cache } =
       return { commit, attempts: i + 1, result: plan.result, ...(trackingError ? { trackingError } : {}) };
     }
     lastErr = `${res.err}\n${res.out}`;
-    if (!isRejection(lastErr)) throw new Error(`push failed: ${lastErr.trim()}`);
+    if (!Number.isInteger(res.status)) throw new Error(`push failed: ${lastErr.trim()}`);
+    const ledgerRace = isRejection(lastErr, base) && fetchLedger(repo) !== base;
+    if (!ledgerRace && !leasedRefMoved(repo, lastErr, plan)) throw new Error(`push failed: ${lastErr.trim()}`);
+    if (i + 1 < attempts) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * 2 ** i);
   }
-  const e = new Error(`contention: ${BRANCH} changed during ${attempts} attempts; try again`);
+  const e = new Error(`contention: refs changed during ${attempts} attempts; try again`);
   e.contention = true;
   throw e;
 }
@@ -250,8 +305,8 @@ function pushedSnapshot(base, changes, blobs, commit) {
 // Keeps <project>/backlog/ checked out on the ledger branch, fast-forwarded when clean.
 // -z keeps non-ASCII names unquoted; the output is read untrimmed because each entry starts with its status columns.
 export function dirtyFiles(dir) {
-  const res = spawnSync('git', ['status', '--porcelain', '-z', '-uall'], { cwd: dir, encoding: 'utf8', env: callEnv, windowsHide: true });
-  if (res.status !== 0) throw new Error(`git status in ${dir}: ${res.stderr.trim()}`);
+  const res = spawnGit(['status', '--porcelain', '-z', '-uall'], { cwd: dir, encoding: 'utf8', env: callEnv, windowsHide: true });
+  if (res.status !== 0) throw new Error(`git status in ${dir}: ${res.stderr.trim() || silentEnd(res)}`);
   const entries = res.stdout.split('\0').filter(Boolean);
   const files = [];
   // A rename or copy entry is followed by its source path, which has no status columns.
@@ -317,7 +372,7 @@ function headCopies(repo, dir, paths, cache) {
     const files = new Map(snap.files.map(([p, , c]) => [p, c]));
     return new Map(paths.map((p) => [p, files.get(p) ?? null]));
   }
-  const buf = spawnSync('git', ['cat-file', '--batch'], { cwd: dir, input: paths.map((p) => `${head}:${p}\n`).join(''), maxBuffer: 1 << 28, env: callEnv, windowsHide: true }).stdout;
+  const buf = spawnGit(['cat-file', '--batch'], { cwd: dir, input: paths.map((p) => `${head}:${p}\n`).join(''), maxBuffer: 1 << 28, env: callEnv, windowsHide: true }).stdout;
   const copies = new Map();
   let pos = 0;
   for (const p of paths) {
@@ -331,11 +386,19 @@ function headCopies(repo, dir, paths, cache) {
   return copies;
 }
 
+// Refuses a non-empty backlog/ folder that is not the ledger checkout, so an init that would refuse it can
+// check before it fetches or writes anything.
+export function assertCheckoutFree(repo) {
+  const dir = path.join(repo, 'backlog');
+  if (fs.existsSync(path.join(dir, '.git'))) return;
+  if (fs.existsSync(dir) && fs.readdirSync(dir).length) throw new Error(`${dir} exists and is not the ledger checkout`);
+}
+
 export function ensureCheckout(repo) {
   const dir = path.join(repo, 'backlog');
   setExclude(repo, '/backlog/');
   if (fs.existsSync(path.join(dir, '.git'))) return syncCheckout(repo).state;
-  if (fs.existsSync(dir) && fs.readdirSync(dir).length) throw new Error(`${dir} exists and is not the ledger checkout`);
+  assertCheckoutFree(repo);
   if (!git(repo, ['rev-parse', '-q', '--verify', `refs/heads/${BRANCH}`], { allowFail: true }).ok) { git(repo, ['branch', '-q', BRANCH, REMOTE_REF]); staleRefs(repo); }
   git(repo, ['worktree', 'add', '-q', dir, BRANCH]);
   return syncCheckout(repo).state;

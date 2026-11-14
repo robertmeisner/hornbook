@@ -18,12 +18,18 @@ The acting owner or existing authorized delegate then assesses the packet themse
 ```sh
 hb task accept APP-1 --expect-version <version> --expect-verify <receipt> --expect-integrated <commit> --channel "<decision>" --as <owner-or-delegate>
 ```
+For bound acceptance, `--expect-verify` takes the current verify receipt path or its full integrated commit. If the commit identifies multiple valid receipts, use the receipt path after reviewing the current evidence.
+
 
 Inside the ledger compare-and-swap, on every retry, the bound accept rechecks that the task version, the last verify receipt, the integrated head and the current owner or delegate authority are the ones assessed. If any changed it refuses and writes nothing, and an identical retry writes nothing twice. An actor who is not the owner or a current owner delegate leaves the task at ACCEPTANCE for them. Silence and earlier approval are not acceptance.
 
+## Keep the places full
+
+Do not start each build and groom by hand: places stand empty whenever you are busy. Start `hb pump --as <coordinator>` in the background (`--builds N --grooms M` set the places; the default is the ledger's `parallel.max` builds and 2 grooms). Every minute it records the runs that ended, starts the adjudication of a groom that passed, claims and starts the next READY tasks, and starts the groom of the next tasks in refining. Read its output when you return: each line beginning `NEEDS COORDINATOR:` is a decision it left to you, with the command, such as confirming an adjudication by its digest, approving READY, integrating or accepting. It decides none of these, ends after its cycle limit and says so, and one pump runs per project.
+
 ## Separate actors and refusals
 
-For a separate claimant or another case the driver cannot handle, use the advanced stages in [hb-delivery](SKILL.md). At VERIFY the actual coordinator or PO with target integration authority runs `hb run harness-integrate --task APP-1 --as codex:coordinator`. It checks the reviewed head, role, target, provenance and exact candidate before updating the target and recording verification. Inspect its run and evidence; follow the same checkout and owner decision checks above. Do not manually merge and push ahead of candidate checks. If the changed merge needs an independent recheck, obtain it and adjudicate findings. For a conflict, the claimant resolves it on the task branch after the run, reruns checks and obtains independent recheck as stage 6 describes. A failed check needs its cause fixed and a new launch; a refusal names the missing gate. Follow the actionable recovery in the guide and workflow documentation instead of bypassing it. Where an installed workflow is unavailable or manual recovery is expressly authorized, see [receipt examples](receipt-examples.md).
+For a separate claimant or another case the driver cannot handle, use the fallback route for a blocked workflow in [hb-delivery](SKILL.md); its stages use hb and the installed workflows. At VERIFY the actual coordinator or PO with target integration authority runs `hb run harness-integrate --task APP-1 --as codex:coordinator`. It checks the reviewed head, role, target, provenance and exact candidate before updating the target and recording verification. Inspect its run and evidence; follow the same checkout and owner decision checks above. Do not manually merge and push ahead of candidate checks. If the changed merge needs an independent recheck, obtain it and adjudicate findings. For a conflict, the claimant resolves it on the task branch after the run, reruns checks and obtains independent recheck as stage 6 describes. A failed check needs its cause fixed and a new launch; a refusal names the missing gate. Follow the actionable recovery in the guide and workflow documentation instead of bypassing it. Where an installed workflow is unavailable or manual recovery is expressly authorized, see [receipt examples](receipt-examples.md).
 
 ## Repair and recover
 
@@ -37,7 +43,7 @@ Separate a flaky failure from an environmental fault or a real defect using the 
 
 ## Onboarding once
 
-Establish the project's coordinator, PO and acceptance owner, their actual actor IDs, recorded delegations, integration permissions, parallel limit and spend boundaries before delivery. Read task history and project rules rather than assuming a delegation. Only a person changes `parallel.max`; keep claims within that limit. Seek the owner only for decisions reserved to them or not already delegated, including unapproved spend. Follow project release and publication rules and current authorization for any external action.
+Establish the project's coordinator, PO and acceptance owner, their actual actor IDs, recorded delegations, integration permissions, parallel limit and spend boundaries before delivery. Read task history and project rules rather than assuming a delegation. Only the owner changes `parallel.max` (a person, or an agent that is the owner or a ledger-wide owner delegate, with `--channel`); keep claims within that limit. Seek the owner only for decisions reserved to them or not already delegated, including unapproved spend. Follow project release and publication rules and current authorization for any external action.
 
 
 ## After a harness update

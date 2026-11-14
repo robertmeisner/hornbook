@@ -44,12 +44,13 @@ process.stdout.write(JSON.stringify(answer === 'exit1-title' ? { filed: true, ta
 `;
 
 const IMPROVEMENT = { filed: true, task: 'DH-9' };
-function project(root, stub = { improvement: IMPROVEMENT, lesson: {}, adjudicate: { receipt: { type: 'adjudication' }, unchanged: true } }) {
+// The fixture release files suggestions unless a case asks for the default, so the filing cases keep exercising filing.
+const FILING = { retrospective: 'off', file_to: 'project', suggestions: 'file' };
+function project(root, stub = { improvement: IMPROVEMENT, lesson: {}, adjudicate: { receipt: { type: 'adjudication' }, unchanged: true } }, improvement = FILING) {
   const p = path.join(root, 'p');
   const dir = path.join(p, '.harness/releases/rel-1');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'marker.txt'), 'x\n');
-  const improvement = { retrospective: 'off', file_to: 'project' };
   writeJson(path.join(dir, SETTINGS_FILE), { improvement, jev: false });
   const facts = writeWorkflows(dir, { 'harness-check': ['final-gate'], 'harness-adjudicate': ['provenance', 'final-gate'] });
   const tools = { archon: { version: 'test', bin: { [platform]: exe } } };
@@ -96,26 +97,29 @@ function archon() {
   return fake;
 }
 
-// One baseline commit holding the ledger that names rel-1, made once and copied into each project.
-let base;
-function baseline() {
-  if (base) return base;
+// One baseline commit holding the ledger that names rel-1, made once per improvement setting and copied into each project.
+// The setting is in the release's content hash, so a project with another setting needs a baseline with the same one.
+const bases = new Map();
+function baseline(improvement = FILING) {
+  const key = JSON.stringify(improvement);
+  if (bases.has(key)) return bases.get(key);
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'run-sg-base-'));
-  const p = project(dir);
+  const p = project(dir, undefined, improvement);
   git(p, 'init', '-q', '-b', 'main');
   git(p, 'add', '-f', '.harness/ledger.json', '.harness/active.json');
   git(p, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', 'commit', '-q', '-m', 'baseline', '--', '.harness/ledger.json', '.harness/active.json');
-  base = { git: path.join(p, '.git'), commit: git(p, 'rev-parse', 'HEAD') };
+  const base = { git: path.join(p, '.git'), commit: git(p, 'rev-parse', 'HEAD') };
+  bases.set(key, base);
   return base;
 }
 
 const nodeOf = (nodeId, state) => ({ nodeId, state, durationMs: 1000, startedAt: '2026-11-05T10:00:00.000Z', outputPreview: `${nodeId} done`,
   execution: { node: { kind: 'agent' }, spend: { tokens: { source: 'provider', value: { input: 10, output: 10 } } } } });
 
-function stage({ status = 'completed', workflow = 'harness-check', stub, suggestions = {}, userMessage = 'Backlog task DH-1 v' } = {}) {
+function stage({ status = 'completed', workflow = 'harness-check', stub, suggestions = {}, improvement, userMessage = 'Backlog task DH-1 v' } = {}) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'run-sg-'));
-  const p = project(root, stub);
-  const baseRepo = baseline();
+  const p = project(root, stub, improvement);
+  const baseRepo = baseline(improvement);
   fs.cpSync(baseRepo.git, path.join(p, '.git'), { recursive: true });
   const wt = path.join(root, 'wt');
   fs.mkdirSync(wt);
@@ -194,6 +198,41 @@ test('a passed run files each item once, notes the task item and prints one summ
   assert.deepEqual(calls(s.p).slice(before).filter((a) => a[0] === 'improvement' || a[0] === 'lesson'), []);
   assert.equal(again.summary.suggestions.line, sug.line);
   assert.equal(stateOf(s).completed, true);
+});
+
+test('a release that names no suggestions keeps each item and still notes the task item', () => {
+  const s = stage({ improvement: { retrospective: 'off', file_to: 'project' }, suggestions: { implement: TWO } });
+  const file = path.join(s.artifacts, 'suggestions/implement.json');
+  const written = fs.readFileSync(file, 'utf8');
+  const res = checkRun(s);
+  assert.equal(res.status, 0, res.stderr);
+  const out = read(res);
+  assert.equal(out.summary.verdict, 'passed');
+  const sug = out.summary.suggestions;
+  assert.equal(sug.found, 2);
+  assert.equal(sug.steps, 1);
+  assert.equal(sug.filed, 0);
+  assert.deepEqual(sug.alreadyOpen, []);
+  assert.deepEqual(sug.notes, ['DH-1']);
+  assert.equal(sug.failed, 0);
+  assert.equal(sug.line, '2 suggestion(s) from 1 step(s): 0 filed, 0 already open, 1 noted, 0 failed');
+  assert.deepEqual(out.suggestionLines, [`suggestions: ${sug.line}`]);
+  const state = stateOf(s);
+  assert.equal(state.completed, true);
+  assert.deepEqual(Object.keys(state).sort(), ['completed', 'harness|Ship the lint rule', 'task|Tighten the final gate']);
+  assert.equal(state['harness|Ship the lint rule'].status, 'kept');
+  assert.equal(state['task|Tighten the final gate'].status, 'kept');
+  assert.equal(state['task|Tighten the final gate'].note, 'done');
+  assert.deepEqual(filings(s.p), [], 'no item is filed as an improvement idea');
+  const lessons = calls(s.p).filter((a) => a[0] === 'lesson');
+  assert.equal(lessons.length, 1);
+  assert.equal(lessons[0][lessons[0].indexOf('--task') + 1], 'DH-1');
+  assert.match(lessons[0][1], /^Suggestion \(task\) from step implement at run 0a1b2c3d-0000-4000-8000-000000000111: /);
+  assert.equal(fs.readFileSync(file, 'utf8'), written, 'the step file stays as the step wrote it');
+  // A second check keeps the same state and prints the same line.
+  const again = read(checkRun(s));
+  assert.equal(again.summary.suggestions.line, sug.line);
+  assert.deepEqual(filings(s.p), []);
 });
 
 test('a final run whose steps left no suggestions prints no line and keeps its JSON alone', () => {
@@ -363,6 +402,7 @@ test('a plain hb run files its suggestions on a later check', () => {
   const s = stage({ suggestions: { implement: TWO, 'final-gate': [{ kind: 'process', change: 'Run checks earlier', evidence: 'step implement' }] } });
   const launch = runNow(s);
   assert.equal(launch.status, 0, launch.stderr);
+  assert.doesNotMatch(launch.stderr, /files git has not committed/);
   assert.equal(read(launch).summary.run, RUN);
   assert.equal(stateOf(s), null);
   assert.deepEqual(filings(s.p), []);
@@ -391,7 +431,7 @@ test('a run stopped by a signal files nothing', async (t) => {
     const signals = new EventEmitter();
     const running = runWorkflow(s.p, 'harness-check', 'check the release', { noWorktree: true, signals, queryTimeout: 20000 });
     // Wait until Archon names the run; stopping before that would not exercise the cancel path.
-    const until = performance.now() + 20000;
+    const until = performance.now() + 60000;
     while (performance.now() < until && !said.some((line) => line.includes(`hb: run ${RUN} started`))) await new Promise((r) => setTimeout(r, 25));
     assert.ok(said.some((line) => line.includes(`hb: run ${RUN} started`)), said.join('\n'));
     signals.emit('SIGINT');

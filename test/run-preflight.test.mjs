@@ -8,7 +8,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
 import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkTaskBranch, preflightRun, prepareRun, releaseSourceWarnings, runChildEnv, runWorkflow } from '../src/archon.mjs';
+import { checkTaskBranch, taskRunLimitCheck, preflightRun, prepareRun, readRunInput, releaseSourceWarnings, runChildEnv, runWorkflow } from '../src/archon.mjs';
 import { snapshot } from './backlog-helpers.mjs';
 
 // An id no real task uses, because the merge route's temporary folder is named after it. The pid and the random part
@@ -208,6 +208,73 @@ test('matching releases pass with the task message, the task branch as base and 
   assert.match(named.message, /\nReview range: origin\/release\.\.\.HEAD\n/);
 });
 
+test('an unanswered coordinator stop refuses the managed rerun before Archon starts; an answer records the coordinator-stop recovery', () => {
+  const fx = setup();
+  git(fx.project, 'push', '-q', '-f', 'origin', `main:refs/heads/${BRANCH}`);
+  // The active release binds implement to claude/opus, as the prior run's record says it ran.
+  fs.writeFileSync(path.join(fx.project, '.harness/releases/rel-B/release.json'), JSON.stringify({
+    id: 'rel-B', archon: { provider: 'claude', model: 'opus' },
+    tools: { archon: { version: 'test', bin: { [platform]: path.basename(process.execPath) } } },
+  }));
+  const artifacts = path.join(fx.root, 'artifacts', 'prior');
+  const version = 'f'.repeat(64);
+  fs.mkdirSync(artifacts, { recursive: true });
+  fs.writeFileSync(path.join(artifacts, 'run-record.json'), JSON.stringify({
+    run: 'prior-run', workflow: 'harness-task', status: 'failed', verdict: 'blocked', artifacts,
+    workingPath: path.join(fx.root, 'wt'),
+    provenance: { criteriaSnapshot: { id: ID, version: version.slice(0, 12) }, task: `Backlog task ${ID} (version ${version}): x`, requestedModel: 'opus' },
+    bindings: { implement: { provider: 'claude', requestedModel: 'opus' } },
+    steps: { implement: { provider: 'claude', state: 'failed', sessionIds: ['prior-s'], origin: 'fresh', resumeFrom: null } },
+    stopped: null,
+  }));
+  fs.writeFileSync(path.join(artifacts, 'implement-diagnostic.json'), JSON.stringify({ ok: false, blocked: true, message: 'coordinator-owned work stops retries; choose the storage shape', count: 1, checks: [] }));
+  // The prior run's receipt advanced the ledger and its commit moved the derived gates after it pinned its context, so
+  // the pinned whole `hb task show` differs from the current one; the task's own content is unchanged and nothing has
+  // answered the stop, which must still refuse.
+  const stubFile = path.join(fx.project, '.harness/stub.json');
+  const stub = JSON.parse(fs.readFileSync(stubFile, 'utf8'));
+  stub.show.ledger = 'c'.repeat(40);
+  stub.show.raw = `# ${ID} Stub task\n`;
+  fs.writeFileSync(stubFile, JSON.stringify(stub));
+  const show = stub.show;
+  fs.writeFileSync(path.join(artifacts, 'task-context.json'), JSON.stringify({
+    ...show, ledger: 'b'.repeat(40), derived: { ...show.derived, gates: [{ into: 'IMPLEMENTING', ok: true, reasons: ['pinned before the stop'] }] },
+  }));
+  // The delivery launch line hb writes at launch comes before the verdict line it appends when the run is recorded.
+  fs.writeFileSync(path.join(fx.project, '.harness/runs.jsonl'), [
+    { run: 'prior-run', workflow: 'harness-task', deliveryLaunch: { task: ID, branch: 'hb/harness-task-9', taskBranch: BRANCH } },
+    { run: 'prior-run', workflow: 'harness-task', at: '2026-11-06T10:05:00Z', artifacts, verdict: 'blocked' },
+  ].map((l) => JSON.stringify(l)).join('\n') + '\n');
+  const refused = refusal(() => preflightRun(fx.project, 'harness-task', '', { task: ID, actor: ACTOR }));
+  assert.match(refused, /coordinator-owned work stops retries; choose the storage shape/);
+  assert.match(refused, new RegExp(`hb task save ${ID}`));
+  // A decision recorded in the task's own content answers the stop with no rerun message. Implementation Notes are
+  // outside the task version, so only comparing the content itself sees it.
+  stub.show.sections = { ...stub.show.sections, notes: 'Use the flat storage shape for the new store.' };
+  fs.writeFileSync(stubFile, JSON.stringify(stub));
+  const answered = preflightRun(fx.project, 'harness-task', '', { task: ID, actor: ACTOR });
+  assert.equal(answered.recovery.action, 'fresh');
+  assert.equal(answered.recovery.code, 'unsupported');
+  assert.equal(answered.recovery.source.kind, 'coordinator-stop');
+  // An answer in the run message lets the rerun start, and its launch records the source and the reason it starts fresh
+  // on the pinned Archon (no cross-run resume mechanism).
+  const saved = { HB_HOME: process.env.HB_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS };
+  process.env.HB_HOME = home; process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
+  let prep;
+  try { prep = prepareRun(fx.project, 'harness-task', 'use the flat storage shape', { task: ID, actor: ACTOR }); } finally {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+  assert.equal(prep.deliveryLaunch.taskBranch, BRANCH);
+  assert.equal(prep.deliveryLaunch.recovery.action, 'fresh');
+  assert.equal(prep.deliveryLaunch.recovery.code, 'unsupported');
+  assert.equal(prep.deliveryLaunch.recovery.source.run, 'prior-run');
+  assert.equal(prep.deliveryLaunch.recovery.source.kind, 'coordinator-stop');
+  assert.equal(prep.deliveryLaunch.recovery.source.sessionId, 'prior-s');
+  const intent = fs.readFileSync(path.join(fx.project, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).find((l) => !l.run && l.deliveryLaunch?.task === ID);
+  assert.deepEqual(intent.deliveryLaunch.recovery, prep.deliveryLaunch.recovery);
+  assert.equal(intent.deliveryLaunch.taskBranch, BRANCH);
+});
+
 test('a --no-worktree run refreshes origin/<integration> before Archon starts', () => {
   const fx = setup();
   const before = git(fx.project, 'rev-parse', 'refs/remotes/origin/main');
@@ -280,14 +347,15 @@ test('the branch check runs only for harness-task worktree runs with --task; the
   const { project } = setup();
   assert.equal(preflightRun(project, 'harness-task', '', { task: ID, actor: ACTOR, noWorktree: true }).base, BRANCH);
   assert.equal(preflightRun(project, 'harness-task', 'go', { actor: ACTOR }).message, 'go');
-  assert.equal(preflightRun(project, 'harness-groom', '', { task: ID, actor: ACTOR }).message, `${ID}\nRun input: W10=`);
+  // The stub task is claimed, so its groom is the PO's explicit one, and the message says who admitted it.
+  assert.equal(preflightRun(project, 'harness-groom', '', { task: ID, actor: 'human:po', claimed: true }).message, `${ID}\nClaimed groom: human:po\nRun input: none`);
   const unclaimed = setup({ claim: null }).project;
   assert.match(refusal(() => preflightRun(unclaimed, 'harness-task', '', { task: ID, actor: ACTOR, noWorktree: true })), new RegExp(`${ID} must be claimed by ${ACTOR} before a run \\(claim: none\\)`));
 });
 
 test('a groom of a task with no po or owner is refused before any model step', () => {
   const { project } = setup({ claim: null, roles: false });
-  assert.match(refusal(() => preflightRun(project, 'harness-groom', '', { task: ID, actor: ACTOR })), new RegExp(`^${ID} has no po or owner; a groom proposal must keep them\\. Set po, owner`));
+  assert.match(refusal(() => preflightRun(project, 'harness-groom', '', { task: ID, actor: ACTOR })), new RegExp(`^${ID} has no product owner yet, and a groom proposal must keep the one it has; hb task next-step ${ID} names who fills its role fields`));
 });
 
 test('a --task run needs a well-formed actor, except harness-adjudicate', () => {
@@ -338,6 +406,54 @@ test('prepared task message retains notes and findings through the real provenan
   assert.equal(notes[0], 'caller note');
   assert.match(notes[1], /Repair this finding/);
   assert.ok(prep.message.length <= 24000);
+});
+
+// The run input the prepared message encodes, as the provenance gate writes it for every node of the run.
+const runInput = readRunInput;
+const REJECTION = { receipt: 'receipts/T-1/2026-reject.json', returnTo: 'IMPLEMENTING', reason: 'The export still truncates names' };
+function stubRejection(project, rejection = REJECTION) {
+  const file = path.join(project, '.harness/stub.json');
+  const stub = JSON.parse(fs.readFileSync(file, 'utf8'));
+  stub.show.derived.rejection = rejection;
+  fs.writeFileSync(file, JSON.stringify(stub));
+}
+
+test('a rejection is a run-input item on its own and keeps its place beside the caller and repair notes', () => {
+  const { project } = setup();
+  const opts = { task: ID, actor: ACTOR, noWorktree: true };
+  assert.deepEqual(runInput(preflightRun(project, 'harness-task', '', opts).message), []);
+  stubRejection(project);
+  const only = runInput(preflightRun(project, 'harness-task', '', opts).message);
+  assert.equal(only.length, 1);
+  assert.ok(only[0].includes(REJECTION.receipt), only[0]);
+  assert.match(only[0], /return stage IMPLEMENTING/);
+  assert.match(only[0], /The export still truncates names/);
+  const file = path.join(project, '.harness/stub.json');
+  const stub = JSON.parse(fs.readFileSync(file, 'utf8'));
+  stub.show.derived.repairs = [{ receipt: 'review.json', finding: 'F1', severity: 'blocker', head: 'a'.repeat(40), text: 'Repair this finding' }];
+  fs.writeFileSync(file, JSON.stringify(stub));
+  const notes = runInput(preflightRun(project, 'harness-task', 'caller note', opts).message);
+  assert.equal(notes[0], 'caller note');
+  assert.match(notes[1], /Repair this finding/);
+  assert.equal(notes[2], only[0]);
+});
+
+test('a reason over 500 characters is truncated in the run input and the note names the receipt with the full text', () => {
+  const { project } = setup();
+  stubRejection(project, { ...REJECTION, reason: `${'x'.repeat(500)}TAIL` });
+  const [note] = runInput(preflightRun(project, 'harness-task', '', { task: ID, actor: ACTOR, noWorktree: true }).message);
+  assert.ok(note.includes('x'.repeat(500)), note.length);
+  assert.equal(note.includes('TAIL'), false);
+  assert.match(note, /truncated at 500 characters/);
+  assert.ok(note.includes(REJECTION.receipt));
+});
+
+test('a rejection whose receipt recorded no reason says so in the run input', () => {
+  const { project } = setup();
+  stubRejection(project, { ...REJECTION, reason: null });
+  const [note] = runInput(preflightRun(project, 'harness-task', '', { task: ID, actor: ACTOR, noWorktree: true }).message);
+  assert.match(note, /no reason was recorded/);
+  assert.ok(note.includes(REJECTION.receipt));
 });
 
 // Runs fn with the stand-in Archon in place and every console.error line captured, as a launcher reads prepareRun's
@@ -410,10 +526,98 @@ test('correlation is included in the command line length guard', () => {
   const { project } = setup();
   git(project, 'push', '-q', '-f', 'origin', `main:refs/heads/${BRANCH}`);
   const baseline = preflightRun(project, 'harness-task', '', { task: ID, actor: ACTOR });
-  const note = 'n'.repeat(Math.floor((23980 - baseline.message.length) / 4) * 3);
+  // 60 characters below the limit: 40 for the words the run-input line puts before a note, 20 for the encoding's slack.
+  const note = 'n'.repeat(Math.floor((23940 - baseline.message.length) / 4) * 3);
   assert.ok(preflightRun(project, 'harness-task', note, { task: ID, actor: ACTOR }).message.length <= 24000);
   const saved = { HB_HOME: process.env.HB_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS };
   process.env.HB_HOME = home; process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
-  try { assert.throws(() => prepareRun(project, 'harness-task', note, { task: ID, actor: ACTOR }), /24000-character/); }
+  try { assert.throws(() => prepareRun(project, 'harness-task', note, { task: ID, actor: ACTOR }), /24,000-character/); }
   finally { for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+});
+
+test('task context reports prior review-walk merges, none, and unreadable comparisons', () => {
+  const { project, a } = setup({ cut: 'b' });
+  const options = { task: ID, actor: ACTOR, noWorktree: true };
+  assert.match(preflightRun(project, 'harness-task', '', options).message, /Prior task-branch merges \(review walk\): none/);
+  git(project, 'checkout', '-q', '-b', 'task-fixture', a);
+  fs.writeFileSync(path.join(project, 'own.txt'), 'own\n');
+  commit(project, 'task work');
+  git(project, 'merge', '-q', '--no-ff', '-m', 'integrate', 'origin/main');
+  const merge = git(project, 'rev-parse', 'HEAD');
+  assert.ok(preflightRun(project, 'harness-task', '', options).message.includes(`Prior task-branch merges (review walk): ${merge}`));
+  const stubPath = path.join(project, '.harness/stub.json');
+  const stub = JSON.parse(fs.readFileSync(stubPath));
+  stub.show.derived.batchBaseline = '0'.repeat(40);
+  fs.writeFileSync(stubPath, JSON.stringify(stub));
+  assert.match(preflightRun(project, 'harness-task', '', options).message, /Prior task-branch merges \(review walk\): unavailable/);
+});
+
+test('matching PO interpretations admit a message-free rerun and are pinned to its context', () => {
+  const fx = setup();
+  git(fx.project, 'push', '-q', '-f', 'origin', `main:refs/heads/${BRANCH}`);
+  const artifacts = path.join(fx.root, 'artifacts', 'decision-stop');
+  fs.mkdirSync(artifacts, { recursive: true });
+  const version = 'f'.repeat(64), question = 'coordinator: Which shape?';
+  fs.writeFileSync(path.join(artifacts, 'run-record.json'), JSON.stringify({ run: 'stopped', workflow: 'harness-task', status: 'failed', completedAt: '2026-11-06T10:00:00Z', artifacts, provenance: { criteriaSnapshot: { id: ID, version: version.slice(0, 12) } } }));
+  fs.writeFileSync(path.join(artifacts, 'implement-diagnostic.json'), JSON.stringify({ blocked: true, message: `coordinator-owned work stops retries; ${question}` }));
+  fs.writeFileSync(path.join(fx.project, '.harness/runs.jsonl'), [
+    { run: 'stopped', workflow: 'harness-task', deliveryLaunch: { task: ID, taskBranch: BRANCH } },
+    { run: 'stopped', workflow: 'harness-task', at: '2026-11-06T10:01:00Z', artifacts },
+  ].map(JSON.stringify).join('\n') + '\n');
+  const stubFile = path.join(fx.project, '.harness/stub.json');
+  const stub = JSON.parse(fs.readFileSync(stubFile, 'utf8'));
+  const decision = { run: 'stopped', question, criterion: 1, answer: 'The existing shape.', taskVersion: version, at: '2026-11-06T10:02:00Z' };
+  stub.show.interpretations = [decision];
+  fs.writeFileSync(stubFile, JSON.stringify(stub));
+  const prepared = preflightRun(fx.project, 'harness-task', '', { task: ID, actor: ACTOR });
+  assert.deepEqual(runInput(prepared.message), []);
+  const match = prepared.message.match(/Task context: source (".*?") \(SHA-256/);
+  const context = JSON.parse(fs.readFileSync(JSON.parse(match[1]), 'utf8'));
+  assert.deepEqual(context.interpretations, [decision]);
+
+  // The next attempt may fail for another reason, after it has already read the decision.
+  const retryArtifacts = path.join(fx.root, 'artifacts', 'retry');
+  fs.mkdirSync(retryArtifacts, { recursive: true });
+  fs.writeFileSync(path.join(retryArtifacts, 'task-context.json'), JSON.stringify(context));
+  fs.writeFileSync(path.join(retryArtifacts, 'run-record.json'), JSON.stringify({ run: 'retry', workflow: 'harness-task', status: 'failed', artifacts: retryArtifacts, provenance: { criteriaSnapshot: { id: ID, version: version.slice(0, 12) } } }));
+  fs.appendFileSync(path.join(fx.project, '.harness/runs.jsonl'), [
+    { run: 'retry', workflow: 'harness-task', deliveryLaunch: { task: ID, taskBranch: BRANCH } },
+    { run: 'retry', workflow: 'harness-task', at: '2026-11-06T10:03:00Z', artifacts: retryArtifacts },
+  ].map(JSON.stringify).join('\n') + '\n');
+  const next = preflightRun(fx.project, 'harness-task', '', { task: ID, actor: ACTOR });
+  const nextContext = JSON.parse(fs.readFileSync(JSON.parse(next.message.match(/Task context: source (".*?") \(SHA-256/)[1]), 'utf8'));
+  assert.deepEqual(nextContext.interpretations, [decision]);
+
+  // A decision no longer counted on the current ledger must not be revived from old evidence.
+  delete stub.show.interpretations;
+  fs.writeFileSync(stubFile, JSON.stringify(stub));
+  const invalidated = preflightRun(fx.project, 'harness-task', '', { task: ID, actor: ACTOR });
+  const invalidatedContext = JSON.parse(fs.readFileSync(JSON.parse(invalidated.message.match(/Task context: source (".*?") \(SHA-256/)[1]), 'utf8'));
+  assert.equal(invalidatedContext.interpretations, undefined);
+});
+
+test('task run limit counts a complete project inventory and handles unknown counts', () => {
+  const runs = ['pending', 'queued', 'running', 'completed'].map((status) => ({ workflow_name: 'harness-task', status }));
+  runs.push({ workflow_name: 'other', status: 'running' });
+  const list = () => ({ runs, total: runs.length });
+  assert.match(taskRunLimitCheck({ limit: 3, mode: 'warn' }, list), /limit 3.*count 3/);
+  assert.throws(() => taskRunLimitCheck({ limit: 3, mode: 'refuse' }, list), /limit 3.*count 3/);
+  assert.equal(taskRunLimitCheck({ limit: 4, mode: 'refuse' }, list), null);
+  for (const bad of [() => ({ runs: [], total: 1 }), () => ({ runs: [], total: 0, scopeFallback: true }), () => { throw Error('offline'); }]) {
+    assert.match(taskRunLimitCheck({ limit: 1, mode: 'warn' }, bad), /count unknown/);
+    assert.throws(() => taskRunLimitCheck({ limit: 1, mode: 'refuse' }, bad), /count unknown/);
+  }
+  assert.throws(() => taskRunLimitCheck({ limit: 0, mode: 'warn' }, list), /positive integer/);
+  assert.equal(taskRunLimitCheck(undefined, () => assert.fail()), null);
+});
+
+
+test('both launch routes refuse an invalid task run limit before starting Archon', async () => {
+  const { project } = setup({ cut: 'b' });
+  fs.writeFileSync(path.join(project, '.harness/releases/rel-B/task-run-limit.json'), JSON.stringify({ limit: 0, mode: 'warn' }));
+  const capture = captureErrors();
+  try {
+    assert.throws(() => prepareRun(project, 'harness-task', '', { noWorktree: true }), /positive integer/);
+    await assert.rejects(runWorkflow(project, 'harness-task', '', { noWorktree: true }), /positive integer/);
+  } finally { capture.restore(); }
 });

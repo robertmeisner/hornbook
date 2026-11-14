@@ -8,7 +8,7 @@ import { runTimed } from '../components/backlog/lib/process-tree.mjs';
 export const userHome = (env = process.env) => env.HB_HOME ?? os.homedir();
 export const storeDir = (env = process.env) => path.join(userHome(env), '.dev-harness');
 
-export const HARNESS_GITIGNORE = 'build/\nreleases/\nui.json\nproviders.json\npending.json\nlocal.json\nruns.jsonl\nlast-run*.log\nfriction.jsonl\nsteps.jsonl\nretrospective/\nupstream/\nintegration/\ntask-context/\n';
+export const HARNESS_GITIGNORE = 'build/\nreleases/\nui.json\nproviders.json\npending.json\nlocal.json\nruns.jsonl\nlast-run*.log\nfriction.jsonl\nsteps.jsonl\nretrospective/\nupstream/\nintegration/\ntask-context/\nreplaced/\nprobe-history.jsonl\n';
 
 export const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 
@@ -86,7 +86,7 @@ export function run(cmd, args, opts = {}) {
   if (res.status !== 0 && !allowFail) {
     throw new Error(`${cmd} ${args.join(' ')} exited ${res.status}: ${(res.stderr ?? '').trim().slice(-800)}`);
   }
-  return { ok: res.status === 0, status: res.status, stdout: res.stdout ?? '', stderr: res.stderr ?? '' };
+  return { ok: res.status === 0, status: res.status, stdout: res.stdout ?? '', stderr: res.stderr ?? '', error: res.error };
 }
 
 export const git = (cwd, ...args) => run('git', args, { cwd, allowFail: true });

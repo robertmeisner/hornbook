@@ -5,6 +5,12 @@
         "hooks": [
           { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/session-start.mjs"] }
         ]
+      },
+      {
+        "matcher": "compact|clear",
+        "hooks": [
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/session-start.mjs", "--forget"] }
+        ]
       }
     ]
   }

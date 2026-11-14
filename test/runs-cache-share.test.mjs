@@ -1,0 +1,28 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { calculateReport, formatReport } from '../src/runs.mjs';
+
+const node = (name, use, input, cacheRead, includedIn = null) => ({ node: name, state: 'completed', use, input, cacheRead, nonCached: input === null ? null : input - cacheRead, output: 1, costUsd: null, includedIn });
+
+test('cached share per workflow and step sums Archon counts, skips aggregates and counts steps without counts', () => {
+  const records = new Map([
+    ['t1', { workflow: 'harness-task', startedAt: '2026-11-11T10:00:00Z', tokens: { nodes: [node('provenance', 'none', null, null), node('implement', 'reported', 1000, 900), node('review-r1', 'reported', 200, 50)] }, bindings: { implement: { tokens: { cacheWrite: 40 } } } }],
+    ['t2', { workflow: 'harness-task', startedAt: '2026-11-11T11:00:00Z', tokens: { nodes: [node('implement', 'reported', 3000, 2700), node('fix-r1', 'unknown', null, null)] }, bindings: { implement: { tokens: { cacheWrite: 60 } } } }],
+    ['g1', { workflow: 'harness-groom', startedAt: '2026-11-11T12:00:00Z', tokens: { nodes: [node('refine-cycle', 'reported', 500, 100), node('refine-cycle.draft', 'reported', 500, 100, 'refine-cycle')] } }],
+    ['bad', { workflow: 'harness-task', startedAt: '2026-11-11T13:00:00Z', tokens: { nodes: 'not a list' } }],
+    ['old', { workflow: 'harness-task', startedAt: '2026-11-01T13:00:00Z', tokens: { nodes: [node('implement', 'reported', 9, 9)] } }],
+  ]);
+  const lines = [...records.keys()].map((run) => JSON.stringify({ run, verdict: 'passed' })).join('\n');
+  const { caching } = calculateReport(lines, records, { days: '1', end: '2026-11-11' });
+  const row = (workflow, step) => caching.find((c) => c.workflow === workflow && c.step === step);
+  assert.deepEqual(caching.map((c) => `${c.workflow} ${c.step}`), ['harness-groom (all steps)', 'harness-groom refine-cycle.draft', 'harness-task (all steps)', 'harness-task fix-r1', 'harness-task implement', 'harness-task review-r1']);
+  assert.deepEqual(row('harness-task', 'implement'), { workflow: 'harness-task', step: 'implement', runs: 2, steps: 2, input: 4000, cacheRead: 3600, cacheWrite: 100, writeReported: 2, unknown: 0, share: 0.9 });
+  assert.deepEqual(row('harness-task', '(all steps)'), { workflow: 'harness-task', step: '(all steps)', runs: 2, steps: 3, input: 4200, cacheRead: 3650, cacheWrite: 100, writeReported: 2, unknown: 1, share: 0.869 });
+  assert.equal(row('harness-task', 'fix-r1').share, null);
+  assert.equal(row('harness-groom', 'refine-cycle.draft').input, 500);
+  const text = formatReport(calculateReport(lines, records, { days: '1', end: '2026-11-11' }));
+  assert.match(text, /^Workflow \| Step \| Runs \| Input \(all\) \| Cache read \| Cache write \| Cached share \| Steps without counts$/m);
+  assert.match(text, /^harness-task \| \(all steps\) \| 2 \| 4200 \| 3650 \| 100 \(2 of 3 steps\) \| 86\.9% \| 1$/m);
+  assert.match(text, /^harness-task \| fix-r1 \| 1 \| – \| – \| – \| – \| 1$/m);
+  assert.match(text, /^harness-groom \| refine-cycle\.draft \| 1 \| 500 \| 100 \| – \| 20\.0% \| 0$/m);
+});

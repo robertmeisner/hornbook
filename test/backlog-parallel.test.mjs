@@ -193,7 +193,7 @@ describe('the task script', () => {
     // AC 4: refused settings leave the ledger tip unchanged.
     tip = ledgerTip(remote);
     for (const [args, as, env, message] of [
-      [['parallel.max', '3'], 'codex:w1', {}, /only a person may change backlog settings/],
+      [['parallel.max', '3'], 'codex:w1', {}, /codex:w1 may not change parallel\.max: it is changed by a person, the owner/],
       [['parallel.lease', '3'], PERSON, {}, /set changes parallel\.max or parallel\.exclusive/],
       [['parallel.max', '0'], PERSON, {}, /parallel\.max must be a positive integer/],
       [['parallel.exclusive', '["a", 1]'], PERSON, {}, /parallel\.exclusive must be an array of strings/],
@@ -210,7 +210,7 @@ describe('the task script', () => {
     assert.equal(task(project, ['set', 'parallel.max', '4', '--json'], { as: PERSON }).unchanged, true);
     assert.equal(ledgerTip(remote), tip);
     const hb = JSON.parse(git(remote, 'show', 'refs/heads/hb/backlog:hb.json'));
-    assert.deepEqual([hb.parallel, hb.leaseHours, hb.maxRunChars], [{ exclusive: ['README.md'], max: 4 }, 24, 20000]);
+    assert.deepEqual([hb.parallel, hb.leaseHours, hb.maxRunChars], [{ exclusive: ['README.md'], max: 4 }, 24, 40000]);
     // AC 4: package.json is now shared, so Pkg can be claimed beside A.
     const pkgClaim = run(project, ['claim', pkg], { as: 'codex:w3' });
     assert.equal(pkgClaim.status, 0, pkgClaim.stderr);

@@ -47,13 +47,15 @@ function runner(answer = (n) => ({ filed: true, task: `DH-${100 + n}` })) {
 }
 
 test('improvementConfig gives the defaults for a missing or unknown setting', () => {
-  assert.deepEqual(DEFAULT_IMPROVEMENT, { retrospective: 'blocked-only', file_to: 'project' });
-  assert.deepEqual(improvementConfig({}), { retrospective: 'blocked-only', file_to: 'project' });
-  assert.deepEqual(improvementConfig(null), { retrospective: 'blocked-only', file_to: 'project' });
-  assert.deepEqual(improvementConfig({ improvement: { retrospective: 'sometimes', file_to: 'both' } }), { retrospective: 'blocked-only', file_to: 'both' });
-  assert.deepEqual(improvementConfig({ improvement: { retrospective: 'always' } }), { retrospective: 'always', file_to: 'project' });
-  assert.deepEqual(improvementConfig({ improvement: { suggestions: 'keep' } }), { retrospective: 'blocked-only', file_to: 'project', suggestions: 'keep' });
-  assert.deepEqual(improvementConfig({ improvement: { suggestions: 'file' } }), { retrospective: 'blocked-only', file_to: 'project' });
+  assert.deepEqual(DEFAULT_IMPROVEMENT, { retrospective: 'blocked-only', file_to: 'split', suggestions: 'keep' });
+  assert.deepEqual(improvementConfig({}), { retrospective: 'blocked-only', file_to: 'split', suggestions: 'keep' });
+  assert.deepEqual(improvementConfig(null), { retrospective: 'blocked-only', file_to: 'split', suggestions: 'keep' });
+  assert.deepEqual(improvementConfig({ improvement: { retrospective: 'sometimes', file_to: 'both' } }), { retrospective: 'blocked-only', file_to: 'both', suggestions: 'keep' });
+  assert.deepEqual(improvementConfig({ improvement: { retrospective: 'always' } }), { retrospective: 'always', file_to: 'split', suggestions: 'keep' });
+  assert.deepEqual(improvementConfig({ improvement: { suggestions: null } }), { retrospective: 'blocked-only', file_to: 'split', suggestions: 'keep' });
+  assert.deepEqual(improvementConfig({ improvement: { suggestions: 'sometimes' } }), { retrospective: 'blocked-only', file_to: 'split', suggestions: 'keep' });
+  assert.deepEqual(improvementConfig({ improvement: { suggestions: 'keep' } }), { retrospective: 'blocked-only', file_to: 'split', suggestions: 'keep' });
+  assert.deepEqual(improvementConfig({ improvement: { suggestions: 'file' } }), { retrospective: 'blocked-only', file_to: 'split', suggestions: 'file' });
 });
 
 function fixture(improvement, jev) {
@@ -75,7 +77,9 @@ test('hb build refuses an unknown improvement value and a release carries improv
   const sometimes = fixture({ retrospective: 'sometimes' });
   await assert.rejects(buildRelease(sometimes, { outDir: path.join(sometimes, 'out') }), { message: 'harness.json: improvement.retrospective must be off, blocked-only or always' });
   const github = fixture({ file_to: 'github' });
-  await assert.rejects(buildRelease(github, { outDir: path.join(github, 'out') }), { message: 'harness.json: improvement.file_to must be project, upstream or both' });
+  await assert.rejects(buildRelease(github, { outDir: path.join(github, 'out') }), { message: 'harness.json: improvement.file_to must be project, upstream, both or split' });
+  const oddSuggestions = fixture({ suggestions: 'sometimes' });
+  await assert.rejects(buildRelease(oddSuggestions, { outDir: path.join(oddSuggestions, 'out') }), { message: 'harness.json: improvement.suggestions must be file or keep' });
   const ok = fixture({ retrospective: 'always', file_to: 'both' }, true);
   const built = await buildRelease(ok, { outDir: path.join(ok, 'out') });
   const release = JSON.parse(fs.readFileSync(path.join(built.dir, 'release.json'), 'utf8'));
@@ -644,19 +648,30 @@ test('a refusal is recorded under its code, and a second one files through the t
   assert.equal(task.calls.length, 1);
   assert.ok(task.calls[0].includes('--judge'));
   assert.deepEqual(second.filed, [{ cause: 'refusal:stale-task-branch', task: 'DH-101' }]);
-  for (const code of ['actor-missing', 'claim-missing', 'message-too-long']) recordRefusal(p, refusal(code), { workflow: 'harness-groom', runTask: task });
+  for (const code of ['message-too-long', 'stop-unanswered']) recordRefusal(p, refusal(code), { workflow: 'harness-groom', runTask: task });
   assert.deepEqual(lines(p, 'friction.jsonl').filter((e) => e.kind === 'refusal').map((e) => e.cause).slice(2),
-    ['refusal:actor-missing', 'refusal:claim-missing', 'refusal:message-too-long']);
+    ['refusal:message-too-long', 'refusal:stop-unanswered']);
+});
+
+test('caller-step refusals never record or file, even on a third repeat', () => {
+  const p = project();
+  withRelease(p, { retrospective: 'always', file_to: 'project' });
+  const task = runner();
+  for (const code of ['claim-missing', 'actor-missing']) {
+    for (let i = 0; i < 3; i++) assert.deepEqual(recordRefusal(p, refusal(code), { workflow: 'w', runTask: task }), { skipped: 'caller-step' });
+  }
+  assert.ok(!fs.existsSync(path.join(p, '.harness/friction.jsonl')));
+  assert.deepEqual(task.calls, []);
 });
 
 test('a refusal writes nothing when the setting is off, the error has no code, or the active release has no release.json', () => {
   const off = project();
   withRelease(off, { retrospective: 'off' });
-  assert.equal(recordRefusal(off, refusal('claim-missing'), { workflow: 'w' }).skipped, 'off');
+  assert.equal(recordRefusal(off, refusal('stale-task-branch'), { workflow: 'w' }).skipped, 'off');
   assert.equal(recordRefusal(off, new Error('plain'), { workflow: 'w' }).skipped, 'no-cause');
   const none = project();
   writeJson(path.join(none, '.harness/active.json'), { release: 'gone', history: [] });
-  assert.equal(recordRefusal(none, refusal('claim-missing'), { workflow: 'w' }).skipped, 'no-release');
+  assert.equal(recordRefusal(none, refusal('stale-task-branch'), { workflow: 'w' }).skipped, 'no-release');
   for (const p of [off, none]) assert.ok(!fs.existsSync(path.join(p, '.harness/friction.jsonl')));
 });
 // The in-process tests below call judgeCause directly: `now` and `beforePublish` place an attempt at an exact point.
@@ -866,7 +881,7 @@ test('a no-workflows release that turns Jev on is installed with its switch, and
   assert.equal(releaseJev(found.dir, found.release), true);
   const task = runner();
   for (const iso of ['2026-11-05T10:00:00.000Z', '2026-11-05T10:05:00.000Z']) {
-    recordRefusal(p, refusal('claim-missing'), { workflow: 'harness-task', task: 'DH-1', runTask: task, now: () => new Date(iso) });
+    recordRefusal(p, refusal('stale-task-branch'), { workflow: 'harness-task', task: 'DH-1', runTask: task, now: () => new Date(iso) });
   }
   assert.equal(task.calls.length, 1);
   assert.ok(task.calls[0].includes('--judge'));

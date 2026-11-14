@@ -53,6 +53,7 @@ test('the backlog component installs as owned .harness/bin and rules, and record
   const b = builder({ 'my-rules': { kind: 'backlog-rules', source: { type: 'local', path: rulesDir } } });
   const built = await buildRelease(b, { outDir: path.join(b, 'out') });
   const release = JSON.parse(fs.readFileSync(path.join(built.dir, 'release.json'), 'utf8'));
+  assert.ok(JSON.parse(fs.readFileSync(path.join(built.dir, 'model-guidance.json'), 'utf8')).entries.length);
   assert.match(release.backlog.scriptHash, /^[0-9a-f]{64}$/);
   assert.deepEqual(release.backlog.rules, ['my-rules']);
   const p = gitProject();
@@ -105,26 +106,37 @@ test('built harness-groom and harness-task pass each gate call its round number,
   const read = (w) => fs.readFileSync(path.join(built.dir, `archon/harness/${w}/${w}.yaml`), 'utf8');
   const groom = read('harness-groom');
   const task = read('harness-task');
-  const node = (yaml, id) => yaml.match(new RegExp(`^  - id: ${id}\\n[^]*?(?=^  - id: |^  # )`, 'm'))?.[0] ?? '';
+  const node = (yaml, id) => yaml.match(new RegExp(`^  - id: ${id}(?: #.*)?\\n[^]*?(?=^  - id: |^  # )`, 'm'))?.[0] ?? '';
   for (const r of [1, 2, 3]) {
     assert.match(node(groom, `check-proposal-r${r}`), new RegExp(`gate\\.mjs proposal "\\$ARTIFACTS_DIR" ${r} 2>"\\$ARTIFACTS_DIR/proposal-refusal.txt"`));
     assert.match(node(groom, `save-grills-r${r}`), new RegExp(`save-grill "\\$ARTIFACTS_DIR" grill-structure ${r}\\n[^]*save-grill "\\$ARTIFACTS_DIR" grill-risk ${r}\\n`));
     assert.match(node(groom, `save-synthesis-r${r}`), new RegExp(`save-synthesis "\\$ARTIFACTS_DIR" ${r}\\n`));
-    assert.match(node(task, `fix-check-r${r}`), new RegExp(`gate\\.mjs fixed "\\$ARTIFACTS_DIR" ${r}\\n[^]*gate\\.mjs post-fix "\\$ARTIFACTS_DIR" ${r}\\n`));
+    assert.match(node(task, `fix-check-r${r}`), new RegExp(`gate\\.mjs fixed "\\$ARTIFACTS_DIR" ${r}\\n[^]*gate\\.mjs post-fix "\\$ARTIFACTS_DIR" ${r} 3\\n`));
     assert.match(node(task, `save-review-r${r}`), new RegExp(`gate\\.mjs save-review "\\$ARTIFACTS_DIR" ${r} defects-only-v1 >&2\\n[^]*gate\\.mjs fix-route "\\$ARTIFACTS_DIR" ${r}\\n`));
   }
+  assert.match(node(groom, 'split-state'), /gate\.mjs split-state "\$ARTIFACTS_DIR"\n/);
   assert.match(node(groom, 'draft-r1'), /Do not run the scripts in \.archon\/workflows\/harness\/\.shared\//);
-  // Sessions: drafts and re-reviews continue their previous round, fixes continue the implementer, judges stay fresh.
+  // Sessions: the groom drafter, both reviewers and the synthesis continue their own previous round, and so do the
+  // build's re-reviews; fixes continue the implementer, fresh again when the model mapping differs. Round 1 of each
+  // groom loop node starts fresh.
   const context = (yaml, id) => node(yaml, id).match(/^    context: (.*)$/m)?.[1];
   const contexts = (yaml, ids) => Object.fromEntries(ids.map((id) => [id, context(yaml, id)]));
-  assert.deepEqual(contexts(groom, ['draft-r1', 'draft-r2', 'draft-r3']), { 'draft-r1': 'fresh', 'draft-r2': '{ resume: draft-r1 }', 'draft-r3': '{ resume: draft-r2 }' });
-  for (const r of [1, 2, 3]) for (const id of ['grill-structure', 'grill-risk', 'synthesize']) assert.equal(context(groom, `${id}-r${r}`), 'fresh', `${id}-r${r}`);
+  const ownPrevious = (id) => ({ [`${id}-r1`]: 'fresh', [`${id}-r2`]: `{ resume: ${id}-r1 }`, [`${id}-r3`]: `{ resume: ${id}-r2 }` });
+  const groomContexts = Object.assign(ownPrevious('draft'), ...['grill-structure', 'grill-risk', 'synthesize'].map(ownPrevious));
+  // From round 2 each reviewer and the synthesis also has a fresh twin, which the route picks after a refused or fresh round (DH-744).
+  const twins = Object.fromEntries(['grill-structure', 'grill-risk', 'synthesize'].flatMap((id) => [2, 3].map((r) => [`${id}-fresh-r${r}`, 'fresh'])));
+  assert.deepEqual(contexts(groom, [...Object.keys(groomContexts), ...Object.keys(twins)]), { ...groomContexts, ...twins });
+  assert.equal([...groom.matchAll(/^    context:/gm)].length, Object.keys(groomContexts).length + Object.keys(twins).length, 'no other groom node declares a context');
+  // The built reviewer and synthesis prompts carry the continuation and recheck wording.
+  assert.match(node(groom, 'grill-structure-r2'), /a later round continues its own previous round/);
+  assert.match(node(groom, 'grill-risk-r2'), /In every round, read \$ARTIFACTS_DIR\/round\/open\.json\./);
+  assert.match(node(groom, 'synthesize-r2'), /Merge only this round's two files/);
   assert.deepEqual(contexts(task, ['implement', 'review-r1', 'review-r2', 'review-r3', 'fix-r1', 'fix-r2', 'fix-r3']), {
     implement: undefined, 'review-r1': 'fresh', 'review-r2': '{ resume: review-r1 }', 'review-r3': '{ resume: review-r2 }',
     'fix-r1': '{ resume: implement }', 'fix-r2': '{ resume: implement }', 'fix-r3': '{ resume: implement }',
   });
   for (const r of [1, 2, 3]) assert.doesNotMatch(node(task, `fix-r${r}`), /systemPrompt/, `fix-r${r} shares the implementer's cache prefix`);
-  for (const yaml of [groom, task]) assert.doesNotMatch(yaml, /hb_resume/);
+  for (const yaml of [groom, task]) assert.doesNotMatch(yaml, /hb_(resume|fresh_twin|from_round)/);
   assert.doesNotMatch(node(task, 'review-r1'), /You have no earlier context/);
   // release.json records every declared context, and the record matches the built YAML.
   for (const [w, yaml] of [['harness-groom', groom], ['harness-task', task]]) {
@@ -248,7 +260,7 @@ ${deps}    hb_rounds:
     trigger_rule: all_done
     bash: echo done
 `;
-  const deps = (out, id) => out.match(new RegExp(`^  - id: ${id}\\n    depends_on: \\[(.*)\\]`, 'm'))?.[1];
+  const deps = (out, id) => out.match(new RegExp(`^  - id: ${id}(?: #.*)?\\n    depends_on: \\[(.*)\\]`, 'm'))?.[1];
   const several = expandRounds(loop('    depends_on: [a, b]\n'), 'w.yaml');
   for (const root of ['left', 'right']) {
     assert.equal(deps(several, `${root}-r1`), 'a, b');
@@ -304,7 +316,7 @@ nodes:
 
 test('hb_rounds: the real task and groom workflows chain later rounds to the loop dependency', () => {
   const expand = (w) => expandRounds(fs.readFileSync(path.join(components('workflows'), w, `${w}.yaml`), 'utf8').replace(/\r\n/g, '\n'), `${w}.yaml`);
-  const deps = (out, id) => out.match(new RegExp(`^  - id: ${id}\\n    depends_on: \\[(.*)\\]`, 'm'))?.[1];
+  const deps = (out, id) => out.match(new RegExp(`^  - id: ${id}(?: #.*)?\\n    depends_on: \\[(.*)\\]`, 'm'))?.[1];
   const task = expand('harness-task');
   assert.equal(deps(task, 'review-head-r1'), 'verify');
   assert.equal(deps(task, 'review-head-r2'), 'review-cycle-check-r1, fix-check-r1, verify');
@@ -324,16 +336,18 @@ test('hb_rounds: the real task and groom workflows chain later rounds to the loo
   assert.match(block('final-gate'), /commits "\$ARTIFACTS_DIR"\n[^]*rounds-ok "\$ARTIFACTS_DIR"\n[^]*checks "\$ARTIFACTS_DIR" final-gate/);
   assert.deepEqual(checkGateRules('harness-task.yaml', task), ['provenance', 'verify', 'final-gate']);
   const groom = expand('harness-groom');
-  assert.equal(deps(groom, 'draft-r1'), 'load');
-  assert.equal(deps(groom, 'draft-r2'), 'refine-cycle-check-r1, load');
-  assert.equal(deps(groom, 'draft-r3'), 'refine-cycle-check-r2, load');
-  assert.deepEqual(checkGateRules('harness-groom.yaml', groom), ['provenance', 'integrity', 'final-gate']);
+  assert.equal(deps(groom, 'split-state'), 'baseline-check');
+  assert.equal(deps(groom, 'draft-r1'), 'split-state');
+  assert.equal(deps(groom, 'draft-r2'), 'refine-cycle-check-r1, split-state');
+  assert.equal(deps(groom, 'draft-r3'), 'refine-cycle-check-r2, split-state');
+  assert.deepEqual(checkGateRules('harness-groom.yaml', groom), ['provenance', 'baseline-check', 'split-state', 'integrity', 'final-gate']);
   // Session keys change no depends_on or when line.
   const graph = (text) => text.split('\n').filter((l) => /^(  - id: |    depends_on: |    when: )/.test(l));
   for (const w of ['harness-groom', 'harness-task']) {
     const src = fs.readFileSync(path.join(components('workflows'), w, `${w}.yaml`), 'utf8').replace(/\r\n/g, '\n');
     assert.match(src, /hb_resume: previous|resume: implement/, w);
-    assert.deepEqual(graph(expand(w)), graph(expandRounds(src.replace(/^ +(hb_resume|context):.*\n/gm, ''), w)), w);
+    // A node with a fresh twin (DH-744) is the one case where the session key shapes the graph; test/groom-settle.test.mjs covers it.
+    if (!/hb_fresh_twin/.test(src)) assert.deepEqual(graph(expand(w)), graph(expandRounds(src.replace(/^ +(hb_resume|context):.*\n/gm, ''), w)), w);
   }
 });
 
@@ -394,10 +408,13 @@ test('run recording: groom rounds become drafts, a Grill and rechecks; review fi
   for (const n of [1, 2]) {
     writeJson(path.join(art, `rounds/${n}/round.json`), { n, version: v(n) });
     writeFile(path.join(art, `rounds/${n}/proposal.md`), task.replace('title: x', `title: round ${n}`));
-    for (const g of ['grill-structure', 'grill-risk']) writeJson(path.join(art, `rounds/${n}/${g}.json`), { node: g, round: n, version: v(n), findings: n === 1 ? [{ id: 'S1', severity: 'should', text: 't' }] : [] });
+    for (const g of ['grill-structure', 'grill-risk']) writeJson(path.join(art, `rounds/${n}/${g}.json`), { node: g, round: n, version: v(n), findings: n === 1 ? [{ id: 'S1', severity: 'should', text: 't' }] : [], observations: [{ criterion: `#${n} it works`, intent: 'change', result: 'fail', evidence: `${g} ran the check` }], rechecked: n === 2 ? ['run:run1:grill-structure-r1#S1'] : [] });
     for (const id of ['draft', 'check-proposal', 'grill-structure', 'grill-risk', 'save-grills']) nodes[`${id}-r${n}`] = 'completed';
     outputs[`check-proposal-r${n}`] = `round ${n}: proposal version ${v(n)} sha256 ${hash32(path.join(art, `rounds/${n}/proposal.md`))}`;
     outputs[`save-grills-r${n}`] = ['grill-structure', 'grill-risk'].map((g) => `${g} round ${n} sha256 ${hash32(path.join(art, `rounds/${n}/${g}.json`))}`).join('\n');
+    writeJson(path.join(art, `rounds/${n}/synthesis.json`), { round: n, version: v(n), findings: [] });
+    writeJson(path.join(art, `rounds/${n}/questions.json`), { round: n, questions: [] });
+    outputs[`save-synthesis-r${n}`] = `save-synthesis round ${n} sha256 ${hash32(path.join(art, `rounds/${n}/synthesis.json`))}`;
   }
   writeFile(path.join(art, 'proposal.md'), task.replace('title: x', 'title: round 2'));
   outputs.load = `DH-9 version ${v(0).slice(0, 12)} at ledger ${v(1).slice(0, 12)}`;
@@ -408,6 +425,13 @@ test('run recording: groom rounds become drafts, a Grill and rechecks; review fi
     `draft:draft-r1:${v(1)}`, `grill:grill-structure-r1:${v(1)}`, `grill:grill-risk-r1:${v(1)}`,
     `draft:draft-r2:${v(2)}`, `recheck:grill-structure-r2:${v(2)}`, `recheck:grill-risk-r2:${v(2)}`]);
   assert.ok(batch.receipts.every((r) => r.actor.id === `archon:run1:${r.node}`));
+  // Each Grill and recheck receipt carries its round's observations beside an unchanged findings list.
+  for (const r of batch.receipts.filter((x) => x.type !== 'draft')) {
+    assert.deepEqual(r.observations, [{ criterion: `#${r.round} it works`, intent: 'change', result: 'fail', evidence: `${r.node.replace(/-r\d$/, '')} ran the check` }]);
+    assert.deepEqual(r.findings, r.round === 1 ? [{ id: 'S1', severity: 'should', text: 't' }] : []);
+    assert.deepEqual(r.rechecked, r.round === 2 ? ['run:run1:grill-structure-r1#S1'] : [], 'the references a reviewer named as resolved');
+  }
+  assert.ok(batch.receipts.filter((r) => r.type === 'draft').every((r) => r.observations === undefined));
   assert.ok(!batch.receipts.some((r) => r.type === 'po-decision'), 'a run never records a PO decision');
   assert.equal(batch.snapshots.length, 2);
   assert.equal(batch.proposal.expectVersion, v(0));
@@ -540,7 +564,7 @@ test('upgrade refuses candidate readers that lose tasks, cannot parse, change st
   const { upgrade } = await import('../src/upgrade.mjs');
   const { readActive } = await import('../src/project.mjs');
   const variants = {
-    dropped: (s) => s.replace('return { tasks, receipts, errors, taskErrors, versions, config, hb, ...linkTasks(tasks) };', 'tasks.clear(); return { tasks, receipts, errors, taskErrors, versions, config, hb, ...linkTasks(tasks) };'),
+    dropped: (s) => s.replace('return { tasks, receipts, ', 'tasks.clear(); return { tasks, receipts, '),
     unparseable: (s) => s.replace('const task = parseTask(text);', "throw new Error('cannot parse task'); const task = parseTask(text);"),
     stage: (s) => s.replace('export function deriveTask(', 'function originalDeriveTask(') + "\nexport function deriveTask(...args) { return { ...originalDeriveTask(...args), stage: 'DONE' }; }\n",
     unavailable: (s) => s.replace('export function buildModel(', 'function buildModel('),

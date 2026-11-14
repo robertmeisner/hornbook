@@ -14,7 +14,7 @@ async function offlineProject(dir, { checks } = {}) {
   await fs.writeFile(path.join(dir, 'harness.json'), JSON.stringify({
     extends: 'hb:default', name: 'shop', version: '1.0.0', agents: ['claude', 'codex'], ...(checks && { checks }),
     components: {
-      archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, core: null, 'read-guard': null, delivery: null, workflows: null,
+      archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, core: null, 'read-guard': null, 'shell-guard': null, delivery: null, workflows: null,
       policy: { kind: 'policy', source: { type: 'local', path: 'policy' } },
       backlog: { kind: 'backlog', source: { type: 'local', path: 'backlog-component' } },
     },
@@ -28,9 +28,12 @@ async function externalCandidate(inputs, { checks } = {}) {
   execFileSync('git', ['clone', '--quiet', '--shared', '--no-checkout', path.resolve('.'), source], { stdio: 'pipe', windowsHide: true });
   execFileSync('git', ['sparse-checkout', 'set', 'src', 'bin', 'profiles', 'docs', 'components/backlog'], { cwd: source, stdio: 'pipe', windowsHide: true });
   execFileSync('git', ['checkout', '--quiet'], { cwd: source, stdio: 'pipe', windowsHide: true });
-  // A dirty builder has no revision in its identity; reproduce the running source in the clone.
+  // A dirty builder has no revision in its identity; reproduce the running source in the clone: its identity covers
+  // bin as well as src, so an uncommitted change to either is copied.
   await fs.cp(path.resolve('src'), path.join(source, 'src'), { recursive: true });
+  await fs.cp(path.resolve('bin'), path.join(source, 'bin'), { recursive: true });
   await offlineProject(source, { checks });
+  await fs.rm(path.join(source, 'workflow-models.yaml'), { force: true });
   const script = "import { buildRelease } from './src/build.mjs'; await buildRelease(process.cwd())";
   execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: source, env: process.env, stdio: 'pipe', windowsHide: true });
   const candidate = path.join(inputs, 'external-release');
@@ -410,7 +413,7 @@ test('setup creates and seeds a disposable trial project', async () => {
     extends: 'hb:default', name: 'shop', version: '1.0.0', agents: ['codex'],
     archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: [] },
     components: {
-      archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, core: null, 'read-guard': null, delivery: null, workflows: { kind: 'workflows', source: { type: 'local', path: 'flows' }, shared: {} },
+      archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, core: null, 'read-guard': null, 'shell-guard': null, delivery: null, workflows: { kind: 'workflows', source: { type: 'local', path: 'flows' }, shared: {} },
       policy: { kind: 'policy', source: { type: 'local', path: path.join(project, 'policy') } },
       backlog: { kind: 'backlog', source: { type: 'local', path: 'backlog-component' } },
     },
@@ -470,7 +473,8 @@ test('setup creates and seeds a disposable trial project', async () => {
     try {
       const gapTask = (...args) => JSON.parse(execFileSync(process.execPath, [path.join(gap.project, '.harness/bin/task.mjs'), ...args, '--json'], { cwd: gap.project, env: gap.env, encoding: 'utf8', windowsHide: true }));
       assert.equal(gapTask('status', 'SHOP-5').stage, 'READY');
-      assert.equal(gapTask('history', '--task', 'SHOP-4').history.length, 0);
+      // The gap scenario seeds SHOP-1 to SHOP-3 and SHOP-5 (src/trial-sandbox.mjs); SHOP-4 is not a task there.
+      assert.throws(() => gapTask('history', '--task', 'SHOP-4'), /no task SHOP-4/);
       assert.equal(gapTask('history', '--task', 'SHOP-5').history.filter(row => row.type === 'delegation').length, 1);
     } finally { await cleanupSandbox(gap); }
     await fs.rm(path.join(project, 'workflow-models.yaml'));

@@ -10,9 +10,9 @@ import { oneLine } from '../components/backlog/lib/jev.mjs';
 import { readActive, readRelease, releaseJev } from './project.mjs';
 import { exists, readJson, writeFile, writeJson } from './util.mjs';
 
-export const DEFAULT_IMPROVEMENT = { retrospective: 'blocked-only', file_to: 'project' };
+export const DEFAULT_IMPROVEMENT = { retrospective: 'blocked-only', file_to: 'split', suggestions: 'keep' };
 export const MODES = ['off', 'blocked-only', 'always'];
-export const TARGETS = ['project', 'upstream', 'both'];
+export const TARGETS = ['project', 'upstream', 'both', 'split'];
 export const ALLOWED = { retrospective: MODES, file_to: TARGETS, suggestions: ['file', 'keep'] };
 
 // The harness-task review cycle runs this many rounds: hb_rounds max in components/workflows/harness-task/harness-task.yaml.
@@ -30,9 +30,8 @@ const STEPS = (p) => path.join(p, '.harness/steps.jsonl');
 
 export function improvementConfig(release) {
   const own = release?.improvement ?? {};
-  const config = Object.fromEntries(Object.entries(DEFAULT_IMPROVEMENT).map(([k, d]) => [k, ALLOWED[k].includes(own[k]) ? own[k] : d]));
-  // Optional: "keep" leaves step suggestions in the run's artifacts instead of filing each one as an idea.
-  return own.suggestions === 'keep' ? { ...config, suggestions: 'keep' } : config;
+  // A missing or unknown value takes its default, so step suggestions are kept unless the release names "file".
+  return Object.fromEntries(Object.entries(DEFAULT_IMPROVEMENT).map(([k, d]) => [k, ALLOWED[k].includes(own[k]) ? own[k] : d]));
 }
 
 export const normalizeCause = (s) => String(s ?? '').toLowerCase().replace(/[0-9]/g, 'n').replace(/[^a-z]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 120).replace(/-+$/, '');
@@ -61,9 +60,8 @@ const REPRO = {
 };
 const REFUSAL_REPRO = {
   'stale-task-branch': 'Claim a task whose hb/task/<id> branch on origin holds an older harness release than the active one, then start a run of that task with --task. hb refuses the run before any paid work.',
-  'actor-missing': 'Start a --task run without --as and without HB_ACTOR. hb refuses the run before any paid work.',
-  'claim-missing': 'Start a --task run of a task that has no claim, or whose claim another actor holds. hb refuses the run before any paid work.',
-  'message-too-long': 'Start a run whose message is longer than 24000 characters, for example with a 24001-character message argument. hb refuses the run before any paid work.',
+  'message-too-long': 'Start a run whose message is longer than its installed workflow accepts: over 24000 characters on the command-line route, or over 200000 through a message file. hb refuses the run before any paid work.',
+  'stop-unanswered': 'Let a managed harness-task run stop on a coordinator: item, then start the same task again without answering it in the task notes or in the rerun message. hb refuses the rerun before any paid work.',
 };
 
 // [{ detector, cause, title, summary, detail, repro }] for one finished run. Every free-text value passes oneLine first,
@@ -300,7 +298,7 @@ export function fileImprovements(project, { findings, config, jev = false, runTa
       const g = groups(readFriction(project)).get(f.cause);
       if ((g?.evidence.length ?? 0) < 2) continue;
       // The draft is written once, with an exclusive create, and changes no ledger, so it needs no claim.
-      if (config.file_to !== 'project') {
+      if (config.file_to === 'upstream' || config.file_to === 'both') {
         const file = path.join(project, '.harness/upstream', `${safeCause(f.cause)}.md`);
         fs.mkdirSync(path.dirname(file), { recursive: true });
         try { fs.writeFileSync(file, draft(f, g), { flag: 'wx' }); } catch (e) { if (e.code !== 'EEXIST') throw e; }
@@ -382,6 +380,7 @@ export function recordRefusal(project, err, { workflow, task, runTask, now = () 
   try {
     const code = err?.refusal;
     if (!code) return { skipped: 'no-cause' };
+    if (code === 'claim-missing' || code === 'actor-missing') return { skipped: 'caller-step' };
     const id = readActive(project).release;
     const found = id ? readRelease(project, id) : { missing: true };
     if (!found.release) return { skipped: 'no-release' };

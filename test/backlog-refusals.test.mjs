@@ -42,7 +42,7 @@ function build() {
   refine(project, 'DH-8', 'claude:coord');
   grillBy(project, 'DH-8'); approve(project, 'DH-8');
   refine(project, 'DH-7', 'claude:coord');
-  grillBy(project, 'DH-7', [{ id: 'F1', severity: 'should', text: 'tighten' }]);
+  grillBy(project, 'DH-7', [{ id: 'F1', severity: 'blocker', text: 'tighten' }]);
   refine(project, 'DH-7', 'claude:coord', { description: 'Changed after the Grill.' });
   refine(project, 'DH-9', 'claude:coord', { path: 'src/shared' });
   grillBy(project, 'DH-9'); approve(project, 'DH-9');
@@ -72,7 +72,8 @@ describe('backlog refusals', () => {
     const tip = ledgerTip(remote);
     for (const extra of [[], ['--decline']]) {
       assert.equal(refused(project, ['ready', 'DH-11', ...CH, ...extra], { as: 'claude:someone' }),
-        'task: claude:someone may not decide DH-11; the PO field is empty, so set po in the task file and run hb task save DH-11\n');
+        // The person sets it, as themselves; the agent shows the line and writes no person's name.
+        "task: claude:someone may not decide DH-11; the PO field is empty: its product owner (by default the agent that set the harness up) sets po in the task file and saves it under its own name: hb task save DH-11 --as <the product owner>; an agent never writes a person's name into a role\n");
     }
     assert.equal(ledgerTip(remote), tip);
   });

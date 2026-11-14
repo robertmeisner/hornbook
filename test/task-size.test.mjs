@@ -6,9 +6,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { BRIEF_POINTER, preflightRun } from '../src/archon.mjs';
+import { BRIEF_POINTER, preflightRun, readRunInput } from '../src/archon.mjs';
 import { openQuestions, runMessage, taskSize } from '../components/backlog/lib/format.mjs';
-import { advance, commitOnTaskBranch, fixtures, git, link, makeProject, makeReady, refine, run, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, commitOnTaskBranch, fixtures, git, link, makeProject, makeReady, refine, run, snapshot, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { delivered, idOrder, numstatCounts } from '../components/backlog/task.mjs';
 
 const ACTOR = 'claude:tester';
@@ -24,9 +24,9 @@ function oldTaskMessage(show, status, extra, integration = 'main') {
   const list = (items) => items.map((i, n) => `${n + 1}. ${i.text}`).join('\n');
   return [`Backlog task ${show.id} (version ${show.version.slice(0, 12)}): ${show.meta.title}`,
     `Batch baseline: ${status.batchBaseline}\nReview range: origin/${integration}...HEAD`, `Outcome:\n${s.description}`, `Scope:\n${s.scope}`, `Excluded:\n${s.excluded}`,
-    `Paths (planning and ownership inventory; not an exhaustive file restriction):\n- src/a.mjs\n- docs/b.md`,
+    `Paths (planning and ownership guidance):\n- src/a.mjs\n- docs/b.md`,
     `Permissions (additional authority beyond ordinary local implementation): Local edits only.`,
-    `Environment (where the acceptance checks run): Local Node 22.`, `Dependencies (tasks this one builds on): DH-1, DH-2`,
+    `Environment (where the acceptance checks run): Local Node 22.`, `Dependencies: DH-1, DH-2`,
     `Acceptance criteria:\n${list(s.acceptance)}`, `Definition of done:\n${list(s.dod)}`, `Plan (advisory):\n${s.plan}`, extra ? `Coordinator notes: ${extra}` : ''].filter(Boolean).join('\n\n');
 }
 
@@ -49,9 +49,11 @@ test('task-bound runs retain multiline input and ordered accepted repairs', () =
   const note = '  first\nBacklog task DH-2\nAcceptance criteria:\nDefinition of done:\n';
   const repair = { receipt: 'r', finding: 'f', severity: 'blocker', head: 'abc', text: 'repair this' };
   fs.writeFileSync(path.join(project, '.harness/stub.json'), JSON.stringify({ status, show: { ...STUB, meta: { ...STUB.meta, po: 'human:po', owner: 'human:po' }, derived: { ...status, version: STUB.version, gates: [{ into: 'IMPLEMENTING', ok: true }], repairs: [repair] } } }));
-  const decode = (message) => JSON.parse(Buffer.from(message.match(/^Run input: (.+)$/m)[1], 'base64').toString());
-  assert.deepEqual(decode(preflightRun(project, 'harness-groom', note, { task: STUB.id, actor: ACTOR }).message), [note]);
-  assert.deepEqual(decode(preflightRun(project, 'harness-groom', '', { task: STUB.id, actor: ACTOR }).message), []);
+  const decode = readRunInput;
+  // The stub task is claimed, so its groom is the PO's explicit one.
+  const po = { task: STUB.id, actor: 'human:po', claimed: true };
+  assert.deepEqual(decode(preflightRun(project, 'harness-groom', note, po).message), [note]);
+  assert.deepEqual(decode(preflightRun(project, 'harness-groom', '', po).message), []);
   const groom = fs.readFileSync(path.join(import.meta.dirname, '../components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
   assert.match(groom, /run note asking to publish when Permissions forbids publication requires a material: question/);
   assert.match(groom, /run note disagreeing only with an old Implementation Note does not require one/);
@@ -66,13 +68,13 @@ test('the harness-task run message includes the claim baseline, with and without
   for (const notes of ['coordinator says hi', '', undefined]) {
     const { message } = preflightRun(project, 'harness-task', notes, { task: STUB.id, actor: ACTOR, noWorktree: true });
     const expected = oldTaskMessage(STUB, status);
-    assert.ok(message.startsWith(`${expected}\n\nTask context: `), String(notes));
+    assert.ok(message.startsWith(`${expected}\nPrior task-branch merges (review walk): unavailable; comparison could not be read\n\nTask context: `), String(notes));
     assert.ok(message.endsWith(`\n\nClaim baseline: ${status.claim.baseline}`), String(notes));
-    assert.deepEqual(JSON.parse(Buffer.from(message.match(/^Run input: (.+)$/m)[1], 'base64').toString()), notes ? [notes] : []);
+    assert.deepEqual(readRunInput(message), notes ? [notes] : []);
   }
 
-  // Over 24000 characters is refused for any workflow before Archon runs; runWorkflow has no check of its own.
-  assert.throws(() => preflightRun(project, 'harness-groom', 'x'.repeat(24001), {}), { message: `the run message is 24001 characters, over the 24000-character command-line limit; keep the task within its size budget (maxRunChars in the ledger's hb.json, 20000 by default) by tightening or splitting it\n${BRIEF_POINTER}` });
+  // Over 24000 characters is refused for a command-line workflow before Archon runs; runWorkflow has no check of its own.
+  assert.throws(() => preflightRun(project, 'harness-groom', 'x'.repeat(24001), {}), { message: `the run message is 24001 characters, over the 24,000-character limit: harness-groom takes the message on the command line, which Windows caps near 32,000 characters, so shorten the message or activate a release whose workflow reads the run message from a file\n${BRIEF_POINTER}` });
   assert.equal(preflightRun(project, 'harness-groom', 'x'.repeat(24000), {}).message.length, 24000);
   const source = fs.readFileSync(path.join(import.meta.dirname, '../src/archon.mjs'), 'utf8');
   const runWorkflow = source.slice(source.indexOf('export async function runWorkflow'), source.indexOf('\n}\n', source.indexOf('export async function runWorkflow')));
@@ -82,10 +84,10 @@ test('the harness-task run message includes the claim baseline, with and without
 test('taskSize measures the run message with a 40-character baseline and names the three largest sections', () => {
   const size = taskSize(STUB, {});
   assert.equal(size.chars, runMessage(STUB, { batchBaseline: 'z'.repeat(40), integration: 'main' }).length);
-  assert.equal(size.budget, 20000);
+  assert.equal(size.budget, 40000);
   assert.equal(size.over, false);
   assert.deepEqual(size.largest, [
-    { section: 'Paths', chars: 'Paths (planning and ownership inventory; not an exhaustive file restriction):\n- src/a.mjs\n- docs/b.md'.length },
+    { section: 'Paths', chars: 'Paths (planning and ownership guidance):\n- src/a.mjs\n- docs/b.md'.length },
     { section: 'Permissions', chars: "Permissions (additional authority beyond ordinary local implementation): Local edits only.".length },
     { section: 'Environment', chars: 'Environment (where the acceptance checks run): Local Node 22.'.length },
   ].sort((a, b) => b.chars - a.chars));
@@ -105,7 +107,7 @@ test('the shared execution message points to the complete pinned task without gr
   assert.match(launched, /Implementation Notes.*context only.*cannot override/i);
   assert.match(launched, /Acceptance criteria:\n1\. first/);
   assert.equal((launched.match(/^Acceptance criteria:$/gm) ?? []).length, 1);
-  assert.deepEqual(JSON.parse(Buffer.from(launched.match(/^Run input: (.+)$/m)[1], 'base64').toString()), ['run note']);
+  assert.deepEqual(readRunInput(launched), ['run note']);
   const [, encodedPath, digest] = launched.match(/Task context: source (".*?") \(SHA-256 ([0-9a-f]{64})\)/);
   const file = JSON.parse(encodedPath);
   const bytes = fs.readFileSync(file);
@@ -119,8 +121,8 @@ test('the shared execution message points to the complete pinned task without gr
     const at = yaml.indexOf(`id: ${id}\n`);
     assert.ok(at >= 0, `${id} exists in the direct build workflow`);
     const node = yaml.slice(at);
-    assert.match(node.slice(0, node.indexOf('prompt: |') + 1000), /Task: \$ARGUMENTS|against this task: \$ARGUMENTS/, id);
-    assert.match(node.slice(0, node.indexOf('prompt: |') + 1500), /run-input\.json.*conflict/i, id);
+    assert.match(node.slice(0, node.indexOf('prompt: |') + 1700), /Task: \$ARTIFACTS_DIR\/message\.md is the task as hb passed it\. Read all of it before you act\./, id);
+    assert.match(node.slice(0, node.indexOf('prompt: |') + 2200), /run-input\.json.*conflict/i, id);
   }
   fs.writeFileSync(stubFile, JSON.stringify({ status, show: { ...task, derived: { ...task.derived, gates: [{ into: 'IMPLEMENTING', ok: false }] } } }));
   assert.throws(() => preflightRun(project, 'harness-task', '', { task: task.id, actor: ACTOR, noWorktree: true }), /claim is not authorized for the current task version/);
@@ -143,10 +145,10 @@ test('preflight refuses a paused task even when its claim and implementing gate 
   assert.throws(() => preflightRun(project, 'harness-task', '', { task: STUB.id, actor: ACTOR, noWorktree: true }), /paused/i);
 });
 
-test('run messages describe paths and plans as advisory without an extra-permission phrase', () => {
+test('run messages describe planning paths and additional authority', () => {
   for (const permissions of ['none', 'Necessary related local source and tests within Scope']) {
     const message = runMessage({ ...STUB, title: STUB.meta.title, meta: { ...STUB.meta, permissions } }, { batchBaseline: 'b'.repeat(40), integration: 'main' });
-    assert.ok(message.includes('planning and ownership inventory; not an exhaustive file restriction'));
+    assert.ok(message.includes('Paths (planning and ownership guidance):\n- src/a.mjs\n- docs/b.md'));
     assert.ok(message.includes(`Permissions (additional authority beyond ordinary local implementation): ${permissions}`));
     assert.ok(message.includes('Plan (advisory):'));
   }
@@ -155,7 +157,7 @@ test('run messages describe paths and plans as advisory without an extra-permiss
 test('empty and invalid metadata produce labelled none blocks', () => {
   for (const meta of [{}, { paths: [], permissions: '', environment: '', dependencies: [] }, { paths: 'a', dependencies: 'DH-1' }]) {
     const message = runMessage({ ...STUB, meta }, { batchBaseline: '0'.repeat(40), integration: 'main' });
-    assert.match(message, /Paths \(planning and ownership inventory; not an exhaustive file restriction\): none\n\nPermissions \(additional authority beyond ordinary local implementation\): none\n\nEnvironment \(where the acceptance checks run\): none\n\nDependencies \(tasks this one builds on\): none/);
+    assert.match(message, /Paths \(planning and ownership guidance\): none\n\nPermissions \(additional authority beyond ordinary local implementation\): none\n\nEnvironment \(where the acceptance checks run\): none\n\nDependencies: none/);
   }
 });
 
@@ -191,7 +193,7 @@ const CHANNEL = ['--channel', 'chat: "Publish READY"'];
 
 test('init writes the budget and show reports the task size', () => {
   const { project } = fixtures.tasks(1);
-  assert.equal(JSON.parse(git(project, 'show', 'origin/hb/backlog:hb.json')).maxRunChars, 20000);
+  assert.equal(JSON.parse(git(project, 'show', 'origin/hb/backlog:hb.json')).maxRunChars, 40000);
   const show = task(project, ['show', 'DH-1', '--json']);
   assert.deepEqual(show.size, taskSize({ ...show, title: show.meta.title }, {}));
 });
@@ -255,10 +257,67 @@ test('long permissions trigger ready and groom budget checks', () => {
   const { chars, largest } = sizeOf(p.project);
   assert.ok(chars > 20000);
   assert.equal(largest[0].section, 'Permissions');
+  // The hard budget is configured below the text: only that refuses, and grooming reports it.
+  setBudget(p, 20000);
   const ready = run(p.project, ['ready', 'DH-1', ...CHANNEL], { as: 'human:robert' });
   assert.equal(ready.status, 1);
   assert.match(ready.stderr, /Permissions \d+/);
   assert.ok(task(p.project, ['groom', '--json']).findings.some((f) => f.rule === 'over-budget'));
+});
+
+// The run text at exactly `chars` characters, by padding the Description in the file. A second refine would add another
+// path entry and change the size by more than the Description, so only the Description body changes here.
+function withChars(chars) {
+  const p = fixtures.tasks(1);
+  refine(p.project, 'DH-1', 'claude:coord', { description: 'x' });
+  const pad = chars - sizeOf(p.project).chars + 1;
+  const file = taskPath(p.project, 'DH-1');
+  const before = fs.readFileSync(file, 'utf8');
+  const after = before.replace('<!-- SECTION:DESCRIPTION:BEGIN -->\nx\n', `<!-- SECTION:DESCRIPTION:BEGIN -->\n${'x'.repeat(pad)}\n`);
+  assert.notEqual(after, before);
+  fs.writeFileSync(file, after);
+  task(p.project, ['save', 'DH-1', '--json'], { as: 'claude:coord' });
+  assert.equal(sizeOf(p.project).chars, chars);
+  return p;
+}
+
+test('groom advises tightening above 20000 characters and only the configured budget refuses', () => {
+  const findings = (project, rule) => task(project, ['groom', '--json']).findings.filter((f) => f.rule === rule);
+  // Both thresholds: no note at 20000, the note above it, the budget refusal instead once the text passes the budget.
+  const at = withChars(20000);
+  assert.deepEqual(findings(at.project, 'long-run-text'), []);
+  assert.deepEqual(findings(at.project, 'over-budget'), []);
+  const above = withChars(20001);
+  assert.deepEqual(findings(above.project, 'long-run-text'), [{ task: 'DH-1', rule: 'long-run-text',
+    message: `run text is 20001 characters, over the 20000-character tightening threshold; tighten it before it grows past the budget of 40000` }]);
+  assert.deepEqual(findings(above.project, 'over-budget'), []);
+  // Above the configured budget the hard finding replaces the soft one.
+  setBudget(above, 20000);
+  assert.deepEqual(findings(above.project, 'long-run-text'), []);
+  assert.deepEqual(findings(above.project, 'over-budget'), [{ task: 'DH-1', rule: 'over-budget', message: 'run text is 20001 characters, over the budget of 20000; split or tighten it before its next run' }]);
+  // A DONE task is never warned about.
+  const done = withChars(20001);
+  makeReady(done.project, 'DH-1');
+  task(done.project, ['claim', 'DH-1'], { as: 'codex:w1' });
+  advance(done.project, 'DH-1', 'DONE');
+  assert.deepEqual(findings(done.project, 'long-run-text'), []);
+});
+
+test('maxRunChars is set by a person as a positive integer and persists in the ledger', () => {
+  const p = fixtures.tasks(1);
+  assert.equal(sizeOf(p.project).budget, 40000);
+  // Any other actor is refused before anything is written.
+  assert.match(task(p.project, ['set', 'maxRunChars', '30000'], { as: 'claude:coord', fail: true }), /claude:coord may not change maxRunChars: it is changed by a person, the owner/);
+  for (const bad of ['0', '-1', '1.5', 'true', '"30000"']) {
+    assert.match(task(p.project, ['set', 'maxRunChars', bad], { as: 'human:robert', fail: true }), /maxRunChars needs a positive integer/, bad);
+  }
+  assert.equal(sizeOf(p.project).budget, 40000);
+  const out = task(p.project, ['set', 'maxRunChars', '30000', '--json'], { as: 'human:robert' });
+  assert.equal(out.value, 30000);
+  assert.equal(sizeOf(p.project).budget, 30000);
+  assert.equal(JSON.parse(git(p.project, 'show', 'origin/hb/backlog:hb.json')).maxRunChars, 30000);
+  // An existing configured limit is left alone.
+  assert.equal(JSON.parse(git(p.project, 'show', 'origin/hb/backlog:hb.json')).maxRunChars, 30000);
 });
 
 // A task whose run message is exactly `chars` long, with the given criteria, plan steps and paths (the paths in meta).
@@ -399,7 +458,7 @@ test('sizes lists each DONE task with its estimate and delivered size, and print
   const ledger = git(p.project, 'rev-parse', 'origin/hb/backlog');
   assert.deepEqual(out, {
     ledger,
-    tasks: [{ id: 'DH-1', chars: out.tasks[0].chars, class: 'S', criteria: 1, steps: 1, paths: 1, files: 1, lines: { code: 1, tests: 0, docs: 0 }, groomRounds: 0, reviewRounds: null }],
+    tasks: [{ id: 'DH-1', chars: out.tasks[0].chars, class: 'S', criteria: 1, checks: out.tasks[0].checks, finding: null, steps: 1, paths: 1, files: 1, lines: { code: 1, tests: 0, docs: 0 }, groomRounds: 0, reviewRounds: null }],
   });
   assert.equal(out.tasks[0].chars, task(p.project, ['show', 'DH-1', '--json']).size.chars);
   const text = run(p.project, ['sizes']).stdout;
@@ -509,4 +568,61 @@ test('sizes counts only the latest receipt of a retried run', () => {
   task(p.project, ['record', 'DH-1', 'run', '--file', writeJsonFile(dir, 'pushed.json', { ...common, delivery: { branch: 'hb/task/DH-1', from: head, to: head, outcome: 'unchanged' } })], { as: 'codex:w1' });
   const [t] = task(p.project, ['sizes', '--json']).tasks;
   assert.equal(t.reviewRounds, 1);
+});
+
+test('mechanical task checks and configurable limits', async () => {
+  const { taskCheckFinding } = await import('../components/backlog/lib/format.mjs');
+  const t = { sections: { scope: '- First; second. Third\n* src/a.mjs 1.5 e.g. next', acceptance: [{ text: 'One! Two?' }, { text: '' }] } };
+  // Scope lines are not checks: only the two pieces of the first criterion count.
+  assert.equal(taskCheckFinding(t, {}).checks, 2);
+  assert.match(taskCheckFinding(t, { maxTaskChecks: 1 }).message, /2 criteria, 2 checks.*split/);
+  // Quoted interface text and code spans are one piece each, whatever punctuation they hold.
+  const quoted = (text) => taskCheckFinding({ sections: { scope: 'One. Two. Three.', acceptance: [{ text }] } }, {}).checks;
+  assert.equal(quoted('The page shows the heading "What do you want to watch? Films; series. Anything!" above the list.'), 1);
+  assert.equal(quoted('`hb task ready` prints `3 criteria, 4 checks; consider splitting`. It exits 0.'), 2);
+  assert.equal(quoted('The label reads “Save? Yes.” and the button is disabled; the form keeps its text.'), 2);
+  // An unpaired quote changes nothing, and inch marks in two sentences never pair into a quoted span.
+  assert.equal(quoted('It prints 5" wide. It wraps.'), 2);
+  assert.equal(quoted('It is 5" wide. It is 6" tall.'), 2);
+  // A span is at most 120 characters and stays on its line; longer or broken text is counted as plain text.
+  assert.equal(quoted(`The page shows "${'word. '.repeat(25)}end" there.`), 26);
+  assert.equal(quoted('It prints "one. two\nthree. four" twice.'), 4);
+  assert.equal(taskCheckFinding(t, { maxTaskChecks: null, maxTaskCriteria: null }).message, null);
+  assert.equal(taskCheckFinding({ sections: { scope: '', acceptance: [] } }, {}).checks, 0);
+  for (const key of ['maxTaskCriteria', 'maxTaskChecks']) for (const value of [0, -1, 1.5, '5']) assert.throws(() => taskCheckFinding(t, { [key]: value }), /positive integer or null/);
+  assert.throws(() => taskCheckFinding(t, { taskSizeEnforcement: null }), /warn or refuse/);
+  assert.equal(taskCheckFinding({ sections: { scope: '', acceptance: Array(6).fill({ text: 'check' }) } }, {}).checks, 6);
+  assert.match(taskCheckFinding({ sections: { scope: '', acceptance: Array(6).fill({ text: 'check' }) } }, {}).message, /6 criteria/);
+});
+
+test('check limit finding reaches groom, READY and finished sizes', () => {
+  const p = fixtures.tasks(1);
+  // The fixture's one criterion holds one check; a second piece puts it over a limit of one.
+  const file = taskPath(p.project, 'DH-1');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('#1 It works', '#1 It works; it stays fast'));
+  task(p.project, ['save', 'DH-1'], { as: 'claude:coord' });
+  editHb(p, { maxTaskChecks: 1, taskSizeEnforcement: 'refuse' });
+  const finding = task(p.project, ['groom', '--json']).findings.find((f) => f.rule === 'task-checks');
+  assert.match(finding.message, /1 criteria, \d+ checks.*split/);
+  assert.match(run(p.project, ['groom']).stdout, /checks.*split/);
+  assert.match(task(p.project, ['ready', 'DH-1', ...CHANNEL], { as: 'human:robert', fail: true }), /checks.*split/);
+  editHb(p, { taskSizeEnforcement: 'warn' });
+  task(p.project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [] })], { as: 'codex:rev', env: { HB_SESSION: 'r' } });
+  const ready = run(p.project, ['ready', 'DH-1', ...CHANNEL], { as: 'human:robert' });
+  assert.equal(ready.status, 0);
+  assert.match(ready.stderr, /warning:.*checks.*split/);
+  task(p.project, ['claim', 'DH-1'], { as: 'codex:w1' });
+  advance(p.project, 'DH-1', 'DONE');
+  assert.equal(task(p.project, ['sizes', '--json']).tasks[0].finding, finding.message);
+  assert.match(run(p.project, ['sizes']).stdout, /checks.*split/);
+  assert.equal(task(p.project, ['groom', '--json']).findings.some((f) => f.rule === 'task-checks'), false);
+});
+
+test('parsed multiline acceptance criteria count each continuation line', async () => {
+  const { parseTask, taskCheckFinding } = await import('../components/backlog/lib/format.mjs');
+  const parsed = parseTask('---\nid: DH-1\n---\n<!-- AC:BEGIN -->\n- [ ] #1 First\n  Second; third. Fourth\n- [ ] #2 Fifth\n  Sixth\n<!-- AC:END -->\n');
+  const finding = taskCheckFinding(parsed, { maxTaskChecks: 5 });
+  assert.equal(finding.criteria, 2);
+  assert.equal(finding.checks, 6);
+  assert.match(finding.message, /2 criteria, 6 checks/);
 });

@@ -1,18 +1,20 @@
 name: harness-selftest
 description: Proves the harness gates without any model. A message containing FAIL fails the required check; a message containing REJECT fails the verdict gate. Either must block every later stage.
-provider: codex
+provider: claude
 nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.96 de4c27079a58ec430319369d6f139c8580bd6ae6ba16d5d3e280d42267d1e00e
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.136 45680c304b43d490f445578704c64989d1688938ebf60166cb277473b3643c22
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-selftest selftest
+      node .archon/workflows/harness/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 
   - id: required-check # hb:gate
     depends_on: [provenance]
     bash: |
       set -euo pipefail
-      case "$ARGUMENTS" in
+      message=$(cat "$ARTIFACTS_DIR/message.md")
+      case "$message" in
         *FAIL*) echo "deliberate failure requested" >&2; exit 7 ;;
       esac
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR"
@@ -27,7 +29,8 @@ nodes:
       additionalProperties: false
     bash: |
       set -euo pipefail
-      case "$ARGUMENTS" in
+      message=$(cat "$ARTIFACTS_DIR/message.md")
+      case "$message" in
         *REJECT*) echo '{"verdict":"reject"}' ;;
         *) echo '{"verdict":"approve"}' ;;
       esac
@@ -43,4 +46,4 @@ nodes:
     depends_on: [verdict-gate]
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.96 de4c27079a58ec430319369d6f139c8580bd6ae6ba16d5d3e280d42267d1e00e
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.136 45680c304b43d490f445578704c64989d1688938ebf60166cb277473b3643c22

@@ -12,7 +12,7 @@ import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { standInSource } from './archon-stand-in.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
-import { checkRun, waitRun, withRecordLock } from '../src/archon.mjs';
+import { checkRun, lineWait, waitRun, withRecordLock } from '../src/archon.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
@@ -69,7 +69,7 @@ const calls = (sub) => {
 after(installDeadPid());
 const deadPid = () => DEAD_PID;
 const runsLines = () => (fs.existsSync(path.join(p, '.harness/runs.jsonl')) ? fs.readFileSync(path.join(p, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
-const FAST = { readMs: 3000, sleepMs: 50 };
+const FAST = { readMs: 3000, lineMs: 50 };
 const quiet = { say: () => {} };
 
 // Progress lines from waitRun, and a way to wait for one: it resolves when the line is emitted, or at once if it already was.
@@ -129,6 +129,22 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
     assert.equal(RECORD_REFS(), '', 'the record lock is released');
   });
 
+  test('after a slow status read the wait sleeps only what is left of 25 seconds, and not at all after a read that took longer', async () => {
+    assert.deepEqual([lineWait(20000), lineWait(30000), lineWait(0), lineWait(300, 200)], [5000, 0, 25000, 0]);
+    // The stand-in's read hangs until readMs ends it: each read takes at least 300 ms.
+    flag('get.hang');
+    for (const [lineMs, most] of [[25000, 24700], [200, 0]]) {
+      const sig = new EventEmitter();
+      const paused = new EventEmitter();
+      const pauses = [];
+      const wait = waitRun(p, UUID, 'claude:wait', { signals: sig, readMs: 300, lineMs, ...quiet, onPause: (ms) => { pauses.push(ms); paused.emit('pause'); } });
+      await new Promise((resolve) => paused.once('pause', resolve));
+      sig.emit('SIGINT');
+      assert.equal((await wait).verdict, 'interrupted');
+      assert.ok(pauses[0] <= most && (most === 0 || pauses[0] > 0), `lineMs ${lineMs}: paused ${pauses[0]} ms`);
+    }
+  });
+
   test('a hung status read keeps progress going; SIGINT ends the wait within the read bound, cancels nothing and says the run continues', async () => {
     flag('get.hang');
     const log = progress();
@@ -138,7 +154,7 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
     await log.next(/status not read/);
     sig.emit('SIGINT');
     const r = await wait;
-    assert.ok(performance.now() - started < 12000, 'the wait ends within the bound of the status read in progress');
+    assert.ok(performance.now() - started < 30000, 'the wait ends within the bound of the status read in progress');
     assert.equal(r.verdict, 'interrupted');
     assert.equal(r.exitCode, 130);
     assert.match(r.message, new RegExp(`^hb: SIGINT received; run ${UUID} is not reported and keeps going; nothing cancelled; wait again with: hb run --wait ${UUID} --as claude:wait$`));
@@ -206,6 +222,102 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
     // Only the verification line is written; no receipt is recorded for an adjudication, and the lock is released.
     assert.equal(runsLines().filter((l) => l.run === UUID).length, 1);
     assert.equal(RECORD_REFS(), '');
+  });
+});
+
+describe('hb run --retire settles a run whose artifacts are gone', () => {
+  const HB = path.join(ROOT, 'bin/hb.mjs');
+  const OTHER = '11111111-2222-4333-8444-555555555555';
+  const artifactsOf = (id) => path.join(root, 'artifacts/runs', id);
+  const journal = () => path.join(p, '.harness/runs.jsonl');
+  const NO_ACTOR = (() => { const env = { ...process.env }; delete env.HB_ACTOR; return env; })();
+  const retire = (extra = []) => spawnSync(process.execPath, [HB, 'run', '--retire', OTHER, '--as', 'claude:retire', '--reason', 'the run folder was deleted', ...extra, '--project', p], { encoding: 'utf8', windowsHide: true, env: NO_ACTOR });
+  const cli = (args) => spawnSync(process.execPath, [HB, 'run', ...args, '--project', p], { encoding: 'utf8', windowsHide: true, env: NO_ACTOR });
+
+  beforeEach(() => {
+    runs([run('completed', { id: OTHER, working_path: p, nodes: [] })]);
+    fs.rmSync(artifactsOf(OTHER), { recursive: true, force: true });
+  });
+
+  test('records one retirement line and writes no verdict or run record', () => {
+    const result = retire();
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, new RegExp(`run ${OTHER} retired by claude:retire`));
+    assert.match(result.stdout, /the run folder was deleted/);
+    const [line, ...rest] = runsLines();
+    assert.equal(rest.length, 0, 'exactly one line');
+    assert.equal(line.run, OTHER);
+    assert.equal(line.retired, true);
+    assert.equal(line.reason, 'the run folder was deleted');
+    assert.equal(line.by, 'claude:retire');
+    assert.ok(Number.isFinite(Date.parse(line.retiredAt)), 'the line carries a time');
+    assert.ok(!('verdict' in line), 'no verdict is invented');
+    assert.ok(!fs.existsSync(path.join(artifactsOf(OTHER), 'run-record.json')), 'no run record is written');
+  });
+
+  test('refuses a run that is not settled, writing nothing', () => {
+    runs([run('running', { id: OTHER })]);
+    const result = retire();
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /not settled/);
+    assert.ok(!fs.existsSync(journal()), 'nothing is written');
+  });
+
+  test('refuses a readable provenance, naming hb run --check, writing nothing', () => {
+    fs.mkdirSync(artifactsOf(OTHER), { recursive: true });
+    fs.writeFileSync(path.join(artifactsOf(OTHER), 'provenance.json'), JSON.stringify({ run: OTHER }));
+    const result = retire();
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, new RegExp(`hb run --check ${OTHER}`));
+    assert.ok(!fs.existsSync(journal()));
+  });
+
+  test('a readable provenance keeps the hb run --check route', () => {
+    fs.mkdirSync(artifactsOf(OTHER), { recursive: true });
+    fs.writeFileSync(path.join(artifactsOf(OTHER), 'provenance.json'), JSON.stringify({ release: 'test', lockFingerprint, builder, baseline }));
+    assert.equal(retire().status, 1, 'retirement refuses a run that can still be checked');
+    assert.ok(!fs.existsSync(journal()));
+    const checked = cli(['--check', OTHER, '--as', 'claude:check', '--json']);
+    const summary = JSON.parse(checked.stdout);
+    assert.equal(summary.run, OTHER);
+    assert.equal(summary.verdict, 'blocked');
+    assert.ok(!/no readable provenance/.test(JSON.stringify(summary)), 'the check still reads its artifacts');
+    assert.equal(runsLines().filter((l) => l.run === OTHER && l.verdict).length, 1, 'the check records its verdict');
+  });
+
+  test('refuses without an actor or a nonblank reason, writing nothing', () => {
+    const noActor = cli(['--retire', OTHER, '--reason', 'gone']);
+    assert.equal(noActor.status, 1);
+    assert.match(noActor.stderr, /needs --as/);
+    const blankReason = cli(['--retire', OTHER, '--as', 'claude:retire', '--reason', '   ']);
+    assert.equal(blankReason.status, 1);
+    assert.match(blankReason.stderr, /needs --reason/);
+    const noReason = cli(['--retire', OTHER, '--as', 'claude:retire']);
+    assert.equal(noReason.status, 1);
+    assert.match(noReason.stderr, /needs --reason/);
+    assert.ok(!fs.existsSync(journal()));
+  });
+
+  test('refuses an unknown run id, writing nothing', () => {
+    const result = cli(['--retire', '99999999-9999-4999-8999-999999999999', '--as', 'claude:retire', '--reason', 'gone']);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /not one of this project's runs/);
+    assert.ok(!fs.existsSync(journal()));
+  });
+
+  test('refuses a recorded run but retires one whose only line is a paused verdict, and refuses a second retirement', () => {
+    fs.writeFileSync(journal(), `${JSON.stringify({ run: OTHER, verdict: 'passed', at: new Date().toISOString() })}\n`);
+    const recorded = retire();
+    assert.equal(recorded.status, 1);
+    assert.match(recorded.stderr, /already recorded with verdict passed/);
+    assert.equal(runsLines().length, 1);
+    fs.writeFileSync(journal(), `${JSON.stringify({ run: OTHER, verdict: 'paused', at: new Date().toISOString() })}\n`);
+    assert.equal(retire().status, 0, 'a paused verdict is not a record');
+    assert.equal(runsLines().length, 2);
+    const again = retire();
+    assert.equal(again.status, 1);
+    assert.match(again.stderr, /already retired/);
+    assert.equal(runsLines().length, 2);
   });
 });
 

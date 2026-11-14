@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { TEST_TMP } from './temp-root.mjs';
+import { readRunInput, runInputLine } from '../src/archon.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
 
@@ -124,16 +125,16 @@ test('a coordinator item ends the implement loop at once and fails the run with 
     write(JSON.stringify({ complete: false, remaining }));
     const loop = run();
     assert.equal(loop.status, 0, loop.stderr);
-    assert.equal(loop.stdout.trim(), `coordinator-owned work stops retries; ${items}`);
+    assert.equal(loop.stdout.trim(), `coordinator-owned work stops retries; answer questions with --criterion and --answer or mark actions with --done after doing them at the named place (main checkout means the main checkout, not the run worktree); ${items}`);
     const result = run('final');
     assert.equal(result.status, 1);
-    assert.equal(result.stderr.trim(), `GATE FAILED: coordinator-owned work stops retries; ${items}`);
+    assert.equal(result.stderr.trim(), `GATE FAILED: coordinator-owned work stops retries; answer questions with --criterion and --answer or mark actions with --done after doing them at the named place (main checkout means the main checkout, not the run worktree); ${items}`);
     assert.doesNotMatch(result.stderr, /after \d+ tries/);
   }
   clear();
   write('{"complete":"no","remaining":["coordinator: approve"]}');
   assert.equal(run().status, 0);
-  assert.match(run('final').stderr, /coordinator-owned work stops retries; coordinator: approve; run: invalid/);
+  assert.match(run('final').stderr, /coordinator-owned work stops retries; answer questions with --criterion and --answer or mark actions with --done after doing them at the named place \(main checkout means the main checkout, not the run worktree\); coordinator: approve; run: invalid/);
   clear();
   write('{"complete":true,"remaining":["  verify: three full-suite passes"]}');
   assert.equal(run().status, 0);
@@ -261,12 +262,22 @@ test('provenance captures only unambiguous task criteria', () => {
   const groom = path.join(repo, '.archon/workflows/harness/harness-groom');
   fs.mkdirSync(groom, { recursive: true });
   fs.writeFileSync(path.join(groom, 'harness-groom.yaml'), 'fixture');
+  // The line says in words what it carries (DH-691); the line an older hb wrote, the encoded list alone, is still read.
+  assert.equal(runInputLine([]), 'Run input: none');
+  assert.match(runInputLine(notes), /^Run input: 2 notes, encoded for the workflow steps: [A-Za-z0-9+/=]+$/);
+  assert.match(runInputLine([notes[0]]), /^Run input: 1 note, encoded for the workflow steps: [A-Za-z0-9+/=]+$/);
   for (const input of [[], [notes[0]]]) {
-    const message = `DH-1\nRun input: ${Buffer.from(JSON.stringify(input)).toString('base64')}`;
-    const result = spawnSync(process.execPath, [gate, 'provenance', dir, 'run', 'harness-groom', message], { cwd: repo, encoding: 'utf8', windowsHide: true });
-    assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'run-input.json'))), input);
+    for (const line of [`Run input: ${Buffer.from(JSON.stringify(input)).toString('base64')}`, runInputLine(input)]) {
+      fs.rmSync(path.join(dir, 'run-input.json'), { force: true });
+      const result = spawnSync(process.execPath, [gate, 'provenance', dir, 'run', 'harness-groom', `DH-1\n${line}`], { cwd: repo, encoding: 'utf8', windowsHide: true });
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'run-input.json'))), input, line);
+      assert.deepEqual(readRunInput(`DH-1\n${line}`), input, line);
+    }
   }
+  assert.equal(invoke(`${task}\n${runInputLine(notes)}\n\nClaim baseline: ${'a'.repeat(40)}`).status, 0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'run-input.json'))), notes);
+  assert.equal(readRunInput('DH-1 code'), null);
   const file = path.join(TEST_TMP, 'source context.json');
   const version = 'abcdef012345' + 'a'.repeat(52);
   const context = { id: 'DH-1', version, ledger: 'b'.repeat(40), derived: { version }, sections: { notes: 'Baseline done.\n' + 'x'.repeat(50000) } };
@@ -306,9 +317,9 @@ test('built workflow retains completion and repair instructions', async () => {
   }));
   const release = await buildRelease(project, { outDir: path.join(project, 'out') });
   const yaml = fs.readFileSync(path.join(release.dir, 'archon/harness/harness-task/harness-task.yaml'), 'utf8');
-  assert.match(yaml, /fresh_context: false\s+max_iterations: 5/);
+  assert.match(yaml, /fresh_context: false\s+max_iterations: 20/);
   assert.match(yaml, /until_bash:.*implement-complete/);
-  assert.match(yaml, /implement-complete \"\$ARTIFACTS_DIR\" final 5/);
+  assert.match(yaml, /implement-complete \"\$ARTIFACTS_DIR\" final 20/);
   assert.match(yaml, /fresh \$ARTIFACTS_DIR\/implement-status.json/);
   assert.match(yaml, /Implement required behaviour that review reports missing within the task Scope, even when it is outside the review diff/);
   assert.match(yaml, /id: implement-result\s+depends_on: \[implement\]\s+trigger_rule: all_done/);
@@ -403,4 +414,21 @@ test('the real final gate stops before checks on incomplete source', () => {
     config('node -e "process.exit(0)"');
     fs.rmSync(fixture, { recursive: true, force: true });
   }
+});
+
+test('fast lane check failure stops retries and directs the full route', () => {
+  const context = JSON.stringify({ id: 'DH-1', derived: { fastLane: { selected: true } } });
+  const digest = createHash('sha256').update(context).digest('hex');
+  fs.writeFileSync(path.join(dir, 'task-context.json'), context);
+  fs.writeFileSync(path.join(dir, 'provenance.json'), JSON.stringify({ ...provenance(), task: `${task}\n\nTask context: source "/tmp/source.json" (SHA-256 ${digest}).` }));
+  config('node -e "process.exit(1)"');
+  clear(); write('{"complete":true,"remaining":[]}');
+  const result = run();
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /full route/);
+  const diagnostic = JSON.parse(fs.readFileSync(path.join(dir, 'implement-diagnostic.json'), 'utf8'));
+  assert.equal(diagnostic.blocked, true);
+  assert.equal(diagnostic.checks, 'failed');
+  fs.writeFileSync(path.join(dir, 'provenance.json'), JSON.stringify(provenance()));
+  config('node -e "process.exit(0)"');
 });

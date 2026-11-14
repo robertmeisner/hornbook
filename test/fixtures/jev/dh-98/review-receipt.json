@@ -1,0 +1,45 @@
+{
+  "task": "DH-98",
+  "type": "review",
+  "at": "2026-11-05T13:24:22.790Z",
+  "actor": {
+    "kind": "workflow-node",
+    "id": "archon:31470611-3e3c-4928-b495-781aa6c5a6c3:review-r1",
+    "host": "claude",
+    "model": "deepseek-flash",
+    "session": "31470611-3e3c-4928-b495-781aa6c5a6c3:review-r1"
+  },
+  "role": "reviewer",
+  "harness": {
+    "release": "dev-harness-0.12.16",
+    "scriptHash": "9e9d2a83a68aae4bf245954df53bbd0d23962c864fb1dfedb2106e93dea0b22c"
+  },
+  "run": "31470611-3e3c-4928-b495-781aa6c5a6c3",
+  "node": "review-r1",
+  "head": "042a0bd18a8338fe758c361f804e183668c33258",
+  "tree": "72be5cd4025d43c3e4bd083201b278c0f4bae0ab",
+  "verdict": "approve",
+  "findings": [
+    {
+      "id": "docs-adjudicate-passed-row-overstates",
+      "severity": "nit",
+      "text": "docs/workflows.md:352 (harness-adjudicate, \"Passed\" row) — Affected scope: the run-status table a coordinator reads after `hb run harness-adjudicate`. With `jev: true` the workflow has seven nodes but one of the `propose`/`save-proposal` pair is always skipped: on the Jev path `propose` and `save-proposal` are skipped (five nodes run), and on the agent fallback `save-proposal-jev` is skipped (six nodes run). The row's \"All five nodes completed, or seven with `jev: true`\" therefore claims completions that never happen. Guidance: replace it with wording like \"Every node on the taken path completed; with `jev: true` the unused `propose`/`save-proposal` pair is skipped.\" The neighbouring line 361 (\"five nodes, or seven with Jev on\") correctly describes the node inventory, so only this row needs the fix."
+    },
+    {
+      "id": "docs-propose-jev-response-json",
+      "severity": "nit",
+      "text": "docs/workflows.md:322 (`propose-jev` node-table row) — Affected scope: the artifacts a reader expects after a Jev fallback. The row says the node \"Writes `jev/request.json`, `jev/response.json`, `jev/route.json`\", but `jev/response.json` is written only after the launcher returned parseable output; a missing launcher, an oversized request or a spawn error records only `jev/route.json` (and an oversized request still writes `jev/request.json`). Guidance: \"Writes `jev/request.json` and `jev/route.json`, `jev/response.json` when the launcher answered, and `jev/output.json` on the Jev path.\" The same row's later sentence about the cause being recorded in `jev/route.json` is already correct."
+    },
+    {
+      "id": "jev-check-timeout-and-limit-untested",
+      "severity": "nit",
+      "text": "test/jev.test.mjs (`jev-check exits 0 when Jev needs review, and fails only when Jev cannot answer`) — Affected scope: the command-level failure paths of `hb task jev-check`. The gate has tests for the `HB_JEV_TIMEOUT_MS` timeout and the `MAX_REQUEST_CHARS` refusal, and the command has tests for a launcher exit-1 and for every refusal the task names, but nothing exercises `jev-check` itself timing out or refusing an oversized request (its `Jev call failed: …` throw sites). Guidance: not required by the task's acceptance criteria; if the team wants command/gate parity, add one stub-driven `HB_JEV_TIMEOUT_MS` case and one oversized-receipt case to the existing failure test rather than a new file. Recorded here only so the gap is visible, not as a change request."
+    },
+    {
+      "id": "HB_JEV_TIMEOUT_MS-undocumented",
+      "severity": "nit",
+      "text": "components/backlog/lib/jev.mjs:25-31 — Affected scope: people operating `hb task jev-check` or `propose-jev` on a machine whose launcher hangs, and people reading the new docs. `HB_JEV_TIMEOUT_MS` is a supported, validated override of the 120 s wait (invalid values throw), but neither docs/guide.md's `### Jev mode` nor README mentions it, while `HB_JEV_LAUNCHER` is at least discoverable from the code. Guidance: add one clause in docs/guide.md's Jev mode section (for example that the wait defaults to 120 s and `HB_JEV_TIMEOUT_MS` shortens it), or label it explicitly as a test-only seam in the code comment."
+    }
+  ],
+  "base": "3316b2391363caf9ee8abf96013265727ee1a96e"
+}

@@ -294,12 +294,14 @@ test('AC5: the map gives the task prefix location, how to read it, and the four 
   }
 });
 
-test('AC6: every top-level command in bin/hb.mjs usage is in the map, and the map follows the release', async () => {
+test('AC6: the map sends the reader to hb help instead of copying the usage text, and the map follows the release', async () => {
+  // The guide stops growing with the product: hb help <command> prints each command's usage and an example
+  // (test/next-step.test.mjs checks that for every command).
   const usage = fs.readFileSync(hbBin, 'utf8').match(/const USAGE = `([\s\S]*?)`;/)[1];
-  const commands = [...usage.matchAll(/^ {2}([a-z]+)\b/gm)].map((m) => m[1]);
-  assert.ok(commands.includes('guide'));
   const first = skillOf(base.release);
-  for (const c of commands) assert.match(first, new RegExp(`^ {2}${c}\\b`, 'm'), `hb ${c} in the map`);
+  const commands = first.split('### Commands')[1];
+  assert.ok(commands.includes('`hb help <command>`') && commands.includes('`hb task help`'), commands);
+  assert.equal(first.includes(usage.split('\n').find((l) => l.startsWith('  upgrade '))), false, 'no usage line is copied');
   const second = skillOf(await buildRelease(guideProject({
     checks: { lint: 'npm run lint' },
     extra: { 'read-guard': { kind: 'plugin', source: { type: 'local', path: components('read-guard') }, enabled: false } },
@@ -340,7 +342,7 @@ const RECOVERY = [
   ['Stopping a run', ['`hb run --wait <run-id>', 'Interrupting the launcher or wait does not cancel it', '`hb run --cancel <run-id>`', 'forced kill', 'prints the abandon command']],
   ['Abandoning a run left without an owner', ['workflow abandon <run-id>', 'owner process has gone', 'abandons only a run it has just cancelled']],
   ['Activating a release while runs are in flight', ['each run is checked against the release it started on', 'wait for the runs']],
-  ['A task split into children', ['rounds/<n>/split/', 'hb task new', 'parent_task_id: <parent id>', 'hb task save', 'Never claim the parent', 'its own `dependencies` do not move it', 'put each dependency on each child that needs it', 'waits on its children\'s dependencies', 'copies every section', 'except `id` and `status`', 'hb run harness-groom --task <child id>']],
+  ['A task split into children', ['rounds/<last>/split/', 'hb task split <parent> --run <exact run id>', 'parent_task_id: <parent id>', 'real id', '`draft`', '`grill`', 'REFINING', 'hb task ready', 'refuses, writing nothing', 'completed, passed', 'run-record.json.outputs', 'names another task', 'last round holds no drafts', 'rounds/<last>/round.json.version', 'already has children', 'PO, coordinator or a delegate', 'Never claim the parent', 'its own `dependencies` do not move it', 'put each dependency on each child that needs it', 'waits on its children\'s dependencies']],
   ['A criterion quotes text that later changed', ['hb task scope-change', '--regrill', 'PO or recorded PO delegate changes scope']],
   ['Reading a failed run when the shell log is gone', ['.harness/last-run-<pid>.log', 'hb ui', 'run-record.json', 'provenance.json', 'logs/<run-id>.jsonl', 'workflow get <run-id> --json', 'the node logs the nodes wrote there', '`checks.json`', '`check-<name>.log`']],
   ['A request for paid spend or a new data recipient', ['paid heavy run', 'data to a new service', 'Ask the person']],
@@ -409,6 +411,7 @@ test('AC12: hb guide prints the active release skill, recovers a missing release
   const recovered = hb(dir, 'guide');
   assert.equal(recovered.status, 0, recovered.stderr);
   assert.ok(recovered.stdout.includes('## When something refuses or blocks'));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(projectArchive(dir), rel.id, 'release.json'), 'utf8')).estimate, undefined);
 
   fs.rmSync(path.join(projectArchive(dir), rel.id, GUIDE_DIR), { recursive: true, force: true });
   const missing = hb(dir, 'guide');

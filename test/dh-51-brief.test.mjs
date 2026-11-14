@@ -22,10 +22,10 @@ process.env.HB_FETCH_WINDOW = '0';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const NOW = '2000-01-01T00:00:00.000Z';
 const LATER = new Date(Date.parse(NOW) + 5 * 60000).toISOString();
-const KEYS = ['ledger', 'now', 'stages', 'claims', 'next', 'plan', 'decisions', 'delegations', 'runs', 'text', 'short'];
-const PART_KEYS = ['release', 'runs', 'staleBranches', 'backlog', 'changed', 'spend', 'rules'];
+const KEYS = ['ledger', 'now', 'stages', 'closed', 'claims', 'next', 'plan', 'decisions', 'delegations', 'runs', 'text', 'short'];
+const PART_KEYS = ['release', 'runs', 'staleBranches', 'backlog', 'changed', 'implementGuidance', 'spend', 'rules', 'goals'];
 const POINTER = 'task: hb brief shows the current claims, runs and next steps';
-const CAP = 'Backlog summary only; run hb brief for runs, releases and changes.';
+const CAP = 'Backlog summary only; run hb brief for runs, releases and changes, and hb start --as <host>:<name> for your role and your next command.';
 
 const briefJson = (project, { now = NOW, fetch = false } = {}) => task(project, ['brief', '--json', ...(fetch ? [] : ['--no-fetch']), '--now', now]);
 const archon = (rows) => ({ runs: () => (Array.isArray(rows) ? { runs: rows } : rows), get: () => ({}) });
@@ -253,9 +253,10 @@ describe('hb task brief: the backlog part', () => {
   test('decisions name an owner question, a missing PO approval and an acceptance; the delegations and runs receipts are listed', () => {
     const { project } = fixtures.decisions();
     const b = briefJson(project);
+    const settle = "write the decision on the question's line in the task file under backlog/tasks/ in the backlog checkout, tick it and run hb task save DH-2 --as the owner or PO; no new version is made";
     assert.deepEqual(b.decisions, [
       { task: 'DH-1', kind: 'po-approval', text: 'no PO approval for the current version' },
-      { task: 'DH-2', kind: 'owner-question', text: 'material: owner: pick the approach' },
+      { task: 'DH-2', kind: 'owner-question', text: 'material: owner: pick the approach', settle },
     ]);
     assert.equal(b.delegations.length, 1);
     assert.deepEqual(Object.keys(b.delegations[0]), ['role', 'delegate', 'scope', 'actor', 'at']);
@@ -264,7 +265,21 @@ describe('hb task brief: the backlog part', () => {
     assert.equal(b.delegations[0].scope, '*');
     assert.equal(b.delegations[0].actor, 'human:robert');
     assert.deepEqual(b.runs, [{ run: 'run-1', task: 'DH-1', type: 'run', verdict: 'passed', head: git(project, 'rev-parse', 'origin/main') }]);
-    assert.match(b.text, /(?:^|\n)decisions\n {2}DH-1 po-approval: no PO approval for the current version\n {2}DH-2 owner-question: material: owner: pick the approach/);
+    assert.match(b.text, /(?:^|\n)decisions\n {2}DH-1 po-approval: no PO approval for the current version\n {2}DH-2 owner-question: material: owner: pick the approach\n {4}settle: write the decision on the question's line in the task file under backlog\/tasks\/ in the backlog checkout, tick it and run hb task save DH-2 --as the owner or PO; no new version is made/);
+  });
+
+  test('ticking an owner question removes it from the brief decisions and saves without a new task version', () => {
+    const { project } = fixtures.decisions();
+    const versionOf = () => task(project, ['show', 'DH-2', '--json']).version;
+    const before = versionOf();
+    assert.ok(briefJson(project).decisions.some((d) => d.task === 'DH-2' && d.kind === 'owner-question'));
+    const file = taskPath(project, 'DH-2');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8')
+      .replace('- [ ] material: owner: pick the approach', '- [x] material: owner: pick the approach Decided: take the first approach'));
+    task(project, ['save', 'DH-2', '--json'], { as: 'claude:coord' });
+    const after = briefJson(project);
+    assert.ok(!after.decisions.some((d) => d.task === 'DH-2' && d.kind === 'owner-question'));
+    assert.equal(versionOf(), before);
   });
 
   test('a DONE task has no decision and no next action', () => {
@@ -292,16 +307,16 @@ describe('hb brief: the whole project', () => {
     assert.equal(result.backlog.text, briefJson(project).text);
     assert.deepEqual(result.changed, { first: true });
     assert.deepEqual(result.spend, { unavailable: 'no docs/costs.md' });
-    assert.deepEqual(result.rules, { agents: false, claude: false, policyAppend: 0, delegations: 0, where: 'hb task history' });
+    assert.deepEqual(result.rules, { agents: false, claude: false, policyAppend: 0, delegations: 0, where: 'hb task history', pointerMissing: [{ file: 'AGENTS.md', committed: false }] });
     const text = briefText(result);
-    const heads = ['release', 'runs in progress', 'runs to record', 'task branches on another release', 'backlog', 'changed', 'spend', 'rules'];
+    const heads = ['release', 'implement guidance', 'runs in progress', 'runs to record', 'task branches on another release', 'backlog', 'changed', 'spend', 'rules'];
     const positions = heads.map((h) => text.split('\n').indexOf(h));
     for (const [i, at] of positions.entries()) {
       assert.ok(at >= 0, heads[i]);
       if (i) assert.ok(at > positions[i - 1], `${heads[i]} after ${heads[i - 1]}`);
     }
     assert.ok(text.includes(result.backlog.text));
-    assert.match(text, /^release\nunavailable: no active harness in this project\nruns in progress\nnone\nruns to record\nnone$/m);
+    assert.match(text, /^release\nunavailable: no active harness in this project\nimplement guidance\nunavailable: no active release\nruns in progress\nnone\nruns to record\nnone$/m);
     assert.match(text, /changed\n {2}first brief in this checkout/);
     assert.match(text, /spend\nunavailable: no docs\/costs\.md/);
     assert.equal(JSON.parse(fs.readFileSync(path.join(project, '.git', 'hb', 'brief.json'), 'utf8')).at, NOW);
@@ -455,6 +470,8 @@ describe('hb brief: the whole project', () => {
       JSON.stringify({ run: 'run-untimed', workflow: 'harness-task', verdict: 'passed' }),
       JSON.stringify({ run: 'run-paused', workflow: 'harness-task', verdict: 'paused', at: NOW }),
       JSON.stringify({ launch: 'x', run: 'run-launch', workflow: 'harness-task', at: NOW }),
+      JSON.stringify({ run: 'run-retired', workflow: 'harness-task', retired: true, reason: 'its run folder was deleted', by: 'claude:coordinator', retiredAt: NOW }),
+      JSON.stringify({ run: 'run-retired-partial', workflow: 'harness-task', retired: true, reason: '', by: 'claude:coordinator', retiredAt: NOW }),
     ].join('\n') + '\n');
     const t = tmp();
     const log = path.join(t, 'logs', 'run.jsonl');
@@ -469,6 +486,8 @@ describe('hb brief: the whole project', () => {
       runRow('run-paused'),
       runRow('run-named', { user_message: 'Backlog task DH-1' }),
       runRow('run-launch'),
+      runRow('run-retired'),
+      runRow('run-retired-partial'),
       { ...runRow('run-groom', { user_message: 'Backlog task DH-1' }), workflow_name: 'harness-groom', status: 'failed' },
       { ...runRow('run-cancelled'), status: 'cancelled' },
       { ...runRow('run-blocked'), status: 'blocked' },
@@ -482,6 +501,7 @@ describe('hb brief: the whole project', () => {
       { kind: 'run', run: 'run-untimed', workflow: 'harness-task', task: null, status: 'completed', action: 'record: hb run --check run-untimed --as <you>' },
       { kind: 'run', run: 'run-paused', workflow: 'harness-task', task: null, status: 'completed', action: 'record: hb run --check run-paused --as <you>' },
       { kind: 'run', run: 'run-launch', workflow: 'harness-task', task: null, status: 'completed', action: 'record: hb run --check run-launch --as <you>' },
+      { kind: 'run', run: 'run-retired-partial', workflow: 'harness-task', task: null, status: 'completed', action: 'record: hb run --check run-retired-partial --as <you>' },
       { kind: 'run', run: 'run-groom', workflow: 'harness-groom', task: 'DH-1', status: 'failed', action: 'record: hb run --check run-groom --as <you>' },
       { kind: 'run', run: 'run-cancelled', workflow: 'harness-task', task: null, status: 'cancelled', action: 'record: hb run --check run-cancelled --as <you>' },
       { kind: 'adjudication', run: 'run-adj', workflow: 'harness-adjudicate', task: 'DH-1', status: 'completed', action: 'inspect: hb run --check run-adj --as <coordinator>' },
@@ -937,4 +957,33 @@ test('a failed ledger comparison is reported and retried from the previous ledge
   const recovered = brief(project, { fetch: false, now: LATER, archon: emptyArchon });
   assert.equal(recovered.changed.ledgerUnavailable, undefined);
   assert.match(recovered.changed.commits[0], /ledger comparison recovery/);
+});
+
+
+test('implement guidance reads active release overrides and survives missing or unknown data', () => {
+  const { project } = releaseProject();
+  setActive(project);
+  const dir = path.join(project, '.harness/releases/rel-A');
+  fs.mkdirSync(path.join(dir, 'archon/harness/harness-task'), { recursive: true });
+  const workflow = path.join(dir, 'archon/harness/harness-task/harness-task.yaml');
+  fs.writeFileSync(workflow, 'provider: codex\nmodel: other\neffort: low\nnodes:\n  - id: implement\n    model: gpt-6.1-terra\n    effort: high\n    prompt: hi\n');
+  const release = path.join(dir, 'release.json');
+  fs.writeFileSync(release, '{}');
+  fs.copyFileSync(path.resolve('docs/model-guidance.json'), path.join(dir, 'model-guidance.json'));
+  const read = () => brief(project, { fetch: false, now: NOW, archon: emptyArchon });
+  assert.equal(read().implementGuidance.guidance.model, 'gpt-6.1-terra');
+  for (const quote of ['"', "'"]) {
+    fs.writeFileSync(workflow, `provider: ${quote}codex${quote} # provider\nmodel: other\neffort: low\nnodes:\n  - id: implement\n    model: ${quote}gpt-6.1-terra${quote} # model\n    effort: ${quote}high${quote}\n    prompt: hi\n`);
+    const result = read();
+    assert.equal(result.implementGuidance.guidance.model, 'gpt-6.1-terra');
+    assert.match(briefText(result), /codex\/gpt-6\.1-terra high/);
+  }
+  fs.writeFileSync(release, JSON.stringify({ archon: { models: { 'harness-task': { implement: { provider: 'codex', model: 'gpt-6.1-terra', effort: 'medium' } } } } }));
+  assert.equal(read().implementGuidance.guidance.effort, 'medium');
+  fs.writeFileSync(release, JSON.stringify({ archon: { models: { 'harness-task': { implement: { provider: 'codex', model: 'unknown', effort: 'high' } } } } }));
+  assert.match(read().implementGuidance.unavailable, /no guidance/);
+  fs.unlinkSync(workflow);
+  const result = read();
+  assert.ok(result.implementGuidance.unavailable);
+  assert.ok(result.runs);
 });

@@ -1,12 +1,13 @@
 // npm test for this repository: node --test on the test files, with the cap for the test runs going at once (DH-155). The test
 // process gets an isolated home, XDG and hb folders and an empty global Git config (DH-156), so no test reads the person's.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { collectLeaks } from './process-leaks.mjs';
 import { testRoot } from './test-root.mjs';
+import { storeDir } from '../src/util.mjs';
 
 export { testRoot };
 // Every test may run for TEST_TIMEOUT_MS (DH-169): one that does not settle fails, and its file's other tests still run.
@@ -20,10 +21,63 @@ export function testConcurrency({ cores, active }) {
   return active <= 1 ? null : Math.max(2, Math.floor(cores / active));
 }
 
-// Every run gets the limit right after --test; several runs add the cap before the file pattern.
-export function suiteArgs({ cores, active, timeoutMs = TEST_TIMEOUT_MS }) {
+const PATTERN = 'test/**/*.test.mjs';
+
+// The quick scans of the source text. The whole suite runs them first and stops when one fails, so a mistake a scan
+// finds in a second does not fail the run at its end, many minutes later (DH-409). Node sorts the files it is given, so
+// an order within one run is not possible: they run once before the suite, and again inside it, which costs about a second.
+export const SCANS = ['harness-task-no-push', 'implement-fix-prompts', 'windows-hidden', 'workflows-doc'].map((name) => `test/${name}.test.mjs`);
+
+// Every run gets the limit right after --test; several runs add the cap before the files: the named ones, or the pattern.
+export function suiteArgs({ cores, active, timeoutMs = TEST_TIMEOUT_MS, files = [PATTERN] }) {
   const cap = testConcurrency({ cores, active });
-  return ['--test', `--test-timeout=${timeoutMs}`, ...(cap === null ? [] : [`--test-concurrency=${cap}`]), 'test/**/*.test.mjs'];
+  return ['--test', `--test-timeout=${timeoutMs}`, ...(cap === null ? [] : [`--test-concurrency=${cap}`]), ...files];
+}
+
+const FORM = 'npm test -- test/<file>.test.mjs';
+// The most test files a model step may name in one run: naming every file one by one is the whole suite again.
+export const MAX_NAMED = 12;
+export const REFUSAL = `npm test did not run: this is a model step of a workflow run. The workflow gate runs the whole suite once after your step, in a shared full-check slot, and names each failing test to you.\nRun only the test files of your change, at most ${MAX_NAMED} in one run, for example: ${FORM}`;
+
+// Why these arguments are not a named run, or null when they are one (DH-364). A named run is existing test files only:
+// an option, a pattern, a folder or another file could start the whole suite again, so none of them reaches node --test.
+export function argumentProblem(args) {
+  const option = args.find((a) => a.startsWith('-'));
+  if (option !== undefined) return `npm test takes test files only: ${option} is an option, and none is passed on. Name test files like this: ${FORM}`;
+  // An extended glob can sit in a folder part too, so a path holding any of these characters anywhere is refused.
+  const pattern = (f) => /[*?[\]{}()]/.test(f);
+  const bad = args.filter((f) => pattern(f) || !f.endsWith('.test.mjs') || !fs.statSync(f, { throwIfNoEntry: false })?.isFile());
+  const why = bad.some(pattern) ? ' A path holding * ? [ ] { } ( or ), also in a folder name such as "Program Files (x86)", is taken for a pattern: name the file by a path without them, relative to the repository.' : '';
+  return bad.length ? `npm test did not run: ${bad.join(', ')}: each argument must be an existing file whose name ends in .test.mjs, not a pattern, a folder or another file.${why} Name test files like this: ${FORM}` : null;
+}
+
+// A model step of a workflow run does not run the whole suite itself: its prompt says so, and the workflow's gate runs
+// the suite once after the step, in a shared full-check slot (DH-700). Such a run is recognised narrowly: Claude Code's and
+// Archon's node markers, a working folder inside an Archon run worktree, and no gate or host-check supervisor among the
+// ancestor commands. A gate, hb, a person and CI run as before; HB_ALLOW_FULL_SUITE=1 runs it anyway, and a run that
+// names up to MAX_NAMED test files is not the whole suite (DH-364).
+export function agentOwnRun({ env, cwd, ancestors, files = [] }) {
+  if (files.length > 0 && files.length <= MAX_NAMED) return false;
+  if (!env.CLAUDECODE || !env.ARCHON_NODE_EXECUTION || env.HB_ALLOW_FULL_SUITE) return false;
+  if (!/[\\/]\.archon[\\/]workspaces[\\/].*[\\/]worktrees[\\/]/.test(cwd)) return false;
+  return ancestors !== null && !ancestors.some((c) => /gate\.mjs|heavy-check-run\.mjs/.test(c));
+}
+
+// The commands of this process's ancestors, nearest first. null when they cannot all be read, and then nothing is refused.
+// shortcut: reads /proc, so only Linux can refuse; give other systems their own reader when workflow steps run there.
+export function ancestorCommands(start = process.ppid, max = 32) {
+  const out = [];
+  let pid = start;
+  try {
+    for (let i = 0; pid > 1; i++) {
+      if (i === max) return null;
+      out.push(fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').replaceAll('\0', ' ').trim());
+      pid = Number(fs.readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ').pop().split(' ')[1]);
+      if (!Number.isInteger(pid)) return null;
+    }
+  } catch { return null; }
+  // A chain that stops at pid 0 has an ancestor this process cannot see (another PID namespace): unknown, not complete.
+  return pid === 0 ? null : out;
 }
 
 // A suite killed by a signal, or one that cannot start, fails the run.
@@ -81,6 +135,7 @@ export function isolatedEnv(env, dir) {
     // No test may start the background release check; a test of it clears this in its own process (DH-177).
     HB_NO_UPDATE_CHECK: '1',
     HB_TEST_TMP: path.dirname(dir), HB_TEST_REAL_HOME: env.HB_TEST_REAL_HOME || realHome(),
+    HB_TEST_SOURCE_STORE: env.HB_TEST_SOURCE_STORE ?? storeDir(env),
   };
 }
 
@@ -89,6 +144,13 @@ function realHome() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  // npm test -- test/<file>.test.mjs runs only the files it names (DH-364); with no argument it runs the whole suite.
+  const files = process.argv.slice(2);
+  const problem = argumentProblem(files);
+  if (problem || agentOwnRun({ env: process.env, cwd: process.cwd(), ancestors: ancestorCommands(), files })) {
+    console.error(problem ?? REFUSAL);
+    process.exit(2);
+  }
   const cores = os.availableParallelism();
   const dir = path.join(testRoot(process.env, os.homedir()), 'running-suites');
   // This run's entry: its own reservation until the test process is started, then that process's entry.
@@ -112,21 +174,30 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   delete env.HB_TEST_PROCESS_OWNER;
   const preload = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), 'process-leaks.mjs')).href;
   env.NODE_OPTIONS = [env.NODE_OPTIONS, '--import=' + preload].filter(Boolean).join(' ');
-  const child = spawn(process.execPath, suiteArgs({ cores, active }), { stdio: 'inherit', env, windowsHide: true });
-  if (held && child.pid !== undefined) {
-    try {
-      const entry = registerSuite(dir, child.pid);
-      removeSuite(held);
-      held = entry;
-    } catch (e) {
-      console.error(`cannot register the test process in ${dir}: ${e.message}`);
+  // The whole suite runs its quick scans first, and prints them only when one fails: the run then stops there (DH-409).
+  const scans = files.length ? [] : SCANS.filter((f) => fs.existsSync(f));
+  let result = scans.length ? spawnSync(process.execPath, suiteArgs({ cores, active, files: scans }), { encoding: 'utf8', env, windowsHide: true }) : null;
+  if (result && exitCodeOf(result) !== 0) {
+    process.stdout.write(result.stdout || '');
+    process.stderr.write(result.stderr || '');
+    console.error(`npm test stopped: a quick scan of the source failed (${scans.join(', ')}), and the other tests did not run.`);
+  } else {
+    const child = spawn(process.execPath, suiteArgs({ cores, active, files: files.length ? files : [PATTERN] }), { stdio: 'inherit', env, windowsHide: true });
+    if (held && child.pid !== undefined) {
+      try {
+        const entry = registerSuite(dir, child.pid);
+        removeSuite(held);
+        held = entry;
+      } catch (e) {
+        console.error(`cannot register the test process in ${dir}: ${e.message}`);
+      }
     }
+    // The first event settles the run; a start error arrives as 'error' and may be followed by 'exit'.
+    result = await new Promise((resolve) => {
+      child.once('error', (error) => resolve({ error }));
+      child.once('exit', (status) => resolve({ status }));
+    });
   }
-  // The first event settles the run; a start error arrives as 'error' and may be followed by 'exit'.
-  const result = await new Promise((resolve) => {
-    child.once('error', (error) => resolve({ error }));
-    child.once('exit', (status) => resolve({ status }));
-  });
   if (held) removeSuite(held);
   const leaks = await collectLeaks(registry);
   for (const leak of leaks) console.error('leaked Node process from ' + leak.owner + ' (pid ' + leak.pid + (leak.stopped ? ', stopped)' : ', could not stop safely)'));

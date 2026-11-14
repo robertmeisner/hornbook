@@ -7,8 +7,10 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { acquireHeavyCheckSync } from '../components/backlog/lib/heavy-checks.mjs';
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
-import { actorOf, archonJson, fetchBranch, gone, taskScript, verifyRun } from './archon.mjs';
+import { actorOf, archonJson, checksKey, fetchBranch, gone, taskScript, verifyRun } from './archon.mjs';
 import { checkLimitSeconds } from './manifest.mjs';
 import { readActive, releasePath } from './project.mjs';
 import { exists, git, readJson, sha256 } from './util.mjs';
@@ -19,7 +21,7 @@ export const INTEGRATE = 'harness-integrate';
 // Codes in KEEP are refused without writing the journal: another process may own it, or nothing changed.
 export const REFUSALS = {
   'no-task': 'final', 'not-authorized': 'final', 'wrong-stage': 'final', 'no-claim-baseline': 'final', 'reviewed-head-mismatch': 'final',
-  'no-integration': 'final', 'no-origin-target': 'final', 'no-worktree': 'final', 'no-checks': 'final', 'run-unfinished': 'final', 'base-failed': 'final',
+  'fast-lane-ineligible': 'final', 'no-integration': 'final', 'no-origin-target': 'final', 'no-worktree': 'final', 'no-checks': 'final', 'run-unfinished': 'final', 'base-failed': 'final',
   'no-run': 'final', 'ambiguous-launch': 'hold', 'no-journal': 'final', 'wrong-actor': 'retry', 'run-failed': 'final', 'run-mismatch': 'final',
   'fast-forward': 'final', 'already-integrated': 'final', 'candidate-parents': 'final', 'candidate-tree': 'final', 'candidate-dirty': 'final',
   'candidate-changed': 'final', 'evidence-missing': 'final', 'checks-altered': 'final', 'check-failed': 'retry', 'release-changed': 'final',
@@ -68,6 +70,8 @@ const finished = (j) => j.phase === 'done' || (j.phase === 'refused' && REFUSALS
 // Any journal that is not finished blocks a new launch: a retryable refusal leaves a run that hb run --check may still
 // finish, and two open integrations of one task would compete for the same target.
 const blocking = (j) => !finished(j);
+// The unfinished harness-integrate journal of a task, if any: a lane leaves such a task to its own run.
+export const openIntegration = (project, task) => journals(project).find((x) => x.j.task === task && blocking(x.j)) ?? null;
 
 // Records a refusal in the journal with the phase it was refused at, unless the code leaves the journal as it is.
 // Callers mark only a journal they have read under the lock, so no stale copy is written.
@@ -99,8 +103,9 @@ export function withLock(file, fn) {
   try { return fn(); } finally { fs.rmSync(file, { force: true }); }
 }
 
-const lockDir = (project) => path.join(dir(project), 'locks');
-const targetLock = (project, integration) => path.join(lockDir(project), `${sha256(`${git(project, 'remote', 'get-url', 'origin').stdout.trim()}\0${integration}`)}.lock`);
+export const lockDir = (project) => path.join(dir(project), 'locks');
+// One lock per origin and integration branch: every update of that branch (a finish here, a landing lane) holds it.
+export const targetLock = (project, integration) => path.join(lockDir(project), `${sha256(`${git(project, 'remote', 'get-url', 'origin').stdout.trim()}\0${integration}`)}.lock`);
 
 // --- facts ---
 
@@ -160,7 +165,7 @@ const freshRead = (project, args, fail) => {
 };
 const throwRefusal = (code, message) => { throw new Refusal(code, message); };
 
-const checksOf = (project, release) => readJson(path.join(releasePath(project, release), 'archon/harness/.shared/checks.json'), {});
+export const checksOf = (project, release) => readJson(path.join(releasePath(project, release), 'archon/harness/.shared/checks.json'), {});
 const setupOf = (project, release) => {
   const file = path.join(releasePath(project, release), 'archon/harness/.shared/check-setup.json');
   if (!fs.existsSync(file)) return null;
@@ -177,16 +182,17 @@ const messageActor = (message) => message.match(/ actor=(\S+)$/)?.[1] ?? null;
 // --- launch ---
 
 // Every launch check, then the journal, written before Archon starts; the per-task lock makes check and reservation one step.
-export function launchIntegrate(project, { task, actor, noWorktree, listRuns }) {
+export function launchIntegrate(project, { task, actor, noWorktree, listRuns, preflight = false }) {
   if (!task) throw new Refusal('no-task', `${INTEGRATE} needs --task`);
   if (!ACTOR.test(actor ?? '')) throw new Refusal('not-authorized', 'name the task coordinator or PO with --as <host>:<name>');
   if (noWorktree) throw new Refusal('no-worktree', `${INTEGRATE} runs only in an isolated worktree; drop --no-worktree`);
-  return withLock(path.join(lockDir(project), `task-${sha256(task).slice(0, 16)}.lock`), () => {
+  const check = () => {
     const show = freshRead(project, ['show', task, '--json'], throwRefusal);
     const { meta, derived: d } = show;
-    const roles = [meta.coordinator, meta.po].filter((r) => r && r !== 'pool:agents');
+    const roles = [meta.coordinator, meta.po, ...(show.coordinators ?? [])].filter((r) => r && r !== 'pool:agents');
     if (actor === 'pool:agents' || !roles.includes(actor)) throw new Refusal('not-authorized', `${actor} is not the coordinator (${meta.coordinator || 'none'}) or PO (${meta.po || 'none'}) of ${task}`);
     if (d.stage !== 'VERIFY') throw new Refusal('wrong-stage', `${task} is at ${d.stage}, not VERIFY`);
+    if (d.fastLane && !d.fastLane.eligible) throw new Refusal('fast-lane-ineligible', `${d.fastLane.reason}; use hb task fast-lane ${task} --full --as <coordinator-or-po> and hb deliver ${task} for the full route`);
     const pinned = facts(show);
     if (!pinned.claimBaseline) throw new Refusal('no-claim-baseline', `${task} has no claim baseline`);
     if (!d.reviewedHead || d.reviewedHead !== d.inputs?.taskBranch) throw new Refusal('reviewed-head-mismatch', `the reviewed head ${d.reviewedHead ?? 'none'} is not the task branch head ${d.inputs?.taskBranch ?? 'none'}`);
@@ -195,7 +201,8 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns }) 
     if (!fetched.ref) throw new Refusal('no-origin-target', `origin has no readable ${meta.integration}${fetched.error ? `: ${fetched.error}` : ''}`);
     const open = journals(project).find((x) => x.j.task === task && blocking(x.j));
     // An unbound journal blocks new launches until its run can be identified.
-    const stuck = open?.j.phase === 'launching' ? `; recover it with hb run --recover-launch ${open.j.launch} --as ${open.j.actor}` : '';
+    const stuck = open?.j.phase === 'launching' ? `; recover it with hb run --recover-launch ${open.j.launch} --as ${open.j.actor}`
+      : open?.j.run ? `; finish it with hb run --check ${open.j.run} --as ${open.j.actor}${open.j.refusal && PHASES.includes(open.j.refusal.from) && PHASES.indexOf(open.j.refusal.from) < PHASES.indexOf('intent') ? `, or close the refused attempt with hb run --check ${open.j.run} --as ${open.j.actor} --close` : ''}` : '';
     if (open) throw new Refusal('run-unfinished', `${task} has an unfinished integration ${open.j.run ?? open.j.launch} at ${open.j.phase}${open.j.refusal ? ` (${open.j.refusal.code})` : ''}${stuck}`, open.file);
     const active = (listRuns().runs ?? []).filter((r) => r.workflow_name === INTEGRATE && UNFINISHED_RUN.includes(r.status) && String(r.user_message ?? '').trim().split(' ')[0] === task);
     if (active.length) throw new Refusal('run-unfinished', `Archon has an unfinished ${INTEGRATE} run for ${task}: ${active.map((r) => r.id).join(', ')}`);
@@ -207,10 +214,11 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns }) 
     if (!Object.keys(checks).length) throw new Refusal('no-checks', `release ${release} configures no checks; the host has nothing to re-run before it updates ${meta.integration}`);
     const suffix = mergeSuffix(project, target);
     if (!suffix.ok) throw new Refusal('bad-merge-suffix', suffix.reason);
+    if (preflight) return null;
     const launch = `${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
     const j = {
       v: 1, launch, run: null, message: runMessage({ task, target, reviewed: d.reviewedHead, launch, actor, suffix: suffix.suffix }), actor, task, ...pinned,
-      ledger: show.ledger, integration: meta.integration, target, release, workflow: INTEGRATE, checks, checkSetup,
+      ledger: show.ledger, integration: meta.integration, target, release, workflow: INTEGRATE, checks, checkSetup, fastLaneDigest: d.fastLane?.digest ?? null,
       ...(suffix.suffix && { mergeSuffix: suffix.suffix }),
       base: `hb/integrate-base/${launch}`, permissionAtLaunch: permission(project, target, meta.integration, actor),
       phase: 'launching', refusal: null, candidate: null, evidence: null, hostChecks: [], intent: null, pushProof: null, reconciled: false, receipt: null, at: now(),
@@ -223,7 +231,8 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns }) 
       throw new Refusal('base-failed', `cannot create ${j.base}: ${branched.stderr.trim()}`);
     }
     return { ...j, file };
-  });
+  };
+  return preflight ? check() : withLock(path.join(lockDir(project), `task-${sha256(task).slice(0, 16)}.lock`), check);
 }
 
 // Bind as soon as Archon names the run; its base remains until the run settles.
@@ -352,12 +361,135 @@ const hook = (point, cwd) => {
   if (cmd) spawnSync(cmd, { shell: true, cwd, stdio: 'ignore', windowsHide: true });
 };
 
+// A host-verified source run can supply checks only for the reviewed tree and the same execution contract.
+export function integrationReuse(record, { tree, head, release, checks, execution, readable = (file) => { try { fs.accessSync(file, fs.constants.R_OK); return fs.statSync(file).isFile(); } catch { return false; } } }) {
+  const list = Object.entries(checks ?? {}), key = checksKey(tree, checks, release);
+  if (record?.verdict !== 'passed' || record.provenance?.release !== release || record.nodes?.['final-gate'] !== 'completed' || !String(record.outputs?.['final-gate'] ?? '').split(/\r?\n/).some((line) => line.startsWith(`checks key ${key} reused from `)) || !list.length || !Array.isArray(record.checks) || record.checks.length !== list.length) return null;
+  if (!record.checks.every((c, i) => c.name === list[i][0] && JSON.stringify(c.command) === JSON.stringify(list[i][1]) && c.exitCode === 0 && c.reused === true && !c.timedOut && c.head === head && c.tree === tree && c.key === key && ['node', 'platform', 'arch', 'limitSeconds'].every((k) => c.execution?.[k] === execution[k]) && readable(c.log))) return null;
+  return record.checks.map((c) => ({ name: c.name, command: c.command, exitCode: 0, reused: true, sourceRun: record.run, sourceHead: head, tree, key }));
+}
+
+// The execution contract recorded with each host check (DH-678): the runtime and the release's check limit, by the same
+// check-limit.json/test-budget.json rule sourceChecks() applies, so a groom gate can hold a reused check to it.
+export function checkExecution(project, release) {
+  const shared = path.join(releasePath(project, release), 'archon/harness/.shared');
+  const limitFile = path.join(shared, 'check-limit.json');
+  const budget = readJson(path.join(shared, 'test-budget.json'), {});
+  const seconds = exists(limitFile) ? readJson(limitFile).seconds : Math.max(3600, 15 * (Number.isFinite(budget.suiteSeconds) && budget.suiteSeconds > 0 ? budget.suiteSeconds : 0));
+  return Number.isFinite(seconds) && seconds > 0 ? { node: process.version, platform: process.platform, arch: process.arch, limitSeconds: seconds } : null;
+}
+
+// One host check's record, written identically into the integration journal and the verify receipt (DH-678).
+export const hostCheckRecord = (fields) => ({
+  name: fields.name, command: fields.command, candidate: fields.candidate, exitCode: fields.exitCode,
+  durationMs: fields.durationMs, loadAverage: fields.loadAverage, outputSha256: fields.outputSha256,
+  output: fields.output, execution: fields.execution,
+});
+
+function sourceChecks(project, j, candidate) {
+  if (!j.fastLaneDigest) return null;
+  try {
+    const release = releasePath(project, j.release);
+    const shared = path.join(release, 'archon/harness/.shared');
+    if (exists(path.join(shared, 'check-tiers.json'))) return null;
+    const tree = git(project, 'rev-parse', `${candidate}^{tree}`).stdout.trim();
+    if (!tree || tree !== git(project, 'rev-parse', `${j.reviewedHead}^{tree}`).stdout.trim()) return null;
+    const history = taskScript(project, ['history', '--task', j.task, '--json'], { env: { ...process.env, HB_FETCH_WINDOW: '0' } });
+    for (const row of [...history.history].reverse().filter((r) => r.type === 'review')) {
+      const value = git(project, 'show', `${history.ledger}:${row.receipt}`);
+      if (!value.ok) continue;
+      const review = JSON.parse(value.stdout);
+      if (review.head !== j.reviewedHead || review.base !== j.batchBaseline || !review.run) continue;
+      const record = verifyRun(project, review.run, 'harness-task');
+      if (!String(record.provenance?.task ?? '').startsWith(`Backlog task ${j.task} `)) continue;
+      const wtHead = record.workingPath && git(record.workingPath, 'rev-parse', 'HEAD');
+      if (!wtHead?.ok || wtHead.stdout.trim() !== j.reviewedHead) continue;
+      const execution = checkExecution(project, j.release);
+      if (!execution) return null;
+      return integrationReuse(record, { tree, head: j.reviewedHead, release: j.release, checks: j.checks, execution });
+    }
+  } catch { /* No trusted matching evidence: run the candidate checks. */ }
+  return null;
+}
+
+// The host check supervisor ships beside the builder's host files, so it exists in the host snapshot this runs from.
+const HEAVY_RUN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'components/backlog/lib/heavy-check-run.mjs');
+
+// One host check, admitted to the shared heavy-check limit and run under a supervisor that outlives this host when it
+// is killed (DH-636). Admission waits before the check starts, so the wait is outside the recorded duration; the load
+// is sampled by the supervisor immediately before the check starts.
+export function runHostCheck(command, { cwd, project, run, env = process.env }) {
+  const holder = acquireHeavyCheckSync({ project, run, env });
+  const file = path.join(os.tmpdir(), `hb-heavy-${process.pid}-${randomBytes(6).toString('hex')}`);
+  const handoff = `${file}.json`;
+  const t = performance.now();
+  let status = 1;
+  try {
+    const fd = fs.openSync(file, 'w');
+    try {
+      const held = holder.file ? JSON.stringify({ pid: holder.pid, start: holder.start, slot: holder.slot }) : '';
+      // The supervisor leads the check's process group, so the identity the slot records names the whole tree even
+      // after this host is killed (DH-636).
+      const res = spawnSync(process.execPath, [HEAVY_RUN, holder.file ?? '', held, handoff, command], { cwd, stdio: ['ignore', fd, fd], windowsHide: true, detached: process.platform !== 'win32', env });
+      status = res.status ?? 1;
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    status = 1;
+  }
+  const durationMs = Math.round(performance.now() - t);
+  let bytes;
+  try { bytes = fs.readFileSync(file); } catch (error) { holder.releaseSync(); throw error; }
+  let loadAverage = null;
+  let note = null;
+  try {
+    const sample = JSON.parse(fs.readFileSync(handoff, 'utf8'));
+    if (Number.isFinite(sample?.loadAverage)) loadAverage = sample.loadAverage;
+    if (typeof sample?.note === 'string' && sample.note) note = sample.note;
+  } catch { /* no sample: null, as when the platform reports none */ }
+  fs.rmSync(file, { force: true });
+  fs.rmSync(handoff, { force: true });
+  holder.releaseSync();
+  if (note) console.error(`heavy checks: ${note}`);
+  return { exitCode: status, durationMs, loadAverage, outputSha256: sha256(bytes), output: bytes.toString('utf8'), outputBytes: bytes };
+}
+
+// One host check run in `cwd` and kept: its raw output and its record are written under host-checks/<run>.
+export function keptHostCheck(project, run, { name, command, cwd, candidate, execution }) {
+  const { exitCode, durationMs, loadAverage, outputSha256, outputBytes } = runHostCheck(command, { cwd, project, run });
+  const folder = path.join(dir(project), 'host-checks', run);
+  fs.mkdirSync(folder, { recursive: true });
+  const id = randomBytes(16).toString('hex');
+  const output = `.harness/integration/host-checks/${run}/${id}.log`;
+  fs.writeFileSync(path.join(project, output), outputBytes, { flag: 'wx' });
+  const record = hostCheckRecord({ name, command, candidate, execution, exitCode, durationMs, loadAverage, outputSha256, output });
+  fs.writeFileSync(path.join(folder, `${id}.json`), `${JSON.stringify(record, null, 2)}\n`, { flag: 'wx' });
+  return record;
+}
+
+// Whether kept host-check records are a complete pass of `checks` at `candidate` under `execution` that can stand for a
+// new run: the release still configures exactly these check commands, and there is one passed record per check, in
+// order, each with its retained log still matching its recorded hash. It trusts what the host itself wrote into the
+// project's git-ignored .harness/integration: the records and the logs.
+export function keptPass(project, run, records, { checks, candidate, release, execution }) {
+  const list = Object.entries(checks ?? {});
+  if (!list.length || !execution || !Array.isArray(records) || records.length !== list.length) return false;
+  if (JSON.stringify(checksOf(project, release)) !== JSON.stringify(checks)) return false;
+  return records.every((c, i) => {
+    if (c?.name !== list[i][0] || c.command !== list[i][1] || c.candidate !== candidate || c.exitCode !== 0 || JSON.stringify(c.execution) !== JSON.stringify(execution)) return false;
+    if (typeof c.output !== 'string' || !new RegExp(`^\\.harness/integration/host-checks/${run}/[0-9a-f]{32}\\.log$`).test(c.output)) return false;
+    try { return sha256(fs.readFileSync(path.join(project, c.output))) === c.outputSha256; } catch { return false; }
+  });
+}
+
 // The release's checks, run by the host in a fresh detached worktree at the candidate.
 function hostChecks(project, at, candidate) {
   const { j } = at;
   if (!Object.keys(j.checks).length) refuse('no-checks', `release ${j.release} configures no checks`, at);
   if (JSON.stringify(checksOf(project, j.release)) !== JSON.stringify(j.checks)) refuse('checks-altered', `the checks of release ${j.release} differ from the ones pinned at launch`, at);
   if (JSON.stringify(setupOf(project, j.release)) !== JSON.stringify(j.checkSetup ?? null)) refuse('checks-altered', `the check setup of release ${j.release} differs from the one pinned at launch`, at);
+  const execution = checkExecution(project, j.release);
   const wt = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-integrate-')), 'wt');
   const added = git(project, 'worktree', 'add', '-q', '--detach', wt, candidate);
   if (!added.ok) refuse('check-failed', `cannot check out the candidate: ${added.stderr.trim()}`, at);
@@ -379,11 +511,7 @@ function hostChecks(project, at, candidate) {
       save(at.file, j);
       if (!cleanupConfirmed || j.hostSetup.exitCode !== 0) refuse('check-failed', `setup ${j.checkSetup.join(' ')} exited ${j.hostSetup.exitCode}${j.hostSetup.timedOut ? ` (timed out after ${limit} s)` : ''}${cleanupConfirmed ? '' : `; process cleanup unconfirmed, worktree retained at ${wt}`}`, at);
     }
-    return Object.entries(j.checks).map(([name, command]) => {
-      const t = performance.now();
-      const res = spawnSync(command, { shell: true, cwd: wt, encoding: 'utf8', maxBuffer: 1 << 28, windowsHide: true });
-      return { name, command, exitCode: res.status ?? 1, durationMs: Math.round(performance.now() - t), outputSha256: sha256(`${res.stdout ?? ''}${res.stderr ?? ''}`) };
-    });
+    return Object.entries(j.checks).map(([name, command]) => keptHostCheck(project, j.run, { name, command, cwd: wt, candidate, execution }));
   } finally {
     if (cleanupConfirmed) {
       git(project, 'worktree', 'remove', '--force', wt);
@@ -410,8 +538,9 @@ function pushProofOf(j, candidate, runId, nonce, text) {
   return { flag: line?.[0] ?? null, out: line?.join('\t') ?? null };
 }
 
-// Runs this run's push of the candidate, with its output written to the attempt's own file.
-function push(project, j, candidate, runId, nonce, fence, ledger) {
+// Runs this run's push of the candidate, with its output written to the attempt's own file. `j` gives the integration
+// branch and the pinned target; a lane passes its own.
+export function push(project, j, candidate, runId, nonce, fence, ledger) {
   const dst = `refs/heads/${j.integration}`;
   const file = attemptFile(project, nonce);
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -424,7 +553,18 @@ function push(project, j, candidate, runId, nonce, fence, ledger) {
   const { proof, flag, out } = pushProofOf(j, candidate, runId, nonce, text);
   if (res.status === 0 && proof) return { proof };
   if (flag === '=') return { ambiguous: out };
-  return { error: text.trim() || `git exited ${res.status}` };
+  const lines = text.split('\n').filter((line) => line.startsWith('!\t')).map((line) => line.split('\t'));
+  const ledgerLine = lines.find((line) => line[1]?.endsWith(':refs/heads/hb/backlog'));
+  const targetLine = lines.find((line) => line[1]?.endsWith(`:${dst}`));
+  const stale = /\[rejected\] \(stale info\)/.test(ledgerLine?.[2] ?? '')
+    && /\[rejected\] \(atomic push failed\)/.test(targetLine?.[2] ?? '');
+  const transaction = ledgerLine?.[2] === '[remote rejected] (atomic transaction failed)'
+    && targetLine?.[2] === '[remote rejected] (atomic transaction failed)'
+    && text.includes(`cannot lock ref 'refs/heads/hb/backlog': is at `)
+    && text.includes(` but expected ${ledger}`)
+    && (text.match(/cannot lock ref /g) ?? []).length === 1;
+  const ledgerRace = Number.isInteger(res.status) && res.status !== 0 && lines.length === 2 && (stale || transaction);
+  return { error: text.trim() || `git exited ${res.status}`, ledgerRace };
 }
 
 // This run's own push, from the attempt its intent names; null when no such record shows the update.
@@ -477,7 +617,19 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     const progress = (phase, extra = {}) => { Object.assign(j, extra, { phase: PHASES.indexOf(phase) < PHASES.indexOf(from) ? from : phase, refusal: null, at: now() }); save(at.file, j); };
     const tipNow = () => (fetchBranch(project, j.integration).ref ? rev(project, `refs/remotes/origin/${j.integration}`) : null);
     progress('prepared', { candidate, evidence });
-    const checks = hostChecks(project, at, candidate);
+    // The ledger's range check comes before the checks (DH-697), so a candidate that needs a recheck is refused, by
+    // name, before the suite is spent on it. Only a task still at VERIFY with the pinned reviewed head and baseline is
+    // refused here; a changed task keeps the refusal the pins below give it. The same check runs again below, on the
+    // ledger the update fences.
+    if (!PUSHED.includes(from)) {
+      const early = freshRead(project, ['integration-check', j.task, '--base', j.target, '--head', candidate, '--json'], fail);
+      if (!early.ok && early.stage === 'VERIFY' && early.reviewedHead === j.reviewedHead && early.batchBaseline === j.batchBaseline) fail('range-differs', early.problems.join('; '));
+    }
+    // A retry of the same candidate reuses the passed host checks the journal holds (DH-697). keptPass compares the
+    // release's check commands with the launch pins again and each retained log with its recorded hash; when the
+    // commands differ nothing is reused and hostChecks refuses checks-altered.
+    const kept = keptPass(project, j.run, j.hostChecks, { checks: j.checks, candidate, release: j.release, execution: checkExecution(project, j.release) }) ? j.hostChecks : null;
+    const checks = kept ?? sourceChecks(project, j, candidate) ?? hostChecks(project, at, candidate);
     progress('checked', { hostChecks: checks });
     const failed = checks.filter((c) => c.exitCode !== 0);
     if (failed.length) fail('check-failed', `check ${failed.map((c) => `${c.name} exited ${c.exitCode}`).join(', ')}`);
@@ -496,31 +648,46 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
       window = true;
     }
     if (reconcile && !window) stray('no-reconcile-window', '--reconcile applies only to a target that equals the candidate after a recorded intent without push proof');
-    const show = freshRead(project, ['show', j.task, '--json'], fail);
-    // Authority is re-read from the ledger at every finish: the launch actor must still be the task's coordinator or PO.
-    if (j.actor === 'pool:agents' || ![show.meta.coordinator, show.meta.po].includes(j.actor)) fail('not-authorized', `${j.actor} is no longer the coordinator or PO of ${j.task}`);
-    if (show.meta.integration !== j.integration) fail('task-changed', `${j.task} integrates into ${show.meta.integration}, not the pinned ${j.integration}`);
-    const changed = Object.entries(facts(show)).filter(([k, v]) => v !== j[k]).map(([k, v]) => `${k} ${v} (pinned ${j[k]})`);
-    if (changed.length) fail('task-changed', `${j.task} changed since launch: ${changed.join(', ')}`);
-    if (!pushedBefore && !window && show.derived.stage !== 'VERIFY') fail('task-changed', `${j.task} is at ${show.derived.stage}, not VERIFY`);
-    const range = freshRead(project, ['integration-check', j.task, '--base', j.target, '--head', candidate, '--json'], fail);
-    if (!range.ok) fail('range-differs', range.problems.join('; '));
-    if (show.ledger !== range.ledger) fail('ledger-unreadable', 'the ledger advanced during validation; retry the check');
-    if (!pushedBefore && !window) {
-      // The target is read again just before the intent, and the permission is read from that tip: a moved target refuses.
-      const before = tipNow();
-      if (before !== j.target) fail('target-moved', `origin's ${j.integration} is at ${before ?? 'none'}, not the pinned ${j.target}, before the update`);
-      const allowed = permission(project, before, j.integration, j.actor);
-      if (!allowed.ok) fail('permission', allowed.reason);
-      const nonce = randomBytes(8).toString('hex');
-      const prepared = freshRead(project, ['integration-fence', '--base', range.ledger, '--attempt', nonce, '--json'], fail);
-      progress('intent', { intent: { at: now(), from: j.target, to: candidate, attempt: nonce, ledger: range.ledger, fence: prepared.fence } });
-      crash('before-push');
-      const pushed = push(project, j, candidate, runId, nonce, prepared.fence, range.ledger);
-      crash('after-push');
-      if (pushed.ambiguous) fail('ambiguous-update', `the target was already current: ${pushed.ambiguous}`);
-      if (pushed.error) fail(tipNow() === j.target ? 'push-failed' : 'target-moved', `the atomic push failed: ${pushed.error}`);
-      progress('pushed', { pushProof: pushed.proof });
+    let show;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      show = freshRead(project, ['show', j.task, '--json'], fail);
+      // Authority is re-read from the ledger at every finish: the launch actor must still be the task's coordinator or PO.
+      if (j.actor === 'pool:agents' || ![show.meta.coordinator, show.meta.po, ...(show.coordinators ?? [])].includes(j.actor)) fail('not-authorized', `${j.actor} is no longer the coordinator or PO of ${j.task}`);
+      if ((show.derived.fastLane?.digest ?? null) !== (j.fastLaneDigest ?? null) || (show.derived.fastLane && !show.derived.fastLane.eligible)) fail('fast-lane-ineligible', `fast lane evidence changed or is missing; use hb task fast-lane ${j.task} --full --as <coordinator-or-po> and hb deliver ${j.task} for the full route`);
+      if (show.meta.integration !== j.integration) fail('task-changed', `${j.task} integrates into ${show.meta.integration}, not the pinned ${j.integration}`);
+      const changed = Object.entries(facts(show)).filter(([k, v]) => v !== j[k]).map(([k, v]) => `${k} ${v} (pinned ${j[k]})`);
+      if (changed.length) fail('task-changed', `${j.task} changed since launch: ${changed.join(', ')}`);
+      if (!pushedBefore && !window && show.derived.stage !== 'VERIFY') fail('task-changed', `${j.task} is at ${show.derived.stage}, not VERIFY`);
+      const range = freshRead(project, ['integration-check', j.task, '--base', j.target, '--head', candidate, '--json'], fail);
+      if (!range.ok) fail('range-differs', range.problems.join('; '));
+      if (show.ledger !== range.ledger) fail('ledger-unreadable', 'the ledger advanced during validation; retry the check');
+      if (!pushedBefore && !window) {
+        // The target is read again just before the intent, and the permission is read from that tip: a moved target refuses.
+        const before = tipNow();
+        if (before !== j.target) fail('target-moved', `origin's ${j.integration} is at ${before ?? 'none'}, not the pinned ${j.target}, before the update`);
+        const allowed = permission(project, before, j.integration, j.actor);
+        if (!allowed.ok) fail('permission', allowed.reason);
+        const nonce = randomBytes(8).toString('hex');
+        const prepared = freshRead(project, ['integration-fence', '--base', range.ledger, '--attempt', nonce, '--json'], fail);
+        progress('intent', { intent: { at: now(), from: j.target, to: candidate, attempt: nonce, ledger: range.ledger, fence: prepared.fence } });
+        crash('before-push');
+        const pushed = push(project, j, candidate, runId, nonce, prepared.fence, range.ledger);
+        crash('after-push');
+        if (pushed.ambiguous) fail('ambiguous-update', `the target was already current: ${pushed.ambiguous}`);
+        if (pushed.error) {
+          if (tipNow() !== j.target) fail('target-moved', `the atomic push failed: ${pushed.error}`);
+          if (pushed.ledgerRace && attempt < 4) {
+            const latest = freshRead(project, ['show', j.task, '--json'], fail);
+            if (latest.ledger && latest.ledger !== range.ledger) {
+              Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * 2 ** attempt);
+              continue;
+            }
+          }
+          fail('push-failed', `the atomic push failed: ${pushed.error}`);
+        }
+        progress('pushed', { pushProof: pushed.proof });
+      }
+      break;
     }
     if (window) {
       // The window closes under the permission the launch read at the pinned target: the tip is the candidate now.
@@ -537,7 +704,7 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
       integration: j.integration, integrated: candidate, reviewedHead: j.reviewedHead, range: { base: j.target, head: candidate },
       checks, launch: j.launch, ...(j.reconciled && { reconciled: true }),
     };
-    // A re-check must execute the checks again. Duration and output are observations, so reuse
+    // A re-check reuses its kept pass or executes the checks again. Duration and output are observations, so reuse
     // the first receipt only when its identity, candidate and successful check commands match.
     const history = freshRead(project, ['history', '--task', j.task, '--json'], fail);
     if (!history.ledger || !Array.isArray(history.history)) fail('ledger-unreadable', 'task history has no readable ledger and history');

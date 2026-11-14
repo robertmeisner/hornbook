@@ -1,27 +1,52 @@
 // harness-integrate end to end against a stand-in Archon, a real backlog and a local bare origin (fixture evidence only).
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { git } from './backlog-helpers.mjs';
+import { git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { finishIntegrate } from '../src/integrate.mjs';
-import { COORD, check, fixture, hb, integrate, journal, journalFiles, originMain, refusal, useArchon, verifies } from './integrate-helpers.mjs';
+import { CHECK_LIMIT_SECONDS, COORD, check, fixture, hb, integrate, journal, journalFiles, originMain, refusal, useArchon, verifies } from './integrate-helpers.mjs';
 
-test('repeat finish runs fresh checks but keeps the original verify evidence', async () => {
+test('a repeat finish reuses its kept pass; once a retained log is gone it runs fresh checks and keeps the original verify evidence', async () => {
   const p = fixture();
   const st = useArchon(p);
   const counter = path.join(st.state, 'output-count');
   const preload = path.join(st.state, 'count-check.cjs');
-  fs.writeFileSync(preload, `if (process.argv[1]?.endsWith('check.cjs')) { const fs = require('node:fs'); const f = ${JSON.stringify(counter)}; const n = fs.existsSync(f) ? Number(fs.readFileSync(f, 'utf8')) + 1 : 1; fs.writeFileSync(f, String(n)); process.stdout.write(String(n)); }`);
+  fs.writeFileSync(preload, `if (process.argv[1]?.endsWith('check.cjs')) { const fs = require('node:fs'); const f = ${JSON.stringify(counter)}; const n = fs.existsSync(f) ? Number(fs.readFileSync(f, 'utf8')) + 1 : 1; fs.writeFileSync(f, String(n)); process.stdout.write(Buffer.from([255, n])); if (process.env.FAKE_CHECK_FAIL) process.stderr.write('first diagnostic\\n'); }`);
   const options = process.env.NODE_OPTIONS;
   process.env.NODE_OPTIONS += ` --require="${preload}"`;
   try {
     const first = await integrate(p);
     const original = verifies(p)[0];
+    // The passed checks of the same candidate are reused while their retained log matches its hash (DH-697).
+    process.env.FAKE_CHECK_FAIL = '1';
+    assert.equal((await check(p, first.run)).recorded.status, 'ACCEPTANCE');
+    assert.equal(fs.readFileSync(counter, 'utf8'), '1');
+    const kept = path.join(p.project, journal(p, first.run).hostChecks[0].output);
+    fs.renameSync(kept, `${kept}.aside`);
+    assert.equal(await refusal(check(p, first.run)), 'check-failed');
+    fs.renameSync(`${kept}.aside`, kept);
+    delete process.env.FAKE_CHECK_FAIL;
     await check(p, first.run);
+    const folder = path.join(p.project, '.harness/integration/host-checks', first.run);
+    const records = fs.readdirSync(folder).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(fs.readFileSync(path.join(folder, f))));
+    assert.equal(records.length, 3);
+    for (const record of records) {
+      const bytes = fs.readFileSync(path.join(p.project, record.output));
+      assert.equal(record.candidate, journal(p, first.run).candidate);
+      assert.equal(record.outputSha256, createHash('sha256').update(bytes).digest('hex'));
+      assert.equal(bytes[0], 255);
+    }
+    assert.deepEqual(records.map((r) => fs.readFileSync(path.join(p.project, r.output))[1]).sort(), [1, 2, 3]);
+    const successfulOutputs = records.filter((r) => r.exitCode === 0).map((r) => fs.readFileSync(path.join(p.project, r.output))).sort((a, b) => a[1] - b[1]);
+    assert.deepEqual(successfulOutputs, [Buffer.from([255, 1]), Buffer.from([255, 3])]);
+    const failed = records.filter((r) => r.exitCode !== 0);
+    assert.equal(failed.length, 1);
+    assert.deepEqual(fs.readFileSync(path.join(p.project, failed[0].output)), Buffer.concat([Buffer.from([255, 2]), Buffer.from('first diagnostic\n')]));
     const fresh = journal(p, first.run).hostChecks;
-    assert.equal(fs.readFileSync(counter, 'utf8'), '2');
+    assert.equal(fs.readFileSync(counter, 'utf8'), '3');
     assert.notEqual(original.checks[0].outputSha256, fresh[0].outputSha256);
     assert.deepEqual(fresh.map(({ name, command, exitCode }) => ({ name, command, exitCode })), original.checks.map(({ name, command, exitCode }) => ({ name, command, exitCode })));
     assert.deepEqual(verifies(p), [original]);
@@ -68,18 +93,24 @@ test('a plain run merges, checks on the host, updates main by compare-and-swap a
   assert.deepEqual([v.integration, v.integrated, v.reviewedHead, v.range], ['main', candidate, reviewed, { base: before, head: candidate }]);
   assert.deepEqual(v.checks.map((c) => [c.name, c.exitCode]), [['test', 0]]);
   assert.match(v.checks[0].command, /check.cjs"$/);
+  // Each journal and receipt check names the release's configured execution contract (DH-678).
+  const execution = { node: process.version, platform: process.platform, arch: process.arch, limitSeconds: CHECK_LIMIT_SECONDS };
+  assert.deepEqual(v.checks.map((c) => c.execution), [execution]);
+  assert.deepEqual(journal(p, r.run).hostChecks.map((c) => c.execution), [execution]);
   assert.ok(Number.isInteger(v.checks[0].durationMs) && v.checks[0].durationMs >= 0);
+  assert.ok(v.checks[0].loadAverage === null || Number.isFinite(v.checks[0].loadAverage));
   assert.match(v.checks[0].outputSha256, /^[0-9a-f]{64}$/);
   assert.equal(st.checksRun(), 1);
-  // hb run --check re-runs the checks on the host and does not record a second receipt.
+  // hb run --check reuses the kept pass of the same candidate (DH-697) and does not record a second receipt.
   const again = await check(p, r.run);
   assert.equal(again.recorded.status, 'ACCEPTANCE');
-  assert.equal(st.checksRun(), 2);
+  assert.equal(st.checksRun(), 1);
   assert.equal(verifies(p).length, 1);
   // Only the launch actor finishes it.
   assert.equal(await refusal(check(p, r.run, 'claude:other')), 'wrong-actor');
   assert.equal(journal(p, r.run).phase, 'done');
-  // A finished run is verified again on every --check: a failing check refuses, keeps the push evidence and records nothing.
+  // A finished run whose kept pass is gone is checked again: a failing check refuses, keeps the push evidence and records nothing.
+  fs.rmSync(path.join(p.project, journal(p, r.run).hostChecks[0].output));
   process.env.FAKE_CHECK_FAIL = '1';
   assert.equal(await refusal(check(p, r.run)), 'check-failed');
   delete process.env.FAKE_CHECK_FAIL;
@@ -112,7 +143,7 @@ test('a configured merge suffix reaches the pushed merge subject, with one verif
   assert.equal(j.mergeSuffix, '[skip ci]');
   assert.equal(j.message, `DH-1 target=${before} reviewed=${reviewed} launch=${j.launch} suffix=%5Bskip%20ci%5D actor=${COORD}`);
   assert.equal(r.recorded.status, 'ACCEPTANCE');
-  // hb run --check re-runs the checks on the host and does not record a second receipt.
+  // hb run --check finishes again from the kept pass and does not record a second receipt.
   const again = await check(p, r.run);
   assert.equal(again.recorded.status, 'ACCEPTANCE');
   assert.equal(verifies(p).length, 1);
@@ -218,6 +249,29 @@ test('a run still going is refused as run-active, retryably and without a verdic
   const r = await check(p, run);
   assert.equal(r.recorded.status, 'ACCEPTANCE');
   assert.equal(verifies(p).length, 1);
+});
+
+test('an attested small documentation change integrates and waits for owner acceptance', async () => {
+  const p = fixture({ fastLane: true });
+  useArchon(p);
+  const project = p.project;
+  git(project, 'checkout', '-q', 'work-DH-1');
+  fs.writeFileSync(path.join(project, 'src/dh-1/DH-1.txt'), 'User guide: open the app to begin.\n');
+  git(project, 'add', 'src/dh-1/DH-1.txt');
+  git(project, 'commit', '-qm', 'write user guidance');
+  git(project, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/task/DH-1');
+  const head = git(project, 'rev-parse', 'HEAD');
+  const base = task(project, ['status', 'DH-1', '--json']).batchBaseline;
+  task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'review.json', { base, head, findings: [] })], { as: 'claude:reviewer' });
+  git(project, 'checkout', '-q', 'main');
+  assert.equal(await refusal(integrate(p)), 'fast-lane-ineligible');
+  const diff = task(project, ['fast-lane-diff', 'DH-1', '--json']);
+  task(project, ['fast-lane-diff', 'DH-1', '--attest', 'eligible', '--digest', diff.digest], { as: COORD });
+  const result = await integrate(p);
+  assert.equal(result.verdict, 'passed', JSON.stringify(result.problems));
+  assert.equal(result.recorded.status, 'ACCEPTANCE');
+  task(project, ['accept', 'DH-1', '--channel', 'accepted'], { as: 'human:robert' });
+  assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'DONE');
 });
 
 test('host runs pinned setup before checks and refuses a changed setup', async () => {

@@ -5,23 +5,74 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LOCK, checkLimitSeconds, loadManifest, readProjectManifest, writeProjectManifest } from './manifest.mjs';
 import { componentContent, diffLocks, lockFingerprint, resolveComponent, sourceKey } from './resolve.mjs';
 import { LIMITS_FILE, resolveLimits } from './limits.mjs';
-import { MODELS_FILE, applyModels, parseNodes, readModelSet, readModels, resolveModels } from './models.mjs';
+import { MODELS_FILE, applyModels, parseNodes, readModelSet, readModels, resolveModels, writeEffortHints } from './models.mjs';
 import { JEV_MARKER, SETTINGS_FILE } from './project.mjs';
-import { GUIDE_DIR, readGuideSources, renderGuide, sameGuide, usageBlock } from './guide.mjs';
+import { GUIDE_DIR, readGuideSources, renderGuide, sameGuide } from './guide.mjs';
 import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, treeHash, walk, writeFile, writeJson } from './util.mjs';
 
-export const builderRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// The builder's identity lives in identity.mjs, which every command asks cheaply; build and activation import it here.
+import { builderIdentity, builderRoot } from './identity.mjs';
+export { builderIdentity, builderRoot };
 export const builderVersion = () => readJson(path.join(builderRoot, 'package.json')).version;
 
-export function builderIdentity() {
-  const files = walk(builderRoot).filter((f) => /^(bin|src)\/|^package\.json$/.test(f));
-  const hostFiles = walk(builderRoot).filter((f) => /^(bin|src|components\/backlog\/lib)\/|^package\.json$/.test(f));
-  const head = git(builderRoot, 'rev-parse', 'HEAD');
-  const clean = head.ok && git(builderRoot, 'status', '--porcelain', '--', 'bin', 'src', 'package.json', 'components/backlog/lib').stdout.trim() === '';
-  return { version: builderVersion(), fingerprint: treeHash(builderRoot, files), hostFingerprint: treeHash(builderRoot, hostFiles), revision: clean ? head.stdout.trim() : null };
-}
+// `hb --version`'s one line: the revision is unknown when builderIdentity has none (dirty identity files or no HEAD).
+export const versionLine = (identity) => `hb ${identity.version} revision ${identity.revision ?? 'unknown'}`;
 
 export const BASES_FILE = 'bases.json';
+
+// The estimate a release ships, read from the builder's cost record (`docs/costs.md`). A workflow's sample is its
+// completed runs with a measured time: a failed or cancelled run measures a stop, not a run. USD is a mean only when
+// every sampled run reports it, because mixing priced and unpriced providers would invent a figure; otherwise null.
+const secondsText = (text) => {
+  const m = /^(?:(\d+)h )?(\d+)m$/.exec(String(text ?? '').trim());
+  return m ? Number(m[1] ?? 0) * 3600 + Number(m[2]) * 60 : null;
+};
+const usdText = (text) => {
+  const m = /^\$(\d+(?:\.\d+)?)$/.exec(String(text ?? '').trim());
+  return m ? Number(m[1]) : null;
+};
+
+export function estimateFromCosts(text) {
+  const sections = new Map();
+  let heading = null;
+  for (const line of String(text).split(/\r?\n/)) {
+    const h = /^## (.+)$/.exec(line);
+    if (h) { heading = h[1].trim(); sections.set(heading, []); continue; }
+    if (heading) sections.get(heading).push(line);
+  }
+  const rows = (name) => {
+    const table = (sections.get(name) ?? []).map((l) => l.trim()).filter((l) => l.startsWith('|'))
+      .map((l) => l.replace(/^\||\|$/g, '').split('|').map((c) => c.trim()));
+    if (!table.length) return [];
+    const header = table[0];
+    return table.slice(2).map((cells) => Object.fromEntries(header.map((h, i) => [h, cells[i] ?? ''])));
+  };
+  const workflows = {};
+  for (const row of rows('Per run')) {
+    if (row.Status !== 'completed' || !row.Workflow) continue;
+    const seconds = secondsText(row.Time);
+    if (seconds === null) continue;
+    const sample = (workflows[row.Workflow] ??= { runs: 0, seconds: 0, usd: 0, priced: true });
+    sample.runs += 1;
+    sample.seconds += seconds;
+    const usd = usdText(row.USD);
+    if (usd === null) sample.priced = false;
+    else sample.usd += usd;
+  }
+  for (const sample of Object.values(workflows)) {
+    sample.seconds = Math.round(sample.seconds / sample.runs);
+    sample.usd = sample.priced ? Math.round((sample.usd / sample.runs) * 100) / 100 : null;
+    delete sample.priced;
+  }
+  const classes = {};
+  for (const row of rows('Size per class')) {
+    const tasks = Number(String(row.Tasks ?? '').replaceAll(',', ''));
+    const seconds = secondsText(row.Time);
+    if (!/^[A-Z]+$/.test(row.Class ?? '') || seconds === null || !Number.isInteger(tasks) || tasks < 1) continue;
+    classes[row.Class] = { tasks, seconds, usd: usdText(row.USD) };
+  }
+  return { label: 'estimate', source: 'docs/costs.md', workflows, classes };
+}
 
 // `hb update <component>` names components only, so it leaves every base at its pin.
 export async function lockProject(dir, { refresh = false, only, write = true, locked = false } = {}) {
@@ -152,7 +203,12 @@ export function checkGateRules(name, yaml) {
 // loop's depends_on, so a failed or skipped dependency of the loop skips every round, not just round 1.
 // With guard_bash and continue_after (both or neither), later rounds also wait on the previous round's
 // continue_after node, and each check and the final node fail at once when the guard fails.
-// {{round}} in an inner node becomes its round number, so gate calls name their round instead of counting folders.
+// A resuming node may also carry `hb_fresh_twin: <route node> <resume value> <fresh value>` (DH-744). Archon's context.resume is
+// static, so from round 2 on the node is emitted twice: the resuming one runs when the route node's output is the resume value,
+// and a fresh twin <id>-fresh-rN when it is the fresh value. A node that depends on it waits on both (a skipped node's output is
+// empty), and $<id>.output reads both. `hb_from_round: <n>` keeps a node out of the rounds before n, such as that route node.
+// {{round}} in an inner node becomes its round number, so gate calls name their round instead of counting folders;
+// {{rounds}} becomes the cycle's max, so a gate call can tell the last allowed round without a second copy of the limit.
 export function expandRounds(text, name) {
   const lines = text.split('\n');
   const out = [];
@@ -198,25 +254,59 @@ export function expandRounds(text, name) {
         if (n.lines.some((l) => /^    context:/.test(l))) throw new Error(`${name}: ${cycle}.${n.id}: set either hb_resume or context, not both`);
         n.resume = resume;
       }
+      const twin = n.lines.findIndex((l) => /^    hb_fresh_twin:/.test(l));
+      if (twin >= 0) {
+        const [route, resumeValue, freshValue, ...extra] = n.lines[twin].replace(/^    hb_fresh_twin:/, '').trim().split(/\s+/);
+        if (resume < 0 || !freshValue || extra.length || !ids.includes(route)) throw new Error(`${name}: ${cycle}.${n.id}: hb_fresh_twin needs hb_resume: previous and "<route node> <resume value> <fresh value>"`);
+        n.twin = { route, resumeValue, freshValue };
+      }
+      const from = n.lines.findIndex((l) => /^    hb_from_round:/.test(l));
+      if (from >= 0) {
+        n.from = Number(n.lines[from].replace(/^    hb_from_round:/, '').trim());
+        if (!Number.isInteger(n.from) || n.from < 1 || n.from > max) throw new Error(`${name}: ${cycle}.${n.id}: hb_from_round must be a round number of the cycle`);
+      }
       if (/# hb:gate/.test(n.lines[0])) throw new Error(`${name}: ${cycle}.${n.id}: a gate cannot sit inside a loop; gate on ${cycle} instead`);
       if (n.lines.some((l) => /^    depends_on:\s*$/.test(l))) throw new Error(`${name}: ${cycle}.${n.id}: write depends_on inline`);
       n.deps = n.lines.find((l) => /^    depends_on: \[/.test(l))?.match(/\[(.*)\]/)[1].split(',').map((s) => s.trim()).filter(Boolean) ?? [];
       n.root = !n.deps.some((d) => ids.includes(d));
     }
-    const leaves = ids.filter((id) => !inner.some((n) => n.deps.includes(id)));
+    const leaves = ids.filter((id) => !inner.some((n) => n.deps.includes(id) || n.twin?.route === id));
+    const twinned = new Set(inner.filter((n) => n.twin).map((n) => n.id));
+    const logical = (d) => d.replace(/-r\d+$/, '');
+    // After round 1 a twinned node's output is read from the node that ran: the resuming one or its fresh twin.
     const ref = (s, r) => ids.reduce((acc, id) => acc.replace(new RegExp(`\\$${id}\\.output`, 'g'), `$${id}-r${r}.output`), s);
+    // Archon wants each reference to be a whole assignment value, so `v=$id.output` of a twinned node becomes two assignments and their join.
+    const assign = (l, r) => {
+      const m = r > 1 && l.match(/^(\s*)(\w+)=\$([\w-]+)\.output\s*$/);
+      if (!m || !twinned.has(m[3])) return [l];
+      const [, sp, v, id] = m;
+      return [`${sp}${v}=$${id}-r${r}.output`, `${sp}${v}_fresh=$${id}-fresh-r${r}.output`, `${sp}${v}="$${v}$${v}_fresh"`];
+    };
     for (let r = 1; r <= max; r++) {
       out.push(`  # ${cycle}: round ${r} of ${max}`);
       for (const n of inner) {
+        if (n.from > r) continue;
         if (n.root && r > 1 && n.lines.some((l) => /^    when:/.test(l))) throw new Error(`${name}: ${cycle}.${n.id}: the first node of a round cannot use when`);
-        const deps = (n.root ? (r === 1 ? outer : [`${cycle}-check-r${r - 1}`, ...(cont ? [`${cont}-r${r - 1}`] : []), ...outer]) : n.deps.map((d) => (ids.includes(d) ? `${d}-r${r}` : d))).join(', ');
+        if (n.root && n.twin) throw new Error(`${name}: ${cycle}.${n.id}: the first node of a round cannot have a fresh twin`);
+        const own = n.deps.map((d) => (ids.includes(d) ? `${d}-r${r}` : d));
+        const waits = r > 1 && own.some((d) => twinned.has(logical(d)));
+        const after = waits ? own.flatMap((d) => (twinned.has(logical(d)) ? [d, d.replace(/-r(\d+)$/, '-fresh-r$1')] : [d])) : own;
+        const split = r > 1 && n.twin;
+        const deps = (n.root ? (r === 1 ? outer : [`${cycle}-check-r${r - 1}`, ...(cont ? [`${cont}-r${r - 1}`] : []), ...outer]) : split ? [...new Set([...after, `${n.twin.route}-r${r}`])] : after).join(', ');
         // hb_resume: previous continues the same node's previous round; round 1 starts fresh.
-        const lines = n.resume === undefined ? n.lines : n.lines.with(n.resume, r === 1 ? '    context: fresh' : `    context: { resume: ${n.id}-r${r - 1} }`);
-        const body2 = lines.slice(1).filter((l) => !/^    depends_on: \[/.test(l)).map((l) => ref(l, r).replace(/\{\{round\}\}/g, String(r)));
-        out.push(`  - id: ${n.id}-r${r}`);
-        if (deps) out.push(`    depends_on: [${deps}]`);
-        if (n.root && r > 1) out.push(`    when: "$${cycle}-check-r${r - 1}.output == 'open'"`);
-        out.push(...body2);
+        const resumed = n.resume === undefined ? n.lines : n.lines.with(n.resume, r === 1 ? '    context: fresh' : `    context: { resume: ${n.id}-r${r - 1} }`);
+        const emit = (id, lines, when) => {
+          const body2 = lines.slice(1).filter((l) => !/^    (depends_on: \[|hb_fresh_twin:|hb_from_round:)/.test(l) && !(when && /^    when:/.test(l))).flatMap((l) => assign(l, r)).map((l) => ref(l, r).replace(/\{\{round\}\}/g, String(r)).replace(/\{\{rounds\}\}/g, String(max)));
+          out.push(`  - id: ${id}`);
+          if (deps) out.push(`    depends_on: [${deps}]`);
+          if (n.root && r > 1) out.push(`    when: "$${cycle}-check-r${r - 1}.output == 'open'"`);
+          if (when) out.push(`    when: "$${n.twin.route}-r${r}.output == '${when}'"`);
+          // A node after a twinned one runs when either variant did.
+          if (waits && !body2.some((l) => /^    trigger_rule:/.test(l))) out.push('    trigger_rule: none_failed_min_one_success');
+          out.push(...body2);
+        };
+        emit(`${n.id}-r${r}`, resumed, split && n.twin.resumeValue);
+        if (split) emit(`${n.id}-fresh-r${r}`, n.lines.with(n.resume, '    context: fresh'), n.twin.freshValue);
       }
       out.push(`  - id: ${cycle}-check-r${r}`, `    depends_on: [${[...leaves.map((l) => `${l}-r${r}`), ...(r > 1 ? [`${cycle}-check-r${r - 1}`] : [])].join(', ')}]`,
         '    trigger_rule: all_done', '    bash: |', ...(guard ? [`      if ! ${guard}; then echo failed; exit 1; fi`] : []),
@@ -228,6 +318,7 @@ export function expandRounds(text, name) {
     i = end;
   }
   if (out.some((l) => /^    hb_resume:/.test(l))) throw new Error(`${name}: hb_resume is only allowed inside hb_rounds`);
+  if (out.some((l) => /^    hb_(fresh_twin|from_round):/.test(l))) throw new Error(`${name}: hb_fresh_twin and hb_from_round are only allowed inside hb_rounds`);
   return out.join('\n');
 }
 
@@ -307,7 +398,8 @@ const scalar = (v) => {
   return m ? (m[1] ?? m[2] ?? m[3]) : v;
 };
 
-// Claude stops a step at its maxBudgetUsd; Archon 0.13.2 ignores the key on loop nodes, so they do not get it.
+// Claude stops a step at its maxBudgetUsd. Archon 0.13.2 ignored the key on loop nodes; 0.14.0's embedded source (read from the binary, not run) passes it to each
+// loop iteration's query, so it would cap each iteration, not the loop. Loop nodes still do not get it: a stepUsd cap would cut implement steps that finish above it today (owner's decision, DH-740).
 // A node's own provider: line wins over the workflow's. A lower cap a node already sets is kept.
 export function capSteps(text, provider, stepUsd) {
   const { lines, nodes } = parseNodes(text);
@@ -418,6 +510,9 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd)
       const fb = sessionFallback(source, models[name(f)]);
       source = applyModels(fb.text, models[name(f)], provider);
       if (fb.fallbacks.length) sessionFallbacks[name(f)] = fb.fallbacks;
+    } else {
+      // Without a mapping a step's hb_effort hint is its effort; with one, resolveModels weighs it against the mapping.
+      source = writeEffortHints(source, name(f));
     }
     let text = expandRounds(source, f);
     text = text
@@ -438,9 +533,35 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd)
 }
 
 // guideSources is the test seam for renderGuide: when given, the skill and guide.md are built from its texts, not the builder's documents.
-export async function buildRelease(dir, { bump, outDir, recovery = false, legacy = false, guideSources } = {}) {
-  // Validates first, so a refused build leaves harness.json as it was.
-  if (bump) { loadManifest(dir); bumpVersion(dir, bump); }
+export async function buildRelease(dir, options = {}) {
+  const own = !options.recovery && fs.realpathSync(dir) === fs.realpathSync(builderRoot) && readProjectManifest(dir).name === 'hornbook';
+  const files = ['harness.json', LOCK, '.harness/.gitignore', ...(own ? ['package.json', 'package-lock.json'] : [])];
+  const saved = Object.fromEntries(files.map((f) => [f, exists(path.join(dir, f)) ? fs.readFileSync(path.join(dir, f)) : null]));
+  try {
+    if (options.bump) { loadManifest(dir); bumpVersion(dir, options.bump); }
+    if (own) {
+      const version = readProjectManifest(dir).version;
+      for (const f of ['package.json', 'package-lock.json']) {
+        const file = path.join(dir, f);
+        if (!exists(file)) continue;
+        const data = readJson(file);
+        if (data.version === version && (!data.packages?.[''] || data.packages[''].version === version)) continue;
+        data.version = version;
+        if (data.packages?.['']) data.packages[''].version = version;
+        writeJson(file, data);
+      }
+    }
+    return await buildReleasePrepared(dir, options);
+  } catch (err) {
+    for (const [f, data] of Object.entries(saved)) {
+      if (data !== null) writeFile(path.join(dir, f), data);
+      else fs.rmSync(path.join(dir, f), { force: true });
+    }
+    throw err;
+  }
+}
+
+async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = false, guideSources } = {}) {
   const { manifest, lock, diff } = await lockProject(dir, { write: !recovery });
   const limits = resolveLimits(manifest.limits);
   const id = releaseId(manifest);
@@ -557,7 +678,7 @@ export async function buildRelease(dir, { bump, outDir, recovery = false, legacy
     });
     ({ gates, models, sessions, sessionFallbacks, descriptions } = renderWorkflows(manifest, tmp, {
       provider: manifest.archon.provider, model: manifest.archon.model, effort: manifest.archon.effort,
-      implementMaxTries: manifest.implementMaxTries ?? 5, releaseId: id, coreDigest: coreDigest(tmp), policy: JSON.stringify(policy),
+      implementMaxTries: manifest.implementMaxTries ?? 20, releaseId: id, coreDigest: coreDigest(tmp), policy: JSON.stringify(policy),
     }, mapping, agents, limits.stepUsd));
   }
 
@@ -569,19 +690,24 @@ export async function buildRelease(dir, { bump, outDir, recovery = false, legacy
   const guideDocs = guideSources ?? readGuideSources();
   const guide = renderGuide({
     id, lockFingerprint: lock.fingerprint, builder: { version: builder.version }, components, gates, descriptions,
-    checks: manifest.checkTiers?.full ?? manifest.checks ?? {}, usage: usageBlock(fs.readFileSync(path.join(builderRoot, 'bin/hb.mjs'), 'utf8')),
+    checks: manifest.checkTiers?.full ?? manifest.checks ?? {},
   }, guideDocs);
   writeFile(path.join(tmp, GUIDE_DIR, 'SKILL.md'), guide.skill);
   if (guideSources) writeFile(path.join(tmp, GUIDE_DIR, 'guide.md'), guide.guide);
   else copyFile(path.join(builderRoot, 'docs/guide.md'), path.join(tmp, GUIDE_DIR, 'guide.md'));
   skills['hb-guide'] = { surfaces: agents, reuse: false };
 
+  copyFile(path.join(builderRoot, 'docs/model-guidance.json'), path.join(tmp, 'model-guidance.json'));
+  if (manifest.taskRunLimit !== undefined) writeJson(path.join(tmp, 'task-run-limit.json'), manifest.taskRunLimit);
+
   const content = treeHash(tmp, walk(tmp).filter((f) => !f.startsWith(GUIDE_DIR)));
   writeJson(path.join(tmp, LOCK), lock);
+  const costsFile = path.join(builderRoot, 'docs/costs.md');
+  const estimate = estimateFromCosts(exists(costsFile) ? fs.readFileSync(costsFile, 'utf8') : '');
   writeJson(path.join(tmp, 'release.json'), {
     id, name: manifest.name, version: manifest.version, content, lockFingerprint: lock.fingerprint, builder,
     components, plugins, skills, tools, gates, sessions, sessionFallbacks, agents, backlog,
-    improvement: manifest.improvement ?? null, jev,
+    improvement: manifest.improvement ?? null, jev, estimate,
     archon: models ? { ...manifest.archon, models, modelSource, providers: [...new Set([manifest.archon.provider, ...Object.values(models).flatMap((w) => Object.values(w).map((m) => m.provider))])] } : manifest.archon,
   });
   const source = { ...(modelSource && { modelSource }), ...(modelSetIgnored && { modelSetIgnored }) };
@@ -640,6 +766,10 @@ export async function recoverRelease(project) {
     const staging = fs.mkdtempSync(path.join(path.dirname(dest), '.rebuild-'));
     try {
       fs.cpSync(result.dir, staging, { recursive: true });
+      // Recovery cannot establish the original release's cost evidence.
+      const metadata = readJson(path.join(staging, 'release.json'));
+      delete metadata.estimate;
+      writeJson(path.join(staging, 'release.json'), metadata);
       fs.renameSync(staging, dest);
     } finally { fs.rmSync(staging, { recursive: true, force: true }); }
     return true;

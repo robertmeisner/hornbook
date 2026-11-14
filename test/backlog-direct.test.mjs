@@ -1,0 +1,208 @@
+// hb task direct: a task delivered outside the workflows is recorded with its own range on the integration branch, an
+// approving review of that head already on the ledger by someone else, and passed checks; it skips the groom, the
+// separate READY approval, the claim and the run, and nothing else. Every gap is named and nothing is written.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { runSync } from '../components/backlog/task.mjs';
+import { git, link, makeReady, refine, run, setup, stageOf, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
+
+const OWNER = 'human:robert';
+const PO = 'claude:po';
+const REVIEWER = 'claude:reviewer';
+const ENV = { ...process.env, HB_ACTOR: '', HB_SESSION: '', HB_FETCH_WINDOW: '0' };
+
+// n refined tasks, a ledger-wide PO delegate, and commit i (work-i.txt) integrated on main for task DH-i.
+function project(n) {
+  const p = setup(n);
+  task(p.project, ['delegate', '*', '--role', 'po', '--delegate', PO, '--channel', 'chat: "you decide READY"'], { as: OWNER });
+  const commits = [git(p.project, 'rev-parse', 'HEAD')];
+  for (let i = 1; i <= n; i++) {
+    fs.writeFileSync(path.join(p.project, `work-${i}.txt`), `done ${i}\n`);
+    git(p.project, 'add', `work-${i}.txt`);
+    git(p.project, 'commit', '-qm', `work ${i}`);
+    commits.push(git(p.project, 'rev-parse', 'HEAD'));
+  }
+  git(p.project, 'push', '-q', 'origin', 'HEAD:main');
+  const dir = tmp();
+  const json = (name, data) => writeJsonFile(dir, name, data);
+  const checks = json('checks.json', { commit: commits[n], checks: [{ name: 'unit tests', command: 'npm test', exitCode: 0 }] });
+  const review = (id, i, as = REVIEWER, extra = {}) => task(p.project, ['record', id, 'review', '--file', json(`r-${id}-${as.replace(':', '-')}.json`, { base: commits[i - 1], head: commits[i], verdict: 'approve', findings: [], ...extra })], { as });
+  const from = (lines) => { fs.writeFileSync(path.join(dir, 'from.txt'), `${lines.join('\n')}\n`); return path.join(dir, 'from.txt'); };
+  return { ...p, commits, dir, json, checks, review, from };
+}
+// Through runSync, as hb task direct runs it in its own process: `live` is the tasks of the runs that have not ended.
+const direct = (p, args, { as = PO, live = [], env = {} } = {}) => runSync(['direct', '--checks', p.checks, '--channel', 'chat 2026-11-11: "implement these directly"', ...args, '--as', as],
+  { project: p.project, cwd: p.project, env: { ...ENV, ...env }, live });
+const BUILDER = 'claude:builder';
+const range = (p, i, j = i - 1) => ['--range', `${p.commits[j]}..${p.commits[i]}`, '--implementer', BUILDER];
+const line = (p, i) => `DH-${i} ${p.commits[i - 1]} ${p.commits[i]} ${BUILDER}`;
+const ledgerCommits = (p) => { git(p.project, 'fetch', '-q', 'origin'); return Number(git(p.project, 'rev-list', '--count', 'origin/hb/backlog')); };
+
+// DH-711: a direct record and a resume by the owner the project default names are judged by that owner, so they still
+// count after the default changes hands (the owner in force goes into each receipt).
+test('a direct record and a resume by the default owner stand after the owner default changes hands', () => {
+  const p = project(1);
+  refine(p.project, 'DH-1', OWNER, { owner: '' });
+  task(p.project, ['role-default', 'owner=human:ann'], { as: 'human:ann' });
+  p.review('DH-1', 1);
+  const r = direct(p, ['DH-1', ...range(p, 1)], { as: 'human:ann' });
+  assert.equal(r.status, 0, r.stderr);
+  task(p.project, ['pause', 'DH-1', '--reason', 'hold'], { as: 'human:ann' });
+  assert.equal(task(p.project, ['status', 'DH-1', '--json']).condition, 'PAUSED');
+  task(p.project, ['resume', 'DH-1', '--channel', 'chat: go on'], { as: 'human:ann' });
+  task(p.project, ['role-default', 'owner=human:bob', '--channel', 'chat: "bob accepts from now on"'], { as: 'human:ann' });
+  const s = task(p.project, ['status', 'DH-1', '--json']);
+  assert.equal(s.stage, 'ACCEPTANCE');
+  assert.notEqual(s.condition, 'PAUSED');
+  const history = task(p.project, ['history', 'DH-1', '--json']).history;
+  for (const type of ['direct', 'resume']) assert.equal(JSON.parse(git(p.project, 'show', `origin/hb/backlog:${history.find((x) => x.type === type).receipt}`)).owner, 'human:ann', type);
+});
+
+test('direct records each task with its range, ledger review and checks in one write, marked direct; its recorder accepts only as the owner or the owner\'s delegate', () => {
+  const p = project(2);
+  p.review('DH-1', 1);
+  p.review('DH-2', 2);
+  const before = ledgerCommits(p);
+  const r = direct(p, ['--from', p.from([line(p, 1), line(p, 2)])]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^recorded DH-1, DH-2 as delivered directly, outside the workflows; each is at ACCEPTANCE/);
+  assert.equal(ledgerCommits(p), before + 1);
+
+  const status = task(p.project, ['status', 'DH-1', '--json']);
+  assert.deepEqual([status.stage, status.route, status.direct.range, status.direct.files], ['ACCEPTANCE', 'direct', { base: p.commits[0], head: p.commits[1] }, ['work-1.txt']]);
+  assert.ok(status.gates.slice(0, 5).every((g) => g.ok && g.direct));
+  assert.match(task(p.project, ['show', 'DH-1']), new RegExp(`^delivered directly, outside the workflows: receipts/DH-1/\\S+-direct-\\S+\\.json; range ${p.commits[0]}\\.\\.${p.commits[1]}; implementers claude:builder; review receipts/DH-1/\\S+-review-\\S+\\.json; checks on ${p.commits[2]}: unit tests \\(npm test\\) exit 0; files: work-1\\.txt$`, 'm'));
+  assert.match(task(p.project, ['list']), /^DH-1 +ACCEPTANCE .*Task 1 \(direct\)$/m);
+  const brief = task(p.project, ['brief', '--json']);
+  assert.deepEqual(brief.direct, ['DH-1', 'DH-2']);
+  assert.match(brief.text, /^direct 2, delivered outside the workflows: DH-1, DH-2$/m);
+  const receipt = task(p.project, ['history', 'DH-1', '--json']).history.find((x) => x.type === 'direct').receipt;
+  const stored = JSON.parse(git(p.project, 'show', `origin/hb/backlog:${receipt}`));
+  assert.deepEqual([stored.actor.id, stored.role, stored.integration, stored.implementers, stored.review.reviewer, stored.checksCommit, stored.checks],
+    [PO, 'po', 'main', [BUILDER], REVIEWER, p.commits[2], [{ name: 'unit tests', command: 'npm test', exitCode: 0 }]]);
+
+  // The recorder is neither the owner nor the owner's delegate for every task: someone else accepts.
+  assert.match(task(p.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: PO, fail: true }), /claude:po recorded DH-1 as delivered directly and may not also accept it; the owner \(human:robert\)/);
+  task(p.project, ['accept', 'DH-1', '--channel', 'chat: accepted'], { as: OWNER });
+  assert.equal(stageOf(p.project, 'DH-1'), 'DONE');
+  assert.match(fs.readFileSync(taskPath(p.project, 'DH-1'), 'utf8'), new RegExp(`^direct: receipt: .*range: ${p.commits[0]}\\.\\.${p.commits[1]}; integration: main; by: claude:po;`, 'm'));
+  // With the owner's delegation for every task it may, and the acceptance says the record and it are by one delegate.
+  task(p.project, ['delegate', '*', '--role', 'owner', '--delegate', PO, '--channel', 'chat: "accept for me"'], { as: OWNER });
+  const accepted = run(p.project, ['accept', 'DH-2', '--channel', 'chat: accepted'], { as: PO });
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.match(accepted.stderr, /note: the direct record receipts\/DH-2\/\S+ and this acceptance are by the same ledger-wide delegate of the owner, claude:po/);
+  assert.equal(stageOf(p.project, 'DH-2'), 'DONE');
+
+  // history <id> shows that task only; two ids or an unknown id are refused (DH-440).
+  assert.ok(task(p.project, ['history', 'DH-1', '--json']).history.every((x) => x.task === 'DH-1'));
+  assert.match(task(p.project, ['history', 'DH-1', 'DH-2'], { fail: true }), /usage: history \[<id> \| --task <id>\]/);
+  assert.match(task(p.project, ['history', 'DH-99'], { fail: true }), /no task DH-99/);
+});
+
+test('the accept line next-step prints for a direct task names its direct record and is accepted as printed', () => {
+  const p = project(1);
+  p.review('DH-1', 1);
+  const r = direct(p, ['DH-1', ...range(p, 1)]);
+  assert.equal(r.status, 0, r.stderr);
+  const { steps: [step] } = task(p.project, ['next-step', 'DH-1', '--json'], { as: OWNER });
+  const line = step.lines.find((l) => l.startsWith('hb task accept DH-1 '));
+  assert.match(line ?? '', /--expect-verify receipts\/DH-1\/\S+-direct-\S+\.json --expect-integrated [0-9a-f]{40} /, step.lines.join('\n'));
+  // The line as printed, with only the decision's words filled in.
+  const args = line.replace('<the decision and where it was said>', 'chat: accepted as printed').match(/"[^"]*"|\S+/g).slice(2).map((a) => a.replace(/^"|"$/g, ''));
+  const accepted = run(p.project, args);
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.equal(stageOf(p.project, 'DH-1'), 'DONE');
+});
+
+test('direct refuses, naming each gap, a task with no Description, an unadjudicated finding, paused, a parent, closed, claimed, in a run or past VERIFY', () => {
+  const p = project(9);
+  const dir = p.dir;
+  task(p.project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(dir, 'g.json', { findings: [{ id: 'F1', severity: 'blocker', text: 'wrong' }] })], { as: REVIEWER, env: { HB_SESSION: 's-rev' } });
+  p.review('DH-2', 2, REVIEWER, { verdict: 'request changes', findings: [{ id: 'B1', severity: 'blocker', text: 'breaks' }] });
+  task(p.project, ['pause', 'DH-3', '--reason', 'waiting'], { as: OWNER });
+  refine(p.project, 'DH-4', 'claude:coord', { description: '' });
+  link(p.project, 'DH-6', 'DH-5');
+  task(p.project, ['close', 'DH-7', '--kind', 'obsolete', '--reason', 'Gone.'], { as: OWNER });
+  makeReady(p.project, 'DH-8');
+  task(p.project, ['claim', 'DH-8'], { as: 'codex:w1' });
+  const before = ledgerCommits(p);
+  const all = p.from([1, 2, 3, 4, 5, 7, 8].map((i) => line(p, i)));
+  const r = direct(p, ['--from', all], { live: ['DH-1'] });
+  assert.equal(r.status, 1);
+  for (const gap of [
+    /DH-1: unadjudicated material findings receipts\/DH-1\/\S+#F1; adjudicate them/, /DH-1: it is in a run that has not ended/,
+    /DH-2: unadjudicated material findings receipts\/DH-2\/\S+#B1/, /DH-2: no approving review of [0-9a-f]{12}/,
+    /DH-3: it is paused/, /DH-4: its Description is empty/, /DH-5: it is a parent with children not done \(DH-6\)/,
+    /DH-7: it is CLOSED/, /DH-8: it is claimed by codex:w1/,
+  ]) assert.match(r.stderr, gap);
+  assert.match(r.stderr, /nothing recorded/);
+  assert.equal(ledgerCommits(p), before);
+
+  // The tasks of unfinished runs come only from hb itself, in its own process: the script alone refuses.
+  p.review('DH-9', 9);
+  const alone = runSync(['direct', '--checks', p.checks, '--channel', 'c', ...range(p, 9), 'DH-9', '--as', PO], { project: p.project, cwd: p.project, env: ENV });
+  assert.match(alone.stderr, /run it as hb task direct, not through the script alone/);
+  assert.equal(direct(p, ['DH-9', ...range(p, 9)]).status, 0);
+  assert.match(direct(p, ['DH-9', ...range(p, 9)]).stderr, /DH-9: it is already ACCEPTANCE/);
+});
+
+test('direct refuses a range off the integration branch, empty or reversed, a review that is missing, the actor\'s or an implementer\'s, and checks that failed or ran elsewhere', () => {
+  const p = project(2);
+  const refused = (args, re, opts) => { const r = direct(p, args, opts); assert.equal(r.status, 1, r.stdout); assert.match(r.stderr, re); };
+  const missing = /DH-1: no approving review of [0-9a-f]{12}\.\.[0-9a-f]{12} on the ledger by anyone but claude:po and its implementers \([^)]*\); the reviewer records one with: hb task record DH-1 review --file <file holding \{"base": "[0-9a-f]{40}", "head": "[0-9a-f]{40}", "verdict": "approve", "findings": \[\]\}> --as <reviewer>/;
+  refused(['DH-1', ...range(p, 1)], missing);
+  // Every task names whoever built it, as an option or the fourth field of a --from line.
+  refused(['DH-1', '--range', `${p.commits[0]}..${p.commits[1]}`], /DH-1: no implementer named; give --implementer <actor>/);
+  refused(['--from', p.from([`DH-1 ${p.commits[0]} ${p.commits[1]}`])], /each --from line is "<id> <base> <head> <implementer>\[,<implementer>\]"/);
+  // A review by the actor itself, by the implementer it names, or by an implementer the ledger names, does not count.
+  p.review('DH-1', 1, PO);
+  p.review('DH-1', 1, BUILDER);
+  task(p.project, ['record', 'DH-1', 'run', '--file', p.json('run.json', { run: 'run-1', head: p.commits[1], verdict: 'pass', implementers: ['claude:impl'] })], { as: 'claude:coord' });
+  p.review('DH-1', 1, 'claude:impl');
+  refused(['DH-1', ...range(p, 1)], missing);
+  // Nor does a review of the same head from another base: it covers less than the range.
+  p.review('DH-1', 2);
+  refused(['DH-1', ...range(p, 2, 0)], missing);
+  p.review('DH-1', 1);
+
+  git(p.project, 'checkout', '-q', '-b', 'side');
+  git(p.project, 'commit', '-q', '--allow-empty', '-m', 'side work');
+  git(p.project, 'push', '-q', 'origin', 'side');
+  const side = git(p.project, 'rev-parse', 'HEAD');
+  const named = ['--implementer', BUILDER];
+  refused(['DH-1', '--range', `${p.commits[1]}..${side}`, ...named], new RegExp(`DH-1: its head ${side.slice(0, 12)} is not on origin/main, its integration branch`));
+  refused(['DH-1', '--range', `${p.commits[1]}..${p.commits[1]}`, ...named], /DH-1: its range [0-9a-f]{12}\.\.[0-9a-f]{12} is empty, or its base is not an ancestor of its head/);
+  refused(['DH-1', ...range(p, 0, 1)], /DH-1: its range [0-9a-f]{12}\.\.[0-9a-f]{12} is empty, or its base is not an ancestor of its head/);
+  refused(['DH-1', '--range', `nope..${p.commits[1]}`, ...named], /DH-1: nope is not a commit in this repository/);
+  refused(['DH-1', ...range(p, 1), '--checks', p.json('c0.json', { commit: p.commits[0], checks: [{ name: 'unit tests', command: 'npm test', exitCode: 0 }] })], /DH-1: the checks ran on [0-9a-f]{40}, which is neither its head nor a commit on origin\/main that contains it/);
+  refused(['DH-1', ...range(p, 1), '--checks', p.json('red.json', { commit: p.commits[1], checks: [{ name: 'unit tests', command: 'npm test', exitCode: 1 }] })], /checks unit tests \(exit 1\) did not pass/);
+  refused(['DH-1', ...range(p, 1), '--checks', p.json('bad.json', { checks: [] })], /the checks file \S+ is JSON \{"commit"/);
+  refused(['DH-1', ...range(p, 1), '--review', 'r.md'], /usage: direct <id> --range <base>\.\.<head>/);
+  refused(['DH-1', 'DH-2', ...range(p, 1)], /usage: direct <id> --range <base>\.\.<head>/);
+  assert.equal(stageOf(p.project, 'DH-1'), 'REFINING');
+
+  const ok = direct(p, ['DH-1', ...range(p, 1)]);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(stageOf(p.project, 'DH-1'), 'ACCEPTANCE');
+});
+
+test('direct refuses an accepted code finding with no repair evidence and a dependency that is not DONE, as the gates do', () => {
+  const p = project(2);
+  p.review('DH-1', 1);
+  // A second reviewer's blocker, accepted by the coordinator: a repair is owed.
+  p.review('DH-1', 1, 'claude:second', { verdict: 'request changes', findings: [{ id: 'B1', severity: 'blocker', text: 'breaks' }] });
+  const blocker = task(p.project, ['history', 'DH-1', '--json']).history.filter((x) => x.type === 'review' && x.actor.id === 'claude:second')[0].receipt;
+  task(p.project, ['record', 'DH-1', 'adjudication', '--file', p.json('code.json', { subject: 'code', dispositions: [{ receipt: blocker, finding: 'B1', disposition: 'accepted', note: 'fix it' }] })], { as: 'claude:coord' });
+  const r = direct(p, ['DH-1', ...range(p, 1)]);
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stderr, new RegExp(`DH-1: accepted findings need independent repair evidence: ${blocker.replace(/[.]/g, '\\.')}#B1`));
+
+  refine(p.project, 'DH-2', 'claude:coord', { dependencies: '[DH-1]' });
+  p.review('DH-2', 2);
+  const d = direct(p, ['DH-2', ...range(p, 2)]);
+  assert.equal(d.status, 1, d.stdout);
+  assert.match(d.stderr, /DH-2: it would be REFINING, not ACCEPTANCE: direct record receipts\/DH-2\/\S+: dependency DH-1 is REFINING/);
+  assert.equal(stageOf(p.project, 'DH-2'), 'REFINING');
+});

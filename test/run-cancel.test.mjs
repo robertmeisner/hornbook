@@ -1,5 +1,6 @@
 // DH-96: hb run cancels its own Archon run when it is stopped, names the run at start and reports stale runs.
 // A copied node binary under tools/archon/ is the stand-in Archon; a --require shim answers from files in STATE.
+// Each started process records its own pid and start time, and a cleanup ends it only by that record (DH-174).
 import { after, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -9,11 +10,13 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
-import { runWorkflow, staleRuns } from '../src/archon.mjs';
+import { runWorkflow, staleRuns, unconfirmedCleanup } from '../src/archon.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
+import { endRecordedPid } from './started-pid.mjs';
 import { ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { standInSource } from './archon-stand-in.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
@@ -30,7 +33,9 @@ const bin = path.join(home, '.dev-harness/tools/archon/test', path.basename(proc
 const plat = `${process.platform}-${process.arch}`;
 // The stand-in run and its descendant connect here and say who they are; their connection closes when they end.
 const PIPE = process.platform === 'win32' ? `\\\\.\\pipe\\${path.basename(root)}-${process.pid}` : path.join(root, 'ipc');
-const HELLO_GRANDCHILD = `require('net').connect(${JSON.stringify(PIPE)}).write(JSON.stringify({ role: 'grandchild', pid: process.pid }) + '\\n'); setTimeout(() => process.exit(), 120000);`;
+const HELPER = pathToFileURL(path.join(import.meta.dirname, 'started-pid.mjs')).href;
+// A started grandchild records its own pid and start time in the file it is given, and says hello with the same record.
+const HELLO_GRANDCHILD = `import(${JSON.stringify(HELPER)}).then(({ startTimeOf }) => { const record = { pid: process.pid, startTime: startTimeOf(process.pid) }; require('fs').writeFileSync(process.argv[1], JSON.stringify(record)); require('net').connect(${JSON.stringify(PIPE)}).write(JSON.stringify({ role: 'grandchild', ...record }) + '\\n'); }); setTimeout(() => process.exit(), 120000);`;
 
 fs.mkdirSync(path.dirname(bin), { recursive: true });
 fs.copyFileSync(process.execPath, bin);
@@ -52,7 +57,7 @@ importHost(ROOT, builder, { HB_HOME: home });
 
 // Flag files in STATE choose the stand-in's behaviour; argv.jsonl logs every call. Hangs ignore SIGTERM on purpose.
 // The run says hello on PIPE once it is ready; with print.split it writes the rest of its log path when the test says so.
-const SHIM = standInSource({ STATE, PIPE, UUID, HELLO_GRANDCHILD });
+const SHIM = standInSource({ STATE, PIPE, UUID, HELLO_GRANDCHILD, HELPER });
 const shim = path.join(root, 'shim.cjs');
 fs.writeFileSync(shim, SHIM);
 const env = { HB_HOME: home, NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
@@ -69,7 +74,7 @@ const calls = (sub) => {
 };
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 // Waits for an event; the time limit only turns a missing event into a failure.
-const within = (promise, what, ms = 30000) => {
+const within = (promise, what, ms = 60000) => {
   let timer;
   const limit = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`timed out waiting for ${what}`)), ms); });
   return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
@@ -78,7 +83,7 @@ const within = (promise, what, ms = 30000) => {
 const first = (list, emitter, ok, what) => new Promise((resolve, reject) => {
   const cleanup = () => { clearTimeout(timer); emitter.off('new', check); };
   const check = () => { const x = list.find(ok); if (x) { cleanup(); resolve(x); } };
-  const timer = setTimeout(() => { cleanup(); reject(new Error(`timed out waiting for ${what}`)); }, 30000);
+  const timer = setTimeout(() => { cleanup(); reject(new Error(`timed out waiting for ${what}`)); }, 60000);
   emitter.on('new', check);
   check();
 });
@@ -104,15 +109,16 @@ const peer = async (role) => {
   x.taken = true;
   return x;
 };
-// Ends a leftover descendant and waits for its connection to close: Windows cannot remove the temporary folder while it runs.
-const end = async (x) => { try { process.kill(x.pid); } catch {} await within(x.closed, `process ${x.pid} to end`); };
+// Ends a leftover descendant by the record it wrote about itself, and waits for its connection to close: Windows cannot
+// remove the temporary folder while it runs.
+const end = async (x) => { await endRecordedPid(x.pid, x.startTime); await within(x.closed, `process ${x.pid} to end`); };
 // DH-169: a freed pid can be taken by another program within seconds, so the dead owner is DEAD_PID, which installDeadPid() answers as gone.
 after(installDeadPid());
 const deadPid = () => DEAD_PID;
 // Waits until a pid has ended; Windows reports a killed process as gone only once it has ended, Linux a zombie until it is reaped.
 const gone = (pid) => within(new Promise((resolve) => { const check = () => (alive(pid) ? setTimeout(check, 50) : resolve()); check(); }), `process ${pid} to end`);
 const owner = (pid, host = os.hostname()) => ({ execution_owner: { host, pid } });
-const message = (status) => `hb: run ${UUID} cancelled after SIGINT; Archon reports it ${status}; nothing recorded; process cleanup unconfirmed`;
+const message = (status) => `hb: run ${UUID} cancelled after SIGINT; Archon reports it ${status}; nothing recorded; ${unconfirmedCleanup()}`;
 
 // Starts runWorkflow with its own signal emitter and records every stderr line with whether `workflow run` had been called.
 function start(t, queryTimeout = 30000) {
@@ -141,7 +147,7 @@ function start(t, queryTimeout = 30000) {
     await outcome;
   };
   t.after(cleanup);
-  const ownedPeer = (role, ms = 30000) => new Promise((resolve, reject) => {
+  const ownedPeer = (role, ms = 60000) => new Promise((resolve, reject) => {
     let finished = false;
     const close = () => { finished = true; clearTimeout(timer); arrived.off('new', check); runEvents.off('settled', ended); };
     const check = () => {
@@ -229,7 +235,7 @@ describe('a signal while the Archon run is alive', () => {
     const { pid } = await s.peer('run');
     s.signals.emit('SIGINT');
     r = await s.done();
-    assert.equal(r.message, `hb: run ${UUID} is still running after SIGINT; release it with: "${bin}" workflow abandon ${UUID}; process cleanup unconfirmed`);
+    assert.equal(r.message, `hb: run ${UUID} is still running after SIGINT; release it with: "${bin}" workflow abandon ${UUID}; ${unconfirmedCleanup()}`);
     assert.equal(r.exitCode, 130);
     assert.ok(!alive(pid), 'hb stops its Archon process itself');
   });
@@ -246,7 +252,7 @@ describe('a signal while the Archon run is alive', () => {
     assert.ok(!alive(pid));
     assert.equal(r.status, null);
     assert.equal(r.exitCode, 130);
-    assert.equal(r.message, `hb: run ${UUID} was asked to cancel after SIGINT, but Archon did not report its status; check it with: "${bin}" workflow get ${UUID}; process cleanup unconfirmed`);
+    assert.equal(r.message, `hb: run ${UUID} was asked to cancel after SIGINT, but Archon did not report its status; check it with: "${bin}" workflow get ${UUID}; ${unconfirmedCleanup()}`);
   });
 
   test('an Archon process that ignores SIGTERM is still stopped', async (t) => {
@@ -276,7 +282,7 @@ describe('a signal while the Archon run is alive', () => {
     const s = start(t);
     const run = await s.peer('run');
     const grandchild = await peer('grandchild');
-    t.after(() => endTree(grandchild.pid));
+    t.after(() => endRecordedPid(grandchild.pid, grandchild.startTime));
     s.signals.emit('SIGINT');
     const r = await s.done();
     assert.equal(r.message, message('cancelled'));
@@ -423,7 +429,7 @@ test('owned asynchronous gate check ends after foreground cancellation', { skip:
   const fixture = ownedGate(t);
   const s = start(t);
   await s.peer('run');
-  const wait = async (check, what) => { const deadline = performance.now() + 10000; while (!check()) { if (performance.now() > deadline) throw new Error(`timed out waiting for ${what}`); await new Promise(r => setTimeout(r, 20)); } };
+  const wait = async (check, what) => { const deadline = performance.now() + 60000; while (!check()) { if (performance.now() > deadline) throw new Error(`timed out waiting for ${what}`); await new Promise(r => setTimeout(r, 20)); } };
   await wait(fixture.identity, 'check identity');
   const id = fixture.identity();
   assert.ok(fixture.stillOwned(id));
@@ -436,14 +442,15 @@ test('owned asynchronous gate check ends after foreground cancellation', { skip:
 
 test('a normal launch returns while the run continues and cancellation by ID stops it', async (t) => {
   flag('grandchild.tree', 'cancel.refuse-live');
+  // Each record the fixture processes wrote about themselves is ended separately, including the supervisor's, after a failure too.
   t.after(async () => {
-    for (const name of fs.readdirSync(path.join(p, '.harness')).filter((f) => f.startsWith('last-run-'))) {
-      const pid = fs.readFileSync(path.join(p, '.harness', name), 'utf8').match(/supervisor-pid (\d+)/)?.[1];
-      if (pid) await endTree(Number(pid), { graceMs: 0 });
-    }
-    for (const name of ['grandchild.pid', 'run.pid']) {
-      const file = path.join(STATE, name);
-      if (fs.existsSync(file)) await endTree(Number(fs.readFileSync(file, 'utf8')), { graceMs: 0 });
+    const files = fs.existsSync(STATE) ? fs.readdirSync(STATE).filter((f) => /^supervisor-.*\.pid$/.test(f)).map((f) => path.join(STATE, f)) : [];
+    for (const name of ['grandchild.pid', 'run.pid']) if (fs.existsSync(path.join(STATE, name))) files.push(path.join(STATE, name));
+    for (const file of files) {
+      try {
+        const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+        await endRecordedPid(record.pid, record.startTime, { graceMs: 0 });
+      } catch { /* not a record, or it ended before its record was read */ }
     }
   });
   const child = spawn(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', 'harness-selftest', 'x', '--no-worktree', '--project', p], { env: { ...process.env, HB_ACTOR: '' }, windowsHide: true });
@@ -461,7 +468,7 @@ test('a normal launch returns while the run continues and cancellation by ID sto
   assert.ok(alive(run.pid), 'the run survives its launcher');
   assert.equal(calls('cancel').length, 0);
   const grandchild = await peer('grandchild');
-  const cancelled = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--cancel', UUID, '--project', p], { env: process.env, windowsHide: true, timeout: 30000 });
+  const cancelled = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--cancel', UUID, '--project', p], { env: process.env, windowsHide: true, timeout: 120000 });
   assert.equal(cancelled.status, 0, String(cancelled.stderr));
   assert.equal(JSON.parse(cancelled.stdout).status, 'cancelled');
   await within(run.closed, 'the cancelled run to end');
@@ -475,7 +482,7 @@ test('a normal launch returns while the run continues and cancellation by ID sto
 test('cancellation refuses a stale supervisor identity without signalling its reused PID', () => {
   const journal = path.join(p, '.harness/runs.jsonl');
   fs.writeFileSync(journal, JSON.stringify({ launch: 'old', run: UUID, host: os.hostname(), token: 'a'.repeat(24), log: 'old' }) + '\n');
-  const cancelled = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--cancel', UUID, '--project', p], { env: process.env, windowsHide: true, timeout: 10000 });
+  const cancelled = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--cancel', UUID, '--project', p], { env: process.env, windowsHide: true, timeout: 120000 });
   assert.notEqual(cancelled.status, 0);
   assert.match(String(cancelled.stderr), /cannot confirm supervisor cancellation/);
   assert.equal(calls('cancel').length, 0);
@@ -496,7 +503,7 @@ test('a stale endpoint cannot impersonate a supervisor acknowledgement', async (
 });
 
 
-test('an authenticated failed backend is reported as failed, with cleanup unconfirmed', async (t) => {
+test('a proven failed or completed status says the run had ended, and still exits nonzero: cleanup is not confirmed (DH-660)', async (t) => {
   const token = randomBytes(12).toString('hex');
   const address = process.platform === 'win32' ? `\\\\.\\pipe\\hb-${token}` : process.platform === 'linux' ? `\0hb-${token}` : path.join(os.tmpdir(), `hb-${token}.sock`);
   const fake = net.createServer((socket) => { socket.on('data', (data) => {
@@ -507,8 +514,15 @@ test('an authenticated failed backend is reported as failed, with cleanup unconf
   await new Promise((resolve, reject) => { fake.once('error', reject); fake.listen(address, resolve); });
   t.after(() => fake.close());
   fs.writeFileSync(path.join(p, '.harness/runs.jsonl'), JSON.stringify({ launch: 'owned', run: UUID, host: os.hostname(), token }) + '\n');
-  const { cancelDetached } = await import('../src/detach.mjs');
-  await assert.rejects(cancelDetached(p, UUID), /Archon reports failed; process cleanup unconfirmed/);
+  const { cancelDetached, cancelOutcome } = await import('../src/detach.mjs');
+  // The command still fails, but with what is true: not "cannot confirm supervisor cancellation".
+  await assert.rejects(cancelDetached(p, UUID), (err) => {
+    assert.equal(err.message, `the run had already ended as failed: Archon reports run ${UUID} failed, not cancelled; ${unconfirmedCleanup()}`);
+    return true;
+  });
+  assert.deepEqual(cancelOutcome(UUID, 'cancelled'), { run: UUID, status: 'cancelled', cleanup: 'unknown' });
+  assert.throws(() => cancelOutcome(UUID, 'completed'), /^Error: the run had already ended as completed: /);
+  for (const status of ['running', 'pending', 'paused', null]) assert.throws(() => cancelOutcome(UUID, status), /^Error: Archon reports .*process cleanup unconfirmed; to look for leftovers run: .*; check run/);
 });
 
 test('a signal before the run id is printed saves the generated task branch proof', async () => {

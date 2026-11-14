@@ -142,7 +142,7 @@ export function commitOnTaskBranch(project, id, file = 'src/x.txt') {
 // Takes a refined task through Grill, adjudication and PO approval.
 export function makeReady(project, id) {
   const tmp = fs.mkdtempSync(path.join(TEST_TMP, 'hb-r-'));
-  task(project, ['record', id, 'grill', '--file', writeJsonFile(tmp, 'g.json', { findings: [{ id: 'F1', severity: 'should', text: 'tighten' }] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
+  task(project, ['record', id, 'grill', '--file', writeJsonFile(tmp, 'g.json', { findings: [{ id: 'F1', severity: 'blocker', text: 'tighten' }] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
   const g = task(project, ['history', '--task', id, '--json']).history.find((r) => r.type === 'grill').receipt;
   task(project, ['record', id, 'adjudication', '--file', writeJsonFile(tmp, 'a.json', { subject: 'task', dispositions: [{ receipt: g, finding: 'F1', disposition: 'accepted', note: 'no change needed' }] })], { as: 'claude:coord' });
   task(project, ['ready', id, '--channel', 'chat: "Publish READY"'], { as: 'human:robert' });

@@ -1,0 +1,200 @@
+{
+ "mode": "live",
+ "transport": "recorded",
+ "model": "jev-1.14.0",
+ "jev_called": true,
+ "decisions": {
+  "m0": {
+   "status": "selected",
+   "value": true,
+   "probability": 0.9,
+   "margin": 0.5
+  },
+  "c0": {
+   "status": "selected",
+   "value": "ledger:tasks/dh-98.md",
+   "probability": 0.9,
+   "margin": 0.5
+  },
+  "m1": {
+   "status": "needs_review",
+   "value": true,
+   "probability": 0.7,
+   "margin": 0.5
+  },
+  "c1": {
+   "status": "selected",
+   "value": "ledger:tasks/dh-98.md",
+   "probability": 0.9,
+   "margin": 0.5
+  },
+  "m2": {
+   "status": "needs_review",
+   "value": true,
+   "probability": 0.7,
+   "margin": 0.5
+  },
+  "c2": {
+   "status": "selected",
+   "value": "ledger:tasks/dh-98.md",
+   "probability": 0.9,
+   "margin": 0.5
+  },
+  "m3": {
+   "status": "needs_review",
+   "value": true,
+   "probability": 0.7,
+   "margin": 0.5
+  },
+  "c3": {
+   "status": "selected",
+   "value": "ledger:tasks/dh-98.md",
+   "probability": 0.9,
+   "margin": 0.5
+  },
+  "m4": {
+   "status": "needs_review",
+   "value": true,
+   "probability": 0.7,
+   "margin": 0.5
+  },
+  "c4": {
+   "status": "selected",
+   "value": "ledger:tasks/dh-98.md",
+   "probability": 0.9,
+   "margin": 0.5
+  },
+  "m5": {
+   "status": "needs_review",
+   "value": true,
+   "probability": 0.7,
+   "margin": 0.5
+  },
+  "c5": {
+   "status": "selected",
+   "value": "ledger:tasks/dh-98.md",
+   "probability": 0.9,
+   "margin": 0.5
+  },
+  "m6": {
+   "status": "needs_review",
+   "value": true,
+   "probability": 0.7,
+   "margin": 0.5
+  },
+  "c6": {
+   "status": "selected",
+   "value": "ledger:tasks/dh-98.md",
+   "probability": 0.9,
+   "margin": 0.5
+  },
+  "m7": {
+   "status": "needs_review",
+   "value": true,
+   "probability": 0.7,
+   "margin": 0.5
+  },
+  "c7": {
+   "status": "selected",
+   "value": "ledger:tasks/dh-98.md",
+   "probability": 0.9,
+   "margin": 0.5
+  },
+  "m8": {
+   "status": "needs_review",
+   "value": true,
+   "probability": 0.7,
+   "margin": 0.5
+  },
+  "c8": {
+   "status": "selected",
+   "value": "ledger:tasks/dh-98.md",
+   "probability": 0.9,
+   "margin": 0.5
+  },
+  "m9": {
+   "status": "needs_review",
+   "value": true,
+   "probability": 0.7,
+   "margin": 0.5
+  },
+  "c9": {
+   "status": "selected",
+   "value": "ledger:tasks/dh-98.md",
+   "probability": 0.9,
+   "margin": 0.5
+  },
+  "m10": {
+   "status": "needs_review",
+   "value": true,
+   "probability": 0.7,
+   "margin": 0.5
+  },
+  "c10": {
+   "status": "selected",
+   "value": "ledger:tasks/dh-98.md",
+   "probability": 0.9,
+   "margin": 0.5
+  },
+  "m11": {
+   "status": "needs_review",
+   "value": true,
+   "probability": 0.7,
+   "margin": 0.5
+  },
+  "c11": {
+   "status": "selected",
+   "value": "ledger:tasks/dh-98.md",
+   "probability": 0.9,
+   "margin": 0.5
+  },
+  "m12": {
+   "status": "needs_review",
+   "value": true,
+   "probability": 0.7,
+   "margin": 0.5
+  },
+  "c12": {
+   "status": "selected",
+   "value": "ledger:tasks/dh-98.md",
+   "probability": 0.9,
+   "margin": 0.5
+  },
+  "m13": {
+   "status": "needs_review",
+   "value": true,
+   "probability": 0.7,
+   "margin": 0.5
+  },
+  "c13": {
+   "status": "selected",
+   "value": "ledger:tasks/dh-98.md",
+   "probability": 0.9,
+   "margin": 0.5
+  },
+  "m14": {
+   "status": "needs_review",
+   "value": true,
+   "probability": 0.7,
+   "margin": 0.5
+  },
+  "c14": {
+   "status": "selected",
+   "value": "ledger:tasks/dh-98.md",
+   "probability": 0.9,
+   "margin": 0.5
+  },
+  "m15": {
+   "status": "needs_review",
+   "value": true,
+   "probability": 0.7,
+   "margin": 0.5
+  },
+  "c15": {
+   "status": "selected",
+   "value": "ledger:tasks/dh-98.md",
+   "probability": 0.9,
+   "margin": 0.5
+  }
+ }
+}

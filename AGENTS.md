@@ -6,11 +6,15 @@ These are the rules for the Hornbook repository. The shipped policy (`components
 
 Every task is refined with `hb run harness-groom --task <id>`, and every code change, including review repairs, goes through a claimed task and `hb run harness-task`. Outside workflows the coordinator only adjudicates findings, integrates branches, verifies results, builds and activates releases (see Release and use), pushes and publishes (see Publishing), records decisions (including task notes and new tasks for a new binding rule), updates `docs/costs.md`, and updates the optimisation log after each batch of acceptances (see Optimisation log). A new coordinator session runs `hb brief` first and acts on it, then continues from there. A broken workflow is reported and recorded in the task, never silently bypassed. Enforced or tracked by DH-18 and DH-19.
 
+Eligible tasks may use the owner-approved fast lane in place of the full groom; approval, independent review and owner acceptance remain required. All other tasks use the mandatory workflows above.
+
 ## Workflow nodes are bounded
 
 Inside a workflow node an agent performs only that node's assignment, once. It does not start workflow runs, claims or backlog writes because of the rules in this file; these rules address the coordinator and interactive sessions, as the Orchestration line of the shipped policy says.
 
 ## Split tasks and the parent handoff
+
+A claimed task, or one whose task branch already holds commits of its own, is fixed: groom tightens it and moves what does not fit to Excluded, and it is never split and needs no coordinator keep-whole decision. A fixed task's split drafts are never turned into children, even from an exhausted run whose final synthesis carries `SPLIT-FIXED`; the run's `split-state.json` records the verdict.
 
 After `hb run --check` records a harness-groom run whose last round has no mismatch and whose `rounds/<last>/split/` holds drafts, the coordinator creates each child with `hb task new <draft title>`, copies every section and field of the draft except its id and status into the child, adds `parent_task_id: <parent id>`, and saves it. A `DH-34.1`-style label in a draft or repair is a placeholder, not a task (`hb task status <id>` says `task: no task`); only the ledger's assigned IDs and parent links say what exists and who can work on it. Map each placeholder to the assigned ID in the parent's acceptance criteria, notes and dependencies before it is used.
 
@@ -24,7 +28,7 @@ A change to an outside component's pin (Archon, RTK, Ponytail, egm, ds or shunt,
 
 At least once a week, and after each acceptance batch in which the `hb doctor` line names a newer release, the coordinator runs `hb outdated` and files one upgrade task per newer pinned component, with the old and new version and the release-notes link, unless one is already open (DH-151). Nothing is upgraded automatically.
 
-After a builder change is integrated into the task's integration branch, the coordinator builds and activates a new release here before starting any new workflow run (`hb upgrade --bump patch`, until a harness-release workflow exists), commits and pushes the activation, checks `hb doctor` and a short workflow run, and rolls back and files a task if it breaks. Never activate a release while a workflow run is in progress. Task branches cut before a release are brought up to date before their next run. Tracked by DH-27, DH-53, DH-55 and DH-56.
+After a builder change is integrated into the task's integration branch, the coordinator builds and activates a new release here right after the batch lands and before starting any new workflow run (`hb upgrade --bump patch`, until a harness-release workflow exists), commits and pushes the activation, checks `hb doctor` and a short workflow run, and rolls back and files a task if it breaks. The activation does not wait for runs in flight to end, since every run finishes on the release it started on (DH-730): each run is checked against the release it started on, named in its `provenance.json` (DH-100), and a build works only from its claim baseline and never merges, rebases, pulls or cherry-picks another branch during the run (DH-103); `hb apply`, `upgrade`, `install`, `activate` and `rollback` refuse only while a run, running or paused, works in this checkout itself (`--no-worktree`), while an integration run (a landing) is running or paused, while a launch is not yet named, or when the runs in progress cannot be read (DH-663). So the only runs waited for are a landing integration run and a `--no-worktree` run. A task branch cut before a release is brought up to date before its next run: a branch with no commits outside `origin/<integration>` is restarted from it by releasing the task, having the PO approve it again and claiming it (DH-102), and a branch with commits of its own is updated by its claimant with the merge `hb run` prints when origin's branch holds an older harness release. Tracked by DH-27, DH-53, DH-55, DH-56, DH-100, DH-102, DH-103, DH-663 and DH-746.
 
 ## Publishing
 
@@ -36,7 +40,9 @@ The coordinator makes design decisions and records the reasoning in the task. RE
 
 ## Editing a READY task
 
-For a task at READY or later, added context goes into Implementation Notes. Editing Description, Scope, Excluded, Acceptance Criteria, Definition of Done, Implementation Plan or another normative field changes its version and drops its grill and approval. Tracked by DH-2.
+For a task at READY or later, added context goes into Implementation Notes. Apart from the path-only change below, editing Description, Scope, Excluded, Acceptance Criteria, Definition of Done, Implementation Plan or another normative field changes its version and drops its grill and approval. Tracked by DH-2.
+
+A wrong path can be corrected without re-grooming: `hb task paths <id> <path...> --as <coordinator or PO>` replaces only the paths of a groomed, READY or claimed task and records one `path-change` receipt binding the `from` and `to` versions. Only the coordinator, the PO or a delegate they recorded on the ledger may run it, and a parent, IDEA, DONE or paused task, or one with no saved grooming, is refused. The gates count earlier grills, rechecks, adjudications, READY approvals and the active claim across a verified chain of path-only changes, so the stage and the claim stay. An unrelated edit, or a hand edit of the paths through `hb task save`, still records an ordinary new version and drops the grill and approval. On a claimed task a blocking overlap with another claim refuses the change without writing and names every blocking task and path, while a shared exact file is allowed and named. A fast-lane task keeps its lane, and a migrated task its imported stage, across the change; an exact-diff attestation stays bound to its task version, so it is attested again for the new version. Tracked by DH-642.
 
 ## Costs
 
@@ -57,7 +63,7 @@ From [docs/incidents/2026-11-08-builds-stopped-finishing.md](docs/incidents/2026
 1. **Measure outcomes.** A release is judged by real builds, not only by tests and the self-test: track each release's build pass rate, and stop new builds when it falls (DH-248 builds the canary and the alarm).
 2. **An agent that cannot finish stops the line.** When an implementer reports a `coordinator:` item, the task is never relaunched unchanged. The coordinator fixes the task first, and changes the acceptance criteria themselves when they are the problem; implementers treat criteria as binding over notes.
 3. **Gate on defects, not opinions.** Only blocker findings, each citing file:line and how it fails, stop a build. Should and nit findings go to adjudication.
-4. **Small tasks.** Work over 6 acceptance criteria or 6 plan steps is split before READY unless the coordinator records a keep-whole decision with its reason.
+4. **Small tasks.** Work over 6 acceptance criteria or 6 plan steps is split before READY unless the coordinator records a keep-whole decision with its reason. A claimed task, or one whose branch already holds its own commits, is fixed and is never split: groom tightens it and moves what does not fit to Excluded, and needs no coordinator decision.
 5. **One change at a time, measured.** A change to gates, prompts or review rules is checked on real runs before the next one stacks on it.
 6. **Automation reports failure.** Every retry loop the coordinator runs has a limit and raises an alert; nothing retries silently.
 7. **Re-check behaviour after a model change**, not only the tests.
@@ -72,4 +78,12 @@ The owner reserves authorization for public pushes, publication and upstream sub
 
 ## Update check supersession (DH-177)
 
-The earlier automatic doctor-line and acceptance-batch update rule is superseded: At least once a week, run the explicit read-only `hb outdated` check and check Hornbook builder and base updates through the ordinary source update procedure. Read release notes, create or use an applicable tracked normal task, run its checks, and activate after active runs drain. Agents read the relevant update delta and changelog; record the date and outcome in existing task Implementation Notes. Recorded spend limits and publication or new-recipient authority stay binding; never automatically change pins or install global host software.
+The earlier automatic doctor-line and acceptance-batch update rule is superseded: At least once a week, run the explicit read-only `hb outdated` check and check Hornbook builder and base updates through the ordinary source update procedure. Read release notes, create or use an applicable tracked normal task, run its checks, and activate right after the batch lands, with runs in flight (see Release and use); only a landing integration run and a `--no-worktree` run are waited for. Agents read the relevant update delta and changelog; record the date and outcome in existing task Implementation Notes. Recorded spend limits and publication or new-recipient authority stay binding; never automatically change pins or install global host software.
+
+## Documentation
+
+A change people can see updates `docs/guide.md` and the README in the same change. The shipped documentation duty is project-neutral. Tracked by DH-624.
+
+## Diagnosing blockers
+
+For every project blocker, consider the harness, its instructions, policies and orchestration as possible root causes. Check command, session or run evidence before repeating unchanged work or changing criteria. Record the supported cause or uncertainty in the existing task, preserve work, and fix the responsible layer without weakening quality or authority gates.

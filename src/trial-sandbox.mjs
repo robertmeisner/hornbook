@@ -285,7 +285,9 @@ export async function setupSandbox({ candidate, source, fixture, scenario, arm, 
     const builderUrl = new URL('./build.mjs', import.meta.url).href;
     const identityScript = `import { builderIdentity } from ${JSON.stringify(builderUrl)}; process.stdout.write(JSON.stringify(builderIdentity()))`;
     const runningIdentity = JSON.parse((await execFileAsync(process.execPath, ['--input-type=module', '-e', identityScript], { env, windowsHide: true })).stdout);
-    if (!isDeepStrictEqual(sourceIdentity, release.builder) || !isDeepStrictEqual(sourceIdentity, runningIdentity)) {
+    // The host code's identity only: the builder's source fingerprint also covers components a sparse source lacks.
+    const host = (b) => ({ version: b?.version, fingerprint: b?.fingerprint, hostFingerprint: b?.hostFingerprint, revision: b?.revision });
+    if (!isDeepStrictEqual(sourceIdentity, host(release.builder)) || !isDeepStrictEqual(sourceIdentity, host(runningIdentity))) {
       throw new Error('sandbox: candidate, source and running builder identities differ');
     }
     // An external release uses the supplied checkout's manifest and matching lock.

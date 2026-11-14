@@ -12,7 +12,16 @@ export const ALIAS = 'jev-latest';
 // measured, which leaves some margin over that state and question, but that is not a token guarantee: dense or
 // non-English text can take more than three characters per token, so a request inside this limit can still be refused.
 export const MAX_REQUEST_CHARS = 96_000;
-export const MAX_FILE_CHARS = 20_000;
+// A file passage sent for a code finding is at most this long (DH-104).
+export const MAX_PASSAGE_CHARS = 6_000;
+// An acceptance criterion's evidence is at most this long; the first item of each kind that matches is reserved first.
+export const MAX_CRITERION_CHARS = 4_000;
+export const RESERVED_ITEM_CHARS = 1_000;
+export const MAX_HUNK_CHARS = 3_000;
+// With less room than this left, a further evidence item is dropped instead of truncated.
+export const MIN_ITEM_CHARS = 200;
+// Function words only: content words such as test, task, code and npm stay, so "npm test passes" still matches a verify check.
+export const STOPWORDS = new Set(['a', 'an', 'and', 'are', 'as', 'at', 'be', 'been', 'but', 'by', 'can', 'do', 'does', 'for', 'from', 'has', 'have', 'if', 'in', 'into', 'is', 'it', 'its', 'may', 'more', 'must', 'no', 'not', 'of', 'on', 'one', 'only', 'or', 'other', 'over', 'per', 'same', 'so', 'some', 'than', 'that', 'the', 'their', 'them', 'then', 'there', 'these', 'this', 'to', 'two', 'under', 'use', 'used', 'was', 'were', 'when', 'where', 'which', 'who', 'will', 'with', 'without']);
 export const TIMEOUT_MS = 120_000;
 // A lease records its owner's own deadline: the owner's Jev timeout plus this margin for the work around the call.
 export const LEASE_MARGIN_MS = 60_000;
@@ -23,12 +32,15 @@ const DISPOSITIONS = {
   deferred: 'the finding cannot be settled now; a deferred finding keeps blocking the next gate',
 };
 
-// The launcher is a machine-local program holding the key; the harness never reads or copies it.
+// The launcher is a machine-local program holding the key; the harness never reads or copies it. HB_JEV_LAUNCHER
+// names it; otherwise it is the shared install under LOCALAPPDATA. With neither set there is no launcher: null, never
+// a path that depends on the working directory (DH-202).
 export function launcher(env = process.env) {
-  const own = env.HB_JEV_LAUNCHER;
-  if (own) return own;
-  return path.join(env.LOCALAPPDATA ?? '', 'Jev', 'bin', 'jev.mjs');
+  if (env.HB_JEV_LAUNCHER) return env.HB_JEV_LAUNCHER;
+  return env.LOCALAPPDATA ? path.join(env.LOCALAPPDATA, 'Jev', 'bin', 'jev.mjs') : null;
 }
+const NO_LAUNCHER = 'Jev launcher is not configured: set HB_JEV_LAUNCHER to the full path of the launcher file (jev.mjs); where LOCALAPPDATA is set the default is Jev/bin/jev.mjs under it';
+const launcherProblem = (file) => (!file ? NO_LAUNCHER : fs.existsSync(file) ? null : `Jev launcher not found at ${file}`);
 
 // HB_JEV_TIMEOUT_MS shortens the wait for tests and for a machine whose launcher hangs.
 export function timeoutFrom(env = process.env) {
@@ -43,7 +55,8 @@ export function timeoutFrom(env = process.env) {
 // `started` is false only when no process was spawned, so a missing launcher is not a call.
 export function callJev(route, requestFile, env = process.env, { timeout = timeoutFrom(env), cwd } = {}) {
   const file = launcher(env);
-  if (!fs.existsSync(file)) return { ok: false, started: false, cause: `Jev launcher not found at ${file}` };
+  const missing = launcherProblem(file);
+  if (missing) return { ok: false, started: false, cause: missing };
   // The timeout ends the launcher and what it started (DH-154). A gate stops its launcher through callJevAsync instead.
   const res = runTimed(process.execPath, [file, route, path.resolve(requestFile), '--live'], {
     cwd, env, encoding: 'utf8', timeout, maxBuffer: 1 << 28, windowsHide: true,
@@ -56,7 +69,8 @@ export function callJev(route, requestFile, env = process.env, { timeout = timeo
 // descendants still hold open; output over the cap is an ENOBUFS error, as runTimed reports it.
 export function callJevAsync(route, requestFile, env = process.env, { timeout = timeoutFrom(env), cwd, track = () => {} } = {}) {
   const file = launcher(env);
-  if (!fs.existsSync(file)) return Promise.resolve({ ok: false, started: false, cause: `Jev launcher not found at ${file}` });
+  const missing = launcherProblem(file);
+  if (missing) return Promise.resolve({ ok: false, started: false, cause: missing });
   return new Promise((resolve) => {
     const c = spawn(process.execPath, [file, route, path.resolve(requestFile), '--live'], { cwd, env, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, detached: DETACHED });
     const out = [];
@@ -104,24 +118,61 @@ function answerOf(res, timeout) {
   return { ok: true, model: response.model, decisions: response.decisions, response };
 }
 
-// The files a code finding names, read at the commit it was found at. A path counts as a whole token,
-// optionally followed by :<line>. Binary files are skipped and long text is capped, keeping a request small.
-export function codeFilesAt(repo, head, text) {
-  if (!head) return [];
-  const listing = spawnSync('git', ['ls-tree', '-r', '--name-only', head], { cwd: repo, encoding: 'utf8', maxBuffer: 1 << 28, windowsHide: true });
-  if (listing.status !== 0) return [];
-  const files = [];
-  for (const p of listing.stdout.split('\n').map((l) => l.trim()).filter(Boolean)) {
-    if (!namesPath(text, p)) continue;
-    const blob = spawnSync('git', ['show', `${head}:${p}`], { cwd: repo, maxBuffer: 1 << 28, windowsHide: true });
+// The passages of the files code findings name, each read at its finding's head. findings: [{ head, text }]. Returns, per
+// finding, its citations in repository order; a file that several findings at one head name is one passage, shared. A path
+// counts as a whole token, optionally followed by :<line>. Binary files are skipped. A file up to MAX_PASSAGE_CHARS is
+// sent whole; a longer one as MAX_PASSAGE_CHARS characters from the first line any of those findings names
+// (`<path>:<n>` or `lines <n>-<m>`), else from its head, and startLine is the passage's first line.
+export function codePassages(repo, findings) {
+  const trees = new Map();
+  const tree = (head) => {
+    if (!trees.has(head)) {
+      const listing = spawnSync('git', ['ls-tree', '-r', '--name-only', head], { cwd: repo, encoding: 'utf8', maxBuffer: 1 << 28, windowsHide: true });
+      trees.set(head, listing.status === 0 ? listing.stdout.split('\n').map((l) => l.trim()).filter(Boolean) : []);
+    }
+    return trees.get(head);
+  };
+  const groups = new Map();
+  findings.forEach((f, i) => {
+    if (!f.head) return;
+    for (const p of tree(f.head)) {
+      if (!namesPath(f.text, p)) continue;
+      const g = groups.get(`${f.head}:${p}`) ?? groups.set(`${f.head}:${p}`, { head: f.head, path: p, texts: [], at: [] }).get(`${f.head}:${p}`);
+      g.texts.push(f.text);
+      g.at.push(i);
+    }
+  });
+  const out = findings.map(() => []);
+  for (const g of groups.values()) {
+    const blob = spawnSync('git', ['show', `${g.head}:${g.path}`], { cwd: repo, maxBuffer: 1 << 28, windowsHide: true });
     if (blob.status !== 0 || blob.stdout.includes(0)) continue;
     const whole = blob.stdout.toString('utf8');
-    files.push({ path: p, text: whole.length > MAX_FILE_CHARS ? `${whole.slice(0, MAX_FILE_CHARS)}\n… (truncated)` : whole });
+    let startLine = 1;
+    let text = whole;
+    if (whole.length > MAX_PASSAGE_CHARS) {
+      const first = firstNamedLine(g.texts, g.path);
+      const lines = whole.split('\n');
+      if (first > 1 && first <= lines.length) { startLine = first; text = lines.slice(first - 1).join('\n'); }
+      text = text.slice(0, MAX_PASSAGE_CHARS);
+    }
+    const cite = { ref: `${g.head}:${g.path}`, kind: 'file', description: `the file ${g.path} at commit ${g.head}`, text, startLine };
+    for (const i of g.at) out[i].push(cite);
   }
-  return files;
+  return out;
 }
 
-const namesPath = (text, p) => new RegExp(`(^|[^\\w./-])${p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w./-])`).test(text);
+// The smallest line a text names for the path, as <path>:<n> or "lines <n>-<m>"; 0 when none.
+function firstNamedLine(texts, p) {
+  const named = [];
+  for (const t of texts) {
+    for (const m of t.matchAll(new RegExp(`${escapeRe(p)}:(\\d+)`, 'g'))) named.push(Number(m[1]));
+    for (const m of t.matchAll(/\blines (\d+)-\d+/g)) named.push(Number(m[1]));
+  }
+  return named.length ? Math.min(...named) : 0;
+}
+
+const escapeRe = (p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const namesPath = (text, p) => new RegExp(`(^|[^\\w./-])${escapeRe(p)}(?![\\w./-])`).test(text);
 
 // The repository paths a finding names for an absence check. Only whole tokens inside backtick code spans or
 // Markdown link labels count, so prose and link destinations never become a claim; anything ambiguous is
@@ -187,13 +238,21 @@ export function requestSize(request) {
 
 export const ADJUDICATION_GOAL = 'Propose one disposition (accepted, rejected or deferred) for every open finding, citing the evidence that settles it.';
 
-// findings: [{ index, receipt, finding, severity, text, cites: [{ ref, text }] }]; cites[0] is the task. index is the
-// finding's position in the whole run, so its questions d<i> and c<i> keep their ids in every request and answers merge by id.
+// The citation of a finding's source receipt, as the adjudication builders hand it over.
+export const receiptCite = (ref, text) => ({ ref, kind: 'receipt', description: "the finding's source receipt", text });
+
+// findings: [{ index, receipt, finding, severity, text, cites: [{ ref, kind, description, text, startLine? }] }]; cites[0] is
+// the task and the finding's own receipt is its first kind 'receipt' cite. index is the finding's position in the whole run,
+// so its questions d<i> and c<i>_<k> (k the position in cites) keep their ids in every request and answers merge by id.
 // Each text is sent once: the task in task, every other cited text in evidence, however many findings cite it.
 export function adjudicationRequest({ task, findings }) {
+  const describe = (c) => (c.ref === task.ref ? 'the task file' : c.description);
   const evidence = new Map();
   for (const f of findings) {
-    for (const c of f.cites) if (c.ref !== task.ref && !evidence.has(c.ref)) evidence.set(c.ref, { ref: c.ref, text: c.text });
+    for (const c of f.cites) {
+      if (c.ref === task.ref || evidence.has(c.ref)) continue;
+      evidence.set(c.ref, { ref: c.ref, kind: c.kind, description: c.description, text: c.text, ...(c.startLine && { startLine: c.startLine }) });
+    }
   }
   const state = {
     goal: ADJUDICATION_GOAL,
@@ -215,68 +274,152 @@ export function adjudicationRequest({ task, findings }) {
       instructions: `Decide finding ${key}. Choose exactly one disposition: ${Object.entries(DISPOSITIONS).map(([k, v]) => `${k} means ${v}`).join('; ')}.`,
       criteria: { ...DISPOSITIONS },
     };
-    questions[`c${f.index}`] = {
-      type: 'choice',
-      instructions: `Choose the single reference that best settles finding ${key}. Choose only one of the candidate labels; it is cited as the finding's evidence.`,
-      criteria: Object.fromEntries(f.cites.map((c) => [c.ref, c.ref])),
-    };
+    f.cites.forEach((c, k) => {
+      questions[`c${f.index}_${k}`] = {
+        type: 'noul',
+        instructions: `Does ${describe(c)} (${c.ref}) settle finding ${key}, so that it is evidence for the disposition? true means it does, false means it does not.`,
+      };
+    });
   }
   return { request: { model: ALIAS, state, questions } };
 }
 
-// criteria: [{ text }]; receipts: [{ ref, type, text }]; images: [{ ref, format, data_base64 }].
+// criterion evidence ------------------------------------------------------------------------------------------------
+
+const TRUNCATED = '… (truncated)';
+// The text, or its first max - marker characters and the marker, so the result is at most max characters.
+const cut = (text, max) => (text.length <= max ? text : `${text.slice(0, Math.max(0, max - TRUNCATED.length))}${TRUNCATED}`);
+const wordsOf = (text) => String(text ?? '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+// The criterion's search terms: whole words of four or more characters that are not function words.
+export const termsOf = (text) => [...new Set(wordsOf(text).filter((w) => w.length >= 4 && !STOPWORDS.has(w)))];
+const hasTerm = (terms, ...texts) => { const words = new Set(wordsOf(texts.join(' '))); return terms.some((t) => words.has(t)); };
+
+// The tests, checks and findings a verified head can show for acceptance, read once for all criteria of a task.
+// verify: { ref, receipt }; reviews: [{ ref, type, receipt }]; the receipts are as the ledger holds them.
+// Returns { checks, findings, tests, paths, hunk(path) } where each item is { ref, kind, description, text } plus the words
+// it matches on (match). Tests are read from test/**/*.test.mjs at the verified head: range.head, else reviewedHead, else integrated.
+export function acceptanceSources({ repo, verify, reviews = [] }) {
+  const v = verify.receipt;
+  const checks = (v.checks ?? []).map((c, i) => ({
+    ref: `${verify.ref}#check-${i}`, kind: 'check', description: `check ${c.name} in the verify receipt`, text: `${c.result ?? ''}: ${c.source ?? ''}`, match: `${c.name} ${c.source}`,
+  }));
+  const findings = reviews.flatMap((r) => (r.receipt.findings ?? []).map((f) => ({
+    ref: `${r.ref}#${f.id}`, kind: 'finding', description: `finding ${f.id} in the ${r.type} receipt`,
+    text: `${f.text}\n${r.type === 'review' ? `verdict ${r.receipt.verdict}` : `subject ${r.receipt.subject}`}`, match: String(f.text ?? ''),
+  })));
+  const head = v.range?.head ?? v.reviewedHead ?? v.integrated;
+  const git = (...args) => spawnSync('git', args, { cwd: repo, encoding: 'utf8', maxBuffer: 1 << 28, windowsHide: true });
+  const lastTest = checks.findLast((c) => c.match.toLowerCase().includes('test'));
+  const result = lastTest ? lastTest.text.split(': ')[0] : 'not recorded';
+  const tests = [];
+  let paths = [];
+  if (head) {
+    const grep = git('grep', '-n', '-I', '-E', '(test|it|describe)\\(', head, '--', 'test/*.test.mjs');
+    for (const line of grep.status === 0 ? grep.stdout.split('\n') : []) {
+      const m = line.slice(head.length + 1).match(/^(.+?):(\d+):(.*)$/);
+      const title = m?.[3].match(/\b(?:test|it|describe)\(\s*(['"`])((?:\\.|(?!\1).)*)\1/)?.[2];
+      if (title) tests.push({ ref: `${head}:${m[1]}:${m[2]}`, kind: 'test', description: `test ${title}`, text: `${title} — ${result}`, match: title });
+    }
+    const listing = git('ls-tree', '-r', '--name-only', head);
+    paths = listing.status === 0 ? listing.stdout.split('\n').map((l) => l.trim()).filter(Boolean) : [];
+  }
+  const hunk = (p) => {
+    if (!v.range?.base || !v.range?.head) return null;
+    const diff = git('diff', v.range.base, v.range.head, '--', p);
+    const at = diff.status === 0 ? diff.stdout.indexOf('\n@@') : -1;
+    return at < 0 ? null : { ref: `${head}:${p}`, kind: 'diff', description: `diff of ${p}`, text: cut(diff.stdout.slice(at + 1), MAX_HUNK_CHARS) };
+  };
+  return { checks, findings, tests, paths, hunk };
+}
+
+// The evidence one criterion gets, in source order (checks, findings, tests, hunks), at most MAX_CRITERION_CHARS characters of
+// text. The first item of each kind that matches is reserved first, at most RESERVED_ITEM_CHARS characters; the other
+// items then fill the room left in order, each cut to fit and dropped when under MIN_ITEM_CHARS would remain.
+export function criterionEvidence(text, sources) {
+  const terms = termsOf(text);
+  const hunks = (sources.paths ?? []).filter((p) => namesPath(text, p)).map((p) => sources.hunk(p)).filter(Boolean);
+  const kinds = [
+    (sources.checks ?? []).filter((c) => hasTerm(terms, c.match)),
+    (sources.findings ?? []).filter((f) => hasTerm(terms, f.match)),
+    (sources.tests ?? []).filter((t) => hasTerm(terms, t.match)),
+    hunks,
+  ].filter((items) => items.length);
+  const first = kinds.map(([item]) => ({ ...item, text: cut(item.text, RESERVED_ITEM_CHARS) }));
+  let room = MAX_CRITERION_CHARS - first.reduce((n, i) => n + i.text.length, 0);
+  return kinds.flatMap((items, k) => [first[k], ...items.slice(1).flatMap((item) => {
+    if (room < MIN_ITEM_CHARS) return [];
+    const kept = { ...item, text: cut(item.text, room) };
+    room -= kept.text.length;
+    return [kept];
+  })]);
+}
+
+// criteria: [{ text }]; verify: { ref }; sources as acceptanceSources builds them; images: [{ ref, format, data_base64 }].
+// The state carries the task and summary once and a deduplicated evidence list; a criterion lists the refs of its items.
 // Images are assets through decide-images, and each asset id is named in the state.
-export function acceptanceRequest({ goal, task, summary = '', criteria, receipts, images = [] }) {
+export function acceptanceRequest({ goal, task, summary = '', criteria, verify, sources, images = [] }) {
   const assets = {};
   const imageState = images.map((img, k) => {
     const id = `image-${k + 1}`;
     assets[id] = { type: 'image', format: img.format, data_base64: img.data_base64 };
     return { ref: img.ref, asset: id };
   });
+  const per = criteria.map((c) => criterionEvidence(c.text, sources));
+  // One list entry per ref: an item shared by criteria keeps its shortest text, so no criterion exceeds its own cap.
+  const evidence = new Map();
+  for (const item of per.flat()) {
+    const { match, ...sent } = item;
+    if (!evidence.has(item.ref) || sent.text.length < evidence.get(item.ref).text.length) evidence.set(item.ref, sent);
+  }
   const state = {
     goal,
     task: { ref: task.ref, text: task.text },
     ...(summary && { summary }),
-    criteria: criteria.map((c) => c.text),
-    receipts: receipts.map((r) => ({ ref: r.ref, type: r.type, text: r.text })),
+    criteria: criteria.map((c, i) => ({ text: c.text, refs: per[i].map((e) => e.ref) })),
+    evidence: [...evidence.values()],
     ...(imageState.length && { images: imageState }),
   };
-  const candidates = [task.ref, ...receipts.map((r) => r.ref), ...images.map((i) => i.ref)];
   const questions = {};
   criteria.forEach((c, i) => {
+    const labels = { [task.ref]: 'the task file', [verify.ref]: 'the verify receipt', ...Object.fromEntries(per[i].map((e) => [e.ref, e.description])), ...Object.fromEntries(images.map((img) => [img.ref, `the image ${img.ref}`])) };
     questions[`m${i}`] = {
       type: 'noul',
-      instructions: `Is acceptance criterion #${i + 1} met by the task and the receipts in state? true means it is met, false means it is not.`,
+      instructions: `Is acceptance criterion #${i + 1} met by the task, the summary and the evidence listed for it in state? true means it is met, false means it is not.`,
     };
     questions[`c${i}`] = {
       type: 'choice',
       instructions: `Choose the single reference that best shows whether acceptance criterion #${i + 1} is met. Choose only one of the candidate labels.`,
-      criteria: Object.fromEntries(candidates.map((ref) => [ref, ref])),
+      criteria: labels,
     };
   });
   const request = { model: ALIAS, state, questions, ...(imageState.length && { assets }) };
   return { request, route: imageState.length ? 'decide-images' : 'decide' };
 }
 
-// The agent's proposal shape, built only from Jev's answers. The reason is deterministic: Jev returns no prose.
+// The cited references of finding f at position i: every candidate answered true, in candidate order.
+const trueCites = (f, i, decisions) => f.cites.filter((_, k) => decisions[`c${i}_${k}`]?.value === true).map((c) => c.ref);
+const ownReceipt = (f) => f.cites.find((c) => c.kind === 'receipt')?.ref;
+
+// The agent's proposal shape, built only from Jev's answers. The reason is deterministic: Jev returns no prose. With no
+// candidate confirmed, a selected disposition cites the finding's own receipt.
 export function toProposalOutput(findings, decisions, { model }) {
   return {
     findings: findings.map((f, i) => {
       const d = decisions[`d${i}`] ?? {};
-      const c = decisions[`c${i}`] ?? {};
+      const cited = trueCites(f, i, decisions);
       return {
         receipt: f.receipt,
         finding: f.finding,
         disposition: d.value,
         reason: `Jev ${model} answered ${d.value} over the handed evidence (p=${d.probability}, margin=${d.margin})`,
-        evidence: typeof c.value === 'string' && c.value.trim() ? [c.value] : [],
+        evidence: cited.length ? cited : d.status === 'selected' ? [ownReceipt(f)] : [],
       };
     }),
   };
 }
 
-export const needsReview = (decisions, indices) => indices.flatMap((i) => [`d${i}`, `c${i}`])
-  .filter((id) => decisions[id]?.status !== 'selected');
+// Only a disposition that is not selected needs the agent; a citation answer never does.
+export const needsReview = (decisions, indices) => indices.map((i) => `d${i}`).filter((id) => decisions[id]?.status !== 'selected');
 
 // Packs the findings, in order, into consecutive requests of at most MAX_REQUEST_CHARS. A finding that is over the
 // limit alone is returned instead, so the caller stops before any call. Adding a finding never makes a request
@@ -312,7 +455,8 @@ function* adjudicationSteps({ task, findings, dir, stopOnReview, progress }) {
     const suffix = k === 0 ? '' : `-${k + 1}`;
     const indices = group.map((f) => f.index);
     const requestFile = path.join(dir, `request${suffix}.json`);
-    fs.writeFileSync(requestFile, JSON.stringify(adjudicationRequest({ task, findings: group }).request));
+    const { request } = adjudicationRequest({ task, findings: group });
+    fs.writeFileSync(requestFile, JSON.stringify(request));
     const res = yield requestFile;
     if (res.started) progress.requests += 1;
     if (!res.ok) return { ok: false, cause: res.cause };
@@ -322,7 +466,7 @@ function* adjudicationSteps({ task, findings, dir, stopOnReview, progress }) {
     fs.writeFileSync(path.join(dir, `response${suffix}.json`), `${JSON.stringify(res.response, null, 2)}\n`);
     const open = needsReview(res.decisions, indices);
     if (open.length && stopOnReview) return { ok: false, cause: `Jev needs review on ${open.join(', ')}` };
-    for (const i of indices) for (const id of [`d${i}`, `c${i}`]) decisions[id] = res.decisions[id];
+    for (const id of Object.keys(request.questions)) decisions[id] = res.decisions[id];
   }
   return { ok: true, model, decisions };
 }
@@ -346,8 +490,8 @@ export async function askAdjudicationAsync({ env = process.env, track, ...args }
 export function adjudicationAnswers(findings, decisions) {
   return findings.map((f, i) => {
     const d = decisions[`d${i}`] ?? {};
-    const c = decisions[`c${i}`] ?? {};
-    return { receipt: f.receipt, finding: f.finding, disposition: d.value, status: d.status, probability: d.probability, margin: d.margin, reference: c.value };
+    const cited = trueCites(f, i, decisions);
+    return { receipt: f.receipt, finding: f.finding, disposition: d.value, status: d.status, probability: d.probability, margin: d.margin, references: cited.length ? cited : [ownReceipt(f)] };
   });
 }
 

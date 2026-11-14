@@ -28,13 +28,14 @@ function gate(cwd, args, caller = {}, input = '') {
   return spawnSync(process.execPath, [GATE, ...args], { cwd, env, input, encoding: 'utf8', windowsHide: true });
 }
 
-// Every node the expanded workflow holds for a run of `limit` rounds: the two opening nodes, each round's eight nodes,
-// then the failed cycle and the two gates after it.
+// Every node the expanded workflow holds for a run of `limit` rounds: the two opening nodes, each round's eight nodes
+// (from round 2 also the resume route and the fresh twins of the reviewers and the synthesis), then the failed cycle and
+// the two gates after it.
 function expectedFor(limit) {
   const ids = ['provenance', 'load'];
   for (let n = 1; n <= limit; n++) {
-    ids.push(`draft-r${n}`, `check-proposal-r${n}`, `grill-structure-r${n}`, `grill-risk-r${n}`,
-      `save-grills-r${n}`, `synthesize-r${n}`, `save-synthesis-r${n}`, `${CYCLE}-check-r${n}`);
+    ids.push(`draft-r${n}`, `check-proposal-r${n}`, ...(n > 1 ? [`resume-route-r${n}`] : []), `grill-structure-r${n}`, ...(n > 1 ? [`grill-structure-fresh-r${n}`] : []), `grill-risk-r${n}`, ...(n > 1 ? [`grill-risk-fresh-r${n}`] : []),
+      `save-grills-r${n}`, `synthesize-r${n}`, ...(n > 1 ? [`synthesize-fresh-r${n}`] : []), `save-synthesis-r${n}`, `${CYCLE}-check-r${n}`);
   }
   ids.push(CYCLE, 'integrity', 'final-gate');
   return ids;
@@ -65,6 +66,8 @@ function baseRun() {
     assert.equal(proposal.status, 0, proposal.stderr);
     add(`draft-r${n}`, 'completed');
     add(`check-proposal-r${n}`, 'completed', proposal.stdout.trim());
+    // Round 2 resumes its reviewers and synthesis, so the route skips their fresh twins.
+    if (n > 1) { add(`resume-route-r${n}`, 'completed', 'resume'); for (const t of ['grill-structure', 'grill-risk', 'synthesize']) add(`${t}-fresh-r${n}`, 'skipped'); }
     const saved = [];
     for (const g of ['grill-structure', 'grill-risk']) {
       const r = gate(cwd, ['save-grill', 'art', g, String(n)], as(`save-grills-r${n}`), JSON.stringify({ findings: [] }));
@@ -121,6 +124,20 @@ test('a run that used every round and kept every round\'s evidence reports the l
   const stillRunning = copyOf();
   Object.assign(node(stillRunning.nodes, CYCLE), { state: 'running' });
   assert.equal(outcomeOf(stillRunning), null);
+  // Archon 0.14 records a failed exec node with an error and no output preview; the limit is read from that error.
+  const archon14 = copyOf();
+  for (const [id, line] of [[CYCLE, `${CYCLE} reached its limit of 2 rounds without settling`], ['final-gate', 'no diagnostic output']]) {
+    const n = node(archon14.nodes, id);
+    delete n.outputPreview;
+    n.error = `Bash node '${id}' failed [exit 1]: ${line}`;
+  }
+  assert.deepEqual(outcomeOf(archon14), { limit: 2, problems: [] });
+  // A cycle that failed for another reason is still not a limit run.
+  const otherFailure = copyOf();
+  const failed = node(otherFailure.nodes, CYCLE);
+  delete failed.outputPreview;
+  failed.error = `Bash node '${CYCLE}' failed [exit 1]: something else`;
+  assert.equal(outcomeOf(otherFailure), null);
 });
 
 test('every gap between the run\'s record and its round files names the gap and refuses the proposal', () => {
@@ -131,6 +148,7 @@ test('every gap between the run\'s record and its round files names the gap and 
     ['missing node', (r) => { r.nodes = r.nodes.filter((n) => n.nodeId !== 'draft-r1'); }, 'node draft-r1 is missing'],
     ['failed node', (r) => { node(r.nodes, 'synthesize-r2').state = 'failed'; }, 'synthesize-r2 is failed, expected completed'],
     ['skipped node', (r) => { node(r.nodes, 'draft-r2').state = 'skipped'; }, 'draft-r2 is skipped, expected completed'],
+    ['node and its fresh twin both skipped', (r) => { node(r.nodes, 'grill-risk-r2').state = 'skipped'; }, 'grill-risk-r2 is skipped, expected completed'],
     ['round folder beyond the limit', (r) => { fs.cpSync(path.join(r.art, 'rounds/2'), path.join(r.art, 'rounds/3'), { recursive: true }); }, 'rounds/3 is beyond the limit of 2'],
     ['folder that is not a round', (r) => { fs.mkdirSync(path.join(r.art, 'rounds/x')); }, 'folder rounds/x is not a round number'],
     ['missing round folder', (r) => { fs.rmSync(path.join(r.art, 'rounds/1'), { recursive: true }); }, 'round 1 is missing'],

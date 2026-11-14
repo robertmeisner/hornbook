@@ -23,7 +23,7 @@ const [sub, ...rest] = args;
 let announcement;
 
 if (path.basename(process.argv[1] ?? '') === 'project' && sub === 'list') out({ projects: [] });
-else if (sub === 'runs') out({ runs: db.runs });
+else if (sub === 'runs') out({ runs: db.runs, total: db.runs.length });
 else if (sub === 'status') out({ runs: [] });
 else if (sub === 'get') out(db.details[rest[0]] ?? {});
 else if (sub === 'run') {
@@ -40,8 +40,33 @@ else if (sub === 'run') {
     db.n += 1;
     const id = `00000000-0000-4000-8000-${String(db.n).padStart(12, '0')}`;
     const wt = at(`wt-${db.n}`);
-    git(project, 'worktree', 'add', '-q', '-b', `${flag('--branch')}-${db.n}`, wt, flag('--from'));
+    const added = git(project, 'worktree', 'add', '-q', '-b', name === 'harness-task' ? flag('--branch') : `${flag('--branch')}-${db.n}`, wt, name === 'harness-task' ? `origin/${flag('--base')}` : flag('--from'));
+    if (added.status !== 0) throw Error(JSON.stringify({ args, error: added.stderr }));
     const [, target, reviewed] = message.match(/target=(\w+) reviewed=(\w+)/) ?? [];
+    if (name === 'harness-task') {
+      const baseline = git(wt, 'rev-parse', 'HEAD').stdout.trim();
+      fs.mkdirSync(path.join(wt, 'docs'), { recursive: true });
+      fs.writeFileSync(path.join(wt, 'docs/change.md'), 'small change\n');
+      git(wt, 'add', 'docs/change.md');
+      git(wt, 'commit', '-qm', 'small change');
+      const head = git(wt, 'rev-parse', 'HEAD').stdout.trim();
+      const tree = git(wt, 'rev-parse', 'HEAD^{tree}').stdout.trim();
+      const art = at(`arch/artifacts/runs/${id}`);
+      fs.mkdirSync(path.join(art, 'reviews'), { recursive: true });
+      const active = JSON.parse(fs.readFileSync(path.join(project, '.harness/active.json'), 'utf8'));
+      fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ run: id, workflow: name, branch: flag('--branch'), task: message, release: active.release, lockFingerprint: active.lockFingerprint, builder: active.builder, baseline }));
+      const context = message.match(/Task context: source "([^"]+)"/);
+      if (context) fs.copyFileSync(context[1], path.join(art, 'task-context.json'));
+      fs.writeFileSync(path.join(art, 'reviews/1.json'), JSON.stringify({ n: 1, head, tree, verdict: 'approve', findings: [] }));
+      const check = spawnSync(process.execPath, [path.join(project, '.harness/releases/test/check.cjs')], { cwd: wt, env, windowsHide: true });
+      fs.writeFileSync(path.join(art, 'checks.json'), JSON.stringify([{ name: 'test', exitCode: check.status }]));
+      const events = ['node_started', 'node_completed'].map(event_type => ({ workflow_run_id: id, event_type, step_name: 'review-r1', data: { attempt: { id: 'attempt-1' }, ...(event_type === 'node_completed' && { node_output: JSON.stringify({ verdict: 'approve', findings: [] }) }) } }));
+      const status = check.status === 0 ? 'completed' : 'failed';
+      const nodes = ['provenance', 'implement', 'verify', 'review-r1', 'final-gate'].map(nodeId => ({ nodeId, state: nodeId === 'verify' || nodeId === 'final-gate' ? status : 'completed', ...(nodeId === 'implement' && { sessionIds: ['implementation'] }), ...(nodeId === 'review-r1' && { sessionIds: ['review'], outputPreview: '{\"verdict\":\"approve\"}', execution: { attempt: { id: 'attempt-1' }, binding: { sessionOrigin: 'fresh' } } }) }));
+      db.runs.push({ id, workflow_name: name, status, user_message: message });
+      db.details[id] = { id, workflow_name: name, status, user_message: message, working_path: wt, checkout_baseline: { commit: baseline }, transcript_path: `${STATE.replaceAll('\\', '/')}/arch/logs/${id}.jsonl`, nodes, events };
+      return id;
+    }
     const art = at(`arch/artifacts/runs/${id}`);
     fs.mkdirSync(art, { recursive: true });
     // The run records the activation at its baseline, as the real provenance gate copies it from the release record.

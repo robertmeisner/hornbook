@@ -41,6 +41,7 @@ function artifacts({ id, loadedVersion, proposal, rounds = 2, findings = () => [
     add(`synthesize-r${n}`, 'completed');
     const roundFindings = findings(n);
     writeJson(path.join(at, 'synthesis.json'), { round: n, version, findings: roundFindings });
+    writeJson(path.join(at, 'questions.json'), { round: n, questions: roundFindings.filter((f) => f.kind === 'question').map(({ id, text }) => ({ id, text })) });
     add(`save-synthesis-r${n}`, 'completed',
       `round ${n}: ${material(roundFindings)} material finding(s)\nsave-synthesis round ${n} sha256 ${hash32(path.join(at, 'synthesis.json'))}`);
     add('refine-cycle-check-r' + n, 'completed', 'open');
@@ -107,6 +108,13 @@ test('an exhausted groom batch carries every round, the final proposal, one note
   assert.equal(recheck.subject, 'task');
   assert.deepEqual(recheck.findings, [{ id: 'S1', severity: 'should', text: 'still open' }]);
   assert.equal(recheck.actor.id, `archon:${RUN}:save-synthesis-r2`);
+});
+
+test('the final synthesis recheck leaves out the earlier findings it lists, which stay open on their own receipts', () => {
+  const p = fixtures.tasks(1);
+  const earlier = { id: 'F1', severity: 'should', text: 'carried', ref: 'receipts/DH-1/a-grill.json#F1' };
+  const { batch } = built(p, { findings: () => [{ id: 'S1', severity: 'should', text: 'still open' }, earlier] });
+  assert.deepEqual(batch.receipts.at(-1).findings, [{ id: 'S1', severity: 'should', text: 'still open' }]);
 });
 
 test('a settled groom batch still replaces the task and adds no note and no synthesis recheck', () => {

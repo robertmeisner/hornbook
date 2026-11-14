@@ -25,6 +25,9 @@ const nodes = (src) => ({
 });
 
 const SHARED = [
+  'retain the complete result and any command, session or cell handle',
+  'host continuation facility',
+  'pending alone is not failure or a reason to duplicate work',
   'a time or speed finding never justifies removing or weakening an assertion or a case',
   'make the test faster instead',
   'closest to your change',
@@ -77,7 +80,7 @@ test('each required phrase is reported when it is removed from its prompt', () =
 test('implement works from the approved task and distinguishes delivery verification', () => {
   const yaml = fs.readFileSync(YAML, 'utf8');
   const implement = nodes(yaml).implement;
-  for (const phrase of ['approved task', 'source requirements', 'External, historical and operator-only verification belongs to delivery', 'Do not assume an unknown source requirement is complete', 'coordinator block immediately']) assert.ok(implement.includes(phrase), phrase);
+  for (const phrase of ['approved task', 'source requirements', 'External, historical and operator-only verification belongs to delivery', 'Do not assume an unknown source requirement is complete', 'coordinator block even without a commit', 'first finish every part of the work that does not depend on it', 'A coordinator decision recorded in the run input', 'is never an ownership question']) assert.ok(implement.includes(phrase), phrase);
   assert.doesNotMatch(yaml, /criteria.json|commit sequence|design-review|design-gate/);
 });
 

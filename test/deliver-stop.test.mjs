@@ -4,55 +4,15 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { git, makeReady, setup, task } from './backlog-helpers.mjs';
-import { hashFile } from '../src/util.mjs';
+import { git, task } from './backlog-helpers.mjs';
+import { deliverProject, GATES } from './deliver-fixture.mjs';
 import { buildBatch } from '../src/archon.mjs';
-import { builderIdentity } from '../src/build.mjs';
-import { importHost } from '../src/host.mjs';
-import { installWorkflows, ledgerFiles, legacyWorkflow, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const GATES = ['provenance', 'verify', 'final-gate'];
 
 // A project with DH-1 and DH-2 claimed by codex:w1, and a fake Archon that prints one detail fixture.
 function project() {
-  const { project: p, root } = setup(2);
-  const home = path.join(root, 'home');
-  const plat = `${process.platform}-${process.arch}`;
-  const archon = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
-  fs.mkdirSync(path.dirname(archon), { recursive: true });
-  fs.copyFileSync(process.execPath, archon);
-  fs.mkdirSync(path.join(p, '.harness/releases/test'), { recursive: true });
-  fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test' }));
-  // The release copy holds the harness files the ledger names, as a build copies them, and its content hash is its folder's.
-  // A run that names this release is checked against it and against the baseline ledger, as an installed release is.
-  const relDir = path.join(p, '.harness/releases/test');
-  for (const f of git(p, 'ls-files', '.harness/bin').split('\n').filter(Boolean)) {
-    const dest = path.join(relDir, 'bin', f.slice('.harness/bin/'.length));
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.copyFileSync(path.join(p, f), dest);
-  }
-  const gates = { 'harness-task': GATES };
-  const facts = writeWorkflows(relDir, gates, { 'harness-task': legacyWorkflow(GATES) });
-  installWorkflows(p, relDir);
-  git(p, 'add', '-f', '.archon/workflows/harness/harness-task/harness-task.yaml');
-  const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
-  const lockFingerprint = writeLock(relDir, tools);
-  const content = releaseContent(relDir);
-  const builder = builderIdentity();
-  fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({ id: 'test', skills: {}, content, lockFingerprint, gates: facts.gates, sessions: facts.sessions, tools }));
-  fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test', content, lockFingerprint, builder }));
-  importHost(ROOT, builder, { HB_HOME: home });
-  // The task branches are cut from main, so main holds the active release and the run's surfaces are unchanged.
-  const preexisting = Object.fromEntries(git(p, 'ls-files', '.harness/bin').split('\n').map((f) => [f, hashFile(path.join(p, f))]));
-  fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: ledgerFiles(relDir), reused: {}, preexisting }));
-  git(p, 'add', '.harness/ledger.json', '.harness/active.json');
-  git(p, 'commit', '-qm', 'harness test');
-  git(p, 'push', '-q', 'origin', 'main');
-  for (const id of ['DH-1', 'DH-2']) {
-    makeReady(p, id);
-    task(p, ['claim', id], { as: 'codex:w1' });
-  }
+  const { project: p, root, home, lockFingerprint, builder } = deliverProject();
   const fixture = path.join(root, 'detail.json');
   const shim = path.join(root, 'archon-shim.cjs');
   fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) { if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } process.stdout.write(require('fs').readFileSync(${JSON.stringify(fixture)}, 'utf8')); process.exit(0); }`);

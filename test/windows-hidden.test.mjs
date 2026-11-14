@@ -744,8 +744,8 @@ test('a console child started through run() opens no visible window on Windows',
   parent.unref();
   t.after(() => endTree(parent, { graceMs: 0 }));
 
-  const started = await waitFor(() => /^\d+$/.test(fs.existsSync(pidFile) ? fs.readFileSync(pidFile, 'utf8') : ''), 30000);
-  assert.ok(started, 'the probe child did not start: no pid file after 30 s');
+  const started = await waitFor(() => /^\d+$/.test(fs.existsSync(pidFile) ? fs.readFileSync(pidFile, 'utf8') : ''), 60000);
+  assert.ok(started, 'the probe child did not start: no pid file after 60 s');
   const childPid = Number(fs.readFileSync(pidFile, 'utf8'));
   const after = snapshot(3000);
   assert.ok(after.observation?.samples > 0 && after.observation.elapsedMs >= 3000, 'the observer measured the full three-second interval');

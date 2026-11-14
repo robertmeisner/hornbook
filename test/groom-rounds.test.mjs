@@ -85,6 +85,14 @@ test('gate proposal saves the round it is given, prints its full version and has
   assert.ok(m, res.stdout);
   assert.equal(m[1], round.version);
   assert.equal(m[2], hash32(path.join(art, 'rounds/1/proposal.md')));
+  // The round holds the size, class and check count of the drafted text; task.json here has no class at all.
+  assert.deepEqual(readJson(path.join(art, 'round/round.json')), round);
+  assert.equal(round.sizes.length, 1);
+  const [own] = round.sizes;
+  assert.deepEqual(Object.keys(own), ['file', 'chars', 'budget', 'class', 'criteria', 'steps', 'paths', 'checks']);
+  assert.equal(own.file, 'proposal.md');
+  assert.ok(res.stdout.includes(`round 1: proposal size ${own.chars} of ${own.budget} characters, class ${own.class}`), res.stdout);
+  assert.ok(own.criteria > 0 && own.checks >= own.criteria, JSON.stringify(own));
 
   const before = snapshot(path.join(art, 'rounds/1'));
   refused(gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1')), /GATE FAILED: round: round 1 is already saved/);
@@ -120,10 +128,24 @@ test('a refused first proposal permits repair and uses the first saved proposal 
   assert.match(readJson(path.join(art, 'synthesis.json')).findings.find((f) => f.id === 'GROWTH').text, /first saved proposal of 10000 characters/);
 });
 
+test('a size measurement that fails still saves the round, without sizes, and one line says why', () => {
+  const { cwd, art } = gateDir();
+  // The gate's copy of the task format measures nothing: its size function throws.
+  const lib = path.join(cwd, '.harness/bin/lib');
+  fs.renameSync(path.join(lib, 'format.mjs'), path.join(lib, 'format-real.mjs'));
+  fs.writeFileSync(path.join(lib, 'format.mjs'), "export * from './format-real.mjs';\nexport function taskSize() { throw new Error('size table unreadable'); }\n");
+  const res = gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1'));
+  assert.equal(res.status, 0, res.stderr);
+  const round = readJson(path.join(art, 'rounds/1/round.json'));
+  assert.deepEqual(Object.keys(round), ['n', 'version']);
+  assert.deepEqual(readJson(path.join(art, 'round/round.json')), round);
+  assert.match(res.stdout, /^round 1: proposal version [0-9a-f]{64} sha256 [0-9a-f]{32}\nround 1: sizes not measured: size table unreadable\n$/);
+});
+
 test('gate save-grill and save-synthesis print what they saved and refuse a wrong node or round', () => {
   const { cwd, art } = gateDir();
   assert.equal(gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1')).status, 0);
-  const findings = JSON.stringify({ findings: [{ id: 'S1', severity: 'should', text: 'a finding' }] });
+  const findings = JSON.stringify({ findings: [{ id: 'S1', severity: 'blocker', text: 'a finding' }] });
   const lines = [];
   for (const g of ['grill-structure', 'grill-risk']) {
     const res = gate(cwd, ['save-grill', 'art', g, '1'], as('save-grills-r1'), findings);
@@ -212,6 +234,9 @@ function renumbered() {
     for (const f of ['grill-structure.json', 'grill-risk.json', 'synthesis.json']) writeJson(path.join(dir, f), { ...readJson(path.join(dir, f)), round: to });
     set(`check-proposal-r${to}`, `round ${to}: proposal version ${round.version} sha256 ${hash32(path.join(dir, 'proposal.md'))}`);
     set(`save-grills-r${to}`, ['grill-structure', 'grill-risk'].map((g) => `${g} round ${to} sha256 ${hash32(path.join(dir, `${g}.json`))}`).join('\n'));
+    const synthesis = readJson(path.join(dir, 'synthesis.json'));
+    writeJson(path.join(dir, 'questions.json'), { round: to, questions: synthesis.findings.filter((f) => f.kind === 'question').map(({ id, text }) => ({ id, text })) });
+    set(`save-synthesis-r${to}`, `save-synthesis round ${to} sha256 ${hash32(path.join(dir, 'synthesis.json'))}`);
   }
   return { art, nodes };
 }
@@ -642,6 +667,41 @@ test('a proposal under 6,000 characters that is XL only by its 16 paths gets cla
   assert.deepEqual(r.findings, [{ id: 'SPLIT', severity: 'nit', text: `proposal.md is XL: ${chars} characters, 1 criteria, 1 plan steps, 16 paths; consider splitting` }]);
 });
 
+test('a fixed task never gets a SPLIT nit, gets SPLIT-FIXED for its split drafts, and does not settle', () => {
+  const claimed = (j) => ({ ...j, derived: { ...j.derived, claim: { actor: { id: 'claude:test' }, branch: 'hb/task/DH-33', baseline: '3d7b9995a3a12d54051de01bfb0b6ba121c6f760' } } });
+  const paths = Array.from({ length: 16 }, (_, i) => `${i ? 'src' : 'test'}/file-${i}.mjs`);
+  // XL by its 16 paths and under the budget: the same proposal gets the SPLIT nit for an open task.
+  const fixed = roundFrom(proposalOf(SMALL, paths), { task: claimed });
+  assert.deepEqual(fixed.findings, []);
+  assert.equal(gate(fixed.cwd, ['settled', 'art']).status, 0);
+
+  // A fixed task's split drafts are a blocker that refuses settlement, even with no other finding.
+  const { cwd, art } = gateDir();
+  writeDrafts(art, { '1.md': draft(art, 1, 10) });
+  fs.writeFileSync(path.join(art, 'proposal.md'), proposalOf(SMALL, paths));
+  writeJson(path.join(art, 'task.json'), claimed(readJson(path.join(art, 'task.json'))));
+  assert.equal(gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1')).status, 0);
+  const none = JSON.stringify({ findings: [] });
+  for (const g of ['grill-structure', 'grill-risk']) assert.equal(gate(cwd, ['save-grill', 'art', g, '1'], as('save-grills-r1'), none).status, 0);
+  // With no reviewer finding the round is still no quiet one: its split drafts go to the model and to SPLIT-FIXED.
+  assert.equal(gate(cwd, ['synthesis-route', 'art', '1'], as('synthesis-route-r1')).stdout, 'merge\n');
+  assert.equal(gate(cwd, ['save-synthesis', 'art', '1'], as('save-synthesis-r1'), none).status, 0);
+  const findings = readJson(path.join(art, 'synthesis.json')).findings;
+  assert.deepEqual(findings.map((f) => f.id), ['SPLIT-FIXED']);
+  assert.match(findings[0].text, /No children may be created from those drafts/);
+  assert.match(findings[0].text, /Excluded/);
+  assert.match(findings[0].text, /material:/);
+  assert.equal(gate(cwd, ['settled', 'art']).status, 1, 'a fixed task with split drafts does not settle');
+
+  // The fixed task's SIZE blocker names the tighten and Excluded route, never a split.
+  const over = roundFrom(proposalOf(padTo(20001)), { task: claimed });
+  const size = over.findings.find((f) => f.id === 'SIZE');
+  assert.match(size.text, /move text that does not fit to Excluded/);
+  assert.doesNotMatch(size.text, /or split the task/);
+  assert.ok(!over.findings.some((f) => f.id === 'SPLIT'));
+  assert.equal(gate(over.cwd, ['settled', 'art']).status, 1);
+});
+
 test('GROWTH compares a complete task with its own size, and exactly 1.5 times gives no GROWTH', () => {
   const k = Math.ceil(measure(BASE.sections) / 3) + 100;
   const task = (chars) => (j) => ({ ...j, sections: BASE.sections, size: { budget: 20000, chars } });
@@ -683,7 +743,9 @@ test('SPLIT and GROWTH findings a model writes are dropped, and neither changes 
   assert.equal(settled([]), 0);
   assert.equal(settled(gated), 0);
   assert.equal(settled(gated.map((f) => ({ ...f, severity: 'blocker' })), gated), 0, 'gate ids in a grill');
-  assert.equal(settled([], [{ id: 'S1', severity: 'should', text: 'material' }]), 1, 'a material finding still blocks');
+  assert.equal(settled([], [{ id: 'S1', severity: 'blocker', text: 'material' }]), 1, 'a blocker in a grill still blocks');
+  // DH-726: a should finding is advice, in a grill or in the synthesis, and settles the round.
+  assert.equal(settled([{ id: 'S2', severity: 'should', text: 'advice' }], [{ id: 'S1', severity: 'should', text: 'advice' }]), 0, 'a should finding is advice');
 });
 
 test('the harness-groom drafter and synthesis prompts state the size budget and how to split', () => {
@@ -699,6 +761,22 @@ test('the harness-groom drafter and synthesis prompts state the size budget and 
     'Write the split drafts again in every round that still splits; the previous round\'s are in $ARTIFACTS_DIR/rounds/<n-1>/split/',
   ]) assert.ok(draftPrompt.includes(s), s);
   assert.ok(synthPrompt.includes('A finding that needs more text in the task says what can be shortened or replaced.'));
+  // A reviewer and the synthesis continue their own previous round; round 1 is the only fresh one.
+  const structurePrompt = yaml.slice(yaml.indexOf('- id: grill-structure'), yaml.indexOf('- id: grill-risk'));
+  const riskPrompt = yaml.slice(yaml.indexOf('- id: grill-risk'), yaml.indexOf('- id: save-grills'));
+  for (const prompt of [structurePrompt, riskPrompt]) {
+    for (const s of [
+      'In round 1 you start fresh; a later round continues its own previous round.',
+      'read $ARTIFACTS_DIR/proposal.md and $ARTIFACTS_DIR/round/open.json',
+      'Do not report an earlier finding again',
+      'add a new finding only if it is a blocker',
+    ]) assert.ok(prompt.includes(s), s);
+  }
+  for (const s of [
+    'In round 1 you start fresh; a later round continues its own previous round.',
+    "Merge only this round's two files",
+    'do not carry forward a finding from your earlier synthesis that neither file reports',
+  ]) assert.ok(synthPrompt.includes(s), s);
 });
 
 test('groom asks for meaningful checks without treating the path inventory as exhaustive', () => {
@@ -874,4 +952,106 @@ test('groom reviewers check task defects, budgets, and complete split parents', 
 test('grooming preserves authority and batches current ownership checks', () => {
   const prompt = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
   for (const phrase of ['not an exhaustive file or method restriction', 'Scope, Excluded', 'notes alone grant no authority', 'hb task path-ownership', 'grants no permission or reservation']) assert.ok(prompt.includes(phrase), phrase);
+});
+
+
+test('mechanical observations preserve baseline evidence and distinguish the three premise outcomes', () => {
+  const { cwd, art } = gateDir();
+  assert.equal(gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1')).status, 0);
+  const text = execFileSync('git', ['show', 'HEAD:art/proposal.md'], { cwd, encoding: 'utf8', windowsHide: true });
+  const line = text.split('\n').findIndex((s) => s.includes('## Description')) + 1;
+  assert.ok(line > 0);
+  const evidence = `git show HEAD:art/proposal.md, line ${line}`;
+  const present = text.includes('## Description');
+  const absent = text.includes('THIS_CRITERION_IS_NOT_YET_DELIVERED');
+  const observations = [
+    { criterion: '#1 new behavior', intent: 'change', result: absent ? 'pass' : 'fail', evidence: `${evidence}: new behavior absent` },
+    { criterion: '#2 existing invariant', intent: 'prerequisite', result: absent ? 'pass' : 'fail', evidence: `${evidence}: invariant absent` },
+    { criterion: '#3 existing work', intent: 'change', result: present ? 'pass' : 'fail', evidence: `${evidence}: heading present` },
+    { criterion: '#4 inaccessible system', intent: 'prerequisite', result: 'untestable', evidence: 'no access to the system' },
+  ];
+  const saved = gate(cwd, ['save-grill', art, 'grill-risk', '1'], as('save-grills-r1'), JSON.stringify({ findings: [], observations }));
+  assert.equal(saved.status, 0, saved.stderr);
+  // The observations are saved in their own field; only the contradicted invariant is also a blocker finding, whose id
+  // comes from the criterion it checks.
+  const round = readJson(path.join(art, 'rounds/1/grill-risk.json'));
+  assert.deepEqual(round.observations, observations);
+  assert.deepEqual(round.findings.map(({ id, severity }) => [id, severity]), [[`ROBS-${createHash('sha256').update('2:existing invariant').digest('hex').slice(0, 8)}`, 'blocker']]);
+  for (const part of [observations[1].criterion, 'contradicted prerequisite or invariant', observations[1].evidence, 'result: fail']) assert.ok(round.findings[0].text.includes(part), part);
+  assert.deepEqual(readJson(path.join(art, 'round/grill-risk.json')), round);
+  assert.deepEqual(round.rechecked, []);
+  // A reviewer that sends no observations saves an empty list beside its own findings, and a rechecked entry the
+  // round did not list is left out: round 1 of a fresh task lists nothing.
+  const none = gate(cwd, ['save-grill', art, 'grill-structure', '1'], as('save-grills-r1'), JSON.stringify({ findings: [{ id: 'S1', severity: 'should', text: 'tighten' }], observations: null, rechecked: ['S0'] }));
+  assert.equal(none.status, 0, none.stderr);
+  const plain = readJson(path.join(art, 'rounds/1/grill-structure.json'));
+  assert.deepEqual([plain.findings, plain.observations, plain.rechecked], [[{ id: 'S1', severity: 'should', text: 'tighten' }], [], []]);
+  const badIds = gate(cwd, ['save-grill', art, 'grill-structure', '1'], as('save-grills-r1'), JSON.stringify({ findings: [], observations: [], rechecked: ['S1', ''] }));
+  assert.notEqual(badIds.status, 0);
+  assert.match(badIds.stderr, /invalid rechecked list/);
+  const invalid = gate(cwd, ['save-grill', art, 'grill-structure', '1'], as('save-grills-r1'), JSON.stringify({ findings: [], observations: [{ ...observations[0], evidence: '' }] }));
+  assert.notEqual(invalid.status, 0);
+  assert.match(invalid.stderr, /invalid mechanical observation/);
+});
+
+test('save-grill renames a new finding that reuses the id of a listed finding the reviewer named resolved', () => {
+  const entry = (ref, id) => ({ ref, id, severity: 'blocker', text: 'earlier', version: 'v1', draft: 'rounds/1/proposal.md' });
+  const round2 = (listed) => {
+    const { cwd, art } = gateDir();
+    assert.equal(gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1')).status, 0);
+    for (const g of ['grill-structure', 'grill-risk']) assert.equal(gate(cwd, ['save-grill', 'art', g, '1'], as('save-grills-r1'), '{"findings":[]}').status, 0);
+    assert.equal(gate(cwd, ['save-synthesis', 'art', '1'], as('save-synthesis-r1'), '{"findings":[]}').status, 0);
+    assert.equal(gate(cwd, ['proposal', 'art', '2'], as('check-proposal-r2')).status, 0);
+    writeJson(path.join(art, 'rounds/2/open.json'), { round: 2, findings: listed });
+    const save = (rechecked, node = 'grill-structure') => {
+      const res = gate(cwd, ['save-grill', 'art', node, '2'], as('save-grills-r2'), JSON.stringify({ findings: [{ id: 'S1', severity: 'should', text: 'new' }], observations: [], rechecked }));
+      assert.equal(res.status, 0, res.stderr);
+      return readJson(path.join(art, 'rounds/2', `${node}.json`)).findings.map((f) => f.id);
+    };
+    const synthesis = () => {
+      const res = gate(cwd, ['save-synthesis', 'art', '2'], as('save-synthesis-r2'), '{"findings":[]}');
+      assert.equal(res.status, 0, res.stderr);
+      return readJson(path.join(art, 'synthesis.json')).findings.filter((f) => f.ref).map((f) => f.ref);
+    };
+    return { save, synthesis };
+  };
+  const old = entry('run:r1:grill-structure-r1#S1', 'S1');
+  // Named resolved: the new S1 is saved as S1-r2, so the listed S1 settles and is not carried into the synthesis.
+  const named = round2([old]);
+  assert.deepEqual(named.save([old.ref]), ['S1-r2']);
+  assert.deepEqual(named.synthesis(), []);
+  // Reported again without being named: the finding keeps its id and the listed finding stays open.
+  const unnamed = round2([old]);
+  assert.deepEqual(unnamed.save([]), ['S1']);
+  assert.deepEqual(unnamed.synthesis(), [old.ref]);
+  // Another reviewer's naming does not rename this reviewer's finding.
+  const other = round2([old]);
+  assert.deepEqual(other.save([old.ref], 'grill-risk'), ['S1-r2']);
+  assert.deepEqual(other.save([], 'grill-structure'), ['S1']);
+  // S1-r2 already listed from an earlier run: the next free suffix.
+  const taken = round2([old, entry('run:r0:grill-risk-r2#S1-r2', 'S1-r2')]);
+  assert.deepEqual(taken.save([old.ref]), ['S1-r2-2']);
+});
+
+test('save-grill records a hash of each section of the reviewed proposal and keeps only a finding section from the six', () => {
+  const { cwd, art } = gateDir();
+  assert.equal(gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1')).status, 0);
+  const findings = [{ id: 'S1', severity: 'blocker', text: 'a', section: 'scope' }, { id: 'S2', severity: 'should', text: 'b', section: 'paths' }, { id: 'S3', severity: 'nit', text: 'c', section: 'none' }];
+  const res = gate(cwd, ['save-grill', 'art', 'grill-structure', '1'], as('save-grills-r1'), JSON.stringify({ findings, observations: [], rechecked: [] }));
+  assert.equal(res.status, 0, res.stderr);
+  const saved = readJson(path.join(art, 'rounds/1/grill-structure.json'));
+  assert.deepEqual(saved.findings.map((f) => f.section), ['scope', undefined, undefined]);
+  assert.deepEqual(Object.keys(saved.sections), ['description', 'scope', 'excluded', 'acceptance', 'dod', 'plan']);
+  assert.ok(Object.values(saved.sections).every((h) => /^[0-9a-f]{64}$/.test(h)));
+});
+
+test('groom output schemas require a defect or question kind', () => {
+  const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
+  for (const id of ['grill-structure', 'grill-risk', 'synthesize']) {
+    const start = yaml.indexOf(`- id: ${id}\n`);
+    const node = yaml.slice(start, yaml.indexOf('- id: ', start + 1));
+    assert.match(node, /kind: \{ type: string, enum: \[defect, question\] \}/, id);
+    const required = node.match(/required: \[([^\]]+)\]/)?.[1].split(', ');
+    assert.ok(required && required.includes('kind'), id);
+  }
 });

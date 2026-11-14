@@ -64,7 +64,7 @@ describe('deferred findings', () => {
   test('stay blocking at READY, VERIFY and the integration recheck until accepted or rejected', () => {
     const { project: p } = fixtures.tasks(1);
     const defer = (f) => ({ disposition: 'deferred', reason: 'needs the owner', evidence: [`evidence/${f.receipt}`] });
-    grill(p, [{ id: 'F1', severity: 'should', text: 'a' }]);
+    grill(p, [{ id: 'F1', severity: 'blocker', text: 'a' }]);
     confirm(p, propose(p, 'task', 'defer-task', defer), 'claude:coord');
     assert.match(task(p, ['ready', 'DH-1', '--channel', 'chat: go'], { as: 'human:robert', fail: true }), /DH-1 is not READY: unadjudicated material findings: .*#F1 \(deferred\)/);
     assert.match(gate(p, 'DH-1', 'READY').reasons.join(), /unadjudicated material findings: .*#F1 \(deferred\)/);

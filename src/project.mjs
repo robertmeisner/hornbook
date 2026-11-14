@@ -1,8 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { guardActivation } from './activation.mjs';
 import { GUIDE_DIR } from './guide.mjs';
 import { toolInstalled, toolPath } from './tools.mjs';
 import { HARNESS_GITIGNORE, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson } from './util.mjs';
+import { builderIdentity, builderRoot, compareHb, hbId } from './identity.mjs';
+
+// The hb that activates: version, code fingerprint, commit and source; null when it cannot be told (a copy without
+// package.json).
+const activatingHb = () => { try { const { version, fingerprint, revision, source, sourceContent } = builderIdentity(); return { version, fingerprint, revision, source, sourceContent }; } catch { return null; } };
 
 const stateDir = (p) => path.join(p, '.harness');
 const releasesDir = (p) => path.join(stateDir(p), 'releases');
@@ -108,13 +114,13 @@ function applyCodexConfig(project, policy, skipped) {
   const text = exists(file) ? fs.readFileSync(file, 'utf8') : '';
   const body = stripBlock(text);
   if (/^\s*developer_instructions\s*=/m.test(body)) {
-    skipped.push('.codex/config.toml already sets developer_instructions; policy not added');
+    skipped.push(SKIP_DEV_INSTRUCTIONS);
     return null;
   }
   // Root keys must precede any TOML table, so the block goes first.
   const block = `${BLOCK_START}\ndeveloper_instructions = ${JSON.stringify(policy)}\n${BLOCK_END}\n`;
   if (git(project, 'ls-files', '--error-unmatch', '.codex/config.toml').ok) {
-    skipped.push('.codex/config.toml is tracked; policy not added');
+    skipped.push(SKIP_CONFIG_TRACKED);
     return null;
   }
   writeFile(file, block + body);
@@ -131,12 +137,12 @@ function applyCodexHook(project, command, skipped) {
   const file = path.join(project, '.codex/hooks.json');
   const rel = '.codex/hooks.json';
   if (git(project, 'ls-files', '--error-unmatch', rel).ok) {
-    skipped.push(`${rel} is tracked; machine-local RTK hook not added`);
+    skipped.push(SKIP_HOOK_TRACKED);
     return null;
   }
   const existed = exists(file);
   let data;
-  try { data = readJson(file, { hooks: {} }); } catch { skipped.push(`${rel} is invalid JSON; hook not added`); return null; }
+  try { data = readJson(file, { hooks: {} }); } catch { skipped.push(SKIP_HOOK_JSON); return null; }
   data.hooks ??= {};
   data.hooks.PreToolUse ??= [];
   const hook = { matcher: 'Bash', hooks: [{ type: 'command', command }] };
@@ -193,6 +199,16 @@ function revertEntries(project, entries, warnings, skipHook = false) {
   }
 }
 
+// The project's own, tracked .codex/hooks.json: null when the file is not tracked, otherwise whether it already runs RTK
+// for Bash commands. hb never writes a tracked file, so there the entry is the project's to add and keep (DH-627).
+export function trackedCodexHook(project) {
+  if (!git(project, 'ls-files', '--error-unmatch', '.codex/hooks.json').ok) return null;
+  try {
+    const groups = readJson(path.join(project, '.codex/hooks.json'))?.hooks?.PreToolUse;
+    return { present: Array.isArray(groups) && groups.some((g) => g?.matcher === 'Bash' && (g.hooks ?? []).some((h) => h?.type === 'command' && /\brtk(\.exe)?"?\s+hook codex\b/.test(String(h.command ?? '')))) };
+  } catch { return { present: false }; }
+}
+
 function hookInvalid(project) {
   const file = path.join(project, '.codex/hooks.json');
   if (!exists(file)) return false;
@@ -207,10 +223,47 @@ function hookInvalid(project) {
   } catch { return true; }
 }
 
+// A recorded skip is a receipt, not a fact: it is reported only while its cause is still true. The file skips are
+// recomputed from the current files; the RTK skip holds while RTK is missing or its hook is not recorded. A skip this
+// release does not know (an entry kind it no longer handles) is replayed as recorded.
+const SKIP_DEV_INSTRUCTIONS = '.codex/config.toml already sets developer_instructions; policy not added';
+const SKIP_CONFIG_TRACKED = '.codex/config.toml is tracked; policy not added';
+const SKIP_HOOK_TRACKED = '.codex/hooks.json is tracked; machine-local RTK hook not added';
+const SKIP_HOOK_JSON = '.codex/hooks.json is invalid JSON; hook not added';
+const SKIP_HOOK_SHAPE = '.codex/hooks.json is invalid JSON or has invalid shape; hook not added';
+const RTK_SKIP = 'RTK tool not installed; Codex hook not added (run hb tools)';
+const FILE_SKIPS = new Set([SKIP_DEV_INSTRUCTIONS, SKIP_CONFIG_TRACKED, SKIP_HOOK_TRACKED, SKIP_HOOK_JSON, SKIP_HOOK_SHAPE]);
+
+// One plain action per skip above; a skip recorded by another release has none and is printed alone.
+const SKIP_ADVICE = new Map([
+  [SKIP_DEV_INSTRUCTIONS, 'Add the hb policy to your developer_instructions yourself, or leave it as it is.'],
+  [SKIP_CONFIG_TRACKED, 'Untrack .codex/config.toml and run hb sync, or add the hb policy to it yourself.'],
+  [SKIP_HOOK_TRACKED, 'Untrack .codex/hooks.json and run hb sync, or add the RTK hook to it yourself.'],
+  [SKIP_HOOK_JSON, 'Repair .codex/hooks.json, then run hb sync.'],
+  [SKIP_HOOK_SHAPE, 'Repair .codex/hooks.json, then run hb sync.'],
+  [RTK_SKIP, 'Run hb tools, then hb sync.'],
+]);
+export const skipAdvice = (skip) => SKIP_ADVICE.get(skip);
+
+export function liveSkips(project, release, local = readLocal(project)) {
+  const live = new Set();
+  const config = path.join(project, '.codex/config.toml');
+  if (exists(config) && /^\s*developer_instructions\s*=/m.test(stripBlock(fs.readFileSync(config, 'utf8')))) live.add(SKIP_DEV_INSTRUCTIONS);
+  if (git(project, 'ls-files', '--error-unmatch', '.codex/config.toml').ok) live.add(SKIP_CONFIG_TRACKED);
+  // A tracked file that already holds the RTK entry has nothing left to report.
+  if (trackedCodexHook(project)?.present === false) live.add(SKIP_HOOK_TRACKED);
+  if (hookInvalid(project)) { live.add(SKIP_HOOK_JSON); live.add(SKIP_HOOK_SHAPE); }
+  const rtk = release?.tools?.rtk;
+  return (local.skipped ?? []).filter((skip) => {
+    if (skip === RTK_SKIP) return Boolean(rtk) && (!toolInstalled('rtk', rtk) || !local.entries.some((e) => e.kind === 'codex-hook'));
+    return FILE_SKIPS.has(skip) ? live.has(skip) : true;
+  });
+}
+
 function applyLocal(project, release, dir, skipHook = hookInvalid(project)) {
   const recorded = readLocal(project).entries;
   revertEntries(project, recorded, [], skipHook);
-  const skipped = skipHook ? ['.codex/hooks.json is invalid JSON or has invalid shape; hook not added'] : [];
+  const skipped = skipHook ? [SKIP_HOOK_SHAPE] : [];
   // A hook left in an unreadable file stays recorded so a later sync can still remove it.
   const entries = skipHook ? recorded.filter((e) => e.kind === 'codex-hook') : [];
   if (release.agents.includes('codex')) {
@@ -221,7 +274,7 @@ function applyLocal(project, release, dir, skipHook = hookInvalid(project)) {
     if (skipHook) { /* preserve malformed user file */ } else if (rtk && toolInstalled('rtk', rtk)) {
       const hook = applyCodexHook(project, `"${toolPath('rtk', rtk).replaceAll('\\', '/')}" hook codex`, skipped);
       if (hook) entries.push(hook);
-    } else if (rtk) skipped.push('RTK tool not installed; Codex hook not added (run hb tools)');
+    } else if (rtk) skipped.push(RTK_SKIP);
   }
 
   setGitExclude(project, '**/.harness/local.json', true);
@@ -321,10 +374,20 @@ export function ledgerProblems(release, dir, ledger) {
   return [...out];
 }
 
-export function activate(project, id, { force = false, action = 'activate' } = {}) {
+// Every activating command (apply, upgrade, install, activate, rollback) ends here, so the run guard is made here and
+// no option skips it; ignoreUnreadableRuns passes only a run list that could not be read, and is recorded.
+export function activate(project, id, { force = false, action = 'activate', ignoreUnreadableRuns = false } = {}) {
   const found = readRelease(project, id);
   if (found.missing) throw new Error(`release ${id} is not installed in ${project}`);
   if (found.mismatch) throw new Error('release content hash mismatch');
+  // An hb older than the one that built the release would record itself as its activator and so pass the release check
+  // with skills, workflows and a task script it does not know: refused, with the way to the newer hb.
+  const by = activatingHb();
+  if (by && compareHb(by, found.release.builder) === 'older') {
+    const how = exists(path.join(builderRoot, '.git')) ? `git -C ${builderRoot} pull, then npm install -g ${builderRoot}` : `install the newer hornbook where this one comes from (${builderRoot})`;
+    throw new Error(`release ${id} was built by hb ${hbId(found.release.builder)}, which is newer than this hb ${hbId(by)}; nothing was written. Update hb itself first (${how}; hb --version checks it), then run this again`);
+  }
+  const unreadRuns = guardActivation(project, { ignoreUnreadableRuns });
   const { release, dir } = found;
   const ledger = readLedger(project);
   const { files: desired, reused } = desiredFiles(release, dir);
@@ -339,6 +402,20 @@ export function activate(project, id, { force = false, action = 'activate' } = {
   for (const [rel, src] of desired) if (!preexisting[rel]) writes[rel] = [...new Set([...[writes[rel] ?? []].flat(), hashFile(src)])];
   writeJson(pendingFile(project), { target: id, from: active.release, action, files: writes });
   writeFile(path.join(stateDir(project), '.gitignore'), HARNESS_GITIGNORE);
+  // --force replaces edited harness files and removes edited stale ones: keep each edited version first, machine-local
+  // under .harness/replaced/ (ignored), so a person can get an edit back. Unedited files hold nothing to lose.
+  const lastWritten = (rel) => [ledger.files[rel], ...[prior?.files?.[rel] ?? []].flat()];
+  const edited = (rel) => exists(path.join(project, rel)) && !lastWritten(rel).includes(hashFile(path.join(project, rel)));
+  // Owned through the ledger or through an interrupted activation's pending record: either way, an edit is kept first.
+  const forced = { replaced: [...desired.keys()].filter((rel) => (ledger.files[rel] || prior?.files?.[rel]) && !adopt.has(rel) && edited(rel)), removed: stale.filter(edited) };
+  let kept = null;
+  if (forced.replaced.length || forced.removed.length) {
+    kept = path.join(stateDir(project), 'replaced', new Date().toISOString().replace(/[:.]/g, '-'));
+    for (const rel of [...forced.replaced, ...forced.removed]) {
+      fs.mkdirSync(path.dirname(path.join(kept, rel)), { recursive: true });
+      fs.copyFileSync(path.join(project, rel), path.join(kept, rel));
+    }
+  }
   for (const rel of stale) {
     fs.rmSync(path.join(project, rel));
     pruneEmptyDirs(project, rel);
@@ -355,11 +432,20 @@ export function activate(project, id, { force = false, action = 'activate' } = {
   const { skipped } = applyLocal(project, release, dir, skipHook);
 
   writeJson(ledgerFile(project), { release: id, files: owned, preexisting, reused });
-  const history = [...active.history, { release: id, action, from: active.release, at: new Date().toISOString(), ...(release.backlog ? { scriptHash: release.backlog.scriptHash } : {}) }];
-  writeJson(activeFile(project), { release: id, content: release.content, lockFingerprint: release.lockFingerprint, builder: release.builder, previous: active.release === id ? active.previous ?? null : active.release, history });
+  const history = [...active.history, { release: id, action, from: active.release, at: new Date().toISOString(), ...(release.backlog ? { scriptHash: release.backlog.scriptHash } : {}), ...(unreadRuns && { unreadableRuns: unreadRuns }) }];
+  // activatedBy: the hb that made this release active. A rollback activates an older release on purpose; the release
+  // gate takes the hb that did it as current, so the project's own recovery step does not lock the project.
+  writeJson(activeFile(project), { release: id, content: release.content, lockFingerprint: release.lockFingerprint, builder: release.builder, ...(by && { activatedBy: by }), previous: active.release === id ? active.previous ?? null : active.release, history });
   fs.rmSync(pendingFile(project));
-  return { id, written: desired.size - adopt.size, adopted: adopt.size, removed: stale.length, reused: Object.keys(reused).length, skipped, ignored: ignoredPaths(project, Object.keys(owned)) };
+  return { id, written: desired.size - adopt.size, adopted: adopt.size, removed: stale.length, reused: Object.keys(reused).length, skipped, ignored: ignoredPaths(project, Object.keys(owned)),
+    forced: kept ? { kept: path.relative(project, kept).replaceAll('\\', '/'), ...forced } : null };
 }
+
+// What --force did to edited harness files, for the person: each path replaced or removed, and where the edits are kept.
+export const forcedLines = (forced) => (forced ? [
+  `--force replaced ${forced.replaced.length} and removed ${forced.removed.length} edited harness file(s); your versions are kept in ${forced.kept}:`,
+  ...forced.replaced.map((rel) => `  replaced ${rel}`), ...forced.removed.map((rel) => `  removed ${rel}`),
+] : []);
 
 // Worktrees hold tracked files only, so ignored surfaces would be missing from runs.
 function ignoredPaths(project, rels) {
@@ -368,7 +454,7 @@ function ignoredPaths(project, rels) {
   return roots.filter((r) => git(project, 'check-ignore', '-q', `${r}/x`).ok);
 }
 
-export function install(project, releaseDir, { activateNow = true, force = false } = {}) {
+export function install(project, releaseDir, { activateNow = true, force = false, ignoreUnreadableRuns = false } = {}) {
   const release = readJson(path.join(releaseDir, 'release.json'));
   const dest = releasePath(project, release.id);
   if (exists(dest)) {
@@ -381,17 +467,21 @@ export function install(project, releaseDir, { activateNow = true, force = false
   if (!activateNow) return { id: release.id, activated: false };
   const current = readActive(project).release;
   if (current === release.id && verify(project).length === 0) {
-    if (!readRelease(project, release.id).release) throw new Error('release content hash mismatch');
+    const found = readRelease(project, release.id);
+    if (!found.release) throw new Error('release content hash mismatch');
+    // Re-activating the same release is a no-op for project files, but not for the machine-local entries: a tool
+    // installed since the last activation (hb tools) must get its hook now, and an old skip must stop being reported.
+    applyLocal(project, found.release, found.dir);
     return { id: release.id, activated: true, noop: true };
   }
-  return { ...activate(project, release.id, { force }), activated: true };
+  return { ...activate(project, release.id, { force, ignoreUnreadableRuns }), activated: true };
 }
 
-export function rollback(project, { to, force = false } = {}) {
+export function rollback(project, { to, force = false, ignoreUnreadableRuns = false } = {}) {
   const active = readActive(project);
   const target = to ?? active.previous;
   if (!target) throw new Error('no previous release recorded');
-  return activate(project, target, { force, action: 'rollback' });
+  return activate(project, target, { force, action: 'rollback', ignoreUnreadableRuns });
 }
 
 export function uninstall(project) {

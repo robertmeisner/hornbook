@@ -5,7 +5,23 @@ import { readJson } from './util.mjs';
 
 // From Archon's record for dev-harness on 2026-11-04: the largest run $16.59 and 29.3M tokens, the largest capped step
 // $3.17, the heaviest day at least $272.68 and 348.6M tokens. Run limits about 2x, stepUsd about 3x, day limits 3-4x.
-export const DEFAULT_LIMITS = { runUsd: 30, runTokens: 60000000, stepUsd: 10, dayUsd: 1000, dayTokens: 1500000000 };
+// 2026-11-11 (owner decision): the token limits were raised, a run from 60M to 400M and a day from 1.5B to 4B. Tokens here are input plus output and
+// input holds the cache reads in full; an implement step that works through a whole task in one run re-reads its
+// context from the cache on every call (a consumer run: 137M tokens, 99.6% of them cache reads, stopped after its work
+// was done). The money limits are unchanged and stay the bound on spend. Since DH-655 the run's token limit counts a
+// cache read at CACHE_READ_WEIGHT, so that run would have counted about 14M; the day's token limit counts raw tokens.
+export const DEFAULT_LIMITS = { runUsd: 30, runTokens: 400000000, stepUsd: 10, dayUsd: 1000, dayTokens: 4000000000 };
+// What one token read from the cache counts toward a run's token limit. The providers in use bill a cache read at
+// about a tenth of fresh input, so a tenth keeps that limit in step with what a run costs.
+export const CACHE_READ_WEIGHT = 0.1;
+
+// The tokens the run limit counts: input plus output, with the cache reads inside the input at their weight. A cache count
+// that is absent or impossible (negative, or above the input) is not trusted, and the whole input counts.
+export function weighedTokens(input, cacheRead, output) {
+  const all = Number(input) || 0;
+  const cached = Number.isFinite(cacheRead) && cacheRead > 0 && cacheRead <= all ? cacheRead : 0;
+  return Math.round(all - cached + cached * CACHE_READ_WEIGHT + (Number(output) || 0));
+}
 export const LIMITS_FILE = 'archon/harness/.shared/limits.json';
 
 // The defaults with a project's own limits on top; every message names the key.
@@ -53,8 +69,20 @@ export function runSpend(detail) {
   return spend;
 }
 
+// The tokens of one run as its token limit counts them: the AI nodes runSpend counts, each weighed by its cache reads.
+// runSpend's own tokens stay raw, and so do the records that carry them.
+export function weighedRunTokens(detail) {
+  let sum = 0;
+  for (const n of detail?.nodes ?? []) {
+    const t = AI.has(n.execution?.node?.kind) ? n.execution.spend?.tokens : null;
+    if (t?.source === 'provider') sum += weighedTokens(t.value?.input, t.value?.cacheRead, t.value?.output);
+  }
+  return sum;
+}
+
 // This project's runs that started on the local calendar day of now. A run with recorded totals uses them; any other
 // run (running, cancelled, failed early) is summed from its nodes. A scope fallback lists other projects' runs: none count.
+// The day counts raw tokens: its limit is not weighed.
 export function daySpend(listing, getDetail, now = new Date()) {
   const day = { usd: 0, tokens: 0, runs: 0 };
   if (listing?.scopeFallback) return day;
@@ -79,15 +107,52 @@ const usd = (x) => `$${x.toFixed(2)}`;
 const tokens = (x) => String(Math.round(x));
 
 // The reason a run must stop, or null. A limit is reached at >=; the day limits count today's earlier runs too.
-export function overLimit({ run, dayBefore = { usd: 0, tokens: 0 } }, limits, { day = true } = {}) {
+// `weighed` is the run's weighedRunTokens: the run's token limit counts it when the caller gives it, and says so when
+// it differs from the raw count. The day's limits always count raw tokens.
+export function overLimit({ run, dayBefore = { usd: 0, tokens: 0 }, weighed }, limits, { day = true } = {}) {
   const after = run.last ? ` after step ${run.last}` : '';
   if (run.usd >= limits.runUsd) return `run limit ${usd(run.usd)} of ${usd(limits.runUsd)} reached${after}`;
-  if (run.tokens >= limits.runTokens) return `run limit ${tokens(run.tokens)} of ${tokens(limits.runTokens)} tokens reached${after}`;
+  const counted = weighed ?? run.tokens;
+  if (counted >= limits.runTokens) return `run limit ${tokens(counted)} of ${tokens(limits.runTokens)} tokens reached${after}${counted === run.tokens ? '' : ` (cache reads count ${CACHE_READ_WEIGHT}; ${tokens(run.tokens)} tokens in all)`}`;
   if (!day) return null;
   const u = dayBefore.usd + run.usd;
   const t = dayBefore.tokens + run.tokens;
   if (u >= limits.dayUsd) return `daily limit ${usd(u)} of ${usd(limits.dayUsd)} reached${after}`;
   if (t >= limits.dayTokens) return `daily limit ${tokens(t)} of ${tokens(limits.dayTokens)} tokens reached${after}`;
+  return null;
+}
+
+// An AI step Archon does not cap: a loop (Archon 0.13.2 ignores maxBudgetUsd there) or a step on a provider known not to be
+// Claude. A provider Archon does not report counts as capped.
+const provider = (n) => n.execution?.binding?.provider;
+const uncapped = (n) => AI.has(n.execution?.node?.kind) && (n.execution.node.kind === 'loop' || (!!provider(n) && provider(n) !== 'claude'));
+// The one step a run over its limit may still finish: a Claude agent step whose id, without its -r<n> suffix, is review.
+const allowedReview = (n) => n.execution?.node?.kind === 'agent' && provider(n) === 'claude' && n.nodeId.replace(/-r\d+$/, '') === 'review';
+
+// DH-740: the reason a run must stop (or, final, is blocked), or null; the one decision the foreground wait, the detached
+// supervisor and the final check share. It is overLimit's answer, except a harness-task run that the uncapped steps carried over
+// its run limit (its capped steps alone are under it, no day limit is reached) lets a running review finish and is stopped
+// when any other AI step runs, or when the allowed reviews' own spend reaches stepUsd while an AI step runs. Bash steps are never stopped.
+export function spendStop({ workflow, detail, dayBefore, limits, final = false }) {
+  const spend = runSpend(detail);
+  const weighed = weighedRunTokens(detail);
+  const full = overLimit({ run: spend, dayBefore, weighed }, limits, { day: !final });
+  if (!full || workflow !== 'harness-task') return full;
+  const runOnly = overLimit({ run: spend, weighed }, limits, { day: false });
+  const dayOver = !final && overLimit({ run: spend, dayBefore, weighed }, { ...limits, runUsd: Infinity, runTokens: Infinity });
+  if (!runOnly || dayOver) return full;
+  const nodes = detail.nodes ?? [];
+  const capped = { nodes: nodes.filter((n) => !uncapped(n)) };
+  if (overLimit({ run: runSpend(capped), weighed: weighedRunTokens(capped) }, limits, { day: false })) return full;
+  const carrier = runSpend({ nodes: nodes.filter(uncapped) }).last ?? spend.last;
+  const reason = overLimit({ run: { ...spend, last: carrier }, weighed }, limits, { day: false });
+  const reviews = nodes.filter(allowedReview);
+  if (final) return reviews.length ? `${reason}; the review was allowed to finish` : full;
+  const running = nodes.filter((n) => AI.has(n.execution?.node?.kind) && n.state === 'running');
+  const refused = running.find((n) => !allowedReview(n));
+  if (refused) return `${reason}; step ${refused.nodeId} is not allowed to start while over the limit, only a review may finish`;
+  const reviewUsd = reviews.reduce((sum, n) => sum + (spend.nodes[n.nodeId]?.usd ?? 0), 0);
+  if (running.length && reviewUsd >= limits.stepUsd) return `${reason}; the allowed review steps spent ${usd(reviewUsd)}, reaching the ${usd(limits.stepUsd)} step limit`;
   return null;
 }
 
@@ -110,3 +175,13 @@ export function capStop(nodes) {
 }
 
 export const spendLine = (day, limits) => `spend today ${usd(day.usd)} of ${usd(limits.dayUsd)}, ${tokens(day.tokens)} of ${tokens(limits.dayTokens)} tokens, ${day.runs} runs`;
+
+// DH-741: what the next build run does with a task branch that already holds commits, as the implement step and the
+// workflow order really run: implement first (it continues from the commits and adds only what the criteria still lack),
+// then the checks and the independent review on those commits.
+export const ON_BRANCH = 'the new run keeps the commits already on the task branch: its implement step continues from them and adds only what the criteria still lack, then the checks and the independent review run on them; it does not build the task again from scratch';
+
+// The one line for a run stopped at a spend limit, and the next step after it; null for any other run.
+export const stopNotice = (r) => (r.stopped ? `hb: run ${r.run} stopped at a spend limit; this is a spend stop, not an error in the code: ${r.stopped}` : null);
+export const stopNext = (r, actor) => (r.stopped && r.workflow === 'harness-task'
+  ? `next: after the limit is raised, hb run harness-task --task ${r.recorded?.task ?? '<id>'} --as ${actor ?? '<you>'}; ${ON_BRANCH}` : null);

@@ -8,7 +8,7 @@
     "effort": "high",
     "workflowSkills": ["ds-blueprint", "ds-principles", "ds-blast-radius", "ds-explain", "ponytail", "hb-testing"]
   },
-  "improvement": { "retrospective": "blocked-only", "file_to": "project" },
+  "improvement": { "retrospective": "blocked-only", "file_to": "split", "suggestions": "keep" },
   "checks": {},
   "testBudget": { "suiteSeconds": 240, "fileSeconds": null },
   "components": {
@@ -66,9 +66,10 @@
     },
     "core": { "kind": "plugin", "source": { "type": "local", "path": "../../components/core" } },
     "read-guard": { "kind": "plugin", "source": { "type": "local", "path": "../../components/read-guard" } },
+    "shell-guard": { "kind": "plugin", "enabled": false, "source": { "type": "local", "path": "../../components/shell-guard" } },
     "policy": { "kind": "policy", "source": { "type": "local", "path": "../../components/policy" } },
     "backlog": { "kind": "backlog", "source": { "type": "local", "path": "../../components/backlog" } },
-    "delivery": { "kind": "plugin", "source": { "type": "local", "path": "../../components/delivery" }, "codexSkills": ["hb-delivery", "hb-testing", "hb-archon", "hb-report"] },
+    "delivery": { "kind": "plugin", "source": { "type": "local", "path": "../../components/delivery" }, "codexSkills": ["hb-delivery", "hb-testing", "hb-archon", "hb-report", "hb-coordinator", "hb-batch", "hb-review", "hb-po", "hb-owner", "hb-implementer"] },
     "workflows": {
       "kind": "workflows",
       "source": { "type": "local", "path": "../../components/workflows" },

@@ -10,6 +10,7 @@ import { doctor, printDoctor, rtkHookReport, rtkVersion } from '../src/doctor.mj
 import { countStep, pipedKind, transcriptFolder } from '../src/evidence.mjs';
 import { standInSource } from './archon-stand-in.mjs';
 import { treeHash, writeFile, writeJson } from '../src/util.mjs';
+import { toolPath } from '../src/tools.mjs';
 
 // Every fixture is a plain folder of synthetic records written by this file: no transcript, prompt or output is copied
 // from a real run. Commands are placeholders, and the marker below proves that no record text reaches the report.
@@ -283,9 +284,16 @@ test('RTK is optional: a hook that names a missing RTK gives an unknown version 
   const w = world({ settings: `"${missing}" hook claude` });
   const report = check(w, { versionOf: rtkVersion });
   assert.match(rtkRow(report).active, /claude: user hook runs rtk of unknown version/);
-  assert.ok(report.warnings.includes(`could not read the version of the RTK the Claude hook runs (${missing})`));
+  assert.ok(report.warnings.some((w) => w.startsWith(`could not read the version of the RTK the Claude hook runs (${missing}); harmless for hb`)));
   assert.equal(rtkRow(report).exercised, 'no (no run record)');
   assert.doesNotThrow(() => text(report));
+  // The warning names "the hook command doctor names": with the pinned RTK installed, doctor names it as the person's step.
+  const claude = world({ settings: `"${missing}" hook claude`, release: { ...RELEASE_JSON, agents: ['claude'] } });
+  writeFile(toolPath('rtk', RELEASE_JSON.tools.rtk), 'a stand-in rtk');
+  const step = check(claude, { versionOf: rtkVersion }).nextSteps.find((s) => s.id === 'claude-rtk-version');
+  assert.ok(step, 'the hook step is printed when the version cannot be read');
+  assert.match(step.what, /runs rtk of unknown version, not the pinned 1\.1\.0/);
+  assert.match(step.step, / hook claude /);
 });
 
 test('R1: a Skill call outside the release is named as called, plain or namespaced; an unsafe Skill input is counted and never echoed', () => {
@@ -314,6 +322,45 @@ test('R2: a resumed step whose source transcript has an unreadable line is bound
   assert.equal(fix.boundary, 'unknown');
   assert.equal(fix.line, 'fix-r1 (claude): boundary unknown: source transcript of implement has unreadable lines.');
   assert.equal(rtkRow(report).exercised, 'no (boundary unknown)');
+});
+
+test('AC 3: a resumed rerun counts only its own records, read against the source run in its own worktree; an unreadable source is boundary unknown', () => {
+  const SOURCE_WT = 'C:\\Users\\tester\\wt\\task-0';
+  const sourceRows = [A('s1', [bash('st1', 'cmd-a | cmd-b')]), hook('sh1', 'st1', 'cmd-a | rtk-b'), A('s2', [bash('st2', 'cmd-c')])];
+  const ownRows = [A('n1', [bash('nt1', 'cmd-d | cmd-e')]), hook('nh1', 'nt1', 'rtk-d | rtk-e')];
+  // The new run's implement session starts with copies of the source run's records, then its own.
+  const resumed = (recovery) => {
+    const w = world({
+      runs: [run('run-r2', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r2')],
+      records: { 'rec-r2': { ...record('run-r2', { implement: step('claude', ['new-s']) }), recovery } },
+      sessions: {},
+    });
+    const sourceFolder = path.join(w.home, '.claude/projects', ENC(SOURCE_WT));
+    fs.mkdirSync(sourceFolder, { recursive: true });
+    fs.mkdirSync(path.join(w.home, '.claude/projects', ENC(WT)), { recursive: true });
+    writeFile(path.join(w.home, '.claude/projects', ENC(WT), 'new-s.jsonl'), lines([...sourceRows, ...ownRows]));
+    return { w, sourceFolder };
+  };
+  const source = { run: 'run-r1', sessionId: 'src-s', sessionIds: ['src-s'], workingPath: SOURCE_WT };
+  const impl = (w) => check(w).evidence.find((e) => e.workflow === 'harness-task').steps.find((s) => s.node === 'implement');
+  const resume = resumed({ action: 'resume', source });
+  writeFile(path.join(resume.sourceFolder, 'src-s.jsonl'), lines(sourceRows));
+  assert.equal(impl(resume.w).boundary, 'known');
+  assert.equal(impl(resume.w).counts.shell, 1, 'only the record this run added counts');
+  assert.equal(impl(resume.w).counts.rewritten, 1);
+  assert.equal(impl(resume.w).counts.piped, 1);
+  // A missing source transcript, or one with an unreadable line, leaves the boundary unknown.
+  fs.rmSync(path.join(resume.sourceFolder, 'src-s.jsonl'));
+  assert.equal(impl(resume.w).line, 'implement (claude): boundary unknown: source transcript of run run-r1 is missing.');
+  writeFile(path.join(resume.sourceFolder, 'src-s.jsonl'), lines(['{"copied', ...sourceRows]));
+  assert.equal(impl(resume.w).line, 'implement (claude): boundary unknown: source transcript of run run-r1 has unreadable lines.');
+  // A source with no recorded working path cannot be found either.
+  const noFolder = resumed({ action: 'resume', source: { ...source, workingPath: null } });
+  assert.equal(impl(noFolder.w).line, 'implement (claude): boundary unknown: the transcript folder of run run-r1 is unknown.');
+  // A fresh start (the pinned Archon's fallback) has no source to remove, so every record in the new session counts.
+  const fresh = resumed({ action: 'fresh', code: 'unsupported', reason: 'no cross-run mechanism', source });
+  assert.equal(impl(fresh.w).boundary, 'known');
+  assert.equal(impl(fresh.w).counts.shell, 3);
 });
 
 test('AC 10: no record text reaches the text or JSON output, and a malformed transcript line is a warning', () => {
@@ -356,8 +403,11 @@ test('AC 8: a verified run records its artifacts folder, and each Claude node it
   const logs = path.join(root, 'logs');
   const artifacts = path.join(root, 'artifacts/runs', runId);
   writeJson(path.join(artifacts, 'provenance.json'), { release: RELEASE });
+  // The delivery launch line carries the rerun recovery decision, which the run record must keep.
+  const recovery = { action: 'fresh', code: 'unsupported', reason: 'Archon test cannot continue a prior session', source: { run: 'prior-run', sessionId: 'prior-s' } };
+  writeFile(path.join(p, '.harness/runs.jsonl'), `${JSON.stringify({ run: runId, workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-1', taskBranch: 'hb/task/DH-1', recovery } })}\n`);
   const nodes = [
-    { nodeId: 'implement', state: 'completed', sessionIds: ['impl-s'], execution: { binding: { provider: 'claude', sessionOrigin: 'fresh' } } },
+    { nodeId: 'implement', state: 'completed', sessionIds: ['impl-s'], execution: { binding: { provider: 'claude', model: { requested: 'sonnet' }, sessionOrigin: 'fresh' } } },
     { nodeId: 'fix-r1', state: 'completed', sessionIds: ['fix-s'], execution: { binding: { provider: 'claude', sessionOrigin: 'resumed' } } },
   ];
   writeJson(path.join(state, 'state.json'), { runs: [{ id: runId, status: 'completed', started_at: '2026-11-06T10:00:00Z', completed_at: '2026-11-06T10:05:00Z', working_path: wt, transcript_path: path.join(logs, `${runId}.jsonl`), checkout_baseline: { commit: baseline }, nodes }] });
@@ -370,11 +420,13 @@ test('AC 8: a verified run records its artifacts folder, and each Claude node it
   }
   assert.equal(record0.artifacts, artifacts);
   assert.deepEqual(record0.steps, {
-    implement: { provider: 'claude', state: 'completed', sessionIds: ['impl-s'], origin: 'fresh', resumeFrom: null },
-    'fix-r1': { provider: 'claude', state: 'completed', sessionIds: ['fix-s'], origin: 'resumed', resumeFrom: 'implement' },
+    implement: { provider: 'claude', model: 'sonnet', state: 'completed', sessionIds: ['impl-s'], origin: 'fresh', resumeFrom: null },
+    'fix-r1': { provider: 'claude', model: null, state: 'completed', sessionIds: ['fix-s'], origin: 'resumed', resumeFrom: 'implement' },
   });
+  assert.deepEqual(record0.recovery, recovery);
   const onDisk = JSON.parse(fs.readFileSync(path.join(artifacts, 'run-record.json'), 'utf8'));
   assert.deepEqual(onDisk.steps, record0.steps);
+  assert.deepEqual(onDisk.recovery, recovery);
   assert.equal(onDisk.workingPath, wt);
   const last = JSON.parse(fs.readFileSync(path.join(p, '.harness/runs.jsonl'), 'utf8').trim().split('\n').at(-1));
   assert.equal(last.artifacts, artifacts);

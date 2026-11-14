@@ -26,18 +26,39 @@ const HOME = path.join(TEST_TMP, 'home');
 fs.mkdirSync(path.join(HOME, '.dev-harness/tools/archon/test'), { recursive: true });
 fs.copyFileSync(process.execPath, path.join(HOME, '.dev-harness/tools/archon/test', EXE));
 
-// `workflow runs` prints <fixture>/runs.json; `complete <branch>` records its arguments, then removes that branch's
-// worktree and the branch, or refuses when <fixture>/complete-refuses exists.
+// `workflow runs` prints <fixture>/runs.json; `workflow abandon <id> --json` records its arguments and releases the
+// run's worktree like Archon does, leaving the branch, or refuses when <fixture>/abandon-refuses exists, or exits 0
+// without releasing anything when <fixture>/abandon-retains exists. `complete <branch>` records its arguments, then
+// removes that branch's worktree and the branch, or refuses when <fixture>/complete-refuses exists.
 const SHIM = path.join(TEST_TMP, 'archon-shim.cjs');
 fs.writeFileSync(SHIM, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
   const fs = require('fs'), path = require('path'), { execFileSync } = require('child_process');
   const root = process.env.CLEAN_FIXTURE;
   const args = [path.basename(process.argv[1]), ...process.argv.slice(2)];
-  if (args[0] === 'workflow') { process.stdout.write(fs.readFileSync(path.join(root, 'runs.json'), 'utf8')); process.exit(0); }
+  const key = (x) => (process.platform === 'win32' ? path.resolve(x).toLowerCase() : path.resolve(x));
+  const blocks = () => execFileSync('git', ['worktree', 'list', '--porcelain'], { encoding: 'utf8', windowsHide: true }).split(/\\n\\n/).filter(Boolean);
+  if (args[0] === 'workflow' && args[1] === 'runs') { process.stdout.write(fs.readFileSync(path.join(root, 'runs.json'), 'utf8')); process.exit(0); }
+  if (args[0] === 'workflow' && args[1] === 'abandon') {
+    fs.appendFileSync(path.join(root, 'calls.jsonl'), JSON.stringify(args) + '\\n');
+    if (fs.existsSync(path.join(root, 'abandon-refuses'))) { process.stderr.write('abandon refused by the fake\\n'); process.exit(1); }
+    const run = JSON.parse(fs.readFileSync(path.join(root, 'runs.json'), 'utf8')).runs.find((r) => r.id === args[2]);
+    if (!run) { process.stderr.write('no such run\\n'); process.exit(1); }
+    const block = blocks().find((b) => key(b.split('\\n')[0].slice(9)) === key(run.working_path));
+    if (!block) { process.stderr.write('worktree not found\\n'); process.exit(1); }
+    if (fs.existsSync(path.join(root, 'abandon-retains'))) {
+      process.stdout.write(JSON.stringify({ ok: true, runId: args[2], action: 'abandon', status: 'cancelled', cleanupWarnings: ['the owner could not be proven'] }) + '\\n');
+      process.exit(0);
+    }
+    execFileSync('git', ['worktree', 'remove', run.working_path], { windowsHide: true });
+    const line = block.split('\\n').find((l) => l.startsWith('branch '));
+    const branch = line ? line.slice(7).replace('refs/heads/', '') : null;
+    process.stdout.write(JSON.stringify({ ok: true, runId: args[2], action: 'abandon', status: 'cancelled', releasedWorktrees: [{ path: run.working_path, branch }] }) + '\\n');
+    process.exit(0);
+  }
   if (args[0] !== 'complete') process.exit(2);
   fs.appendFileSync(path.join(root, 'calls.jsonl'), JSON.stringify(args) + '\\n');
   if (fs.existsSync(path.join(root, 'complete-refuses'))) { process.stderr.write('refused by the fake\\n'); process.exit(1); }
-  const block = execFileSync('git', ['worktree', 'list', '--porcelain'], { encoding: 'utf8', windowsHide: true }).split(/\\n\\n/).find((b) => b.includes('\\nbranch refs/heads/' + args[1]));
+  const block = blocks().find((b) => b.includes('\\nbranch refs/heads/' + args[1]));
   execFileSync('git', ['worktree', 'remove', block.split('\\n')[0].slice(9)], { windowsHide: true });
   execFileSync('git', ['update-ref', '-d', 'refs/heads/' + args[1]], { windowsHide: true });
   process.exit(0);
@@ -86,16 +107,22 @@ function branchesFixture() {
   return f;
 }
 
-// Scope 9b: one worktree per run; W0 belongs to no run. checked: runs hb run --check has recorded.
+// Scope 9b: one worktree per run; W0 belongs to no run. The fourth field is the verdict hb recorded, if any: a
+// passed run is finished, a blocked failed run is what hb clean may retire. The fifth is Archon's execution owner.
 const RUNS = [
-  ['W1', 1, 'completed', true], ['W2', 2, 'completed', false], ['W3', 3, 'paused'], ['W4', 4, 'failed'], ['W5', 5, 'running'],
-  ['W6', 6, 'completed', true], ['W7', 7, 'completed', true], ['W8', 8, 'completed', true], ['W8', 18, 'failed'], ['W9', 9, 'completed', true],
+  ['W1', 1, 'completed', 'passed'], ['W2', 2, 'completed'], ['W3', 3, 'paused'], ['W4', 4, 'failed'], ['W5', 5, 'running'],
+  ['W6', 6, 'completed', 'passed'], ['W7', 7, 'completed', 'passed'], ['W8', 8, 'completed', 'passed'], ['W8', 18, 'failed', 'blocked'],
+  ['W9', 9, 'completed', 'passed'],
 ];
+// A pid a released child no longer holds: proof that an owner process is gone.
+const deadPid = spawnSync(process.execPath, ['-e', '0'], { windowsHide: true }).pid;
 // As Archon writes working paths on win32: backslashes and a lower-case drive letter.
 const archonPath = (p) => (process.platform === 'win32' ? p.replace(/^[A-Z]:/, (d) => d.toLowerCase()) : p);
 function writeRuns(f, runs) {
-  fs.writeFileSync(path.join(f.project, '.harness/runs.jsonl'), runs.filter((r) => r[3]).map((r) => `${JSON.stringify({ run: runId(r[1]), verdict: 'passed' })}\n`).join(''));
-  fs.writeFileSync(path.join(f.root, 'runs.json'), JSON.stringify({ runs: runs.map(([w, n, status]) => ({ id: runId(n), status, working_path: archonPath(f.wt(w)) })), total: runs.length, scopeFallback: false }));
+  fs.writeFileSync(path.join(f.project, '.harness/runs.jsonl'), runs.filter((r) => r[3]).map((r) => `${JSON.stringify({ run: runId(r[1]), verdict: r[3] })}\n`).join(''));
+  fs.writeFileSync(path.join(f.root, 'runs.json'), JSON.stringify({ runs: runs.map(([w, n, status, , owner]) => ({
+    id: runId(n), status, working_path: archonPath(f.wt(w)), ...(owner && { metadata: { execution_owner: owner } }),
+  })), total: runs.length, scopeFallback: false }));
 }
 function worktreesFixture() {
   const f = project();
@@ -141,8 +168,36 @@ function urlOrigin(f) {
 function urlFixture({ backlog = false } = {}) {
   const f = urlOrigin(runBranchFixture({ backlog }));
   git(f.project, 'worktree', 'add', '-q', '-b', 'hb/harness-task-2001', f.wt('W1'), 'main');
-  writeRuns(f, [['W1', 1, 'completed', true]]);
+  writeRuns(f, [['W1', 1, 'completed', 'passed']]);
   return f;
+}
+
+// A finished integration: a clean worktree on hb/harness-integrate-<launch> at the candidate, its done journal, and a
+// verify receipt for the same run, integration, launch and commit range on the fetched ledger. The candidate is main's
+// tip, and the target hb/task/DH-2 is the ledger's IDEA task branch, so the target branch is kept.
+function integrationFixture({ receipt = true } = {}) {
+  const f = project({ backlog: true });
+  const p = f.project;
+  const target = git(p, 'rev-parse', 'main');
+  setBranches(p, [['hb/task/DH-2', target]]);
+  git(p, 'push', '-q', 'origin', 'hb/task/DH-2');
+  const launch = 'li1-aaaaaaaa';
+  const branch = `hb/harness-integrate-${launch}`;
+  const run = runId(77);
+  git(p, 'worktree', 'add', '-q', '-b', branch, f.wt('I1'), 'main');
+  writeRuns(f, [['I1', 77, 'completed']]);
+  const journal = { v: 1, workflow: 'harness-integrate', launch, run, phase: 'done', task: 'DH-2', integration: 'hb/task/DH-2', target, candidate: target };
+  fs.mkdirSync(path.join(p, '.harness/integration'), { recursive: true });
+  const journalFile = path.join(p, '.harness/integration', `${run}.json`);
+  fs.writeFileSync(journalFile, JSON.stringify(journal));
+  const receiptFile = 'receipts/DH-2/20260101T000000000Z-verify-aaaaaaaa.json';
+  const receiptBody = { type: 'verify', task: 'DH-2', node: 'host', actor: 'claude:coord', role: 'coordinator', run, integration: 'hb/task/DH-2',
+    integrated: target, reviewedHead: target, range: { base: target, head: target }, launch, checks: [] };
+  if (receipt) {
+    const pushed = pushLedger(f, { [receiptFile]: JSON.stringify(receiptBody) });
+    assert.equal(pushed.status, 0, pushed.stderr);
+  }
+  return { ...f, p, target, launch, branch, run, journal, journalFile, receiptFile, receiptBody };
 }
 
 // Commits files (path -> text) on origin's hb/backlog from a fresh clone and pushes them; drives a concurrent ledger
@@ -304,25 +359,29 @@ describe('hb clean lists what is safe to remove', () => {
     assert.deepEqual(out.failed, []);
   });
 
-  test('(b) worktrees: only finished, checked, merged and clean ones; their branches are part of the item', () => {
+  test('(b) worktrees: finished, checked and merged ones go, as does a blocked failed run; the rest keep their reason', () => {
     const { f, out } = listing(worktreesFixture);
-    assert.equal(out.remove.length, 2);
+    assert.equal(out.remove.length, 4);
     assert.equal(byPath(out.remove, f, 'W1').branch, 'hb/harness-task-2001');
+    assert.equal(byPath(out.remove, f, 'W8').branch, 'hb/harness-task-2008');
     assert.equal(byPath(out.remove, f, 'W9').branch, null);
     const reasons = {
       W2: new RegExp(`^hb has not checked run ${runId(2)}; run hb run --check ${runId(2)}$`), W3: /is paused$/,
-      W4: new RegExp(`is failed; archon workflow abandon ${runId(4)} finishes it$`), W5: /is running$/,
-      W6: /^branch hb\/harness-task-2006: has commits not on any kept branch/, W7: /^has uncommitted changes$/, W8: new RegExp(`^run ${runId(18)} is failed`),
+      W4: new RegExp(`^run ${runId(4)} is failed and hb has not recorded a blocked verdict; run hb run --check ${runId(4)}$`),
+      W5: /is running$/, W6: /^branch hb\/harness-task-2006: has commits not on any kept branch/, W7: /^has uncommitted changes$/,
     };
     const worktrees = out.keep.filter((i) => i.kind === 'worktree');
-    assert.equal(worktrees.length, 7);
+    assert.equal(worktrees.length, 6);
     for (const [w, re] of Object.entries(reasons)) assert.match(byPath(worktrees, f, w).reason, re, w);
     const branches = out.keep.filter((i) => i.kind !== 'worktree');
-    assert.deepEqual(pairs(branches), [0, 2, 3, 4, 5, 6, 7, 8].map((n) => `branch hb/harness-task-200${n}`));
+    assert.deepEqual(pairs(branches), [0, 2, 3, 4, 5, 6, 7].map((n) => `branch hb/harness-task-200${n}`));
     for (const b of branches) {
       const held = b.reason.match(/^checked out by worktree (.+)$/)?.[1];
       assert.ok(held && key(held) === key(f.wt(`W${b.name.slice(-1)}`)), `${b.name}: ${b.reason}`);
     }
+    // The abandoned run's branch is planned with its worktree: it goes because it is merged, and neither it nor the
+    // completed run's branch is left for the general loop.
+    assert.match(out.remove.find((i) => i.kind === 'branch' && i.name === 'hb/harness-task-2008').reason, /^merged into /);
     assert.ok(![...out.remove, ...out.keep].some((i) => i.kind === 'branch' && i.name === 'hb/harness-task-2001'));
     assert.ok(!byPath(out.keep, f, 'W0'));
   });
@@ -353,8 +412,9 @@ describe('hb clean lists what is safe to remove', () => {
     }
     const text = formatClean(listing(worktreesFixture).out);
     assert.equal(text.split('\n').length, 18);
-    assert.match(text, /^total: remove 2 worktrees \([\d.]+ MB\), 0 branches, 0 origin branches; keep 15 items$/m);
+    assert.match(text, /^total: remove 3 worktrees \([\d.]+ MB\), 1 branches, 0 origin branches; keep 13 items$/m);
     assert.match(text, /^remove worktree \S+W1: runs \S+ completed; [\d.]+ MB$/m);
+    assert.match(text, new RegExp(`^remove worktree \\S+W8: runs ${runId(8)} completed, ${runId(18)} failed; [\\d.]+ MB$`, 'm'));
     assert.match(text, /^keep branch hb\/harness-task-2000: checked out by worktree \S+W0$/m);
   });
 
@@ -415,6 +475,191 @@ describe('hb clean lists what is safe to remove', () => {
   });
 });
 
+describe('hb clean retires failed runs and finished integrations', () => {
+  test('(v) a blocked failed run is retirable only while Archon reports it failed and no owner is active', () => {
+    const f = worktreesFixture();
+    const base = RUNS.filter((r) => r[1] !== 18);
+    const owner = (o) => writeRuns(f, [...base, ['W8', 18, 'failed', 'blocked', o]]);
+    const w8 = () => byPath(plan(f).keep, f, 'W8');
+    owner({ host: os.hostname(), pid: process.pid, ...(process.getuid ? { uid: process.getuid() } : {}) });
+    assert.match(w8().reason, new RegExp(`^run ${runId(18)} still has an active owner process \\(pid ${process.pid}\\)$`));
+    owner({ host: 'elsewhere', pid: process.pid });
+    assert.match(w8().reason, new RegExp(`^run ${runId(18)} is owned on elsewhere, not this host$`));
+    if (process.getuid) {
+      owner({ host: os.hostname(), pid: deadPid, uid: process.getuid() + 1 });
+      assert.match(w8().reason, new RegExp(`^run ${runId(18)} is owned by uid ${process.getuid() + 1}, not ${process.getuid()}$`));
+    }
+    owner({ host: os.hostname(), pid: deadPid, ...(process.getuid ? { uid: process.getuid() } : {}) });
+    assert.equal(byPath(plan(f).remove, f, 'W8').branch, 'hb/harness-task-2008');
+    // The blocked verdict is required: a failed run without one keeps its worktree.
+    writeRuns(f, [...base, ['W8', 18, 'failed']]);
+    assert.match(w8().reason, /^run \S+ is failed and hb has not recorded a blocked verdict; run hb run --check \S+$/);
+  });
+
+  test('(w) --yes abandons blocked failed runs, removes their merged branches, keeps an unmerged one and their records', () => {
+    const f = worktreesFixture();
+    const p = f.project;
+    writeRuns(f, RUNS.map((r) => (r[1] === 4 ? ['W4', 4, 'failed', 'blocked'] : r)));
+    git(f.wt('W4'), 'commit', '-q', '--allow-empty', '-m', 'work on W4');
+    const rec = records(f);
+    const listed = hb(f, ['--json']);
+    assert.equal(listed.status, 0, listed.stderr);
+    assert.equal(byPath(listed.out.remove, f, 'W4').branch, 'hb/harness-task-2004');
+    const b4 = listed.out.keep.find((i) => i.kind === 'branch' && i.name === 'hb/harness-task-2004');
+    assert.match(b4.reason, /^has commits not on any kept branch/);
+    assert.ok(byPath(listed.out.remove, f, 'W8'));
+    const r = hb(f, ['--yes', '--json']);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(!fs.existsSync(f.wt('W4')) && !fs.existsSync(f.wt('W8')));
+    assert.ok(branchNames(p).has('hb/harness-task-2004'));
+    assert.ok(!branchNames(p).has('hb/harness-task-2008'));
+    assert.deepEqual(records(f), rec);
+    assert.deepEqual(calls(f), [['complete', 'hb/harness-task-2001'], ['workflow', 'abandon', runId(4), '--json'], ['workflow', 'abandon', runId(18), '--json']]);
+  });
+
+  test('(x) a refused or unconfirmed abandon is reported failed and keeps the worktree and its branch', () => {
+    const f = worktreesFixture();
+    fs.writeFileSync(path.join(f.root, 'abandon-refuses'), '');
+    const r = hb(f, ['--yes', '--json']);
+    assert.equal(r.status, 1, r.stderr);
+    const w8 = r.out.failed.find((i) => i.kind === 'worktree' && key(i.path) === key(f.wt('W8')));
+    assert.equal(w8.reason, 'abandon refused by the fake');
+    const b8 = r.out.failed.find((i) => i.kind === 'branch' && i.name === 'hb/harness-task-2008');
+    assert.match(b8.reason, /^checked out by worktree .* since the listing$/);
+    assert.ok(fs.existsSync(f.wt('W8')) && branchNames(f.project).has('hb/harness-task-2008'));
+    assert.ok(!fs.existsSync(f.wt('W1')) && !fs.existsSync(f.wt('W9')));
+    assert.deepEqual(calls(f), [['complete', 'hb/harness-task-2001'], ['workflow', 'abandon', runId(18), '--json']]);
+
+    // Archon exiting 0 without confirming the checkout's release is a failure too.
+    fs.rmSync(path.join(f.root, 'abandon-refuses'));
+    fs.writeFileSync(path.join(f.root, 'abandon-retains'), '');
+    const c = hb(f, ['--yes']);
+    assert.equal(c.status, 1, c.stderr);
+    assert.match(c.stdout, new RegExp(`^failed worktree .*W8: archon workflow abandon ${runId(18)} did not confirm retiring the worktree$`, 'm'));
+    assert.ok(fs.existsSync(f.wt('W8')) && branchNames(f.project).has('hb/harness-task-2008'));
+  });
+
+  test('(ab) a failed run that moved or gained an owner after the listing is not abandoned', () => {
+    const f = worktreesFixture();
+    const moved = JSON.parse(fs.readFileSync(path.join(f.root, 'runs.json'), 'utf8'));
+    for (const r of moved.runs) if (r.id === runId(18)) r.status = 'completed';
+    const r = inProcess(f, () => cleanRemove(f.project, { beforeRemove: () => fs.writeFileSync(path.join(f.root, 'runs.json'), JSON.stringify(moved)) }));
+    assert.deepEqual(pairs(r.removed), [`worktree ${f.wt('W1')}`, `worktree ${f.wt('W9')}`].sort());
+    const w8 = r.failed.find((i) => i.kind === 'worktree' && key(i.path) === key(f.wt('W8')));
+    assert.match(w8.reason, new RegExp(`^run ${runId(18)} is completed since the listing$`));
+    assert.ok(fs.existsSync(f.wt('W8')) && branchNames(f.project).has('hb/harness-task-2008'));
+    assert.deepEqual(calls(f), [['complete', 'hb/harness-task-2001']]);
+
+    const g = worktreesFixture();
+    const owned = JSON.parse(fs.readFileSync(path.join(g.root, 'runs.json'), 'utf8'));
+    for (const o of owned.runs) if (o.id === runId(18)) o.metadata = { execution_owner: { host: os.hostname(), pid: process.pid } };
+    const s = inProcess(g, () => cleanRemove(g.project, { beforeRemove: () => fs.writeFileSync(path.join(g.root, 'runs.json'), JSON.stringify(owned)) }));
+    const w = s.failed.find((i) => i.kind === 'worktree' && key(i.path) === key(g.wt('W8')));
+    assert.match(w.reason, new RegExp(`^run ${runId(18)} still has an active owner process \\(pid ${process.pid}\\)$`));
+    assert.ok(fs.existsSync(g.wt('W8')) && branchNames(g.project).has('hb/harness-task-2008'));
+  });
+
+  test('(ac) ambiguous, pending and queued runs stay', () => {
+    const f = worktreesFixture();
+    const moved = RUNS.map((r) => (r[1] === 4 ? ['W4', 4, 'pending'] : r[1] === 5 ? ['W5', 5, 'queued'] : r));
+    writeRuns(f, [...moved, ['W8', 19, 'failed', 'blocked']]);
+    const out = plan(f);
+    assert.match(byPath(out.keep, f, 'W4').reason, new RegExp(`^run ${runId(4)} is pending$`));
+    assert.match(byPath(out.keep, f, 'W5').reason, new RegExp(`^run ${runId(5)} is queued$`));
+    assert.match(byPath(out.keep, f, 'W8').reason, /^runs .* are failed and blocked; refusing to choose which one retires the worktree$/);
+    assert.ok(!byPath(out.remove, f, 'W8'));
+  });
+
+  test('(y) a finished integration goes with its journal, its receipt and a merged candidate, and keeps its records', () => {
+    const f = integrationFixture();
+    const listed = hb(f, ['--json']);
+    assert.equal(listed.status, 0, listed.stderr);
+    assert.deepEqual(pairs(listed.out.remove), [`branch ${f.branch}`, `worktree ${f.wt('I1')}`].sort());
+    const kept = (kind, name) => listed.out.keep.find((i) => i.kind === kind && i.name === name);
+    assert.equal(kept('branch', 'hb/task/DH-2').reason, 'task DH-2 is REFINING');
+    assert.equal(kept('origin-branch', 'hb/task/DH-2').reason, 'task DH-2 is REFINING');
+    assert.deepEqual([listed.out.removed, listed.out.failed], [[], []]);
+    const r = hb(f, ['--yes', '--json']);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(!fs.existsSync(f.wt('I1')));
+    assert.ok(!branchNames(f.p).has(f.branch));
+    assert.ok(branchNames(f.p).has('hb/task/DH-2') && branchNames(f.remote).has('hb/task/DH-2'));
+    assert.ok(fs.existsSync(f.journalFile), 'the journal is a run record and stays');
+  });
+
+  test('(z) integration evidence must be complete and current; each refusal keeps the worktree with its reason', () => {
+    const f = integrationFixture();
+    const { p, journal, journalFile } = f;
+    const other = git(p, 'commit-tree', '-m', 'unrelated', 'main^{tree}');
+    const write = (o) => fs.writeFileSync(journalFile, typeof o === 'string' ? o : JSON.stringify(o));
+    const reason = () => byPath(plan(f).keep, f, 'I1')?.reason;
+    assert.deepEqual(pairs(plan(f).remove), [`branch ${f.branch}`, `worktree ${f.wt('I1')}`].sort());
+
+    write('{not json');
+    assert.match(reason(), /^integration journal .* cannot be read: /);
+    write({ ...journal, phase: 'launching' });
+    assert.match(reason(), /is not done \(phase launching\)$/);
+    write({ ...journal, launch: 'other-launch' });
+    assert.match(reason(), new RegExp(`^integration journal other-launch belongs to hb/harness-integrate-other-launch, but the worktree is on ${f.branch}$`));
+    write({ ...journal, candidate: other });
+    assert.match(reason(), /^integration candidate \S+ is not the worktree HEAD \S+$/);
+    write(journal);
+
+    // A target that is not on origin any more.
+    git(p, 'push', '-q', 'origin', ':refs/heads/hb/task/DH-2');
+    assert.match(reason(), /^integration target hb\/task\/DH-2 is not on origin$/);
+    git(p, 'push', '-q', 'origin', `${f.target}:refs/heads/hb/task/DH-2`);
+
+    // A candidate that is not on the target any more: the integration is not complete.
+    git(p, 'push', '-q', '--force', 'origin', `${other}:refs/heads/hb/task/DH-2`);
+    assert.match(reason(), new RegExp(`^integration candidate ${f.target} is not on the fetched origin hb/task/DH-2$`));
+    git(p, 'push', '-q', '--force', 'origin', `${f.target}:refs/heads/hb/task/DH-2`);
+
+    // A second verify receipt for the same run that tells another story conflicts with the journal.
+    const pushed = pushLedger(f, { 'receipts/DH-2/20260101T000001000Z-verify-bbbbbbbb.json': JSON.stringify({ ...f.receiptBody, integrated: other, range: { base: f.target, head: other } }) });
+    assert.equal(pushed.status, 0, pushed.stderr);
+    assert.match(reason(), new RegExp(`^verify receipt for run ${f.run} does not confirm hb/task/DH-2 at ${f.target}$`));
+
+    // Without any verify receipt the journal alone cannot prove the integration finished.
+    const g = integrationFixture({ receipt: false });
+    assert.match(byPath(plan(g).keep, g, 'I1')?.reason, new RegExp(`^verify receipt for integration run ${g.run} is missing from the fetched backlog$`));
+  });
+
+  test('(aa) an integration target that moved after the listing fails the removal and keeps both items', () => {
+    const f = integrationFixture();
+    const other = git(f.p, 'commit-tree', '-m', 'unrelated', 'main^{tree}');
+    const r = inProcess(f, () => cleanRemove(f.p, { beforeRemove: () => { git(f.p, 'push', '-q', '--force', 'origin', `${other}:refs/heads/hb/task/DH-2`); } }));
+    assert.deepEqual(r.removed, []);
+    assert.equal(r.failed.length, 2);
+    const w = r.failed.find((i) => i.kind === 'worktree');
+    assert.match(w.reason, new RegExp(`^integration candidate ${f.target} is not on the fetched origin hb/task/DH-2$`));
+    const b = r.failed.find((i) => i.kind === 'branch');
+    assert.match(b.reason, /^checked out by worktree .* since the listing$/);
+    assert.ok(fs.existsSync(f.wt('I1')) && branchNames(f.p).has(f.branch));
+  });
+
+  // A retire-mode branch gets the ordinary keep rules too: the always-kept names, the run/task-branch gate and the
+  // unmerged rule. The integration branch of (y) is the only non-run name that may pass, and only with its evidence.
+  test('(ad) a retired worktree leaves always-kept and non-run branches; only an evidence-matched integration branch passes the gate', () => {
+    const f = worktreesFixture();
+    const p = f.project;
+    const extra = [['W10', 'hb/keep/x', 20], ['W11', 'hb/backlog', 21], ['W12', 'feature/x', 22]];
+    for (const [w, branch] of extra) git(p, 'worktree', 'add', '-q', '-b', branch, f.wt(w), 'main');
+    writeRuns(f, [...RUNS, ...extra.map(([w, , n]) => [w, n, 'failed', 'blocked'])]);
+    const out = plan(f);
+    const kept = (name) => out.keep.find((i) => i.kind === 'branch' && i.name === name);
+    for (const [w] of extra) assert.ok(byPath(out.remove, f, w), w);
+    assert.equal(kept('hb/keep/x')?.reason, 'hb/keep branches are always kept');
+    assert.equal(kept('hb/backlog')?.reason, 'hb/backlog is always kept');
+    assert.equal(kept('feature/x')?.reason, 'not a run or task branch');
+    for (const name of ['hb/keep/x', 'hb/backlog', 'feature/x']) assert.ok(!out.remove.some((i) => i.kind === 'branch' && i.name === name), name);
+    const r = hb(f, ['--yes', '--json']);
+    assert.equal(r.status, 0, r.stderr);
+    for (const [w] of extra) assert.ok(!fs.existsSync(f.wt(w)), w);
+    for (const name of ['hb/keep/x', 'hb/backlog', 'feature/x']) assert.ok(branchNames(p).has(name), name);
+  });
+});
+
 describe('hb clean --yes removes exactly what it listed', () => {
   test('(d) removes the listed items, keeps the rest and every run record', () => {
     const a = listing(branchesFixture);
@@ -435,8 +680,9 @@ describe('hb clean --yes removes exactly what it listed', () => {
       for (const i of out.remove) assert.ok(i.kind === 'worktree' ? !fs.existsSync(i.path) : !(i.kind === 'branch' ? local : origin).has(i.name), `${i.kind} ${i.name}`);
     }
     assert.deepEqual(calls(a.f), []);
-    assert.deepEqual(calls(b.f), [['complete', 'hb/harness-task-2001']]);
+    assert.deepEqual(calls(b.f), [['complete', 'hb/harness-task-2001'], ['workflow', 'abandon', runId(18), '--json']]);
     assert.ok(!branchNames(b.f.project).has('hb/harness-task-2001'));
+    assert.ok(!branchNames(b.f.project).has('hb/harness-task-2008'));
     assert.ok(fs.existsSync(b.f.wt('W0')) && branchNames(b.f.project).has('hb/harness-task-2000'));
     assert.deepEqual(records(a.f), recA);
     assert.deepEqual(records(b.f), recB);
@@ -457,7 +703,7 @@ describe('hb clean --yes removes exactly what it listed', () => {
     setBranches(p, [['hb/harness-task-1004', 'main'], ['hb/harness-task-1005', 'main']]);
     git(p, 'worktree', 'add', '-q', '-b', 'hb/harness-task-2001', f.wt('W1'), 'main');
     git(p, 'worktree', 'add', '-q', '--detach', f.wt('W9'), 'main');
-    writeRuns(f, [['W1', 1, 'completed', true], ['W9', 9, 'completed', true]]);
+    writeRuns(f, [['W1', 1, 'completed', 'passed'], ['W9', 9, 'completed', 'passed']]);
     const commit = (msg) => git(p, 'commit-tree', '-p', 'main', '-m', msg, 'main^{tree}');
     const moved = {};
     const beforeRemove = (planned) => {
@@ -621,7 +867,7 @@ describe("hb clean locks origin's backlog from the snapshot to the last deletion
     const r = hb(f, ['--yes']);
     fs.rmSync(lock);
     assert.equal(r.status, 1, r.stderr);
-    assert.match(r.stdout, /^failed branch hb\/harness-task-1001: cannot lock origin's hb\/backlog ref: another process holds it$/m);
+    assert.match(r.stdout, /^failed branch hb\/harness-task-1001: cannot lock origin's hb\/backlog ref: another process holds it; if no hb clean, hb run --check or ledger write is running and \S+backlog\.lock stays, a stopped one left it: delete that file$/m);
     assert.match(r.stdout, /^failed origin-branch hb\/harness-task-1001: /m);
     assert.ok(branchNames(f.project).has('hb/harness-task-1001'));
     assert.ok(branchNames(f.remote).has('hb/harness-task-1001'));

@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s harness-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.137.
+Applies to builder 0.12.138.
 
 The Hornbook builder repository keeps its [logo](assets/logo.png), [hero](assets/hero.png), [social preview](assets/social-preview.png) and [image prompts](assets/prompts.md) under `docs/assets/`. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -64,7 +64,7 @@ if (!existsSync('node_modules')) {
 }
 ```
 
-This assumes `node_modules` is gitignored and the worktrees are on the same filesystem. When a task changes dependencies, use an offline install instead, such as `pnpm install --frozen-lockfile --offline --silent`, or the project's equivalent.
+This assumes the worktrees are on the same filesystem and that `node_modules` is ignored by the pattern `node_modules` or `/node_modules`, with no trailing slash: Git treats the link as a file, so `node_modules/` does not match it, the setup would leave the worktree dirty, and the next check or `gate implement-complete` reports that it is not clean. If your `.gitignore` uses the trailing-slash form, change it or add the link name to `.git/info/exclude`. When a task changes dependencies, use an offline install instead, such as `pnpm install --frozen-lockfile --offline --silent`, or the project's equivalent.
 
 ## Why it is worth having
 

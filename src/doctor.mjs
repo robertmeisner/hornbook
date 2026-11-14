@@ -19,7 +19,7 @@ import { loadManifest } from './manifest.mjs';
 import { probeReminder, probeStatus } from './probe.mjs';
 import { PROVIDER_CLI } from './provider-cli.mjs';
 import { deepseekRelease, onDeepseek, readModelSet, readModels } from './models.mjs';
-import { JEV_MARKER, liveSkips, readActive, readLedger, readLocal, releasePath, trackedCodexHook, verify } from './project.mjs';
+import { JEV_MARKER, RTK_SKIP, liveSkips, readActive, readLedger, readLocal, releasePath, trackedCodexHook, verify } from './project.mjs';
 import { builderTools, hostPlatform, platformRefusal, supportedPlatforms, toolInstalled, toolPath } from './tools.mjs';
 import { exists, git, hashFile, readJson, run, treeHash, userHome } from './util.mjs';
 import { gitVersion } from './git-version.mjs';
@@ -212,11 +212,12 @@ export function rtkVersion(exe) {
 }
 
 // The row's text and warnings for the RTK the Claude hook runs, against the pinned version.
-export function rtkHookReport(hook, pinned) {
+// `installable` is false on a platform with no download, where `hb tools` is not a way to the pinned RTK.
+export function rtkHookReport(hook, pinned, installable = true) {
   if (!hook) return { active: 'claude: no hook', warnings: [] };
   if (hook.unreadable) return { active: 'claude: user settings unreadable', warnings: ['the user Claude settings are not valid JSON; the RTK the Claude hook runs is unknown'] };
   const where = hook.bare ? 'PATH' : hook.exe;
-  if (!hook.version) return { active: `claude: user hook runs rtk of unknown version (${where})`, warnings: [`could not read the version of the RTK the Claude hook runs (${where}); harmless for hb, which works without it (RTK only shortens command output); to use the pinned RTK, run hb tools and then the hook command doctor names (the person's step, since it changes their Claude settings)`] };
+  if (!hook.version) return { active: `claude: user hook runs rtk of unknown version (${where})`, warnings: [`could not read the version of the RTK the Claude hook runs (${where}); harmless for hb, which works without it (RTK only shortens command output)${installable ? "; to use the pinned RTK, run hb tools and then the hook command doctor names (the person's step, since it changes their Claude settings)" : ''}`] };
   const warnings = hook.version === pinned ? [] : [`the Claude hook runs rtk ${hook.version} (${where}); the pinned version is ${pinned}`];
   return { active: `claude: user hook runs rtk ${hook.version} (${where})`, warnings };
 }
@@ -472,7 +473,7 @@ function releaseSteps(release, { tools, agents, plugins, jev, probe, env }) {
       items.push(nextStep('claude-rtk-version', `the Claude Code user hook runs rtk ${hook.version ?? 'of unknown version'}, not the pinned ${rtk.version}`, 'the release pins RTK, and Claude commands should run through that version', 'person', `in the user Claude settings (${claude.named ? path.join(claude.named, 'settings.json') : '.claude/settings.json in your home folder'}) change the RTK hook command to: ${pinned} hook claude (written inside a JSON string, each quote is \\")`, 'hb doctor no longer warns that the Claude hook runs another rtk'));
     }
   }
-  if (agents.includes('codex') && rtk && !probe.local().entries.some((e) => e.kind === 'codex-hook')) {
+  if (!unsupported && agents.includes('codex') && rtk && !probe.local().entries.some((e) => e.kind === 'codex-hook')) {
     // hb sync never writes a file the project tracks, so there the step is the project's own edit, and the check
     // passes once the tracked file holds the entry.
     const tracked = probe.codexHookTracked?.() ?? null;
@@ -501,6 +502,8 @@ function releaseNextSteps(project, id, release, probe, env) {
 }
 
 function manifestNextSteps(project, probe, env) {
+  // The platform does not depend on harness.json, so a project without one still gets the step.
+  const platform = platformStep(builderTools(), probe);
   try {
     const manifest = loadManifest(project);
     const mapping = readModels(project) ?? (manifest.modelSet ? readModelSet(manifest.modelSet) : null);
@@ -508,12 +511,12 @@ function manifestNextSteps(project, probe, env) {
     // A model mapping names the provider of every step; the default provider counts only without one.
     const providers = [...new Set(entries.length ? entries.map((e) => e.provider) : (manifest.archon?.provider ? [manifest.archon.provider] : []))];
     const deepseek = entries.length > 0 && entries.every(onDeepseek);
-    const items = [...[platformStep(builderTools(), probe)].filter(Boolean), ...providerSteps({ providers, deepseek, probe, env })];
+    const items = [...(platform ? [platform] : []), ...providerSteps({ providers, deepseek, probe, env })];
     const jevItem = jevStep(manifest.jev === true, probe);
     if (jevItem) items.push(jevItem);
     return { items, note: noteFor(providers, probe) };
   } catch {
-    return { items: [], note: null };
+    return { items: platform ? [platform] : [], note: null };
   }
 }
 
@@ -640,7 +643,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
     if (c.kind === 'tool') {
       row.installed = probe.toolInstalled(id, release.tools[id]);
       if (id === 'rtk') {
-        const hook = rtkHookReport(probe.claudeHook(), release.tools?.rtk?.version);
+        const hook = rtkHookReport(probe.claudeHook(), release.tools?.rtk?.version, !refusal);
         row.active = hook.active;
         report.warnings.push(...hook.warnings);
         row.exercised = rtk.reason ? `${rtk.value} (${rtk.reason})` : rtk.value;
@@ -683,7 +686,8 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
     report.warnings.push('hb-* plugins are not loading: accept the Claude Code workspace trust dialog in this folder');
   }
   // A recorded skip is shown only while its cause is still true: an old receipt must not outlive what it reported.
-  report.warnings.push(...liveSkips(project, release, local));
+  // On a platform with no download the recorded RTK skip names `hb tools`, which cannot help there.
+  report.warnings.push(...liveSkips(project, release, local).filter((w) => !(refusal && w === RTK_SKIP)));
   return report;
 }
 

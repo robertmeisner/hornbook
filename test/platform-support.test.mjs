@@ -107,21 +107,44 @@ test('AC 3 and 4: apply refuses after the build and before activation; doctor na
   assert.deepEqual(bad.nextSteps.filter((s) => s.id === 'platform').length, 1);
   assert.equal(bad.nextSteps.some((s) => s.id.startsWith('tool-')), false);
   assert.ok(bad.warnings.some((w) => w.includes(OTHER)));
+  assert.equal(bad.nextSteps.some((s) => s.id === 'codex-rtk-hook'), false, 'no hook step for a tool that cannot be installed');
+  assert.deepEqual(bad.warnings.filter((w) => /hb tools/.test(w)), [], 'no warning sends the person to hb tools');
+  assert.ok(report(hostPlatform()).warnings.some((w) => /hb tools/.test(w)), 'on a supported platform the hb tools hint stays');
   assert.deepEqual(readJson(path.join(dir, '.harness/active.json')).release, 'shop-api-1.0.0');
+});
+
+test('AC 4: doctor gives the platform step in a project without harness.json', () => {
+  const dir = repo();
+  const external = { spend: () => ({ usd: 0, tokens: 0, runs: 0, dayUsd: 5, dayTokens: 1000 }), projects: () => [], auth: () => ({}), plugins: () => null };
+  const steps = (platform) => doctor(dir, { external, probe: { ...doctorProbe(dir, process.env, { platform }), onPath: () => false } }).nextSteps.filter((s) => s.id === 'platform');
+  assert.equal(steps(OTHER).length, 1);
+  assert.equal(steps(hostPlatform()).length, 0);
 });
 
 test('AC 5: the capabilities matrix, README and the guide tell one support story', () => {
   const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
   const docs = { capabilities: read('docs/capabilities.md'), readme: read('README.md'), guide: read('docs/guide.md') };
-  for (const p of SUPPORTED) {
-    assert.match(docs.capabilities, new RegExp(`^\\| \`${p}\` \\|`, 'm'), `capabilities has a row for ${p}`);
-    for (const name of ['readme', 'guide']) assert.ok(docs[name].includes(p), `${name} names ${p}`);
+  const KNOWN = ['win32-x64', 'win32-arm64', 'linux-x64', 'linux-arm64', 'darwin-x64', 'darwin-arm64'];
+  const UNSUPPORTED = KNOWN.filter((p) => !SUPPORTED.includes(p));
+  const rows = (text, re) => [...text.matchAll(re)].map((m) => m[1]);
+  // The matrix: a row per supported platform, and every other known platform on a row that says Unsupported.
+  const supportedRows = rows(docs.capabilities, /^\| `([a-z0-9-]+)` \| (?!Unsupported)/gm);
+  assert.deepEqual(supportedRows.sort(), [...SUPPORTED].sort(), 'capabilities lists exactly the supported platforms as supported');
+  assert.deepEqual(rows(docs.capabilities, /^\| `([a-z0-9-]+)` \| Unsupported/gm).sort(), [...UNSUPPORTED].sort());
+  // README and the guide: the sentence that gives the supported list names exactly these platforms.
+  for (const name of ['readme', 'guide']) {
+    const lists = docs[name].split('\n').filter((l) => /supported platforms?\b|one hb supports/i.test(l) && SUPPORTED.every((p) => l.includes(`\`${p}\``)));
+    assert.ok(lists.length, `${name} gives the supported list`);
+    // Only the text before "unsupported" or "refuse" can claim support: the unsupported ones are named after it.
+    for (const line of lists) {
+      const claim = line.split(/\b(?:On any other platform|unsupported|refuses?|Intel Macs)\b/i)[0];
+      const named = KNOWN.filter((p) => claim.includes(`\`${p}\``));
+      assert.deepEqual(named.sort(), [...SUPPORTED].sort(), `${name}: the supported list is exactly ${SUPPORTED.join(', ')}`);
+    }
   }
-  for (const p of ['darwin-x64', 'linux-arm64', 'win32-arm64']) assert.match(docs.capabilities, new RegExp(`^\\| \`${p}\` \\| Unsupported`, 'm'));
   for (const [name, text] of Object.entries(docs)) {
-    assert.doesNotMatch(text, /Linux and macOS\W+Untested/i, `${name}: no wholesale untested row`);
-    assert.doesNotMatch(text, /not tested on linux/i, `${name}: Linux is not untested`);
-    assert.doesNotMatch(text, /tested on windows only|windows only/i, `${name}: not Windows only`);
-    assert.doesNotMatch(text, /developed and tested on Windows\./, `${name}: not Windows only`);
+    assert.doesNotMatch(text, /Linux(?:,| and| or)? (?:and |or )?macOS\W+(?:are |is )?(?:untested|not tested)/i, `${name}: no wholesale untested row`);
+    assert.doesNotMatch(text, /(?:untested|not tested) on (?:linux|macos)\b(?! arm64)/i, `${name}: Linux and macOS are not untested wholesale`);
+    assert.doesNotMatch(text, /(?:tested|developed|supported|works|runs)[^.\n]{0,30}\bon windows\b[^.\n]{0,10}\bonly\b|windows only|only (?:on |for )?windows/i, `${name}: not Windows only`);
   }
 });

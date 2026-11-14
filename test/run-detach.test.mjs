@@ -301,11 +301,13 @@ test('owned asynchronous gate check ends after detached spend stop', { skip: pro
 
 test('the spend stop of a detached run leaves neither its stand-in Archon nor a grandchild running', async (t) => {
   t.after(cleanup);
-  flag('spend.over', 'grandchild.tree', 'grandchild.resists');
+  flag('grandchild.tree', 'grandchild.resists');
   const r = await launch();
   assert.ok(r.started, JSON.stringify(r));
   const run = await recordOf('run.pid');
   const grandchild = await recordOf('grandchild.pid');
+  // The overspend shows only once both records exist, so a loaded machine cannot stop the run before its grandchild writes its own.
+  flag('spend.after-ready');
   await until(() => runsLines().find((l) => l.stopped), 'the spend stop line');
   await until(() => !alive(run.pid), 'the stand-in Archon to end');
   await until(() => !alive(grandchild.pid), 'the grandchild to end');

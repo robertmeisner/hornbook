@@ -52,6 +52,14 @@ export function claudeSkillsRoot(archon, env = process.env) {
   try { return path.join(namedFolder(claudeConfig(archon, env)) ?? path.join(userHome(env), '.claude'), 'skills'); } catch { return null; }
 }
 
+// The active release's Archon facts, or undefined when none can be read (a verify must not fail on unreadable state).
+function activeArchon(project) {
+  try {
+    const id = readActive(project).release;
+    return id ? readJson(path.join(releasePath(project, id), 'release.json')).archon : undefined;
+  } catch { return undefined; }
+}
+
 function userSkillHash(surface, name, claudeSkills) {
   const root = surface === 'claude' ? claudeSkills : path.join(userHome(), skillFolder(surface));
   const dir = root && path.join(root, name);
@@ -554,8 +562,7 @@ export function verify(project) {
     else if (hashFile(file) !== hash) problems.push(`modified: ${rel}`);
   }
   for (const rel of surfaceFiles(project)) if (!ledger.files[rel] && !ledger.preexisting?.[rel]) problems.push(`unowned: ${rel}`);
-  const active = readActive(project).release;
-  problems.push(...verifyReused(ledger, claudeSkillsRoot(active && exists(path.join(releasePath(project, active), 'release.json')) ? readJson(path.join(releasePath(project, active), 'release.json')).archon : undefined)));
+  problems.push(...verifyReused(ledger, claudeSkillsRoot(Object.keys(ledger.reused ?? {}).length ? activeArchon(project) : undefined)));
   if (exists(pendingFile(project))) problems.push(`interrupted activation: ${readJson(pendingFile(project)).target}`);
   return problems;
 }

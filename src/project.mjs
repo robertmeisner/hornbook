@@ -235,7 +235,7 @@ const SKIP_CONFIG_TRACKED = '.codex/config.toml is tracked; policy not added';
 const SKIP_HOOK_TRACKED = '.codex/hooks.json is tracked; machine-local RTK hook not added';
 const SKIP_HOOK_JSON = '.codex/hooks.json is invalid JSON; hook not added';
 const SKIP_HOOK_SHAPE = '.codex/hooks.json is invalid JSON or has invalid shape; hook not added';
-const RTK_SKIP = 'RTK tool not installed; Codex hook not added (run hb tools)';
+export const RTK_SKIP = 'RTK tool not installed; Codex hook not added (run hb tools)';
 const FILE_SKIPS = new Set([SKIP_DEV_INSTRUCTIONS, SKIP_CONFIG_TRACKED, SKIP_HOOK_TRACKED, SKIP_HOOK_JSON, SKIP_HOOK_SHAPE]);
 
 // One plain action per skip above; a skip recorded by another release has none and is printed alone.

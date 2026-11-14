@@ -225,7 +225,7 @@ test('the login command quotes a folder for the shell', () => {
   fs.mkdirSync(odd, { recursive: true });
   if (process.platform !== 'win32') {
     // The quoted word reaches the shell as the folder itself: no expansion of $ or backticks.
-    const echoed = execFileSync('sh', ['-c', `printf %s ${shellFolder(odd)}`], { encoding: 'utf8' });
+    const echoed = execFileSync('sh', ['-c', `printf %s ${shellFolder(odd)}`], { encoding: 'utf8', windowsHide: true });
     assert.equal(echoed, odd);
     assert.equal(claudeLoginCommand('/home/me/$work', 'linux'), "CLAUDE_CONFIG_DIR='/home/me/$work' claude auth login");
     assert.equal(claudeLoginCommand('/home/me/work', 'linux'), 'CLAUDE_CONFIG_DIR=/home/me/work claude auth login');

@@ -1,0 +1,281 @@
+// DH-794: HB_CLAUDE_CONFIG_DIR chooses the Claude config folder of a hb run for a release with a Claude AI step. The run
+// environment carries that folder and none of the Anthropic routing or credential variables, the folder and its source
+// are recorded at launch, hb run --check reports that record, and hb run --resume refuses another folder. With nothing set
+// the environment is untouched, an ambient CLAUDE_CONFIG_DIR included.
+import { after, describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { TEST_TMP } from './temp-root.mjs';
+import { checkRun, journalLines, prepareRun, runEnv } from '../src/archon.mjs';
+import { CLAUDE_STRIPPED, claudeConfig } from '../src/claude-config.mjs';
+import { builderIdentity } from '../src/build.mjs';
+import { launchDetached, recoverRun } from '../src/detach.mjs';
+import { importHost } from '../src/host.mjs';
+import { endRecordedPid } from './started-pid.mjs';
+import { releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
+import { standInSource } from './archon-stand-in.mjs';
+import { git, makeReady, setup, task } from './backlog-helpers.mjs';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const UUID = 'abcdef01-2345-4789-abcd-ef0123456789';
+const root = fs.mkdtempSync(path.join(TEST_TMP, 'claude-config-'));
+const folder = (name) => { const d = path.join(root, name); fs.mkdirSync(d, { recursive: true }); return d; };
+const WORK = folder('work');
+const OTHER = folder('other');
+const AMBIENT = folder('ambient');
+const AN_FILE = path.join(root, 'a-file');
+fs.writeFileSync(AN_FILE, '');
+
+const HB = 'HB_CLAUDE_CONFIG_DIR';
+const pick = (provider, model = 'sonnet') => ({ provider, model, effort: 'high' });
+const mapped = (p) => ({ 'w': { a: p, b: p } });
+const claudeRelease = { archon: { provider: 'codex', models: mapped(pick('claude')) } };
+const sonnetOnly = { archon: { provider: 'codex', models: { w: { a: pick('claude', 'sonnet'), b: pick('claude', 'sonnet') } } } };
+const unmapped = { archon: { provider: 'claude' } };
+const codexOnly = { archon: { provider: 'claude', models: mapped(pick('codex', 'gpt-6')) } };
+const deepseek = { archon: { provider: 'claude', models: mapped(pick('claude', 'deepseek-flash')) } };
+const ENV = { PATH: '/bin', ANTHROPIC_API_KEY: 'k', ANTHROPIC_BASE_URL: 'u', CLAUDE_CODE_OAUTH_TOKEN: 't', DEEPSEEK_API_KEY: 'd', ANTHROPIC_DEFAULT_OPUS_MODEL: 'm', CLAUDE_CONFIG_DIR: AMBIENT };
+
+describe('the folder resolver and the run environment', () => {
+  for (const [name, release] of [['sonnet-only', sonnetOnly], ['claude-only', claudeRelease], ['no mapping', unmapped]]) {
+    test(`${name}: HB_CLAUDE_CONFIG_DIR is the folder, and the routing and credential variables are gone`, () => {
+      const env = { ...ENV, [HB]: WORK };
+      const out = runEnv(release, env);
+      assert.equal(out.CLAUDE_CONFIG_DIR, WORK);
+      for (const k of CLAUDE_STRIPPED) assert.equal(k in out, false, k);
+      assert.equal(out.PATH, '/bin');
+      assert.equal(env.ANTHROPIC_API_KEY, 'k', 'the input environment is not modified');
+      assert.deepEqual(claudeConfig(release.archon, env), { dir: WORK, source: HB });
+    });
+  }
+
+  test('without HB_CLAUDE_CONFIG_DIR the environment is returned as it is, ambient folder and API key included', () => {
+    for (const release of [sonnetOnly, claudeRelease, unmapped, codexOnly]) {
+      const env = { ...ENV };
+      assert.equal(runEnv(release, env), env);
+    }
+    assert.deepEqual(claudeConfig(claudeRelease.archon, ENV), { dir: AMBIENT, source: 'CLAUDE_CONFIG_DIR' });
+    assert.deepEqual(claudeConfig(claudeRelease.archon, { PATH: '/bin' }), { dir: path.join(os.homedir(), '.claude'), source: 'default' });
+    // An ambient folder is never validated or refused, however odd.
+    assert.deepEqual(claudeConfig(claudeRelease.archon, { CLAUDE_CONFIG_DIR: 'relative/missing' }), { dir: 'relative/missing', source: 'CLAUDE_CONFIG_DIR' });
+    assert.equal(runEnv(claudeRelease, { CLAUDE_CONFIG_DIR: 'relative/missing' }).CLAUDE_CONFIG_DIR, 'relative/missing');
+  });
+
+  test('a release with no Claude step ignores HB_CLAUDE_CONFIG_DIR, even a wrong one', () => {
+    for (const value of [WORK, 'relative', path.join(root, 'missing')]) {
+      const env = { ...ENV, [HB]: value };
+      assert.equal(runEnv(codexOnly, env), env);
+      assert.equal(claudeConfig(codexOnly.archon, env), null);
+    }
+  });
+
+  test('a DeepSeek release keeps its own environment with or without HB_CLAUDE_CONFIG_DIR', () => {
+    const base = { PATH: '/bin', DEEPSEEK_API_KEY: 'd', ANTHROPIC_API_KEY: 'k', CLAUDE_CONFIG_DIR: AMBIENT };
+    const plain = runEnv(deepseek, base);
+    assert.deepEqual(plain, { PATH: '/bin', DEEPSEEK_API_KEY: 'd', CLAUDE_CONFIG_DIR: AMBIENT, ANTHROPIC_BASE_URL: 'https://api.deepseek.com/anthropic', ANTHROPIC_AUTH_TOKEN: 'd',
+      ANTHROPIC_DEFAULT_OPUS_MODEL: 'deepseek-flash', ANTHROPIC_DEFAULT_SONNET_MODEL: 'deepseek-flash', ANTHROPIC_DEFAULT_HAIKU_MODEL: 'deepseek-flash', ANTHROPIC_SMALL_FAST_MODEL: 'deepseek-flash', CLAUDE_CODE_SUBAGENT_MODEL: 'deepseek-flash' });
+    for (const value of [WORK, 'relative']) assert.deepEqual(runEnv(deepseek, { ...base, [HB]: value }), { ...plain, [HB]: value });
+    assert.equal(claudeConfig(deepseek.archon, { ...base, [HB]: WORK }), null);
+  });
+
+  test('a relative path, a missing folder and a file are refused, naming the variable and the fix', () => {
+    for (const [value, why] of [['relative/dir', 'not an absolute path'], [path.join(root, 'missing'), 'does not exist'], [AN_FILE, 'not a folder']]) {
+      assert.throws(() => runEnv(claudeRelease, { ...ENV, [HB]: value }), (e) => e.message.includes(HB) && e.message.includes(why) && /set HB_CLAUDE_CONFIG_DIR to an existing absolute folder, or unset it/.test(e.message));
+    }
+  });
+});
+
+// A project with a claimed DH-1 and an active release whose archon.provider is claude, with the stand-in Archon.
+const home = path.join(root, 'home');
+const STATE = path.join(root, 'state');
+const PIPE = process.platform === 'win32' ? `\\\\.\\pipe\\${path.basename(root)}-${process.pid}` : path.join(root, 'ipc');
+const HELPER = pathToFileURL(path.join(import.meta.dirname, 'started-pid.mjs')).href;
+const bin = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
+const plat = `${process.platform}-${process.arch}`;
+const { project: p } = setup(1);
+makeReady(p, 'DH-1');
+task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
+const show = task(p, ['show', 'DH-1', '--json']);
+const claimed = task(p, ['status', 'DH-1', '--json']);
+fs.mkdirSync(path.dirname(bin), { recursive: true });
+fs.copyFileSync(process.execPath, bin);
+const relDir = path.join(p, '.harness/releases/test');
+fs.mkdirSync(relDir, { recursive: true });
+const facts = writeWorkflows(relDir, { 'harness-task': ['provenance', 'verify', 'final-gate'], 'harness-selftest': ['x'] });
+const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
+const lockFingerprint = writeLock(relDir, tools);
+const content = releaseContent(relDir);
+const builder = builderIdentity();
+fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({ id: 'test', skills: {}, content, lockFingerprint, gates: facts.gates, sessions: facts.sessions, tools, archon: { provider: 'claude' } }));
+fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test', content, lockFingerprint, builder }));
+fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: {}, preexisting: {}, reused: {} }));
+importHost(ROOT, builder, { HB_HOME: home });
+const shim = path.join(root, 'shim.cjs');
+fs.writeFileSync(shim, standInSource({ STATE, PIPE, UUID, HELLO_GRANDCHILD: '', HELPER }));
+const TOUCHED = ['HB_HOME', 'NODE_OPTIONS', HB, 'CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY'];
+const previous = Object.fromEntries(TOUCHED.map((k) => [k, process.env[k]]));
+Object.assign(process.env, { HB_HOME: home, NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` });
+const restore = () => { for (const k of [HB, 'CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY']) delete process.env[k]; };
+restore();
+after(async () => {
+  for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  for (const f of fs.existsSync(STATE) ? fs.readdirSync(STATE).filter((n) => /\.pid$/.test(n)) : []) {
+    try { const r = JSON.parse(fs.readFileSync(path.join(STATE, f), 'utf8')); await endRecordedPid(r.pid, r.startTime, { graceMs: 0 }); } catch { /* ended already */ }
+  }
+});
+
+const journalFile = path.join(p, '.harness/runs.jsonl');
+const FAST = { confirmMs: 60000, pollMs: 20, heartbeatMs: 1000, spendMs: 3000, readMs: 30000 };
+const flag = (...names) => { for (const n of names) fs.writeFileSync(path.join(STATE, n), ''); };
+const state = () => JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
+const calls = (sub) => {
+  const f = path.join(STATE, 'argv.jsonl');
+  const all = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+  return sub ? all.filter((a) => a[0] === sub) : all;
+};
+function fresh() {
+  restore();
+  fs.rmSync(STATE, { recursive: true, force: true });
+  fs.mkdirSync(STATE);
+  fs.rmSync(journalFile, { force: true });
+  fs.writeFileSync(path.join(STATE, 'state.json'), JSON.stringify({ runs: [] }));
+}
+const withEnv = (env, fn) => { Object.assign(process.env, env); try { return fn(); } finally { restore(); } };
+const stderrOf = (fn) => {
+  const lines = [];
+  const write = console.error;
+  console.error = (...a) => lines.push(a.join(' '));
+  try { fn(); } finally { console.error = write; }
+  return lines;
+};
+
+describe('the launch', () => {
+  test('prints one line naming the folder and the removed variables, and hands the folder to Archon without them', () => {
+    fresh();
+    const lines = stderrOf(() => {
+      withEnv({ [HB]: WORK, CLAUDE_CONFIG_DIR: AMBIENT, ANTHROPIC_API_KEY: 'secret-value' }, () => {
+        const prep = prepareRun(p, 'harness-selftest', 'x', { noWorktree: true });
+        assert.equal(prep.env.CLAUDE_CONFIG_DIR, WORK);
+        assert.equal('ANTHROPIC_API_KEY' in prep.env, false);
+        assert.deepEqual(prep.claudeConfig, { dir: WORK, source: HB });
+      });
+    });
+    const named = lines.filter((l) => l.includes(WORK));
+    assert.equal(named.length, 1, lines.join('\n'));
+    assert.match(named[0], /ANTHROPIC_API_KEY/);
+    assert.equal(lines.some((l) => l.includes('secret-value')), false, 'no value is printed');
+  });
+
+  test('a launch with nothing set prints nothing, passes the ambient folder through and records the folder in force', () => {
+    fresh();
+    const lines = stderrOf(() => {
+      withEnv({ CLAUDE_CONFIG_DIR: AMBIENT, ANTHROPIC_API_KEY: 'k' }, () => {
+        const prep = prepareRun(p, 'harness-selftest', 'x', { noWorktree: true });
+        assert.equal(prep.env.CLAUDE_CONFIG_DIR, AMBIENT);
+        assert.equal(prep.env.ANTHROPIC_API_KEY, 'k');
+        assert.deepEqual(prep.claudeConfig, { dir: AMBIENT, source: 'CLAUDE_CONFIG_DIR' });
+      });
+    });
+    assert.equal(lines.some((l) => l.includes('Claude config folder')), false);
+    assert.deepEqual(withEnv({}, () => prepareRun(p, 'harness-selftest', 'x', { noWorktree: true }).claudeConfig), { dir: path.join(os.homedir(), '.claude'), source: 'default' });
+  });
+
+  test('a bad HB_CLAUDE_CONFIG_DIR is refused before Archon is started', () => {
+    fresh();
+    for (const value of ['relative', path.join(root, 'missing'), AN_FILE]) {
+      assert.throws(() => withEnv({ [HB]: value }, () => prepareRun(p, 'harness-selftest', 'x', { noWorktree: true })), new RegExp(HB));
+    }
+    assert.deepEqual(calls('run'), []);
+  });
+
+  for (const [name, env, expected] of [
+    ['HB_CLAUDE_CONFIG_DIR', { [HB]: WORK, CLAUDE_CONFIG_DIR: AMBIENT }, { dir: WORK, source: HB }],
+    ['CLAUDE_CONFIG_DIR', { CLAUDE_CONFIG_DIR: AMBIENT }, { dir: AMBIENT, source: 'CLAUDE_CONFIG_DIR' }],
+    ['the default', {}, { dir: path.join(os.homedir(), '.claude'), source: 'default' }],
+  ]) {
+    test(`a detached launch records the folder from ${name} on its launch line`, async () => {
+      fresh();
+      flag('run.completes');
+      const r = await withEnv(env, () => launchDetached(p, 'harness-selftest', 'x', { noWorktree: true, actor: 'claude:test', timing: FAST }));
+      assert.ok(r.started, JSON.stringify(r));
+      assert.deepEqual(journalLines(p).find((l) => l.launch === r.started.launch).claudeConfig, expected);
+    });
+  }
+});
+
+// A stopped harness-task run of DH-1 on a real worktree, whose launch line names the Claude config folder (or none: a run
+// recorded before this change).
+let runs = 0;
+function sourceRun(recorded) {
+  runs += 1;
+  const run = `00000000-0000-4000-8000-${String(runs).padStart(12, '0')}`;
+  const branch = `hb/harness-task-cc-${runs}`;
+  const wt = path.join(root, `wt-${runs}`);
+  git(p, 'fetch', '-q', 'origin');
+  git(p, 'worktree', 'add', '-q', '-b', branch, wt, 'origin/hb/task/DH-1');
+  const baseline = git(wt, 'rev-parse', 'HEAD');
+  const text = `Backlog task DH-1 (version ${show.version.slice(0, 12)}): Task 1\nHost launch branch: ${branch}`;
+  const proof = { task: 'DH-1', branch, taskBranch: 'hb/task/DH-1', actor: 'codex:w1', version: show.version,
+    claimBaseline: claimed.claim.baseline, claimReceipt: claimed.claim.receipt, baseline, release: 'test', messageHash: createHash('sha256').update(text).digest('hex') };
+  fs.appendFileSync(journalFile, JSON.stringify({ run, workflow: 'harness-task', deliveryLaunch: proof, ...(recorded && { claudeConfig: recorded }) }) + '\n');
+  const art = path.join(root, 'arch/artifacts/runs', run);
+  fs.mkdirSync(art, { recursive: true });
+  fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ run, workflow: 'harness-task', task: text, branch, baseline, claimBaseline: claimed.claim.baseline,
+    release: 'test', builder: { fingerprint: builder.fingerprint }, lockFingerprint, criteriaSnapshot: { id: 'DH-1', version: show.version.slice(0, 12) } }));
+  fs.writeFileSync(path.join(STATE, 'state.json'), JSON.stringify({ runs: [{ id: run, workflow_name: 'harness-task', status: 'failed', user_message: text, working_path: wt,
+    checkout_baseline: { commit: baseline }, transcript_path: path.join(root, 'arch/logs', `${run}.jsonl`), started_at: '2026-11-10T00:00:00.000Z',
+    completed_at: '2026-11-10T01:00:00.000Z', nodes: [{ nodeId: 'implement', state: 'failed' }] }] }));
+  return { run, art };
+}
+const resume = (run) => recoverRun(p, { mode: 'resume', runId: run, actor: 'codex:w1', timing: FAST });
+
+describe('hb run --resume and hb run --check', () => {
+  test('a resume under another folder is refused, naming both folders, before anything is written or launched', async () => {
+    fresh();
+    const r = sourceRun({ dir: WORK, source: HB });
+    const before = fs.readFileSync(journalFile, 'utf8');
+    for (const env of [{ [HB]: OTHER }, { CLAUDE_CONFIG_DIR: AMBIENT }, {}]) {
+      await assert.rejects(withEnv(env, () => resume(r.run)), (e) => e.message.includes(WORK) && e.message.includes(HB) && /resolves .* \(from /.test(e.message) && /nothing launched/.test(e.message)
+        && e.message.includes(Object.values(env)[0] ?? path.join(os.homedir(), '.claude')));
+    }
+    assert.equal(fs.readFileSync(journalFile, 'utf8'), before);
+    assert.deepEqual(calls('resume'), []);
+  });
+
+  test('a resume under the recorded folder continues, and the check reports the launch value from any environment', async () => {
+    fresh();
+    flag('resume.completes');
+    const r = sourceRun({ dir: WORK, source: HB });
+    const started = await withEnv({ [HB]: WORK }, () => resume(r.run));
+    assert.deepEqual([started.started.mode, started.started.status], ['resume', 'completed']);
+    assert.deepEqual(calls('resume'), [['resume', r.run]]);
+    const check = await withEnv({ [HB]: OTHER, CLAUDE_CONFIG_DIR: AMBIENT }, () => checkRun(p, r.run, 'claude:coord'));
+    assert.ok(check.recorded);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(r.art, 'run-record.json'), 'utf8')).claudeConfig, { dir: WORK, source: HB });
+    assert.deepEqual(journalLines(p).find((l) => l.run === r.run && l.verdict).claudeConfig, { dir: WORK, source: HB });
+  });
+
+  test('a run recorded as launched on the default folder is refused under another one and resumes under the default', async () => {
+    fresh();
+    flag('resume.completes');
+    const dir = path.join(os.homedir(), '.claude');
+    const r = sourceRun({ dir, source: 'default' });
+    await assert.rejects(withEnv({ [HB]: WORK }, () => resume(r.run)), (e) => e.message.includes(dir) && e.message.includes(WORK));
+    assert.equal((await withEnv({}, () => resume(r.run))).started.status, 'completed');
+  });
+
+  test('a run recorded before this change resumes as today, under any folder, and its record carries no folder', async () => {
+    fresh();
+    flag('resume.completes');
+    const r = sourceRun(null);
+    const started = await withEnv({ [HB]: WORK }, () => resume(r.run));
+    assert.equal(started.started.status, 'completed');
+    await checkRun(p, r.run, 'claude:coord');
+    assert.equal('claudeConfig' in JSON.parse(fs.readFileSync(path.join(r.art, 'run-record.json'), 'utf8')), false);
+    assert.equal(state().runs[0].status, 'completed');
+  });
+});

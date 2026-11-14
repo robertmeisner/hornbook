@@ -1,0 +1,61 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { deepseekRelease } from './models.mjs';
+
+// The one place that decides which Claude config folder (the whole user-level Claude configuration, not only the login)
+// a hb run uses. HB_CLAUDE_CONFIG_DIR is hb's own choice; the ambient CLAUDE_CONFIG_DIR is the person's, and is never
+// validated, stripped or refused.
+export const HB_VAR = 'HB_CLAUDE_CONFIG_DIR';
+const AMBIENT_VAR = 'CLAUDE_CONFIG_DIR';
+// What a run on the chosen folder must not inherit: Anthropic routing, API credentials and the model overrides.
+export const CLAUDE_STRIPPED = ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'CLAUDE_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'DEEPSEEK_API_KEY',
+  'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL'];
+
+const set = (v) => (typeof v === 'string' && v.trim() ? v : null);
+
+// archon: a release's `archon` or the harness.json facts, { provider, models? }. True when the release has a Claude AI
+// step (mapped steps include provider claude, or no mapping and archon.provider is claude) and is not a DeepSeek release.
+export function appliesToClaude(archon) {
+  if (deepseekRelease(archon?.models)) return false;
+  const picks = Object.values(archon?.models ?? {}).flatMap((w) => Object.values(w));
+  return picks.length ? picks.some((p) => p.provider === 'claude') : archon?.provider === 'claude';
+}
+
+// { dir, source } for an applying release, else null. Throws when HB_CLAUDE_CONFIG_DIR is set to something unusable.
+export function claudeConfig(archon, env) {
+  if (!appliesToClaude(archon)) return null;
+  const own = set(env[HB_VAR]);
+  if (own) {
+    const fix = `; set ${HB_VAR} to an existing absolute folder, or unset it to use ${AMBIENT_VAR} or the default Claude config folder`;
+    if (!path.isAbsolute(own)) throw new Error(`${HB_VAR} is ${own}, which is not an absolute path${fix}`);
+    let stat = null;
+    try { stat = fs.statSync(own); } catch { /* reported below */ }
+    if (!stat) throw new Error(`${HB_VAR} is ${own}, which does not exist${fix}`);
+    if (!stat.isDirectory()) throw new Error(`${HB_VAR} is ${own}, which is not a folder${fix}`);
+    return { dir: own, source: HB_VAR };
+  }
+  const ambient = set(env[AMBIENT_VAR]);
+  return ambient ? { dir: ambient, source: AMBIENT_VAR } : { dir: path.join(os.homedir(), '.claude'), source: 'default' };
+}
+
+// The Archon environment for an applying release whose folder hb chose: that folder and none of CLAUDE_STRIPPED.
+// Any other folder source leaves the environment as it is, the same object.
+export function claudeEnv(config, env) {
+  if (config?.source !== HB_VAR) return { env, removed: [] };
+  const out = { ...env, CLAUDE_CONFIG_DIR: config.dir };
+  const removed = CLAUDE_STRIPPED.filter((k) => k in out);
+  for (const k of CLAUDE_STRIPPED) delete out[k];
+  return { env: out, removed };
+}
+
+// The one launch line. Names variables only, never their values.
+export const claudeConfigLine = (config, removed) =>
+  `hb: Claude config folder ${config.dir} (from ${config.source}); removed from the run environment: ${removed.length ? removed.join(', ') : 'nothing, none was set'}`;
+
+// A resume continues under the folder the run recorded at launch. A run recorded before this change carries none.
+export function claudeConfigMismatch(recorded, config) {
+  if (!recorded || !config || path.resolve(recorded.dir) === path.resolve(config.dir)) return null;
+  return `run was launched with Claude config folder ${recorded.dir} (from ${recorded.source}), but this environment resolves ${config.dir} (from ${config.source}); `
+    + `set ${HB_VAR} to ${recorded.dir} (or restore the environment of the original launch) and resume again, or start a new run`;
+}

@@ -88,7 +88,7 @@ export async function launchDetached(project, workflow, message, opts = {}) {
   const spec = {
     // The task the launch was given goes into the run's launch line, so hb's records say which task a run works on.
     launch, token, host: os.hostname(), project, bin: prep.bin, workflow, task: opts.task, args: [...prep.where, prep.message],
-    limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, deliveryLaunch: prep.deliveryLaunch, log, timing,
+    limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, deliveryLaunch: prep.deliveryLaunch, claudeConfig: prep.claudeConfig, log, timing,
     // The supervisor owns the run message folder once it starts; it removes the folder when Archon exits.
     ...(prep.messageFile && { messageDir: prep.messageFile.dir }),
   };
@@ -159,6 +159,7 @@ export async function recoverRun(project, { mode, runId, actor, timing: override
   const timing = { ...TIMING, ...overrides };
   return withRecordLock(project, runId, async () => {
     const prep = prepareRecovery(project, { mode, runId, actor });
+    if (prep.claudeLine) console.error(prep.claudeLine);
     const attempt = lastAttemptOf(project, runId) + 1;
     const row = {
       run: runId, workflow: 'harness-task', recovery: mode, attempt, actor, originalActor: prep.originalActor,
@@ -207,6 +208,8 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
     expectedRun: adopt ? null : prep.runId,
     limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore,
     deliveryLaunch: adopt ? prep.adoptProof : null, continuation, log, timing,
+    // An adopted run is a new run and records its folder; a resumed one keeps the line of its original launch.
+    ...(adopt && prep.claudeConfig && { claudeConfig: prep.claudeConfig }),
     ...(messageFile && { messageDir: messageFile.dir }),
   };
   let child;
@@ -324,7 +327,7 @@ const readStdin = () => new Promise((resolve, reject) => {
 // exits when Archon exits. Its log is the only place the wait reads from; nothing here writes a verdict.
 export async function supervise() {
   const spec = JSON.parse(await readStdin());
-  const { project, bin, token, launch, workflow, task, args, argv, expectedRun, continuation, log, limits, dayBefore, ledgerBefore, deliveryLaunch, messageDir, timing } = spec;
+  const { project, bin, token, launch, workflow, task, args, argv, expectedRun, continuation, log, limits, dayBefore, ledgerBefore, deliveryLaunch, claudeConfig, messageDir, timing } = spec;
   // The detached launcher created the run message folder and hands it to this supervisor, which removes it after Archon
   // has exited, on every exit path the supervisor itself takes.
   if (messageDir) process.on('exit', () => removeMessageFile(messageDir));
@@ -371,7 +374,7 @@ export async function supervise() {
     carry = seen.slice(-120);
     runId = seen.match(RUN_ID)?.[1] ?? null;
     if (runId) appendRunsLine(project, { launch, run: runId, workflow, host: os.hostname(), token, log, ledger: ledgerBefore,
-      ...(task && { task }), ...(deliveryLaunch && { deliveryLaunch }),
+      ...(task && { task }), ...(deliveryLaunch && { deliveryLaunch }), ...(claudeConfig && { claudeConfig }),
       ...(continuation && { recovery: continuation.mode, attempt: continuation.attempt, actor: continuation.actor, originalActor: continuation.originalActor, ...(continuation.sourceRun && { sourceRun: continuation.sourceRun }) }),
       at: new Date().toISOString() });
   };

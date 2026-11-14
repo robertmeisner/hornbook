@@ -12,6 +12,7 @@ import { DETACHED, STOP_SIGNALS, endTree } from '../components/backlog/lib/proce
 import { capStop, dayRefusal, daySpend, releaseLimits, runSpend, spendStop, weighedRunTokens } from './limits.mjs';
 import { accounting, checkRunList, renderCosts } from './costs.mjs';
 import { readRuns } from './evidence.mjs';
+import { HB_VAR, claudeConfig, claudeConfigLine, claudeConfigMismatch, claudeEnv } from './claude-config.mjs';
 import { DEEPSEEK, deepseekRelease, onDeepseek, parseNodes } from './models.mjs';
 import { ledgerProblems, readActive, readLedger, readRelease, releaseJev, releasePath, surfaceFiles, verifyReused } from './project.mjs';
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
@@ -41,7 +42,11 @@ export function archonEnv() {
 }
 
 // Archon 0.13.2 has no per-step base URL or key, so a DeepSeek release points the whole Archon process at DeepSeek.
+// An applying release whose HB_CLAUDE_CONFIG_DIR is set runs on that Claude config folder instead (src/claude-config.mjs);
+// a DeepSeek release is never an applying one, so it keeps its own path below.
 export function runEnv(release, env) {
+  const chosen = claudeEnv(claudeConfig(release.archon, env), env);
+  if (chosen.env !== env) return chosen.env;
   if (!deepseekRelease(release.archon?.models)) return env;
   const token = (env[DEEPSEEK.key] ?? '').trim();
   if (!token) throw new Error(`${DEEPSEEK.key} is not set; this release runs every AI step on DeepSeek. Set it in your environment, not in a file`);
@@ -49,6 +54,12 @@ export function runEnv(release, env) {
   for (const k of ['ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL']) out[k] = DEEPSEEK.background;
   for (const k of ['ANTHROPIC_API_KEY', 'CLAUDE_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN']) delete out[k];
   return out;
+}
+
+// The folder a launch records and the one line it prints (only when hb chose the folder) for an applying release.
+function claudeLaunch(release, plain) {
+  const config = claudeConfig(release.archon, plain);
+  return { config, line: config?.source === HB_VAR ? claudeConfigLine(config, claudeEnv(config, plain).removed) : null };
 }
 
 function archonBinFor(release) {
@@ -520,6 +531,8 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
   // its creation time is not evidence about this run and never blocks it. hb doctor names leftovers by folder instead.
   const tokens = accounting(detail);
   const modelSource = release?.archon?.modelSource;
+  // The folder is the launch's own, not this check's environment.
+  const claudeConfig = claudeConfigOf(project, runId);
   // The delivery launch the run started with carries the rerun recovery decision, so the record keeps it with the run.
   const deliveredLaunch = workflow === 'harness-task' ? deliveryLaunchOf(project, runId) : null;
   // A continuation is identified by its durable attempt; a legacy run has none and is attempt zero. A run whose latest
@@ -541,6 +554,7 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
     ...(deliveredLaunch?.recovery && { recovery: deliveredLaunch.recovery }),
     ...(modelSource && { modelSource }),
     baseline: detail.checkout_baseline?.commit ?? null, workingPath: wt,
+    ...(claudeConfig && { claudeConfig }),
     provenance,
     ...(baselineEvidence && { baselineEvidence: baselineEvidence.digest, baselineSource: { source: baselineEvidence.source, run: baselineEvidence.run }, baselineFailures: baselineEvidence.failures }),
     checks: readJson(path.join(artifacts, 'checks.json'), null),
@@ -560,7 +574,7 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
   recovery?.verify();
   if (exists(artifacts)) writeJsonAtomic(path.join(artifacts, 'run-record.json'), record);
   recovery?.verify();
-  appendRunsLine(project, { run: runId, workflow, verdict: record.verdict, release: started.id, ...(continuation && { attempt: continuation.attempt }), ...(modelSource && { modelSource }), artifacts: record.artifacts, at: detail.completed_at, usd: spend.usd, tokens: spend.tokens, stopped: record.stopped });
+  appendRunsLine(project, { run: runId, workflow, verdict: record.verdict, release: started.id, ...(claudeConfig && { claudeConfig }), ...(continuation && { attempt: continuation.attempt }), ...(modelSource && { modelSource }), artifacts: record.artifacts, at: detail.completed_at, usd: spend.usd, tokens: spend.tokens, stopped: record.stopped });
   return record;
 }
 
@@ -587,6 +601,19 @@ export function deliveryLaunchOf(project, runId) {
     try { const row = JSON.parse(line); if (row.run === runId && row.workflow === 'harness-task' && row.deliveryLaunch) found = row.deliveryLaunch; } catch { /* a partial journal line */ }
   }
   return found;
+}
+
+// The Claude config folder a run recorded at launch, from the first journal line that names one: a resume appends lines of
+// its own, and the original launch decides. Null for a run of a release that does not apply, or recorded before this existed.
+export function claudeConfigOf(project, runId) {
+  const file = RUNS(project);
+  for (const line of exists(file) ? fs.readFileSync(file, 'utf8').split('\n') : []) {
+    try {
+      const c = JSON.parse(line);
+      if (c?.run === runId && typeof c.claudeConfig?.dir === 'string' && typeof c.claudeConfig.source === 'string') return { dir: c.claudeConfig.dir, source: c.claudeConfig.source };
+    } catch { /* a blank or partial line */ }
+  }
+  return null;
 }
 
 // The last stop reason .harness/runs.jsonl holds for a run, so hb run --check decides as hb run did.
@@ -1226,8 +1253,12 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
   // record a resume that never happened.
   if (pre.recovery?.action === 'resume') throw new Error('this release reports a cross-run implement resume mechanism, but this hb has no launch wiring for it; nothing launched');
   const plain = archonEnv();
-  // A release that binds no model to harness-integrate runs it with the plain Archon environment.
-  const env = launch && !Object.keys(activeRelease(project).archon?.models?.[INTEGRATE] ?? {}).length ? plain : runEnv(activeRelease(project), plain);
+  // A release that binds no model to harness-integrate runs it with the plain Archon environment: that launch applies
+  // no Claude config folder and records none.
+  const release = activeRelease(project);
+  const unbound = launch && !Object.keys(release.archon?.models?.[INTEGRATE] ?? {}).length;
+  const env = unbound ? plain : runEnv(release, plain);
+  const claude = unbound ? { config: null, line: null } : claudeLaunch(release, plain);
   const bin = archonBin(project);
   // A workflow hb cannot read names no agent CLI, so nothing is asked for it.
   let aiSteps = [];
@@ -1271,7 +1302,8 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
       messageHash: createHash('sha256').update(launchMessage).digest('hex') };
   }
   const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: stepEnv(runChildEnv(env, origin, pre.integration)), gitConfig,
-    limits, dayBefore, where, before, ledgerBefore: ledgerTip(project), deliveryLaunch, warnings: pre.warnings ?? [] };
+    limits, dayBefore, where, before, ledgerBefore: ledgerTip(project), deliveryLaunch, warnings: [...(claude.line ? [claude.line] : []), ...(pre.warnings ?? [])],
+    claudeConfig: claude.config };
   // Both foreground and detached launchers use this preparation. Persist before
   // either can start a supervisor or Archon.
   if (deliveryLaunch) writeDeliveryLine(project, { workflow, deliveryLaunch });
@@ -1328,9 +1360,12 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         carry[name] = text.slice(-120);
         if (!runId && (runId = text.match(RUN_ID)?.[1] ?? null)) {
           if (launch) { try { bindLaunch(project, launch, runId); } catch (e) { bindingError = e; } }
-          if (prep.deliveryLaunch) writeDeliveryLine(project, { run: runId, workflow, deliveryLaunch: prep.deliveryLaunch });
+          // The folder is recorded at launch, on the line that names the run; a run that gets no other line gets its own.
+          const folder = prep.claudeConfig && { claudeConfig: prep.claudeConfig };
+          if (prep.deliveryLaunch) writeDeliveryLine(project, { run: runId, workflow, deliveryLaunch: prep.deliveryLaunch, ...folder });
           // Any other run given a task says so too, so the task counts as having a run until its verdict is recorded (DH-383).
-          else if (task && !launch) writeDeliveryLine(project, { run: runId, workflow, task });
+          else if (task && !launch) writeDeliveryLine(project, { run: runId, workflow, task, ...folder });
+          else if (folder) writeDeliveryLine(project, { run: runId, workflow, ...folder });
           console.error(`hb: run ${runId} started`);
         }
         for (const line of d.toString().split('\n')) if (/^\[[\w-]+\] (Started|Completed|Failed|Skipped)/.test(line)) console.log(line);
@@ -1352,7 +1387,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         ended ??= endTree(child).then(() => {
           if (stop) {
             stop.id = runId ?? own();
-            if (!runId && stop.id && prep.deliveryLaunch) writeDeliveryLine(project, { run: stop.id, workflow, deliveryLaunch: prep.deliveryLaunch });
+            if (!runId && stop.id && prep.deliveryLaunch) writeDeliveryLine(project, { run: stop.id, workflow, deliveryLaunch: prep.deliveryLaunch, ...(prep.claudeConfig && { claudeConfig: prep.claudeConfig }) });
             if (stop.id) stop.status = cancel(stop.id);
           } else if (limited) cancelStopped();
           finish();
@@ -1406,7 +1441,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   }
   const candidates = archonJson(project, ['workflow', 'runs']).runs.filter((r) => !before.has(r.id) && r.workflow_name === workflow && (!(launch || prep.deliveryLaunch) || String(r.user_message ?? '').trim() === message));
   const id = runId ?? (candidates.length === 1 ? candidates[0].id : null);
-  if (!runId && id && prep.deliveryLaunch) writeDeliveryLine(project, { run: id, workflow, deliveryLaunch: prep.deliveryLaunch });
+  if (!runId && id && prep.deliveryLaunch) writeDeliveryLine(project, { run: id, workflow, deliveryLaunch: prep.deliveryLaunch, ...(prep.claudeConfig && { claudeConfig: prep.claudeConfig }) });
   if (launch) settleLaunch(project, launch, id, candidates.length);
   if (!id) throw new Error(`cannot tell which run this was (${candidates.length} new runs); see ${log}`);
   await settle(project, id);
@@ -1547,6 +1582,10 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   }
   const plain = archonEnv();
   const release = current;
+  // A resume continues under the folder the run was launched with, and never switches silently.
+  const claude = claudeLaunch(release, plain);
+  const switched = mode === 'resume' ? claudeConfigMismatch(claudeConfigOf(project, runId), claude.config) : null;
+  if (switched) throw recoveryRefused(`run ${runId} ${switched}`);
   const env = runEnv(release, plain);
   const bin = archonBin(project);
   const listing = archonJson(project, ['workflow', 'runs', '--limit', '1000']);
@@ -1578,7 +1617,7 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   const integration = show.meta?.integration || 'main';
   return {
     mode, runId, actor, originalActor: proof.actor, task, message, messageText, workingPath, branch,
-    proof, adoptProof, artifacts, detail, release: current.id, bin, plain, env,
+    proof, adoptProof, artifacts, detail, release: current.id, bin, plain, env, claudeConfig: claude.config, claudeLine: claude.line,
     envForRun: stepEnv(runChildEnv(env, origin, integration)), gitConfig: harnessGitConfig(process.env),
     limits, dayBefore, ledgerBefore: ledgerTip(project),
     before: {

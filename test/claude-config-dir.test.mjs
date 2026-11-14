@@ -10,8 +10,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
-import { checkRun, journalLines, prepareRun, runEnv } from '../src/archon.mjs';
-import { CLAUDE_STRIPPED, claudeConfig } from '../src/claude-config.mjs';
+import { checkRun, journalLines, launchEnv, prepareRun, runEnv, runWorkflow } from '../src/archon.mjs';
+import { claudeConfig } from '../src/claude-config.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { launchDetached, recoverRun } from '../src/detach.mjs';
 import { importHost } from '../src/host.mjs';
@@ -38,7 +38,10 @@ const sonnetOnly = { archon: { provider: 'codex', models: { w: { a: pick('claude
 const unmapped = { archon: { provider: 'claude' } };
 const codexOnly = { archon: { provider: 'claude', models: mapped(pick('codex', 'gpt-6')) } };
 const deepseek = { archon: { provider: 'claude', models: mapped(pick('claude', 'deepseek-flash')) } };
-const ENV = { PATH: '/bin', ANTHROPIC_API_KEY: 'k', ANTHROPIC_BASE_URL: 'u', CLAUDE_CODE_OAUTH_TOKEN: 't', DEEPSEEK_API_KEY: 'd', ANTHROPIC_DEFAULT_OPUS_MODEL: 'm', CLAUDE_CONFIG_DIR: AMBIENT };
+// The eleven variables the task names, spelled here so a name dropped from the source list fails a test.
+const STRIPPED = ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'CLAUDE_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'DEEPSEEK_API_KEY',
+  'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL'];
+const ENV = { PATH: '/bin', ...Object.fromEntries(STRIPPED.map((k) => [k, 'v'])), CLAUDE_CONFIG_DIR: AMBIENT };
 
 describe('the folder resolver and the run environment', () => {
   for (const [name, release] of [['sonnet-only', sonnetOnly], ['claude-only', claudeRelease], ['no mapping', unmapped]]) {
@@ -46,9 +49,10 @@ describe('the folder resolver and the run environment', () => {
       const env = { ...ENV, [HB]: WORK };
       const out = runEnv(release, env);
       assert.equal(out.CLAUDE_CONFIG_DIR, WORK);
-      for (const k of CLAUDE_STRIPPED) assert.equal(k in out, false, k);
+      for (const k of STRIPPED) assert.equal(k in out, false, k);
+      assert.deepEqual(Object.keys(out).sort(), ['CLAUDE_CONFIG_DIR', 'HB_CLAUDE_CONFIG_DIR', 'PATH']);
       assert.equal(out.PATH, '/bin');
-      assert.equal(env.ANTHROPIC_API_KEY, 'k', 'the input environment is not modified');
+      assert.equal(env.ANTHROPIC_API_KEY, 'v', 'the input environment is not modified');
       assert.deepEqual(claudeConfig(release.archon, env), { dir: WORK, source: HB });
     });
   }
@@ -63,6 +67,21 @@ describe('the folder resolver and the run environment', () => {
     // An ambient folder is never validated or refused, however odd.
     assert.deepEqual(claudeConfig(claudeRelease.archon, { CLAUDE_CONFIG_DIR: 'relative/missing' }), { dir: 'relative/missing', source: 'CLAUDE_CONFIG_DIR' });
     assert.equal(runEnv(claudeRelease, { CLAUDE_CONFIG_DIR: 'relative/missing' }).CLAUDE_CONFIG_DIR, 'relative/missing');
+  });
+
+  test('an unbound harness-integrate launch of an applying release records and uses the folder; other releases keep the plain environment', () => {
+    const env = { ...ENV, [HB]: WORK };
+    const bound = launchEnv(claudeRelease, env, true);
+    assert.deepEqual(bound.claude.config, { dir: WORK, source: HB });
+    assert.equal(bound.env.CLAUDE_CONFIG_DIR, WORK);
+    assert.equal('ANTHROPIC_API_KEY' in bound.env, false);
+    assert.match(bound.claude.line, /removed from the run environment: .*ANTHROPIC_API_KEY/);
+    assert.deepEqual(launchEnv(claudeRelease, ENV, true).claude.config, { dir: AMBIENT, source: 'CLAUDE_CONFIG_DIR' });
+    // A DeepSeek release with no model for the launch would refuse for want of its key; the plain environment is kept.
+    const plain = { PATH: '/bin', [HB]: WORK };
+    assert.equal(launchEnv(deepseek, plain, true).env, plain);
+    assert.equal(launchEnv(deepseek, plain, true).claude.config, null);
+    assert.equal(launchEnv(codexOnly, env, true).env, env);
   });
 
   test('a release with no Claude step ignores HB_CLAUDE_CONFIG_DIR, even a wrong one', () => {
@@ -192,6 +211,23 @@ describe('the launch', () => {
     assert.deepEqual(calls('run'), []);
   });
 
+  // A foreground run's launch line carries the folder whether Archon's output names the run or hb finds the id from the run list.
+  for (const [how, flags] of [['Archon names the run', ['run.completes']], ['hb finds the run from the run list', ['run.completes', 'print.none']]]) {
+    test(`a foreground run records its folder on its launch line when ${how}`, async () => {
+      fresh();
+      flag(...flags);
+      const lines = [];
+      const write = console.error;
+      console.error = (...a) => lines.push(a.join(' '));
+      let result;
+      try { result = await withEnv({ [HB]: WORK, ANTHROPIC_API_KEY: 'secret-value' }, () => runWorkflow(p, 'harness-selftest', 'x', { noWorktree: true, pollMs: 20, queryTimeout: 30000 })).catch((e) => e); } finally { console.error = write; }
+      const rows = fs.readFileSync(journalFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((l) => l.run === UUID);
+      assert.deepEqual(rows.map((l) => l.claudeConfig), rows.map(() => ({ dir: WORK, source: HB })), `${rows.length} lines; ${result?.message ?? ''}`);
+      assert.ok(rows.length >= 1);
+      assert.equal(lines.filter((l) => l.includes(WORK)).length, 1, lines.join('\n'));
+    });
+  }
+
   for (const [name, env, expected] of [
     ['HB_CLAUDE_CONFIG_DIR', { [HB]: WORK, CLAUDE_CONFIG_DIR: AMBIENT }, { dir: WORK, source: HB }],
     ['CLAUDE_CONFIG_DIR', { CLAUDE_CONFIG_DIR: AMBIENT }, { dir: AMBIENT, source: 'CLAUDE_CONFIG_DIR' }],
@@ -263,8 +299,11 @@ describe('hb run --resume and hb run --check', () => {
     fresh();
     flag('resume.completes');
     const dir = path.join(os.homedir(), '.claude');
+    const ambient = sourceRun({ dir: AMBIENT, source: 'CLAUDE_CONFIG_DIR' });
+    await assert.rejects(withEnv({ [HB]: WORK }, () => resume(ambient.run)), (e) => e.message.includes(`unset ${HB} and set CLAUDE_CONFIG_DIR to ${AMBIENT}`));
     const r = sourceRun({ dir, source: 'default' });
-    await assert.rejects(withEnv({ [HB]: WORK }, () => resume(r.run)), (e) => e.message.includes(dir) && e.message.includes(WORK));
+    // The fix never tells a default-folder run to set HB_CLAUDE_CONFIG_DIR, which would switch on the credential removal.
+    await assert.rejects(withEnv({ [HB]: WORK }, () => resume(r.run)), (e) => e.message.includes(dir) && e.message.includes(WORK) && /unset HB_CLAUDE_CONFIG_DIR and CLAUDE_CONFIG_DIR/.test(e.message) && !/run \S+ run was/.test(e.message));
     assert.equal((await withEnv({}, () => resume(r.run))).started.status, 'completed');
   });
 

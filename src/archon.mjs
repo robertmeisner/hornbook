@@ -62,6 +62,14 @@ function claudeLaunch(release, plain) {
   return { config, line: config?.source === HB_VAR ? claudeConfigLine(config, claudeEnv(config, plain).removed) : null };
 }
 
+// The Archon environment and Claude config folder of a launch. A harness-integrate launch of a release that binds no model
+// to it (unbound) has no DeepSeek key to ask for, so it keeps the plain environment unless the release applies a Claude
+// config folder, which it then uses and records like any other launch.
+export function launchEnv(release, plain, unbound) {
+  const claude = claudeLaunch(release, plain);
+  return { claude, env: unbound && !claude.config ? plain : runEnv(release, plain) };
+}
+
 function archonBinFor(release) {
   const archon = release.tools?.archon;
   if (!archon) throw new Error('Archon is not installed: the active release pins no Archon tool');
@@ -1253,12 +1261,8 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
   // record a resume that never happened.
   if (pre.recovery?.action === 'resume') throw new Error('this release reports a cross-run implement resume mechanism, but this hb has no launch wiring for it; nothing launched');
   const plain = archonEnv();
-  // A release that binds no model to harness-integrate runs it with the plain Archon environment: that launch applies
-  // no Claude config folder and records none.
   const release = activeRelease(project);
-  const unbound = launch && !Object.keys(release.archon?.models?.[INTEGRATE] ?? {}).length;
-  const env = unbound ? plain : runEnv(release, plain);
-  const claude = unbound ? { config: null, line: null } : claudeLaunch(release, plain);
+  const { env, claude } = launchEnv(release, plain, launch && !Object.keys(release.archon?.models?.[INTEGRATE] ?? {}).length);
   const bin = archonBin(project);
   // A workflow hb cannot read names no agent CLI, so nothing is asked for it.
   let aiSteps = [];
@@ -1348,6 +1352,15 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   const handlers = {};
   let code;
   if (launch) launch.started = true;
+  // The run's launch line, written once its id is known by whichever route finds it; the folder rides on it, so every
+  // run of an applying release records its Claude config folder, found from the output or from the run list alike.
+  const writeFoundRunLine = (id) => {
+    const folder = prep.claudeConfig && { claudeConfig: prep.claudeConfig };
+    if (prep.deliveryLaunch) writeDeliveryLine(project, { run: id, workflow, deliveryLaunch: prep.deliveryLaunch, ...folder });
+    // Any other run given a task says so too, so the task counts as having a run until its verdict is recorded (DH-383).
+    else if (task && !launch) writeDeliveryLine(project, { run: id, workflow, task, ...folder });
+    else if (folder) writeDeliveryLine(project, { run: id, workflow, ...folder });
+  };
   try {
     code = await new Promise((resolve, reject) => {
       const child = spawn(bin, ['workflow', 'run', workflow, ...where, prep.message], { cwd: project, env: { ...env, GIT_CONFIG_GLOBAL: gitConfig }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: DETACHED });
@@ -1361,11 +1374,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         if (!runId && (runId = text.match(RUN_ID)?.[1] ?? null)) {
           if (launch) { try { bindLaunch(project, launch, runId); } catch (e) { bindingError = e; } }
           // The folder is recorded at launch, on the line that names the run; a run that gets no other line gets its own.
-          const folder = prep.claudeConfig && { claudeConfig: prep.claudeConfig };
-          if (prep.deliveryLaunch) writeDeliveryLine(project, { run: runId, workflow, deliveryLaunch: prep.deliveryLaunch, ...folder });
-          // Any other run given a task says so too, so the task counts as having a run until its verdict is recorded (DH-383).
-          else if (task && !launch) writeDeliveryLine(project, { run: runId, workflow, task, ...folder });
-          else if (folder) writeDeliveryLine(project, { run: runId, workflow, ...folder });
+          writeFoundRunLine(runId);
           console.error(`hb: run ${runId} started`);
         }
         for (const line of d.toString().split('\n')) if (/^\[[\w-]+\] (Started|Completed|Failed|Skipped)/.test(line)) console.log(line);
@@ -1387,7 +1396,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         ended ??= endTree(child).then(() => {
           if (stop) {
             stop.id = runId ?? own();
-            if (!runId && stop.id && prep.deliveryLaunch) writeDeliveryLine(project, { run: stop.id, workflow, deliveryLaunch: prep.deliveryLaunch, ...(prep.claudeConfig && { claudeConfig: prep.claudeConfig }) });
+            if (!runId && stop.id) writeFoundRunLine(stop.id);
             if (stop.id) stop.status = cancel(stop.id);
           } else if (limited) cancelStopped();
           finish();
@@ -1441,7 +1450,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   }
   const candidates = archonJson(project, ['workflow', 'runs']).runs.filter((r) => !before.has(r.id) && r.workflow_name === workflow && (!(launch || prep.deliveryLaunch) || String(r.user_message ?? '').trim() === message));
   const id = runId ?? (candidates.length === 1 ? candidates[0].id : null);
-  if (!runId && id && prep.deliveryLaunch) writeDeliveryLine(project, { run: id, workflow, deliveryLaunch: prep.deliveryLaunch, ...(prep.claudeConfig && { claudeConfig: prep.claudeConfig }) });
+  if (!runId && id) writeFoundRunLine(id);
   if (launch) settleLaunch(project, launch, id, candidates.length);
   if (!id) throw new Error(`cannot tell which run this was (${candidates.length} new runs); see ${log}`);
   await settle(project, id);

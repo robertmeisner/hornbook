@@ -71,9 +71,11 @@ describe('backlog refusals', () => {
     const { project, remote } = ro;
     const tip = ledgerTip(remote);
     for (const extra of [[], ['--decline']]) {
-      assert.equal(refused(project, ['ready', 'DH-11', ...CH, ...extra], { as: 'claude:someone' }),
-        // The person sets it, as themselves; the agent shows the line and writes no person's name.
-        "task: claude:someone may not decide DH-11; the PO field is empty: its product owner (by default the agent that set the harness up) sets po in the task file and saves it under its own name: hb task save DH-11 --as <the product owner>; an agent never writes a person's name into a role\n");
+      const text = refused(project, ['ready', 'DH-11', ...CH, ...extra], { as: 'claude:someone' });
+      // The person sets it, as themselves; the agent shows the line and writes no person's name. The other empty fields follow (DH-821).
+      assert.ok(text.startsWith("task: claude:someone may not decide DH-11; the PO field is empty: its product owner (by default the agent that set the harness up) sets po in the task file and saves it under its own name: hb task save DH-11 --as <the product owner>; an agent never writes a person's name into a role; the task also still needs:\n"), text);
+      assert.match(text, /\n {2}- field po is empty; write e\.g\. po: 'claude:me'\n/);
+      assert.match(text, /\n {2}- field paths is empty; write e\.g\. paths: /);
     }
     assert.equal(ledgerTip(remote), tip);
   });

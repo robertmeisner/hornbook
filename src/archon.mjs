@@ -63,11 +63,11 @@ function claudeLaunch(release, plain) {
 }
 
 // The Archon environment and Claude config folder of a launch. A harness-integrate launch of a release that binds no model
-// to it (unbound) has no DeepSeek key to ask for, so it keeps the plain environment unless the release applies a Claude
-// config folder, which it then uses and records like any other launch.
+// to it (unbound) starts no Claude step and its host checks may need the variables, so it keeps the plain environment and
+// prints no folder line; it still records the folder in force, like any other launch of an applying release.
 export function launchEnv(release, plain, unbound) {
   const claude = claudeLaunch(release, plain);
-  return { claude, env: unbound && !claude.config ? plain : runEnv(release, plain) };
+  return unbound ? { claude: { ...claude, line: null }, env: plain } : { claude, env: runEnv(release, plain) };
 }
 
 function archonBinFor(release) {
@@ -1850,7 +1850,10 @@ export async function checkRun(project, runId, actor, { digest, reconcile, close
       throw new Error(`--digest confirms only ${ADJUDICATE} or ${RECHECK} runs; ${runId} is ${detail.workflow_name}`);
     }
     if (close) return { result: await closeIntegrate(project, runId, actor) };
-    if (ACTIVE.includes(detail.status)) return { result: { run: runId, status: detail.status, workflow: detail.workflow_name, verdict: 'running', problems: [], recorded: null } };
+    if (ACTIVE.includes(detail.status)) {
+      const claudeConfig = claudeConfigOf(project, runId);
+      return { result: { run: runId, status: detail.status, workflow: detail.workflow_name, verdict: 'running', problems: [], recorded: null, ...(claudeConfig && { claudeConfig }) } };
+    }
     // An ownerless source run that a later run adopted is history: its continuation is checked, not recorded again.
     const continuedAs = detail.workflow_name === 'harness-task' ? adoptionOf(project, runId) : null;
     if (continuedAs) {

@@ -8,6 +8,8 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import net from 'node:net';
+import { EventEmitter } from 'node:events';
 import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { checkRun, journalLines, launchEnv, prepareRun, runEnv, runWorkflow } from '../src/archon.mjs';
@@ -69,13 +71,16 @@ describe('the folder resolver and the run environment', () => {
     assert.equal(runEnv(claudeRelease, { CLAUDE_CONFIG_DIR: 'relative/missing' }).CLAUDE_CONFIG_DIR, 'relative/missing');
   });
 
-  test('an unbound harness-integrate launch of an applying release records and uses the folder; other releases keep the plain environment', () => {
+  test('an unbound harness-integrate launch of an applying release records the folder but keeps the plain environment and prints no line', () => {
     const env = { ...ENV, [HB]: WORK };
     const bound = launchEnv(claudeRelease, env, true);
     assert.deepEqual(bound.claude.config, { dir: WORK, source: HB });
-    assert.equal(bound.env.CLAUDE_CONFIG_DIR, WORK);
-    assert.equal('ANTHROPIC_API_KEY' in bound.env, false);
-    assert.match(bound.claude.line, /removed from the run environment: .*ANTHROPIC_API_KEY/);
+    assert.equal(bound.env, env, 'nothing is removed and the folder is not applied');
+    assert.equal(bound.claude.line, null);
+    // A bound launch of the same release applies the folder and prints its line.
+    const applied = launchEnv(claudeRelease, env, false);
+    assert.equal(applied.env.CLAUDE_CONFIG_DIR, WORK);
+    assert.match(applied.claude.line, /removed from the run environment: .*ANTHROPIC_API_KEY/);
     assert.deepEqual(launchEnv(claudeRelease, ENV, true).claude.config, { dir: AMBIENT, source: 'CLAUDE_CONFIG_DIR' });
     // A DeepSeek release with no model for the launch would refuse for want of its key; the plain environment is kept.
     const plain = { PATH: '/bin', [HB]: WORK };
@@ -135,12 +140,18 @@ fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ release:
 importHost(ROOT, builder, { HB_HOME: home });
 const shim = path.join(root, 'shim.cjs');
 fs.writeFileSync(shim, standInSource({ STATE, PIPE, UUID, HELLO_GRANDCHILD: '', HELPER }));
+// The stand-in run says hello to this server and then waits, so a test can signal a run that is alive.
+const sockets = [];
+const server = net.createServer((sock) => { sockets.push(sock); sock.on('error', () => {}); });
+server.listen(PIPE);
 const TOUCHED = ['HB_HOME', 'NODE_OPTIONS', HB, 'CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY'];
 const previous = Object.fromEntries(TOUCHED.map((k) => [k, process.env[k]]));
 Object.assign(process.env, { HB_HOME: home, NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` });
 const restore = () => { for (const k of [HB, 'CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY']) delete process.env[k]; };
 restore();
 after(async () => {
+  for (const sock of sockets) sock.destroy();
+  server.close();
   for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
   for (const f of fs.existsSync(STATE) ? fs.readdirSync(STATE).filter((n) => /\.pid$/.test(n)) : []) {
     try { const r = JSON.parse(fs.readFileSync(path.join(STATE, f), 'utf8')); await endRecordedPid(r.pid, r.startTime, { graceMs: 0 }); } catch { /* ended already */ }
@@ -241,6 +252,32 @@ describe('the launch', () => {
       assert.deepEqual(journalLines(p).find((l) => l.launch === r.started.launch).claudeConfig, expected);
     });
   }
+});
+
+// A detached launch whose Archon prints no run id still records the folder: the supervisor finds the run from the run list.
+describe('a run found from the run list', () => {
+  test('a detached launch records the folder on the launch line of a run Archon lists without printing', async () => {
+    fresh();
+    flag('run.completes', 'print.none');
+    const r = await withEnv({ [HB]: WORK }, () => launchDetached(p, 'harness-selftest', 'x', { noWorktree: true, actor: 'claude:test', timing: FAST }));
+    assert.ok(r.started, JSON.stringify(r));
+    assert.equal(r.started.run, UUID);
+    assert.deepEqual(journalLines(p).find((l) => l.launch === r.started.launch).claudeConfig, { dir: WORK, source: HB });
+  });
+
+  test('a signal before Archon names the run still records the folder on the run it cancels', async () => {
+    fresh();
+    flag('print.none');
+    if (!server.listening) await new Promise((resolve) => server.once('listening', resolve));
+    const hello = new Promise((resolve) => server.once('connection', (sock) => { sock.once('data', resolve); }));
+    const signals = new EventEmitter();
+    const run = withEnv({ [HB]: WORK }, () => runWorkflow(p, 'harness-selftest', 'x', { noWorktree: true, signals, pollMs: 20, queryTimeout: 30000 }));
+    await hello;
+    signals.emit('SIGINT');
+    const result = await run;
+    assert.equal(result.run, UUID);
+    assert.deepEqual(journalLines(p).filter((l) => l.run === UUID).map((l) => l.claudeConfig), [{ dir: WORK, source: HB }]);
+  });
 });
 
 // A stopped harness-task run of DH-1 on a real worktree, whose launch line names the Claude config folder (or none: a run

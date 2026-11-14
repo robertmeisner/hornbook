@@ -848,7 +848,7 @@ const commands = {
     if (r.verdict === 'cancelled' || r.verdict === 'interrupted') { console.error(r.message); process.exitCode = r.exitCode; return; }
     if (r.verdict === 'stale') { console.error(r.message); process.exitCode = 1; return; }
     if (r.verdict === 'running') {
-      show({ run: r.run, status: r.status, verdict: 'running', recorded: null });
+      show({ run: r.run, status: r.status, verdict: 'running', ...(r.claudeConfig && { claudeConfig: r.claudeConfig }), recorded: null });
       console.error(`hb: run ${r.run} is ${r.status}; nothing is recorded yet; check it again later with: hb run --check ${r.run} --as <you>`);
       return;
     }

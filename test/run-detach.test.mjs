@@ -175,7 +175,7 @@ ${fs.readFileSync(log, 'utf8')}`);
   });
 
   test('a launch Archon exits without naming a run fails with the reason, the log and no retry', async () => {
-    flag('print.none', 'run.completes');
+    flag('print.none', 'run.unlisted', 'run.completes');
     const r = await launch();
     assert.match(r.error, /^Archon exited before naming a run; the run may have started; log: .*last-run-/);
     assert.equal(calls('run').length, 1, 'nothing is retried');
@@ -183,7 +183,7 @@ ${fs.readFileSync(log, 'utf8')}`);
   });
 
   test('a launch that is not confirmed within the deadline fails with one reason and cancels nothing', async () => {
-    flag('print.none');
+    flag('print.none', 'run.unlisted');
     const r = await launch('harness-selftest', { timing: { ...FAST, confirmMs: 1500 } });
     assert.match(r.error, /^no confirmation within 5 minutes; the run may have started; log: /);
     // The stand-in is started by the supervisor after the deadline in this test, so its run is awaited first.
@@ -301,11 +301,13 @@ test('owned asynchronous gate check ends after detached spend stop', { skip: pro
 
 test('the spend stop of a detached run leaves neither its stand-in Archon nor a grandchild running', async (t) => {
   t.after(cleanup);
-  flag('spend.over', 'grandchild.tree', 'grandchild.resists');
+  flag('grandchild.tree', 'grandchild.resists');
   const r = await launch();
   assert.ok(r.started, JSON.stringify(r));
   const run = await recordOf('run.pid');
   const grandchild = await recordOf('grandchild.pid');
+  // The overspend shows only once both records exist, so a loaded machine cannot stop the run before its grandchild writes its own.
+  flag('spend.after-ready');
   await until(() => runsLines().find((l) => l.stopped), 'the spend stop line');
   await until(() => !alive(run.pid), 'the stand-in Archon to end');
   await until(() => !alive(grandchild.pid), 'the grandchild to end');

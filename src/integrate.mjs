@@ -123,7 +123,7 @@ const manifestAt = (project, commit) => {
 export function permission(project, commit, branch, actor) {
   const no = (reason) => ({ ok: false, reason });
   const shown = manifestAt(project, commit);
-  if (!shown.ok) return no(`the manifest is missing at ${commit.slice(0, 12)}`);
+  if (!shown.ok) return no(`${MANIFEST_NAMES.join(' or ')} is missing at ${commit.slice(0, 12)}`);
   let allow;
   try { allow = JSON.parse(shown.stdout).integration?.allow; } catch { return no(`${shown.name} at ${commit.slice(0, 12)} is not valid JSON`); }
   if (allow === undefined) return no(`${shown.name} at ${commit.slice(0, 12)} has no integration.allow`);

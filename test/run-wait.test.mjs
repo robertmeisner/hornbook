@@ -116,6 +116,21 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
     }
   });
 
+  // DH-794: hb run --check prints the Claude config folder of the launch, whatever its own environment names.
+  for (const [status, extra] of [['running', {}], ['failed', { working_path: p, nodes: [] }]]) {
+    for (const json of [true, false]) {
+      test(`checking a ${status} run ${json ? 'as JSON' : 'as text'} prints the folder its launch recorded`, () => {
+        runs([run(status, extra)]);
+        const recorded = { dir: path.join(root, 'claude-folder'), source: 'HB_CLAUDE_CONFIG_DIR' };
+        fs.writeFileSync(path.join(p, '.harness/runs.jsonl'), `${JSON.stringify({ run: UUID, workflow: 'harness-selftest', claudeConfig: recorded })}\n`);
+        const env = { ...process.env, HB_CLAUDE_CONFIG_DIR: root, CLAUDE_CONFIG_DIR: home };
+        const cli = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--check', UUID, '--as', 'claude:wait', '--project', p, ...(json ? ['--json'] : [])], { encoding: 'utf8', env, windowsHide: true });
+        const shown = JSON.parse(cli.stdout.slice(cli.stdout.indexOf('{'), cli.stdout.lastIndexOf('}') + 1));
+        assert.deepEqual(shown.claudeConfig, recorded, `${cli.stdout}\n${cli.stderr}`);
+      });
+    }
+  }
+
   test('progress lines come while the run goes, then the run is recorded as --check does', async () => {
     const log = progress();
     const wait = waitRun(p, UUID, 'claude:wait', { signals: new EventEmitter(), ...FAST, say: log.say });

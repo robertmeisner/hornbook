@@ -367,25 +367,40 @@ export async function supervise() {
   beat();
   const beatTimer = setInterval(beat, timing.heartbeatMs);
   const child = spawn(bin, argv ?? ['workflow', 'run', workflow, ...args], { cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: DETACHED });
+  // The run's launch line, written once its id is known by whichever route finds it, so the folder it carries is recorded
+  // for a run found from the run list as for one Archon names.
+  const nameRun = (id) => {
+    runId = id;
+    appendRunsLine(project, { launch, run: runId, workflow, host: os.hostname(), token, log, ledger: ledgerBefore,
+      ...(task && { task }), ...(deliveryLaunch && { deliveryLaunch }), ...(claudeConfig && { claudeConfig }),
+      ...(continuation && { recovery: continuation.mode, attempt: continuation.attempt, actor: continuation.actor, originalActor: continuation.originalActor, ...(continuation.sourceRun && { sourceRun: continuation.sourceRun }) }),
+      at: new Date().toISOString() });
+  };
   const onData = (d) => {
     out(d);
     if (runId) return;
     const seen = carry + d.toString();
     carry = seen.slice(-120);
-    runId = seen.match(RUN_ID)?.[1] ?? null;
-    if (runId) appendRunsLine(project, { launch, run: runId, workflow, host: os.hostname(), token, log, ledger: ledgerBefore,
-      ...(task && { task }), ...(deliveryLaunch && { deliveryLaunch }), ...(claudeConfig && { claudeConfig }),
-      ...(continuation && { recovery: continuation.mode, attempt: continuation.attempt, actor: continuation.actor, originalActor: continuation.originalActor, ...(continuation.sourceRun && { sourceRun: continuation.sourceRun }) }),
-      at: new Date().toISOString() });
+    const id = seen.match(RUN_ID)?.[1];
+    if (id) nameRun(id);
+  };
+  // When Archon prints no id, the run is the one its list shows owned by this Archon process (as in the foreground run).
+  const findRun = async () => {
+    if (runId) return;
+    const runs = (await readAsync(bin, ['workflow', 'runs', '--json'], plain, timing.readMs))?.runs;
+    const mine = Array.isArray(runs) ? runs.filter((r) => r?.metadata?.execution_owner?.host === os.hostname() && r.metadata.execution_owner.pid === child.pid) : [];
+    if (!runId && mine.length === 1) nameRun(mine[0].id);
   };
   child.stdout.on('data', onData);
   child.stderr.on('data', onData);
   // A failed status read writes no spend line, so the wait sees the limit as not enforced.
   let reading = false;
   const spendTimer = setInterval(async () => {
-    if (!runId || limited || reading) return;
+    if (limited || reading) return;
     reading = true;
     try {
+      await findRun();
+      if (!runId) return;
       const detail = await readAsync(bin, ['workflow', 'get', runId, '--verbose', '--json'], plain, timing.readMs);
       if (!detail) return;
       out(`spend ${token} ${new Date().toISOString()}\n`);
@@ -415,7 +430,7 @@ export async function supervise() {
     process.exit(code ?? 1);
   };
   child.on('error', (e) => { out(`hb: cannot start Archon: ${e.message}\n`); finish(1); });
-  child.on('exit', (code) => setTimeout(() => finish(code), 200));
+  child.on('exit', (code) => setTimeout(async () => { await findRun().catch(() => {}); finish(code); }, 200));
 }
 
 if (process.argv[2] === '--supervise' && path.resolve(process.argv[1] ?? '') === HERE) {

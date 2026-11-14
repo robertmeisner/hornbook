@@ -51,6 +51,9 @@ function addLocalRemote(dir) {
   // Refuse before any folder is made, with the sentence hb apply uses.
   const workTree = git(dir, 'rev-parse', '--is-inside-work-tree');
   if (!workTree.ok || workTree.stdout.trim() !== 'true') throw new Error('not a git work tree; run git init, then hb init --local-remote');
+  // A new folder inside another repository would give that repository a private remote; git init makes this folder its own.
+  const top = git(dir, 'rev-parse', '--show-toplevel').stdout.trim();
+  if (fs.realpathSync(top) !== fs.realpathSync(dir)) throw new Error(`${dir} is inside the git work tree ${top}, not its root; run git init in ${dir} to make it its own repository, then hb init --local-remote (no remote was added to ${top})`);
   const bare = path.join(storeDir(), 'remotes', `${path.basename(dir)}-${sha256(path.resolve(dir)).slice(0, 8)}.git`);
   const branch = git(dir, 'branch', '--show-current').stdout.trim();
   // A folder without a valid bare repository counts as absent, so a rerun after a failed attempt repairs it.

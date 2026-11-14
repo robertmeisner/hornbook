@@ -154,6 +154,13 @@ function createsLedger(project) {
   try { return !exists(path.join(project, 'harness.json')) || Boolean(loadManifest(project).components?.backlog); } catch { return true; }
 }
 
+// One message for a manifest with no checks: what is missing, an example to paste, and the monorepo's own case.
+function noChecks(project) {
+  let workspaces = false;
+  try { workspaces = Boolean(readJson(path.join(project, 'package.json'), {}).workspaces); } catch { /* an unreadable package.json is no workspace */ }
+  return `no checks were found at the project root; add the command that runs your tests to harness.json, for example "checks": { "test": "<command>" }, then run hb apply again${workspaces ? '. This project has a workspaces field in package.json: hb does not detect the checks of workspace packages, so write the root command that runs them yourself' : ''}`;
+}
+
 export async function applyProject(project, { force, actor, ignoreUnreadableRuns, installTools = installPinnedTools, doctor = inspect, platform = hostPlatform() } = {}) {
   // An empty name would reach the ledger's first commit; an agent's write is never put on a person's name instead.
   if ((actor ?? process.env.HB_ACTOR) === '') throw new Error('apply refused, nothing written: the actor is empty (HB_ACTOR is set to nothing); give --as <host>:<name> or unset HB_ACTOR');
@@ -177,7 +184,7 @@ export async function applyProject(project, { force, actor, ignoreUnreadableRuns
   if (!workTree.ok || workTree.stdout.trim() !== 'true') throw new Error('not a git work tree; run git init, then hb init --local-remote');
   if (!git(project, 'remote', 'get-url', 'origin').ok) throw new Error('no origin remote; run hb init --local-remote or git remote add origin');
   const manifest = loadManifest(project);
-  if (!Object.keys(manifest.checks ?? {}).length) throw new Error('no checks; set checks in harness.json');
+  if (!Object.keys(manifest.checks ?? {}).length) throw new Error(noChecks(project));
   // The backlog init after activation refuses this folder; refuse it now, before anything is written.
   if (Object.values(manifest.components ?? {}).some((c) => c.kind === 'backlog' && c.enabled !== false)) foreignBacklog();
   // The apply that creates the ledger also records the roles of the first setup (below), under the name it was given.
@@ -236,7 +243,8 @@ export async function applyProject(project, { force, actor, ignoreUnreadableRuns
   if (record.pending) { delete record.pending; writeJson(state, record); }
   const noop = Boolean(activation.noop && !missingTools && registeredBefore === record.registered.length && previousLocal === fs.readFileSync(localFile, 'utf8') && (hadBacklog || !exists(script)));
   const setup = applySetup(project);
-  return { ...activation, noop, replaced, tools, providers: release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : []), local, backlog, roles, restartWarning, manual, nextSteps, nextStepsNote, setup };
+  const integration = creating ? backlog?.integration ?? null : null;
+  return { ...activation, noop, replaced, tools, providers: release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : []), local, backlog, integration, roles, restartWarning, manual, nextSteps, nextStepsNote, setup };
 }
 
 // The roles of the first setup, recorded by the apply that created the ledger, under the name it was given. By default
@@ -281,6 +289,7 @@ export function printApply(result) {
     console.log(`Providers: ${result.providers.join(', ') || 'none'}`);
     if (result.backlog) console.log(`Backlog: ${result.backlog.ledger}`);
   }
+  if (result.integration) console.log(`Integration branch recorded: ${result.integration}; change it with hb task set integration <branch>`);
   if (result.restartWarning) console.log(result.restartWarning);
   if (result.manual?.length) console.log('Manual steps:');
   for (const step of result.manual ?? []) console.log(`  ${step}`);

@@ -21,7 +21,7 @@ import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAn
 import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
 import { listLine, plan as decisionPlan, readDecisions } from './lib/decisions.mjs';
 import { DEFAULT_HALF_LIFE_DAYS, LOG_FILE, LOG_STATUSES, flagged, isDay, nextId, optionKey, replay, utcDay, validHalfLife, weight } from './lib/optimisation.mjs';
-import { SETTINGS_FILES, lockName, manifestName } from './lib/names.mjs';
+import { lockName, manifestName } from './lib/names.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
 const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run', 'verify']);
@@ -3390,7 +3390,7 @@ const HELP = `usage: task.mjs <command> [args]
                                        also the coordinator default, the product owner default and a ledger-wide PO delegate
   set parallel.exclusive '["package.json"]'
                                        files that block any overlap; the list REPLACES the defaults (package.json,
-                                       package-lock.json, ${SETTINGS_FILES.join(', ')}) and the command prints the list and the defaults it drops;
+                                       package-lock.json, and the settings and pin files under either name) and the command prints the list and the defaults it drops;
                                        who may: as parallel.additive
   set pumpConfirm true|false           off by default; on, hb pump run by a task's PO confirms an adjudication that
                                        rejects every finding and records READY (as the first line, or a ledger-wide PO delegate)

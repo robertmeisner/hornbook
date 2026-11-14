@@ -190,16 +190,10 @@ export function addedOrder(repo, commit) {
   return order;
 }
 
-// Only "someone wrote first" is retried: a non-fast-forward, or a remote that lost the race to update the ref.
-// A hook or permission refusal is reported as it is.
-function isRejection(output, base) {
-  const ledger = output.split('\n').find((line) => line.includes(':refs/heads/hb/backlog\t'));
-  if (/\[rejected\] \((fetch first|non-fast-forward|stale info)\)/i.test(ledger ?? '')) return true;
-  return /\[remote rejected\] \((atomic transaction failed|failed to update ref|incorrect old value provided)\)/.test(ledger ?? '')
-    && output.includes(`cannot lock ref 'refs/heads/hb/backlog': is at `)
-    && output.includes(` but expected ${base}`)
-    && (output.match(/cannot lock ref /g) ?? []).length === 1;
-}
+// Whether git printed a rejection of the ledger ref, in whatever words (a non-fast-forward, a lost ref lock, a
+// hook): the caller retries only when the ledger has also moved since the push was built, so a refusal that left
+// the ledger as it was is reported as it is. Output that holds no rejection line (a lost connection) is never retried.
+const rejectedLedger = (output) => output.split('\n').some((line) => line.includes(`:refs/heads/${BRANCH}\t`) && /\[(remote )?rejected\] /.test(line));
 
 // An atomic claim can also lose its explicitly leased task branch; prepare must read it again.
 function leasedRefMoved(repo, output, plan) {
@@ -278,11 +272,11 @@ export function casWrite(repo, prepare, { attempts = 5, trailers = {}, cache } =
     }
     lastErr = `${res.err}\n${res.out}`;
     if (!Number.isInteger(res.status)) throw new Error(`push failed: ${lastErr.trim()}`);
-    const ledgerRace = isRejection(lastErr, base) && fetchLedger(repo) !== base;
+    const ledgerRace = rejectedLedger(lastErr) && fetchLedger(repo) !== base;
     if (!ledgerRace && !leasedRefMoved(repo, lastErr, plan)) throw new Error(`push failed: ${lastErr.trim()}`);
     if (i + 1 < attempts) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * 2 ** i);
   }
-  const e = new Error(`contention: refs changed during ${attempts} attempts; try again`);
+  const e = new Error(`contention: the ledger moved during ${attempts} attempts; run the command again`);
   e.contention = true;
   throw e;
 }

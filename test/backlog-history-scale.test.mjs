@@ -280,7 +280,7 @@ describe('git failing part-way, or an object it cannot read, is an error and nev
       'extra output': (res) => ({ ...res, stdout: Buffer.concat([res.stdout, Buffer.from('x missing\n')]) }),
     };
     for (const [name, hurt] of Object.entries(damage)) {
-      setGitSpawn({ spawn: (command, args, options) => { const res = spawnSync(command, args, options); return args[0] === 'cat-file' ? hurt(res) : res; } });
+      setGitSpawn({ spawn: (command, args, options) => { const res = spawnSync(command, args, { ...options, windowsHide: true }); return args[0] === 'cat-file' ? hurt(res) : res; } });
       assert.throws(() => lookup(project, first), Error, name);
       assert.throws(() => lookup(project, first, { lenient: true }), Error, `${name}, lenient`);
     }

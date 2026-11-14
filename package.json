@@ -23,7 +23,8 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node test/run-suite.mjs"
+    "test": "node test/run-suite.mjs",
+    "test:quick": "node test/run-suite.mjs --quick"
   },
   "license": "MIT"
 }

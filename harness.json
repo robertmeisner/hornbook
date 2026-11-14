@@ -5,6 +5,20 @@
   "checks": {
     "test": "npm test"
   },
+  "checkTiers": {
+    "quick": {
+      "test": "npm run test:quick"
+    },
+    "full": {
+      "test": "npm test"
+    },
+    "singleTest": [
+      "npm",
+      "test",
+      "--",
+      "{test}"
+    ]
+  },
   "testBudget": {
     "suiteSeconds": 600,
     "fileSeconds": 180

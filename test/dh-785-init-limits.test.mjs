@@ -6,6 +6,7 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { initProject } from '../src/edit.mjs';
 import { DEFAULT_LIMITS, resolveLimits } from '../src/limits.mjs';
+import { manifestName, manifestPath } from '../src/names.mjs';
 
 const CLI = path.resolve('bin/hb.mjs');
 let n = 0;
@@ -14,7 +15,7 @@ const project = () => {
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 };
-const manifest = (dir) => path.join(dir, 'harness.json');
+const manifest = (dir) => manifestPath(dir);
 
 test('AC 1: a new harness.json holds the small limits and resolveLimits accepts them', () => {
   const dir = project();
@@ -38,7 +39,7 @@ test('AC 3: hb init prints one stderr line with the limits and how to raise them
   const lines = (r) => r.stderr.split('\n').filter((l) => l.startsWith('spend limits:'));
   const first = init();
   assert.equal(first.status, 0, first.stderr);
-  assert.deepEqual(lines(first), ['spend limits: $10 a run, $5 a step, $25 a day; to raise them, edit limits in harness.json, then run hb build --bump patch and hb apply']);
+  assert.deepEqual(lines(first), [`spend limits: $10 a run, $5 a step, $25 a day; to raise them, edit limits in ${manifestName(dir)}, then run hb build --bump patch and hb apply`]);
   assert.deepEqual(lines(init()), []);
 });
 

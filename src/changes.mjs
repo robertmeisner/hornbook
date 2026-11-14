@@ -6,6 +6,7 @@ import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { builderIdentity, compareHb, hbId, unknownWhy } from './identity.mjs';
 import { readActive } from './project.mjs';
 import { git, readJson, sha256, userHome, writeJsonAtomic } from './util.mjs';
+import { lockPath } from './names.mjs';
 
 export { compareHb, compareVersions, hbId } from './identity.mjs';
 
@@ -329,7 +330,7 @@ export function partsOf(project, { me = thisHb(), drift = [] } = {}) {
     const edited = r.files.filter((f) => changed.has(f)).length;
     return { part: r.part, files: r.files.length, state: edited ? `changed after activation (${edited} file(s))` : base };
   });
-  const lock = readJson(path.join(project, 'harness.lock.json'), null);
+  const lock = readJson(lockPath(project), null);
   if (lock) out.push({ part: 'lock', files: 1, state: lock.fingerprint && lock.fingerprint !== active.lockFingerprint ? "not the active release's lock" : base });
   return out;
 }

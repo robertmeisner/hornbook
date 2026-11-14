@@ -25,8 +25,8 @@ export function weighedTokens(input, cacheRead, output) {
 export const LIMITS_FILE = 'archon/harness/.shared/limits.json';
 
 // The defaults with a project's own limits on top; every message names the key.
-export function resolveLimits(own = {}) {
-  const fail = (msg) => { throw new Error(`harness.json: ${msg}`); };
+export function resolveLimits(own = {}, manifest = 'the manifest') {
+  const fail = (msg) => { throw new Error(`${manifest}: ${msg}`); };
   if (own === null || typeof own !== 'object' || Array.isArray(own)) fail('limits must be an object');
   for (const [k, v] of Object.entries(own)) {
     if (!(k in DEFAULT_LIMITS)) fail(`limits.${k} is not a limit; use ${Object.keys(DEFAULT_LIMITS).join(', ')}`);
@@ -160,7 +160,7 @@ export function spendStop({ workflow, detail, dayBefore, limits, final = false }
 export function dayRefusal(day, limits) {
   if (day.usd < limits.dayUsd && day.tokens < limits.dayTokens) return null;
   return `daily limit reached: today's spend for this project is ${usd(day.usd)} of ${usd(limits.dayUsd)} and ${tokens(day.tokens)} of ${tokens(limits.dayTokens)} tokens, across ${day.runs} runs. `
-    + 'New runs start again after local midnight. To allow more today, raise limits.dayUsd or limits.dayTokens in harness.json, then run hb build --bump patch and hb apply';
+    + 'New runs start again after local midnight. To allow more today, raise limits.dayUsd or limits.dayTokens in the manifest, then run hb build --bump patch and hb apply';
 }
 
 const CAP = /exceeded cost cap of \$(\d+(?:\.\d+)?)/;

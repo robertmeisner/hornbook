@@ -483,7 +483,7 @@ test('jev-check refuses without the release marker or with images it cannot send
   openFinding(off);
   const res = check(off, ['DH-1', '--for', 'adjudication']);
   assert.equal(res.status, 1);
-  assert.equal(res.stderr, 'task: Jev is off in this project; set "jev": true in harness.json\n');
+  assert.equal(res.stderr, 'task: Jev is off in this project; set "jev": true in hornbook.json\n');
   const p = withMarker(fixtures.tasks(1));
   openFinding(p);
   for (const args of [['DH-1', '--for', 'adjudication', '--image', IMAGE], ['DH-1', '--for', 'acceptance', '--image', path.join(TEST_TMP, 'shot.txt')]]) {

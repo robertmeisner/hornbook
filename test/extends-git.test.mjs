@@ -8,7 +8,7 @@ import test, { before } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { BASES_FILE, buildRelease, lockProject } from '../src/build.mjs';
-import { LOCK, loadManifest, parseGitRef } from '../src/manifest.mjs';
+import { loadManifest, parseGitRef } from '../src/manifest.mjs';
 import { lockFingerprint } from '../src/resolve.mjs';
 import { install, verify } from '../src/project.mjs';
 import { upgrade } from '../src/upgrade.mjs';
@@ -17,6 +17,7 @@ import { readJson, writeFile, writeJson } from '../src/util.mjs';
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HB = path.join(repoRoot, 'bin', 'hb.mjs');
 const component = (name) => path.join(repoRoot, 'components', name);
+const LOCK = 'harness.lock.json';
 const json = (data) => `${JSON.stringify(data, null, 2)}\n`;
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args], { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true });
 const headOf = (repo, rev = 'HEAD') => git(repo, 'rev-parse', `${rev}^{commit}`).trim();
@@ -150,7 +151,7 @@ test('parseGitRef refuses what the rules name, and its message never repeats the
     'https://example.invalid/repo@1.2#frag',
   ];
   for (const text of refused) {
-    assert.throws(() => parseGitRef(text), (err) => err.message.startsWith('harness.json: git reference ')
+    assert.throws(() => parseGitRef(text, 'harness.json'), (err) => err.message.startsWith('harness.json: git reference ')
       && !err.message.includes(text) && !err.message.includes('NOTASECRET'), text);
   }
 });

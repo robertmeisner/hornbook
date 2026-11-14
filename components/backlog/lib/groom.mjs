@@ -4,6 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { NORMATIVE_SECTIONS, RUN_TEXT_WARN, SECTIONS, openQuestions, taskSize, taskCheckFinding } from './format.mjs';
 import { CLOSED, STAGE, activeClaim, countedReceipts, ended, lastActivity, versionContinues } from './state.mjs';
+import { SETTINGS_FILES } from './names.mjs';
 
 const ACTIVE = new Set(['REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE']);
 const days = (a, b) => (Date.parse(b) - Date.parse(a)) / 86400000;
@@ -145,7 +146,7 @@ export function pathClaim(model, id) {
   return FREES_PATHS.has(d.stage) ? null : d.claim;
 }
 
-export const PARALLEL_DEFAULTS = { max: 3, exclusive: ['package.json', 'package-lock.json', 'harness.json', 'harness.lock.json'] };
+export const PARALLEL_DEFAULTS = { max: 3, exclusive: ['package.json', 'package-lock.json', ...SETTINGS_FILES] };
 
 // The backlog-wide parallel settings in the ledger's hb.json, with defaults; an invalid value names its key.
 export function parallelSettings(hb = {}) {

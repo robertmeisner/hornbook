@@ -111,5 +111,5 @@ test('checks: an empty checks list still asks for the list', () => {
   r.setConfig({});
   const res = r.gate({}, 'implement');
   assert.equal(res.status, 1);
-  assert.match(res.stderr, /GATE FAILED: set checks in harness.json/);
+  assert.match(res.stderr, /GATE FAILED: set checks in hornbook.json/);
 });

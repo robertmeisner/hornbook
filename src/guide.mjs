@@ -73,7 +73,7 @@ function renderMap(facts) {
   }
   out.push('', '### Project checks', '');
   const checkNames = Object.keys(checks);
-  if (!checkNames.length) out.push(`None. Set ${code('checks')} in ${code('harness.json')}, or the gates that run them will not pass.`);
+  if (!checkNames.length) out.push(`None. Set ${code('checks')} in the project's manifest, or the gates that run them will not pass.`);
   for (const k of checkNames) out.push(`- ${code(k)}: ${code(checks[k])}`);
   out.push(
     '',

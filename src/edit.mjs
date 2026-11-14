@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { MANIFEST, readProjectManifest, writeProjectManifest } from './manifest.mjs';
+import { manifestPath } from './names.mjs';
+import { readProjectManifest, writeProjectManifest } from './manifest.mjs';
 import { readActive, releasePath, workflowSkillRoute } from './project.mjs';
 import { builderTools, assertPlatform, hostPlatform, supportedPlatforms } from './tools.mjs';
 import { exists, git, readJson, run, storeDir, writeJson, sha256 } from './util.mjs';
@@ -38,11 +39,11 @@ function detectChecks(dir) {
   return { checks, packageManager };
 }
 
-function noteFor({ checks, packageManager }) {
+function noteFor({ checks, packageManager }, manifest) {
   if (!Object.keys(checks).length) return null;
   return packageManager
-    ? `checks were derived with ${packageManager}; review them in harness.json before hb apply`
-    : 'checks were derived; review them in harness.json before hb apply';
+    ? `checks were derived with ${packageManager}; review them in ${manifest} before hb apply`
+    : `checks were derived; review them in ${manifest} before hb apply`;
 }
 
 function addLocalRemote(dir) {
@@ -77,13 +78,13 @@ export function initProject(dir, { localRemote, platform = hostPlatform() } = {}
   const tools = builderTools();
   assertPlatform(tools, platform);
   const platforms = supportedPlatforms(tools);
-  const file = path.join(dir, MANIFEST);
+  const file = manifestPath(dir);
   const remote = localRemote ? addLocalRemote(dir) : null;
   if (exists(file)) return { manifest: 'exists', remote, checksNote: null, platforms };
   const name = path.basename(dir).toLowerCase().replace(/[^a-z0-9-]+/g, '-');
   const detected = detectChecks(dir);
   writeJson(file, { name, version: '0.1.0', extends: 'hb:default', checks: detected.checks, limits: NEW_PROJECT_LIMITS });
-  return { manifest: 'created', checks: detected.checks, remote, checksNote: noteFor(detected), platforms };
+  return { manifest: 'created', checks: detected.checks, remote, checksNote: noteFor(detected, path.basename(file)), platforms };
 }
 
 export function addComponent(dir, id, kind, { git: repo, local, path: sub }) {

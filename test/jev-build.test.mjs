@@ -42,8 +42,8 @@ test('harness.json accepts jev true or false and refuses anything else', () => {
   validate({ ...base, jev: true });
   validate({ ...base, jev: false });
   validate(base);
-  assert.throws(() => validate({ ...base, jev: 'yes' }), { message: 'harness.json: jev must be true or false' });
-  assert.throws(() => validate({ ...base, jev: 1 }), { message: 'harness.json: jev must be true or false' });
+  assert.throws(() => validate({ ...base, jev: 'yes' }, 'harness.json'), { message: 'harness.json: jev must be true or false' });
+  assert.throws(() => validate({ ...base, jev: 1 }, 'harness.json'), { message: 'harness.json: jev must be true or false' });
 });
 
 test('a project inherits jev from its profile and may override it', () => {

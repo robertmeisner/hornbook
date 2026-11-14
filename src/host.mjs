@@ -5,6 +5,7 @@ import { ledgerProblems, readActive, readRelease } from './project.mjs';
 import { lockFingerprint } from './resolve.mjs';
 import { toolPath } from './tools.mjs';
 import { copyFile, git, hashFile, sha256, storeDir, treeHash, walk } from './util.mjs';
+import { RELEASE_LOCK } from './names.mjs';
 
 const hostFiles = (root) => walk(root).filter((f) => /^(bin|src|components\/backlog\/lib)\/|^package\.json$/.test(f));
 const required = ['bin/hb.mjs', 'src/archon.mjs', 'src/util.mjs', 'components/backlog/lib/process-tree.mjs', 'package.json'];
@@ -109,7 +110,7 @@ export function releaseTools(release, dir) {
   const names = Object.keys(tools);
   if (!names.length) return {};
   let lock;
-  try { lock = JSON.parse(fs.readFileSync(path.join(dir, 'harness.lock.json'), 'utf8')); } catch { refuse('harness.lock.json is missing or unreadable'); }
+  try { lock = JSON.parse(fs.readFileSync(path.join(dir, RELEASE_LOCK), 'utf8')); } catch { refuse(`${RELEASE_LOCK} is missing or unreadable`); }
   let fingerprint;
   try { fingerprint = lockFingerprint(lock?.components ?? {}, lock?.bases ?? {}); } catch { refuse('its lock is malformed'); }
   if (fingerprint !== release.lockFingerprint) refuse('its lock does not hash to the recorded lock fingerprint');
@@ -232,7 +233,7 @@ export function hostRelease(project, { baseline = 'HEAD', provenance, query = fa
 export function recoveryBinding(project, query, active, historical = query) {
   const identity = (bound) => {
     const tool = releaseTools(bound.release, bound.dir).archon;
-    const lock = JSON.parse(fs.readFileSync(path.join(bound.dir, 'harness.lock.json'), 'utf8'));
+    const lock = JSON.parse(fs.readFileSync(path.join(bound.dir, RELEASE_LOCK), 'utf8'));
     if (!tool || tool.version !== '0.14.0') throw new Error('recovery requires the verified Archon 0.14.0 record contract');
     return { tool, component: lock.components.archon, platform: `${process.platform}-${process.arch}` };
   };
@@ -241,13 +242,13 @@ export function recoveryBinding(project, query, active, historical = query) {
   if (!same(expected, identity(active)) || !same(expected, identity(historical))) throw new Error('unsupported external-engine change: historical, active and verified query engine identities differ');
   const bin = fs.realpathSync(toolPath('archon', expected.tool));
   const binaryHash = hashFile(bin);
-  const releases = [query, active, historical].map((bound) => ({ ...bound, lockHash: hashFile(path.join(bound.dir, 'harness.lock.json')) }));
+  const releases = [query, active, historical].map((bound) => ({ ...bound, lockHash: hashFile(path.join(bound.dir, RELEASE_LOCK)) }));
   const verify = () => {
     try {
       if (!same(readActive(project), originalActive)) throw new Error('active release changed');
       for (const bound of releases) {
         const now = readRelease(project, bound.release.id);
-        if (now.missing || now.mismatch || !same(now.release, bound.release) || hashFile(path.join(bound.dir, 'harness.lock.json')) !== bound.lockHash) throw new Error('verified release or lock changed');
+        if (now.missing || now.mismatch || !same(now.release, bound.release) || hashFile(path.join(bound.dir, RELEASE_LOCK)) !== bound.lockHash) throw new Error('verified release or lock changed');
       }
       if (fs.realpathSync(toolPath('archon', expected.tool)) !== bin || hashFile(bin) !== binaryHash) throw new Error('query engine changed');
     } catch (e) {

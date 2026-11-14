@@ -50,7 +50,8 @@ function writeInstallLedger(project) {
 const briefTextOf = (project, ...extra) => {
   const res = hb('brief', '--project', project, ...extra);
   assert.equal(res.status, 0, res.stderr);
-  assert.equal(res.stderr, '');
+  // An old-name fixture also gets hb's one notice line (DH-803).
+  assert.equal(res.stderr.replace(/^hb: this project still uses .*\n/, ''), '');
   return res.stdout;
 };
 
@@ -167,7 +168,8 @@ describe('hb: projects that have part of a harness keep their old output', () =>
     const next = hb('task', 'next', '--project', project);
     assert.equal(next.status, 1);
     assert.equal(next.stdout, '');
-    assert.equal(next.stderr.trimEnd(), 'hb: this project has no backlog component; add it to harness.json and activate');
+    // The fixture holds the old file name, so hb also prints its one notice line (DH-803).
+    assert.equal(next.stderr.trimEnd().split('\n').filter((l) => !l.startsWith('hb: this project still uses ')).join('\n'), 'hb: this project has no backlog component; add it to harness.json and activate');
   });
 
   test('the task script without a manifest or active release keeps its parts and the drift refusal', () => {

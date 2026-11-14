@@ -149,7 +149,7 @@ test('a set that cannot be applied is refused naming the set and its line', asyn
   await assert.rejects(build(dir), { message: new RegExp(`node review keeps skills: on line ${at + 1}, which Codex cannot load; model set openai-only:${line}: default maps it to codex`) });
 
   await assert.rejects(build(project({ modelSet: 'mix' })), { message: new RegExp(`model set mix:${lineOf('mix', 'harness-task.review')}: harness-task\\.review: no workflow harness-task in this release`) });
-  await assert.rejects(build(project({ modelSet: 'openai-only', agents: ['claude'] })), { message: new RegExp(`model set openai-only:${line}: default: provider codex is not in harness\\.json agents`) });
+  await assert.rejects(build(project({ modelSet: 'openai-only', agents: ['claude'] })), { message: new RegExp(`model set openai-only:${line}: default: provider codex is not in the manifest's agents`) });
 });
 
 test('harness.json modelSet must name a shipped set or be null', () => {

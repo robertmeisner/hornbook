@@ -252,7 +252,7 @@ test('candidates and component edits leave the active harness pinned; rollback r
   writeFile(path.join(p, 'harness.lock.json'), 'user lock edit');
   const result = spawnSync(process.execPath, [path.join(repoRoot, 'bin/hb.mjs'), 'rollback', '--project', p], { encoding: 'utf8', windowsHide: true });
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stderr, /harness.json and harness.lock.json remain as they were/);
+  assert.match(result.stderr, /the manifest and the lock remain as they were/);
   assert.match(result.stderr, /git status and git diff/);
   assert.equal(fs.readFileSync(path.join(p, 'harness.json'), 'utf8'), 'user config edit');
   assert.equal(fs.readFileSync(path.join(p, 'harness.lock.json'), 'utf8'), 'user lock edit');
@@ -605,7 +605,7 @@ test('codex-only doctor handles absent Claude skills and reports workflow exerci
   writeJson(path.join(p, '.harness/releases/test/release.json'), release);
   writeFile(path.join(p, '.harness/runs.jsonl'), JSON.stringify({ release: 'test', verdict: 'passed', workflow: 'harness-task' }) + '\n');
   const report = doctor(p);
-  assert.ok(report.warnings.includes('set checks in harness.json'));
+  assert.ok(report.warnings.includes('set checks in hornbook.json'));
   assert.equal(report.components.find((c) => c.id === 'ds').exercised, 'workflow (codex)');
   assert.equal(report.components.find((c) => c.id === 'ponytail').exercised, 'workflow (codex)');
 });
@@ -646,7 +646,7 @@ test('empty gate checks fail with configuration guidance', () => {
   writeJson(path.join(p, '.archon/workflows/harness/.shared/checks.json'), {});
   const result = spawnSync(process.execPath, [components('workflows/.shared/gate.mjs'), 'checks', p], { cwd: p, encoding: 'utf8', windowsHide: true });
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /set checks in harness.json/);
+  assert.match(result.stderr, /set checks in hornbook.json/);
 });
 
 test('exclude ownership survives missing local state', async () => {

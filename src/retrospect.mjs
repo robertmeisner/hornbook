@@ -87,7 +87,7 @@ export function detect(record, { artifacts = record.artifacts, history = () => [
     if (route?.route === 'agent') {
       const raw = oneLine(route.cause ?? 'unknown') || 'unknown';
       const why = normalizeCause(raw) || 'unknown';
-      const repro = `Set "jev": true in harness.json and rebuild. Run an adjudication whose Jev call fails with the message "${raw}", for example with HB_JEV_LAUNCHER set to a launcher that exits 1 with that message. jev/route.json then records route "agent" and the same cause.`;
+      const repro = `Set "jev": true in the manifest and rebuild. Run an adjudication whose Jev call fails with the message "${raw}", for example with HB_JEV_LAUNCHER set to a launcher that exits 1 with that message. jev/route.json then records route "agent" and the same cause.`;
       add('jev-fallback', `jev-fallback:${why}`, `Jev fell back to the agent: ${why}`, 'A Jev decision could not be made, so the agent decided instead.', raw, repro);
     }
   }

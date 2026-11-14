@@ -1,12 +1,12 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { resolveLimits } from './limits.mjs';
 import { modelSets } from './models.mjs';
 import { ALLOWED } from './retrospect.mjs';
 import { COMMIT, EXACT, pinRemote, snapshotComplete, snapshotDir, snapshotGit } from './resolve.mjs';
+import { baseManifestPath, lockPath, manifestName, manifestPath } from './names.mjs';
 import { exists, readJson, writeJson } from './util.mjs';
 
-export const MANIFEST = 'harness.json';
-export const LOCK = 'harness.lock.json';
 const KINDS = new Set(['plugin', 'skills', 'workflows', 'policy', 'tool', 'backlog', 'backlog-rules']);
 const GIT = 'git:';
 const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
@@ -22,7 +22,7 @@ function absolutize(components, baseDir) {
 }
 
 // Checked per layer, before the merge, so an invalid inherited value cannot hide behind a valid override.
-function checkOptimisation(o) {
+function checkOptimisation(o, MANIFEST) {
   if (o === null || typeof o !== 'object' || Array.isArray(o)) throw new Error(`${MANIFEST}: optimisation must be an object`);
   for (const [k, v] of Object.entries(o)) {
     if (k !== 'halfLifeDays') throw new Error(`${MANIFEST}: optimisation.${k} is not a setting`);
@@ -51,12 +51,12 @@ export function checkShippedPins(file, components) {
 
 function resolveExtends(ref, baseDir) {
   const file = ref.startsWith('hb:') ? path.join(builderRoot, 'profiles', ref.slice(3)) : path.resolve(baseDir, ref);
-  return exists(path.join(file, MANIFEST)) ? path.join(file, MANIFEST) : file;
+  return (exists(file) && fs.statSync(file).isDirectory() && baseManifestPath(file)) || file;
 }
 
 // Refusals say what is wrong and never repeat the text: a reference can carry a credential.
 // A `//` after the scheme needs a version part, so an unversioned subpath is refused rather than read as URL text.
-export function parseGitRef(text) {
+export function parseGitRef(text, MANIFEST = 'the manifest') {
   const refuse = (why) => {
     throw new Error(`${MANIFEST}: git reference ${why}`);
   };
@@ -97,9 +97,11 @@ export function parseGitRef(text) {
 // A git base is used at the commit its lock entry pins. refresh re-resolves every git base; a reference with no pin is pinned.
 // offline never fetches: a git base is read from its lock pin and a complete store snapshot only (the outdated check).
 export function loadManifest(projectDir, { refresh = false, locked = false, offline = false } = {}) {
+  const MANIFEST = manifestName(projectDir);
+  const LOCK = path.basename(lockPath(projectDir));
   // The lock is read only when a git base is loaded, so a build with no git base never parses it.
   let pinsRead;
-  const pinsOf = () => (pinsRead ??= readJson(path.join(projectDir, LOCK), {}).bases ?? {});
+  const pinsOf = () => (pinsRead ??= readJson(lockPath(projectDir), {}).bases ?? {});
   const bases = {};
   // A repeated link is named with the links from its first appearance, so the message reads A -> B -> A.
   const link = (chain, id, label) => {
@@ -108,7 +110,7 @@ export function loadManifest(projectDir, { refresh = false, locked = false, offl
     return [...chain, { id, label }];
   };
   const loadGit = (ref, chain) => {
-    const { url, constraint, path: sub } = parseGitRef(ref.slice(GIT.length));
+    const { url, constraint, path: sub } = parseGitRef(ref.slice(GIT.length), MANIFEST);
     const next = link(chain, JSON.stringify([url, constraint, sub]), ref);
     let file;
     try {
@@ -119,8 +121,8 @@ export function loadManifest(projectDir, { refresh = false, locked = false, offl
       if (!SHA.test(pin.commit ?? '') || typeof pin.version !== 'string') throw new Error('the pinned commit is not a 40-character SHA; run hb update');
       bases[ref] = { version: pin.version, tag: pin.tag ?? null, commit: pin.commit };
       if (offline && !snapshotComplete(pin.commit)) throw new Error(`${ref} is not in the store; run hb build or hb update`);
-      file = path.join(offline ? snapshotDir(pin.commit) : snapshotGit({ url }, pin.commit), sub ?? '', MANIFEST);
-      if (!exists(file)) throw new Error(`no ${MANIFEST} at ${sub ?? 'the repository root'}`);
+      file = baseManifestPath(path.join(offline ? snapshotDir(pin.commit) : snapshotGit({ url }, pin.commit), sub ?? ''));
+      if (!file) throw new Error(`no ${MANIFEST} at ${sub ?? 'the repository root'}`);
     } catch (err) {
       throw new Error(`${MANIFEST}: ${ref}: ${err.message}`);
     }
@@ -133,7 +135,7 @@ export function loadManifest(projectDir, { refresh = false, locked = false, offl
     if (rel && rel.split(path.sep)[0] !== '..' && !path.isAbsolute(rel)) checkShippedPins(file, raw.components ?? {});
     const tb = raw.testBudget;
     if ('testBudget' in raw && (tb === null || typeof tb !== 'object' || Array.isArray(tb))) throw new Error(`${MANIFEST}: testBudget must be an object`);
-    if ('optimisation' in raw) checkOptimisation(raw.optimisation);
+    if ('optimisation' in raw) checkOptimisation(raw.optimisation, MANIFEST);
     const lim = raw.limits;
     if ('limits' in raw && (lim === null || typeof lim !== 'object' || Array.isArray(lim))) throw new Error(`${MANIFEST}: limits must be an object`);
     const imp = raw.improvement;
@@ -174,11 +176,11 @@ export function loadManifest(projectDir, { refresh = false, locked = false, offl
   };
   const root = path.resolve(projectDir, MANIFEST);
   const manifest = load(root, [{ id: root, label: root }], null);
-  validate(manifest);
+  validate(manifest, MANIFEST);
   return { ...manifest, bases };
 }
 
-export function validate(m) {
+export function validate(m, MANIFEST = 'the manifest') {
   const fail = (msg) => {
     throw new Error(`${MANIFEST}: ${msg}`);
   };
@@ -210,12 +212,12 @@ export function validate(m) {
     if (typeof m.modelSet !== 'string') fail('modelSet must be a set name or null');
     if (!modelSets().includes(m.modelSet)) fail(`modelSet ${m.modelSet} is not a model set; use one of ${modelSets().join(', ')}`);
   }
-  resolveLimits(m.limits);
+  resolveLimits(m.limits, MANIFEST);
   for (const [k, v] of Object.entries(m.improvement ?? {})) {
     if (!Object.hasOwn(ALLOWED, k)) fail(`improvement.${k} is not a setting`);
     if (!ALLOWED[k].includes(v)) fail(`improvement.${k} must be ${ALLOWED[k].slice(0, -1).join(', ')} or ${ALLOWED[k].at(-1)}`);
   }
-  if (m.optimisation !== undefined) checkOptimisation(m.optimisation);
+  if (m.optimisation !== undefined) checkOptimisation(m.optimisation, MANIFEST);
   for (const [k, v] of Object.entries(m.testBudget ?? {})) {
     if (!['suiteSeconds', 'fileSeconds'].includes(k)) fail(`testBudget.${k} is not a setting`);
     if (v !== null && !(typeof v === 'number' && v > 0)) fail(`testBudget.${k} must be a positive number or null`);
@@ -240,5 +242,5 @@ export function validate(m) {
 // that is larger. The gate applies the same rule when check-limit.json is absent.
 export const checkLimitSeconds = (m) => m.checkLimitSeconds ?? Math.max(3600, 15 * (m.testBudget?.suiteSeconds ?? 0));
 
-export const readProjectManifest = (dir) => readJson(path.join(dir, MANIFEST));
-export const writeProjectManifest = (dir, m) => writeJson(path.join(dir, MANIFEST), m);
+export const readProjectManifest = (dir) => readJson(manifestPath(dir));
+export const writeProjectManifest = (dir, m) => writeJson(manifestPath(dir), m);

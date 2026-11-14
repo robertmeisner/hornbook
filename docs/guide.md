@@ -143,11 +143,12 @@ Using Claude Code or Codex as your editor is optional: the harness installs the 
 2. In your project, add and activate the harness:
 
    ```bash
+   git init   # only if the folder is not a git repository yet; make a first commit
    hb init --local-remote
    hb apply --as <host>:<name>
    ```
 
-   - `hb init --local-remote` is only needed if the repository has no git remote; it creates a local one.
+   - `hb init --local-remote` is only needed if the repository has no git remote; it creates a local one. It refuses outside a git work tree (`not a git work tree; run git init, then hb init --local-remote`) before it writes anything, so run `git init` first; a rerun after `git init` works.
    - `hb init` creates `harness.json` and derives `checks` from the package manager the project uses (`packageManager` in `package.json`, else the first lockfile, else npm) and from `pyproject.toml`, `Cargo.toml` or `go.mod`; it prints one line on stderr asking you to review the derived checks before `hb apply`. `hb apply` activates the release, installs tools and providers, and creates the backlog. If the project keeps its own Markdown task list in a non-empty `backlog/` folder, move that folder aside before `hb apply`: it is not imported. After activation, the person imports the task list once, as themselves, since it writes their names into roles (an agent shows them the line): `hb task migrate <file> --stage <ID>=<status> ... --po <po> --coordinator <coordinator> --as human:<name>`.
    - A project with no harness at all—no `harness.json`, no `.harness/active.json` and no `.harness/bin/task.mjs`—says so: `hb brief` prints one `no harness yet` block naming `hb init` (add `--local-remote` if there is no origin), then `hb apply`, the moved-aside `backlog/` folder and the one-time import, and every `hb task` command exits 1 with the same route on one `hb:` line. `hb brief --json` gives `{ "noHarness": true, "text": "<the block>" }`.
    - A failed `hb apply` prints one `hb: <message>` line on stderr and exits 1, so a script or an agent can stop instead of carrying on as if the harness were active. A refusal before activation writes nothing outside `.harness/` except the generated `harness.lock.json`; a failure after activation, such as a tool download, can leave the project files it already wrote. A component `overlay` must be `null` (no overlay) or an object of JSON patches; any other value is refused with a message naming `harness.json`, the component and `overlay`, and a `null` value inside a patch deletes that key.
@@ -228,7 +229,7 @@ hb tools
 hb sync
 ```
 
-Use `hb init --local-remote` instead of `hb init` when the repository has no remote.
+Use `hb init --local-remote` instead of `hb init` when the repository has no remote. Run `git init` and make a first commit before it: outside a git work tree it refuses with `not a git work tree; run git init, then hb init --local-remote` and writes nothing. A store folder for the local remote that holds no valid bare repository is initialised as if absent, and a folder the call made is removed if the bare init fails.
 
 - `hb init` writes `harness.json` only. It names the project after its folder and fills in [checks](#checks). An existing `harness.json` is left as it is.
 - `hb apply` builds the first release, writes the files listed under [What hb adds and never touches](#what-hb-adds-and-never-touches) and activates it. It installs the pinned tools, writes the machine-local `.codex` files and creates the backlog ledger. It prints `Activated <release>.`, the tools and providers it used, the backlog ledger, the manual steps, any machine-local entries it skipped (each with the action to take) and the setup files to save; `hb apply --json` carries the same as fields, including `local.skipped`.

@@ -93,6 +93,8 @@ Or call it directly as `node <path>/bin/hb.mjs`.
 
 ```bash
 cd your-project
+git init                  # skip if it is already a git repository
+git add -A && git commit -m "First commit"
 hb init --local-remote
 hb apply --as <host>:<name>
 git add -A
@@ -100,7 +102,7 @@ git commit -m "Add Hornbook"
 git push
 ```
 
-`--local-remote` is only for repositories with no remote; Archon worktrees need one. Skip it if you have `origin`.
+`--local-remote` is only for repositories with no remote; Archon worktrees need one. Skip it if you have `origin`. It refuses outside a git work tree with `not a git work tree; run git init, then hb init --local-remote` and writes nothing, so run `git init` first; after the refusal, `git init` and a rerun work. A store folder for the local remote that holds no valid bare repository is initialised as if absent, and a folder this call made is removed when the bare init fails.
 
 `hb init` writes `harness.json`, which you own, and derives `checks` from the package manager your project uses: `packageManager` in `package.json` (`npm`, `pnpm`, `yarn` or `bun`), else the first lockfile (`pnpm-lock.yaml`, `yarn.lock`, `bun.lock`/`bun.lockb`, `package-lock.json`/`npm-shrinkwrap.json`), else npm, writing `npm run <script>`, `pnpm <script>`, `yarn <script>` or `bun run <script>`; `pyproject.toml`, `Cargo.toml` and `go.mod` fill a missing `test`. It prints one line on stderr asking you to review the checks before `hb apply`, and its JSON carries the same string as `checksNote`. If no checks are detected, set them in `harness.json` and run `hb apply` again. Commit the generated paths: Archon worktrees contain tracked files only. `.codex/config.toml` and `.codex/hooks.json` are machine-local and stay out of git.
 

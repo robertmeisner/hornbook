@@ -122,11 +122,11 @@ describe('limits', () => {
     assert.deepEqual(resolveLimits(), DEFAULT_LIMITS);
     assert.deepEqual(resolveLimits({ runUsd: 12.5 }), { ...DEFAULT_LIMITS, runUsd: 12.5 });
     for (const v of [0, -1, '10', null, Infinity, NaN, true]) {
-      assert.throws(() => resolveLimits({ dayUsd: v }), /^Error: harness\.json: limits\.dayUsd must be a positive finite number/);
+      assert.throws(() => resolveLimits({ dayUsd: v }, 'harness.json'), /^Error: harness\.json: limits\.dayUsd must be a positive finite number/);
     }
-    assert.throws(() => resolveLimits({ foo: 1 }), /harness\.json: limits\.foo is not a limit/);
-    assert.throws(() => resolveLimits({ stepUsd: 31 }), /harness\.json: limits\.stepUsd \(31\) must not exceed limits\.runUsd \(30\)/);
-    for (const v of [null, [], 'x']) assert.throws(() => resolveLimits(v), /harness\.json: limits must be an object/);
+    assert.throws(() => resolveLimits({ foo: 1 }, 'harness.json'), /harness\.json: limits\.foo is not a limit/);
+    assert.throws(() => resolveLimits({ stepUsd: 31 }, 'harness.json'), /harness\.json: limits\.stepUsd \(31\) must not exceed limits\.runUsd \(30\)/);
+    for (const v of [null, [], 'x']) assert.throws(() => resolveLimits(v, 'harness.json'), /harness\.json: limits must be an object/);
   });
 
   test('runSpend counts provider-reported AI nodes only and lists finished unmetered ones', () => {

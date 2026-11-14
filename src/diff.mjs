@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { diffLocks } from './resolve.mjs';
+import { RELEASE_LOCK } from './names.mjs';
 import { exists, readJson, walk } from './util.mjs';
 
 
@@ -81,7 +82,7 @@ export function diffReleases(a, b, history = []) {
   const checks = [a, b].map((dir) => readJson(path.join(dir, workflowDir, '.shared/checks.json'), {}));
   return {
     guidance: guidanceHistory(a, b, history),
-    components: diffLocks(...[a, b].map((dir) => readJson(path.join(dir, 'harness.lock.json')).components)),
+    components: diffLocks(...[a, b].map((dir) => readJson(path.join(dir, RELEASE_LOCK)).components)),
     policy: text(a, 'policy.md') === text(b, 'policy.md') ? 'unchanged' : 'changed',
     workflows,
     checks: Object.fromEntries([...new Set([...Object.keys(checks[0]), ...Object.keys(checks[1])])].sort().filter((key) => checks[0][key] !== checks[1][key]).map((key) => [key, { from: checks[0][key] ?? null, to: checks[1][key] ?? null }])),

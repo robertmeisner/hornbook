@@ -286,3 +286,17 @@ test('AC 5: transcript evidence reads the folder the record names, and the defau
   transcript(DEFAULT, 'S1', 'ls && pwd');
   assert.equal(evidence({})?.boundary, 'known');
 });
+
+test('AC 2: a folder whose path holds a space is quoted as one word in every command the fix texts print', () => {
+  const dir = project();
+  const SPACED = path.join(ROOT, 'my claude');
+  fs.mkdirSync(SPACED, { recursive: true });
+  const quoted = JSON.stringify(SPACED);
+  setFolder(SPACED, bare);
+  const items = byId(steps(dir, env({ [HB]: SPACED })));
+  assert.equal(items['claude-login'].step, `CLAUDE_CONFIG_DIR=${quoted} claude auth login`);
+  assert.ok(items['claude-login'].check.includes(`CLAUDE_CONFIG_DIR=${quoted},`));
+  assert.ok(items['claude-trust'].step.includes(`CLAUDE_CONFIG_DIR=${quoted} and`));
+  assert.ok(items['claude-rtk-hook'].step.includes(`CLAUDE_CONFIG_DIR=${quoted} `));
+  assert.ok(items['claude-rtk-hook'].step.includes(`holds the hook`) && items['claude-rtk-hook'].step.includes(JSON.stringify(path.join(SPACED, 'settings.json'))));
+});

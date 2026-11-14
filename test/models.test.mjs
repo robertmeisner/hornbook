@@ -122,12 +122,12 @@ test('each malformed or inconsistent mapping fails the build naming its key or l
     [`${d}plan: claude\n`, {}, /:2: plan: value must be <provider>\/<model>/],
     [`${d}plan: claude/a/b\n`, {}, /:2: plan: value must be <provider>\/<model>/],
     [`${d}plan: gemini/x\n`, {}, /:2: plan: unknown provider gemini/],
-    [`${d}plan: codex/x\n`, { agents: ['claude'] }, /:2: plan: provider codex is not in harness.json agents/],
+    [`${d}plan: codex/x\n`, { agents: ['claude'] }, /:2: plan: provider codex is not in the manifest's agents/],
     [`${d}plan: claude/opus huge\n`, {}, /:2: plan: unknown effort huge/],
     [`${d}plan: claude/opus high # note\n`, {}, /:2: plan: invalid model or trailing content/],
     [`${d}nope.review: codex/x\n`, {}, /:2: nope\.review: no workflow nope/],
     [`${d}nothing-here: codex/x\n`, {}, /:2: nothing-here: matches no AI node/],
-    [`${d}build: claude/opus low\n`, {}, /node build is a loop node .*:2: build asks for effort low but harness.json archon.effort is high/],
+    [`${d}build: claude/opus low\n`, {}, /node build is a loop node .*:2: build asks for effort low but the manifest's archon.effort is high/],
   ];
   for (const [models, opts, reason] of cases) await assert.rejects(build(project({ models, ...opts })), reason, models);
 });

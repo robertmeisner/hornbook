@@ -28,13 +28,50 @@ const PATTERN = 'test/**/*.test.mjs';
 // an order within one run is not possible: they run once before the suite, and again inside it, which costs about a second.
 export const SCANS = ['harness-task-no-push', 'implement-fix-prompts', 'windows-hidden', 'workflows-doc'].map((name) => `test/${name}.test.mjs`);
 
-// Every run gets the limit right after --test; several runs add the cap before the files: the named ones, or the pattern.
-export function suiteArgs({ cores, active, timeoutMs = TEST_TIMEOUT_MS, files = [PATTERN] }) {
+// Every run gets the limit right after --test; several runs add the cap, then any reporters, before the files: the named ones, or the pattern.
+export function suiteArgs({ cores, active, timeoutMs = TEST_TIMEOUT_MS, files = [PATTERN], reporters = [] }) {
   const cap = testConcurrency({ cores, active });
-  return ['--test', `--test-timeout=${timeoutMs}`, ...(cap === null ? [] : [`--test-concurrency=${cap}`]), ...files];
+  return ['--test', `--test-timeout=${timeoutMs}`, ...(cap === null ? [] : [`--test-concurrency=${cap}`]), ...reporters, ...files];
+}
+
+// The quick tier (DH-824): the four scans and every other test file whose solo run took under 5 seconds, so a groom or an
+// implement check runs it instead of the whole suite. `npm run test:quick` runs exactly these files; the full suite still
+// decides at verify and integration. test/check-tier-quick.test.mjs checks that each entry exists.
+// Measured solo on 2026-11-14 (a 10-second cut ran too long at 127-193 s on a busy machine): each name ran in under 5 seconds.
+const QUICK_NAMES = [
+  'adjudicate-deferred', 'adjudicate-task-file-citation', 'agent-guide-commands', 'archon-gitconfig-detach',
+  'archon-gitconfig-stale', 'archon-gitconfig', 'archon-projects', 'backlog-additive', 'backlog-authority-claimed',
+  'backlog-branch-defaults', 'backlog-candidate-recheck', 'backlog-decisions', 'backlog-delegation-guard', 'backlog-documents',
+  'backlog-exhausted-batch', 'backlog-fetch-window', 'backlog-goal-fit', 'backlog-guard-checkout', 'backlog-guard',
+  'backlog-history-upgrade', 'backlog-improvement', 'backlog-manifest', 'backlog-newer-receipt', 'backlog-next-order',
+  'backlog-optimisation-race', 'backlog-optimisation-release', 'backlog-optimisation', 'backlog-path-ownership',
+  'backlog-priority', 'backlog-ready', 'backlog-record-example', 'backlog-split-parent', 'backlog', 'check-tier-quick',
+  'cli-help', 'costs', 'deliver-build-lock', 'dh-161-coordinator-playbook', 'dh-17-git-start-retry', 'dh-227-guide-discovery',
+  'dh-256-hb-on-path', 'dh-358-status-failure-not-clean', 'dh-432-ui-update', 'dh-624-policy-documentation',
+  'dh-627-tracked-codex-hook', 'dh-655-cache-weight', 'dh-712-validation-cause', 'dh-74-backlog-skill',
+  'dh-783-init-local-remote', 'diff', 'doctor-tool-state', 'effort-hint', 'failed-check-report', 'groom-split-state',
+  'hb-archon', 'hb-coordinator', 'host-release', 'implement-config', 'integrate-fixture-publication', 'integrate', 'isolation',
+  'jev-build', 'jev-evidence', 'model-set-sonnet', 'npm-test-script', 'outdated', 'policy-planted-instructions',
+  'process-leaks-start-time', 'process-leaks', 'pump-confirm', 'pump', 'readme-start', 'review-contract', 'review-range',
+  'run-builder', 'run-release', 'run-reused-skills', 'run-task-prefix', 'running-suites', 'runs-cache-share', 'runs-report',
+  'sessions', 'situation-skills', 'skill-text', 'snapshot', 'split-drafts-reach-steps', 'suggestions-split',
+  'suite-agent-guard', 'suite-files', 'test-concurrency', 'test-proof', 'test-timeout', 'tools-announce', 'validate',
+  'wordmerge', 'workflow-routing',
+];
+export const QUICK = [...SCANS, ...QUICK_NAMES.map((name) => `test/${name}.test.mjs`)];
+
+// With HB_TEST_RESULTS set, the run also writes the per-file results list there through test/test-results-reporter.mjs.
+// A reporter given explicitly replaces Node's default one, and reporters on NODE_OPTIONS (the gate's file-times) add to ours,
+// so spec is added only when NODE_OPTIONS names none.
+export function resultsReporters(env) {
+  if (!env.HB_TEST_RESULTS) return [];
+  const mine = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), 'test-results-reporter.mjs')).href;
+  const own = ['--test-reporter=' + mine, '--test-reporter-destination=stdout'];
+  return /--test-reporter\b/.test(env.NODE_OPTIONS ?? '') ? own : ['--test-reporter=spec', '--test-reporter-destination=stdout', ...own];
 }
 
 const FORM = 'npm test -- test/<file>.test.mjs';
+const QUICK_OPTION = '--quick';
 // The most test files a model step may name in one run: naming every file one by one is the whole suite again.
 export const MAX_NAMED = 12;
 export const REFUSAL = `npm test did not run: this is a model step of a workflow run. The workflow gate runs the whole suite once after your step, in a shared full-check slot, and names each failing test to you.\nRun only the test files of your change, at most ${MAX_NAMED} in one run, for example: ${FORM}`;
@@ -42,6 +79,8 @@ export const REFUSAL = `npm test did not run: this is a model step of a workflow
 // Why these arguments are not a named run, or null when they are one (DH-364). A named run is existing test files only:
 // an option, a pattern, a folder or another file could start the whole suite again, so none of them reaches node --test.
 export function argumentProblem(args) {
+  if (args.includes(QUICK_OPTION) && args.length > 1) return `npm test did not run: ${QUICK_OPTION} runs the quick tier alone and takes no other argument. Name test files like this: ${FORM}`;
+  if (args[0] === QUICK_OPTION) return null;
   const option = args.find((a) => a.startsWith('-'));
   if (option !== undefined) return `npm test takes test files only: ${option} is an option, and none is passed on. Name test files like this: ${FORM}`;
   // An extended glob can sit in a folder part too, so a path holding any of these characters anywhere is refused.
@@ -145,8 +184,10 @@ function realHome() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // npm test -- test/<file>.test.mjs runs only the files it names (DH-364); with no argument it runs the whole suite.
-  const files = process.argv.slice(2);
-  const problem = argumentProblem(files);
+  const args = process.argv.slice(2);
+  const quick = args[0] === QUICK_OPTION;
+  const files = quick ? QUICK : args;
+  const problem = argumentProblem(args);
   if (problem || agentOwnRun({ env: process.env, cwd: process.cwd(), ancestors: ancestorCommands(), files })) {
     console.error(problem ?? REFUSAL);
     process.exit(2);
@@ -182,7 +223,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.stderr.write(result.stderr || '');
     console.error(`npm test stopped: a quick scan of the source failed (${scans.join(', ')}), and the other tests did not run.`);
   } else {
-    const child = spawn(process.execPath, suiteArgs({ cores, active, files: files.length ? files : [PATTERN] }), { stdio: 'inherit', env, windowsHide: true });
+    const child = spawn(process.execPath, suiteArgs({ cores, active, files: files.length ? files : [PATTERN], reporters: resultsReporters(env) }), { stdio: 'inherit', env, windowsHide: true });
     if (held && child.pid !== undefined) {
       try {
         const entry = registerSuite(dir, child.pid);

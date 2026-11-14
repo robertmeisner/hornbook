@@ -46,7 +46,7 @@ test('a release that pins no Archon tool fails validation saying so', async () =
   assert.equal(ok, false);
   assert.ok(results.some((r) => r.name === 'install and verify' && r.ok), JSON.stringify(results));
   assert.deepEqual(results.filter((r) => r.name === 'archon validate'), [
-    { name: 'archon validate', ok: false, detail: 'the release pins no Archon tool; add an archon tool component to harness.json' },
+    { name: 'archon validate', ok: false, detail: 'the release pins no Archon tool; add an archon tool component to the manifest' },
   ]);
   assert.ok(!results.some((r) => r.name === 'validation' || r.detail.includes('Cannot read properties')), JSON.stringify(results));
 });

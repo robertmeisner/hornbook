@@ -644,7 +644,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
         row.active = hook.active;
         report.warnings.push(...hook.warnings);
         row.exercised = rtk.reason ? `${rtk.value} (${rtk.reason})` : rtk.value;
-        if (claude.named) row.active = row.active.replace(/^claude:/, `claude (${claude.named}):`);
+        if (claude.named) row.active += `, claude folder ${claude.named}`;
         row.active += `, codex: ${codexHookStatus(project, local.entries, env, home)}`;
       }
       if (id === 'archon') row.authenticated = `codex ${authState.codex}, claude ${claude.error ? `unknown (${claude.error})` : authState.claude}${claude.named ? ` (${claude.named})` : ''}`;

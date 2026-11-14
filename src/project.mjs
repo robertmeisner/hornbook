@@ -49,7 +49,7 @@ function skillCollisionNote(release, rel) {
 // The user-level skills folder of the Claude surface for a release: that of the Claude config folder a run uses (src/claude-config.mjs),
 // the default one when none is named. Null when HB_CLAUDE_CONFIG_DIR is unusable, so no copy is reused from the wrong folder.
 export function claudeSkillsRoot(archon, env = process.env) {
-  try { return path.join(namedFolder(claudeConfig(archon, env)) ?? path.join(userHome(), '.claude'), 'skills'); } catch { return null; }
+  try { return path.join(namedFolder(claudeConfig(archon, env)) ?? path.join(userHome(env), '.claude'), 'skills'); } catch { return null; }
 }
 
 function userSkillHash(surface, name, claudeSkills) {

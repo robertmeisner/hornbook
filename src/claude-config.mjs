@@ -14,7 +14,7 @@ export const CLAUDE_STRIPPED = ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'A
 
 const set = (v) => (typeof v === 'string' && v.trim() ? v : null);
 
-// archon: a release's `archon` or the harness.json facts, { provider, models? }. True when the release has a Claude AI
+// archon: a release's `archon` or the manifest's facts, { provider, models? }. True when the release has a Claude AI
 // step (mapped steps include provider claude, or no mapping and archon.provider is claude) and is not a DeepSeek release.
 export function appliesToClaude(archon) {
   if (deepseekRelease(archon?.models)) return false;

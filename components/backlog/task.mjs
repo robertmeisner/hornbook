@@ -21,6 +21,7 @@ import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAn
 import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
 import { listLine, plan as decisionPlan, readDecisions } from './lib/decisions.mjs';
 import { DEFAULT_HALF_LIFE_DAYS, LOG_FILE, LOG_STATUSES, flagged, isDay, nextId, optionKey, replay, utcDay, validHalfLife, weight } from './lib/optimisation.mjs';
+import { SETTINGS_FILES, lockName, manifestName } from './lib/names.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
 const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run', 'verify']);
@@ -954,7 +955,7 @@ function printNext(opts, ids, actor, model) {
 function projectFacts() {
   const read = (rel) => { try { return fs.readFileSync(path.join(call.project, rel), 'utf8'); } catch { return null; } };
   let name = path.basename(call.project);
-  try { name = JSON.parse(read('harness.json') ?? '{}').name || name; } catch { /* an unreadable manifest names no project */ }
+  try { name = JSON.parse(read(manifestName(call.project)) ?? '{}').name || name; } catch { /* an unreadable manifest names no project */ }
   const lines = (read('docs/goals.md') ?? '').split('\n').map((l) => l.replace(/\*\*|`/g, '').trim()).filter(Boolean);
   const sentence = (l) => l.split(/(?<=\.)\s/)[0].replace(/\.$/, '');
   const goal = lines.find((l) => !l.startsWith('#') && !/^\d+\.\s/.test(l));
@@ -1065,7 +1066,7 @@ const ROLE_TABLE = [
 ];
 // Where a project adapts the harness to itself; shipped workflows and components stay as they are.
 const ADAPT = [
-  'adapt the project: the checks are `checks` in harness.json, the model set is `modelSet` there (or a workflow-models.yaml beside it); after such an edit run hb build --bump patch, then hb apply (before the first activation, hb apply alone)',
+  'adapt the project: the checks are `checks` in the manifest, the model set is `modelSet` there (or a workflow-models.yaml beside it); after such an edit run hb build --bump patch, then hb apply (before the first activation, hb apply alone)',
   '  builds at once: the owner (a person, or the agent that is the owner) runs hb task set parallel.max <n> --channel "<why>" --as <owner>; shipped workflows and components are not edited: add your own with hb component add <id> workflows --local <dir>',
 ];
 
@@ -1856,7 +1857,7 @@ const commands = {
     if (images.length && mode !== 'acceptance') throw new Error('--image takes PNG or JPEG files for --for acceptance');
     const files = images.map((p) => path.resolve(call.cwd, p));
     for (const f of files) if (!/\.(?:png|jpe?g)$/i.test(f)) throw new Error('--image takes PNG or JPEG files for --for acceptance');
-    if (!fs.existsSync(path.join(call.project, '.archon/workflows/harness/.shared/jev.json'))) throw new Error('Jev is off in this project; set "jev": true in harness.json');
+    if (!fs.existsSync(path.join(call.project, '.archon/workflows/harness/.shared/jev.json'))) throw new Error('Jev is off in this project; set "jev": true in the manifest');
     const model = load(opts);
     const t = task(model, id);
     const ledger = model.commit;
@@ -3389,7 +3390,7 @@ const HELP = `usage: task.mjs <command> [args]
                                        also the coordinator default, the product owner default and a ledger-wide PO delegate
   set parallel.exclusive '["package.json"]'
                                        files that block any overlap; the list REPLACES the defaults (package.json,
-                                       package-lock.json, harness.json, harness.lock.json) and the command prints the list and the defaults it drops;
+                                       package-lock.json, ${SETTINGS_FILES.join(', ')}) and the command prints the list and the defaults it drops;
                                        who may: as parallel.additive
   set pumpConfirm true|false           off by default; on, hb pump run by a task's PO confirms an adjudication that
                                        rejects every finding and records READY (as the first line, or a ledger-wide PO delegate)
@@ -3483,6 +3484,8 @@ function prepare(args, sync) {
   }
   if (!cmd || !commands[cmd]) { out('stdout', `${HELP}\n`); call.status = cmd ? 1 : 0; return null; }
   if (sync && cmd === 'groom') throw new Error('groom loads project rule modules, so it runs only through run(), not runSync()');
+  // A project holding both names of its settings or pin file is refused before any command runs.
+  manifestName(call.project); lockName(call.project);
   fetchWindow(call.env);
   return () => commands[cmd](opts);
 }

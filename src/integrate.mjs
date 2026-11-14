@@ -12,6 +12,7 @@ import { acquireHeavyCheckSync } from '../components/backlog/lib/heavy-checks.mj
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
 import { actorOf, archonJson, checksKey, fetchBranch, gone, taskScript, verifyRun } from './archon.mjs';
 import { checkLimitSeconds } from './manifest.mjs';
+import { MANIFEST_NAMES } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
 import { exists, git, readJson, sha256 } from './util.mjs';
 
@@ -112,14 +113,20 @@ export const targetLock = (project, integration) => path.join(lockDir(project), 
 const rev = (project, ref) => git(project, 'rev-parse', '-q', '--verify', `${ref}^{commit}`).stdout.trim() || null;
 const isAncestor = (project, a, b) => git(project, 'merge-base', '--is-ancestor', a, b).status === 0;
 
-// Whether harness.json at `commit` lets `actor` update `branch`: one exact entry, no patterns.
+// The manifest at `commit` under either name, the new one first: { ok, stdout, name }.
+const manifestAt = (project, commit) => {
+  const shown = MANIFEST_NAMES.map((name) => ({ ...git(project, 'show', `${commit}:${name}`), name }));
+  return shown.find((s) => s.ok) ?? shown[0];
+};
+
+// Whether the manifest at `commit` lets `actor` update `branch`: one exact entry, no patterns.
 export function permission(project, commit, branch, actor) {
   const no = (reason) => ({ ok: false, reason });
-  const shown = git(project, 'show', `${commit}:harness.json`);
-  if (!shown.ok) return no(`harness.json is missing at ${commit.slice(0, 12)}`);
+  const shown = manifestAt(project, commit);
+  if (!shown.ok) return no(`the manifest is missing at ${commit.slice(0, 12)}`);
   let allow;
-  try { allow = JSON.parse(shown.stdout).integration?.allow; } catch { return no(`harness.json at ${commit.slice(0, 12)} is not valid JSON`); }
-  if (allow === undefined) return no(`harness.json at ${commit.slice(0, 12)} has no integration.allow`);
+  try { allow = JSON.parse(shown.stdout).integration?.allow; } catch { return no(`${shown.name} at ${commit.slice(0, 12)} is not valid JSON`); }
+  if (allow === undefined) return no(`${shown.name} at ${commit.slice(0, 12)} has no integration.allow`);
   const words = (e) => [e?.target, ...(Array.isArray(e?.actors) ? e.actors : [])];
   if (!Array.isArray(allow) || allow.some((e) => typeof e?.target !== 'string' || !Array.isArray(e.actors) || words(e).some((w) => typeof w !== 'string' || !w) || e.actors.some((actor) => !ACTOR.test(actor)))) {
     return no('integration.allow is malformed: expected [{"target": "<name>", "actors": ["<host>:<name>"]}]');
@@ -132,12 +139,12 @@ export function permission(project, commit, branch, actor) {
   return { ok: true, reason: `integration.allow names ${actor} for ${branch}` };
 }
 
-// The optional subject suffix for the integration merge, read from harness.json at the pinned target commit beside
+// The optional subject suffix for the integration merge, read from the manifest at the pinned target commit beside
 // integration.allow. The value is opaque text; absent, null or empty means none. A missing or unparsable file yields
 // none too, so the permission read decides that launch. A present value must be a short string whose percent-encoding
 // keeps it one token of the run message.
 export function mergeSuffix(project, commit) {
-  const shown = git(project, 'show', `${commit}:harness.json`);
+  const shown = manifestAt(project, commit);
   if (!shown.ok) return { ok: true, suffix: '' };
   let value;
   try { value = JSON.parse(shown.stdout)?.integration?.mergeMessageSuffix; } catch { return { ok: true, suffix: '' }; }

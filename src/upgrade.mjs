@@ -5,7 +5,8 @@ import { pathToFileURL } from 'node:url';
 import { observeUi, uiLine } from './archon.mjs';
 import { buildRelease, builderIdentity, builderRoot, lockProject } from './build.mjs';
 import { releaseOrder } from './changes.mjs';
-import { LOCK, MANIFEST, readProjectManifest } from './manifest.mjs';
+import { readProjectManifest } from './manifest.mjs';
+import { lockName, manifestName } from './names.mjs';
 import { install, readActive, releasePath } from './project.mjs';
 import { exists, git, readJson } from './util.mjs';
 import { validateRelease } from './validate.mjs';
@@ -58,18 +59,18 @@ async function checkLedger(project, active, candidate) {
 }
 
 // One step from "is there anything newer?" to an activated, validated release. Nothing is activated
-// unless validation passes, a failed upgrade leaves harness.json and the lock as they were, and the
+// unless validation passes, a failed upgrade leaves the manifest and the lock as they were, and the
 // previous release stays one `hb rollback` away.
 export async function upgrade(project, { only = [], bump = 'minor', activateNow = true, validate = validateRelease, locked = false, health, ignoreUnreadableRuns } = {}) {
   if (locked && only.length) throw new Error('--locked cannot be combined with component updates');
   const active = readActive(project);
   const own = fs.realpathSync(project) === fs.realpathSync(builderRoot) && readProjectManifest(project).name === 'hornbook';
-  const saved = Object.fromEntries([MANIFEST, LOCK, '.harness/.gitignore', ...(own ? ['package.json', 'package-lock.json'] : [])].map((f) => [f, exists(path.join(project, f)) ? fs.readFileSync(path.join(project, f)) : null]));
+  const saved = Object.fromEntries([manifestName(project), lockName(project), '.harness/.gitignore', ...(own ? ['package.json', 'package-lock.json'] : [])].map((f) => [f, exists(path.join(project, f)) ? fs.readFileSync(path.join(project, f)) : null]));
   const restore = () => { for (const [f, data] of Object.entries(saved)) if (data) fs.writeFileSync(path.join(project, f), data); else fs.rmSync(path.join(project, f), { force: true }); };
   try {
     const { diff } = await lockProject(project, { refresh: !locked, only, locked });
     // Up to date means a release built now, under the active version number, would hold exactly the active content.
-    // This also catches edits to checks, policy and settings in harness.json, which change no pin. It also needs this hb to
+    // This also catches edits to checks, policy and settings in the manifest, which change no pin. It also needs this hb to
     // be the one that built or activated the active release: else the release gate refuses, and only a new release clears it.
     let why = null;
     if (active.release) {

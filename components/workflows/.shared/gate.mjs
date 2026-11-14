@@ -7,6 +7,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { acquireHeavyCheck, identityGone, loadAverage, processIdentity } from './heavy-checks.mjs';
 import { DETACHED, STOP_SIGNALS, endTree, whenReady } from './process-tree.mjs';
+import { manifestName } from './names.mjs';
 
 const SHARED = '.archon/workflows/harness/.shared';
 // Every process the gate starts hides its console window on Windows (DH-152); the caller's options pass through unchanged.
@@ -1050,7 +1051,7 @@ async function checks(outDir, step = null, flag) {
   if (step !== 'implement' && step !== 'post-fix' && results.some((r) => r.exitCode !== 0)) {
     try { writeJson(path.join(root, 'failure-source.json'), { step: step ?? 'required-check', file: 'checks.json' }); } catch { /* reporting must not affect the check */ }
   }
-  if (!list.length) die('set checks in harness.json');
+  if (!list.length) die(`set checks in ${manifestName(process.cwd())}`);
   if (results.some((r) => !Number.isInteger(r.exitCode)) || (step !== 'post-fix' && results.some((r) => r.exitCode !== 0))) process.exit(1);
 }
 

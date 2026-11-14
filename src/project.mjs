@@ -6,6 +6,7 @@ import { LICENCE_MANIFEST, isLicenceFile } from './licences.mjs';
 import { toolInstalled, toolPath } from './tools.mjs';
 import { HARNESS_GITIGNORE, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson } from './util.mjs';
 import { builderIdentity, builderRoot, compareHb, hbId } from './identity.mjs';
+import { RELEASE_LOCK } from './names.mjs';
 
 // The hb that activates: version, code fingerprint, commit and source; null when it cannot be told (a copy without
 // package.json).
@@ -323,7 +324,7 @@ export function readRelease(project, id) {
   // A release with the built-in guide leaves its skills/hb-guide out of the hash, as buildRelease does. Older releases
   // hash every file, including a component's own skill named hb-guide, which has a component entry.
   const builtInGuide = release.skills?.['hb-guide'] && !release.skills['hb-guide'].component;
-  const inHash = (f) => f !== 'release.json' && f !== 'harness.lock.json' && !isLicenceFile(f) && !(builtInGuide && f.startsWith(GUIDE_DIR));
+  const inHash = (f) => f !== 'release.json' && f !== RELEASE_LOCK && !isLicenceFile(f) && !(builtInGuide && f.startsWith(GUIDE_DIR));
   if (treeHash(dir, walk(dir).filter(inHash)) !== release.content) return { mismatch: true };
   // A run is judged by the hashed settings. A release.json whose copy differs from them is no release that was built.
   const hashed = hashedSettings(dir);

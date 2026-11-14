@@ -1082,7 +1082,7 @@ const scalar = (text) => {
 };
 
 // The AI steps the run would take, as the installed release renders them. A mapped release writes provider/model next
-// to each AI node; an unmapped one has only the file's top level, filled from harness.json archon, which applies to
+// to each AI node; an unmapped one has only the file's top level, filled from the manifest's archon, which applies to
 // every step. The per-node line wins, exactly as Archon reads it.
 export function workflowSteps(project, workflow) {
   if (!/^[A-Za-z0-9][\w-]*$/.test(workflow)) throw new Error(`invalid workflow name ${JSON.stringify(workflow)}`);
@@ -1209,7 +1209,7 @@ export const branchName = (workflow, now = Date.now(), pid = process.pid) => `hb
 export function taskRunLimitCheck(config, list) {
   if (config === undefined) return null;
   if (!config || typeof config !== 'object' || Array.isArray(config) || !Number.isSafeInteger(config.limit) || config.limit <= 0 || !['warn', 'refuse'].includes(config.mode) || Object.keys(config).some((k) => !['limit', 'mode'].includes(k)))
-    throw new Error('harness.json: taskRunLimit requires a positive integer limit and mode warn or refuse');
+    throw new Error('taskRunLimit in the manifest requires a positive integer limit and mode warn or refuse');
   let count;
   try {
     for (let limit = 1000; limit <= 100000; limit *= 10) {

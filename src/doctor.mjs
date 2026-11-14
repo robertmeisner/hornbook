@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { archonProjects, todaySpend } from './archon.mjs';
-import { claudeConfig, claudeEnv, claudeLoginCommand, namedFolder } from './claude-config.mjs';
+import { claudeConfig, claudeEnv, claudeLoginCommand, namedFolder, shellFolder } from './claude-config.mjs';
 import { POINTER_LINES, missingPointer, needsBlock, pointerAdvice } from './brief.mjs';
 import { partsOf, versionsOf } from './changes.mjs';
 
@@ -415,7 +415,7 @@ function providerSteps({ providers, deepseek, probe, env }) {
   const folder = probe.claude?.() ?? {};
   if (has('claude') && !deepseek && probe.onPath('claude') && folder.error) items.push(nextStep('claude-login', 'the Claude config folder of a run is unusable', 'the project runs AI steps on Claude Code', 'person', folder.error, 'hb doctor no longer lists claude-login'));
   else if (has('claude') && !deepseek && probe.onPath('claude') && !probe.auth().claude) items.push(folder.named
-    ? nextStep('claude-login', `Claude Code is not signed in in ${folder.named}`, 'the project runs AI steps on Claude Code', 'person', claudeLoginCommand(folder.named), `claude auth status, run with CLAUDE_CONFIG_DIR=${folder.named}, reports "loggedIn": true`)
+    ? nextStep('claude-login', `Claude Code is not signed in in ${folder.named}`, 'the project runs AI steps on Claude Code', 'person', claudeLoginCommand(folder.named), `claude auth status, run with CLAUDE_CONFIG_DIR=${shellFolder(folder.named)}, reports "loggedIn": true`)
     : nextStep('claude-login', 'Claude Code is not signed in', 'the project runs AI steps on Claude Code', 'person', 'claude auth login', 'claude auth status reports "loggedIn": true'));
   if (has('codex') && probe.onPath('codex') && !probe.auth().codex) items.push(nextStep('codex-login', 'Codex is not signed in', codexWhy, 'person', 'codex login', 'codex login status reports logged in'));
   if (deepseek && !(env.DEEPSEEK_API_KEY ?? '').trim()) items.push(nextStep('deepseek-key', 'DEEPSEEK_API_KEY is not set', 'every AI step is mapped to DeepSeek', 'person', 'set DEEPSEEK_API_KEY in the shell profile or the system environment, not in a file', 'hb doctor reports no deepseek-key'));
@@ -454,7 +454,7 @@ function releaseSteps(release, { tools, agents, plugins, jev, probe, env }) {
     const list = probe.plugins();
     if (list && !list.some((p) => p.id === 'hb-core@skills-dir')) {
       const named = probe.claude?.().named;
-      items.push(nextStep('claude-trust', 'Claude Code has not been trusted in this folder', 'without the trust dialog the hb-* plugins do not load', 'person', named ? `start claude in this folder with CLAUDE_CONFIG_DIR=${named} and accept its workspace trust prompt` : "accept Claude Code's workspace trust prompt in this folder", 'the "hb-* plugins are not loading" warning is gone'));
+      items.push(nextStep('claude-trust', 'Claude Code has not been trusted in this folder', 'without the trust dialog the hb-* plugins do not load', 'person', named ? `start claude in this folder with CLAUDE_CONFIG_DIR=${shellFolder(named)} and accept its workspace trust prompt` : "accept Claude Code's workspace trust prompt in this folder", 'the "hb-* plugins are not loading" warning is gone'));
     }
   }
   const rtk = tools.find(([id]) => id === 'rtk')?.[1];
@@ -465,7 +465,7 @@ function releaseSteps(release, { tools, agents, plugins, jev, probe, env }) {
     if (!hook) {
       // `rtk init` installs the hook; `rtk hook claude` is only the command the installed hook then runs.
       const init = `${probe.onPath('rtk') ? 'rtk' : pinned} init -g --auto-patch`;
-      const step = claude.named ? `CLAUDE_CONFIG_DIR=${claude.named} ${init}, then check that ${path.join(claude.named, 'settings.json')} holds the hook (if rtk wrote the default Claude settings instead, move the hook entry into that file)` : init;
+      const step = claude.named ? `CLAUDE_CONFIG_DIR=${shellFolder(claude.named)} ${init}, then check that ${shellFolder(path.join(claude.named, 'settings.json'))} holds the hook (if rtk wrote the default Claude settings instead, move the hook entry into that file)` : init;
       items.push(nextStep('claude-rtk-hook', 'the Claude Code user hook for RTK is missing', 'the release pins RTK and expects Claude commands to run through it', 'person', step, 'the rtk row no longer says "claude: no hook" and names the installed rtk'));
     } else if (rtk.version && hook.version !== rtk.version) {
       // An unreadable version gets the same step, so the warning that names "the hook command doctor names" is true.

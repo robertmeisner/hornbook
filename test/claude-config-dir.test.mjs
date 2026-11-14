@@ -12,13 +12,14 @@ import net from 'node:net';
 import { EventEmitter } from 'node:events';
 import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
-import { checkRun, journalLines, launchEnv, prepareRun, runEnv, runWorkflow } from '../src/archon.mjs';
+import { checkRun, journalLines, verifyRun, launchEnv, prepareRun, runEnv, runWorkflow } from '../src/archon.mjs';
 import { claudeConfig } from '../src/claude-config.mjs';
 import { builderIdentity } from '../src/build.mjs';
+import { treeHash } from '../src/util.mjs';
 import { launchDetached, recoverRun } from '../src/detach.mjs';
 import { importHost } from '../src/host.mjs';
 import { endRecordedPid } from './started-pid.mjs';
-import { releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
+import { ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { standInSource } from './archon-stand-in.mjs';
 import { git, makeReady, setup, task } from './backlog-helpers.mjs';
 
@@ -283,22 +284,27 @@ describe('a run found from the run list', () => {
 // A stopped harness-task run of DH-1 on a real worktree, whose launch line names the Claude config folder (or none: a run
 // recorded before this change).
 let runs = 0;
-function sourceRun(recorded) {
+function sourceRun(recorded, ledger) {
   runs += 1;
   const run = `00000000-0000-4000-8000-${String(runs).padStart(12, '0')}`;
   const branch = `hb/harness-task-cc-${runs}`;
   const wt = path.join(root, `wt-${runs}`);
   git(p, 'fetch', '-q', 'origin');
   git(p, 'worktree', 'add', '-q', '-b', branch, wt, 'origin/hb/task/DH-1');
+  if (ledger) {
+    fs.writeFileSync(path.join(wt, '.harness/ledger.json'), JSON.stringify(ledger));
+    git(wt, 'add', '.harness/ledger.json');
+    git(wt, 'commit', '-q', '-m', 'baseline ledger of the reuse release');
+  }
   const baseline = git(wt, 'rev-parse', 'HEAD');
   const text = `Backlog task DH-1 (version ${show.version.slice(0, 12)}): Task 1\nHost launch branch: ${branch}`;
   const proof = { task: 'DH-1', branch, taskBranch: 'hb/task/DH-1', actor: 'codex:w1', version: show.version,
-    claimBaseline: claimed.claim.baseline, claimReceipt: claimed.claim.receipt, baseline, release: 'test', messageHash: createHash('sha256').update(text).digest('hex') };
+    claimBaseline: claimed.claim.baseline, claimReceipt: claimed.claim.receipt, baseline, release: ledger?.release ?? 'test', messageHash: createHash('sha256').update(text).digest('hex') };
   fs.appendFileSync(journalFile, JSON.stringify({ run, workflow: 'harness-task', deliveryLaunch: proof, ...(recorded && { claudeConfig: recorded }) }) + '\n');
   const art = path.join(root, 'arch/artifacts/runs', run);
   fs.mkdirSync(art, { recursive: true });
   fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ run, workflow: 'harness-task', task: text, branch, baseline, claimBaseline: claimed.claim.baseline,
-    release: 'test', builder: { fingerprint: builder.fingerprint }, lockFingerprint, criteriaSnapshot: { id: 'DH-1', version: show.version.slice(0, 12) } }));
+    release: ledger?.release ?? 'test', builder: { fingerprint: builder.fingerprint }, lockFingerprint, criteriaSnapshot: { id: 'DH-1', version: show.version.slice(0, 12) } }));
   fs.writeFileSync(path.join(STATE, 'state.json'), JSON.stringify({ runs: [{ id: run, workflow_name: 'harness-task', status: 'failed', user_message: text, working_path: wt,
     checkout_baseline: { commit: baseline }, transcript_path: path.join(root, 'arch/logs', `${run}.jsonl`), started_at: '2026-11-10T00:00:00.000Z',
     completed_at: '2026-11-10T01:00:00.000Z', nodes: [{ nodeId: 'implement', state: 'failed' }] }] }));
@@ -353,5 +359,44 @@ describe('hb run --resume and hb run --check', () => {
     await checkRun(p, r.run, 'claude:coord');
     assert.equal('claudeConfig' in JSON.parse(fs.readFileSync(path.join(r.art, 'run-record.json'), 'utf8')), false);
     assert.equal(state().runs[0].status, 'completed');
+  });
+});
+
+// A release that reuses the person's copy of one skill: the baseline ledger records its hash, and verifyRun checks that
+// copy in the folder the run recorded, not in the folder of this shell.
+describe('hb run --check reads the reused skills of the recorded folder', () => {
+  const reuseDir = path.join(p, '.harness/releases/reuse');
+  fs.mkdirSync(reuseDir, { recursive: true });
+  writeWorkflows(reuseDir, { 'harness-task': ['provenance', 'verify', 'final-gate'], 'harness-selftest': ['x'] });
+  const copy = (dir, text) => { fs.mkdirSync(path.join(dir, 'mine'), { recursive: true }); fs.writeFileSync(path.join(dir, 'mine/SKILL.md'), text); };
+  copy(path.join(reuseDir, 'skills'), 'pinned\n');
+  const reuseLock = writeLock(reuseDir, tools);
+  fs.writeFileSync(path.join(reuseDir, 'release.json'), JSON.stringify({ id: 'reuse', skills: { mine: { surfaces: ['claude'], reuse: true } }, content: releaseContent(reuseDir), lockFingerprint: reuseLock,
+    gates: facts.gates, sessions: facts.sessions, tools, archon: { provider: 'claude' } }));
+  const ledger = { release: 'reuse', files: ledgerFiles(reuseDir), preexisting: {}, reused: { 'claude:mine': treeHash(path.join(reuseDir, 'skills/mine')) } };
+  const reusedProblems = (r) => verifyRun(p, r.run, 'harness-task').problems.filter((x) => x.startsWith('reused skill'));
+
+  test('the copy in the recorded folder is judged, whatever the default folder holds', () => {
+    fresh();
+    copy(path.join(WORK, 'skills'), 'pinned\n');
+    const r = sourceRun({ dir: WORK, source: HB }, ledger);
+    assert.deepEqual(reusedProblems(r), []);
+    fs.writeFileSync(path.join(WORK, 'skills/mine/SKILL.md'), 'changed\n');
+    assert.equal(reusedProblems(r).length, 1, 'a changed copy in the recorded folder is reported');
+    fs.rmSync(path.join(WORK, 'skills'), { recursive: true });
+    copy(path.join(home, '.claude/skills'), 'pinned\n');
+    assert.equal(reusedProblems(r).length, 1, 'the default folder is not consulted for a run recorded elsewhere');
+  });
+
+  test('a run recorded on the default folder, or with no folder, is judged by the default skills', () => {
+    fresh();
+    fs.rmSync(path.join(home, '.claude/skills'), { recursive: true, force: true });
+    for (const recorded of [{ dir: path.join(home, '.claude'), source: 'default' }, null]) {
+      const r = sourceRun(recorded, ledger);
+      assert.equal(reusedProblems(r).length, 1);
+      copy(path.join(home, '.claude/skills'), 'pinned\n');
+      assert.deepEqual(reusedProblems(r), []);
+      fs.rmSync(path.join(home, '.claude/skills'), { recursive: true });
+    }
   });
 });

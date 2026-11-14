@@ -69,4 +69,6 @@ export function claudeConfigMismatch(recorded, config) {
 export const namedFolder = (config) => (config && config.source !== 'default' ? config.dir : null);
 
 // The sign-in command for a folder that is not the default.
-export const claudeLoginCommand = (dir) => `CLAUDE_CONFIG_DIR=${/\s/.test(dir) ? JSON.stringify(dir) : dir} claude auth login`;
+// A folder as one shell word: a path with a space or a shell character is double-quoted.
+export const shellFolder = (dir) => (/[\s"'`$;&|()<>*?]/.test(dir) ? JSON.stringify(dir) : dir);
+export const claudeLoginCommand = (dir) => `CLAUDE_CONFIG_DIR=${shellFolder(dir)} claude auth login`;

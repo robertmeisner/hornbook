@@ -4,7 +4,7 @@
 
 For an agent given only this repository's name. Run the steps in order; each says what a good result looks like. A step marked *person* is not yours: say its sentence to the person and wait.
 
-1. **Check the machine.** `node --version` prints v22 or later and `git --version` prints a version (on Windows, run everything in Git Bash). If either is missing (*person*): "Please install Node 22 or later and Git; I cannot install software on this machine."
+1. **Check the machine.** `node --version` prints v22 or later and `git --version` prints a version (on Windows, run everything in Git Bash), and the platform is one hb supports: `win32-x64`, `linux-x64` or `darwin-arm64` (`hb init` refuses any other and names the options; [support matrix](docs/capabilities.md#supported-platforms)). If either is missing (*person*): "Please install Node 22 or later and Git; I cannot install software on this machine."
 2. **Ask the person, once, everything the setup needs (*person*).** Install nothing and run no command below before the answers.
    - Install mode: "hb can be installed once for this machine, as one `hb` command every project uses, or kept inside this project, pinned by it. One central hb moves every project to a new version with one update, and each project is told when the tool changed; an hb per project changes only when this project updates it, and its commands run as `npx hb`. Either way, what hb installs into this project (its skills, workflows, policy, hooks and task script) is pinned by the project's own release. Which do you want?" A central install changes the machine.
    - Your own name: "What name should I use for myself in this project? I am `claude` (or `codex`); for example `claude:coordinator`." You use it with every `--as` and in the `Coordinator:` line of `AGENTS.md`.
@@ -67,7 +67,7 @@ A blocker, failed check, changed revision, excessive or unreadable diff, or unce
 
 ## Requirements
 
-Node 22+, Git and Git Bash on Windows. The programs Hornbook starts run without a command window on Windows.
+Node 22+, Git and Git Bash on Windows, on a supported platform: `win32-x64`, `linux-x64` or `darwin-arm64` (macOS is untested; Intel Macs, ARM Linux and ARM Windows are unsupported). The [support matrix](docs/capabilities.md#supported-platforms) has the evidence for each. The programs Hornbook starts run without a command window on Windows.
 
 - **Using either agent CLI as an editor is optional.** The harness installs the same skills and policy into Claude Code and Codex, so either may be your editor.
 - **Running workflows needs the provider the active mapping names.** The shipped default runs its AI steps on Codex, so it needs Codex installed and signed in. A DeepSeek mapping, such as `deepseek-only`, needs `DEEPSEEK_API_KEY` in your environment instead of a Codex login.

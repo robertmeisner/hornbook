@@ -18,6 +18,7 @@ import { laneCheck, laneDrop, laneLand, lanePrep, laneSplit, laneStatus } from '
 import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
 import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine } from '../src/build.mjs';
+import { platformLine } from '../src/tools.mjs';
 import { addComponent, initProject, setComponent } from '../src/edit.mjs';
 import { stopNext, stopNotice } from '../src/limits.mjs';
 import { cleanPlan, cleanRemove, formatClean, retireRun } from '../src/clean.mjs';
@@ -544,6 +545,7 @@ const commands = {
     const { items, note } = nextSteps(project, { manifestOnly: true });
     show({ ...result, nextSteps: items, nextStepsNote: note });
     if (typeof result.checksNote === 'string') toStderr(result.checksNote);
+    toStderr(platformLine(result.platforms));
     printNextSteps(items, note, toStderr);
     // After the JSON, so a clipped screen still shows them.
     toStderr('next: check the checks hb init wrote into harness.json: the commands that test this project');

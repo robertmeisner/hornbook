@@ -11,7 +11,7 @@ import { loadManifest } from './manifest.mjs';
 import { forcedLines, install, readActive, readLedger, readPending, readRelease, skipAdvice, syncLocal, verify } from './project.mjs';
 import { exists, git, readJson, run, walk, writeJson } from './util.mjs';
 import { gitVersion } from './git-version.mjs';
-import { toolInstalled } from './tools.mjs';
+import { assertPlatform, hostPlatform, toolInstalled } from './tools.mjs';
 
 export function adoptBacklog(dir) {
   const script = path.join(dir, '.harness/bin/task.mjs');
@@ -154,7 +154,7 @@ function createsLedger(project) {
   try { return !exists(path.join(project, 'harness.json')) || Boolean(loadManifest(project).components?.backlog); } catch { return true; }
 }
 
-export async function applyProject(project, { force, actor, ignoreUnreadableRuns, installTools = installPinnedTools, doctor = inspect } = {}) {
+export async function applyProject(project, { force, actor, ignoreUnreadableRuns, installTools = installPinnedTools, doctor = inspect, platform = hostPlatform() } = {}) {
   // An empty name would reach the ledger's first commit; an agent's write is never put on a person's name instead.
   if ((actor ?? process.env.HB_ACTOR) === '') throw new Error('apply refused, nothing written: the actor is empty (HB_ACTOR is set to nothing); give --as <host>:<name> or unset HB_ACTOR');
   // The ledger's first commit carries a name; without one it would be a person's (the OS user's), so it is asked for,
@@ -172,7 +172,7 @@ export async function applyProject(project, { force, actor, ignoreUnreadableRuns
     foreignBacklog();
     if (unnamed && createsLedger(project)) throw noName();
   }
-  if (!exists(path.join(project, 'harness.json'))) initProject(project, {});
+  if (!exists(path.join(project, 'harness.json'))) initProject(project, { platform });
   const workTree = git(project, 'rev-parse', '--is-inside-work-tree');
   if (!workTree.ok || workTree.stdout.trim() !== 'true') throw new Error('not a git work tree; run git init, then hb init --local-remote');
   if (!git(project, 'remote', 'get-url', 'origin').ok) throw new Error('no origin remote; run hb init --local-remote or git remote add origin');
@@ -194,6 +194,8 @@ export async function applyProject(project, { force, actor, ignoreUnreadableRuns
     replaced = id;
   }
   const built = await buildRelease(project);
+  // The built release names the tools it pins, disabled ones too (hb tools installs all of them): refused before activation.
+  assertPlatform(readJson(path.join(built.dir, 'release.json')).tools ?? {}, platform);
   const activation = install(project, built.dir, { force, ignoreUnreadableRuns });
   const release = readRelease(project, readActive(project).release).release;
   const state = path.join(project, '.harness/providers.json');

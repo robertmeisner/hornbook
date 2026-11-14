@@ -12,7 +12,7 @@ const COMMANDS = { npm: 'npm run', pnpm: 'pnpm', yarn: 'yarn', bun: 'bun run' };
 const allChecks = (manager) => Object.fromEntries(Object.keys(SCRIPTS).map((s) => [s, `${COMMANDS[manager]} ${s}`]));
 const note = (manager) => `checks were derived with ${manager}; review them in harness.json before hb apply`;
 const GENERIC = 'checks were derived; review them in harness.json before hb apply';
-const CREATED_KEYS = ['checks', 'checksNote', 'manifest', 'nextSteps', 'nextStepsNote', 'remote'];
+const CREATED_KEYS = ['checks', 'checksNote', 'manifest', 'nextSteps', 'nextStepsNote', 'platforms', 'remote'];
 
 let n = 0;
 function project(files) {
@@ -133,7 +133,7 @@ test('AC 5: a second run keeps the manifest and prints no note', () => {
   const second = init(dir);
   assert.equal(second.json.manifest, 'exists');
   assert.equal(second.json.checksNote, null);
-  assert.deepEqual(Object.keys(second.json).sort(), ['checksNote', 'manifest', 'nextSteps', 'nextStepsNote', 'remote']);
+  assert.deepEqual(Object.keys(second.json).sort(), ['checksNote', 'manifest', 'nextSteps', 'nextStepsNote', 'platforms', 'remote']);
   assert.equal(second.json.remote, null);
   assert.ok(Array.isArray(second.json.nextSteps));
   assert.deepEqual(noteLines(second.stderr), []);

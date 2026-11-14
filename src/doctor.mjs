@@ -19,7 +19,7 @@ import { probeReminder, probeStatus } from './probe.mjs';
 import { PROVIDER_CLI } from './provider-cli.mjs';
 import { deepseekRelease, onDeepseek, readModelSet, readModels } from './models.mjs';
 import { JEV_MARKER, liveSkips, readActive, readLedger, readLocal, releasePath, trackedCodexHook, verify } from './project.mjs';
-import { toolInstalled, toolPath } from './tools.mjs';
+import { builderTools, hostPlatform, platformRefusal, supportedPlatforms, toolInstalled, toolPath } from './tools.mjs';
 import { exists, git, hashFile, readJson, run, treeHash, userHome } from './util.mjs';
 import { gitVersion } from './git-version.mjs';
 
@@ -340,10 +340,11 @@ function cliIdentity(env, timeout) {
 
 // The checks the next steps ask for, bound to one project and environment. `home`, `versionOf` and `cliTimeout` are the
 // user's home, the RTK version reader and the bound on the hb on PATH, injected by tests.
-export function doctorProbe(project, env = process.env, { home = userHome(env), versionOf = rtkVersion, cliTimeout = CLI_TIMEOUT_MS } = {}) {
+export function doctorProbe(project, env = process.env, { home = userHome(env), versionOf = rtkVersion, cliTimeout = CLI_TIMEOUT_MS, platform = hostPlatform() } = {}) {
   const once = (fn) => { let done = false; let value; return () => (done ? value : ((done = true), (value = fn()))); };
   const paths = new Map();
   return {
+    platform,
     onPath: (cmd) => {
       if (!paths.has(cmd)) paths.set(cmd, run(process.platform === 'win32' ? 'where' : 'which', [cmd], { allowFail: true, env }).ok);
       return paths.get(cmd);
@@ -403,10 +404,19 @@ function jevStep(jev, probe) {
     : null;
 }
 
+function platformStep(tools, probe) {
+  const current = probe.platform ?? hostPlatform();
+  const refusal = platformRefusal(tools, current);
+  return refusal && nextStep('platform', `this platform (${current}) is not supported`, refusal, 'person', 'use a machine, VM or container of a supported platform (for example a linux/amd64 container), or ask for this platform to be pinned', 'hb doctor shows no platform warning');
+}
+
 // Rules 6-11: the pinned tools, Jev, and the Claude and Codex trust and RTK hooks. Only a release records these.
 function releaseSteps(release, { tools, agents, plugins, jev, probe, env }) {
   const items = [];
-  for (const [id, tool] of tools) {
+  // Without a download for this platform `hb tools` cannot install anything: one step replaces the install steps.
+  const unsupported = platformStep(release.tools ?? {}, probe);
+  if (unsupported) items.push(unsupported);
+  for (const [id, tool] of unsupported ? [] : tools) {
     if (!probe.toolInstalled(id, tool)) items.push(nextStep(`tool-${id}`, `pinned tool ${id} is not installed`, `the release pins ${id} and its runs use it`, 'agent', 'hb tools', `${id} row says installed=true`));
   }
   const jevItem = jevStep(jev, probe);
@@ -466,7 +476,7 @@ function manifestNextSteps(project, probe, env) {
     // A model mapping names the provider of every step; the default provider counts only without one.
     const providers = [...new Set(entries.length ? entries.map((e) => e.provider) : (manifest.archon?.provider ? [manifest.archon.provider] : []))];
     const deepseek = entries.length > 0 && entries.every(onDeepseek);
-    const items = providerSteps({ providers, deepseek, probe, env });
+    const items = [...[platformStep(builderTools(), probe)].filter(Boolean), ...providerSteps({ providers, deepseek, probe, env })];
     const jevItem = jevStep(manifest.jev === true, probe);
     if (jevItem) items.push(jevItem);
     return { items, note: noteFor(providers, probe) };
@@ -524,6 +534,11 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const steps = nextSteps(project, { probe, env });
   const manualFile = active.release && path.join(releasePath(project, active.release), 'release.json');
   const manualRelease = manualFile && exists(manualFile) ? readJson(manualFile) : null;
+  // The pinned tools of the active release, else of the builder's profile, say which platforms hb supports.
+  const pinned = manualRelease ? manualRelease.tools ?? {} : builderTools();
+  report.platform = { platform: probe.platform ?? hostPlatform(), supported: supportedPlatforms(pinned) };
+  const refusal = platformRefusal(pinned, report.platform.platform);
+  if (refusal) report.warnings.push(refusal);
   const agents = manualRelease?.agents ?? [];
   // Only what doctor cannot see from here, for a person to confirm once. What it can check (a sign-in, a trust, the
   // instruction files) is a next step or a warning while it is unmet, so a healthy project lists nothing here.
@@ -637,6 +652,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
 export function printDoctor(r) {
   console.log(`project ${r.project}\nactive  ${r.active ?? 'none'}  previous ${r.previous ?? 'none'}`);
   if (r.hb) console.log(originLine(r.hb));
+  if (r.platform) console.log(`platform ${r.platform.platform}; supported ${r.platform.supported.join(', ') || 'any'}`);
   console.log(r.spend.unavailable ? `spend unavailable: ${r.spend.unavailable}` : spendLine(r.spend, r.spend));
   for (const [service, last] of Object.entries(r.probes ?? {})) {
     console.log(last ? `probe ${service} ${last.time} ${last.version ?? 'unknown'} ${last.result}` : `probe ${service} never`);

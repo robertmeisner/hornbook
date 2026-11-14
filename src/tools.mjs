@@ -1,8 +1,36 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { exists, run, sha256, storeDir } from './util.mjs';
+import { exists, readJson, run, sha256, storeDir } from './util.mjs';
 
 const platform = () => `${process.platform}-${process.arch}`;
+export const hostPlatform = platform;
+
+// The platforms every given tool has a pinned asset for, in the order of the first tool's assets. Tools are pinned
+// entries (`assets` keyed by platform); no tools constrain nothing, so the list is empty and nothing is refused.
+export const supportedPlatforms = (tools) => {
+  const keys = Object.values(tools).map((t) => Object.keys(t.assets ?? {}));
+  return keys.length ? keys[0].filter((p) => keys.every((k) => k.includes(p))) : [];
+};
+
+// The tools a project with no release yet will pin: the builder's own default profile.
+export const builderTools = () => {
+  const profile = readJson(path.join(import.meta.dirname, '..', 'profiles/default/harness.json'));
+  return Object.fromEntries(Object.entries(profile.components).filter(([, c]) => c.kind === 'tool'));
+};
+
+export const platformLine = (supported) => `Supported platforms: ${supported.join(', ')}`;
+
+// Throws one refusal, the same text for init, apply and doctor, when the pinned tools lack this machine's platform.
+export const platformRefusal = (tools, current = platform()) => {
+  const supported = supportedPlatforms(tools);
+  return !supported.length || supported.includes(current) ? null
+    : `hb does not support this platform: ${current}. Supported platforms: ${supported.join(', ')} (the platforms the pinned tools, ${Object.keys(tools).join(' and ')}, have a download for). Options: use a machine, VM or container of a supported platform (for example a linux/amd64 container), or ask for ${current} to be pinned.`;
+};
+
+export function assertPlatform(tools, current = platform()) {
+  const text = platformRefusal(tools, current);
+  if (text) throw new Error(text);
+}
 
 export function toolPath(name, tool, env = process.env) {
   return path.join(storeDir(env), 'tools', name, tool.version, tool.bin[platform()] ?? '');

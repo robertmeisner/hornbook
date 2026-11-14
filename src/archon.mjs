@@ -961,8 +961,8 @@ export function checkRunMessage(workflow, route, message) {
   if (/^Run message:/m.test(text)) throw refused(RUN_MESSAGE_LINE_REFUSAL, 'message-too-long');
 }
 
-// The wording is repeated in components/backlog/task.mjs, which this file cannot import.
-const originMissing = (branch) => `origin has no ${branch}. If ${branch} exists locally, push it: git push origin ${branch}. If the ledger default names the wrong branch, set the right one: hb task set integration <branch>`;
+// A task's integration is part of its approved text, so the fix for a wrong one is a scope change, not the ledger default.
+const originMissing = (branch, id) => `origin has no ${branch}. If ${branch} exists locally, push it: git push origin ${branch}. If ${id}'s integration names the wrong branch, correct it: hb task scope-change ${id} --reason <reason> --regrill`;
 
 // Every check a new run needs before any Archon process starts. Returns the run message, the base branch, the task's
 // integration branch for a task run, which the run's gate checks against, and warnings to print before the run starts.
@@ -990,7 +990,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     integration = show.meta.integration || 'main';
     sourceFacts = { version: show.version, claimBaseline: status.claim.baseline ?? null, claimReceipt: status.claim.receipt ?? null };
     // The run's gate resolves origin/<integration>, so a missing branch is refused here, before any Archon call.
-    if (fetchBranch(project, integration).missing) throw new Error(originMissing(integration));
+    if (fetchBranch(project, integration).missing) throw new Error(originMissing(integration, task));
     // A managed run (no --branch, no --no-worktree) alone records the host launch proof delivery needs and cuts a fresh
     // worktree from the task branch, so the two warnings name what such a run would otherwise discover after it started.
     if (noWorktree) warnings.push(`hb: warning: a --no-worktree run cannot deliver its task branch automatically: delivery needs a host launch proof that only a managed run records. The run still starts; rerun it as a managed run (hb run harness-task --task ${task} --as ${actor}) to deliver.`);
@@ -1041,7 +1041,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     // The admission travels in the run message, which hb alone writes for a --task run; recording checks it again.
     // The groom's task is later claimed on its integration branch, so a missing one is refused before any paid step.
     const groomBranch = shown.meta?.integration || 'main';
-    if (fetchBranch(project, groomBranch).missing) throw new Error(originMissing(groomBranch));
+    if (fetchBranch(project, groomBranch).missing) throw new Error(originMissing(groomBranch, task));
     message = `${task}${claimant ? `\n${CLAIMED_LINE} ${actor}` : ''}\n${runInputLine([originalMessage].filter(Boolean))}`;
   } else if (workflow === 'harness-groom') {
     // A groom whose message names a task records on that task, so its claim is checked here as well. Only hb writes

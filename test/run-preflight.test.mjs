@@ -182,7 +182,7 @@ test('when origin/<integration> does not hold the active release, neither route 
 });
 
 test('a task whose integration branch origin lacks is refused before start, in both run modes', () => {
-  const fix = 'origin has no release. If release exists locally, push it: git push origin release. If the ledger default names the wrong branch, set the right one: hb task set integration <branch>';
+  const fix = `origin has no release. If release exists locally, push it: git push origin release. If ${ID}'s integration names the wrong branch, correct it: hb task scope-change ${ID} --reason <reason> --regrill`;
   for (const noWorktree of [false, true]) {
     const { project } = setup({ integration: 'release' });
     const opts = { task: ID, actor: ACTOR, ...(noWorktree && { noWorktree: true }) };

@@ -66,7 +66,7 @@ describe('ledger cache', () => {
     assert.equal(git(project, 'diff-tree', '--no-commit-id', '--name-only', '-r', tipOf(project)).split('\n').length, 3);
     // ready adds a decision and a status change; the status it prints is read from the stored snapshot.
     task(project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
-    const ready = JSON.parse(counted(project, ['ready', 'DH-1', '--channel', 'chat: "Publish READY"', '--json'], { as: 'human:robert' }).out);
+    const ready = JSON.parse(counted(project, ['ready', 'DH-1', '--channel', 'chat: "Publish READY"', '--json'], { as: 'human:owner' }).out);
     const tip = check([/^receipts\/DH-1\/.*-po-decision-/, /^tasks\//]);
     assert.equal(ready.stage, 'READY');
     assert.equal(ready.ledger, tip);

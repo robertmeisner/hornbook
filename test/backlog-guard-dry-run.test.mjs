@@ -108,7 +108,7 @@ describe('dry run', () => {
     task(fresh.project, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
     const md = path.join(tmp(), 'b.md');
     fs.writeFileSync(md, '# B\n\n## DH-1: Old\n\n- **Outcome:** x.\n');
-    const migrate = run(fresh.project, ['migrate', md, '--stage', 'DH-1=DONE', '--po', 'human:robert', '--dry-run'], { as: 'claude:coord' });
+    const migrate = run(fresh.project, ['migrate', md, '--stage', 'DH-1=DONE', '--po', 'human:owner', '--dry-run'], { as: 'claude:coord' });
     assert.equal(migrate.status, 0, migrate.stderr);
     assert.match(migrate.stdout, /^dry run: would write/);
 
@@ -128,17 +128,17 @@ describe('dry run', () => {
       [['save', 'DH-3'], 'claude:coord'],
       [['record', 'DH-1', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [] })], 'claude:reviewer'],
       [['record-batch', '--file', batch], 'claude:coord'],
-      [['ready', 'DH-1', '--channel', 'c'], 'human:robert'],
+      [['ready', 'DH-1', '--channel', 'c'], 'human:owner'],
       [['claim', 'DH-1'], 'codex:w1'],
       [['next'], 'codex:w1'],
       [['heartbeat', 'DH-2'], 'codex:w2'],
       [['release', 'DH-2', '--reason', 'x'], 'claude:coord'],
       [['pause', 'DH-1', '--reason', 'hold'], 'claude:coord'],
-      [['resume', 'DH-3', '--channel', 'c'], 'human:robert'],
-      [['accept', 'DH-1', '--channel', 'c'], 'human:robert'],
-      [['reject', 'DH-1', '--to', 'REFINING', '--reason', 'r', '--channel', 'c'], 'human:robert'],
-      [['scope-change', 'DH-1', '--reason', 'r', '--channel', 'c'], 'human:robert'],
-      [['delegate', '*', '--role', 'po', '--delegate', 'claude:x', '--channel', 'c'], 'human:robert'],
+      [['resume', 'DH-3', '--channel', 'c'], 'human:owner'],
+      [['accept', 'DH-1', '--channel', 'c'], 'human:owner'],
+      [['reject', 'DH-1', '--to', 'REFINING', '--reason', 'r', '--channel', 'c'], 'human:owner'],
+      [['scope-change', 'DH-1', '--reason', 'r', '--channel', 'c'], 'human:owner'],
+      [['delegate', '*', '--role', 'po', '--delegate', 'claude:x', '--channel', 'c'], 'human:owner'],
       [['override', 'DH-1', '--dependency', 'DH-2', '--reason', 'r', '--channel', 'c'], 'claude:coord'],
     ];
     for (const [args, as, out = 'dry run: would write'] of cases) {

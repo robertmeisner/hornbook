@@ -18,11 +18,11 @@ test('every task of a pushed lane without its receipts can be given up, by the t
   assert.match(laneStatus(p.project).next, /^fix the cause and run hb lane check again, or hb lane drop --give-up <task> --as <coordinator>/);
   assert.match(message(() => laneDrop(p.project)), /give each up with hb lane drop --give-up/);
   assert.match(message(() => laneDrop(p.project, { giveUp: 'DH-1', actor: 'claude:other' })), /claude:other is not the coordinator .* of DH-1; nothing is given up/);
-  task(p.project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', 'codex:appointed', '--channel', 'chat: delegated'], { as: 'human:robert' });
+  task(p.project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', 'codex:appointed', '--channel', 'chat: delegated'], { as: 'human:owner' });
   task(p.project, ['appoint-coordinator', 'DH-1', '--delegate', 'codex:appointed', '--channel', 'chat: appointed'], { as: 'codex:appointed' });
   const one = laneDrop(p.project, { giveUp: 'DH-1', actor: 'codex:appointed' });
   assert.match(one.lines.join('\n'), /hb task record DH-1 verify --file[\s\S]*the lane still owes DH-2 a receipt/);
-  const two = laneDrop(p.project, { giveUp: 'DH-2', actor: 'human:robert' });
+  const two = laneDrop(p.project, { giveUp: 'DH-2', actor: 'human:owner' });
   assert.match(two.lines.join('\n'), /ends landed in part/);
   assert.deepEqual([laneStatus(p.project).lane, originMain(p), receipts(p, 'DH-1', 'verify'), receipts(p, 'DH-2', 'verify')], [null, prep.head, [], []]);
 });
@@ -30,7 +30,7 @@ test('every task of a pushed lane without its receipts can be given up, by the t
 test('an owner-appointed coordinator lands only with target permission', () => {
   const p = fixture();
   const actor = 'codex:appointed';
-  task(p.project, ['delegate', '*', '--role', 'owner', '--delegate', actor, '--channel', 'chat: owner delegation'], { as: 'human:robert' });
+  task(p.project, ['delegate', '*', '--role', 'owner', '--delegate', actor, '--channel', 'chat: owner delegation'], { as: 'human:owner' });
   task(p.project, ['appoint-coordinator', '*', '--delegate', actor, '--channel', 'chat: coordinator appointment'], { as: actor });
   const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
   assert.equal(prep.ok, true, prep.lines.join('\n'));

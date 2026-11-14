@@ -556,7 +556,7 @@ test('jev-check acceptance sends bounded evidence, so one huge check no longer f
 
 test('jev-check acceptance refuses a request over the limit before any call, when the Final Summary alone is too long', () => {
   const p = withMarker(fixtures.at('ACCEPTANCE'));
-  task(p.project, ['accept', 'DH-1', '--channel', `chat: ${'x'.repeat(100_000)}`], { as: 'human:robert' });
+  task(p.project, ['accept', 'DH-1', '--channel', `chat: ${'x'.repeat(100_000)}`], { as: 'human:owner' });
   const env = standIn();
   const res = check(p, ['DH-1', '--for', 'acceptance'], env);
   assert.equal(res.status, 1);

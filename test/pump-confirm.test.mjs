@@ -9,7 +9,7 @@ const NOW = Date.parse('2026-11-11T12:00:00Z');
 const PO = 'claude:po';
 const V = 'a'.repeat(64);
 const run = (id, workflow, minutesAgo) => ({ id, workflow: `harness-${workflow}`, task: 'DH-1', status: 'completed', stale: false, live: false, started: NOW - minutesAgo * 60000, ended: NOW - minutesAgo * 60000 });
-const HUMAN = [{ role: 'po', delegate: PO, scope: '*', actor: 'human:robert' }];
+const HUMAN = [{ role: 'po', delegate: PO, scope: '*', actor: 'human:owner' }];
 
 function project({ pumpConfirm = true, dispositions = ['rejected', 'rejected'], version = V, delegations = HUMAN, ready } = {}) {
   const calls = [], lines = [];
@@ -23,7 +23,7 @@ function project({ pumpConfirm = true, dispositions = ['rejected', 'rejected'], 
     start() { throw new Error('nothing starts here'); },
     propose: () => ({ ids: [], free: 0 }),
     claim() {},
-    roles: () => ({ coordinator: PO, po: 'human:robert', version }),
+    roles: () => ({ coordinator: PO, po: 'human:owner', version }),
     refining: () => [{ id: 'DH-1', condition: null }],
     brief: () => ({ claims: [], decisions: [], next: [], delegations, ...(pumpConfirm && { pumpConfirm: true }) }),
   };
@@ -49,9 +49,9 @@ test('without the setting, or for anything that needs judgement, the adjudicatio
     [{ dispositions: ['rejected', 'accepted'] }, 'it accepted 1 of 2 findings, which needs judgement', ['check adj']],
     [{ dispositions: ['deferred', 'rejected'] }, 'it deferred 1 of 2 findings, which needs judgement', ['check adj']],
     [{ version: 'b'.repeat(64) }, 'DH-1 changed since the adjudication weighed it', ['check adj']],
-    [{ delegations: [] }, 'claude:po is neither the PO of DH-1 (human:robert) nor a PO delegate it recorded', []],
+    [{ delegations: [] }, 'claude:po is neither the PO of DH-1 (human:owner) nor a PO delegate it recorded', []],
     // A delegation another agent wrote is not the PO's.
-    [{ delegations: [{ ...HUMAN[0], actor: 'claude:other' }] }, 'claude:po is neither the PO of DH-1 (human:robert) nor a PO delegate it recorded', []],
+    [{ delegations: [{ ...HUMAN[0], actor: 'claude:other' }] }, 'claude:po is neither the PO of DH-1 (human:owner) nor a PO delegate it recorded', []],
     [{ ready: new Error('DH-1 is not READY: field paths is empty') }, 'the adjudication is confirmed, but READY was refused: DH-1 is not READY: field paths is empty', ['check adj', 'confirm adj dddd', 'ready DH-1 aaaa']],
   ];
   for (const [options, why, calls] of cases) {
@@ -67,12 +67,12 @@ test('pumpConfirm is off by default, set by a person or a ledger-wide PO delegat
   const { project } = setup(1);
   assert.equal(task(project, ['brief', '--json']).pumpConfirm, undefined);
   assert.match(task(project, ['set', 'pumpConfirm', 'true'], { as: 'claude:coord', fail: true }), /claude:coord may not change pumpConfirm: it is changed by a person, the owner \(none named\), a ledger-wide owner or PO delegate/);
-  task(project, ['delegate', '*', '--role', 'po', '--delegate', PO, '--channel', 'chat: "you approve READY"'], { as: 'human:robert' });
+  task(project, ['delegate', '*', '--role', 'po', '--delegate', PO, '--channel', 'chat: "you approve READY"'], { as: 'human:owner' });
   assert.match(task(project, ['set', 'pumpConfirm', '1', '--channel', 'chat: on'], { as: PO, fail: true }), /pumpConfirm needs true or false/);
   assert.match(task(project, ['set', 'pumpConfirm', 'true'], { as: PO, fail: true }), /gives its reason: add --channel/);
   assert.equal(task(project, ['set', 'pumpConfirm', 'true', '--channel', 'chat: on'], { as: PO }), 'set pumpConfirm to true\n');
   assert.equal(task(project, ['brief', '--json']).pumpConfirm, true);
-  assert.equal(task(project, ['set', 'pumpConfirm', 'false'], { as: 'human:robert' }), 'set pumpConfirm to false\n');
+  assert.equal(task(project, ['set', 'pumpConfirm', 'false'], { as: 'human:owner' }), 'set pumpConfirm to false\n');
   assert.equal(task(project, ['brief', '--json']).pumpConfirm, undefined);
 
   const dir = tmp();

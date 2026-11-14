@@ -27,7 +27,7 @@ test('a ledger-wide delegate of a person can configure the lane with a channel, 
   // A delegation an agent makes for the whole ledger does not make a coordinator: a person has to make it.
   task(project, ['delegate', '*', '--role', 'owner', '--delegate', 'claude:coord', '--channel', 'chat: I decide'], { as: 'codex:w1' });
   assert.match(task(project, on, { as: 'claude:coord', fail: true }), /may not change fastLane/);
-  task(project, ['delegate', '*', '--role', 'owner', '--delegate', 'claude:coord', '--channel', 'chat: you decide'], { as: 'human:robert' });
+  task(project, ['delegate', '*', '--role', 'owner', '--delegate', 'claude:coord', '--channel', 'chat: you decide'], { as: 'human:owner' });
   assert.match(task(project, on, { as: 'claude:coord', fail: true }), /gives its reason: add --channel/);
   task(project, [...on, '--channel', 'chat: lane on'], { as: 'claude:coord' });
   assert.equal(task(project, [...on, '--json', '--channel', 'chat: lane on'], { as: 'claude:coord' }).unchanged, true);
@@ -39,15 +39,15 @@ test('a ledger-wide delegate of a person can configure the lane with a channel, 
 test('a person can configure the lane and invalid limits are refused', () => {
   const { project } = fixtures.tasks(1);
   assert.match(task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'claude:coord', fail: true }), /claude:coord may not change fastLane/);
-  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
-  assert.match(task(project, ['set', 'fastLane', '{"enabled":true,"maxFiles":3}'], { as: 'human:robert', fail: true }), /invalid fast lane limits/);
-  assert.equal(task(project, ['set', 'fastLane', '{"enabled":true}', '--json'], { as: 'human:robert' }).unchanged, true);
+  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:owner' });
+  assert.match(task(project, ['set', 'fastLane', '{"enabled":true,"maxFiles":3}'], { as: 'human:owner', fail: true }), /invalid fast lane limits/);
+  assert.equal(task(project, ['set', 'fastLane', '{"enabled":true}', '--json'], { as: 'human:owner' }).unchanged, true);
 });
 
 test('selection requires an authorized actor, enabled setting and observability attestation', () => {
   const { project } = fixtures.tasks(1);
   assert.match(task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord', fail: true }), /not configured/);
-  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
+  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:owner' });
   assert.match(task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:builder', fail: true }), /coordinator|PO/);
   assert.match(task(project, ['fast-lane', 'DH-1'], { as: 'claude:coord', fail: true }), /attest/);
   assert.match(task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord' }), /hb task ready DH-1/);
@@ -57,10 +57,10 @@ test('selection requires an authorized actor, enabled setting and observability 
 
 test('selection refuses missing or excessive criteria and missing scope', () => {
   const { project } = fixtures.tasks(1);
-  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
+  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:owner' });
   const file = taskPath(project, 'DH-1');
   const original = fs.readFileSync(file, 'utf8');
-  const select = () => task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'human:robert', fail: true });
+  const select = () => task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'human:owner', fail: true });
   for (const [content, reason] of [
     ['', /one to three/],
     ['- [ ] #1 One\n- [ ] #2 Two\n- [ ] #3 Three\n- [ ] #4 Four', /one to three/],
@@ -79,9 +79,9 @@ test('selection refuses missing or excessive criteria and missing scope', () => 
 test('the active implementer cannot select the lane even when also coordinator', () => {
   const { project } = fixtures.tasks(1);
   refine(project, 'DH-1', 'claude:coord', { coordinator: 'codex:w1' });
-  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
+  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:owner' });
   task(project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(tmp(), 'grill.json', { findings: [] })], { as: 'claude:reviewer' });
-  task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: 'human:robert' });
+  task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: 'human:owner' });
   task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
   assert.match(task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'codex:w1', fail: true }), /implementer/);
 });
@@ -102,9 +102,9 @@ test('diff evidence refuses unreadable, binary and over-limit changes', () => {
 function selectedAtVerify() {
   const p = fixtures.tasks(1);
   const { project } = p;
-  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
+  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:owner' });
   task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord' });
-  task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: 'human:robert' });
+  task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: 'human:owner' });
   task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
   const head = commitOnTaskBranch(project, 'DH-1', 'docs/change.md');
   task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(tmp(), 'run.json', { run: 'example', head, verdict: 'pass', claimant: 'codex:w1', role: 'implementer' })], { as: 'codex:w1' });
@@ -137,10 +137,10 @@ test('an authorized coordinator can return a selected task to the full route', (
 
 test('an admitted short task can be approved without a grill while the full route still requires one', () => {
   const { project } = fixtures.tasks(1);
-  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
-  assert.match(task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: 'human:robert', fail: true }), /grill/);
+  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:owner' });
+  assert.match(task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: 'human:owner', fail: true }), /grill/);
   task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord' });
-  task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: 'human:robert' });
+  task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: 'human:owner' });
   assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'READY');
   task(project, ['fast-lane', 'DH-1', '--full'], { as: 'claude:coord' });
   assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'REFINING');
@@ -148,7 +148,7 @@ test('an admitted short task can be approved without a grill while the full rout
 
 test('lane selection cannot reopen work awaiting owner acceptance', () => {
   const { project } = fixtures.at('ACCEPTANCE');
-  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
+  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:owner' });
   assert.match(task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord', fail: true }), /owner acceptance/);
 });
 
@@ -189,22 +189,22 @@ test('a small change moves through delivery to explicit owner acceptance', () =>
   assert.deepEqual(archon.argv().filter((args) => args[0] === 'run').map((args) => args[1]), ['harness-task', 'harness-integrate']);
   assert.equal(task(p.project, ['status', 'DH-1', '--json']).stage, 'ACCEPTANCE');
   assert.equal(git(p.remote, 'show', 'main:docs/change.md'), 'small change');
-  task(p.project, ['accept', 'DH-1', '--channel', 'accepted'], { as: 'human:robert' });
+  task(p.project, ['accept', 'DH-1', '--channel', 'accepted'], { as: 'human:owner' });
   assert.equal(task(p.project, ['status', 'DH-1', '--json']).stage, 'DONE');
 });
 
 test('the coordinator cannot select the fast lane after a claim or reviewed source', () => {
   for (const p of [fixtures.claimed(), fixtures.at('VERIFY')]) {
-    task(p.project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
+    task(p.project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:owner' });
     assert.match(task(p.project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord', fail: true }), /before.*claimed/);
   }
 });
 
 test('fast lane sends review advice and nit findings to adjudication before integration', () => {
   const { project } = fixtures.tasks(1);
-  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
+  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:owner' });
   task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord' });
-  task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: 'human:robert' });
+  task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: 'human:owner' });
   task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
   const head = commitOnTaskBranch(project, 'DH-1', 'docs/change.md');
   task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(tmp(), 'run.json', { run: 'example', head, verdict: 'pass', claimant: 'codex:w1', role: 'implementer' })], { as: 'codex:w1' });

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { git, makeReady, refine, setup, stageOf, task, taskPath } from './backlog-helpers.mjs';
 
-const PO = 'human:robert';
+const PO = 'human:owner';
 const close = (project, ids, extra = [], opts = { as: PO }) => task(project, ['close', ...ids, ...extra], opts);
 const statusField = (project, id) => fs.readFileSync(taskPath(project, id), 'utf8').match(/^status: (.*)$/m)[1];
 const ledgerCommits = (project) => { git(project, 'fetch', '-q', 'origin'); return Number(git(project, 'rev-list', '--count', 'origin/hb/backlog')); };
@@ -14,7 +14,7 @@ test('a closed task is at CLOSED with its kind and reason, takes no claim or app
   const { project } = setup(1);
   makeReady(project, 'DH-1');
   assert.equal(close(project, ['DH-1'], ['--kind', 'not-a-fit', '--reason', 'It does not serve the goals of the project.']),
-    'closed DH-1 as not-a-fit\nnext: to bring it back at the stage it had: hb task reopen DH-1 --channel "<the PO\'s words and where>" --as human:robert\n');
+    'closed DH-1 as not-a-fit\nnext: to bring it back at the stage it had: hb task reopen DH-1 --channel "<the PO\'s words and where>" --as human:owner\n');
 
   const closed = task(project, ['status', 'DH-1', '--json']);
   assert.equal(closed.stage, 'CLOSED');
@@ -22,7 +22,7 @@ test('a closed task is at CLOSED with its kind and reason, takes no claim or app
     { kind: 'not-a-fit', reason: 'It does not serve the goals of the project.', from: 'READY', by: PO });
   assert.ok(closed.gates.every((g) => !g.ok && /^DH-1 is closed \(not-a-fit\)/.test(g.reasons[0])));
   assert.equal(statusField(project, 'DH-1'), 'CLOSED');
-  assert.match(task(project, ['status', 'DH-1']), /^DH-1 CLOSED\n[^]*closed as not-a-fit by human:robert at \S+: It does not serve the goals of the project\. \(it was READY; reopen: hb task reopen DH-1 /);
+  assert.match(task(project, ['status', 'DH-1']), /^DH-1 CLOSED\n[^]*closed as not-a-fit by human:owner at \S+: It does not serve the goals of the project\. \(it was READY; reopen: hb task reopen DH-1 /);
   assert.match(task(project, ['show', 'DH-1']), /^DH-1 CLOSED$/m);
   assert.equal(task(project, ['show', 'DH-1', '--json']).derived.stage, 'CLOSED');
 
@@ -34,7 +34,7 @@ test('a closed task is at CLOSED with its kind and reason, takes no claim or app
 
   assert.equal(task(project, ['reopen', 'DH-1', '--channel', 'chat: "we want it after all"'], { as: PO }), ['reopened DH-1 READY', 'next: DH-1 is READY for its implementer (pool:agents): hb task claim DH-1 --as <an implementer>',
     'next: or, if the project will not do it, close it (kind declined, duplicate with --of <id>, obsolete or not-a-fit; hb task reopen brings it back):',
-    'next: hb task close DH-1 --kind declined --reason "<one sentence>" --as human:robert', ''].join('\n'));
+    'next: hb task close DH-1 --kind declined --reason "<one sentence>" --as human:owner', ''].join('\n'));
   const reopened = task(project, ['status', 'DH-1', '--json']);
   assert.equal(reopened.stage, 'READY');
   assert.equal(reopened.closed, undefined);
@@ -48,7 +48,7 @@ test('a closed task is at CLOSED with its kind and reason, takes no claim or app
 
 test('only the PO or a delegate it recorded closes and reopens', () => {
   const { project } = setup(2);
-  const refusal = /claude:coord may not close DH-1; only the PO \(human:robert\) or a delegate it recorded may/;
+  const refusal = /claude:coord may not close DH-1; only the PO \(human:owner\) or a delegate it recorded may/;
   assert.match(close(project, ['DH-1'], ['--kind', 'declined', '--reason', 'No.'], { as: 'claude:coord', fail: true }), refusal);
   // One task the actor may not close refuses the whole command.
   task(project, ['delegate', 'DH-2', '--role', 'po', '--delegate', 'claude:coord', '--channel', 'chat: "close it for me"'], { as: PO });
@@ -58,7 +58,7 @@ test('only the PO or a delegate it recorded closes and reopens', () => {
   assert.equal(stageOf(project, 'DH-2'), 'CLOSED');
 
   close(project, ['DH-1'], ['--kind', 'declined', '--reason', 'No.']);
-  assert.match(task(project, ['reopen', 'DH-1', '--channel', 'chat'], { as: 'claude:coord', fail: true }), /claude:coord may not reopen DH-1; only the PO \(human:robert\)/);
+  assert.match(task(project, ['reopen', 'DH-1', '--channel', 'chat'], { as: 'claude:coord', fail: true }), /claude:coord may not reopen DH-1; only the PO \(human:owner\)/);
   assert.equal(stageOf(project, 'DH-1'), 'CLOSED');
 
   // The command says what it needs; a duplicate names the task it repeats.
@@ -73,7 +73,7 @@ test('a closed task is absent from list, next, groom and the open counts of the 
   makeReady(project, 'DH-2');
   close(project, ['DH-1'], ['--kind', 'duplicate', '--of', 'DH-2', '--reason', 'DH-2 asks for the same change.']);
   assert.equal(task(project, ['status', 'DH-1', '--json']).closed.duplicateOf, 'DH-2');
-  assert.match(task(project, ['status', 'DH-1']), /closed as duplicate of DH-2 by human:robert/);
+  assert.match(task(project, ['status', 'DH-1']), /closed as duplicate of DH-2 by human:owner/);
 
   const ids = (...args) => task(project, ['list', ...args, '--json']).tasks.map((t) => `${t.id} ${t.stage}`);
   assert.deepEqual(ids(), ['DH-2 READY', 'DH-3 REFINING']);
@@ -102,7 +102,7 @@ test('several tasks close and reopen in one ledger write, with one reason', () =
   const { project } = setup(3);
   const before = ledgerCommits(project);
   assert.equal(close(project, ['DH-1', 'DH-2', 'DH-3'], ['--kind', 'obsolete', '--reason', 'The feature they extend was removed.']),
-    'closed DH-1, DH-2, DH-3 as obsolete\nnext: to bring them back at the stage each had: hb task reopen DH-1 DH-2 DH-3 --channel "<the PO\'s words and where>" --as human:robert\n');
+    'closed DH-1, DH-2, DH-3 as obsolete\nnext: to bring them back at the stage each had: hb task reopen DH-1 DH-2 DH-3 --channel "<the PO\'s words and where>" --as human:owner\n');
   assert.equal(ledgerCommits(project), before + 1);
   const closes = task(project, ['history', '--json']).history.filter((r) => r.type === 'close');
   assert.deepEqual(closes.map((r) => r.task).sort(), ['DH-1', 'DH-2', 'DH-3']);

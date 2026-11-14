@@ -37,7 +37,7 @@ describe('finished releases', () => {
         task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(t, 'a.json', { subject: 'code', dispositions: [{ receipt, finding: 'I1', disposition: 'rejected' }] })], { as: 'claude:coord' });
       }
       task(project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(t, 'v.json', { integrated, integration: 'main', range: { base, head: integrated }, reviewedHead, checks: [] })], { as: 'claude:coord' });
-      task(project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: 'human:robert' });
+      task(project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: 'human:owner' });
       assert.equal(stageOf(project, 'DH-1'), 'DONE', actor);
       const res = run(project, ['release', 'DH-1', '--reason', 'x', '--json'], { as: 'claude:coord' });
       assert.equal(res.status, 0, res.stderr);

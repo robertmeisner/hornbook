@@ -59,7 +59,7 @@ describe('finished releases', () => {
     const integrated = git(project, 'rev-parse', 'HEAD');
     // main holds only DH-1's changes, so the batch from its baseline is the compared range.
     task(project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(t, 'v.json', { integrated, integration: 'main', range: { base: baseline, head: integrated }, reviewedHead: head, checks: [] })], { as: 'claude:coord' });
-    task(project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: 'human:robert' });
+    task(project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: 'human:owner' });
     s = status(project);
     assert.equal(s.stage, 'DONE');
     assert.ok(allOk(s));

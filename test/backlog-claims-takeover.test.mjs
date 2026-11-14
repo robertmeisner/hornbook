@@ -21,7 +21,7 @@ describe('backlog claims', () => {
     assert.match(task(project, ['release', 'DH-1', '--reason', 'x'], { as: 'codex:w9', fail: true }), /may not release/);
     task(project, ['release', 'DH-1', '--reason', 'reassigned'], { as: 'claude:coord' });
     assert.match(task(project, ['claim', 'DH-1'], { as: 'codex:w2', fail: true }), /not READY/);
-    task(project, ['ready', 'DH-1', '--channel', 'readmit'], { as: 'human:robert' });
+    task(project, ['ready', 'DH-1', '--channel', 'readmit'], { as: 'human:owner' });
     task(project, ['claim', 'DH-1'], { as: 'codex:w2' });
     const s = task(project, ['status', 'DH-1', '--json']);
     assert.equal(s.claim.actor.id, 'codex:w2');
@@ -41,7 +41,7 @@ describe('backlog claims', () => {
     refine(project, 'DH-1', 'claude:coord', { description: 'Do DH-1, said more exactly.' });
     const dir = tmp();
     task(project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(dir, 'g.json', { findings: [] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
-    task(project, ['ready', 'DH-1', '--channel', 'chat: "Publish READY again"'], { as: 'human:robert' });
+    task(project, ['ready', 'DH-1', '--channel', 'chat: "Publish READY again"'], { as: 'human:owner' });
     assert.notEqual(task(project, ['status', 'DH-1', '--json']).version, before.version);
     assert.deepEqual(gate(project, 'DH-1', 'IMPLEMENTING').reasons, ['the claim is for another version']);
     task(project, ['claim', 'DH-1'], { as: 'codex:w1' });

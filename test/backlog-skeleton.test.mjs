@@ -496,7 +496,7 @@ describe('save names a section whose marker lines are missing', () => {
 // Acceptance remains the source of the saved task view.
 test('a save of an accepted task whose ticks and record were altered restores both, byte for byte', () => {
   const p = fixtures.at('ACCEPTANCE');
-  task(p.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: 'human:robert' });
+  task(p.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: 'human:owner' });
   const onLedger = () => git(p.remote, 'show', `hb/backlog:tasks/${path.basename(taskPath(p.project, 'DH-1'))}`);
   const accepted = onLedger();
   const altered = file(p, 'DH-1').replace(/^- \[x\]/gm, '- [ ]')

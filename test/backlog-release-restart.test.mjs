@@ -36,7 +36,7 @@ describe('finished releases', () => {
     git(project, 'add', 'later.txt');
     git(project, 'commit', '-qm', 'later work on main');
     git(project, 'push', '-q', 'origin', 'main');
-    task(project, ['ready', 'DH-1', '--channel', 'readmit'], { as: 'human:robert' });
+    task(project, ['ready', 'DH-1', '--channel', 'readmit'], { as: 'human:owner' });
     task(project, ['claim', 'DH-1'], { as: 'codex:w2' });
     assert.notEqual(status(project).batchBaseline, first);
     advance(project, 'DH-1', 'DONE');
@@ -55,7 +55,7 @@ describe('finished releases', () => {
     fs.writeFileSync(md, '# Backlog\n\n## DH-1: Old work\n\n- **Outcome:** shipped.\n\n## DH-2: Current work\n\n- **Outcome:** in flight.\n');
     const base = git(project, 'rev-parse', 'HEAD');
     task(project, ['migrate', md, '--stage', 'DH-1=DONE', '--stage', 'DH-2=IMPLEMENTING', '--claim', `DH-1=claude:old,hb/task/DH-1,${base}`,
-      '--claim', `DH-2=claude:old,hb/task/DH-2,${base}`, '--po', 'human:robert', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
+      '--claim', `DH-2=claude:old,hb/task/DH-2,${base}`, '--po', 'human:owner', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
     assert.equal(task(project, ['who', '--json']).claims.length, 2);
     assert.match(release(project, 'DH-1').stdout, /stays DONE/);
     assert.match(release(project, 'DH-2').stdout, /needs a new PO decision/);

@@ -83,7 +83,7 @@ export function refine(project, id, as, fields = {}) {
   const file = fs.readdirSync(dir).find((f) => f.toLowerCase().startsWith(`${id.toLowerCase()} - `));
   let text = fs.readFileSync(path.join(dir, file), 'utf8');
   const meta = {
-    po: 'human:robert', owner: 'human:robert', coordinator: 'claude:coord', implementer: 'pool:agents',
+    po: 'human:owner', owner: 'human:owner', coordinator: 'claude:coord', implementer: 'pool:agents',
     baseline: 'main', integration: 'main', environment: 'local', permissions: 'none', ...fields,
   };
   for (const [k, v] of Object.entries(meta)) text = text.replace(new RegExp(`^${k}:.*$`, 'm'), `${k}: ${v}`);
@@ -145,7 +145,7 @@ export function makeReady(project, id) {
   task(project, ['record', id, 'grill', '--file', writeJsonFile(tmp, 'g.json', { findings: [{ id: 'F1', severity: 'blocker', text: 'tighten' }] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
   const g = task(project, ['history', '--task', id, '--json']).history.find((r) => r.type === 'grill').receipt;
   task(project, ['record', id, 'adjudication', '--file', writeJsonFile(tmp, 'a.json', { subject: 'task', dispositions: [{ receipt: g, finding: 'F1', disposition: 'accepted', note: 'no change needed' }] })], { as: 'claude:coord' });
-  task(project, ['ready', id, '--channel', 'chat: "Publish READY"'], { as: 'human:robert' });
+  task(project, ['ready', id, '--channel', 'chat: "Publish READY"'], { as: 'human:owner' });
 }
 
 export const stageOf = (project, id) => task(project, ['status', id, '--json']).stage;
@@ -178,7 +178,7 @@ export function advance(project, id, to, { runs = true } = {}) {
       const integrated = git(project, 'rev-parse', 'HEAD');
       task(project, ['record', id, 'verify', '--file', writeJsonFile(t, 'v.json', { integrated, integration: 'main', range: { base: before, head: integrated }, reviewedHead, checks: [{ name: 'test', exitCode: 0 }] })], { as: 'claude:coord' });
     },
-    ACCEPTANCE: () => task(project, ['accept', id, '--channel', 'chat: accepted'], { as: 'human:robert' }),
+    ACCEPTANCE: () => task(project, ['accept', id, '--channel', 'chat: accepted'], { as: 'human:owner' }),
   };
   // The first read fetches; later reads are made in the clone that just wrote, so they skip the fetch.
   for (let s = task(project, ['status', id, '--json']); s.stage !== to; s = task(project, ['status', id, '--json', '--no-fetch'])) {
@@ -298,9 +298,9 @@ export function receiptFile(taskId, type, actor, n, fields = {}, role = 'coordin
 }
 
 // A task file as `hb task new` and refine() write it, for the equivalence fixtures.
-export const taskFile = (id, { title = `Task ${id}`, owner = 'human:robert', description = `Do ${id}.` } = {}) => [
+export const taskFile = (id, { title = `Task ${id}`, owner = 'human:owner', description = `Do ${id}.` } = {}) => [
   `tasks/${id.toLowerCase()} - ${title.replace(/ /g, '-')}.md`,
-  `---\nid: ${id}\ntitle: ${title}\nstatus: REFINING\ncreated_date: '2026-11-14 13:40'\nlabels: []\ndependencies: []\nordinal: 1\npo: human:robert\nowner: ${owner}\ncoordinator: claude:coord\nimplementer: pool:agents\nbaseline: main\nintegration: main\nenvironment: local\npaths:\n  - src/${id.toLowerCase()}\npermissions: none\n---\n\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\n${description}\n<!-- SECTION:DESCRIPTION:END -->\n\n## Scope\n\n<!-- SECTION:HB_SCOPE:BEGIN -->\nThe change.\n<!-- SECTION:HB_SCOPE:END -->\n\n## Excluded\n\n<!-- SECTION:HB_EXCLUDED:BEGIN -->\nEverything else.\n<!-- SECTION:HB_EXCLUDED:END -->\n\n## Acceptance Criteria\n\n<!-- AC:BEGIN -->\n- [ ] #1 It works\n<!-- AC:END -->\n\n## Definition of Done\n\n<!-- DOD:BEGIN -->\n- [ ] #1 Tests pass\n<!-- DOD:END -->\n\n## Implementation Plan\n\n<!-- SECTION:PLAN:BEGIN -->\n1. Build it\n<!-- SECTION:PLAN:END -->\n`,
+  `---\nid: ${id}\ntitle: ${title}\nstatus: REFINING\ncreated_date: '2026-11-14 13:40'\nlabels: []\ndependencies: []\nordinal: 1\npo: human:owner\nowner: ${owner}\ncoordinator: claude:coord\nimplementer: pool:agents\nbaseline: main\nintegration: main\nenvironment: local\npaths:\n  - src/${id.toLowerCase()}\npermissions: none\n---\n\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\n${description}\n<!-- SECTION:DESCRIPTION:END -->\n\n## Scope\n\n<!-- SECTION:HB_SCOPE:BEGIN -->\nThe change.\n<!-- SECTION:HB_SCOPE:END -->\n\n## Excluded\n\n<!-- SECTION:HB_EXCLUDED:BEGIN -->\nEverything else.\n<!-- SECTION:HB_EXCLUDED:END -->\n\n## Acceptance Criteria\n\n<!-- AC:BEGIN -->\n- [ ] #1 It works\n<!-- AC:END -->\n\n## Definition of Done\n\n<!-- DOD:BEGIN -->\n- [ ] #1 Tests pass\n<!-- DOD:END -->\n\n## Implementation Plan\n\n<!-- SECTION:PLAN:BEGIN -->\n1. Build it\n<!-- SECTION:PLAN:END -->\n`,
 ];
 
 // Puts a large synthetic history on top of the ledger of `project` (a setup() project whose DH-1 is READY and which holds

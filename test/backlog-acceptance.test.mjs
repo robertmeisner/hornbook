@@ -8,7 +8,7 @@ import { advance, fixtures, git, ledgerTip, link, makeProject, makeReady, refine
 import { armRace, second } from './backlog-optimisation-helpers.mjs';
 
 const CO = 'claude:coord';
-const ROBERT = 'human:robert';
+const OWNER = 'human:owner';
 // Reads skip the fetch: each test's writes have already updated the clone's ledger ref.
 const show = (p, id = 'DH-1') => task(p, ['show', id, '--json', '--no-fetch']);
 const status = (p, id = 'DH-1') => task(p, ['status', id, '--json', '--no-fetch']);
@@ -33,7 +33,7 @@ function ledgerCommit({ project }, files, message = 'hand edit') {
 }
 
 // A receipt for a hand-made commit; the actor is named as the commands name one.
-const receipt = (id, type, fields, actor = ROBERT, role = 'owner') => ({
+const receipt = (id, type, fields, actor = OWNER, role = 'owner') => ({
   task: id, type, at: '2026-11-07T09:00:00.000Z', actor: { id: actor, kind: actor.startsWith('human:') ? 'human' : 'agent', host: actor.split(':')[0], session: `s-${actor}`, model: 'm' },
   role, harness: { release: 'test', scriptHash: 'test' }, ...fields,
 });
@@ -60,7 +60,7 @@ const leafVerify = () => snapshot('acc-leaf-verify', () => {
 // DH-1 accepted by its owner, with its record.
 const leafDone = () => snapshot('acc-leaf-done', () => {
   const p = leafVerify();
-  task(p.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: ROBERT });
+  task(p.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: OWNER });
   return p;
 });
 
@@ -79,7 +79,7 @@ const parentChild = () => snapshot('acc-parent-child', () => {
 // The parent DH-2 accepted by its owner, so its own decision names its version.
 const parentAccepted = () => snapshot('acc-parent-accepted', () => {
   const p = parentChild();
-  task(p.project, ['accept', 'DH-2', '--channel', 'chat: ok'], { as: ROBERT });
+  task(p.project, ['accept', 'DH-2', '--channel', 'chat: ok'], { as: OWNER });
   return p;
 });
 
@@ -92,7 +92,7 @@ describe('acceptance on the task page', () => {
     assert.match(text, /^- \[x\] #1 Tests pass$/m);
     const decision = lastOf(p.project, 'DH-1', 'owner-decision');
     for (const line of [
-      '```hb-acceptance', 'accepted by: human:robert (owner)', `version: ${version}`, 'checks:', 'name: test; exitCode: 0', 'name: lint; result: pass; source: ci',
+      '```hb-acceptance', 'accepted by: human:owner (owner)', `version: ${version}`, 'checks:', 'name: test; exitCode: 0', 'name: lint; result: pass; source: ci',
       `decision: receipt: ${decision.receipt}; at: ${decision.at}; channel: chat: ok; scope: as reviewed; residuals: none`,
     ]) assert.ok(text.includes(line), line);
     assert.match(text, /^verify: receipt: receipts\/DH-1\/\S+; integrated: [0-9a-f]{40}; integration: main; range: [0-9a-f]{40}\.\.[0-9a-f]{40}; reviewedHead: [0-9a-f]{40}$/m);
@@ -100,13 +100,13 @@ describe('acceptance on the task page', () => {
     assert.equal(JSON.parse(fs.readFileSync(path.join(p.project, 'backlog', decision.receipt), 'utf8')).taskVersion, version);
     assert.equal(status(p.project).stage, 'DONE');
     // A later write that touches the task leaves the ticks and the record byte for byte unchanged.
-    task(p.project, ['delegate', 'DH-1', '--role', 'po', '--delegate', 'human:pat', '--channel', 'chat: x'], { as: ROBERT });
+    task(p.project, ['delegate', 'DH-1', '--role', 'po', '--delegate', 'human:pat', '--channel', 'chat: x'], { as: OWNER });
     assert.equal(onLedger(p, 'DH-1'), text);
   });
 
   test('a delegate accept names the delegation that authorised it, and ticks the same way', () => {
     const p = leafVerify();
-    task(p.project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', 'human:deputy', '--channel', 'chat: away'], { as: ROBERT });
+    task(p.project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', 'human:deputy', '--channel', 'chat: away'], { as: OWNER });
     task(p.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: 'human:deputy' });
     const delegation = lastOf(p.project, 'DH-1', 'delegation').receipt;
     const text = onLedger(p, 'DH-1');
@@ -121,22 +121,22 @@ describe('acceptance on the task page', () => {
     // The marks and numbers are not part of the text the version compares, so this commit keeps the version.
     ledgerCommit(p, { [taskRel(p, 'DH-1')]: text.replace('- [ ] #1 It works', '- [X] It works').replace('- [ ] #1 Tests pass', '- [X] Tests pass') }, 'marks');
     const version = show(p.project).version;
-    task(p.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: ROBERT });
+    task(p.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: OWNER });
     const accepted = onLedger(p, 'DH-1');
     assert.equal(show(p.project).version, version);
     assert.ok(/^- \[x\] It works$/m.test(accepted) && /^- \[x\] Tests pass$/m.test(accepted), accepted);
-    task(p.project, ['reject', 'DH-1', '--to', 'VERIFY', '--reason', 'not yet', '--channel', 'chat: no'], { as: ROBERT });
+    task(p.project, ['reject', 'DH-1', '--to', 'VERIFY', '--reason', 'not yet', '--channel', 'chat: no'], { as: OWNER });
     assert.ok(/^- \[ \] It works$/m.test(onLedger(p, 'DH-1')) && /^- \[ \] Tests pass$/m.test(onLedger(p, 'DH-1')));
   });
 
   test('a READY task, an acceptance made while paused, and one by a stranger get the receipt only, or nothing', () => {
     const ready = fixtures.ready();
-    assert.match(task(ready.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: ROBERT, fail: true }), /no verify receipt/);
+    assert.match(task(ready.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: OWNER, fail: true }), /no verify receipt/);
     assert.ok(unticked(onLedger(ready, 'DH-1')));
 
     const paused = leafVerify();
     task(paused.project, ['pause', 'DH-1', '--reason', 'away'], { as: CO });
-    task(paused.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: ROBERT });
+    task(paused.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: OWNER });
     assert.equal(lastOf(paused.project, 'DH-1', 'owner-decision').outcome, 'accept');
     assert.ok(unticked(onLedger(paused, 'DH-1')));
     assert.equal(status(paused.project).stage, 'ACCEPTANCE');
@@ -154,7 +154,7 @@ describe('acceptance on the task page', () => {
       const file = taskPath(p.project, 'DH-1');
       fs.writeFileSync(file, withSummary(fs.readFileSync(file, 'utf8'), body));
       task(p.project, ['save', 'DH-1'], { as: CO });
-      task(p.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: ROBERT });
+      task(p.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: OWNER });
       const text = onLedger(p, 'DH-1');
       assert.equal(text.includes('None yet.'), false);
       assert.ok(text.includes('```hb-acceptance'));
@@ -164,8 +164,8 @@ describe('acceptance on the task page', () => {
 
   test('a reject, a scope change and a new version clear the ticks and remove the record, in the same commit', () => {
     const cases = {
-      reject: [(p) => task(p.project, ['reject', 'DH-1', '--to', 'VERIFY', '--reason', 'not yet', '--channel', 'chat: no'], { as: ROBERT }), 'owner-decision'],
-      'scope change': [(p) => task(p.project, ['scope-change', 'DH-1', '--reason', 'changed', '--channel', 'chat: yes'], { as: ROBERT }), 'scope-change'],
+      reject: [(p) => task(p.project, ['reject', 'DH-1', '--to', 'VERIFY', '--reason', 'not yet', '--channel', 'chat: no'], { as: OWNER }), 'owner-decision'],
+      'scope change': [(p) => task(p.project, ['scope-change', 'DH-1', '--reason', 'changed', '--channel', 'chat: yes'], { as: OWNER }), 'scope-change'],
       'new version': [(p) => {
         const file = taskPath(p.project, 'DH-1');
         fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('Do DH-1.', 'Do DH-1 again.'));
@@ -202,10 +202,10 @@ describe('acceptance on the task page', () => {
     const reopened = parentAccepted();
     const version = show(reopened.project, 'DH-2').version;
     // ACCEPTANCE keeps the verify receipt, so the child can be accepted again without a new verify.
-    task(reopened.project, ['reject', 'DH-1', '--to', 'ACCEPTANCE', '--reason', 'reopen', '--channel', 'chat: no'], { as: ROBERT });
+    task(reopened.project, ['reject', 'DH-1', '--to', 'ACCEPTANCE', '--reason', 'reopen', '--channel', 'chat: no'], { as: OWNER });
     assert.equal(status(reopened.project, 'DH-2').stage, 'ACCEPTANCE');
     assert.ok(unticked(onLedger(reopened, 'DH-2')));
-    task(reopened.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: ROBERT });
+    task(reopened.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: OWNER });
     const text = onLedger(reopened, 'DH-2');
     assert.equal(status(reopened.project, 'DH-2').stage, 'DONE');
     assert.ok(ticked(text));
@@ -216,7 +216,7 @@ describe('acceptance on the task page', () => {
     const leaf = leafVerify();
     const verify = lastOf(leaf.project, 'DH-1', 'verify').receipt;
     ledgerCommit(leaf, receiptFile('DH-1', 'owner-decision', receipt('DH-1', 'owner-decision', { outcome: 'accept', verify, channel: 'chat: ok', scope: 'as reviewed', residuals: 'none' })), 'hand decision');
-    task(leaf.project, ['delegate', 'DH-1', '--role', 'po', '--delegate', 'human:pat', '--channel', 'chat: x'], { as: ROBERT });
+    task(leaf.project, ['delegate', 'DH-1', '--role', 'po', '--delegate', 'human:pat', '--channel', 'chat: x'], { as: OWNER });
     const text = onLedger(leaf, 'DH-1');
     assert.ok(ticked(text));
     assert.ok(text.includes('version: none recorded'));
@@ -224,7 +224,7 @@ describe('acceptance on the task page', () => {
     const parent = parentChild();
     const parentVerify = lastOf(parent.project, 'DH-2', 'verify').receipt;
     ledgerCommit(parent, receiptFile('DH-2', 'owner-decision', receipt('DH-2', 'owner-decision', { outcome: 'accept', verify: parentVerify, channel: 'chat: ok', scope: 'as reviewed', residuals: 'none' })), 'hand decision');
-    task(parent.project, ['delegate', 'DH-2', '--role', 'po', '--delegate', 'human:pat', '--channel', 'chat: x'], { as: ROBERT });
+    task(parent.project, ['delegate', 'DH-2', '--role', 'po', '--delegate', 'human:pat', '--channel', 'chat: x'], { as: OWNER });
     assert.ok(unticked(onLedger(parent, 'DH-2')));
     assert.equal(status(parent.project, 'DH-2').stage, 'DONE');
   });
@@ -239,7 +239,7 @@ describe('acceptance on the task page', () => {
     assert.equal(status(p.project).stage, 'DONE');
     const text = onLedger(p, 'DH-1');
     ledgerCommit(p, { [taskRel(p, 'DH-1')]: text.replace('It works', 'It works twice') }, 'criteria change');
-    task(p.project, ['delegate', 'DH-1', '--role', 'po', '--delegate', 'human:pat', '--channel', 'chat: x'], { as: ROBERT });
+    task(p.project, ['delegate', 'DH-1', '--role', 'po', '--delegate', 'human:pat', '--channel', 'chat: x'], { as: OWNER });
     assert.equal(status(p.project).stage, 'DONE');
     assert.ok(unticked(onLedger(p, 'DH-1')));
   });
@@ -277,17 +277,17 @@ describe('acceptance on the task page', () => {
     const junk = '```hb-acceptance\nversion: old\n\nHand text after.';
     const accepted = leafDone();
     ledgerCommit(accepted, { [taskRel(accepted, 'DH-1')]: withSummary(onLedger(accepted, 'DH-1'), junk) }, 'damage the record');
-    task(accepted.project, ['delegate', 'DH-1', '--role', 'po', '--delegate', 'human:pat', '--channel', 'chat: x'], { as: ROBERT });
+    task(accepted.project, ['delegate', 'DH-1', '--role', 'po', '--delegate', 'human:pat', '--channel', 'chat: x'], { as: OWNER });
     const once = onLedger(accepted, 'DH-1');
     assert.equal(once.split('```hb-acceptance').length, 2, once);
     assert.ok(once.includes('Hand text after.'));
     assert.ok(!once.includes('version: old'));
-    task(accepted.project, ['delegate', 'DH-1', '--role', 'po', '--delegate', 'human:pat', '--channel', 'chat: x'], { as: ROBERT });
+    task(accepted.project, ['delegate', 'DH-1', '--role', 'po', '--delegate', 'human:pat', '--channel', 'chat: x'], { as: OWNER });
     assert.equal(onLedger(accepted, 'DH-1'), once);
 
     const open = leafVerify();
     ledgerCommit(open, { [taskRel(open, 'DH-1')]: withSummary(onLedger(open, 'DH-1'), junk) }, 'damage the record');
-    task(open.project, ['delegate', 'DH-1', '--role', 'po', '--delegate', 'human:pat', '--channel', 'chat: x'], { as: ROBERT });
+    task(open.project, ['delegate', 'DH-1', '--role', 'po', '--delegate', 'human:pat', '--channel', 'chat: x'], { as: OWNER });
     const text = onLedger(open, 'DH-1');
     assert.ok(text.includes('Hand text after.'));
     assert.ok(!text.includes('hb-acceptance'));
@@ -319,7 +319,7 @@ describe('acceptance on the task page', () => {
   test("a scope change on a child clears its parent's ticks; the parent follows its child back", () => {
     const p = parentAccepted();
     assert.ok(ticked(onLedger(p, 'DH-2')));
-    task(p.project, ['scope-change', 'DH-1', '--reason', 'changed', '--channel', 'chat: yes'], { as: ROBERT });
+    task(p.project, ['scope-change', 'DH-1', '--reason', 'changed', '--channel', 'chat: yes'], { as: OWNER });
     assert.ok(unticked(onLedger(p, 'DH-2')));
     // The child falls back to REFINING (its PO approval is gone), and the parent follows it.
     assert.equal(status(p.project, 'DH-1').stage, 'REFINING');
@@ -351,7 +351,7 @@ describe('acceptance on the task page', () => {
     task(project, ['role-default', 'owner=human:bob', '--channel', 'chat: "bob accepts from now on"'], { as: 'human:ann' });
     // ann's acceptance and rejection stand; a later write keeps DH-1's ticks.
     assert.deepEqual(['DH-1', 'DH-2', 'DH-3'].map((id) => status(project, id).stage), ['DONE', 'VERIFY', 'ACCEPTANCE']);
-    task(project, ['delegate', 'DH-1', '--role', 'po', '--delegate', 'human:pat', '--channel', 'chat: x'], { as: ROBERT });
+    task(project, ['delegate', 'DH-1', '--role', 'po', '--delegate', 'human:pat', '--channel', 'chat: x'], { as: OWNER });
     assert.ok(ticked(onLedger(p, 'DH-1')));
     // What is not decided waits for bob: ann's acceptance no longer counts there.
     run(project, ['accept', 'DH-3', '--channel', 'chat: ok'], { as: 'human:ann' });
@@ -373,7 +373,7 @@ describe('a bound owner decision', () => {
     return { version: show(p.project, id).version, verify, integrated: verifyFields(p, id).integrated };
   };
   const acceptArgs = (id, { version, verify, integrated }, channel = 'chat: yes') => ['accept', id, '--channel', channel, '--expect-version', version, '--expect-verify', verify, '--expect-integrated', integrated];
-  const refusal = (p, args, match, as = ROBERT) => {
+  const refusal = (p, args, match, as = OWNER) => {
     const before = { tip: ledgerTip(p.remote), count: history(p.project).length, text: onLedger(p, 'DH-1') };
     const err = task(p.project, args, { as, fail: true });
     assert.match(err, match);
@@ -385,7 +385,7 @@ describe('a bound owner decision', () => {
   test('accepts when the task, verify and integrated head all match, and the decision names the verify it assessed', () => {
     const p = leafVerify();
     const expected = expectedOf(p);
-    task(p.project, acceptArgs('DH-1', expected), { as: ROBERT });
+    task(p.project, acceptArgs('DH-1', expected), { as: OWNER });
     const decision = lastOf(p.project, 'DH-1', 'owner-decision');
     const stored = JSON.parse(fs.readFileSync(path.join(p.project, 'backlog', decision.receipt), 'utf8'));
     assert.equal(stored.verify, expected.verify);
@@ -397,18 +397,18 @@ describe('a bound owner decision', () => {
   test('accepts a unique integrated commit and retries by receipt without another decision', () => {
     const p = fixtures.at('ACCEPTANCE');
     const expected = expectedOf(p);
-    task(p.project, acceptArgs('DH-1', { ...expected, verify: expected.integrated }), { as: ROBERT });
+    task(p.project, acceptArgs('DH-1', { ...expected, verify: expected.integrated }), { as: OWNER });
     const decision = lastOf(p.project, 'DH-1', 'owner-decision');
     const stored = JSON.parse(fs.readFileSync(path.join(p.project, 'backlog', decision.receipt), 'utf8'));
     assert.equal(stored.verify, expected.verify);
     const tip = ledgerTip(p.remote);
-    task(p.project, acceptArgs('DH-1', expected), { as: ROBERT });
+    task(p.project, acceptArgs('DH-1', expected), { as: OWNER });
     assert.equal(ledgerTip(p.remote), tip);
   });
 
   test('accepts when the acting actor is a current owner delegate, and an identical retry writes nothing twice', () => {
     const p = leafVerify();
-    task(p.project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', 'human:deputy', '--channel', 'chat: away'], { as: ROBERT });
+    task(p.project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', 'human:deputy', '--channel', 'chat: away'], { as: OWNER });
     const expected = expectedOf(p);
     task(p.project, acceptArgs('DH-1', expected), { as: 'human:deputy' });
     assert.equal(status(p.project).stage, 'DONE');
@@ -456,7 +456,7 @@ describe('a bound owner decision', () => {
     const next = verifyFields(p, 'DH-1');
     const file = writeJsonFile(tmp(), 'v-race.json', { ...next, checks: [{ name: 'test', exitCode: 0 }, { name: 'ci', exitCode: 0 }] });
     armRace(other, p, ['record', 'DH-1', 'verify', '--file', file, '--as', CO]);
-    const res = run(p.project, acceptArgs('DH-1', { ...expected, verify: expected.integrated }), { as: ROBERT });
+    const res = run(p.project, acceptArgs('DH-1', { ...expected, verify: expected.integrated }), { as: OWNER });
     assert.equal(res.status, 1, res.stderr);
     assert.match(res.stderr, /the verify to accept is .*not the expected/);
     // The competing verify is the last one, and no decision for it was written.
@@ -472,7 +472,7 @@ describe('a bound owner decision', () => {
 describe('the outstanding rejection', () => {
   const rejectNote = (p) => status(p.project).rejection;
   const rejection = (p) => history(p.project).filter((r) => r.type === 'owner-decision' && r.outcome === 'reject').at(-1);
-  const reject = (p, to, ...extra) => task(p.project, ['reject', 'DH-1', '--to', to, '--channel', 'chat: no', ...extra], { as: ROBERT });
+  const reject = (p, to, ...extra) => task(p.project, ['reject', 'DH-1', '--to', to, '--channel', 'chat: no', ...extra], { as: OWNER });
 
   test('is absent before any rejection, then names the latest rejection receipt, return stage and reason', () => {
     const p = leafVerify();
@@ -490,12 +490,12 @@ describe('the outstanding rejection', () => {
     const p = leafVerify();
     reject(p, 'ACCEPTANCE');
     assert.deepEqual(rejectNote(p), { receipt: rejection(p).receipt, returnTo: 'ACCEPTANCE', reason: null });
-    task(p.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: ROBERT });
+    task(p.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: OWNER });
     assert.equal('rejection' in status(p.project), false);
     assert.equal(status(p.project).stage, 'DONE');
 
     const d = leafVerify();
-    task(d.project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', 'human:deputy', '--channel', 'chat: away'], { as: ROBERT });
+    task(d.project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', 'human:deputy', '--channel', 'chat: away'], { as: OWNER });
     reject(d, 'ACCEPTANCE', '--reason', 'Fix the header');
     task(d.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: 'human:deputy' });
     assert.equal('rejection' in status(d.project), false);
@@ -509,7 +509,7 @@ describe('the outstanding rejection', () => {
     task(p.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: 'claude:stranger' });
     assert.equal(status(p.project).stage, 'ACCEPTANCE');
     assert.equal(rejectNote(p).reason, 'Fix the header');
-    task(p.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: ROBERT });
+    task(p.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: OWNER });
     assert.equal('rejection' in status(p.project), false);
 
     // An acceptance that names an older verify is stale: a newer verify exists, so the task stays in ACCEPTANCE.
@@ -522,7 +522,7 @@ describe('the outstanding rejection', () => {
     const fetched = task(s.project, ['status', 'DH-1', '--json']);
     assert.equal(fetched.stage, 'ACCEPTANCE');
     assert.equal(fetched.rejection.reason, 'Fix the footer');
-    task(s.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: ROBERT });
+    task(s.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: OWNER });
     assert.equal('rejection' in status(s.project), false);
     assert.equal(status(s.project).stage, 'DONE');
   });
@@ -532,9 +532,9 @@ describe('the outstanding rejection', () => {
     reject(p, 'REVIEW', '--reason', 'Rework the export');
     assert.equal(rejectNote(p).reason, 'Rework the export');
     // The release is unfinished because the task is below VERIFY at it: it ends the claim and keeps the rejection.
-    task(p.project, ['release', 'DH-1', '--reason', 'stopping for now'], { as: ROBERT });
+    task(p.project, ['release', 'DH-1', '--reason', 'stopping for now'], { as: OWNER });
     assert.equal(rejectNote(p).reason, 'Rework the export');
-    task(p.project, ['scope-change', 'DH-1', '--reason', 'narrow the scope', '--channel', 'chat: yes'], { as: ROBERT });
+    task(p.project, ['scope-change', 'DH-1', '--reason', 'narrow the scope', '--channel', 'chat: yes'], { as: OWNER });
     assert.equal(rejectNote(p).reason, 'Rework the export');
   });
 });

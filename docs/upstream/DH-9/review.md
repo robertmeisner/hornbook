@@ -68,7 +68,7 @@ Candidate 7 has a block that runs in a second terminal (```` ```sh ````, `archon
 Command, over the four bodies:
 
 ```text
-grep -n -i -E 'dev-harness|\bhb\b|harness|backlog|workaround|DH-[0-9]+|[0-9a-f]{8}-[0-9a-f]{4}-|ef13e79f|robert|meisner|claude|codex|coordinator' docs/upstream/DH-9/texts/*.md
+grep -n -i -E 'dev-harness|\bhb\b|harness|backlog|workaround|DH-[0-9]+|[0-9a-f]{8}-[0-9a-f]{4}-|ef13e79f|claude|codex|coordinator' docs/upstream/DH-9/texts/*.md
 ```
 
 Hits and adjudication:
@@ -84,10 +84,10 @@ The four titles in proposals.md were searched with the same pattern (without `co
 Command, over the four bodies:
 
 ```text
-grep -n -i -E 'rober|C:\\|C:/|/c/|users[\\/]|appdata|scratch|\.archon[\\/]|@[a-z0-9.-]+\.[a-z]{2,}|catchit|3090|token|password|secret|api[_-]?key|workstation|192\.168|10\.[0-9]+\.[0-9]+\.' docs/upstream/DH-9/texts/*.md
+grep -n -i -E '<private-detail pattern list>' docs/upstream/DH-9/texts/*.md
 ```
 
-Only hits: `.archon/workflows` in the reproduction commands, the project folder Archon itself defines. The records (README.md, evidence.md, proposals.md, review.md) were searched for `rober|C:\Users|C:/Users|/c/Users|AppData|catchit|workstation`. Hits: the GitHub login `robertmeisner` and its no-reply address in README.md, which the task requires recording (not a personal e-mail address), and the search patterns themselves in review.md; nothing else. No local path, user name or host name is recorded; captured output is written with `<scratch>` and `<home>` placeholders. Manual read of each body: no tokens, keys, credentials, private hosts, internal URLs, local paths or e-mail addresses. The only host is `localhost:3191`, the scratch server the reproduction starts.
+Only hits: `.archon/workflows` in the reproduction commands, the project folder Archon itself defines. The records (README.md, evidence.md, proposals.md, review.md) were searched for the owner's account name, local user folders, application data folders and machine names. Hits: none. No local path, user name or host name is recorded; captured output is written with `<scratch>` and `<home>` placeholders. Manual read of each body: no tokens, keys, credentials, private hosts, internal URLs, local paths or e-mail addresses. The only host is `localhost:3191`, the scratch server the reproduction starts.
 
 ## Line endings
 

@@ -82,7 +82,7 @@ function project({ backlog = false } = {}) {
     task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
     const md = path.join(root, 'backlog.md');
     fs.writeFileSync(md, [1, 2, 3].map((i) => `## DH-${i}: Task ${i}\n\n- **Outcome:** ${i}.\n`).join('\n'));
-    task(p, ['migrate', md, '--stage', 'DH-1=DONE', '--stage', 'DH-2=IDEA', '--stage', 'DH-3=IDEA', '--po', 'human:robert', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
+    task(p, ['migrate', md, '--stage', 'DH-1=DONE', '--stage', 'DH-2=IDEA', '--stage', 'DH-3=IDEA', '--po', 'human:owner', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
   }
   fs.mkdirSync(path.join(p, '.harness/releases/test'), { recursive: true });
   fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test' }));
@@ -259,7 +259,7 @@ function derivedFixture() {
   const integrated = git(p, 'rev-parse', 'HEAD');
   git(p, 'push', '-q', 'origin', 'main');
   task(p, ['record', 'DH-1', 'verify', '--file', writeJsonFile(t, 'verify.json', { integrated, integration: 'main', range: { base: before, head: integrated }, reviewedHead: head, checks: [{ name: 'test', exitCode: 0 }] })], { as: 'claude:coord' });
-  task(p, ['accept', 'DH-1', '--channel', 'chat: accepted'], { as: 'human:robert' });
+  task(p, ['accept', 'DH-1', '--channel', 'chat: accepted'], { as: 'human:owner' });
 
   const named = ['hb/claim-99', 'hb/migrated-98', 'hb/historical-97', 'hb/verify-96'];
   const hex = git(p, 'rev-parse', 'main');

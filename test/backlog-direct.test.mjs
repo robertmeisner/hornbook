@@ -8,7 +8,7 @@ import path from 'node:path';
 import { runSync } from '../components/backlog/task.mjs';
 import { git, link, makeReady, refine, run, setup, stageOf, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
-const OWNER = 'human:robert';
+const OWNER = 'human:owner';
 const PO = 'claude:po';
 const REVIEWER = 'claude:reviewer';
 const ENV = { ...process.env, HB_ACTOR: '', HB_SESSION: '', HB_FETCH_WINDOW: '0' };
@@ -84,7 +84,7 @@ test('direct records each task with its range, ledger review and checks in one w
     [PO, 'po', 'main', [BUILDER], REVIEWER, p.commits[2], [{ name: 'unit tests', command: 'npm test', exitCode: 0 }]]);
 
   // The recorder is neither the owner nor the owner's delegate for every task: someone else accepts.
-  assert.match(task(p.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: PO, fail: true }), /claude:po recorded DH-1 as delivered directly and may not also accept it; the owner \(human:robert\)/);
+  assert.match(task(p.project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: PO, fail: true }), /claude:po recorded DH-1 as delivered directly and may not also accept it; the owner \(human:owner\)/);
   task(p.project, ['accept', 'DH-1', '--channel', 'chat: accepted'], { as: OWNER });
   assert.equal(stageOf(p.project, 'DH-1'), 'DONE');
   assert.match(fs.readFileSync(taskPath(p.project, 'DH-1'), 'utf8'), new RegExp(`^direct: receipt: .*range: ${p.commits[0]}\\.\\.${p.commits[1]}; integration: main; by: claude:po;`, 'm'));

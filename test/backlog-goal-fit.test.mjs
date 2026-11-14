@@ -19,7 +19,7 @@ const groomed = () => snapshot('goal-fit groomed', () => {
 });
 const notes = (project) => task(project, ['show', 'DH-1', '--json']).sections.notes.split('\n');
 const status = (project) => task(project, ['status', 'DH-1', '--json']);
-const ready = (project) => run(project, ['ready', 'DH-1', ...CHANNEL], { as: 'human:robert' });
+const ready = (project) => run(project, ['ready', 'DH-1', ...CHANNEL], { as: 'human:owner' });
 const fit = (project, verdict = 'yes') => task(project, ['goal-fit', 'DH-1', verdict, 'G1: builders', 'wait less', '--now', NOW, '--json'], { as: 'claude:coord' });
 
 test('goal-fit adds one dated line to the notes and leaves the version and the stage as they were', () => {
@@ -47,10 +47,10 @@ test('goal-fit refuses a closed and a paused task, saying what comes first, and 
   const { project } = groomed();
   task(project, ['pause', 'DH-1', '--reason', 'hold'], { as: 'claude:coord' });
   assert.match(task(project, ['goal-fit', 'DH-1', 'yes', 'a reason'], { as: 'claude:coord', fail: true }), /DH-1 is paused; a goal fit counts only after its PO resumes it with hb task resume DH-1 --channel/);
-  task(project, ['resume', 'DH-1', '--channel', 'chat: go on'], { as: 'human:robert' });
-  task(project, ['close', 'DH-1', '--kind', 'obsolete', '--reason', 'Not needed now.'], { as: 'human:robert' });
+  task(project, ['resume', 'DH-1', '--channel', 'chat: go on'], { as: 'human:owner' });
+  task(project, ['close', 'DH-1', '--kind', 'obsolete', '--reason', 'Not needed now.'], { as: 'human:owner' });
   assert.match(task(project, ['goal-fit', 'DH-1', 'yes', 'a reason'], { as: 'claude:coord', fail: true }), /DH-1 is closed; a goal fit counts only after hb task reopen DH-1 --channel/);
-  task(project, ['reopen', 'DH-1', '--channel', 'chat: we want it'], { as: 'human:robert' });
+  task(project, ['reopen', 'DH-1', '--channel', 'chat: we want it'], { as: 'human:owner' });
   assert.equal(notes(project).some((l) => l.includes('Goal fit')), false);
   // Open and running again, the command records what ready counts.
   fit(project);
@@ -61,7 +61,7 @@ test('goal-fit refuses a DONE task in one line', () => {
   const { project } = fixtures.tasks(0);
   const md = path.join(tmp(), 'b.md');
   fs.writeFileSync(md, '# B\n\n## DH-1: Old\n\n- **Outcome:** x.\n');
-  task(project, ['migrate', md, '--stage', 'DH-1=DONE', '--po', 'human:robert', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
+  task(project, ['migrate', md, '--stage', 'DH-1=DONE', '--po', 'human:owner', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
   assert.equal(task(project, ['goal-fit', 'DH-1', 'yes', 'G1'], { as: 'claude:coord', fail: true }), 'task: DH-1 is DONE; a goal-fit line is for a task not yet delivered\n');
 });
 
@@ -83,8 +83,8 @@ test('ready approves a task without the line and warns naming the task and the c
 test('with goalFit required, ready refuses a task without the line and approves it once the line is there', () => {
   const { project } = groomed();
   assert.match(task(project, ['set', 'goalFit', 'required'], { as: 'claude:coord', fail: true }), /claude:coord may not change goalFit: it is changed by a person, the owner/);
-  assert.match(task(project, ['set', 'goalFit', 'always'], { as: 'human:robert', fail: true }), /goalFit must be warn or required/);
-  task(project, ['set', 'goalFit', 'required'], { as: 'human:robert' });
+  assert.match(task(project, ['set', 'goalFit', 'always'], { as: 'human:owner', fail: true }), /goalFit must be warn or required/);
+  task(project, ['set', 'goalFit', 'required'], { as: 'human:owner' });
   const refused = ready(project);
   assert.equal(refused.status, 1);
   assert.equal(refused.stderr, `task: DH-1 has no goal-fit record (a line typed into the notes, or one an older hb wrote, does not count); its coordinator records one with: ${HOW}\n`);
@@ -93,13 +93,13 @@ test('with goalFit required, ready refuses a task without the line and approves 
   assert.equal(ready(project).status, 0);
   assert.equal(status(project).stage, 'READY');
   // Back to the default: the setting is written, and the same value again changes nothing.
-  task(project, ['set', 'goalFit', 'warn'], { as: 'human:robert' });
-  assert.equal(task(project, ['set', 'goalFit', 'warn', '--json'], { as: 'human:robert' }).unchanged, true);
+  task(project, ['set', 'goalFit', 'warn'], { as: 'human:owner' });
+  assert.equal(task(project, ['set', 'goalFit', 'warn', '--json'], { as: 'human:owner' }).unchanged, true);
 });
 
 test('with goalFit required only the goal-fit command counts: words saved by hand, a lesson and a hand-recorded receipt do not', () => {
   const { project } = groomed();
-  task(project, ['set', 'goalFit', 'required'], { as: 'human:robert' });
+  task(project, ['set', 'goalFit', 'required'], { as: 'human:owner' });
   // The words typed into the notes and saved with hb task save, by someone who is not the coordinator: no receipt.
   const file = taskPath(project, 'DH-1');
   const line = '- 2026-11-11: Goal fit (coordinator): yes, typed by hand';

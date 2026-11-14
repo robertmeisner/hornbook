@@ -11,8 +11,8 @@
     "labels": [],
     "dependencies": [],
     "ordinal": 31,
-    "po": "human:robert",
-    "owner": "human:robert",
+    "po": "human:owner",
+    "owner": "human:owner",
     "coordinator": "claude:dh-coordinator",
     "implementer": "pool:agents",
     "baseline": "hb/task/DH-2",
@@ -63,5 +63,5 @@
       "taskBranch": null
     }
   },
-  "raw": "---\nid: DH-33\ntitle: 'Runs refuse stale task branches; loop rounds stop when an earlier step fails'\nstatus: REFINING\ncreated_date: '2026-11-03 16:25'\nlabels: []\ndependencies: []\nordinal: 31\npo: 'human:robert'\nowner: 'human:robert'\ncoordinator: 'claude:dh-coordinator'\nimplementer: 'pool:agents'\nbaseline: 'hb/task/DH-2'\nintegration: 'hb/task/DH-2'\nenvironment: ''\npaths: []\npermissions: ''\n---\n\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nTwo workflow problems waste whole runs. A task branch created before the current harness release makes every run fail its provenance gate only after it has started, and when an earlier step fails, the later rounds of a loop still run on nothing. This task makes runs fail fast with a clear reason and stops loop rounds when the work they depend on did not happen.\n\nhb run --task refuses before starting when the task branch holds a different release than the active one, and says how to update the branch (merge its baseline) or restart the claim; hb_rounds expansion makes every round's first step depend also on the steps before the loop, so an upstream failure skips all rounds; tests for both. Found on 2026-11-03 in DH-20 run ef13e79f: provenance failed because hb/task/DH-20 held 0.11.6 while 0.12.0 was active, yet rounds 2 and 3 of the review loop ran on Claude.\n<!-- SECTION:DESCRIPTION:END -->\n"
+  "raw": "---\nid: DH-33\ntitle: 'Runs refuse stale task branches; loop rounds stop when an earlier step fails'\nstatus: REFINING\ncreated_date: '2026-11-03 16:25'\nlabels: []\ndependencies: []\nordinal: 31\npo: 'human:owner'\nowner: 'human:owner'\ncoordinator: 'claude:dh-coordinator'\nimplementer: 'pool:agents'\nbaseline: 'hb/task/DH-2'\nintegration: 'hb/task/DH-2'\nenvironment: ''\npaths: []\npermissions: ''\n---\n\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nTwo workflow problems waste whole runs. A task branch created before the current harness release makes every run fail its provenance gate only after it has started, and when an earlier step fails, the later rounds of a loop still run on nothing. This task makes runs fail fast with a clear reason and stops loop rounds when the work they depend on did not happen.\n\nhb run --task refuses before starting when the task branch holds a different release than the active one, and says how to update the branch (merge its baseline) or restart the claim; hb_rounds expansion makes every round's first step depend also on the steps before the loop, so an upstream failure skips all rounds; tests for both. Found on 2026-11-03 in DH-20 run ef13e79f: provenance failed because hb/task/DH-20 held 0.11.6 while 0.12.0 was active, yet rounds 2 and 3 of the review loop ran on Claude.\n<!-- SECTION:DESCRIPTION:END -->\n"
 }

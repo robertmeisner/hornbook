@@ -22,12 +22,12 @@ describe('finished releases', () => {
     }
     assert.equal(release(project).status, 0);
     for (const id of ['DH-1', 'DH-2']) {
-      const res = run(project, ['reject', id, '--to', 'IMPLEMENTING', '--reason', 'no', '--channel', 'chat: no', '--json'], { as: 'human:robert' });
+      const res = run(project, ['reject', id, '--to', 'IMPLEMENTING', '--reason', 'no', '--channel', 'chat: no', '--json'], { as: 'human:owner' });
       assert.equal(JSON.parse(res.stdout).stage, 'READY');
       assert.match(res.stderr, new RegExp(`note: ${id} moved from DONE to READY \\(owner reject\\)`));
     }
     for (const id of ['DH-1', 'DH-2']) {
-      const res = run(project, ['scope-change', id, '--reason', 'wider', '--channel', 'chat'], { as: 'human:robert' });
+      const res = run(project, ['scope-change', id, '--reason', 'wider', '--channel', 'chat'], { as: 'human:owner' });
       assert.match(res.stderr, new RegExp(`note: ${id} moved from READY to REFINING \\(scope-change\\)`));
       assert.equal(stageOf(project, id), 'REFINING');
     }

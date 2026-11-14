@@ -287,7 +287,7 @@ describe('hb task refresh', () => {
     assert.match(err, /claude:other may not push hb\/task\/DH-1/);
     assert.match(err, /codex:w1/);
     assert.match(err, /claude:coord/);
-    assert.match(err, /human:robert/);
+    assert.match(err, /human:owner/);
     assert.match(err, /--no-push/);
     assert.equal(originHead(p), head);
     assert.deepEqual(branches(p), before);

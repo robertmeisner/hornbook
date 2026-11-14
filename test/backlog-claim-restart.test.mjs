@@ -22,7 +22,7 @@ function pushMain(project) {
 // Release the old claim and let the PO approve the task again, as after an unfinished release.
 function releaseAndReady(project) {
   task(project, ['release', 'DH-1', '--reason', 'stale harness branch'], { as: 'claude:coord' });
-  task(project, ['ready', 'DH-1', '--channel', 'chat: "Publish READY again"'], { as: 'human:robert' });
+  task(project, ['ready', 'DH-1', '--channel', 'chat: "Publish READY again"'], { as: 'human:owner' });
 }
 
 const originHead = (project) => git(project, 'rev-parse', `origin/${BRANCH}`);

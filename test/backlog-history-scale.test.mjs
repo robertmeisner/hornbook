@@ -32,7 +32,7 @@ const READS = ['ls-tree', 'cat-file', 'log', 'rev-list'];
 const base = () => snapshot('history-base', () => {
   const p = setup(1);
   makeReady(p.project, 'DH-1');
-  task(p.project, ['delegate', '*', '--role', 'owner', '--delegate', APPOINTEE, '--channel', 'chat: delegated'], { as: 'human:robert' });
+  task(p.project, ['delegate', '*', '--role', 'owner', '--delegate', APPOINTEE, '--channel', 'chat: delegated'], { as: 'human:owner' });
   task(p.project, ['appoint-coordinator', '*', '--delegate', APPOINTEE, '--channel', 'chat: appointed'], { as: APPOINTEE });
   return p;
 });
@@ -72,7 +72,7 @@ describe('the cost of a command does not grow with the history', () => {
 });
 
 // The equivalence fixture: every shape the owner at an old commit can take, built from scratch with fast-import.
-const OWNER = 'human:robert', D1 = 'claude:d1', D2 = 'claude:d2';
+const OWNER = 'human:owner', D1 = 'claude:d1', D2 = 'claude:d2';
 const fixture = () => makeProject().project;
 const named = (list, label, files) => list.push({ label, files: Object.fromEntries(files) });
 function timeline() {
@@ -100,14 +100,14 @@ function timeline() {
   adjudicate('t2-after-owner-change', t2, D1);
   // The owner comes from config.yml's role_defaults: absent, set, changed, invalid, set again.
   adjudicate('t3-no-config', t3, D1);
-  put('config-robert', ['config.yml', 'role_defaults:\n  owner: human:robert\n']);
-  adjudicate('t3-default-robert', t3, D1);
+  put('config-robert', ['config.yml', 'role_defaults:\n  owner: human:owner\n']);
+  adjudicate('t3-default-owner', t3, D1);
   put('config-ann', ['config.yml', 'role_defaults:\n  owner: human:ann\n']);
   adjudicate('t3-default-ann', t3, D1);
   put('config-invalid', ['config.yml', 'role_defaults:\n  bogus: x\n']);
   adjudicate('t3-invalid-config', t3, D1);
-  put('config-robert-again', ['config.yml', 'role_defaults:\n  owner: human:robert\n']);
-  adjudicate('t3-default-robert-again', t3, D1);
+  put('config-owner-again', ['config.yml', 'role_defaults:\n  owner: human:owner\n']);
+  adjudicate('t3-default-owner-again', t3, D1);
   // The task file has another name now than at the receipt.
   adjudicate('t4-old-name', t4, D1);
   put('t4-renamed', [taskFile(t4, { title: 'Old title' })[0], null], taskFile(t4, { title: 'New title' }));
@@ -162,7 +162,7 @@ describe('the point lookup gives what the retained snapshot lookup gives', () =>
     const ignored = Object.values(point).flatMap((t) => t.ignored.map((i) => i.receipt));
     const expected = ['t2-after-owner-change', 't3-no-config', 't3-default-ann', 't3-invalid-config', 't5-before-file'].map((l) => files[l]);
     assert.deepEqual(ignored.sort(), expected.sort());
-    for (const l of ['t1-by-person-appointee', 't1-by-proof-appointee', 't2-before-owner-change', 't3-default-robert', 't3-default-robert-again', 't4-old-name', 't4-new-name', 't5-after-file']) {
+    for (const l of ['t1-by-person-appointee', 't1-by-proof-appointee', 't2-before-owner-change', 't3-default-owner', 't3-default-owner-again', 't4-old-name', 't4-new-name', 't5-after-file']) {
       assert.ok(Object.values(point).some((t) => t.valid.includes(files[l])), l);
     }
     assert.equal(point['DH-6'].decision, null);
@@ -204,7 +204,7 @@ describe('a commit or file git cannot give is never replaced by today\'s answer'
     model.ask = asker(project);
     model.point = pointReader(project);
     const adjudication = (n, actor) => ({ ...JSON.parse(receiptFile('DH-1', 'adjudication', actor, n, { subject: 'task', dispositions: [] })[1]), file: `r${n}.json`, order: n, commit: missing });
-    const appointment = { ...JSON.parse(receiptFile('*', 'appointment', 'human:robert', 0, { delegate: D1, scope: '*', owner: 'human:robert', channel: 'chat: appointed' }, 'owner')[1]), file: 'a.json', order: 0, commit: first };
+    const appointment = { ...JSON.parse(receiptFile('*', 'appointment', 'human:owner', 0, { delegate: D1, scope: '*', owner: 'human:owner', channel: 'chat: appointed' }, 'owner')[1]), file: 'a.json', order: 0, commit: first };
     model.receipts = new Map([['*', [appointment]], ['DH-1', [adjudication(1, D1)]]]);
     delete model.pointState;
     assert.throws(() => countedReceipts(model, 'DH-1'), new RegExp(`cannot read ledger commit ${missing}`));
@@ -225,14 +225,14 @@ describe('a commit or file git cannot give is never replaced by today\'s answer'
     assert.equal(found.config, null);
     assert.ok(!found.task.meta.owner);
     // The decisions of the appointee are ignored at both commits although today's owner is the appointment's owner.
-    const [ledgerTip] = importCommits(project, 'refs/hb-test/ledger-5', [{ files: { ...Object.fromEntries([taskFile('DH-1')]), 'config.yml': 'role_defaults:\n  owner: human:robert\n' } }]);
+    const [ledgerTip] = importCommits(project, 'refs/hb-test/ledger-5', [{ files: { ...Object.fromEntries([taskFile('DH-1')]), 'config.yml': 'role_defaults:\n  owner: human:owner\n' } }]);
     for (const commit of [empty, withFile]) {
       const snap = readLedger(project, ledgerTip);
       const model = buildModel(new Map(snap.files.map(([p, , c]) => [p, c])), new Map());
       model.ask = asker(project);
       model.point = pointReader(project);
       const make = (type, n, actor, fields, role) => ({ ...JSON.parse(receiptFile(type === 'appointment' ? '*' : 'DH-1', type, actor, n, fields, role)[1]), file: `r${n}.json`, order: n, commit });
-      model.receipts = new Map([['*', [make('appointment', 0, 'human:robert', { delegate: D1, scope: '*', owner: 'human:robert', channel: 'chat: appointed' }, 'owner')]],
+      model.receipts = new Map([['*', [make('appointment', 0, 'human:owner', { delegate: D1, scope: '*', owner: 'human:owner', channel: 'chat: appointed' }, 'owner')]],
         ['DH-1', [make('adjudication', 1, D1, { subject: 'task', dispositions: [] })]]]);
       const { valid, ignored } = countedReceipts(model, 'DH-1');
       assert.deepEqual(valid, []);
@@ -256,8 +256,8 @@ describe('git failing part-way, or an object it cannot read, is an error and nev
 
   test('a blob the tree lists but git cannot read throws, naming the commit, instead of reading as absent', () => {
     const project = fixture();
-    const { commit, blobs } = plumbing(project, 'role_defaults:\n  owner: human:robert\n', taskFile('DH-1')[1]);
-    assert.equal(lookup(project, commit)[0].config, 'role_defaults:\n  owner: human:robert\n');
+    const { commit, blobs } = plumbing(project, 'role_defaults:\n  owner: human:owner\n', taskFile('DH-1')[1]);
+    assert.equal(lookup(project, commit)[0].config, 'role_defaults:\n  owner: human:owner\n');
     dropLoose(project, blobs.config);
     assert.throws(() => lookup(project, commit), new RegExp(`cannot read config.yml at ledger commit ${commit}`));
     assert.deepEqual(lookup(project, commit, { lenient: true }), [null]);
@@ -299,7 +299,7 @@ describe('git failing part-way, or an object it cannot read, is an error and nev
     model.tasks.set('DH-1', { id: 'DH-1', file: 'tasks/dh-1 - Task-1.md', meta: { id: 'DH-1' } });
     assert.equal(versionAt(model, commit, 'DH-1'), null);
     const make = (type, n, actor, fields, role) => ({ ...JSON.parse(receiptFile(type === 'appointment' ? '*' : 'DH-1', type, actor, n, fields, role)[1]), file: `r${n}.json`, order: n, commit });
-    model.receipts = new Map([['*', [make('appointment', 0, 'human:robert', { delegate: D1, scope: '*', owner: 'human:robert', channel: 'chat: appointed' }, 'owner')]],
+    model.receipts = new Map([['*', [make('appointment', 0, 'human:owner', { delegate: D1, scope: '*', owner: 'human:owner', channel: 'chat: appointed' }, 'owner')]],
       ['DH-1', [make('adjudication', 1, D1, { subject: 'task', dispositions: [] })]]]);
     delete model.pointState;
     assert.throws(() => countedReceipts(model, 'DH-1'), new RegExp(`cannot parse the task file of DH-1 at ledger commit ${commit}`));

@@ -64,7 +64,7 @@ describe('backlog flow', () => {
     assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'ACCEPTANCE');
     task(project, ['accept', 'DH-1', '--channel', 'chat'], { as: 'claude:coord' });
     assert.match(gate(project, 'DH-1', 'DONE').reasons.join(), /is not the owner/);
-    task(project, ['reject', 'DH-1', '--to', 'IMPLEMENTING', '--reason', 'not yet', '--channel', 'chat: no'], { as: 'human:robert' });
+    task(project, ['reject', 'DH-1', '--to', 'IMPLEMENTING', '--reason', 'not yet', '--channel', 'chat: no'], { as: 'human:owner' });
     const after = task(project, ['status', 'DH-1', '--json']);
     assert.equal(after.gates.find((g) => g.into === 'READY').ok, true, 'reject to IMPLEMENTING keeps READY');
     assert.equal(after.stage, 'READY', 'the claim is invalidated');
@@ -143,7 +143,7 @@ describe('backlog flow', () => {
     const md = path.join(tmp(), 'backlog.md');
     fs.writeFileSync(md, '# Backlog\n\n## DH-1: Old work\n\n- **Outcome:** it shipped.\n\n**R1.** reviewed.\n\n## DH-2: Current work\n\n- **Outcome:** in flight.\n');
     const base = git(project, 'rev-parse', 'HEAD');
-    task(project, ['migrate', md, '--stage', 'DH-1=DONE', '--stage', 'DH-2=IMPLEMENTING', '--claim', `DH-2=claude:coord,hb/task/DH-2,${base}`, '--po', 'human:robert', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
+    task(project, ['migrate', md, '--stage', 'DH-1=DONE', '--stage', 'DH-2=IMPLEMENTING', '--claim', `DH-2=claude:coord,hb/task/DH-2,${base}`, '--po', 'human:owner', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
     assert.equal(task(project, ['status', 'DH-1', '--json']).actionable.next_action, null);
     const list = task(project, ['list', '--json']).tasks;
     assert.deepEqual(list.map((t) => [t.id, t.stage]), [['DH-1', 'DONE'], ['DH-2', 'IMPLEMENTING']]);

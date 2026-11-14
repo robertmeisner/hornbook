@@ -32,10 +32,10 @@ test('a groom of a claimed task is refused before any model step unless its coor
   for (const actor of ['codex:w1', 'claude:someone']) {
     const other = refusal(() => groom(p, { actor, claimed: true }));
     assert.equal(other.refusal, 'claimed-authority', actor);
-    assert.match(other.message, new RegExp(`^--claimed is for DH-1's coordinator \\(claude:coord\\) or PO \\(human:robert\\); ${actor} is neither, and DH-1 is claimed by codex:w1\\n`));
+    assert.match(other.message, new RegExp(`^--claimed is for DH-1's coordinator \\(claude:coord\\) or PO \\(human:owner\\); ${actor} is neither, and DH-1 is claimed by codex:w1\\n`));
   }
   // The admission travels in the run message, which the record checks again.
-  for (const actor of ['claude:coord', 'human:robert']) assert.match(groom(p, { actor, claimed: true }).message, new RegExp(`^DH-1\\nClaimed groom: ${actor}\\nRun input: `), actor);
+  for (const actor of ['claude:coord', 'human:owner']) assert.match(groom(p, { actor, claimed: true }).message, new RegExp(`^DH-1\\nClaimed groom: ${actor}\\nRun input: `), actor);
   // An unclaimed task needs no flag, and the flag changes nothing for it.
   const free = fixtures.ready();
   for (const claimed of [undefined, true]) assert.match(groom(free, { actor: 'claude:someone', claimed }).message, /^DH-1\nRun input: /);
@@ -58,7 +58,7 @@ test('recording refuses a result for a claimed task that hb did not admit with -
     const p = fixtures.claimed();
     const before = shown(p);
     const res = task(p.project, ['record-batch', '--file', writeJsonFile(tmp(), 'batch.json', batchOf(p, regroomed(before.raw), by ?? null))], { as: 'claude:coord', fail: true });
-    assert.match(res, new RegExp(`DH-1 is claimed by codex:w1, and run ${RUN} was not started with --claimed by its coordinator \\(claude:coord\\) or PO \\(human:robert\\)${by ? `; ${by} passed it` : ''}; proposal refused, nothing recorded`), String(by));
+    assert.match(res, new RegExp(`DH-1 is claimed by codex:w1, and run ${RUN} was not started with --claimed by its coordinator \\(claude:coord\\) or PO \\(human:owner\\)${by ? `; ${by} passed it` : ''}; proposal refused, nothing recorded`), String(by));
     assert.equal(shown(p).version, before.version);
   }
 });
@@ -118,7 +118,7 @@ test('the plain output names the claimed groom too, and an unclaimed or same-ver
 test('an owner-appointed coordinator can admit and record a claimed groom', () => {
   const p = fixtures.claimed();
   const actor = 'codex:appointed';
-  task(p.project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', actor, '--channel', 'chat: delegated'], { as: 'human:robert' });
+  task(p.project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', actor, '--channel', 'chat: delegated'], { as: 'human:owner' });
   task(p.project, ['appoint-coordinator', 'DH-1', '--delegate', actor, '--channel', 'chat: appointed'], { as: actor });
   assert.match(groom(p, { actor, claimed: true }).message, /^DH-1\nClaimed groom: codex:appointed/);
   const before = shown(p);

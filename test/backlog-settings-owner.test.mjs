@@ -15,8 +15,8 @@ const OWNER = 'claude:owner';
 // One project with the coordinator and PO defaults named, a person's owner, then an agent made the owner.
 function project() {
   const p = setup(1);
-  task(p.project, ['role-default', 'coordinator=claude:coord', 'po=claude:po', 'implementer=pool:agents'], { as: 'human:robert', });
-  task(p.project, ['role-default', `owner=${OWNER}`], { as: 'human:robert' });
+  task(p.project, ['role-default', 'coordinator=claude:coord', 'po=claude:po', 'implementer=pool:agents'], { as: 'human:owner', });
+  task(p.project, ['role-default', `owner=${OWNER}`], { as: 'human:owner' });
   return p;
 }
 
@@ -29,7 +29,7 @@ test('an agent that is the owner default sets parallel.max with --channel; the c
 
 test('a ledger-wide owner delegate sets parallel.max and pumpConfirm, and the commit names the delegation receipt', () => {
   const { project: pr, remote } = project();
-  task(pr, ['delegate', '*', '--role', 'owner', '--delegate', 'codex:deputy', '--channel', 'chat: deputy'], { as: 'human:robert' });
+  task(pr, ['delegate', '*', '--role', 'owner', '--delegate', 'codex:deputy', '--channel', 'chat: deputy'], { as: 'human:owner' });
   const receipt = task(pr, ['history', '--json']).history.find((r) => r.type === 'delegation').receipt;
   for (const [key, value] of [['parallel.max', '4'], ['pumpConfirm', 'true']]) {
     task(pr, ['set', key, value, '--channel', `chat: ${key}`], { as: 'codex:deputy' });
@@ -66,7 +66,7 @@ test('an agent that may set a key but omits --channel writes nothing; an impleme
 
 test('a person needs no channel, and every setting key is open to the owner agent', () => {
   const { project: pr, remote } = project();
-  task(pr, ['set', 'parallel.max', '6'], { as: 'human:robert' });
+  task(pr, ['set', 'parallel.max', '6'], { as: 'human:owner' });
   const values = { 'parallel.exclusive': '["a"]', integration: 'main', fastLane: '{"enabled":true}', goalFit: 'required', maxRunChars: '30000', pumpConfirm: 'true' };
   for (const [key, value] of Object.entries(values)) task(pr, ['set', key, value, '--channel', 'chat: x'], { as: OWNER });
   assert.deepEqual([hb(remote).goalFit, hb(remote).maxRunChars, hb(remote).pumpConfirm], ['required', 30000, true]);

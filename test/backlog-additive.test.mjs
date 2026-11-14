@@ -46,8 +46,8 @@ test('a person sets the additive list; an agent with no role or delegation is re
     assert.equal(refused.status, 1, as);
     assert.match(refused.stderr, /may not change parallel\.additive: it is changed by a person, the owner \(none named\), the coordinator \(none\) or product owner \(none\) default, a ledger-wide owner or PO delegate: hb task set parallel\.additive <value> --channel/, as);
   }
-  assert.equal(run(project, ['set', 'parallel.additive', value], { as: 'human:robert' }).status, 0);
-  const glob = run(project, ['set', 'parallel.additive', '["src/*.json"]'], { as: 'human:robert' });
+  assert.equal(run(project, ['set', 'parallel.additive', value], { as: 'human:owner' }).status, 0);
+  const glob = run(project, ['set', 'parallel.additive', '["src/*.json"]'], { as: 'human:owner' });
   assert.equal(glob.status, 1);
   assert.match(glob.stderr, /parallel\.additive must be an array of exact file paths/);
 });

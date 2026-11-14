@@ -6,7 +6,7 @@ import { buildModel, deriveTask, guardInput } from '../components/backlog/lib/st
 import { git, ledgerTip, makeReady, refine, run, setup, task } from './backlog-helpers.mjs';
 
 const receipt = (fields) => new Map([[`receipts/_global/x-${fields.type}.json`, JSON.stringify({ task: '*', at: '2026-11-04T12:00:00Z', role: 'po', ...fields })]]);
-const human = { kind: 'human', id: 'human:robert' };
+const human = { kind: 'human', id: 'human:owner' };
 const agent = { kind: 'agent', id: 'claude:coord' };
 
 describe('write guard for "*" delegations', () => {
@@ -32,7 +32,7 @@ describe('write guard for "*" delegations', () => {
     assert.equal(run(project, ['reject', 'DH-1', '--to', 'REFINING', '--reason', 'no', '--channel', 'c'], { as: 'claude:x' }).status, 0);
     assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'READY');
     const tip = ledgerTip(remote);
-    const res = run(project, ['delegate', '*', '--role', 'owner', '--delegate', 'claude:x', '--channel', 'c'], { as: 'human:robert' });
+    const res = run(project, ['delegate', '*', '--role', 'owner', '--delegate', 'claude:x', '--channel', 'c'], { as: 'human:owner' });
     assert.equal(res.status, 1, res.stdout);
     assert.match(res.stderr, /refused: this write would move DH-1 from READY to REFINING \(delegation\); reopen it with reject or scope-change, or change the task/);
     assert.equal(ledgerTip(remote), tip);

@@ -39,7 +39,7 @@ test('coverage of a finding invalidated by a scope change is dropped, not refuse
   const first = commitOnTaskBranch(project, 'DH-1');
   task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(t, 'review.json', { base, head: first, findings: [{ id: 'F1', severity: 'blocker', text: 'broken' }] })], { as: 'claude:reviewer' });
   const source = task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'review').at(-1).receipt;
-  task(project, ['scope-change', 'DH-1', '--reason', 'changed', '--channel', 'chat: yes'], { as: 'human:robert' });
+  task(project, ['scope-change', 'DH-1', '--reason', 'changed', '--channel', 'chat: yes'], { as: 'human:owner' });
   const repaired = commitOnTaskBranch(project, 'DH-1');
   const out = task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'stale.json', { subject: 'code', head: repaired, findings: [], coverage: [{ receipt: source, finding: 'F1', result: 'resolved' }] })], { as: 'claude:reviewer' });
   assert.doesNotMatch(String(out), /unknown code finding/);
@@ -122,7 +122,7 @@ test('integration coverage supersedes branch repair for acceptance, including le
     assert.match(JSON.stringify(state.gates), /verify must follow repair evidence/);
   }
   task(project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(t, 'v2.json', { integrated: repaired, integration: 'main', range: { base: before, head: repaired }, reviewedHead, checks: [{ name: 'test', exitCode: 0 }] })], { as: 'claude:coord' });
-  task(project, ['accept', 'DH-1', '--channel', 'chat: accepted'], { as: 'human:robert' });
+  task(project, ['accept', 'DH-1', '--channel', 'chat: accepted'], { as: 'human:owner' });
   assert.equal(status().stage, 'DONE');
   assert.equal(ledgerState().stage, 'DONE');
 });
@@ -197,7 +197,7 @@ test('an integration-head recheck closes a branch-raised accepted finding (issue
   const after = git(project, 'rev-parse', 'HEAD');
   task(project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(t, 'verify.json', { integrated: after, integration: 'main', range: { base: before, head: repaired }, reviewedHead, checks: [] })], { as: 'claude:coord' });
   assert.equal(state().stage, 'ACCEPTANCE');
-  task(project, ['accept', 'DH-1', '--channel', 'chat: accepted'], { as: 'human:robert' });
+  task(project, ['accept', 'DH-1', '--channel', 'chat: accepted'], { as: 'human:owner' });
   assert.equal(state().stage, 'DONE');
   // The ledger alone reaches the same stage, so a later finished release keeps the work.
   const history = task(project, ['history', '--task', 'DH-1', '--json']).history;
@@ -228,7 +228,7 @@ test('successive branch repairs stay finished without Git', () => {
   git(project, 'push', '-q', 'origin', 'main');
   const integrated = git(project, 'rev-parse', 'HEAD');
   task(project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(t, 'v.json', { integrated, integration: 'main', range: { base: before, head: integrated }, reviewedHead, checks: [] })], { as: 'claude:coord' });
-  task(project, ['accept', 'DH-1', '--channel', 'chat: accepted'], { as: 'human:robert' });
+  task(project, ['accept', 'DH-1', '--channel', 'chat: accepted'], { as: 'human:owner' });
   assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'DONE');
   const history = task(project, ['history', '--task', 'DH-1', '--json']).history;
   const names = git(project, 'ls-tree', '-r', '--name-only', 'origin/hb/backlog').split('\n');
@@ -276,7 +276,7 @@ test('successive integration repairs stay finished without Git', () => {
     task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'c.json', { subject: 'code', head: integrated, findings: [], coverage: [{ receipt: source, finding, result: 'resolved' }] })], { as: 'claude:reviewer' });
   }
   task(project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(t, 'v.json', { integrated, integration: 'main', range: { base: before, head: integrated }, reviewedHead, checks: [] })], { as: 'claude:coord' });
-  task(project, ['accept', 'DH-1', '--channel', 'chat: accepted'], { as: 'human:robert' });
+  task(project, ['accept', 'DH-1', '--channel', 'chat: accepted'], { as: 'human:owner' });
   assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'DONE');
   const history = task(project, ['history', '--task', 'DH-1', '--json']).history;
   const names = git(project, 'ls-tree', '-r', '--name-only', 'origin/hb/backlog').split('\n');
@@ -391,7 +391,7 @@ test('a finding on the current integration descendant blocks the earlier accepta
   const verify = JSON.parse(git(project, 'show', `origin/hb/backlog:${verifyFile}`));
   task(project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(t, 'verify.json', { integrated: repaired, integration: verify.integration, range: { base: verify.range.base, head: repaired }, reviewedHead: old.reviewedHead, checks: verify.checks })], { as: 'claude:coord' });
   assert.equal(status().stage, 'ACCEPTANCE');
-  task(project, ['accept', 'DH-1', '--channel', 'chat'], { as: 'human:robert' });
+  task(project, ['accept', 'DH-1', '--channel', 'chat'], { as: 'human:owner' });
   assert.equal(status().stage, 'DONE');
 });
 
@@ -424,7 +424,7 @@ test('a finding on the current integration descendant blocks the earlier accepta
     const oldHead = git(project, 'rev-parse', 'HEAD');
     const verify = (head) => task(project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(t, 'v.json', { integrated: head, integration: 'main', range: { base, head }, reviewedHead, checks: [] })], { as: 'claude:coord' });
     verify(oldHead);
-    task(project, ['accept', 'DH-1', '--channel', 'chat'], { as: 'human:robert' });
+    task(project, ['accept', 'DH-1', '--channel', 'chat'], { as: 'human:owner' });
     assert.equal(stageOf(project, 'DH-1'), 'DONE');
     task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'c.json', { subject: 'code', head: oldHead, findings: [{ id: 'I1', severity: 'blocker', text: 'repair' }] })], { as: 'claude:reviewer' });
     const source = task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'recheck').at(-1).receipt;
@@ -440,7 +440,7 @@ test('a finding on the current integration descendant blocks the earlier accepta
     assert.match(JSON.stringify(status(project).gates), /verify must follow repair evidence/);
     verify(repaired);
     assert.equal(stageOf(project, 'DH-1'), 'ACCEPTANCE');
-    task(project, ['accept', 'DH-1', '--channel', 'chat'], { as: 'human:robert' });
+    task(project, ['accept', 'DH-1', '--channel', 'chat'], { as: 'human:owner' });
     assert.equal(stageOf(project, 'DH-1'), 'DONE');
     assert.equal(JSON.parse(run(project, ['release', 'DH-1', '--reason', 'x', '--json'], { as: 'claude:coord' }).stdout).finished, true);
   });
@@ -534,7 +534,7 @@ test('verification before a later acceptance attests descendant repair heads', (
   const integrated = git(project, 'rev-parse', 'HEAD');
   task(project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(t, 'verify.json', { integrated, integration: 'main', range: { base: before, head: integrated }, reviewedHead, checks: [] })], { as: 'claude:coord' });
   task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(t, 'decision.json', { subject: 'code', repairEvidenceRule: 0, dispositions: [{ receipt: source, finding: 'F', disposition: 'accepted' }] })], { as: 'claude:coord' });
-  task(project, ['accept', 'DH-1', '--channel', 'chat'], { as: 'human:robert' });
+  task(project, ['accept', 'DH-1', '--channel', 'chat'], { as: 'human:owner' });
   const history = task(project, ['history', '--task', 'DH-1', '--json']).history;
   const names = git(project, 'ls-tree', '-r', '--name-only', 'origin/hb/backlog').split('\n');
   const files = new Map(names.map((name) => [name, git(project, 'show', `origin/hb/backlog:${name}`)]));

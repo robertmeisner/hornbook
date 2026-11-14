@@ -30,7 +30,7 @@ test('two tasks at VERIFY are prepared, checked once and landed: origin holds th
   assert.deepEqual(checked.checks.map((c) => [c.name, c.exitCode, c.candidate]), [['test', 0, prep.head]]);
   assert.equal(laneCheck(p.project).reused, true);
   assert.equal(checksRun(p), 1);
-  assert.match(message(() => laneLand(p.project, { actor: 'claude:other' })), /claude:other is not the coordinator \(claude:coord\) or PO \(human:robert\) of DH-1/);
+  assert.match(message(() => laneLand(p.project, { actor: 'claude:other' })), /claude:other is not the coordinator \(claude:coord\) or PO \(human:owner\) of DH-1/);
   // A harness-integrate finish and a landing lane hold the same lock, so they never move the branch at the same time.
   assert.match(message(() => withLock(targetLock(p.project, 'main'), () => laneLand(p.project, { actor: COORD }))), /lock-held/);
   untouched(p, before);
@@ -142,7 +142,7 @@ test('a land whose process died between the push and its record continues from o
   assert.match(message(() => laneDrop(p.project)), /origin's main holds the merge of DH-1 DH-2 without a verify receipt of this lane/);
   assert.match(message(() => lanePrep(p.project, [])), /origin's main holds lane commits; .*nothing is added/);
   // The PO of both tasks is not on integration.allow: it records nothing, also once the head is pushed.
-  assert.match(message(() => laneLand(p.project, { actor: 'human:robert' })), /integration\.allow does not name human:robert for main; nothing is recorded/);
+  assert.match(message(() => laneLand(p.project, { actor: 'human:owner' })), /integration\.allow does not name human:owner for main; nothing is recorded/);
   assert.deepEqual(['DH-1', 'DH-2'].map((id) => receipts(p, id, 'verify')), [[], []]);
   process.env.HB_TEST_LANE_FAIL = 'cleanup';
   let first;
@@ -443,7 +443,7 @@ test('the coordinator of the first task who is not the second task\'s is refused
   const p = fixture({ second: 'claude:second' });
   const before = originMain(p);
   prepared(p);
-  assert.match(message(() => laneLand(p.project, { actor: COORD })), /claude:coord is not the coordinator \(claude:second\) or PO \(human:robert\) of DH-2; nothing is pushed or recorded/);
+  assert.match(message(() => laneLand(p.project, { actor: COORD })), /claude:coord is not the coordinator \(claude:second\) or PO \(human:owner\) of DH-2; nothing is pushed or recorded/);
   untouched(p, before);
   assert.equal(laneStatus(p.project).pushed, null);
 });
@@ -465,7 +465,7 @@ test('a second land after a recording whose cleanup failed, or whose process die
   // As if the process had died right after the ledger write: the lane knows only that it pushed. The owner accepts DH-1.
   const state = path.join(p.project, '.harness/integration/lane/current.json');
   fs.writeFileSync(state, JSON.stringify({ ...JSON.parse(fs.readFileSync(state, 'utf8')), recorded: null }));
-  task(p.project, ['accept', 'DH-1', '--channel', 'chat: accepted'], { as: 'human:robert' });
+  task(p.project, ['accept', 'DH-1', '--channel', 'chat: accepted'], { as: 'human:owner' });
   const second = laneLand(p.project, { actor: COORD });
   assert.deepEqual([second.ok, second.cleaned, second.integrated], [true, true, prep.head]);
   assert.deepEqual(one(), [1, 1]);

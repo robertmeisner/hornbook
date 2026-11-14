@@ -204,7 +204,7 @@ test('an invalid maxRunChars stops show, groom and ready, even on a ledger with 
   for (const bad of [0, '20000']) {
     setBudget(p, bad);
     for (const args of [['show', 'DH-1'], ['groom'], ['ready', 'DH-1', ...CHANNEL]]) {
-      const res = run(p.project, args, { as: args[0] === 'ready' ? 'human:robert' : undefined });
+      const res = run(p.project, args, { as: args[0] === 'ready' ? 'human:owner' : undefined });
       assert.equal(res.status, 1, `${bad} ${args[0]}`);
       assert.equal(res.stderr, err, `${bad} ${args[0]}`);
     }
@@ -223,17 +223,17 @@ test('ready refuses an approval over the budget, dry run too, but records a decl
   setBudget(p, chars - 1);
   const err = `task: DH-1 run text is ${chars} characters, over the budget of ${chars - 1}; largest sections: ${largest.map((s) => `${s.section} ${s.chars}`).join(', ')}; tighten it or split it\n`;
   for (const extra of [[], ['--dry-run']]) {
-    const res = run(p.project, ['ready', 'DH-1', ...CHANNEL, ...extra], { as: 'human:robert' });
+    const res = run(p.project, ['ready', 'DH-1', ...CHANNEL, ...extra], { as: 'human:owner' });
     assert.equal(res.status, 1, extra.join());
     assert.equal(res.stderr, err, extra.join());
   }
   assert.deepEqual(decisions(p.project), []);
-  task(p.project, ['ready', 'DH-1', ...CHANNEL, '--decline'], { as: 'human:robert' });
+  task(p.project, ['ready', 'DH-1', ...CHANNEL, '--decline'], { as: 'human:owner' });
   assert.deepEqual(decisions(p.project), ['decline']);
   setBudget(p, chars);
   // The approval needs an independent Grill first; it has no findings, so nothing is left to adjudicate.
   task(p.project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [] })], { as: 'codex:rev', env: { HB_SESSION: 'r' } });
-  task(p.project, ['ready', 'DH-1', ...CHANNEL], { as: 'human:robert' });
+  task(p.project, ['ready', 'DH-1', ...CHANNEL], { as: 'human:owner' });
   assert.deepEqual(decisions(p.project), ['decline', 'approve']);
 });
 
@@ -259,7 +259,7 @@ test('long permissions trigger ready and groom budget checks', () => {
   assert.equal(largest[0].section, 'Permissions');
   // The hard budget is configured below the text: only that refuses, and grooming reports it.
   setBudget(p, 20000);
-  const ready = run(p.project, ['ready', 'DH-1', ...CHANNEL], { as: 'human:robert' });
+  const ready = run(p.project, ['ready', 'DH-1', ...CHANNEL], { as: 'human:owner' });
   assert.equal(ready.status, 1);
   assert.match(ready.stderr, /Permissions \d+/);
   assert.ok(task(p.project, ['groom', '--json']).findings.some((f) => f.rule === 'over-budget'));
@@ -309,10 +309,10 @@ test('maxRunChars is set by a person as a positive integer and persists in the l
   // Any other actor is refused before anything is written.
   assert.match(task(p.project, ['set', 'maxRunChars', '30000'], { as: 'claude:coord', fail: true }), /claude:coord may not change maxRunChars: it is changed by a person, the owner/);
   for (const bad of ['0', '-1', '1.5', 'true', '"30000"']) {
-    assert.match(task(p.project, ['set', 'maxRunChars', bad], { as: 'human:robert', fail: true }), /maxRunChars needs a positive integer/, bad);
+    assert.match(task(p.project, ['set', 'maxRunChars', bad], { as: 'human:owner', fail: true }), /maxRunChars needs a positive integer/, bad);
   }
   assert.equal(sizeOf(p.project).budget, 40000);
-  const out = task(p.project, ['set', 'maxRunChars', '30000', '--json'], { as: 'human:robert' });
+  const out = task(p.project, ['set', 'maxRunChars', '30000', '--json'], { as: 'human:owner' });
   assert.equal(out.value, 30000);
   assert.equal(sizeOf(p.project).budget, 30000);
   assert.equal(JSON.parse(git(p.project, 'show', 'origin/hb/backlog:hb.json')).maxRunChars, 30000);
@@ -605,10 +605,10 @@ test('check limit finding reaches groom, READY and finished sizes', () => {
   const finding = task(p.project, ['groom', '--json']).findings.find((f) => f.rule === 'task-checks');
   assert.match(finding.message, /1 criteria, \d+ checks.*split/);
   assert.match(run(p.project, ['groom']).stdout, /checks.*split/);
-  assert.match(task(p.project, ['ready', 'DH-1', ...CHANNEL], { as: 'human:robert', fail: true }), /checks.*split/);
+  assert.match(task(p.project, ['ready', 'DH-1', ...CHANNEL], { as: 'human:owner', fail: true }), /checks.*split/);
   editHb(p, { taskSizeEnforcement: 'warn' });
   task(p.project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [] })], { as: 'codex:rev', env: { HB_SESSION: 'r' } });
-  const ready = run(p.project, ['ready', 'DH-1', ...CHANNEL], { as: 'human:robert' });
+  const ready = run(p.project, ['ready', 'DH-1', ...CHANNEL], { as: 'human:owner' });
   assert.equal(ready.status, 0);
   assert.match(ready.stderr, /warning:.*checks.*split/);
   task(p.project, ['claim', 'DH-1'], { as: 'codex:w1' });

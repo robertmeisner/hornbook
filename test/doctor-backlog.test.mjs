@@ -34,7 +34,7 @@ test('doctor counts leaf tasks only and reports the parents (DH-44)', () => {
   task(project, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
   const file = path.join(root, 'legacy.md');
   fs.writeFileSync(file, '## DH-1: Parent\n\n## DH-2: Child one\n\n## DH-3: Child two\n');
-  task(project, ['migrate', file, '--stage', 'DH-1=IDEA', '--stage', 'DH-2=DONE', '--stage', 'DH-3=READY', '--po', 'human:robert', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
+  task(project, ['migrate', file, '--stage', 'DH-1=IDEA', '--stage', 'DH-2=DONE', '--stage', 'DH-3=READY', '--po', 'human:owner', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
   for (const id of ['DH-2', 'DH-3']) assert.equal(link(project, id, 'DH-1').status, 0);
   const report = doctor(project);
   assert.deepEqual(report.backlog.stages, { DONE: 1, READY: 1 });
@@ -145,7 +145,7 @@ test('doctor reports an unreadable task instead of healthy counts', () => {
 
  test('doctor reports each branch mismatch in JSON and text', () => {
   const { project } = setup(1);
-  task(project, ['set', 'integration', '"other"'], { as: 'human:robert' });
+  task(project, ['set', 'integration', '"other"'], { as: 'human:owner' });
   const report = doctor(project);
   assert.deepEqual(report.backlog.mismatches.map(({ task, field, actual, configured }) => [task, field, actual, configured]),
     [['DH-1', 'baseline', 'main', 'other'], ['DH-1', 'integration', 'main', 'other']]);

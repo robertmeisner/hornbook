@@ -9,8 +9,8 @@ labels:
   - compat-check
 dependencies: []
 ordinal: 6
-po: 'human:robert'
-owner: 'human:robert'
+po: 'human:owner'
+owner: 'human:owner'
 coordinator: 'claude:dh-coordinator'
 implementer: 'pool:agents'
 baseline: 'hb/task/DH-2'

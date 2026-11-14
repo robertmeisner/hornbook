@@ -93,7 +93,7 @@ function buildDecisions() {
   const file = taskPath(project, 'DH-2');
   fs.appendFileSync(file, '\n## Open Questions\n\n<!-- SECTION:HB_QUESTIONS:BEGIN -->\n- [ ] material: owner: pick the approach\n<!-- SECTION:HB_QUESTIONS:END -->\n');
   task(project, ['save', 'DH-2', '--json'], { as: 'claude:coord' });
-  task(project, ['delegate', '*', '--role', 'po', '--delegate', 'claude:deputy', '--channel', 'chat: you may approve'], { as: 'human:robert' });
+  task(project, ['delegate', '*', '--role', 'po', '--delegate', 'claude:deputy', '--channel', 'chat: you may approve'], { as: 'human:owner' });
   const head = git(project, 'rev-parse', 'origin/main');
   task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(tmp(), 'run.json', { run: 'run-1', head, verdict: 'passed' })], { as: 'codex:w1' });
   return p;
@@ -210,7 +210,7 @@ describe('hb task brief: the backlog part', () => {
   test('an IMPLEMENTING task with no active claim is claimed again, keeping the finished work', () => {
     // A finished release leaves the claim gone but the work held; that state cannot be built through claim and release,
     // which reset an unfinished task to READY, so the derived model is given here.
-    const task1 = { id: 'DH-1', meta: { ordinal: 1, integration: 'main', owner: 'human:robert', paths: [] }, sections: { questions: '' } };
+    const task1 = { id: 'DH-1', meta: { ordinal: 1, integration: 'main', owner: 'human:owner', paths: [] }, sections: { questions: '' } };
     const model = {
       now: NOW, commit: 'f'.repeat(40), hb: {}, receipts: new Map(), tasks: new Map([['DH-1', task1]]), children: new Map(),
       derived: (id) => ({ id, stage: 'IMPLEMENTING', condition: null, claim: null, released: { actor: { id: 'codex:w1' } }, gates: [], open: { code: [], task: [] }, children: [] }),
@@ -245,9 +245,9 @@ describe('hb task brief: the backlog part', () => {
     assert.equal(actions(v).get('DH-1'), 'verify: integrate into main and record verify');
     const p = fixtures.at('ACCEPTANCE');
     const a = briefJson(p.project);
-    assert.equal(actions(a).get('DH-1'), 'accept: human:robert runs hb task accept DH-1 or reject');
+    assert.equal(actions(a).get('DH-1'), 'accept: human:owner runs hb task accept DH-1 or reject');
     assert.deepEqual(a.claims, []);
-    assert.deepEqual(a.decisions, [{ task: 'DH-1', kind: 'acceptance', text: 'human:robert accepts or rejects' }]);
+    assert.deepEqual(a.decisions, [{ task: 'DH-1', kind: 'acceptance', text: 'human:owner accepts or rejects' }]);
   });
 
   test('decisions name an owner question, a missing PO approval and an acceptance; the delegations and runs receipts are listed', () => {
@@ -263,7 +263,7 @@ describe('hb task brief: the backlog part', () => {
     assert.equal(b.delegations[0].role, 'po');
     assert.equal(b.delegations[0].delegate, 'claude:deputy');
     assert.equal(b.delegations[0].scope, '*');
-    assert.equal(b.delegations[0].actor, 'human:robert');
+    assert.equal(b.delegations[0].actor, 'human:owner');
     assert.deepEqual(b.runs, [{ run: 'run-1', task: 'DH-1', type: 'run', verdict: 'passed', head: git(project, 'rev-parse', 'origin/main') }]);
     assert.match(b.text, /(?:^|\n)decisions\n {2}DH-1 po-approval: no PO approval for the current version\n {2}DH-2 owner-question: material: owner: pick the approach\n {4}settle: write the decision on the question's line in the task file under backlog\/tasks\/ in the backlog checkout, tick it and run hb task save DH-2 --as the owner or PO; no new version is made/);
   });
@@ -286,7 +286,7 @@ describe('hb task brief: the backlog part', () => {
     const { project } = setup(0);
     const md = path.join(tmp(), 'b.md');
     fs.writeFileSync(md, '# B\n\n## DH-1: Old\n\n- **Outcome:** x.\n');
-    task(project, ['migrate', md, '--stage', 'DH-1=DONE', '--po', 'human:robert', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
+    task(project, ['migrate', md, '--stage', 'DH-1=DONE', '--po', 'human:owner', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
     const b = briefJson(project);
     assert.equal(b.stages.DONE, 1);
     assert.deepEqual(b.next, []);
@@ -675,7 +675,7 @@ describe('hb brief: the session start hook and the printed rules', () => {
 
   test('claim and next refusals point at hb brief; other task errors do not', () => {
     const { project } = fixtures.ready();
-    const refused = run(project, ['claim', 'DH-1'], { as: 'human:robert' });
+    const refused = run(project, ['claim', 'DH-1'], { as: 'human:owner' });
     assert.equal(refused.status, 1);
     assert.equal(refused.stderr, 'task: DH-1: this task is for agents\n');
     const claimed = fixtures.claimed().project;

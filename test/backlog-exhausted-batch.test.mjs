@@ -17,7 +17,7 @@ const material = (findings) => findings.filter((f) => f.severity === 'blocker' |
 // Every round is a saved proposal with its two reviews and its merged findings, so the host's round check passes.
 function artifacts({ id, loadedVersion, proposal, rounds = 2, findings = () => [{ id: 'S1', severity: 'should', text: 'still open' }] }) {
   const dir = tmp();
-  writeJson(path.join(dir, 'task.json'), { id, version: loadedVersion, meta: { po: 'human:robert' } });
+  writeJson(path.join(dir, 'task.json'), { id, version: loadedVersion, meta: { po: 'human:owner' } });
   writeJson(path.join(dir, 'provenance.json'), { run: RUN, task: `Backlog task ${id}` });
   const version = taskVersion(parseTask(proposal));
   const nodes = [];
@@ -157,12 +157,12 @@ test('a run whose record carries any other problem applies no proposal, with or 
 test('a batch whose records disagree about the task refuses before anything is applied', () => {
   const p = fixtures.tasks(1);
   const { art, loaded, proposal } = built(p);
-  writeJson(path.join(art.dir, 'task.json'), { id: 'DH-2', version: loaded, meta: { po: 'human:robert' } });
+  writeJson(path.join(art.dir, 'task.json'), { id: 'DH-2', version: loaded, meta: { po: 'human:owner' } });
   const { batch, refusal } = buildBatch(record(art), { actor: 'claude:coord', artifacts: art.dir, status: {} });
   assert.equal(batch, null);
   assert.match(refusal, /cannot apply the groomed proposal for DH-1: task\.json names DH-2/);
   // The load line's own task id is part of the identity too, not only its version.
-  writeJson(path.join(art.dir, 'task.json'), { id: 'DH-1', version: loaded, meta: { po: 'human:robert' } });
+  writeJson(path.join(art.dir, 'task.json'), { id: 'DH-1', version: loaded, meta: { po: 'human:owner' } });
   const wrongLoad = record(art);
   wrongLoad.outputs.load = wrongLoad.outputs.load.replace(/^DH-1 /, 'DH-2 ');
   const other = buildBatch(wrongLoad, { actor: 'claude:coord', artifacts: art.dir, status: {} });
@@ -170,7 +170,7 @@ test('a batch whose records disagree about the task refuses before anything is a
   assert.match(other.refusal, /the load line names DH-2/);
   // A task.json version that does not begin with the load line refuses as well.
   const wrongVersion = record(art);
-  writeJson(path.join(art.dir, 'task.json'), { id: 'DH-1', version: 'd'.repeat(64), meta: { po: 'human:robert' } });
+  writeJson(path.join(art.dir, 'task.json'), { id: 'DH-1', version: 'd'.repeat(64), meta: { po: 'human:owner' } });
   const mismatch = buildBatch(wrongVersion, { actor: 'claude:coord', artifacts: art.dir, status: {} });
   assert.equal(mismatch.batch, null);
   assert.match(mismatch.refusal, new RegExp(`task\\.json's version ${'d'.repeat(64)} does not begin with the load line's ${loaded.slice(0, 12)}`));

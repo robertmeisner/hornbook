@@ -52,7 +52,7 @@ const confirm = (p, prop, as, { subject = 'task', digest = prop.digest, fail = f
 function toReview(p, findings) {
   const prop = propose(p, 'task', 'ready-run');
   confirm(p, prop, 'claude:coord');
-  task(p, ['ready', 'DH-1', '--channel', 'chat: "Publish READY"'], { as: 'human:robert' });
+  task(p, ['ready', 'DH-1', '--channel', 'chat: "Publish READY"'], { as: 'human:owner' });
   task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
   const base = status(p).batchBaseline;
   const head = commitOnTaskBranch(p, 'DH-1');
@@ -81,7 +81,7 @@ describe('harness-adjudicate confirmation', () => {
     assert.match(confirm(p, a, 'codex:d', { fail: true }), /not the coordinator/, 'only a human coordinator can delegate');
     task(p, ['pause', 'DH-1', '--reason', 'hold'], { as: 'claude:coord' });
     assert.match(confirm(p, a, 'claude:coord', { fail: true }), /paused/);
-    task(p, ['resume', 'DH-1', '--channel', 'chat: go'], { as: 'human:robert' });
+    task(p, ['resume', 'DH-1', '--channel', 'chat: go'], { as: 'human:owner' });
     // A new review of the task adds a finding: the earlier proposal is stale.
     grill(p, [{ id: 'F9', severity: 'blocker', text: 'c' }], 'claude:reviewer2');
     assert.match(confirm(p, a, 'claude:coord', { fail: true }), /stale.*F9 has no disposition/);
@@ -215,7 +215,7 @@ test('an owner-appointed coordinator confirms a code adjudication for another cl
   const proposal = propose(p, 'code', 'appointed-code');
   const actor = 'codex:appointed';
   assert.match(confirm(p, proposal, actor, { subject: 'code', fail: true }), /not the coordinator/);
-  task(p, ['delegate', 'DH-1', '--role', 'owner', '--delegate', actor, '--channel', 'chat: delegated'], { as: 'human:robert' });
+  task(p, ['delegate', 'DH-1', '--role', 'owner', '--delegate', actor, '--channel', 'chat: delegated'], { as: 'human:owner' });
   task(p, ['appoint-coordinator', 'DH-1', '--delegate', actor, '--channel', 'chat: appointed'], { as: actor });
   confirm(p, proposal, actor, { subject: 'code' });
   assert.equal(status(p).open.code.length, 0);

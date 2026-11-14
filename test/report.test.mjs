@@ -101,7 +101,7 @@ function buildReportFixture() {
     integrated: v1.integrated, integration: v1.integration, range: v1.range, reviewedHead: v1.reviewedHead,
     checks: [{ name: 'test', exitCode: 0, source: '123 tests, 120 pass' }], harness: { release: 'rel-ds' },
   })], { as: 'claude:coord' });
-  task(project, ['accept', 'DH-1', '--channel', 'chat: accepted'], { as: 'human:robert' });
+  task(project, ['accept', 'DH-1', '--channel', 'chat: accepted'], { as: 'human:owner' });
   task(project, ['release', 'DH-1', '--reason', 'accepted'], { as: 'codex:w1' });
 
   // DH-2, ACCEPTANCE, with a verify that names no test count.
@@ -236,7 +236,7 @@ test('done: a missing bound verify does not borrow other evidence', async () => 
 test('done: an acceptance whose verify names no count, newest acceptance first', async () => {
   const { project } = fixture();
   freeze(AT(6));
-  try { task(project, ['accept', 'DH-2', '--channel', 'chat: accepted'], { as: 'human:robert' }); } finally { mock.timers.reset(); }
+  try { task(project, ['accept', 'DH-2', '--channel', 'chat: accepted'], { as: 'human:owner' }); } finally { mock.timers.reset(); }
   const { done } = await panel(project);
   assert.deepEqual(done.map((d) => d.id), ['DH-2', 'DH-1']);
   // The verify was recorded before this project had an active release, so its harness says unknown.
@@ -255,7 +255,7 @@ test('done: a parsed count with no release names the release as not recorded', a
     checks: [{ name: 'test', exitCode: 0, source: '9 tests, 8 pass' }], harness: null,
   })], { as: 'claude:coord' });
   mock.timers.tick(1000);
-  task(project, ['accept', 'DH-2', '--channel', 'chat: accepted'], { as: 'human:robert' });
+  task(project, ['accept', 'DH-2', '--channel', 'chat: accepted'], { as: 'human:owner' });
   } finally { mock.timers.reset(); }
   const { done } = await panel(project);
   assert.deepEqual(done[0], { id: 'DH-2', outcome: 'accepted', result: '8/9 tests recorded in verify receipt, release used for verification: not recorded' });

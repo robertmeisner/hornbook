@@ -18,13 +18,13 @@ function mulberry32(a) {
 }
 
 const ACTORS = {
-  'human:robert': { kind: 'human', host: 'human', session: 's-po' }, 'claude:coord': { kind: 'agent', host: 'claude', session: 's-coord' },
+  'human:owner': { kind: 'human', host: 'human', session: 's-po' }, 'claude:coord': { kind: 'agent', host: 'claude', session: 's-coord' },
   'claude:reviewer': { kind: 'agent', host: 'claude', session: 's-rev' }, 'codex:w1': { kind: 'agent', host: 'codex', session: 's-w1' },
 };
 
 function taskText(id, { description, question }) {
   const meta = { id, title: id, status: 'REFINING', created_date: '2026-01-01', labels: [], dependencies: id === 'DH-2' ? ['DH-1'] : [], ordinal: Number(id.slice(3)),
-    po: 'human:robert', owner: 'human:robert', coordinator: 'claude:coord', implementer: 'pool:agents', baseline: 'main', integration: 'main', environment: 'local', paths: [`src/${id}`], permissions: 'none' };
+    po: 'human:owner', owner: 'human:owner', coordinator: 'claude:coord', implementer: 'pool:agents', baseline: 'main', integration: 'main', environment: 'local', paths: [`src/${id}`], permissions: 'none' };
   const item = (text) => [{ checked: false, text }];
   return renderTask(meta, { description, scope: 'The change.', excluded: 'Nothing else.', acceptance: item('It works'), dod: item('Tests pass'), plan: '1. Build it',
     questions: question ? '- [ ] material: is this right?' : '' });
@@ -81,7 +81,7 @@ function sequence(rand, label) {
       if (failing.into === 'REVIEW') return ['run'];
       if (failing.into === 'VERIFY') return /unadjudicated/.test(why) ? ['adjudicate', 'code', d.open.code] : ['review', []];
       if (failing.into === 'ACCEPTANCE') return ['verify'];
-      return ['accept', 'human:robert'];
+      return ['accept', 'human:owner'];
     };
     const disruptive = [['release'], ['release'], ['reject', pick(['REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE'])], ['scope'],
       ['accept', 'claude:coord'], ['verify'], ['review', [{ id: 'B1', severity: 'blocker', text: 'broken' }]], ['edit', { description: `Do ${id} v${n}.` }],
@@ -94,8 +94,8 @@ function sequence(rand, label) {
       case 'draft': return [kind, [receipt(id, 'draft', 'claude:coord', { taskVersion: V })]];
       case 'recheck': return [kind, [receipt(id, 'recheck', 'claude:reviewer', { subject: 'task', taskVersion: V, findings: [] })]];
       case 'adjudicate': return [kind, [receipt(id, 'adjudication', 'claude:coord', { subject: arg, dispositions: extra.map((e) => ({ receipt: e.receipt, finding: e.finding, disposition: pick(['accepted', 'rejected']) })) })]];
-      case 'approve': return [kind, [receipt(id, 'po-decision', 'human:robert', { outcome: 'approve', taskVersion: V, channel: 'c' })]];
-      case 'decline': return [kind, [receipt(id, 'po-decision', 'human:robert', { outcome: 'decline', taskVersion: V, channel: 'c' })]];
+      case 'approve': return [kind, [receipt(id, 'po-decision', 'human:owner', { outcome: 'approve', taskVersion: V, channel: 'c' })]];
+      case 'decline': return [kind, [receipt(id, 'po-decision', 'human:owner', { outcome: 'decline', taskVersion: V, channel: 'c' })]];
       case 'override': return [kind, [receipt(id, 'dependency-override', 'claude:coord', { dependency: 'DH-1', reason: 'r' })]];
       case 'claim': return [kind, [receipt(id, 'claim', 'codex:w1', { taskVersion: V, branch: `hb/task/${id}`, baseline: rand() < 0.3 ? `b${n}` : baseline, paths: [] })]];
       case 'run': return [kind, [receipt(id, 'run', 'codex:w1', { run: `r${n}`, head: `h${n}`, verdict: 'pass', claimant: 'codex:w1' })]];
@@ -104,8 +104,8 @@ function sequence(rand, label) {
       // The commands refuse these without a verify or a claim; the generator does too.
       case 'accept': return lastVerify ? [`accept:${arg}`, [receipt(id, 'owner-decision', arg, { outcome: 'accept', verify: lastVerify.file, channel: 'c' })]] : null;
       case 'release': return d.claim ? [kind, [receipt(id, 'release', 'claude:coord', { reason: 'r', released: d.claim.actor.id })]] : null;
-      case 'reject': return [kind, [receipt(id, 'owner-decision', 'human:robert', { outcome: 'reject', returnTo: arg, channel: 'c' })]];
-      case 'scope': return [kind, [receipt(id, 'scope-change', 'human:robert', { reason: 'r' })]];
+      case 'reject': return [kind, [receipt(id, 'owner-decision', 'human:owner', { outcome: 'reject', returnTo: arg, channel: 'c' })]];
+      case 'scope': return [kind, [receipt(id, 'scope-change', 'human:owner', { reason: 'r' })]];
       case 'edit': {
         content[id] = { ...content[id], ...arg };
         const text = taskText(id, content[id]);
@@ -205,7 +205,7 @@ test('a rejected review with an accepted finding can be reviewed and accepted ag
     task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(dir, 'review.json', { base, head, findings: [{ id: 'B1', severity: 'blocker', text: 'repair' }] })], { as: 'claude:reviewer' });
     const review = task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'review').at(-1).receipt;
     task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(dir, 'decision.json', { subject: 'code', dispositions: [{ receipt: review, finding: 'B1', disposition: 'accepted' }] })], { as: 'claude:coord' });
-    task(project, ['reject', 'DH-1', '--to', 'REVIEW', '--reason', 'review again', '--channel', 'test'], { as: 'human:robert' });
+    task(project, ['reject', 'DH-1', '--to', 'REVIEW', '--reason', 'review again', '--channel', 'test'], { as: 'human:owner' });
     return { ...fixture, base, review };
   };
   const recover = (project, base, review, head, cli) => {
@@ -237,7 +237,7 @@ test('a rejected review with an accepted finding can be reviewed and accepted ag
   git(project, 'push', '-q', 'origin', 'main');
   const integrated = git(project, 'rev-parse', 'HEAD');
   task(project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(dir, 'verify.json', { integrated, integration: 'main', range: { base, head: integrated }, reviewedHead: head, checks: [] })], { as: 'claude:coord' });
-  task(project, ['accept', 'DH-1', '--channel', 'test'], { as: 'human:robert' });
+  task(project, ['accept', 'DH-1', '--channel', 'test'], { as: 'human:owner' });
   assert.equal(status().stage, 'DONE');
 });
 
@@ -253,8 +253,8 @@ test('scope change discards coverage for an invalidated finding', () => {
   const head = commitOnTaskBranch(project, 'DH-1');
   task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(dir, 'scope-coverage.json', { subject: 'code', head, findings: [], coverage: [{ receipt: review, finding: 'B1', result: 'resolved' }] })], { as: 'claude:reviewer' });
   assert.equal(status().stage, 'VERIFY');
-  task(project, ['scope-change', 'DH-1', '--reason', 'changed', '--channel', 'test'], { as: 'human:robert' });
-  task(project, ['ready', 'DH-1', '--channel', 'test'], { as: 'human:robert' });
+  task(project, ['scope-change', 'DH-1', '--reason', 'changed', '--channel', 'test'], { as: 'human:owner' });
+  task(project, ['ready', 'DH-1', '--channel', 'test'], { as: 'human:owner' });
   task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
   const nextBase = status().batchBaseline;
   task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(dir, 'stale-coverage.json', { subject: 'code', head, findings: [], coverage: [{ receipt: review, finding: 'B1', result: 'resolved' }] })], { as: 'claude:reviewer' });
@@ -266,7 +266,7 @@ test('scope change discards coverage for an invalidated finding', () => {
   git(project, 'push', '-q', 'origin', 'main');
   const integrated = git(project, 'rev-parse', 'HEAD');
   task(project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(dir, 'scope-verify.json', { integrated, integration: 'main', range: { base: nextBase, head: integrated }, reviewedHead: head, checks: [] })], { as: 'claude:coord' });
-  task(project, ['accept', 'DH-1', '--channel', 'test'], { as: 'human:robert' });
+  task(project, ['accept', 'DH-1', '--channel', 'test'], { as: 'human:owner' });
   assert.equal(status().stage, 'DONE');
 });
 
@@ -295,7 +295,7 @@ test('blocked run and recheck without a range leave a route to DONE', () => {
   git(project, 'push', '-q', 'origin', 'main');
   const integrated = git(project, 'rev-parse', 'HEAD');
   task(project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(dir, 'blocked-verify.json', { integrated, integration: 'main', range: { base, head: integrated }, reviewedHead: head, checks: [] })], { as: 'claude:coord' });
-  task(project, ['accept', 'DH-1', '--channel', 'test'], { as: 'human:robert' });
+  task(project, ['accept', 'DH-1', '--channel', 'test'], { as: 'human:owner' });
   assert.equal(status().stage, 'DONE');
 });
 
@@ -304,10 +304,10 @@ test('rejection to REFINING can be delivered again', () => {
   const { project } = fixtures.claimed();
   const dir = tmp();
   advance(project, 'DH-1', 'DONE');
-  task(project, ['reject', 'DH-1', '--to', 'REFINING', '--reason', 'start again', '--channel', 'test'], { as: 'human:robert' });
+  task(project, ['reject', 'DH-1', '--to', 'REFINING', '--reason', 'start again', '--channel', 'test'], { as: 'human:owner' });
   task(project, ['record', 'DH-1', 'draft', '--file', writeJsonFile(dir, 'draft.json', {})], { as: 'claude:coord' });
   task(project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(dir, 'grill.json', { findings: [] })], { as: 'claude:reviewer' });
-  task(project, ['ready', 'DH-1', '--channel', 'test'], { as: 'human:robert' });
+  task(project, ['ready', 'DH-1', '--channel', 'test'], { as: 'human:owner' });
   task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
   commitOnTaskBranch(project, 'DH-1', 'src/reopened.txt');
   advance(project, 'DH-1', 'VERIFY');
@@ -321,6 +321,6 @@ test('rejection to REFINING can be delivered again', () => {
   task(project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(dir, 'v.json', { integrated, integration: 'main', range: { base: before.batchBaseline, head: integrated }, reviewedHead: head, checks: [] })], { as: 'claude:coord' });
   const after = task(project, ['status', 'DH-1', '--json']);
   assert.equal(after.stage, 'ACCEPTANCE', JSON.stringify(after.gates));
-  task(project, ['accept', 'DH-1', '--channel', 'test'], { as: 'human:robert' });
+  task(project, ['accept', 'DH-1', '--channel', 'test'], { as: 'human:owner' });
   assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'DONE');
 });

@@ -2,9 +2,9 @@
 
 ## Approval
 
-- Approved by: Robert, in chat on 2026-11-04 ("yes publish"), for candidates 3, 5 and 6. Candidate 7 is held until two review nits are fixed (DH-9 review run 962bc708, N1 and N2): its claim about the console message is inferred from source, not observed, and its `curl` reproduction does not URL-encode the project path.
+- Approved by: the owner, in chat on 2026-11-04 ("yes publish"), for candidates 3, 5 and 6. Candidate 7 is held until two review nits are fixed (DH-9 review run 962bc708, N1 and N2): its claim about the console message is inferred from source, not observed, and its `curl` reproduction does not URL-encode the project path.
 - Reviewed head: `42b7127ba39b79d05707cbba9cdbd823b3294062` (DH-9 review round 2, approve).
-- Account: `gh api user` reported login `robertmeisner`, id `946465`.
+- Account: `gh api user` reported the signed-in account.
 
 ## Published
 

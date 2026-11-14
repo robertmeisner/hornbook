@@ -5,7 +5,7 @@ import path from 'node:path';
 import { parseTask } from '../components/backlog/lib/format.mjs';
 import { fixtures, git, ledgerTip, run, task, taskPath } from './backlog-helpers.mjs';
 
-const actor = { as: 'human:robert' };
+const actor = { as: 'human:owner' };
 const meta = (project, id) => parseTask(fs.readFileSync(taskPath(project, id), 'utf8')).meta;
 
 test('branch configuration, creation and source failures', () => {

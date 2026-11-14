@@ -39,8 +39,8 @@ describe('regression guard', () => {
       advance(project, id, 'DONE');
     }
     const check = (res, note) => { assert.equal(res.status, 0, res.stderr); JSON.parse(res.stdout); assert.match(res.stderr, note); };
-    check(run(project, ['reject', 'DH-1', '--to', 'IMPLEMENTING', '--reason', 'no', '--channel', 'c', '--json'], { as: 'human:robert' }), /note: DH-1 moved from DONE to READY \(owner reject\)/);
-    check(run(project, ['scope-change', 'DH-2', '--reason', 'wider', '--channel', 'c', '--json'], { as: 'human:robert' }), /note: DH-2 moved from DONE to REFINING \(scope-change\)/);
+    check(run(project, ['reject', 'DH-1', '--to', 'IMPLEMENTING', '--reason', 'no', '--channel', 'c', '--json'], { as: 'human:owner' }), /note: DH-1 moved from DONE to READY \(owner reject\)/);
+    check(run(project, ['scope-change', 'DH-2', '--reason', 'wider', '--channel', 'c', '--json'], { as: 'human:owner' }), /note: DH-2 moved from DONE to REFINING \(scope-change\)/);
     const file = taskFile(project, 'DH-3');
     fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('Do DH-3.', 'Do DH-3 and more.'));
     check(run(project, ['save', 'DH-3', '--json'], { as: 'claude:coord' }), /note: DH-3 moved from DONE to REFINING \(new task version\)/);

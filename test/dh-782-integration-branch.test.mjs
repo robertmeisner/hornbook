@@ -51,7 +51,7 @@ test('init on an existing ledger leaves hb.json byte for byte as it was, whateve
 
 test('a missing integration is refused by new, new --batch and the groom preflight, and each names the fix that fits', () => {
   const { project, remote, root } = setup(1);
-  task(project, ['set', 'integration', 'release'], { as: 'human:robert' });
+  task(project, ['set', 'integration', 'release'], { as: 'human:owner' });
   const tip = ledgerTip(remote);
   const single = task(project, ['new', 'Never written'], { ...as, fail: true });
   hasFixes(single, 'release');
@@ -65,7 +65,7 @@ test('a missing integration is refused by new, new --batch and the groom preflig
   // The preflight of a groom for a task whose own integration is missing: no Archon process is involved at all.
   const file = taskPath(project, 'DH-1');
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^integration:.*$/m, 'integration: release'));
-  task(project, ['save', 'DH-1'], { as: 'human:robert' });
+  task(project, ['save', 'DH-1'], { as: 'human:owner' });
   writeJson(path.join(project, '.harness/releases/rel/release.json'), { id: 'rel', agents: [], skills: {}, components: {}, tools: {} });
   writeJson(path.join(project, '.harness/active.json'), { release: 'rel' });
   writeFile(path.join(project, '.archon/workflows/harness/harness-groom/harness-groom.yaml'), 'name: harness-groom\nnodes:\n  - id: gather\n    command: echo hi\n');

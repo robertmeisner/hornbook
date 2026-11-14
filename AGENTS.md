@@ -1,6 +1,6 @@
 # Hornbook project rules
 
-These are the rules for the Hornbook repository. The shipped policy (`components/policy/policy.md`) and the hb-delivery skill still apply; this file adds the rules specific to this project. `human:robert` is the owner and `claude:dh-coordinator` is the coordinator. Roles and delegations are set by the receipts on the backlog ledger, shown by `hb task history`; that ledger, not this summary, is the authority.
+These are the rules for the Hornbook repository. The shipped policy (`components/policy/policy.md`) and the hb-delivery skill still apply; this file adds the rules specific to this project. The owner is the human who holds `owner` and `po` on the backlog ledger, and `claude:dh-coordinator` is the coordinator. Roles and delegations are set by the receipts on the backlog ledger, shown by `hb task history`; that ledger, not this summary, is the authority.
 
 ## Workflows are mandatory
 
@@ -36,7 +36,7 @@ The coordinator may push and publish on GitHub itself: this repository, and upst
 
 ## Authority and decisions
 
-The coordinator makes design decisions and records the reasoning in the task. READY approval and acceptance follow the delegations recorded on the ledger (shown by `hb task history`), which stay the authority. Paid heavy benchmark runs, spend beyond recorded limits, and new authority or permissions are `human:robert`'s decision, asked with context as the shipped policy describes. Tracked by DH-38.
+The coordinator makes design decisions and records the reasoning in the task. READY approval and acceptance follow the delegations recorded on the ledger (shown by `hb task history`), which stay the authority. Paid heavy benchmark runs, spend beyond recorded limits, and new authority or permissions are the owner's decision, asked with context as the shipped policy describes. Tracked by DH-38.
 
 ## Editing a READY task
 
@@ -50,7 +50,7 @@ After a batch of workflow runs the coordinator regenerates `docs/costs.md` (time
 
 ## Optimisation log
 
-At least daily and after each batch of acceptances the coordinator runs `hb runs report`, compares it with the previous period, records changes worth acting on with evidence, proposes and tests adjustments, and measures each against the report before keeping it. Here the coordinator may change shipped workflows and components through tasks to make them faster. After each batch of acceptances the coordinator updates the optimisation log with `hb task optimise` and `--as claude:dh-coordinator`: each option the batch shows, with its evidence (wall time, suite time, review rounds, pass rate and cost from `docs/costs.md`); one or two unclear entries measured a day; entries below weight 0.25 re-tested or archived. An entry that becomes a binding rule moves into this file or a task, and is archived with that reason. A measurement that needs a paid run beyond the accepted work is asked of `human:robert` first. The rule is in the shipped hb-delivery skill's "Optimisation log" section, and the commands in docs/guide.md. Tracked by DH-145.
+At least daily and after each batch of acceptances the coordinator runs `hb runs report`, compares it with the previous period, records changes worth acting on with evidence, proposes and tests adjustments, and measures each against the report before keeping it. Here the coordinator may change shipped workflows and components through tasks to make them faster. After each batch of acceptances the coordinator updates the optimisation log with `hb task optimise` and `--as claude:dh-coordinator`: each option the batch shows, with its evidence (wall time, suite time, review rounds, pass rate and cost from `docs/costs.md`); one or two unclear entries measured a day; entries below weight 0.25 re-tested or archived. An entry that becomes a binding rule moves into this file or a task, and is archived with that reason. A measurement that needs a paid run beyond the accepted work is asked of the owner first. The rule is in the shipped hb-delivery skill's "Optimisation log" section, and the commands in docs/guide.md. Tracked by DH-145.
 
 ## Capturing a new rule
 

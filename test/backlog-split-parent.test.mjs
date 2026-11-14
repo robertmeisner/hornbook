@@ -25,11 +25,11 @@ test('a split parent that names its expected children is not approved READY and 
   // The actor the refusal restrains cannot lift it: from READY on only the PO or the coordinator changes the list.
   const lifted = expect(project, 'DH-1', '[]', 'codex:a');
   assert.equal(lifted.status, 1);
-  assert.match(lifted.stderr, /codex:a may not change expected_children of DH-1 at READY; only the coordinator \(claude:coord\), the PO \(human:robert\)/);
+  assert.match(lifted.stderr, /codex:a may not change expected_children of DH-1 at READY; only the coordinator \(claude:coord\), the PO \(human:owner\)/);
   assert.equal(claim().status, 1);
   // DH-2 declares its children before any approval: the PO decision is refused.
   assert.equal(expect(project, 'DH-2', "['DH-9']").status, 0);
-  const ready = run(project, ['ready', 'DH-2', '--channel', 'chat: "Publish READY"'], { as: 'human:robert' });
+  const ready = run(project, ['ready', 'DH-2', '--channel', 'chat: "Publish READY"'], { as: 'human:owner' });
   assert.equal(ready.status, 1);
   assert.match(ready.stderr, /DH-2 is a split parent that expects the children DH-9; create and decide those instead/);
   // The coordinator empties the list, and the task is ordinary work again.

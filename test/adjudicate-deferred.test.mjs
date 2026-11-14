@@ -52,7 +52,7 @@ const confirm = (p, prop, as, { subject = 'task', digest = prop.digest, fail = f
 function toReview(p, findings) {
   const prop = propose(p, 'task', 'ready-run');
   confirm(p, prop, 'claude:coord');
-  task(p, ['ready', 'DH-1', '--channel', 'chat: "Publish READY"'], { as: 'human:robert' });
+  task(p, ['ready', 'DH-1', '--channel', 'chat: "Publish READY"'], { as: 'human:owner' });
   task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
   const base = status(p).batchBaseline;
   const head = commitOnTaskBranch(p, 'DH-1');
@@ -66,7 +66,7 @@ describe('deferred findings', () => {
     const defer = (f) => ({ disposition: 'deferred', reason: 'needs the owner', evidence: [`evidence/${f.receipt}`] });
     grill(p, [{ id: 'F1', severity: 'blocker', text: 'a' }]);
     confirm(p, propose(p, 'task', 'defer-task', defer), 'claude:coord');
-    assert.match(task(p, ['ready', 'DH-1', '--channel', 'chat: go'], { as: 'human:robert', fail: true }), /DH-1 is not READY: unadjudicated material findings: .*#F1 \(deferred\)/);
+    assert.match(task(p, ['ready', 'DH-1', '--channel', 'chat: go'], { as: 'human:owner', fail: true }), /DH-1 is not READY: unadjudicated material findings: .*#F1 \(deferred\)/);
     assert.match(gate(p, 'DH-1', 'READY').reasons.join(), /unadjudicated material findings: .*#F1 \(deferred\)/);
     assert.equal(task(p, ['findings', 'DH-1', '--json']).findings.length, 1, 'a deferred finding is selected again');
     const head = toReview(p, [{ id: 'R1', severity: 'blocker', text: 'breaks' }]);

@@ -6,8 +6,8 @@ created_date: '2026-11-03 11:07'
 labels: []
 dependencies: []
 ordinal: 6
-po: 'human:robert'
-owner: 'human:robert'
+po: 'human:owner'
+owner: 'human:owner'
 coordinator: 'claude:dh-coordinator'
 implementer: 'pool:agents'
 baseline: 'hb/task/DH-2'

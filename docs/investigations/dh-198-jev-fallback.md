@@ -115,7 +115,7 @@ Read-only checks, run from the task worktree unless a path says otherwise:
 - `git show 4d8b773a:.harness/bin/lib/jev.mjs` and `git show 4d8b773a:.archon/workflows/harness/.shared/gate.mjs` give the snapshot line numbers quoted above; `git show 4d8b773a:.archon/workflows/harness/harness-adjudicate/harness-adjudicate.yaml` has `propose-jev` at `when: "$propose-jev.output == 'agent'"` (line 30) and `save-proposal-jev` at line 73.
 - `grep -n '190810ac\|f5bc8235' docs/costs.md` → no matches. The first per-run row is `e0494b46` at 2026-11-07 22:02 (line 386).
 - `head -1 .harness/friction.jsonl` (in the main checkout) → first entry `2026-11-07T22:27:07.000Z`.
-- `ls /home/user/.archon/workspaces/robertmeisner/hornbook/artifacts/runs/ | grep -E '^190810ac|^f5bc8235'` → no match; 1046 run directories exist.
+- `ls <archon-workspace>/artifacts/runs/ | grep -E '^190810ac|^f5bc8235'` → no match; 1046 run directories exist.
 
 ## Checks
 

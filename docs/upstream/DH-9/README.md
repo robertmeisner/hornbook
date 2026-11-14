@@ -4,7 +4,7 @@ This folder records how nine things we noticed in Archon and Backlog.md were che
 
 - Checked on 2026-11-04 on Windows 11 x64, Git Bash. Archon: latest release v0.13.2 (`b8d01782`, the harness version) and `dev` at `755cfad79ac8`. Backlog.md: latest release v1.55.3 (`0cf4fdbc`, the harness version) and `main` at `3a296c0f`.
 - Reproductions used official release binaries in scratch folders with fresh homes, never `~/.archon` or port 3090 (evidence.md "Setup" and "Isolation").
-- GitHub account check (read-only `gh auth status`, `gh api user`): login `robertmeisner`, user id `946465`, so publication is not blocked by the account. No-reply address `946465+robertmeisner@users.noreply.github.com` (for commits; no commit is proposed).
+- GitHub account check (read-only `gh auth status`, `gh api user`): the account is signed in, so publication is not blocked by the account. A no-reply address exists for commits; no commit is proposed.
 - Claim: `hb task status DH-9 --json` at the start of this run gave `claim.baseline` and `batchBaseline` `877efadf98eab9cdfb15f9882b04906a34b3a763`, the hb/task/DH-2 head on the local remote at claim time (checked with `git ls-remote` when the plan was made; hb/task/DH-2 has since moved to `1aeee129`), not `4b1907358b92`.
 - Files: evidence.md (per-candidate evidence), proposals.md (titles, searches, contribution rules), review.md (pre-publication checks), texts/ (exact issue bodies). publication.md is written by the coordinator at approval.
 

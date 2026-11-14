@@ -35,12 +35,12 @@ describe('backlog authority and pauses', () => {
     }
     assert.equal(receipts(), before);
     assert.equal(status(project, 'DH-1').condition, 'PAUSED', 'an agent, the coordinator agent and an unrelated person cannot resume');
-    task(project, ['resume', 'DH-1', '--channel', 'chat: go'], { as: 'human:robert' });
+    task(project, ['resume', 'DH-1', '--channel', 'chat: go'], { as: 'human:owner' });
     s = status(project, 'DH-1');
     assert.equal(s.condition, null);
-    // A delegation counts only from the role holder, here the PO human:robert.
+    // A delegation counts only from the role holder, here the PO human:owner.
     task(project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', 'claude:x', '--channel', 'x'], { as: 'human:mallory' });
-    task(project, ['delegate', '*', '--role', 'po', '--delegate', 'claude:deputy', '--channel', 'chat: you may approve'], { as: 'human:robert' });
+    task(project, ['delegate', '*', '--role', 'po', '--delegate', 'claude:deputy', '--channel', 'chat: you may approve'], { as: 'human:owner' });
     task(project, ['new', 'Second'], { as: 'claude:coord' });
     refine(project, 'DH-2', 'claude:coord');
     const t = tmp();
@@ -60,22 +60,22 @@ describe('backlog authority and pauses', () => {
     };
     task(project, ['pause', 'DH-1', '--reason', 'hold'], { as: 'claude:coord' });
     review();
-    assert.match(task(project, ['ready', 'DH-1', '--channel', 'chat: "Publish READY"'], { as: 'human:robert', fail: true }), /DH-1 is paused; a PO decision counts only after the task is resumed/);
-    assert.match(task(project, ['ready', 'DH-1', '--channel', 'chat: hold', '--decline'], { as: 'human:robert', fail: true }), /DH-1 is paused; a PO decision counts only after the task is resumed/);
+    assert.match(task(project, ['ready', 'DH-1', '--channel', 'chat: "Publish READY"'], { as: 'human:owner', fail: true }), /DH-1 is paused; a PO decision counts only after the task is resumed/);
+    assert.match(task(project, ['ready', 'DH-1', '--channel', 'chat: hold', '--decline'], { as: 'human:owner', fail: true }), /DH-1 is paused; a PO decision counts only after the task is resumed/);
     let s = status(project, 'DH-1');
     assert.equal(s.stage, 'REFINING');
     assert.ok(s.ignored.some((x) => /paused/.test(x.reason)));
-    task(project, ['resume', 'DH-1', '--channel', 'chat: go'], { as: 'human:robert' });
+    task(project, ['resume', 'DH-1', '--channel', 'chat: go'], { as: 'human:owner' });
     // The Grill and adjudication are recorded again after the resume; the newest Grill is the one adjudicated.
     review();
-    task(project, ['ready', 'DH-1', '--channel', 'chat: "Publish READY"'], { as: 'human:robert' });
+    task(project, ['ready', 'DH-1', '--channel', 'chat: "Publish READY"'], { as: 'human:owner' });
     s = status(project, 'DH-1');
     assert.equal(s.stage, 'READY');
   });
 
   test('a regrill scope change drops the Grill too', () => {
     const { project } = fixtures.ready();
-    task(project, ['scope-change', 'DH-1', '--reason', 'rethink', '--regrill', '--channel', 'x'], { as: 'human:robert' });
+    task(project, ['scope-change', 'DH-1', '--reason', 'rethink', '--regrill', '--channel', 'x'], { as: 'human:owner' });
     assert.match(gate(project, 'DH-1', 'READY').reasons.join(), /no grill receipt/);
   });
 
@@ -146,7 +146,7 @@ describe('backlog authority and pauses', () => {
 
     test('an owner-backed appointment still appears in coordinators', () => {
       const project = twoTasks();
-      task(project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', 'codex:deputy', '--channel', 'chat: delegated'], { as: 'human:robert' });
+      task(project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', 'codex:deputy', '--channel', 'chat: delegated'], { as: 'human:owner' });
       task(project, ['appoint-coordinator', 'DH-1', '--delegate', 'codex:deputy', '--channel', 'chat: appointed'], { as: 'codex:deputy' });
       assert.deepEqual(coordinators(project, 'DH-1'), ['codex:deputy']);
       assert.deepEqual(coordinators(project, 'DH-2'), []);
@@ -168,14 +168,14 @@ describe('backlog authority and pauses', () => {
       const project = twoTasks();
       assert.equal(delegate(project, 'DH-2', 'codex:x', 'claude:coord').effective, false, 'the agent holds the coordinator role of DH-2, but only a person delegates');
       refine(project, 'DH-2', 'claude:coord', { coordinator: 'codex:deputy' });
-      task(project, ['delegate', 'DH-2', '--role', 'owner', '--delegate', 'codex:deputy', '--channel', 'chat: delegated'], { as: 'human:robert' });
+      task(project, ['delegate', 'DH-2', '--role', 'owner', '--delegate', 'codex:deputy', '--channel', 'chat: delegated'], { as: 'human:owner' });
       task(project, ['appoint-coordinator', 'DH-2', '--delegate', 'codex:deputy', '--channel', 'chat: appointed'], { as: 'codex:deputy' });
       assert.deepEqual(coordinators(project, 'DH-2'), ['codex:deputy']);
     });
 
     test('the effect of a po or owner delegation is reported too', () => {
       const { project } = fixtures.tasks(1);
-      const r = task(project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', 'codex:x', '--channel', 'c', '--json'], { as: 'human:robert' });
+      const r = task(project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', 'codex:x', '--channel', 'c', '--json'], { as: 'human:owner' });
       assert.deepEqual([r.effective, r.tasks], [true, ['DH-1']]);
       const bad = task(project, ['delegate', 'DH-1', '--role', 'po', '--delegate', 'codex:x', '--channel', 'c', '--json'], { as: 'claude:coord' });
       assert.equal(bad.effective, false);

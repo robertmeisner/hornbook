@@ -8,7 +8,7 @@ import { preflightReport, preflightRun } from '../src/archon.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 import { ledgerTip, setup, task, taskPath } from './backlog-helpers.mjs';
 
-const PO = 'human:robert';
+const PO = 'human:owner';
 const CH = ['--channel', 'chat: "Publish READY"'];
 
 test('hb task ready on a task missing several fields refuses once, with a line and an example for each, and writes nothing', () => {

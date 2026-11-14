@@ -118,12 +118,12 @@ test('Archon\'s record names the launch actor: another authorized actor is refus
   const p = fixture();
   const run = await stopped(p);
   const before = originMain(p);
-  assert.equal(await refusal(check(p, run, 'human:robert')), 'wrong-actor');
+  assert.equal(await refusal(check(p, run, 'human:owner')), 'wrong-actor');
   assert.deepEqual([journal(p, run).refusal.code, journal(p, run).refusal.kind], ['wrong-actor', 'retry']);
   // The journal is an index: rewriting its actor does not change the message Archon recorded for the run.
   const file = path.join(p.project, '.harness/integration', `${run}.json`);
-  fs.writeFileSync(file, JSON.stringify({ ...journal(p, run), actor: 'human:robert' }, null, 2));
-  assert.equal(await refusal(check(p, run, 'human:robert')), 'run-mismatch');
+  fs.writeFileSync(file, JSON.stringify({ ...journal(p, run), actor: 'human:owner' }, null, 2));
+  assert.equal(await refusal(check(p, run, 'human:owner')), 'run-mismatch');
   assert.equal(originMain(p), before);
   assert.equal(verifies(p).length, 0);
 });

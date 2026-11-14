@@ -8,7 +8,7 @@ import { git, ledgerTip, refine, run, setup, task, taskPath, tmp, writeJsonFile 
 import { parseTask, renderTask, sha256 } from '../components/backlog/lib/format.mjs';
 
 const COORD = 'claude:coord';
-const PO = 'human:robert';
+const PO = 'human:owner';
 const hash32 = (bytes) => createHash('sha256').update(bytes).digest('hex').slice(0, 32);
 
 // The gate's split hash, written here independently of the command's helper: names in order, each by raw-byte hash.
@@ -167,11 +167,11 @@ test('split children keep the parent\'s owner when an agent splits; a person may
   const version = (id) => task(p.project, ['status', id, '--json']).version;
   const other = writeRun(p.project, 'DH-1', { version: version('DH-1'), owner: 'claude:other' });
   const before = ledgerTip(p.remote);
-  assert.match(task(p.project, ['split', 'DH-1', '--run', other.run], { as: COORD, fail: true }), /claude:coord may not change the owner of DH-3 \(human:robert\)/);
+  assert.match(task(p.project, ['split', 'DH-1', '--run', other.run], { as: COORD, fail: true }), /claude:coord may not change the owner of DH-3 \(human:owner\)/);
   assert.equal(ledgerTip(p.remote), before);
   task(p.project, ['split', 'DH-1', '--run', writeRun(p.project, 'DH-1', { version: version('DH-1') }).run], { as: COORD });
   task(p.project, ['split', 'DH-2', '--run', writeRun(p.project, 'DH-2', { version: version('DH-2'), owner: 'claude:other' }).run], { as: PO });
-  assert.deepEqual(['DH-3', 'DH-4', 'DH-5', 'DH-6'].map((id) => task(p.project, ['show', id, '--json']).meta.owner), ['human:robert', 'human:robert', 'claude:other', 'claude:other']);
+  assert.deepEqual(['DH-3', 'DH-4', 'DH-5', 'DH-6'].map((id) => task(p.project, ['show', id, '--json']).meta.owner), ['human:owner', 'human:owner', 'claude:other', 'claude:other']);
 });
 
 test('split refuses an ineligible run, changed evidence, a moved parent and an unauthorized actor, writing nothing', () => {

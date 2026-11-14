@@ -133,7 +133,7 @@ describe('hb brief: a project with no harness yet', () => {
     assert.match(form, /the person then imports a Markdown task list one time, as themselves/);
     // The placeholders are replaced; the ... stands for the further --stage pairs a multi-heading file needs.
     const args = runnable.split(' ').slice(2).map((token) => ({
-      '<file>': 'sample.md', '<ID>=<status>': 'XX-1=DONE', '<po>': 'human:robert', '<coordinator>': 'claude:coord', 'human:<name>': 'human:robert',
+      '<file>': 'sample.md', '<ID>=<status>': 'XX-1=DONE', '<po>': 'human:owner', '<coordinator>': 'claude:coord', 'human:<name>': 'human:owner',
     })[token] ?? token);
     const p = setup(0);
     writeInstallLedger(p.project);

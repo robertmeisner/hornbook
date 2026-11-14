@@ -6,7 +6,7 @@ import { makeProject, run, task, tmp, writeJsonFile, git } from './backlog-helpe
 
 // A valid manifest task: every required metadata field and section, an IDEA stage and legacy history.
 const item = (id, dependencies = []) => ({
-  meta: { id, title: `Work ${id}`, po: 'human:robert', owner: 'human:robert', coordinator: 'claude:coord', implementer: 'pool:agents', baseline: 'main', integration: 'main', environment: 'local', permissions: 'none', dependencies, paths: ['src'] },
+  meta: { id, title: `Work ${id}`, po: 'human:owner', owner: 'human:owner', coordinator: 'claude:coord', implementer: 'pool:agents', baseline: 'main', integration: 'main', environment: 'local', permissions: 'none', dependencies, paths: ['src'] },
   sections: { description: 'Outcome', scope: 'Scope', excluded: 'Excluded', plan: '1. Build', acceptance: [{ checked: false, text: 'Works' }], dod: [{ checked: false, text: 'Checked' }], notes: 'Original context' },
   legacyStage: 'IDEA', history: 'archive/backlog.md sha256:0123456789',
 });
@@ -167,7 +167,7 @@ test('migrate: an agent imports no agent owner and passes over no owner default,
   agentOwned.legacyStage = 'READY';
   const p = setup();
   assert.match(migrate(p, [agentOwned], { fail: true }), /claude:coord may not make claude:coord the owner of WP-0001: the owner is a person/);
-  task(p, ['migrate', '--manifest', manifest({ schema: 1, tasks: [agentOwned] })], { as: 'human:robert' });
+  task(p, ['migrate', '--manifest', manifest({ schema: 1, tasks: [agentOwned] })], { as: 'human:owner' });
   assert.equal(showOf(p, 'WP-0001').meta.owner, 'claude:coord');
 
   const q = setup();

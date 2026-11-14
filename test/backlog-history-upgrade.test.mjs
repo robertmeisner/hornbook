@@ -60,8 +60,8 @@ test('a reader with a point reader gets it and builds no past snapshot; an older
   // A ledger in which the appointee's adjudication needs the owner at an old commit.
   task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
   task(p, ['new', 'A task'], { as: 'claude:coord' });
-  refine(p, 'DH-1', 'human:robert', { owner: 'human:robert' });
-  task(p, ['delegate', '*', '--role', 'owner', '--delegate', APPOINTEE, '--channel', 'chat: delegated'], { as: 'human:robert' });
+  refine(p, 'DH-1', 'human:owner', { owner: 'human:owner' });
+  task(p, ['delegate', '*', '--role', 'owner', '--delegate', APPOINTEE, '--channel', 'chat: delegated'], { as: 'human:owner' });
   task(p, ['appoint-coordinator', '*', '--delegate', APPOINTEE, '--channel', 'chat: appointed'], { as: APPOINTEE });
   const file = path.join(tmp(), 'g.json');
   fs.writeFileSync(file, JSON.stringify({ findings: [{ id: 'F1', severity: 'blocker', text: 'tighten' }] }));

@@ -231,8 +231,8 @@ test('a project behind this hb: the 16 ledger decisions and the reads pass gate 
   const claimed = hb('task', 'claim', 'DH-1', '--as', 'codex:w1');
   assert.equal(claimed.status, 0, claimed.stderr);
   assert.notEqual(tipOf(remote), tip, 'task claim wrote a ledger commit');
-  const decline = hb('task', 'ready', 'DH-2', '--decline', '--channel', 'chat: "Not this one"', '--as', 'human:robert');
-  assert.match(decline.stderr, /^task: human:robert may not decide DH-2/, 'ready --decline reaches the task script, which answers on its own terms');
+  const decline = hb('task', 'ready', 'DH-2', '--decline', '--channel', 'chat: "Not this one"', '--as', 'human:owner');
+  assert.match(decline.stderr, /^task: human:owner may not decide DH-2/, 'ready --decline reaches the task script, which answers on its own terms');
   tip = tipOf(remote);
   for (const args of [['task', 'list'], ['task', 'show', 'DH-1'], ['task', 'status', 'DH-1']]) {
     const res = hb(...args);

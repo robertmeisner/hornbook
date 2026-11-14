@@ -145,9 +145,9 @@ test('the start screen gives the coordinator the foreground route, and an unname
   assert.match(coord, /\nload \(required for your role\): hb-guide, hb-coordinator, hb-implementer; also hb-delivery \(the stages and gates\); hb-batch/);
   const nobody = start(project).stdout;
   assert.match(nobody, /\nyou: not named yet\./);
-  assert.match(nobody, /\n {2}coordinator: claude:coord\n {2}po: human:robert\n {2}owner: human:robert\n {2}implementer: pool:agents\n/);
+  assert.match(nobody, /\n {2}coordinator: claude:coord\n {2}po: human:owner\n {2}owner: human:owner\n {2}implementer: pool:agents\n/);
   assert.match(nobody, /\nnext:\n {2}hb start --as <host>:<name>\n/);
-  const po = JSON.parse(run(project, ['start', '--as', 'human:robert', '--json']).stdout);
+  const po = JSON.parse(run(project, ['start', '--as', 'human:owner', '--json']).stdout);
   assert.deepEqual([po.next, po.roles.po, po.roles.owner], [null, 1, 1]);
 });
 
@@ -180,11 +180,11 @@ test('the start screen names hb-guide and the required skill of every role the a
   installSkills(p.project);
   const required = (project, as) => JSON.parse(run(project, ['start', '--as', as, '--json']).stdout).required;
   assert.deepEqual(required(p.project, 'claude:coord'), ['hb-guide', 'hb-coordinator']);
-  assert.deepEqual(required(p.project, 'human:robert'), ['hb-guide', 'hb-po']);
+  assert.deepEqual(required(p.project, 'human:owner'), ['hb-guide', 'hb-po']);
   assert.deepEqual(required(p.project, 'human:ann'), ['hb-guide', 'hb-owner']);
   assert.deepEqual(required(p.project, 'claude:solo'), ['hb-guide', 'hb-coordinator', 'hb-po', 'hb-owner']);
   assert.deepEqual(required(installSkills(fixtures.ready().project), 'codex:w1'), ['hb-guide', 'hb-implementer']);
-  const po = run(p.project, ['start', '--as', 'human:robert']).stdout;
+  const po = run(p.project, ['start', '--as', 'human:owner']).stdout;
   assert.match(po, /\nload \(required for your role\): hb-guide, hb-po;/);
   assert.match(po, /\nyour decisions as product owner: .*close what the project will not do \(hb task close\) and bring it back \(hb task reopen\)/);
 });
@@ -198,12 +198,12 @@ test('a role skill the project\'s release did not install is not named as requir
     return project;
   };
   const project = codexOnly(fixtures.ready().project);
-  const s = JSON.parse(run(project, ['start', '--as', 'human:robert', '--json']).stdout);
+  const s = JSON.parse(run(project, ['start', '--as', 'human:owner', '--json']).stdout);
   assert.deepEqual([s.required, s.missingSkills], [['hb-guide'], ['hb-po', 'hb-owner']]);
-  const out = run(project, ['start', '--as', 'human:robert']).stdout;
+  const out = run(project, ['start', '--as', 'human:owner']).stdout;
   assert.match(out, /\nload \(required for your role\): hb-guide; also /);
   assert.doesNotMatch(out.split('\n').find((l) => l.startsWith('load ')), /hb-po|hb-owner/);
-  assert.match(out, /\nthis project's release \S+ does not have hb-po, hb-owner yet: the coordinator \(claude:coord\) gets them with hb upgrade --bump patch; then run hb start --as human:robert again\n/);
+  assert.match(out, /\nthis project's release \S+ does not have hb-po, hb-owner yet: the coordinator \(claude:coord\) gets them with hb upgrade --bump patch; then run hb start --as human:owner again\n/);
   // An actor with no role is offered only the role skills the project has.
   assert.match(run(codexOnly(fixtures.tasks(0).project), ['start', '--as', 'claude:nobody']).stdout, /\nload: hb-guide first; once the person names your role, that role's skill: hb-coordinator \(hb-review/);
 });
@@ -389,13 +389,13 @@ test('hb task init asks who holds the roles only on a ledger with none; hb task 
   assert.match(roleless, /^created DH-1\nfile: backlog\/tasks\/[^\n]+\.md\n/);
   assert.ok(roleless.includes('hb task role-default coordinator=claude:coord po=claude:coord implementer=pool:agents --as claude:coord') && roleless.includes('hb task save DH-1 --as claude:coord'), roleless);
   assert.doesNotMatch(roleless, /--as human:/);
-  task(fresh, ['role-default', 'coordinator', 'claude:coord'], { as: 'human:robert' });
+  task(fresh, ['role-default', 'coordinator', 'claude:coord'], { as: 'human:owner' });
   assert.match(run(fresh, ['new', 'Another'], { as: 'claude:coord' }).stdout, /\nroles from the project's defaults: coordinator claude:coord\n/);
 });
 
 test('hb task who lists who holds each role on open tasks and by default', () => {
   const out = run(fixtures.ready().project, ['who']).stdout;
-  assert.match(out, /\nroles\n {2}po {11}on open tasks: human:robert; default for new tasks: none\n/);
+  assert.match(out, /\nroles\n {2}po {11}on open tasks: human:owner; default for new tasks: none\n/);
   assert.match(out, /\n {2}implementer {2}on open tasks: pool:agents; default for new tasks: none/);
   assert.ok(run(fixtures.tasks(0).project, ['who']).stdout.includes(`nobody holds a role yet. ${DEFAULT} hb start --as <host>:<name> prints the command that records it`));
 });
@@ -427,9 +427,9 @@ test('hb init ends with its next lines; hb doctor --pointer prints the block alo
 
 test('a product owner by delegation is shown as such, with the person who delegated', () => {
   const { project } = fixtures.ready();
-  task(project, ['delegate', 'DH-1', '--role', 'po', '--delegate', 'claude:deputy', '--channel', 'chat: "deputy decides"'], { as: 'human:robert' });
+  task(project, ['delegate', 'DH-1', '--role', 'po', '--delegate', 'claude:deputy', '--channel', 'chat: "deputy decides"'], { as: 'human:owner' });
   const out = start(project, 'claude:deputy').stdout;
-  assert.match(out, /\nyou: claude:deputy: [^\n]*product owner by delegation of human:robert/);
+  assert.match(out, /\nyou: claude:deputy: [^\n]*product owner by delegation of human:owner/);
   assert.doesNotMatch(out, /\nyou: claude:deputy: [^\n]*PO of/);
 });
 

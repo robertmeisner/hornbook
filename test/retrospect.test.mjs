@@ -592,8 +592,8 @@ test('a cause already filed or judged is reported without taking a claim', () =>
 
 test('evidence is scrubbed before it is stored, filed, drafted or judged: no secret, absolute path or e-mail address survives', () => {
   const p = project();
-  const dirty = 'checks failed: ghp_0123456789abcdefghijklmnop at C:\\Users\\user\\repo, password=hunter2 for 946465+robertmeisner@users.noreply.github.com\nsecond line';
-  const cause = 'the route came from /home/user/x with key sk-proj-AAAABBBBCCCCDDDD';
+  const dirty = 'checks failed: ghp_0123456789abcdefghijklmnop at C:\\Users\\alice\\repo, password=hunter2 for alice@example.invalid\nsecond line';
+  const cause = 'the route came from /home/alice/x with key sk-proj-AAAABBBBCCCCDDDD';
   const runs = ['a', 'b'].map((run) => {
     const r = record(p, run, { nodes: { 'final-gate': 'failed' }, outputs: { 'final-gate': dirty }, mode: 'always', file_to: 'both', jev: true });
     fs.mkdirSync(path.join(r.artifacts, 'jev'), { recursive: true });
@@ -605,7 +605,7 @@ test('evidence is scrubbed before it is stored, filed, drafted or judged: no sec
   const read = (dir) => fs.readdirSync(path.join(p, dir)).map((f) => fs.readFileSync(path.join(p, dir, f), 'utf8'));
   const friction = fs.readFileSync(path.join(p, '.harness/friction.jsonl'), 'utf8');
   const written = [friction, ...read('.harness/retrospective'), ...read('.harness/upstream'), ...runs.map((r) => fs.readFileSync(path.join(r.artifacts, 'retrospective.json'), 'utf8'))];
-  const sensitive = ['ghp_', 'C:\\Users', '/home/user', 'hunter2', '946465+robertmeisner@users.noreply.github.com', 'sk-proj-', 'AAAABBBB'];
+  const sensitive = ['ghp_', 'C:\\Users', '/home/alice', 'hunter2', 'alice@example.invalid', 'sk-proj-', 'AAAABBBB'];
   for (const text of written) assert.deepEqual(sensitive.filter((s) => text.includes(s)), [], text.slice(0, 300));
   assert.match(friction, /<secret>/);
   assert.match(friction, /<path>/);

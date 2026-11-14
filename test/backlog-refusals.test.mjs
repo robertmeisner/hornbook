@@ -11,7 +11,7 @@ import { ledgerTip, refine, run, setup, snapshot, task, taskPath, tmp, writeJson
 
 const CH = ['--channel', 'chat: "Publish READY"'];
 const grillBy = (project, id, findings = []) => task(project, ['record', id, 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings })], { as: 'codex:rev', env: { HB_SESSION: 'r' } });
-const approve = (project, id) => task(project, ['ready', id, ...CH], { as: 'human:robert' });
+const approve = (project, id) => task(project, ['ready', id, ...CH], { as: 'human:owner' });
 // A refusal exits 1 and says why on stderr; any other status fails the test.
 const refused = (project, args, opts) => { const res = run(project, args, opts); assert.equal(res.status, 1, res.stdout + res.stderr); return res.stderr; };
 // Edits a task's file before its first refine, so the save that refine makes records the edit in the same commit.
@@ -62,7 +62,7 @@ describe('backlog refusals', () => {
     const { project, remote } = ro;
     const tip = ledgerTip(remote);
     for (const extra of [[], ['--decline']]) {
-      assert.equal(refused(project, ['ready', 'DH-1', ...CH, ...extra], { as: 'claude:someone' }), 'task: claude:someone may not decide DH-1; only the PO (human:robert) or a delegate it recorded may\n');
+      assert.equal(refused(project, ['ready', 'DH-1', ...CH, ...extra], { as: 'claude:someone' }), 'task: claude:someone may not decide DH-1; only the PO (human:owner) or a delegate it recorded may\n');
     }
     assert.equal(ledgerTip(remote), tip);
   });
@@ -83,9 +83,9 @@ describe('backlog refusals', () => {
   test('an approval is refused with each unmet requirement while the task would not be READY, and the ledger does not move', () => {
     const { project, remote } = ro;
     const tip = ledgerTip(remote);
-    assert.equal(refused(project, ['ready', 'DH-1', ...CH], { as: 'human:robert' }), 'task: DH-1 is not READY: no grill receipt\n');
+    assert.equal(refused(project, ['ready', 'DH-1', ...CH], { as: 'human:owner' }), 'task: DH-1 is not READY: no grill receipt\n');
     // DH-7 has two requirements unmet by the approval: its Grill's material finding is open and the task changed after the Grill.
-    const two = refused(project, ['ready', 'DH-7', ...CH], { as: 'human:robert' });
+    const two = refused(project, ['ready', 'DH-7', ...CH], { as: 'human:owner' });
     assert.match(two, /^task: DH-7 is not READY: /);
     assert.match(two, /the current version differs from the grilled one and has no recheck/);
     assert.match(two, /unadjudicated material findings: .*#F1/);
@@ -100,7 +100,7 @@ describe('backlog refusals', () => {
       ['DH-4', 'DH-4 is a parent task; decide one of its children instead: DH-1'],
       ['DH-5', 'DH-5 is a parent task; decide one of its children instead: DH-6'],
     ]) {
-      for (const extra of [[], ['--decline']]) assert.equal(refused(project, ['ready', id, ...CH, ...extra], { as: 'human:robert' }), `task: ${msg}\n`, id);
+      for (const extra of [[], ['--decline']]) assert.equal(refused(project, ['ready', id, ...CH, ...extra], { as: 'human:owner' }), `task: ${msg}\n`, id);
     }
     assert.equal(ledgerTip(remote), tip);
   });
@@ -108,7 +108,7 @@ describe('backlog refusals', () => {
   test('next with nothing to claim exits 1, says so first, and gives one line per unfinished task that starts with its id', () => {
     const { project, remote } = ro;
     const tip = ledgerTip(remote);
-    const res = run(project, ['next'], { as: 'human:robert' });
+    const res = run(project, ['next'], { as: 'human:owner' });
     assert.equal(res.status, 1);
     const [head, ...details] = res.stderr.split('\n').filter(Boolean);
     assert.equal(head, 'no task is available for this actor');
@@ -123,7 +123,7 @@ describe('backlog refusals', () => {
       'DH-3': 'DH-3 paths overlap DH-9, claimed by codex:w2: src/shared/a.mjs (DH-3) and src/shared (DH-9)',
       'DH-4': 'DH-4 is a parent task; claim one of its children: DH-1',
       'DH-5': 'DH-5 is a parent task; claim one of its children: DH-6',
-      'DH-6': 'DH-6: human:robert does not match implementer codex:w9',
+      'DH-6': 'DH-6: human:owner does not match implementer codex:w9',
       'DH-7': /^DH-7 is REFINING, not READY: the current version differs from the grilled one and has no recheck, and 2 more$/,
       'DH-8': 'DH-8: dependency DH-1 is REFINING',
       'DH-9': /^DH-9 is claimed by codex:w2 since /,
@@ -142,8 +142,8 @@ describe('backlog refusals', () => {
     const { project } = setup(0);
     const md = path.join(tmp(), 'b.md');
     fs.writeFileSync(md, '# B\n\n## DH-1: Old\n\n- **Outcome:** x.\n');
-    task(project, ['migrate', md, '--stage', 'DH-1=DONE', '--po', 'human:robert', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
-    const res = run(project, ['next'], { as: 'human:robert' });
+    task(project, ['migrate', md, '--stage', 'DH-1=DONE', '--po', 'human:owner', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
+    const res = run(project, ['next'], { as: 'human:owner' });
     assert.equal(res.stderr, 'no task is available for this actor\nno unfinished task\ntask: hb brief shows the current claims, runs and next steps\n');
     const par = run(project, ['next', '--parallel', '1']);
     assert.deepEqual([par.status, par.stdout], [0, 'no task qualifies\n']);
@@ -162,14 +162,14 @@ describe('backlog refusals', () => {
 
   test('a claim refused for the implementer or for agents names its task', () => {
     const { project } = ro;
-    assert.equal(refused(project, ['claim', 'DH-6'], { as: 'human:robert' }), 'task: DH-6: human:robert does not match implementer codex:w9\n');
-    assert.equal(refused(project, ['claim', 'DH-10'], { as: 'human:robert' }), 'task: DH-10: this task is for agents\n');
+    assert.equal(refused(project, ['claim', 'DH-6'], { as: 'human:owner' }), 'task: DH-6: human:owner does not match implementer codex:w9\n');
+    assert.equal(refused(project, ['claim', 'DH-10'], { as: 'human:owner' }), 'task: DH-10: this task is for agents\n');
   });
 
   test('a PO decline is recorded whatever the requirements state; a later approval, once they are met, makes the task READY', () => {
     const { project } = fresh();
     // DH-1 has no Grill: the decline is recorded anyway.
-    task(project, ['ready', 'DH-1', '--channel', 'chat: no', '--decline'], { as: 'human:robert' });
+    task(project, ['ready', 'DH-1', '--channel', 'chat: no', '--decline'], { as: 'human:owner' });
     assert.deepEqual(task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'po-decision').map((r) => r.outcome), ['decline']);
     grillBy(project, 'DH-1');
     approve(project, 'DH-1');
@@ -179,7 +179,7 @@ describe('backlog refusals', () => {
   test('a delegate the PO recorded approves a task whose requirements are met, and it becomes READY', () => {
     const { project } = fresh();
     grillBy(project, 'DH-1');
-    task(project, ['delegate', '*', '--role', 'po', '--delegate', 'claude:deputy', '--channel', 'chat: you may approve'], { as: 'human:robert' });
+    task(project, ['delegate', '*', '--role', 'po', '--delegate', 'claude:deputy', '--channel', 'chat: you may approve'], { as: 'human:owner' });
     task(project, ['ready', 'DH-1', ...CH], { as: 'claude:deputy' });
     assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'READY');
   });
@@ -188,7 +188,7 @@ describe('backlog refusals', () => {
     // DH-9 is claimed (unrelated to the parent DH-5), so at parallel.max 1 the cap is full and DH-10, READY for agents with a
     // free path, is passed over only for the cap. The READY parent DH-5 keeps its claim refusal.
     const { project } = fresh();
-    task(project, ['set', 'parallel.max', '1'], { as: 'human:robert' });
+    task(project, ['set', 'parallel.max', '1'], { as: 'human:owner' });
     const res = run(project, ['next', '--parallel', '1']);
     assert.equal(res.status, 0, res.stderr);
     const [reason, ...lines] = res.stdout.trim().split('\n');
@@ -220,13 +220,13 @@ function memoryModel(specs) {
     order.set(name, { index: n++, commit: null });
   };
   for (const [id, s] of Object.entries(specs)) {
-    const meta = { id, title: id, status: 'IDEA', created_date: '2026-01-01', labels: [], dependencies: s.deps ?? [], ordinal: Number(id.slice(3)), po: 'human:robert', owner: 'human:robert', coordinator: 'claude:coord', implementer: 'pool:agents', baseline: 'main', integration: 'main', environment: 'local', permissions: 'none', paths: s.paths };
+    const meta = { id, title: id, status: 'IDEA', created_date: '2026-01-01', labels: [], dependencies: s.deps ?? [], ordinal: Number(id.slice(3)), po: 'human:owner', owner: 'human:owner', coordinator: 'claude:coord', implementer: 'pool:agents', baseline: 'main', integration: 'main', environment: 'local', permissions: 'none', paths: s.paths };
     const text = renderTask(meta, SECTIONS);
     files.set(`tasks/${taskFileName(id, id)}`, text);
     const V = taskVersion(parseTask(text));
     if (s.stage !== 'IDEA') add(id, 'draft', 'claude:coord', { taskVersion: V });
     if (s.stage === 'READY' || s.claim) add(id, 'grill', 'claude:reviewer', { taskVersion: V, findings: [] });
-    if (s.stage === 'READY') add(id, 'po-decision', 'human:robert', { outcome: 'approve', taskVersion: V, channel: 'c' });
+    if (s.stage === 'READY') add(id, 'po-decision', 'human:owner', { outcome: 'approve', taskVersion: V, channel: 'c' });
     if (s.claim) add(id, 'claim', s.claim, { taskVersion: V, branch: `hb/task/${id}`, baseline: 'abc', paths: s.paths });
     if (s.paused) add(id, 'checkpoint', 'claude:coord', { condition: 'PAUSED', reason: 'hold' });
   }
@@ -244,7 +244,7 @@ test('next names why each unfinished task was passed over, for a claim, a depend
     'DH-5': { stage: 'READY', paths: ['src/shared/a.mjs'] },
     'DH-10': { stage: 'IDEA', paths: ['src/dh-10'] },
   });
-  const lines = new Map(passedOver(model, actor('human:robert'), PARALLEL_DEFAULTS.exclusive).map((l) => [l.id, l.reason]));
+  const lines = new Map(passedOver(model, actor('human:owner'), PARALLEL_DEFAULTS.exclusive).map((l) => [l.id, l.reason]));
   assert.equal(lines.get('DH-1'), 'DH-1 is REFINING, not READY: no grill receipt');
   assert.match(lines.get('DH-2'), /^DH-2 is claimed by codex:w2 since /);
   assert.equal(lines.get('DH-4'), 'DH-4: dependency DH-1 is REFINING');
@@ -257,16 +257,16 @@ test('next names why each unfinished task was passed over, for a claim, a depend
 // gets a line, and at VERIFY it gets none.
 test('a task at VERIFY or later gets no line from passedOver', () => {
   const model = memoryModel({ 'DH-1': { stage: 'READY', paths: ['src/dh-1'] } });
-  assert.deepEqual(passedOver(model, actor('human:robert'), PARALLEL_DEFAULTS.exclusive).map((l) => l.id), ['DH-1']);
+  assert.deepEqual(passedOver(model, actor('human:owner'), PARALLEL_DEFAULTS.exclusive).map((l) => l.id), ['DH-1']);
   const derived = model.derived;
   model.derived = (id) => ({ ...derived(id), stage: 'VERIFY' });
-  assert.deepEqual(passedOver(model, actor('human:robert'), PARALLEL_DEFAULTS.exclusive), []);
+  assert.deepEqual(passedOver(model, actor('human:owner'), PARALLEL_DEFAULTS.exclusive), []);
 });
 
 // The predates case and a PO approval by someone else cannot be reached through the command: the stage guard refuses the
 // backward move and the approval is refused. So the gate reads them on a ledger built here, as backlog-parents.test.mjs does.
 const ID = 'DH-1';
-const TASK = renderTask({ id: ID, title: ID, status: 'IDEA', created_date: '2026-01-01', labels: [], dependencies: [], ordinal: 1, po: 'human:robert', owner: 'human:robert', coordinator: 'claude:coord', implementer: 'pool:agents', baseline: 'main', integration: 'main', environment: 'local', permissions: 'none', paths: ['src/dh-1'] }, SECTIONS);
+const TASK = renderTask({ id: ID, title: ID, status: 'IDEA', created_date: '2026-01-01', labels: [], dependencies: [], ordinal: 1, po: 'human:owner', owner: 'human:owner', coordinator: 'claude:coord', implementer: 'pool:agents', baseline: 'main', integration: 'main', environment: 'local', permissions: 'none', paths: ['src/dh-1'] }, SECTIONS);
 const V = taskVersion(parseTask(TASK));
 
 // The READY gate of the task on a ledger of receipts, given in order as [type, actor, fields].
@@ -287,11 +287,11 @@ test('a PO approval that predates the last adjudication, or that someone else ga
   const grill = ['grill', 'claude:reviewer', { taskVersion: V, findings: [] }];
   const adjudication = ['adjudication', 'claude:coord', { subject: 'task', dispositions: [] }];
   const approve = (who) => ['po-decision', who, { outcome: 'approve', taskVersion: V, channel: 'c' }];
-  const early = readyGate([draft, grill, approve('human:robert'), adjudication]);
+  const early = readyGate([draft, grill, approve('human:owner'), adjudication]);
   assert.equal(early.stage, 'REFINING');
   assert.match(early.reasons, /the PO approval predates the last adjudication/);
-  assert.equal(readyGate([draft, grill, approve('human:robert'), adjudication, approve('human:robert')]).stage, 'READY');
+  assert.equal(readyGate([draft, grill, approve('human:owner'), adjudication, approve('human:owner')]).stage, 'READY');
   const other = readyGate([draft, grill, adjudication, approve('claude:someone')]);
   assert.equal(other.stage, 'REFINING');
-  assert.match(other.reasons, /claude:someone is not the PO \(human:robert\) or a delegate/);
+  assert.match(other.reasons, /claude:someone is not the PO \(human:owner\) or a delegate/);
 });

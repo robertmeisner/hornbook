@@ -14,7 +14,7 @@ describe('backlog ready', () => {
     assert.match(gate(project, 'DH-1', 'READY').reasons.join(), /grill by the drafter/);
     task(project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(t, 'g2.json', { findings: [{ id: 'F2', severity: 'blocker', text: 'y' }] })], { as: 'codex:rev', env: { HB_SESSION: 'r1' } });
     // The PO's approval is refused while a material finding is open, and nothing is recorded.
-    assert.match(task(project, ['ready', 'DH-1', '--channel', 'early'], { as: 'human:robert', fail: true }), /DH-1 is not READY: unadjudicated material findings/);
+    assert.match(task(project, ['ready', 'DH-1', '--channel', 'early'], { as: 'human:owner', fail: true }), /DH-1 is not READY: unadjudicated material findings/);
     let reasons = gate(project, 'DH-1', 'READY').reasons.join();
     assert.match(reasons, /unadjudicated material findings/);
     const grills = task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'grill').map((r) => r.receipt);
@@ -22,9 +22,9 @@ describe('backlog ready', () => {
     reasons = gate(project, 'DH-1', 'READY').reasons.join();
     assert.doesNotMatch(reasons, /unadjudicated/);
     assert.match(reasons, /no PO approval/);
-    assert.match(task(project, ['ready', 'DH-1', '--channel', 'chat'], { as: 'claude:someone', fail: true }), /claude:someone may not decide DH-1; only the PO \(human:robert\) or a delegate it recorded may/);
+    assert.match(task(project, ['ready', 'DH-1', '--channel', 'chat'], { as: 'claude:someone', fail: true }), /claude:someone may not decide DH-1; only the PO \(human:owner\) or a delegate it recorded may/);
     assert.match(gate(project, 'DH-1', 'READY').reasons.join(), /no PO approval/);
-    task(project, ['ready', 'DH-1', '--channel', 'chat: "Publish READY"'], { as: 'human:robert' });
+    task(project, ['ready', 'DH-1', '--channel', 'chat: "Publish READY"'], { as: 'human:owner' });
     assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'READY');
   });
 
@@ -41,14 +41,14 @@ describe('backlog ready', () => {
     assert.ok(task(project, ['groom', 'DH-1', '--json']).findings.some((f) => f.rule === 'ready-invalidated'));
     task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(tmp(), 'r.json', { subject: 'task', findings: [] })], { as: 'codex:rev', env: { HB_SESSION: 'r2' } });
     assert.match(gate(project, 'DH-1', 'READY').reasons.join(), /the PO declined this version|no PO approval/);
-    task(project, ['ready', 'DH-1', '--channel', 'ok'], { as: 'human:robert' });
+    task(project, ['ready', 'DH-1', '--channel', 'ok'], { as: 'human:owner' });
     assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'READY');
   });
 
 
   test('a scope change drops READY but keeps the Grill', () => {
     const { project } = fixtures.ready();
-    task(project, ['scope-change', 'DH-1', '--reason', 'wider', '--channel', 'chat'], { as: 'human:robert' });
+    task(project, ['scope-change', 'DH-1', '--reason', 'wider', '--channel', 'chat'], { as: 'human:owner' });
     const reasons = gate(project, 'DH-1', 'READY').reasons.join();
     assert.doesNotMatch(reasons, /no grill/);
     assert.match(reasons, /no PO approval/);

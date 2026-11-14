@@ -39,7 +39,7 @@ describe('backlog path changes', () => {
       assert.equal(sha256(canonical(snapshot.values)), version);
     }
     // A second change starts from the first one's result; the PO may make it, and the task stays READY.
-    task(project, ['paths', 'DH-1', 'src/third.mjs'], { as: 'human:robert' });
+    task(project, ['paths', 'DH-1', 'src/third.mjs'], { as: 'human:owner' });
     const changes = pathChanges(project, 'DH-1');
     assert.equal(changes.length, 2);
     assert.equal(receiptOf(project, changes[1].receipt).from, after.version);
@@ -74,18 +74,18 @@ describe('backlog path changes', () => {
     const { project, remote } = fixtures.ready();
     const tip = ledgerTip(remote);
     assert.match(refused(project, ['paths', 'DH-1', 'src/x.mjs'], { as: 'codex:w1' }),
-      /^task: codex:w1 may not change the paths of DH-1; only the coordinator \(claude:coord\), the PO \(human:robert\) or a delegate they recorded may\n$/);
+      /^task: codex:w1 may not change the paths of DH-1; only the coordinator \(claude:coord\), the PO \(human:owner\) or a delegate they recorded may\n$/);
     assert.equal(ledgerTip(remote), tip);
-    task(project, ['delegate', '*', '--role', 'po', '--delegate', 'claude:deputy', '--channel', 'chat: paths'], { as: 'human:robert' });
+    task(project, ['delegate', '*', '--role', 'po', '--delegate', 'claude:deputy', '--channel', 'chat: paths'], { as: 'human:owner' });
     task(project, ['paths', 'DH-1', 'src/by-deputy.mjs'], { as: 'claude:deputy' });
     assert.equal(status(project, 'DH-1').stage, 'READY');
   });
 
   test('a fast-lane task keeps its lane, stage and claim across path changes', () => {
     const { project } = fixtures.tasks(1);
-    task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
+    task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:owner' });
     task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord' });
-    task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: 'human:robert' });
+    task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: 'human:owner' });
     assert.equal(status(project, 'DH-1').stage, 'READY');
     task(project, ['paths', 'DH-1', 'src/fast-a.mjs'], { as: 'claude:coord' });
     const ready = status(project, 'DH-1');
@@ -93,7 +93,7 @@ describe('backlog path changes', () => {
     assert.equal(ready.fastLane.selected, true);
     task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
     assert.equal(status(project, 'DH-1').stage, 'IMPLEMENTING');
-    task(project, ['paths', 'DH-1', 'src/fast-b.mjs'], { as: 'human:robert' });
+    task(project, ['paths', 'DH-1', 'src/fast-b.mjs'], { as: 'human:owner' });
     const claimed = status(project, 'DH-1');
     assert.equal(claimed.stage, 'IMPLEMENTING');
     assert.equal(claimed.fastLane.selected, true);
@@ -106,7 +106,7 @@ describe('backlog path changes', () => {
     task(project, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
     const md = path.join(root, 'legacy.md');
     fs.writeFileSync(md, '## DH-1: Legacy work\n\n- **Outcome:** it worked.\n');
-    task(project, ['migrate', md, '--stage', 'DH-1=READY', '--po', 'human:robert', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
+    task(project, ['migrate', md, '--stage', 'DH-1=READY', '--po', 'human:owner', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
     const before = status(project, 'DH-1');
     assert.equal(before.stage, 'READY');
     task(project, ['paths', 'DH-1', 'src/legacy.mjs'], { as: 'claude:coord' });
@@ -121,9 +121,9 @@ describe('backlog path changes', () => {
 
   test('a fast-lane task keeps its lane but must attest the diff again for the version a path change creates', () => {
     const { project } = fixtures.tasks(1);
-    task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
+    task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:owner' });
     task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord' });
-    task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: 'human:robert' });
+    task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: 'human:owner' });
     task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
     const head = commitOnTaskBranch(project, 'DH-1', 'docs/change.md');
     task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(tmp(), 'run.json', { run: 'example', head, verdict: 'pass', claimant: 'codex:w1', role: 'implementer' })], { as: 'codex:w1' });
@@ -139,7 +139,7 @@ describe('backlog path changes', () => {
     assert.equal(moved.fastLane.selected, true);
     assert.equal(moved.fastLane.eligible, false);
     const again = task(project, ['fast-lane-diff', 'DH-1', '--json']).digest;
-    task(project, ['fast-lane-diff', 'DH-1', '--attest', 'eligible', '--digest', again], { as: 'human:robert' });
+    task(project, ['fast-lane-diff', 'DH-1', '--attest', 'eligible', '--digest', again], { as: 'human:owner' });
     assert.equal(status(project, 'DH-1').fastLane.eligible, true);
   });
 
@@ -153,7 +153,7 @@ describe('backlog path changes', () => {
     assert.deepEqual(claimOf(project, 'DH-1').paths, ['src/step-1.mjs', 'src/step-2.mjs']);
     assert.deepEqual(task(project, ['path-ownership', 'DH-1', 'src/step-1.mjs', '--json']).paths.map(({ path, status: s }) => [path, s]), [['src/step-1.mjs', 'clear']]);
     const first = pathChanges(project, 'DH-1')[0];
-    task(project, ['paths', 'DH-1', 'src/step-3.mjs'], { as: 'human:robert' });
+    task(project, ['paths', 'DH-1', 'src/step-3.mjs'], { as: 'human:owner' });
     assert.equal(status(project, 'DH-1').stage, 'IMPLEMENTING');
     assert.deepEqual(claimOf(project, 'DH-1').paths, ['src/step-3.mjs']);
     const changes = pathChanges(project, 'DH-1');
@@ -200,7 +200,7 @@ describe('backlog path changes', () => {
     const other = clone(root, remote, `clone-${Date.now()}`);
     const first = task(project, ['paths', 'DH-1', 'src/from-one.mjs'], { as: 'claude:coord' });
     assert.match(first, /paths changed/);
-    task(other, ['paths', 'DH-1', 'src/from-two.mjs'], { as: 'human:robert' });
+    task(other, ['paths', 'DH-1', 'src/from-two.mjs'], { as: 'human:owner' });
     const changes = pathChanges(project, 'DH-1');
     assert.equal(changes.length, 2);
     assert.equal(receiptOf(project, changes[1].receipt).from, receiptOf(project, changes[0].receipt).to);
@@ -220,7 +220,7 @@ describe('backlog path changes', () => {
       child.stderr.on('data', (d) => { stderr += d; });
       child.on('close', (code) => resolve({ code, stdout, stderr }));
     });
-    const results = await Promise.all([change(['src/one.mjs'], 'claude:coord'), change(['src/two.mjs'], 'human:robert')]);
+    const results = await Promise.all([change(['src/one.mjs'], 'claude:coord'), change(['src/two.mjs'], 'human:owner')]);
     assert.deepEqual(results.map((r) => r.code), [0, 0], results.map((r) => r.stderr).join(''));
     const changes = pathChanges(project, 'DH-1');
     assert.equal(changes.length, 2);
@@ -240,7 +240,7 @@ const SECTIONS = { description: 'Do it.', scope: 'The change.', excluded: 'Nothi
 // leaves the old snapshot out; `actorId` is who wrote the path change.
 function continuityModel({ actorId = 'claude:coord', describeNext, snapshotOld = true, receiptPaths = ['src/new.mjs'] } = {}) {
   const meta = (paths) => ({ id: 'DH-1', title: 'DH-1', status: 'IDEA', created_date: '2026-01-01', labels: [], dependencies: [], ordinal: 1,
-    po: 'human:robert', owner: 'human:robert', coordinator: 'claude:coord', implementer: 'pool:agents', baseline: 'main', integration: 'main', environment: 'local', permissions: 'none', paths });
+    po: 'human:owner', owner: 'human:owner', coordinator: 'claude:coord', implementer: 'pool:agents', baseline: 'main', integration: 'main', environment: 'local', permissions: 'none', paths });
   const oldText = renderTask(meta(['src/old.mjs']), SECTIONS);
   const newText = renderTask(meta(['src/new.mjs']), { ...SECTIONS, ...(describeNext ? { description: describeNext } : {}) });
   const oldVersion = taskVersion(parseTask(oldText)), newVersion = taskVersion(parseTask(newText));
@@ -254,7 +254,7 @@ function continuityModel({ actorId = 'claude:coord', describeNext, snapshotOld =
   add('receipts/DH-1/00-draft.json', { type: 'draft', actor: actor('claude:coord'), taskVersion: oldVersion });
   add('receipts/DH-1/01-grill.json', { type: 'grill', actor: actor('claude:reviewer'), taskVersion: oldVersion, findings: [] });
   add('receipts/DH-1/02-adjudication.json', { type: 'adjudication', actor: actor('claude:coord'), subject: 'task', dispositions: [] });
-  add('receipts/DH-1/03-po.json', { type: 'po-decision', actor: actor('human:robert'), outcome: 'approve', taskVersion: oldVersion, channel: 'c' });
+  add('receipts/DH-1/03-po.json', { type: 'po-decision', actor: actor('human:owner'), outcome: 'approve', taskVersion: oldVersion, channel: 'c' });
   add('receipts/DH-1/04-claim.json', { type: 'claim', actor: actor('codex:w1'), taskVersion: oldVersion, branch: 'hb/task/DH-1', baseline: 'abc', paths: ['src/old.mjs'] });
   add('receipts/DH-1/05-path.json', { type: 'path-change', actor: actor(actorId), from: oldVersion, to: newVersion, paths: receiptPaths, attestation: 'paths-only' });
   if (snapshotOld) files.set(`versions/${oldVersion}.json`, JSON.stringify({ version: oldVersion, values: normativeValues(parseTask(oldText)) }));

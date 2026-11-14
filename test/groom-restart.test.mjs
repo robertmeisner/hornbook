@@ -127,7 +127,7 @@ test('an approved task carries its undecided findings for the reviewers, but non
   // Recorded at the approved version and named resolved by a reviewer of that version: open for no one now.
   record(p.project, [runReceipt(p.project, 'run-a', 'grill-structure-r1', 1, [{ id: 'S1', severity: 'blocker', text: 'settled' }])]);
   record(p.project, [{ ...runReceipt(p.project, 'run-a', 'grill-structure-r2', 2, []), rechecked: ['run:run-a:grill-structure-r1#S1'] }]);
-  task(p.project, ['ready', 'DH-1', '--channel', 'chat: approved'], { as: 'human:robert' });
+  task(p.project, ['ready', 'DH-1', '--channel', 'chat: approved'], { as: 'human:owner' });
   const art = path.join(tmp(), 'art');
   fs.mkdirSync(art);
   const res = gate(p.project, ['load-task', art, 'DH-1']);

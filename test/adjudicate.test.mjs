@@ -59,7 +59,7 @@ const confirm = (p, prop, as, { subject = 'task', digest = prop.digest, fail = f
 function toReview(p, findings) {
   const prop = propose(p, 'task', 'ready-run');
   confirm(p, prop, 'claude:coord');
-  task(p, ['ready', 'DH-1', '--channel', 'chat: "Publish READY"'], { as: 'human:robert' });
+  task(p, ['ready', 'DH-1', '--channel', 'chat: "Publish READY"'], { as: 'human:owner' });
   task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
   const base = status(p).batchBaseline;
   const head = commitOnTaskBranch(p, 'DH-1');

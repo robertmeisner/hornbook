@@ -8,8 +8,8 @@ created_date: '2026-11-05 09:32'
 labels: []
 dependencies: []
 ordinal: 96
-po: 'human:robert'
-owner: 'human:robert'
+po: 'human:owner'
+owner: 'human:owner'
 coordinator: 'claude:dh-coordinator'
 implementer: 'pool:agents'
 baseline: 'hb/task/DH-2'
@@ -114,7 +114,7 @@ Outcome:
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Jev facts read on 2026-11-05: C:/Users/user/AppData/Local/Jev/README.md, config.json, bin/jev.mjs, bin/text-entry.py, bin/image-entry.mjs, bin/images.mjs and the jev-skill package's jev.py (`validate_request`, `build_report`). config.json selects `jev-latest` for text and images; the entries accept a request `model` of `jev-latest` and replace it with the configured model, and the result's `model` is the resolved version (at least jev-1.14.0). Choice takes 2 to 255 labels; `needs_review` when probability < 0.8 or margin < 0.15; Noul is `selected` when max(p, 1-p) >= 0.8. A successful call prints `{mode, transport, model, jev_called, decisions: {<id>: {status, value, probability, margin}}}`; any failure prints `{"error":"Request failed validation or transport"}` and exits 1. Without `--live` the launcher validates locally, prints `{"status":"dry_run","jev_called":false,...}` and needs no key.
+Jev facts read on 2026-11-05: C:/Users/alice/AppData/Local/Jev/README.md, config.json, bin/jev.mjs, bin/text-entry.py, bin/image-entry.mjs, bin/images.mjs and the jev-skill package's jev.py (`validate_request`, `build_report`). config.json selects `jev-latest` for text and images; the entries accept a request `model` of `jev-latest` and replace it with the configured model, and the result's `model` is the resolved version (at least jev-1.14.0). Choice takes 2 to 255 labels; `needs_review` when probability < 0.8 or margin < 0.15; Noul is `selected` when max(p, 1-p) >= 0.8. A successful call prints `{mode, transport, model, jev_called, decisions: {<id>: {status, value, probability, margin}}}`; any failure prints `{"error":"Request failed validation or transport"}` and exits 1. Without `--live` the launcher validates locally, prints `{"status":"dry_run","jev_called":false,...}` and needs no key.
 
 Rules the stub enforces (from those validators):
 - Arguments: exactly `decide|decide-images <absolute path>` plus optional `--live`.

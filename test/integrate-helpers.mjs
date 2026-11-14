@@ -86,7 +86,7 @@ process.exit(!fs.existsSync(${JSON.stringify(delivery ? 'docs/change.md' : lines
   git(project, 'commit', '-qm', 'fixture release');
   git(project, 'push', '-q', 'origin', 'main');
   if (fastLane) {
-    task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
+    task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:owner' });
     task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: COORD });
   }
   makeReady(project, 'DH-1');

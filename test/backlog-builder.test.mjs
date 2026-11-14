@@ -398,9 +398,9 @@ test('session rules: each broken case fails the build, naming the workflow and t
 test('run recording: groom rounds become drafts, a Grill and rechecks; review files must match Archon nodes', async () => {
   const { buildBatch, reviewProblems } = await import('../src/archon.mjs');
   const art = fs.mkdtempSync(path.join(TEST_TMP, 'hb-art-'));
-  const task = '---\nid: DH-9\ntitle: x\nstatus: REFINING\npo: human:robert\nowner: human:robert\n---\n';
+  const task = '---\nid: DH-9\ntitle: x\nstatus: REFINING\npo: human:owner\nowner: human:owner\n---\n';
   const v = (n) => String(n).repeat(64);
-  writeJson(path.join(art, 'task.json'), { id: 'DH-9', version: v(0), meta: { po: 'human:robert' } });
+  writeJson(path.join(art, 'task.json'), { id: 'DH-9', version: v(0), meta: { po: 'human:owner' } });
   writeFile(path.join(art, 'provenance.json'), JSON.stringify({ run: 'run1', task: 'DH-9' }));
   const hash32 = (f) => createHash('sha256').update(fs.readFileSync(f)).digest('hex').slice(0, 32);
   const nodes = {};

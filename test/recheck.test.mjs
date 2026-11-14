@@ -429,7 +429,7 @@ describe('harness-recheck confirmation', () => {
     assert.equal(again.receipt, out.receipt);
     assert.equal(again.unchanged, true);
     assert.equal(tip(p), after);
-    assert.match(confirm(p, prop, 'human:robert', { fail: true }), /already confirmed .* different/);
+    assert.match(confirm(p, prop, 'human:owner', { fail: true }), /already confirmed .* different/);
   });
 
   test('confirmation refuses a bad digest, a non-coordinator, a paused task, a moved version and a changed disposition', () => {
@@ -443,7 +443,7 @@ describe('harness-recheck confirmation', () => {
     assert.match(confirm(p, prop, 'claude:coord', { subject: 'code', fail: true }), /the run captured DH-1 task/);
     task(p, ['pause', 'DH-1', '--reason', 'hold'], { as: 'claude:coord' });
     assert.match(confirm(p, prop, 'claude:coord', { fail: true }), /paused/);
-    task(p, ['resume', 'DH-1', '--channel', 'chat: go'], { as: 'human:robert' });
+    task(p, ['resume', 'DH-1', '--channel', 'chat: go'], { as: 'human:owner' });
 
     // A normative edit after the proposal moves the captured version.
     refine(p, 'DH-1', 'claude:coord', { description: 'Do DH-1 carefully.' });

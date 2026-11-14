@@ -1,10 +1,10 @@
 # DH-2 design: backlog management and grooming
 
-Version 4, 2026-11-03. Task: DH-2 in `docs/backlog.md`. PO and acceptance owner: Robert. Versions 1 to 3 were grilled and rechecked; the dispositions are at the end.
+Version 4, 2026-11-03. Task: DH-2 in `docs/backlog.md`. PO and acceptance owner: the owner. Versions 1 to 3 were grilled and rechecked; the dispositions are at the end.
 
 ## Requirements
 
-From Robert, 2026-11-03:
+From the owner, 2026-11-03:
 
 - The harness cannot work without proper backlog management and grooming.
 - It works the same in Claude Code and Codex, and later in other tools.
@@ -412,7 +412,7 @@ On the base branch, `docs/backlog.md` becomes a pointer.
 - A board UI.
 - Offline writes.
 - DH-3 to DH-5 content.
-- Changes to Robert's global files.
+- Changes to the owner's global files.
 
 ## Review record
 

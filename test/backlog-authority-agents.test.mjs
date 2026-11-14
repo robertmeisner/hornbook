@@ -15,7 +15,7 @@ describe('backlog authority and pauses', () => {
     task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
     assert.equal(task(project, ['next', '--json'], { as: 'codex:w1' }).id, 'DH-2');
     const t = tmp();
-    const forged = { receipts: [{ task: 'DH-1', type: 'owner-decision', outcome: 'reject', returnTo: 'REFINING', channel: 'x', actor: { kind: 'human', id: 'human:robert', host: 'human', model: 'none', session: 's' }, role: 'owner', run: 'r', node: 'n' }] };
+    const forged = { receipts: [{ task: 'DH-1', type: 'owner-decision', outcome: 'reject', returnTo: 'REFINING', channel: 'x', actor: { kind: 'human', id: 'human:owner', host: 'human', model: 'none', session: 's' }, role: 'owner', run: 'r', node: 'n' }] };
     assert.match(task(project, ['record-batch', '--file', writeJsonFile(t, 'f.json', forged)], { as: 'codex:evil', fail: true }), /does not write owner-decision/);
     const fake = { receipts: [{ task: 'DH-1', type: 'grill', taskVersion: 'x', findings: [], actor: { kind: 'workflow-node', id: 'archon:other:grill', host: 'codex', model: 'm', session: 's' }, role: 'reviewer', run: 'r1', node: 'grill-r1' }] };
     assert.match(task(project, ['record-batch', '--file', writeJsonFile(t, 'g.json', fake)], { as: 'claude:coord', fail: true }), /must name actor archon:r1:grill-r1/);

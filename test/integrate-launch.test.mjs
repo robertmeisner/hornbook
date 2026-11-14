@@ -35,7 +35,7 @@ function project(integration = ALLOW) {
 process.stdout.write(JSON.stringify(JSON.parse(fs.readFileSync(new URL('../stub.json', import.meta.url), 'utf8'))[process.argv[2]]));
 `);
   const head = 'b'.repeat(40);
-  const show = { ledger: 'c'.repeat(40), id: 'DH-9', version: 'v1', meta: { coordinator: COORD, po: 'human:robert', integration: 'main' },
+  const show = { ledger: 'c'.repeat(40), id: 'DH-9', version: 'v1', meta: { coordinator: COORD, po: 'human:owner', integration: 'main' },
     derived: { stage: 'VERIFY', claim: { baseline: target }, released: null, batchBaseline: target, reviewedHead: head, inputs: { taskBranch: head } } };
   const stub = (change = (s) => s) => fs.writeFileSync(path.join(dir, '.harness/stub.json'), JSON.stringify({ show: change(structuredClone(show)) }));
   stub();
@@ -53,7 +53,7 @@ test('launch refuses every missing authority or task condition by name and start
     ['implementer', {}, { actor: 'codex:w1' }, 'not-authorized'],
     ['pool actor', (s) => { s.meta.coordinator = 'pool:agents'; return s; }, { actor: 'pool:agents' }, 'not-authorized'],
     ['absent roles', (s) => { s.meta.coordinator = ''; s.meta.po = ''; return s; }, {}, 'not-authorized'],
-    ['unnamed actor', {}, { actor: 'robert' }, 'not-authorized'],
+    ['unnamed actor', {}, { actor: 'alice' }, 'not-authorized'],
     ['no task', {}, { task: '' }, 'no-task'],
     ['--no-worktree', {}, { noWorktree: true }, 'no-worktree'],
     ['unattested fast lane', (s) => { s.derived.fastLane = { selected: true, eligible: false, reason: 'diff attestation missing or stale' }; return s; }, {}, 'fast-lane-ineligible'],
@@ -73,7 +73,7 @@ test('launch refuses every missing authority or task condition by name and start
   p.stub();
   // The PO may launch too, and another task's or a finished Archon run does not block.
   const runs = () => ({ runs: [{ id: 'r1', workflow_name: 'harness-integrate', status: 'running', user_message: 'DH-10 target=x' }, { id: 'r2', workflow_name: 'harness-integrate', status: 'completed', user_message: 'DH-9 target=x' }] });
-  assert.equal(launch(p, { actor: 'human:robert', listRuns: runs }).actor, 'human:robert');
+  assert.equal(launch(p, { actor: 'human:owner', listRuns: runs }).actor, 'human:owner');
 });
 
 test('launch pins the task, target, release and checks in a journal and a base branch before any run', () => {

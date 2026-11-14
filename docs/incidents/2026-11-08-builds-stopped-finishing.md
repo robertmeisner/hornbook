@@ -1,7 +1,7 @@
 # Incident 2026-11-08: builds stopped finishing
 
 **Status:** mitigated in hornbook-0.12.53 to 0.12.57; follow-ups open (see the end).
-**Owner:** human:robert. **Coordinator:** claude:dh-coordinator.
+**Owner:** human:owner. **Coordinator:** claude:dh-coordinator.
 
 ## Summary
 

@@ -9,9 +9,9 @@ no Archon code was run.
 
 - Issue: [coleam00/Archon#5408 — "Console run view: show each node's model, provider and effort, and
   per-model totals"](https://github.com/coleam00/Archon/issues/5408)
-- State at check time (2026-11-10): `OPEN`, opened 2026-11-07T18:28:19Z by `robertmeisner`, no comments,
+- State at check time (2026-11-10): `OPEN`, opened 2026-11-07T18:28:19Z by the owner's account, no comments,
   no labels.
-- Approval: DH-193 Implementation Notes (backlog ledger `hb/backlog`, task DH-193) record that Robert
+- Approval: DH-193 Implementation Notes (backlog ledger `hb/backlog`, task DH-193) record that the owner
   approved filing the draft in chat with "Yes, file it" on 2026-11-07, after being told the draft would be
   trimmed to what is missing if the current UI already showed some of it. The chat transcript is not in
   this repository; the task ledger is the approval record.
@@ -94,7 +94,7 @@ behaviour the issue proposes to change.
 
 ## Verification
 
-- Issue existence, state and text: `gh issue view 5408 --repo coleam00/Archon --json number,title,state,url,body,labels,author,createdAt,updatedAt` printed the title, `OPEN`, author `robertmeisner` and creation time above; the body matches the Problem, Proposal, Acceptance and Related sections quoted here.
+- Issue existence, state and text: `gh issue view 5408 --repo coleam00/Archon --json number,title,state,url,body,labels,author,createdAt,updatedAt` printed the title, `OPEN`, the owner's account as author and creation time above; the body matches the Problem, Proposal, Acceptance and Related sections quoted here.
 - No project references: `gh issue view 5408 --repo coleam00/Archon --json title,body,comments --jq '[.title, .body, (.comments[].body)] | join("\n")' | grep -inE 'hornbook|\bhb\b|dev-harness|harness'` found no match (grep exit 1); the issue has 0 comments. No discrepancy, nothing edited.
 - Related issues: `gh issue view 5343 --repo coleam00/Archon --json number,title,state,url,body,author,createdAt` returned `OPEN`; `gh issue view 2801` with the same fields returned `CLOSED`. Their bodies are quoted above.
 - Inspected version: `git ls-remote https://github.com/coleam00/Archon refs/heads/main refs/tags/v0.14.0`

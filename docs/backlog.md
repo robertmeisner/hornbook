@@ -4,7 +4,7 @@ This is the project's one authoritative task record.
 
 ## Order
 
-Confirmed by Robert on 2026-11-03. Backlog management comes first because the requester stated that the harness cannot work without it, and the other tasks should be groomed and tracked through it.
+Confirmed by the owner on 2026-11-03. Backlog management comes first because the requester stated that the harness cannot work without it, and the other tasks should be groomed and tracked through it.
 
 1. DH-2 Backlog management and grooming
 2. DH-3 Same harness on every host
@@ -16,7 +16,7 @@ Confirmed by Robert on 2026-11-03. Backlog management comes first because the re
 - **State:** IMPLEMENTING on branch `hb/task/DH-2` from `main` at `6edf808`. Next action: coordinator implements batch 1.
 - **Owner decision after the batch review, 2026-11-03:** the PO approves groomed tasks outside Archon, with `hb task ready` or in chat with his words recorded. Archon cannot record who clicked an approval, and the coordinator's adjudication must come before the PO's decision. `harness-groom` therefore ends once the task is refined and reviewed, with no approval node. Criterion 5 changes accordingly: a real groom run records the drafts, the Grill of round 1 and the rechecks of later rounds. The coordinator then adjudicates, and the PO decides.
 - **Owner requirement during implementation, 2026-11-03:** workflows recur, as loops with limits. `harness-groom` repeats draft, Grill and synthesis until no material findings remain or the limit is hit. `harness-task` repeats review, fix and recheck until approval or the limit. Hitting a limit blocks the run. This changes the shape of the two workflows inside DH-2's existing scope; the batch review covers it.
-- **READY, 2026-11-03.** Robert, as PO, published READY for design v4 as recorded at `6edf808`. His words in the Claude Code chat: "Publish READY".
+- **READY, 2026-11-03.** The owner, as PO, published READY for design v4 as recorded at `6edf808`. The owner's words in the Claude Code chat: "Publish READY".
 - **Design:** `docs/designs/DH-2-backlog.md` v4, final at the commit that records this line. Its acceptance criteria 1 to 12 are this task's acceptance criteria.
 - **Baseline:** `main` at `9b8c752`.
 - **Integration and environment:** `main` of this repository, pushed to its local bare remote. The environment is this Windows 11 machine with Node 24, git 2.56, Archon 0.13.2, Codex CLI and Claude Code.
@@ -46,11 +46,11 @@ Confirmed by Robert on 2026-11-03. Backlog management comes first because the re
   3. **Delivery component.** The `hb-delivery` skill on Claude and Codex, and the policy update.
   4. **Migration and evidence.** Migrating this repository; parity and repeatability sessions; the Backlog.md compatibility check; the real `harness-groom` and `harness-task` runs; the multi-agent race tests.
 
-  An independent batch review covers the whole batch, then integration is verified on the final commit and the result goes to Robert for acceptance.
+  An independent batch review covers the whole batch, then integration is verified on the final commit and the result goes to the owner for acceptance.
 - **Evidence producers:** the coordinator runs the tests and the real runs. The reviewers produce the batch review and the rules-fidelity check (criterion 10).
 - **Owner decisions, later on 2026-11-03:** Archon workflow nodes on the configured provider count as independent reviewers. Added requirement: several agents work the backlog at once, take tasks, and who took what is visible.
 - **Owner decisions, 2026-11-03:** order as above; one file per task; migrate this file into the new store; the harness ships its own delivery rules. Added requirement: the harness stays easy to extend.
-- **PO / acceptance owner:** Robert. **Coordinator:** Claude Code session in this repository.
+- **PO / acceptance owner:** the owner. **Coordinator:** Claude Code session in this repository.
 - **Outcome:** every project using the harness has one authoritative backlog that agents on any supported host groom and move through managed-delivery states, with the gates checked by the harness instead of by agent memory.
 - **Draft scope:**
   - A backlog component with a task store. Default store: plain files in the project. The existing project store stays authoritative where one exists; `hb` reads and writes it through a store adapter.
@@ -72,9 +72,9 @@ Confirmed by Robert on 2026-11-03. Backlog management comes first because the re
 
 ## DH-4: Harness eval
 
-- **State:** IDEA. Paid runs BLOCKED on a run cap from Robert.
+- **State:** IDEA. Paid runs BLOCKED on a run cap from the owner.
 - **Outcome:** each candidate release is measured against the active release and against no harness, and activation is blocked when it degrades.
-- **Requirement from Robert, 2026-11-03:** be prepared to update external dependencies such as Archon and release new versions safely. Add behaviour probes for every Archon behaviour the harness relies on to `hb validate`, so a new Archon that passes its own validator but changes behaviour blocks the candidate. The behaviours are output quoting, `wait` approvals, loop limits and trigger rules.
+- **Requirement from the owner, 2026-11-03:** be prepared to update external dependencies such as Archon and release new versions safely. Add behaviour probes for every Archon behaviour the harness relies on to `hb validate`, so a new Archon that passes its own validator but changes behaviour blocks the candidate. The behaviours are output quoting, `wait` approvals, loop limits and trigger rules.
 - **Draft scope:** free deterministic checks on every build; a fixed task set in disposable repositories with hidden tests; arms for no harness, active, candidate and one-component-off ablations; metrics for pass rate, tokens, cost where reported, time, large whole-file reads and gate compliance; repeatability measured as the same stages, gate verdicts and outcome across repeated runs; parity measured as the same result on each host; `hb eval compare` with thresholds as a release gate. `claude plugin eval` covers single Claude plugins.
 
 ## DH-5: Full Elephant-Goldfish workflow
@@ -85,9 +85,9 @@ Confirmed by Robert on 2026-11-03. Backlog management comes first because the re
 
 ## DH-1: Modular AI harness builder, self-hosted
 
-- **State:** DONE. Accepted by Robert on 2026-11-03: builder 0.7.1 with active harness 0.10.1, as is.
+- **State:** DONE. Accepted by the owner on 2026-11-03: builder 0.7.1 with active harness 0.10.1, as is.
 - **Outcome:** `hb` builds versioned harnesses from remote and local components, installs them additively into any project, and develops itself under an installed release.
-- **PO / acceptance owner:** Robert (requester; no other PO or delegation was appointed).
+- **PO / acceptance owner:** the owner (requester; no other PO or delegation was appointed).
 - **Implementation / integration:** Claude Code coordinating session, this repository.
 - **Baseline:** empty directory, `requirements.md` of 0 bytes, no git history.
 - **Scope:** sections 1 to 11 of the request, plus: never overwrite `AGENTS.md`; projects can extend the harness; own tools inspired by upstream are allowed where upstream cannot run.
@@ -146,6 +146,6 @@ Batch C's run `8b2d769c` was blocked on one narrow new issue, which the coordina
 
 **Integration.** Commit `18ac42f` on `main`, pushed to the local bare remote only. Harness 0.10.1 active, built from builder 0.7.1 at `13d5c47`. Selftest under it: `4902382d` passed, `c0d3b914` and `29153ff8` blocked as intended.
 
-**Acceptance, 2026-11-03, DH-1.** Robert (acceptance owner) accepted builder 0.7.1 with active harness 0.10.1 as is, including the accepted limits in R4, R5 and `docs/evidence.md`. Open user-side steps, not part of DH-1: `claude auth login` for Archon's Claude provider, the Claude Code workspace trust dialog, Codex project trust and `/hooks` review.
+**Acceptance, 2026-11-03, DH-1.** The owner (acceptance owner) accepted builder 0.7.1 with active harness 0.10.1 as is, including the accepted limits in R4, R5 and `docs/evidence.md`. Open user-side steps, not part of DH-1: `claude auth login` for Archon's Claude provider, the Claude Code workspace trust dialog, Codex project trust and `/hooks` review.
 
 Refresh browser documents with `hb task docs refresh --as <actor>`.

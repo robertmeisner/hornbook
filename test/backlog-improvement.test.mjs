@@ -80,7 +80,7 @@ const taskFiles = (project) => fs.readdirSync(path.join(project, 'backlog/tasks'
 
 test('lesson --task appends one dated line to the notes and keeps version and stage; without --task it creates an improvement idea', () => {
   const { project, remote } = base();
-  const out = task(project, ['lesson', 'Record friction', 'instead', 'of', 'working', 'around', 'it', 'at', 'C:\\Users\\user\\repo', '--task', 'DH-1', '--now', '2026-11-05T09:00:00.000Z', '--json'], { as: 'claude:coord' });
+  const out = task(project, ['lesson', 'Record friction', 'instead', 'of', 'working', 'around', 'it', 'at', 'C:\\Users\\alice\\repo', '--task', 'DH-1', '--now', '2026-11-05T09:00:00.000Z', '--json'], { as: 'claude:coord' });
   const after = read(project, ['show', 'DH-1']);
   // The lesson keeps the version and stage the task had, and the path in it is scrubbed before it is written.
   assert.equal(after.version, out.version);
@@ -126,7 +126,7 @@ test('improvement files one IDEA with its evidence scrubbed, files unclassified 
   const secret = 'ghp_0123456789abcdefghijklmnop';
   // The default stub judges a harness problem with no open task covering it: a real filing, checked in full.
   const keep = path.join(tmp(), 'request.json');
-  const text = `The final gate failed twice at C:\\Users\\user\\repo with ${secret}. It is filed for triage.\n\nEvidence:\n- r1 2026-11-05 checks failed`;
+  const text = `The final gate failed twice at C:\\Users\\alice\\repo with ${secret}. It is filed for triage.\n\nEvidence:\n- r1 2026-11-05 checks failed`;
   const filed = improvement(project, { cause: 'c1', title: 'T1', text, env: jev(null, keep) });
   assert.equal(filed.filed, true);
   assert.equal(filed.jevFallback, undefined);
@@ -139,7 +139,7 @@ test('improvement files one IDEA with its evidence scrubbed, files unclassified 
   assert.equal(t.sections.description.split('\n').at(-1), 'Cause: c1');
   // The request the stub accepted holds the scrubbed text, the first 40 open tasks as choices, and no secret or path.
   const sent = fs.readFileSync(keep, 'utf8');
-  assert.ok(!sent.includes(secret) && !sent.includes('rober'));
+  assert.ok(!sent.includes(secret) && !sent.includes('alice'));
   const request = JSON.parse(sent);
   assert.equal(request.state.idea.cause, 'c1');
   assert.deepEqual(Object.keys(request.questions.task.criteria), ['none', ...Array.from({ length: 40 }, (_, i) => `DH-${i + 1}`)]);

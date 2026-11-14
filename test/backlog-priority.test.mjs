@@ -37,7 +37,7 @@ test('legacy READY without criteria is passed over', () => {
     task(project, ['init', '--prefix', 'DH'], { as });
     const file = path.join(root, 'old.md');
     fs.writeFileSync(file, '# Backlog\n\n## DH-1: Old work\n\n- **Outcome:** work.\n\n## DH-2: Done work\n\n- **Outcome:** done.\n');
-    task(project, ['migrate', file, '--stage', 'DH-1=READY', '--stage', 'DH-2=DONE', '--po', 'human:robert', '--coordinator', as], { as });
+    task(project, ['migrate', file, '--stage', 'DH-1=READY', '--stage', 'DH-2=DONE', '--po', 'human:owner', '--coordinator', as], { as });
     const missing = task(project, ['groom', '--json']).findings.filter(f => f.rule === 'no-priority');
     assert.deepEqual(missing.map(f => f.id ?? f.task), ['DH-1']);
     const reason = 'DH-1 is READY without acceptance criteria; send it back to grooming';

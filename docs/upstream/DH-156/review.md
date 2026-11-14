@@ -10,10 +10,10 @@ Commands run from the worktree root.
 
 | Check | Command | Result |
 |---|---|---|
-| Self-containment (task rule) | `rg -n -i "dev-harness\|\bhb\b\|rober\|catchit\|DH-" docs/upstream/DH-156/texts/issue.md` | no hits, exit 1 |
-| DH-9 self-containment pattern | `rg -n -i 'dev-harness\|\bhb\b\|harness\|backlog\|workaround\|DH-[0-9]+\|[0-9a-f]{8}-[0-9a-f]{4}-\|robert\|meisner\|claude\|codex\|coordinator\|owner' docs/upstream/DH-156/texts/issue.md` | one hit, line 72: "owner SIDs" in "Additional notes" (Git's Windows ownership check). Allowed |
-| Private-detail (DH-9 pattern) | `rg -n -i 'rober\|C:\\\|C:/\|/c/\|users[\\/]\|appdata\|scratch\|\.archon[\\/]\|@[a-z0-9.-]+\.[a-z]{2,}\|catchit\|3090\|token\|password\|secret\|api[_-]?key\|workstation\|192\.168\|10\.[0-9]+\.[0-9]+\.' docs/upstream/DH-156/texts/issue.md` | hits only: `$SCRATCH` (lines 23, 26 to 34), a placeholder for the new folder. Allowed |
-| Account, machine and user names | `rg -n -i -e "$USERNAME" -e "$COMPUTERNAME" -e rober -e workstation -e catchit docs/upstream/DH-156/texts/issue.md` | no hits, exit 1 |
+| Self-containment (task rule) | `rg -n -i "<project, owner and task names>" docs/upstream/DH-156/texts/issue.md` | no hits, exit 1 |
+| DH-9 self-containment pattern | `rg -n -i 'dev-harness\|\bhb\b\|harness\|backlog\|workaround\|DH-[0-9]+\|[0-9a-f]{8}-[0-9a-f]{4}-\|claude\|codex\|coordinator\|owner' docs/upstream/DH-156/texts/issue.md` | one hit, line 72: "owner SIDs" in "Additional notes" (Git's Windows ownership check). Allowed |
+| Private-detail (DH-9 pattern) | `rg -n -i '<private-detail pattern list>' docs/upstream/DH-156/texts/issue.md` | hits only: `$SCRATCH` (lines 23, 26 to 34), a placeholder for the new folder. Allowed |
+| Account, machine and user names | `rg -n -i -e "<account, machine and user names>" docs/upstream/DH-156/texts/issue.md` | no hits, exit 1 |
 | Headings against the shipped template | `gh api repos/coleam00/Archon/contents/.github/ISSUE_TEMPLATE/bug_report.md?ref=b8d01782fac602231a95685dabf42cc0edb0f1c1` (decoded), then `diff` of `rg '^#+ '` on both | identical, exit 0 |
 | Reproduction uses only Archon commands and plain shell | `rg -n "git " docs/upstream/DH-156/texts/issue.md` | lines 15 and 67 only, both outside the block: an acceptance item and the source hint. The block (lines 25 to 47) has no `git` line. The repository it runs in is a stated prerequisite (line 23) |
 | Reproduction replayed as written | see "Replay of the reproduction" below | exit 0; results recorded there |

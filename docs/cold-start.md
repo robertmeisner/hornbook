@@ -32,7 +32,7 @@ By default the agent that sets the harness up is the coordinator and the product
 
 ## Situation 1: a new session with a READY task
 
-Ledger: DH-1 READY; `po` and `owner` human:robert, `coordinator` claude:coord, `implementer` pool:agents. The agent is the builder codex:w1.
+Ledger: DH-1 READY; `po` and `owner` human:owner, `coordinator` claude:coord, `implementer` pool:agents. The agent is the builder codex:w1.
 
 ```sh
 hb brief
@@ -56,7 +56,7 @@ Then read that check's log, `check-<name>.log`, in the run's artifacts (`hb ui` 
 
 ## Situation 3: a coordinator with two tasks at VERIFY
 
-Ledger: DH-1 and DH-2 at VERIFY, both integrating into `main`, coordinator claude:coord, owner human:robert.
+Ledger: DH-1 and DH-2 at VERIFY, both integrating into `main`, coordinator claude:coord, owner human:owner.
 
 ```sh
 hb brief
@@ -66,4 +66,4 @@ hb lane check
 hb lane land --as claude:coord
 ```
 
-`land` ends with one `hb task accept DH-<n> --expect-version ... --expect-verify ... --as human:robert` line per task. The agent passes those to the owner, or runs them only under a recorded owner delegation; it never accepts on silence.
+`land` ends with one `hb task accept DH-<n> --expect-version ... --expect-verify ... --as human:owner` line per task. The agent passes those to the owner, or runs them only under a recorded owner delegation; it never accepts on silence.

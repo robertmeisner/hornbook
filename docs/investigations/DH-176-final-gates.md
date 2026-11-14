@@ -15,8 +15,8 @@ The checkout's [groom workflow](../../components/workflows/harness-groom/harness
 
 From the checkout, the following read-only checks were made:
 
-- `find /home/user/.archon -iname '*ad9a4b28*' -o -iname '*6a6fe440*'` returned no matching filenames. In particular, neither `artifacts/runs/<id>/` nor `logs/<id>.jsonl` exists under `/home/user/.archon/workspaces/robertmeisner/hornbook/`; `state/` is empty. Thus run records, provenance, node logs and release identifiers could not be inspected. This is a local availability finding, not proof that no backup exists.
-- `rg -l 'ad9a4b28-e791-48c1-a41c-484f29032849|6a6fe440-0ce4-48c5-b8d5-b91f6e046748' /home/user/.archon/workspaces/robertmeisner/hornbook/state /home/user/.archon/workspaces/robertmeisner/hornbook/logs` found only logs of later work referring to the IDs, not the original logs.
+- `find <archon-home> -iname '*ad9a4b28*' -o -iname '*6a6fe440*'` returned no matching filenames. In particular, neither `artifacts/runs/<id>/` nor `logs/<id>.jsonl` exists under `<archon-workspace>/`; `state/` is empty. Thus run records, provenance, node logs and release identifiers could not be inspected. This is a local availability finding, not proof that no backup exists.
+- `rg -l 'ad9a4b28-e791-48c1-a41c-484f29032849|6a6fe440-0ce4-48c5-b8d5-b91f6e046748' <archon-workspace>/state <archon-workspace>/logs` found only logs of later work referring to the IDs, not the original logs.
 - `git grep -n -e ad9a4b28 -e 6a6fe440 hb/backlog -- ':!receipts'` found the DH-160 note, DH-176 and its original version `c1915836daeed3c62201fd9b1642c28a97e89163864d6360965d3ffb0a6ad12c.json`. `git grep -n -e ad9a4b28 -e 6a6fe440 hb/backlog -- receipts` found DH-160 and DH-172 draft/grill receipts. Read these with `git show 'hb/backlog:<path>'`; receipts establish participation, not final status.
 - `git show 22a40c58:src/retrospect.mjs` confirmed the same detector condition in historical source. `rg -n 'settled|refine-cycle' components/workflows/harness-groom/harness-groom.yaml components/workflows/.shared/gate.mjs` located the current workflow and implementation.
 

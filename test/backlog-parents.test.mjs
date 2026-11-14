@@ -12,7 +12,7 @@ import { advance, git, link, makeProject, run, snapshot, task, taskPath } from '
 
 const at = (n) => new Date(Date.UTC(2026, 0, 1, 0, n)).toISOString();
 const actor = (id) => ({ id, kind: id.startsWith('human:') ? 'human' : 'agent', host: id.split(':')[0], session: `s-${id}`, model: 'm' });
-const ROLES = { po: 'human:robert', owner: 'human:robert', coordinator: 'claude:coord', implementer: 'pool:agents', baseline: 'main', integration: 'main', environment: 'local', permissions: 'none' };
+const ROLES = { po: 'human:owner', owner: 'human:owner', coordinator: 'claude:coord', implementer: 'pool:agents', baseline: 'main', integration: 'main', environment: 'local', permissions: 'none' };
 
 // Each spec { id, title, stage, parent, deps, acceptance, questions, empty, claim, verified } becomes a task file plus the
 // receipts that give it `stage` (IDEA, REFINING, READY or DONE) as a leaf; `empty` leaves the normative sections empty,
@@ -37,7 +37,7 @@ function ledgerFiles(specs) {
     if (s.stage === 'REFINING' || s.stage === 'READY') add(s.id, 'draft', 'claude:coord', { taskVersion: V });
     if (s.stage === 'READY') {
       add(s.id, 'grill', 'claude:reviewer', { taskVersion: V, findings: [] });
-      add(s.id, 'po-decision', 'human:robert', { outcome: 'approve', taskVersion: V, channel: 'c' });
+      add(s.id, 'po-decision', 'human:owner', { outcome: 'approve', taskVersion: V, channel: 'c' });
     }
     if (s.claim) add(s.id, 'claim', s.claim, { taskVersion: V, branch: `hb/task/${s.id}`, baseline: s.verified?.base ?? 'abc', paths: [] });
     if (s.verified) {
@@ -348,7 +348,7 @@ describe('parent commands', () => {
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /DH-7.*DH-13.*accepted task DH-12/);
     assert.equal(git(p.remote, 'rev-parse', 'hb/backlog'), before);
-    ok(run(p.project, ['reject', 'DH-13', '--to', 'IMPLEMENTING', '--reason', 'reopen', '--channel', 'c'], { as: 'human:robert' }));
+    ok(run(p.project, ['reject', 'DH-13', '--to', 'IMPLEMENTING', '--reason', 'reopen', '--channel', 'c'], { as: 'human:owner' }));
     assert.notEqual(status(p.project, 'DH-12').stage, 'DONE');
   });
 
@@ -378,7 +378,7 @@ describe('parent commands', () => {
 
   test('an owner reject of a DONE child reopens its parent, and the parents of its dependents follow (AC 4)', () => {
     const p = family();
-    const res = ok(run(p.project, ['reject', 'DH-6', '--to', 'IMPLEMENTING', '--reason', 'no', '--channel', 'c'], { as: 'human:robert' }));
+    const res = ok(run(p.project, ['reject', 'DH-6', '--to', 'IMPLEMENTING', '--reason', 'no', '--channel', 'c'], { as: 'human:owner' }));
     for (const note of ['DH-6 moved from DONE to READY (owner reject)', 'DH-5 moved from DONE to READY (child reopened)', 'DH-8 moved from IMPLEMENTING to READY (dependency reopened)',
       'DH-10 moved from IMPLEMENTING to READY (child reopened)', 'DH-9 moved from IMPLEMENTING to READY (child reopened)']) assert.ok(res.stderr.includes(`note: ${note}\n`), `${note}\n${res.stderr}`);
     for (const id of ['DH-5', 'DH-6', 'DH-8', 'DH-9', 'DH-10']) assert.deepEqual([id, ledgerStatus(p, id)], [id, 'READY']);

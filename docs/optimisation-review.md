@@ -4,7 +4,7 @@ This review ranks experiments for a coordinator decision; it does not authorize 
 
 ## Initial observations
 
-`node bin/hb.mjs runs report` in this task checkout reported that `.harness/runs.jsonl` is missing and returned no rows for 2026-11-02 through 2026-11-08 UTC. That is not evidence that there were no runs: the shared workspace has 644 `run-record.json` files (`find /home/user/.archon/workspaces/robertmeisner/hornbook/artifacts/runs -name run-record.json | wc -l`, 2026-11-08). This count is a point-in-time file count, not a count of completed or eligible runs; the workspace was active during the count.
+`node bin/hb.mjs runs report` in this task checkout reported that `.harness/runs.jsonl` is missing and returned no rows for 2026-11-02 through 2026-11-08 UTC. That is not evidence that there were no runs: the shared workspace has 644 `run-record.json` files (`find <archon-workspace>/artifacts/runs -name run-record.json | wc -l`, 2026-11-08). This count is a point-in-time file count, not a count of completed or eligible runs; the workspace was active during the count.
 
 The checked-in [cost report](costs.md) describes its own accounting and per-task coverage. For example, its DH-51 row reports 37 runs, 7h 43m, 96.86M total input, 91.37M cached, 5.49M non-cached and 245k output. USD is unreported, not zero. These rounded numbers are not an independent aggregation and must not be interpreted as the cost of an individual step. DH-4's task is READY, so its proposed evaluation is not yet an available implementation.
 
@@ -905,7 +905,7 @@ import collections, datetime, hashlib, json, pathlib, re
 text = pathlib.Path('docs/optimisation-review.md').read_text()
 pairs = re.findall(r'^([0-9a-f-]{36}) ([0-9a-f]{64})$', text, re.M)
 assert len(pairs) == len(set(run for run, _ in pairs)) == 647
-root = pathlib.Path('/home/user/.archon/workspaces/robertmeisner/hornbook/artifacts/runs')
+root = pathlib.Path('<archon-workspace>/artifacts/runs')
 groups = collections.defaultdict(list)
 for run, digest in pairs:
     data = (root / run / 'run-record.json').read_bytes()
@@ -937,7 +937,7 @@ The fixed-manifest reproducer above was executed successfully and returned 148 t
 
 ## Archon database coverage
 
-A read-only SQLite query of `/home/user/.archon/archon.db`, codebase `da5e5af43b43b588839cf31d8ebd51ea`, selected `remote_agent_workflow_runs` where `datetime(started_at) < datetime('2026-11-08 15:00:00')`. At this later read it returned 704 records: cancelled 23, completed 497, failed 179, running 5. 55 had no `run-record.json` in the project workspace at that moment. The database and artifact directory are live; this is a coverage observation, not the same snapshot as the fixed 647-file manifest. A database status of failed is not necessarily a failed test or a zero-cost run. The missing-record IDs below identify the gap; logs and database events may still exist. Query only the run metadata columns, not messages, credentials or provider configuration.
+A read-only SQLite query of `<archon-home>/archon.db`, codebase `da5e5af43b43b588839cf31d8ebd51ea`, selected `remote_agent_workflow_runs` where `datetime(started_at) < datetime('2026-11-08 15:00:00')`. At this later read it returned 704 records: cancelled 23, completed 497, failed 179, running 5. 55 had no `run-record.json` in the project workspace at that moment. The database and artifact directory are live; this is a coverage observation, not the same snapshot as the fixed 647-file manifest. A database status of failed is not necessarily a failed test or a zero-cost run. The missing-record IDs below identify the gap; logs and database events may still exist. Query only the run metadata columns, not messages, credentials or provider configuration.
 
 | Run | Workflow | Status | Start UTC |
 |---|---|---|---|

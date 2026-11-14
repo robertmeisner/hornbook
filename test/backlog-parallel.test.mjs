@@ -9,7 +9,7 @@ import { taskSize } from '../components/backlog/lib/format.mjs';
 import { git, ledgerTip, makeReady, refine, run, setup, task } from './backlog-helpers.mjs';
 
 const COORD = 'claude:coord';
-const PERSON = 'human:robert';
+const PERSON = 'human:owner';
 const agent = (id) => ({ id, kind: 'agent', session: 'unknown' });
 const person = (id) => ({ id, kind: 'human', session: 'unknown' });
 

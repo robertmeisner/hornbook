@@ -157,7 +157,7 @@ describe('runSync and run', () => {
     task(project, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
     const dir = tmp();
     fs.writeFileSync(path.join(dir, 'backlog.md'), '# Backlog\n\n## DH-1: Old work\n\n- **Outcome:** it shipped.\n');
-    const res = runSync(['migrate', 'backlog.md', '--stage', 'DH-1=DONE', '--po', 'human:robert', '--coordinator', 'claude:coord', '--as', 'claude:coord'], at(project, {}, dir));
+    const res = runSync(['migrate', 'backlog.md', '--stage', 'DH-1=DONE', '--po', 'human:owner', '--coordinator', 'claude:coord', '--as', 'claude:coord'], at(project, {}, dir));
     assert.equal(res.status, 0, res.stderr);
     const tip = tipOf(project);
     assert.equal(git(project, 'log', '-1', '--format=%s', tip), 'Migrate backlog.md');
@@ -204,7 +204,7 @@ describe('runSync and run', () => {
   });
 
   test('a note comes before the result, from the program into one file and through the writers', () => {
-    const args = ['scope-change', 'DH-1', '--reason', 'R', '--channel', 'C', '--json', '--as', 'human:robert'];
+    const args = ['scope-change', 'DH-1', '--reason', 'R', '--channel', 'C', '--json', '--as', 'human:owner'];
     const note = 'note: DH-1 moved from DONE to REFINING (scope-change)\n';
     const { project } = fixtures.at('DONE');
     const file = path.join(tmp(), 'both.txt');

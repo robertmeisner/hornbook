@@ -361,7 +361,7 @@ test('a groom of a task with no po or owner is refused before any model step', (
 test('a --task run needs a well-formed actor, except harness-adjudicate', () => {
   const { project } = setup({ claim: null });
   const named = /^name who runs this with --as <host>:<name> \(or set HB_ACTOR\)/;
-  for (const actor of [undefined, '', 'robert']) {
+  for (const actor of [undefined, '', 'alice']) {
     assert.match(refusal(() => preflightRun(project, 'harness-task', '', { task: ID, actor })), named);
     assert.match(refusal(() => preflightRun(project, 'harness-groom', '', { task: ID, actor })), named);
   }

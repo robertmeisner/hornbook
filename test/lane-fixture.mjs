@@ -42,7 +42,7 @@ process.exit(pass && !process.env.FAKE_CHECK_FAIL ? 0 : 3);
       task(project, ['record', id, 'grill', '--file', writeJsonFile(t, 'g.json', { findings: [{ id: 'F1', severity: 'should', text: 'tighten' }] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
       const grill = task(project, ['history', '--task', id, '--json']).history.find((r) => r.type === 'grill').receipt;
       task(project, ['record', id, 'adjudication', '--file', writeJsonFile(t, 'a.json', { subject: 'task', dispositions: [{ receipt: grill, finding: 'F1', disposition: 'accepted', note: 'no change needed' }] })], { as: coordinator });
-      task(project, ['ready', id, '--channel', 'chat: "Publish READY"'], { as: 'human:robert' });
+      task(project, ['ready', id, '--channel', 'chat: "Publish READY"'], { as: 'human:owner' });
     }
     task(project, ['claim', id], { as: actor });
     if (file && edits[id]) {

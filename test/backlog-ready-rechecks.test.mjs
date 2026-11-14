@@ -18,7 +18,7 @@ const migrated = () => snapshot('migrated ready', () => {
   task(p.project, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
   const md = path.join(p.root, 'legacy.md');
   fs.writeFileSync(md, '## DH-1: Legacy work\n\n- **Outcome:** it worked.\n');
-  task(p.project, ['migrate', md, '--stage', 'DH-1=READY', '--po', 'human:robert', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
+  task(p.project, ['migrate', md, '--stage', 'DH-1=READY', '--po', 'human:owner', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
   return p;
 });
 
@@ -36,7 +36,7 @@ test('a same-version recheck with a material finding moves READY back, blocks it
   assert.doesNotMatch(reasons(project), /unadjudicated/);
   // The approval recorded before the recheck predates the adjudication, so the PO decides again.
   assert.match(reasons(project), /PO approval predates the last adjudication/);
-  task(project, ['ready', 'DH-1', '--channel', 'chat: recheck adjudicated'], { as: 'human:robert' });
+  task(project, ['ready', 'DH-1', '--channel', 'chat: recheck adjudicated'], { as: 'human:owner' });
   assert.equal(stageOf(project), 'READY');
 });
 
@@ -231,7 +231,7 @@ test('adjudication still decides a finding from a receipt of an older version', 
   const dispositions = ['S1', 'R1'].map((finding) => ({ receipt: ledgerRef(project, finding, finding === 'S1' ? 'grill-structure-r1' : 'grill-risk-r1').split('#')[0], finding, disposition: 'rejected', note: 'already addressed' }));
   task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(tmp(), 'a.json', { subject: 'task', dispositions })], { as: 'claude:coord' });
   assert.deepEqual(openFindings(project), []);
-  task(project, ['ready', 'DH-1', '--channel', 'chat: approved'], { as: 'human:robert' });
+  task(project, ['ready', 'DH-1', '--channel', 'chat: approved'], { as: 'human:owner' });
   assert.equal(stageOf(project), 'READY');
 });
 
@@ -252,7 +252,7 @@ test('an approval of the current version stands for what was recorded before it,
   batch(p.project, [groomReceipt(p.project, 'grill-structure', 2, [blocker('S1')])]);
   assert.equal(stageOf(p.project), 'REFINING');
   // The gate on the written model would no longer see S1, so hb task ready reads the list before it writes.
-  const refused = run(p.project, ['ready', 'DH-1', '--channel', 'chat: approve'], { as: 'human:robert' });
+  const refused = run(p.project, ['ready', 'DH-1', '--channel', 'chat: approve'], { as: 'human:owner' });
   assert.notEqual(refused.status, 0);
   assert.match(refused.stderr, /DH-1 is not READY: unadjudicated material findings: receipts\/DH-1\/\S+#S1/);
   earlierApproval(p);
@@ -278,11 +278,11 @@ test('a version that is only a draft keeps its finding open, also for a migrated
 
 test('a fast-lane task lists its Grill findings and cannot be approved while they are open', () => {
   const p = fixtures.tasks(1);
-  task(p.project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
+  task(p.project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:owner' });
   batch(p.project, [groomReceipt(p.project, 'grill-structure', 1, [blocker('S1')])]);
   task(p.project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord' });
   assert.deepEqual(openFindings(p.project), ['S1@grill-structure-r1']);
-  const refused = run(p.project, ['ready', 'DH-1', '--channel', 'chat: approve'], { as: 'human:robert' });
+  const refused = run(p.project, ['ready', 'DH-1', '--channel', 'chat: approve'], { as: 'human:owner' });
   assert.notEqual(refused.status, 0);
   assert.match(refused.stderr, /DH-1 is not READY: [^\n]*unadjudicated material findings: receipts\/DH-1\/\S+#S1/);
 });
@@ -297,7 +297,7 @@ test('observations are printed with the findings and at approval, and never bloc
   const lines = /1 observation\(s\) recorded beside the findings \(information, never blocking\):\nobservation \S+ #1 It works: potentially delivered: it already passes at the baseline; test\/it\.test\.mjs passes at the baseline\n/;
   assert.match(task(project, ['findings', 'DH-1', '--subject', 'task']), new RegExp(`^no open material task findings\\n${lines.source}$`));
   // The PO reads the same lines when approving; the approval goes through.
-  const ready = run(project, ['ready', 'DH-1', '--channel', 'chat: approved'], { as: 'human:robert' });
+  const ready = run(project, ['ready', 'DH-1', '--channel', 'chat: approved'], { as: 'human:owner' });
   assert.equal(ready.status, 0, ready.stderr);
   assert.match(ready.stderr, new RegExp(`note: DH-1: ${lines.source}`));
   assert.equal(stageOf(project), 'READY');
@@ -337,7 +337,7 @@ test('the PO answers an open task finding: a dated note and an answer receipt se
   assert.equal(stageOf(project), 'REFINING');
   const adjudications = () => types(project).filter((x) => x === 'adjudication').length;
   const adjudicated = adjudications();
-  const done = answer(project, ref, 'human:robert');
+  const done = answer(project, ref, 'human:owner');
   assert.equal(done.status, 0, done.stderr);
   assert.equal(stageOf(project), 'READY');
   assert.doesNotMatch(reasons(project), /unadjudicated|predates/);
@@ -354,7 +354,7 @@ test('an answer by someone who is neither PO nor delegate, or to a ref that is n
   const before = types(project).length;
   const notes = () => task(project, ['show', 'DH-1', '--json']).sections.notes;
   const notesBefore = notes();
-  for (const [r, as, pattern] of [[ref, 'claude:coord', /only the PO/], [ref, 'codex:rev', /only the PO/], ['receipts/DH-1/nope.json#S1', 'human:robert', /names no open task finding/], [`${ref.split('#')[0]}#S9`, 'human:robert', /names no open task finding/]]) {
+  for (const [r, as, pattern] of [[ref, 'claude:coord', /only the PO/], [ref, 'codex:rev', /only the PO/], ['receipts/DH-1/nope.json#S1', 'human:owner', /names no open task finding/], [`${ref.split('#')[0]}#S9`, 'human:owner', /names no open task finding/]]) {
     const res = answer(project, r, as);
     assert.notEqual(res.status, 0);
     assert.match(res.stderr, pattern);
@@ -363,15 +363,15 @@ test('an answer by someone who is neither PO nor delegate, or to a ref that is n
   assert.equal(notes(), notesBefore);
   assert.equal(stageOf(project), 'REFINING');
   // A finding already answered is no longer open, and a hand-typed marker or a bare --answers is refused too.
-  assert.equal(answer(project, ref, 'human:robert').status, 0);
-  assert.match(answer(project, ref, 'human:robert').stderr, /names no open task finding/);
-  assert.match(run(project, ['lesson', 'PO answer to x: fine', '--task', 'DH-1'], { as: 'human:robert' }).stderr, /only its command records it/);
-  assert.match(run(project, ['lesson', 'x', '--answers', ref], { as: 'human:robert' }).stderr, /usage: lesson/);
+  assert.equal(answer(project, ref, 'human:owner').status, 0);
+  assert.match(answer(project, ref, 'human:owner').stderr, /names no open task finding/);
+  assert.match(run(project, ['lesson', 'PO answer to x: fine', '--task', 'DH-1'], { as: 'human:owner' }).stderr, /only its command records it/);
+  assert.match(run(project, ['lesson', 'x', '--answers', ref], { as: 'human:owner' }).stderr, /usage: lesson/);
 });
 
 test('a PO delegate may answer; a lesson without --answers writes only the note line', () => {
   const { project, ref } = answerFixture();
-  task(project, ['delegate', 'DH-1', '--role', 'po', '--delegate', 'claude:coord', '--channel', 'chat: robert'], { as: 'human:robert' });
+  task(project, ['delegate', 'DH-1', '--role', 'po', '--delegate', 'claude:coord', '--channel', 'chat: robert'], { as: 'human:owner' });
   assert.equal(answer(project, ref, 'claude:coord').status, 0);
   const before = types(project);
   task(project, ['lesson', 'a plain lesson', '--task', 'DH-1'], { as: 'claude:coord' });
@@ -380,7 +380,7 @@ test('a PO delegate may answer; a lesson without --answers writes only the note 
 });
 
 test('the answer receipt needs the finding receipt and id, and the notes the builder reads call a PO answer line binding guidance', () => {
-  const base = { task: 'DH-1', type: 'answer', at: '2026-11-12T00:00:00Z', actor: { id: 'human:robert', kind: 'human', host: 'h', session: 's', model: 'm' }, role: 'po', harness: 'x', receipt: 'receipts/DH-1/a.json', finding: 'S1' };
+  const base = { task: 'DH-1', type: 'answer', at: '2026-11-12T00:00:00Z', actor: { id: 'human:owner', kind: 'human', host: 'h', session: 's', model: 'm' }, role: 'po', harness: 'x', receipt: 'receipts/DH-1/a.json', finding: 'S1' };
   assert.deepEqual(validateReceipt(base), []);
   assert.deepEqual(validateReceipt({ ...base, finding: '' }), ['missing finding', 'an answer names the finding receipt and id']);
   assert.ok(/starts \\?`PO answer to\\?` is the product owner's answer to a finding and is binding guidance, within the criteria/.test(fs.readFileSync(new URL('../components/workflows/.shared/gate.mjs', import.meta.url), 'utf8')));
@@ -440,7 +440,7 @@ test('a finding with no section, or whose section the settling receipt did not r
 
 test('a version by the PO with no blocker open passes READY without a new recheck, and the same change by another actor still needs one', () => {
   const byPo = settledOnSections();
-  edit(byPo.project, 'Do DH-1.', 'Do DH-1, again.', 'human:robert');
+  edit(byPo.project, 'Do DH-1.', 'Do DH-1, again.', 'human:owner');
   assert.deepEqual(openFindings(byPo.project), []);
   assert.doesNotMatch(reasons(byPo.project), /recheck/);
   const byOther = settledOnSections();
@@ -448,6 +448,6 @@ test('a version by the PO with no blocker open passes READY without a new rechec
   assert.match(reasons(byOther.project), /the current version differs from the grilled one and has no recheck/);
   // An open blocker takes the exemption away: the PO's edit of the cited section reopens S1.
   const open = settledOnSections();
-  edit(open.project, 'The change.', 'The change, narrower.', 'human:robert');
+  edit(open.project, 'The change.', 'The change, narrower.', 'human:owner');
   assert.match(reasons(open.project), /no recheck/);
 });

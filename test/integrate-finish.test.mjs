@@ -270,7 +270,7 @@ test('an attested small documentation change integrates and waits for owner acce
   const result = await integrate(p);
   assert.equal(result.verdict, 'passed', JSON.stringify(result.problems));
   assert.equal(result.recorded.status, 'ACCEPTANCE');
-  task(project, ['accept', 'DH-1', '--channel', 'accepted'], { as: 'human:robert' });
+  task(project, ['accept', 'DH-1', '--channel', 'accepted'], { as: 'human:owner' });
   assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'DONE');
 });
 

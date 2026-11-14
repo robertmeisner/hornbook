@@ -888,18 +888,18 @@ DH-40 made sure ledger writes never silently undo a task's progress, so that rel
 | When (UTC) | Who | What happened |
 |---|---|---|
 | 11-03 18:25, 18:26 | `claude:dh-coordinator` | Wrote the task and saved two drafts. |
-| 11-03 19:42 | `human:robert` | Delegated DH-40's owner decision to the coordinator. Robert is DH-40's PO and owner; the PO decision below cites a PO delegation he gave the same day. |
+| 11-03 19:42 | `human:owner` | Delegated DH-40's owner decision to the coordinator. The owner is DH-40's PO and owner; the PO decision below cites a PO delegation he gave the same day. |
 | 11-03 19:44 | `claude:dh-coordinator` | Saved a third draft. |
 | 11-03 20:07 to 20:30 | `harness-groom` run `fbdb2618` | Round 1: a draft and two Grills (`grill-structure-r1`, `grill-risk-r1`). Round 2: a new draft and two rechecks, which settled the task. Round 3 was skipped. 23 minutes, 8.0M input tokens. |
 | 11-03 20:30 | end of `hb run --task` | Recorded the two drafts, the two Grills and the two rechecks as receipts from the run's nodes, and replaced the task text with the final proposal. |
 | 11-03 20:30 to 20:31 | `harness-adjudicate` run `6c39d1d1` | Proposed dispositions for the task's 7 open findings (`--subject task`). |
 | 11-03 20:32:02 | `claude:dh-coordinator` | Confirmed the proposal with `--digest`, recording the adjudication. |
-| 11-03 20:32:05 | `claude:dh-coordinator` | PO decision: approve, as Robert's delegate, after confirming run `6c39d1d1`. DH-40 became READY. |
+| 11-03 20:32:05 | `claude:dh-coordinator` | PO decision: approve, as the owner's delegate, after confirming run `6c39d1d1`. DH-40 became READY. |
 | 11-03 21:35 | `claude:dh-worker-2` | Claimed DH-40 from baseline `24ad84c`. |
 | 11-03 21:35 to 11-04 00:42 | `harness-task` run `b9676e43` | The design review said `changes`, which does not block, and `implement` committed `a63e471`. Review round 1: `changes` at `a63e471` (4 findings), and `fix-r1` committed `def577a`. Round 2: `changes` at `def577a` (6 findings), and `fix-r2` committed `59b6b9a`. Round 3: `approve` at `59b6b9a`, so `fix-r3` was skipped and `review-cycle` settled. 3 hours 7 minutes, 25.3M input tokens. |
 | 11-04 00:42 | `claude:dh-worker-2`, end of `hb run --task` | Recorded the `run` receipt (verdict `passed`), the review of round 1 and the rechecks of rounds 2 and 3. |
 | 11-04 00:44:03 | `claude:dh-coordinator` | Verify: `hb/task/DH-2` was fast-forwarded to the reviewed commit `59b6b9a`, so the integrated result equals the reviewed one. Recorded the checks of run `b9676e43` on that commit. |
-| 11-04 00:44:06 | `claude:dh-coordinator` | Owner decision: accept, as Robert's delegate. DH-40 became DONE. |
+| 11-04 00:44:06 | `claude:dh-coordinator` | Owner decision: accept, as the owner's delegate. DH-40 became DONE. |
 | 11-04 00:44 to 00:45 | `harness-adjudicate` run `6b952a71` | Proposed dispositions for the 4 open code findings (`--subject code`). |
 | 11-04 00:45:57 | `claude:dh-coordinator` | Confirmed the proposal with `--digest`. |
 | — | — | Claim release: none was recorded. DH-40 has no `release` receipt, and `hb task status DH-40` still shows the claim by `claude:dh-worker-2` at DONE. |

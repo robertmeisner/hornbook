@@ -30,3 +30,24 @@ test('every hb command the agent guide names is in the hb usage, with the flags 
   assert.match(hbUsage, /^  deliver <task> --as host:name \[--admission text\]/m);
   assert.match(hbUsage, /^  run --wait <run-id> --as host:name/m);
 });
+
+// The first-run route in the README must not fail in an empty folder or commit a path from the person's machine.
+const readme = fs.readFileSync(path.join(REPO, 'README.md'), 'utf8');
+const guideDoc = fs.readFileSync(path.join(REPO, 'docs/guide.md'), 'utf8');
+
+test('the README route runs git init before hb init, and the first commit works in an empty folder', () => {
+  const step = readme.split('\n').find((l) => l.startsWith('   - `git init` unless'));
+  assert.ok(step && step.indexOf('`git init`') < step.indexOf('`hb init`') && /refuses outside a git work tree/.test(step));
+  assert.match(readme, /git commit -m "First commit"\s+# in an empty folder, create a file first/);
+});
+
+test('the README per-project install names the git form and says to read package.json before git add -A', () => {
+  const step = readme.split('\n').find((l) => l.startsWith('   - *Per project*'));
+  assert.match(step, /npm install --save-dev git\+<its URL>#<commit>/);
+  assert.match(step, /read `package\.json` before `git add -A`/);
+});
+
+test('the guide says a preflight run ends with the hb brief hint', () => {
+  assert.ok(!guideDoc.includes('`--preflight` ends with an `unmet:` line'));
+  assert.match(guideDoc, /last line is the `hb brief` hint/);
+});

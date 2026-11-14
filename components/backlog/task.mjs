@@ -1060,6 +1060,36 @@ const agentOwnerHow = (owner) => `a person makes an agent the owner with their o
 // A task with no PO: its product owner sets the field under their own name; an agent writes no person's name (RECORDING).
 const EMPTY_PO = (id) => `its product owner (by default the agent that set the harness up) sets po in the task file and saves it under its own name: hb task save ${id} --as <the product owner>; an agent never writes a person's name into a role`;
 
+// What to write for each field the READY gate finds empty: an example, so one refusal says all of it (DH-821).
+const FIELD_HINTS = {
+  'section Description': 'two plain sentences on what the task achieves and why',
+  'section Scope': '"- the files or behaviour this task changes"',
+  'section Excluded': '"- what this task leaves alone"',
+  'section Acceptance Criteria': '"- [ ] #1 hb foo prints bar when given baz"',
+  'section Definition of Done': '"- [ ] #1 npm test passes"',
+  'section Implementation Plan': '"1. change src/foo.mjs; 2. add test/foo.test.mjs"',
+  'field po': "po: 'claude:me'",
+  'field coordinator': "coordinator: 'claude:me'",
+  'field implementer': "implementer: 'pool:agents'",
+  'field baseline': 'baseline: main',
+  'field integration': 'integration: main',
+  'field environment': "environment: 'local checkout, npm test; no network'",
+  'field permissions': "permissions: 'none beyond ordinary local implementation'",
+  'field paths': "paths: ['src/foo.mjs', 'test/foo.test.mjs']",
+};
+// The reason with its example when it is an empty section or field; any other reason stays as the gate wrote it.
+const withHint = (reason) => {
+  const hint = FIELD_HINTS[reason.replace(/ is empty$/, '')];
+  return hint ? `${reason}; write e.g. ${hint}` : reason;
+};
+const hasHints = (reasons) => reasons.some((r) => withHint(r) !== r);
+// One refusal: a line per reason when any is an empty field or section, which are fixed in the task file and saved with hb task save.
+const notReady = (id, reasons) => hasHints(reasons)
+  ? `${id} is not READY:\n${reasons.map((r) => `  - ${withHint(r)}`).join('\n')}\n  fix them in the task file, then run hb task save ${id} --as <actor>`
+  : `${id} is not READY: ${reasons.join('; ')}`;
+// The empty fields and sections of the gate's reasons, as lines for a refusal that stops before the gate is read.
+const emptyLines = (model, id) => model.derived(id).gates.find((g) => g.into === 'READY').reasons.filter((r) => hasHints([r])).map((r) => `\n  - ${withHint(r)}`).join('');
+
 // The role table, the default and the naming and recording rules: one text (lib/next-step.mjs), the same everywhere.
 const ROLE_TABLE = [
   'roles:',
@@ -2177,7 +2207,7 @@ const commands = {
       if (actor.id !== t.meta.po && !delegated([...globals, ...countedReceipts(model, id).valid], 'po', actor, t)) {
         throw refuse(t.meta.po
           ? `${actor.id} may not decide ${id}; only the PO (${t.meta.po}) or a delegate it recorded may`
-          : `${actor.id} may not decide ${id}; the PO field is empty: ${EMPTY_PO(id)}`);
+          : `${actor.id} may not decide ${id}; the PO field is empty: ${EMPTY_PO(id)}; the task also still needs:${emptyLines(model, id)}`);
       }
       if (model.derived(id).stage === CLOSED) throw refuse(`${id} is closed; a PO decision counts only after hb task reopen ${id} --channel "<words>" --as <po>`);
       if (model.derived(id).condition === 'PAUSED') throw refuse(`${id} is paused; a PO decision counts only after the task is resumed`);
@@ -2198,7 +2228,7 @@ const commands = {
         const gate = after.derived(id).gates.find((g) => g.into === 'READY');
         const reasons = gate.ok ? [] : [...gate.reasons];
         if (listed.length && !reasons.some((r) => r.startsWith('unadjudicated material findings'))) reasons.push(`unadjudicated material findings: ${listed.map((e) => `${e.receipt}#${e.finding}${e.deferred ? ' (deferred)' : ''}`).join(', ')}`);
-        if (reasons.length) throw refuse(`${id} is not READY: ${reasons.join('; ')}`);
+        if (reasons.length) throw refuse(notReady(id, reasons));
       };
       return { message: `PO decision on ${id}`, check, changes: [newReceipt('po-decision', id, { outcome: opts.decline ? 'decline' : 'approve', taskVersion: t.version, channel: opts.channel }, actor, 'po')] };
     });

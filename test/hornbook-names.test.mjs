@@ -17,7 +17,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HB = path.join(root, 'bin', 'hb.mjs');
 const policy = { kind: 'policy', source: { type: 'local', path: path.join(root, 'components/policy') } };
 const MANIFEST = { name: 'fixture', version: '1.0.0', checks: { test: 'node -e 0' }, components: { policy } };
-const hb = (dir, ...args) => spawnSync(process.execPath, [HB, ...args, '--project', dir], { encoding: 'utf8', windowsHide: true });
+// The notice mark is inherited from the hb that launched this test (a run of an old-name project), so it is removed.
+const { HB_OLD_NAMES_NOTICED: _mark, ...cleanEnv } = process.env;
+const hb = (dir, ...args) => spawnSync(process.execPath, [HB, ...args, '--project', dir], { encoding: 'utf8', windowsHide: true, env: cleanEnv });
 const files = (dir) => fs.readdirSync(dir).filter((f) => /^h(arness|ornbook)(\.lock)?\.json$/.test(f)).sort();
 let n = 0;
 
@@ -53,10 +55,10 @@ test('AC2: an old project builds as before, and hb prints one notice line on std
   assert.equal(a.status, 0, a.stderr);
   assert.equal(a.stdout, b.stdout);
   assert.equal(b.stderr, '');
-  assert.deepEqual(a.stderr.trimEnd().split('\n'), ['hb: this project still uses harness.json and harness.lock.json; hb upgrade moves them to the new names']);
+  assert.deepEqual(a.stderr.trimEnd().split('\n'), ['hb: this project still uses harness.json and harness.lock.json; the new names are hornbook.json and hornbook.lock.json']);
   // The line names only the old files present.
   fs.rmSync(path.join(old, 'harness.lock.json'));
-  assert.deepEqual(hb(old, 'version').stderr.trimEnd().split('\n'), ['hb: this project still uses harness.json; hb upgrade moves it to the new name']);
+  assert.deepEqual(hb(old, 'version').stderr.trimEnd().split('\n'), ['hb: this project still uses harness.json; the new name is hornbook.json']);
 });
 
 test('AC3: a rewrite in an old project writes the old names and makes no hornbook file', async () => {

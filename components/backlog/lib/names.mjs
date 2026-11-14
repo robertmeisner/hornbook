@@ -44,5 +44,7 @@ export function oldNamesNotice(dir) {
   const old = oldNamesIn(dir);
   if (!old.length || process.env.HB_OLD_NAMES_NOTICED) return null;
   process.env.HB_OLD_NAMES_NOTICED = '1';
-  return `hb: this project still uses ${old.join(' and ')}; hb upgrade moves ${old.length > 1 ? 'them' : 'it'} to the new name${old.length > 1 ? 's' : ''}`;
+  // It names the new names without promising a move: hb upgrade does not move the files yet (DH-806).
+  const now = Object.values(FILES).filter((f) => old.includes(f.old)).map((f) => f.current);
+  return `hb: this project still uses ${old.join(' and ')}; the new name${now.length > 1 ? 's are' : ' is'} ${now.join(' and ')}`;
 }

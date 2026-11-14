@@ -1220,10 +1220,12 @@ function projectBranch() {
 }
 
 // Only a branch confirmed missing refuses; an unreachable origin does not stop a person from writing an idea down.
-// The wording is repeated in src/archon.mjs, which cannot import this file.
-function assertOriginBranch(branch) {
+// For a --source-task the branch is that task's own integration, so the ledger default is not named as the fix.
+function assertOriginBranch(branch, source) {
   // ls-remote only: a write's fetches are counted (backlog-fetch-race, backlog-fetch-window), and this one needs no ref.
-  if (git(call.project, ['ls-remote', '--exit-code', 'origin', `refs/heads/${branch}`], { allowFail: true }).status === 2) throw new Error(`origin has no ${branch}. If ${branch} exists locally, push it: git push origin ${branch}. If the ledger default names the wrong branch, set the right one: hb task set integration <branch>`);
+  if (git(call.project, ['ls-remote', '--exit-code', 'origin', `refs/heads/${branch}`], { allowFail: true }).status === 2) throw new Error(source
+    ? `origin has no ${branch}. It is the integration of source task ${source}. If ${branch} exists locally, push it: git push origin ${branch}. If ${source}'s integration names the wrong branch, correct it: hb task scope-change ${source} --reason <reason> --regrill`
+    : `origin has no ${branch}. If ${branch} exists locally, push it: git push origin ${branch}. If the ledger default names the wrong branch, set the right one: hb task set integration <branch>`);
 }
 
 // The commands that redo a conflicted merge by hand, phrased as the preflight advice is.
@@ -1400,7 +1402,7 @@ const commands = {
       const ordinals = [...model.tasks.values()].map((t) => t.meta.ordinal).filter(Number.isFinite);
       const meta = { id, title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels: [], dependencies: [],
         ordinal: opts.ordinal ? Number(opts.ordinal) : Math.max(0, ...ordinals) + 1, po: opts.po ?? defaults.po ?? '', owner: opts.owner ?? defaults.owner ?? '', coordinator: opts.coordinator ?? defaults.coordinator ?? '', implementer: opts.implementer ?? defaults.implementer ?? '', ...creationBranches(model, opts.sourceTask), environment: '', paths: [], permissions: '' };
-      if (!opts.noFetch) assertOriginBranch(meta.integration);
+      if (!opts.noFetch) assertOriginBranch(meta.integration, opts.sourceTask);
       if (opts.priority !== undefined) meta.priority = opts.priority;
       return { message: `New ${id}${words}`, result: id, changes: [[`tasks/${taskFileName(id, title)}`, renderSkeleton(meta, description)]] };
     });

@@ -31,7 +31,7 @@ function project(...names) {
 
 test('AC1: a new project gets hornbook.json and, after a build, hornbook.lock.json and no old file', async () => {
   const dir = project();
-  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir, windowsHide: true });
   assert.equal(initProject(dir, { platform: `${process.platform}-${process.arch}` }).manifest, 'created');
   assert.deepEqual(files(dir), ['hornbook.json']);
   writeJson(path.join(dir, 'hornbook.json'), MANIFEST);
@@ -88,7 +88,7 @@ test('AC4: both names of one file are refused by hb and by the task script, and 
 
 test('AC5: a git base whose repository holds only harness.json is still resolved by extends', () => {
   const bare = path.join(TEST_TMP, 'base.git');
-  const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8', stdio: 'pipe' });
+  const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true });
   const work = path.join(TEST_TMP, 'base-work');
   fs.mkdirSync(work);
   git(work, 'init', '-q', '-b', 'main');

@@ -5,9 +5,9 @@ import cp from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { casWrite, setGitSpawn } from '../components/backlog/lib/ledger.mjs';
+import { casWrite } from '../components/backlog/lib/ledger.mjs';
 import { clone, fixtures, git, run, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
-import { ledgerPush, lostLock } from './lock-race.mjs';
+import { lostLock, withFirstPush } from './lock-race.mjs';
 const tipOf = (p) => git(p, 'rev-parse', 'refs/remotes/origin/hb/backlog');
 const ok = (r) => { assert.equal(r.status, 0, r.stderr); return r; };
 test('batch creation validates all entries and writes ordered IDs in one commit', () => {
@@ -89,18 +89,6 @@ test('an atomic write re-reads a task branch that moved before its lease was sen
 });
 
 const plan = (n) => ({ message: `write ${n}`, changes: new Map([[`notes/${n}`, String(n)]]) });
-// The first ledger push of casWrite is answered by `answer(other, spec)` after the other writer moved the ledger.
-const withFirstPush = (answer, fn) => {
-  let first = true;
-  setGitSpawn({ spawn(command, args, options) {
-    const spec = ledgerPush(command, args);
-    if (!spec || !first) return cp.spawnSync(command, args, options);
-    first = false;
-    return answer(spec);
-  } });
-  try { return fn(); } finally { setGitSpawn(); }
-};
-
 test('a push rejected with the lock text as its reason is rebuilt on the moved ledger', () => {
   const { root, remote, project } = fixtures.tasks(1);
   const other = clone(root, remote, 'lock-text');

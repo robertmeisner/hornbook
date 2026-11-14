@@ -5,13 +5,14 @@
 // them, and when node --test loads this file, it does nothing.
 import cp from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
+import { setGitSpawn } from '../components/backlog/lib/ledger.mjs';
 
 const LEDGER = 'refs/heads/hb/backlog';
 // The `<commit>:refs/heads/hb/backlog` argument of a ledger push, else undefined.
 export const ledgerPush = (command, args) => (command === 'git' && args[0] === 'push' ? args.find((a) => a.endsWith(`:${LEDGER}`)) : undefined);
 
 export function lostLock(other, spec) {
-  const git = (...a) => cp.execFileSync('git', a, { cwd: other, encoding: 'utf8' }).trim();
+  const git = (...a) => cp.execFileSync('git', a, { cwd: other, encoding: 'utf8', windowsHide: true }).trim();
   git('fetch', '-q', 'origin', `+${LEDGER}:refs/remotes/origin/hb/backlog`);
   const old = git('rev-parse', 'refs/remotes/origin/hb/backlog');
   const moved = git('commit-tree', `${old}^{tree}`, '-p', old, '-m', 'concurrent write');
@@ -25,6 +26,17 @@ export function lostLock(other, spec) {
     stderr: `error: ${lock}\nerror: failed to push some refs to 'origin'\n`,
   };
 }
+// Runs fn with the first ledger push of casWrite answered by answer(spec); every other git start runs for real.
+export const withFirstPush = (answer, fn) => {
+  let first = true;
+  setGitSpawn({ spawn: (command, args, options) => {
+    const spec = ledgerPush(command, args);
+    if (!spec || !first) return cp.spawnSync(command, args, { ...options, windowsHide: true });
+    first = false;
+    return answer(spec);
+  } });
+  try { return fn(); } finally { setGitSpawn(); }
+};
 
 const mode = process.env.HB_TEST_RACE;
 if (mode) {

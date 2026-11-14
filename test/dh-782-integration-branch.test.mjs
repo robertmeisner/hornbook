@@ -11,9 +11,11 @@ import { git, ledgerTip, makeProject, setup, task, taskPath } from './backlog-he
 const as = { as: 'claude:coord' };
 const integrationOf = (remote) => JSON.parse(git(remote, 'show', 'hb/backlog:hb.json')).integration;
 const meta = (project, id) => parseTask(fs.readFileSync(taskPath(project, id), 'utf8')).meta;
-// What the person is told, on both paths: the missing branch and the two commands that fix it.
-const FIXES = (b) => [`origin has no ${b}.`, `git push origin ${b}`, 'hb task set integration <branch>'];
-const hasFixes = (text, b) => FIXES(b).forEach((part) => assert.ok(text.includes(part), `${part} missing from: ${text}`));
+// What the person is told: the missing branch and the commands that fix it, which differ by what is wrong. A task that
+// exists is corrected by a scope change, never by the ledger default.
+const FIXES = (b, fix) => [`origin has no ${b}.`, `git push origin ${b}`, fix];
+const hasFixes = (text, b, fix = 'hb task set integration <branch>') => FIXES(b, fix).forEach((part) => assert.ok(text.includes(part), `${part} missing from: ${text}`));
+const TASK_FIX = (id) => `hb task scope-change ${id} --reason <reason> --regrill`;
 
 test('a ledger created on develop records develop, and a new task gets it as baseline and integration', () => {
   const { project } = makeProject();
@@ -47,7 +49,7 @@ test('init on an existing ledger leaves hb.json byte for byte as it was, whateve
   assert.equal(ledgerTip(remote), tip);
 });
 
-test('a missing integration is refused by new, new --batch and the groom preflight, and each names the same two fixes', () => {
+test('a missing integration is refused by new, new --batch and the groom preflight, and each names the fix that fits', () => {
   const { project, remote, root } = setup(1);
   task(project, ['set', 'integration', 'release'], { as: 'human:robert' });
   const tip = ledgerTip(remote);
@@ -71,6 +73,12 @@ test('a missing integration is refused by new, new --batch and the groom preflig
   const unmet = report.lines.filter((l) => l.startsWith('unmet:'));
   assert.equal(report.ok, false);
   assert.equal(unmet.length, 1);
-  hasFixes(unmet[0], 'release');
-  assert.ok(unmet[0].includes(single.slice(single.indexOf('origin has no')).split('\n')[0].trim()), 'the preflight and new carry the same words');
+  hasFixes(unmet[0], 'release', TASK_FIX('DH-1'));
+  assert.ok(!unmet[0].includes('hb task set integration'), 'a task that exists is not told to change the ledger default');
+  assert.ok(unmet[0].startsWith('unmet:') && unmet[0].includes('origin has no release. If release exists locally, push it: git push origin release.'));
+
+  // A new task copied from a source whose integration is gone is told about the source, not the ledger default.
+  const sourced = task(project, ['new', 'Copied', '--source-task', 'DH-1'], { ...as, fail: true });
+  hasFixes(sourced, 'release', TASK_FIX('DH-1'));
+  assert.ok(sourced.includes('source task DH-1') && !sourced.includes('hb task set integration'), sourced);
 });

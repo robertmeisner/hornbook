@@ -961,8 +961,8 @@ export function checkRunMessage(workflow, route, message) {
   if (/^Run message:/m.test(text)) throw refused(RUN_MESSAGE_LINE_REFUSAL, 'message-too-long');
 }
 
-// The wording is repeated in components/backlog/task.mjs, which this file cannot import.
-const originMissing = (branch) => `origin has no ${branch}. If ${branch} exists locally, push it: git push origin ${branch}. If the ledger default names the wrong branch, set the right one: hb task set integration <branch>`;
+// A task's integration is part of its approved text, so the fix for a wrong one is a scope change, not the ledger default.
+const originMissing = (branch, id) => `origin has no ${branch}. If ${branch} exists locally, push it: git push origin ${branch}. If ${id}'s integration names the wrong branch, correct it: hb task scope-change ${id} --reason <reason> --regrill`;
 
 // Every check a new run needs before any Archon process starts. Returns the run message, the base branch, the task's
 // integration branch for a task run, which the run's gate checks against, and warnings to print before the run starts.
@@ -990,7 +990,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     integration = show.meta.integration || 'main';
     sourceFacts = { version: show.version, claimBaseline: status.claim.baseline ?? null, claimReceipt: status.claim.receipt ?? null };
     // The run's gate resolves origin/<integration>, so a missing branch is refused here, before any Archon call.
-    if (fetchBranch(project, integration).missing) throw new Error(originMissing(integration));
+    if (fetchBranch(project, integration).missing) throw new Error(originMissing(integration, task));
     // A managed run (no --branch, no --no-worktree) alone records the host launch proof delivery needs and cuts a fresh
     // worktree from the task branch, so the two warnings name what such a run would otherwise discover after it started.
     if (noWorktree) warnings.push(`hb: warning: a --no-worktree run cannot deliver its task branch automatically: delivery needs a host launch proof that only a managed run records. The run still starts; rerun it as a managed run (hb run harness-task --task ${task} --as ${actor}) to deliver.`);
@@ -1027,12 +1027,13 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     message += `\n\nClaim baseline: ${status.claim.baseline ?? 'unavailable'}`;
     base = `hb/task/${task}`;
   } else if (task && workflow === 'harness-groom') {
-    // A groom proposal must keep the task's po, so a task without one can never settle: refuse before any model step. The
-    // owner may still be unnamed; acceptance waits for it, the groom does not.
+    // A groom proposal must keep the task's roles, so a task with an empty po or owner (the owner in force: the field, else
+    // the project default) can never settle: refuse before any model step, in the preflight form too, and say how to fix it.
     const shown = taskScript(project, ['show', task, '--json']);
     // A closed task takes no groom until its PO reopens it.
     if (shown.derived?.stage === 'CLOSED') throw refused(`${task} is closed; nothing to groom. Its PO reopens it with hb task reopen ${task} --channel "<words>" --as <po>`, 'task-closed');
-    if (!shown.meta?.po) throw refused(`${task} has no product owner yet, and a groom proposal must keep the one it has; hb task next-step ${task} names who fills its role fields, then run again`, 'roles-missing');
+    const emptyRoles = [['po', 'product owner', shown.meta?.po], ['owner', 'owner', shown.owner ?? shown.meta?.owner]].filter(([, , who]) => !who);
+    if (emptyRoles.length) throw refused(`${task} has no ${emptyRoles.map((r) => r[1]).join(' and no ')} yet, and a groom proposal must keep the roles it has. Nothing launched. Set the defaults new tasks get with hb task role-default ${emptyRoles.map((r) => `${r[0]}=<name>`).join(' ')} --channel "<their words and where>" --as <you> (hb task who lists them), then set this task's roles: write ${emptyRoles.map((r) => `${r[0]}: '<name>'`).join(' and ')} in its task file and run hb task save ${task} --as <you>; hb task next-step ${task} names who fills each role. Then run again`, 'roles-missing');
     // A groom changes the task version a claim was made for, so a claimed task is groomed only on the explicit word of
     // its coordinator or PO; the result is then applied and noted on the task. Refused here, before any model step.
     const claimant = shown.derived?.claim?.actor?.id;
@@ -1041,7 +1042,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     // The admission travels in the run message, which hb alone writes for a --task run; recording checks it again.
     // The groom's task is later claimed on its integration branch, so a missing one is refused before any paid step.
     const groomBranch = shown.meta?.integration || 'main';
-    if (fetchBranch(project, groomBranch).missing) throw new Error(originMissing(groomBranch));
+    if (fetchBranch(project, groomBranch).missing) throw new Error(originMissing(groomBranch, task));
     message = `${task}${claimant ? `\n${CLAIMED_LINE} ${actor}` : ''}\n${runInputLine([originalMessage].filter(Boolean))}`;
   } else if (workflow === 'harness-groom') {
     // A groom whose message names a task records on that task, so its claim is checked here as well. Only hb writes
@@ -1084,7 +1085,7 @@ const scalar = (text) => {
 };
 
 // The AI steps the run would take, as the installed release renders them. A mapped release writes provider/model next
-// to each AI node; an unmapped one has only the file's top level, filled from harness.json archon, which applies to
+// to each AI node; an unmapped one has only the file's top level, filled from the manifest's archon, which applies to
 // every step. The per-node line wins, exactly as Archon reads it.
 export function workflowSteps(project, workflow) {
   if (!/^[A-Za-z0-9][\w-]*$/.test(workflow)) throw new Error(`invalid workflow name ${JSON.stringify(workflow)}`);
@@ -1138,6 +1139,22 @@ function estimateText(estimate, { workflow, sizeClass, deepseek }) {
     }
   }
   if (deepseek) lines.push('estimate: no USD figure is shown because this release runs its AI steps on DeepSeek');
+  return lines;
+}
+
+// `hb run` prints the estimate by itself for a project's first run (no journal line names a run) and for a run whose
+// estimated cost, the larger of the workflow and task class mean, reaches this share of `limits.runUsd`. A launch-only
+// line has no `run`, so a first launch that died before starting still counts as no earlier run.
+const ESTIMATE_SHARE = 0.5;
+export function launchEstimateLines(project, release, workflow, { task, deepseek, limits }) {
+  const first = !readRuns(RUNS(project)).lines.some((l) => typeof l?.run === 'string');
+  const sizeClass = taskSizeClass(project, task);
+  const means = deepseek ? [] : [release.estimate?.workflows?.[workflow]?.usd, sizeClass && release.estimate?.classes?.[sizeClass]?.usd].filter((u) => typeof u === 'number');
+  const usd = Math.max(0, ...means);
+  const heavy = means.length > 0 && usd >= limits.runUsd * ESTIMATE_SHARE;
+  if (!first && !heavy) return [];
+  const lines = estimateText(release.estimate, { workflow, sizeClass, deepseek });
+  if (heavy) lines.push(`estimate: this run is estimated at about $${usd.toFixed(2)}, ${Math.round((usd / limits.runUsd) * 100)}% of the $${limits.runUsd} run limit (limits.runUsd); hb prints the estimate for a run that reaches ${ESTIMATE_SHARE * 100}% of the limit and for a project's first run, and never stops a run for it`);
   return lines;
 }
 
@@ -1221,7 +1238,7 @@ export const branchName = (workflow, now = Date.now(), pid = process.pid) => `hb
 export function taskRunLimitCheck(config, list) {
   if (config === undefined) return null;
   if (!config || typeof config !== 'object' || Array.isArray(config) || !Number.isSafeInteger(config.limit) || config.limit <= 0 || !['warn', 'refuse'].includes(config.mode) || Object.keys(config).some((k) => !['limit', 'mode'].includes(k)))
-    throw new Error('harness.json: taskRunLimit requires a positive integer limit and mode warn or refuse');
+    throw new Error('taskRunLimit in the manifest requires a positive integer limit and mode warn or refuse');
   let count;
   try {
     for (let limit = 1000; limit <= 100000; limit *= 10) {
@@ -1302,6 +1319,7 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
   const dayBefore = daySpend(listing, (id) => archonJson(project, ['workflow', 'get', id, '--verbose']));
   const refusal = dayRefusal(dayBefore, limits);
   if (refusal) throw new Error(refusal);
+  const estimateLines = launchEstimateLines(project, activeRelease(project), workflow, { task, deepseek: aiSteps.some(onDeepseek), limits });
   const gitConfig = harnessGitConfig(process.env);
   // Archon requires an origin base; the pinned local base is the cut point.
   const where = launch ? ['--branch', branch ?? `hb/${workflow}-${launch.launch}`, '--base', launch.integration, '--from', launch.base]
@@ -1324,7 +1342,7 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
       messageHash: createHash('sha256').update(launchMessage).digest('hex') };
   }
   const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: stepEnv(runChildEnv(env, origin, pre.integration)), gitConfig,
-    limits, dayBefore, where, before, ledgerBefore: ledgerTip(project), deliveryLaunch, warnings: [...(claude.line ? [claude.line] : []), ...(pre.warnings ?? [])],
+    limits, dayBefore, where, before, ledgerBefore: ledgerTip(project), deliveryLaunch, warnings: [...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...estimateLines],
     claudeConfig: claude.config };
   // Both foreground and detached launchers use this preparation. Persist before
   // either can start a supervisor or Archon.

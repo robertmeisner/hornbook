@@ -6,6 +6,7 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { initProject } from '../src/edit.mjs';
+import { manifestPath } from '../src/names.mjs';
 import { readJson } from '../src/util.mjs';
 
 process.env.HB_HOME = fs.mkdtempSync(path.join(TEST_TMP, 'dh813-home-'));
@@ -13,7 +14,7 @@ const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const OFF = { claude: false, codex: false };
 const fresh = () => fs.mkdtempSync(path.join(TEST_TMP, 'dh813-'));
 const initWith = (auth, dir = fresh()) => ({ dir, result: initProject(dir, { probe: () => auth }) });
-const manifestOf = (dir) => readJson(path.join(dir, 'harness.json'));
+const manifestOf = (dir) => readJson(manifestPath(dir));
 
 test('AC 1: only Claude signed in writes modelSet sonnet-only', () => {
   const { dir, result } = initWith({ claude: true, codex: false });
@@ -39,7 +40,7 @@ test('AC 3: hb init prints one models: line on stderr and the JSON carries model
   assert.equal(r.status, 0, r.stderr);
   const lines = r.stderr.split('\n').filter((l) => l.startsWith('models: '));
   assert.equal(lines.length, 1);
-  assert.match(lines[0], /\(.+\); to change it, edit "modelSet" in harness\.json, then run hb build --bump patch and hb apply$/);
+  assert.match(lines[0], /\(.+\); to change it, edit "modelSet" in hornbook\.json, then run hb build --bump patch and hb apply$/);
   const { models } = JSON.parse(r.stdout);
   assert.deepEqual(Object.keys(models).sort(), ['reason', 'set']);
   assert.ok(lines[0].includes(models.reason));

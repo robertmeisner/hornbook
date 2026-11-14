@@ -36,7 +36,7 @@ Every command that changes a task ends with `next:` lines, the exact commands th
 - Never edit generated paths: `.claude/skills/hb-*`, `.agents/skills/hb-*`, `.archon/workflows/harness`, `.harness/`, `harness.lock.json`. Change the project's own component source and build a release.
 - Work by hand only in an emergency the harness cannot handle (a refusal the task itself must fix, a missing workflow, an outage), after `hb task lesson <text> --task <id> --as <you>` records the block.
 - Run `hb doctor` on setup, change or diagnosis; do its agent steps and give its person steps to the person.
-- Models: `modelSet` in `harness.json`, or a `workflow-models.yaml` beside it; see "Choosing the model for each step" in `guide.md`. An edit of `checks` or `modelSet` takes effect in a new release: `hb build --bump patch`, then `hb apply`.
+- Models: `modelSet` in `harness.json`, or a `workflow-models.yaml` beside it; see "Choosing the model for each step" in `guide.md`. `hb doctor` prints a `models:` line naming the active source (`workflow-models.yaml`, `set:<name>` or the default profile), the available set names and the override file `workflow-models.yaml`, which wins over `modelSet`. An edit of `checks` or `modelSet` takes effect in a new release: `hb build --bump patch`, then `hb apply`.
 - A PO declines this version of a task with `hb task ready <id> --decline` (the task stays open for another draft), or closes a task the project will not do with `hb task close <id> --kind <kind> --reason "<one sentence>"` (status CLOSED; `hb task reopen` brings it back).
 - Skills: load `hb-guide` first, then the required skill of each role you hold: `hb-po`, `hb-owner`, `hb-implementer`, `hb-coordinator` for the coordinator's duties, `hb-review` when you review a change you did not build. By situation: `hb-delivery` for the stages and the backlog, `hb-testing` for tests, `hb-archon` for workflows, `hb-batch` for several tasks at once; a refusal or a stopped run is the section below.
 ## Improving the harness
@@ -72,9 +72,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.140`.
-- Lock fingerprint: `0d9dd9a0afb23142936c36e592cab0c586e368b7464748090f4b49a85d1bab34`.
-- Builder version: `0.12.140`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.143`.
+- Lock fingerprint: `6b246aa3ff084c56da2d28839d097acf78d18a6b96920b9f7ae6f1b3e344838b`.
+- Builder version: `0.12.143`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
@@ -88,9 +88,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `read-guard`: plugin, version local-672e9871c072, enabled.
 - `shell-guard`: plugin, version local-48ccaefb3070, disabled.
 - `policy`: policy, version local-70ef92123f39, enabled.
-- `backlog`: backlog, version local-fb64969d6985, enabled.
+- `backlog`: backlog, version local-efea240f4344, enabled.
 - `delivery`: plugin, version local-9e4fdeff2ddc, enabled.
-- `workflows`: workflows, version local-f43b5239eeef, enabled.
+- `workflows`: workflows, version local-5420c94a2dad, enabled.
 
 ### Workflows
 

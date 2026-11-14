@@ -56,3 +56,33 @@ test('a failed bare init removes the folder this call created and adds no remote
   assert.equal(fs.existsSync(bareOf(dir)), false);
   assert.throws(() => sh(dir, 'remote', 'get-url', 'origin'));
 });
+
+test('a new folder inside another work tree is refused naming git init, and the outer repository gets no remote', () => {
+  const outer = project();
+  sh(outer, 'init', '-q', '-b', 'main');
+  const inner = path.join(outer, 'sub', 'app');
+  fs.mkdirSync(inner, { recursive: true });
+  assert.throws(() => initProject(inner, { localRemote: true }), (err) => err.message.includes(`run git init in ${inner}`) && /not its root/.test(err.message));
+  assert.throws(() => sh(outer, 'remote', 'get-url', 'origin'));
+  assert.equal(fs.existsSync(path.join(inner, 'harness.json')), false);
+  assert.equal(fs.existsSync(path.join(storeDir(), 'remotes', `app-${sha256(path.resolve(inner)).slice(0, 8)}.git`)), false);
+  // After git init in the folder it is its own root, and the remote goes to it.
+  sh(inner, 'init', '-q', '-b', 'main');
+  const { remote } = initProject(inner, { localRemote: true });
+  assert.equal(sh(inner, 'remote', 'get-url', 'origin'), remote);
+  assert.throws(() => sh(outer, 'remote', 'get-url', 'origin'));
+});
+
+test('a store remotes folder that existed before stays, with its content, when the bare init fails', () => {
+  const dir = project();
+  sh(dir, 'init', '-q', '-b', 'main');
+  sh(dir, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'first');
+  sh(dir, 'checkout', '-q', '--detach');
+  const keep = path.join(storeDir(), 'remotes', 'other.git', 'keep.txt');
+  fs.mkdirSync(path.dirname(keep), { recursive: true });
+  fs.writeFileSync(keep, 'mine');
+  assert.throws(() => initProject(dir, { localRemote: true }));
+  assert.equal(fs.readFileSync(keep, 'utf8'), 'mine');
+  assert.equal(fs.existsSync(bareOf(dir)), false);
+  fs.rmSync(path.join(storeDir(), 'remotes'), { recursive: true });
+});

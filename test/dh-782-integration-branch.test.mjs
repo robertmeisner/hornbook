@@ -1,0 +1,76 @@
+// DH-782: a new ledger records the branch the project really has; a missing one is refused before any paid step.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { parseTask } from '../components/backlog/lib/format.mjs';
+import { preflightReport } from '../src/archon.mjs';
+import { writeFile, writeJson } from '../src/util.mjs';
+import { git, ledgerTip, makeProject, setup, task, taskPath } from './backlog-helpers.mjs';
+
+const as = { as: 'claude:coord' };
+const integrationOf = (remote) => JSON.parse(git(remote, 'show', 'hb/backlog:hb.json')).integration;
+const meta = (project, id) => parseTask(fs.readFileSync(taskPath(project, id), 'utf8')).meta;
+// What the person is told, on both paths: the missing branch and the two commands that fix it.
+const FIXES = (b) => [`origin has no ${b}.`, `git push origin ${b}`, 'hb task set integration <branch>'];
+const hasFixes = (text, b) => FIXES(b).forEach((part) => assert.ok(text.includes(part), `${part} missing from: ${text}`));
+
+test('a ledger created on develop records develop, and a new task gets it as baseline and integration', () => {
+  const { project } = makeProject();
+  git(project, 'checkout', '-q', '-b', 'develop');
+  git(project, 'push', '-q', 'origin', 'develop');
+  task(project, ['init', '--prefix', 'DH'], as);
+  assert.equal(integrationOf(git(project, 'remote', 'get-url', 'origin')), 'develop');
+  const id = task(project, ['new', 'On develop', '--json'], as).id;
+  assert.deepEqual([meta(project, id).baseline, meta(project, id).integration], ['develop', 'develop']);
+});
+
+test('a detached HEAD takes the branch origin/HEAD names, else main', () => {
+  for (const [head, expected] of [['master', 'master'], [null, 'main']]) {
+    const { project, remote } = makeProject();
+    git(project, 'push', '-q', 'origin', 'main:refs/heads/master');
+    if (head) git(project, 'remote', 'set-head', 'origin', head);
+    else git(project, 'remote', 'set-head', 'origin', '-d');
+    git(project, 'checkout', '-q', '--detach');
+    task(project, ['init', '--prefix', 'DH'], as);
+    assert.equal(integrationOf(remote), expected, String(head));
+  }
+});
+
+test('init on an existing ledger leaves hb.json byte for byte as it was, whatever branch is checked out', () => {
+  const { project, remote } = setup(0);
+  const before = git(remote, 'show', 'hb/backlog:hb.json');
+  const tip = ledgerTip(remote);
+  git(project, 'checkout', '-q', '-b', 'develop');
+  task(project, ['init', '--prefix', 'DH'], as);
+  assert.equal(git(remote, 'show', 'hb/backlog:hb.json'), before);
+  assert.equal(ledgerTip(remote), tip);
+});
+
+test('a missing integration is refused by new, new --batch and the groom preflight, and each names the same two fixes', () => {
+  const { project, remote, root } = setup(1);
+  task(project, ['set', 'integration', 'release'], { as: 'human:robert' });
+  const tip = ledgerTip(remote);
+  const single = task(project, ['new', 'Never written'], { ...as, fail: true });
+  hasFixes(single, 'release');
+  const batch = path.join(root, 'batch.json');
+  fs.writeFileSync(batch, JSON.stringify([{ title: 'Never written' }]));
+  hasFixes(task(project, ['new', '--batch', batch], { ...as, fail: true }), 'release');
+  assert.equal(ledgerTip(remote), tip, 'no task was written');
+  // --no-fetch stays offline, so it cannot refuse.
+  assert.equal(task(project, ['new', 'Offline', '--no-fetch', '--json'], as).id, 'DH-2');
+
+  // The preflight of a groom for a task whose own integration is missing: no Archon process is involved at all.
+  const file = taskPath(project, 'DH-1');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^integration:.*$/m, 'integration: release'));
+  task(project, ['save', 'DH-1'], { as: 'human:robert' });
+  writeJson(path.join(project, '.harness/releases/rel/release.json'), { id: 'rel', agents: [], skills: {}, components: {}, tools: {} });
+  writeJson(path.join(project, '.harness/active.json'), { release: 'rel' });
+  writeFile(path.join(project, '.archon/workflows/harness/harness-groom/harness-groom.yaml'), 'name: harness-groom\nnodes:\n  - id: gather\n    command: echo hi\n');
+  const report = preflightReport(project, 'harness-groom', { task: 'DH-1', actor: 'claude:coord', env: { ...process.env, HB_HOME: path.join(root, 'home') } });
+  const unmet = report.lines.filter((l) => l.startsWith('unmet:'));
+  assert.equal(report.ok, false);
+  assert.equal(unmet.length, 1);
+  hasFixes(unmet[0], 'release');
+  assert.ok(unmet[0].includes(single.slice(single.indexOf('origin has no')).split('\n')[0].trim()), 'the preflight and new carry the same words');
+});

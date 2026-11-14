@@ -1211,6 +1211,20 @@ function fetchBranch(branch) {
   return { ref };
 }
 
+// The branch a new ledger lands tasks on: the one checked out, else the one origin's HEAD names, else main.
+function projectBranch() {
+  const current = git(call.project, ['branch', '--show-current'], { allowFail: true });
+  if (current.ok && current.out) return current.out;
+  const head = git(call.project, ['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD'], { allowFail: true });
+  return head.ok && head.out.startsWith('origin/') ? head.out.slice('origin/'.length) : 'main';
+}
+
+// Only a branch confirmed missing refuses; an unreachable origin does not stop a person from writing an idea down.
+// The wording is repeated in src/archon.mjs, which cannot import this file.
+function assertOriginBranch(branch) {
+  if (fetchBranch(branch).missing) throw new Error(`origin has no ${branch}. If ${branch} exists locally, push it: git push origin ${branch}. If the ledger default names the wrong branch, set the right one: hb task set integration <branch>`);
+}
+
 // The commands that redo a conflicted merge by hand, phrased as the preflight advice is.
 const refreshRoute = (id, integration, dir) => [
   'git fetch origin',
@@ -1256,7 +1270,7 @@ const commands = {
           message: 'Create the backlog',
           changes: [
             ['config.yml', `${stringifyYaml({ task_prefix: opts.prefix ?? opts.initialPrefix ?? 'TASK' })}\nstatuses: [${[...STATUSES, CLOSED].join(', ')}]\ndefault_status: IDEA\nremote_operations: false\ncheck_active_branches: false\n`],
-            ['hb.json', `${JSON.stringify({ leaseHours: 24, staleDays: 14, maxRunChars: 40000, integration: 'main' }, null, 2)}\n`],
+            ['hb.json', `${JSON.stringify({ leaseHours: 24, staleDays: 14, maxRunChars: 40000, integration: projectBranch() }, null, 2)}\n`],
             ['tasks/.keep', ''],
           ],
         };
@@ -1354,6 +1368,7 @@ const commands = {
         const ordinal = Math.max(0, ...ordinals) + 1;
         const prefix = model.config.task_prefix ?? 'TASK';
         const result = entries.map((_, i) => `${prefix}-${first + i}`);
+        assertOriginBranch(creationBranches(model).integration);
         const changes = entries.map((entry, i) => {
           const meta = { id: result[i], title: entry.title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels: [], dependencies: [], ordinal: ordinal + i, po: defaults.po ?? '', owner: defaults.owner ?? '', coordinator: defaults.coordinator ?? '', implementer: defaults.implementer ?? '', ...creationBranches(model), environment: '', paths: [], permissions: '' };
           return [`tasks/${taskFileName(meta.id, meta.title)}`, renderSkeleton(meta, entry.description)];
@@ -1384,6 +1399,7 @@ const commands = {
       const ordinals = [...model.tasks.values()].map((t) => t.meta.ordinal).filter(Number.isFinite);
       const meta = { id, title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels: [], dependencies: [],
         ordinal: opts.ordinal ? Number(opts.ordinal) : Math.max(0, ...ordinals) + 1, po: opts.po ?? defaults.po ?? '', owner: opts.owner ?? defaults.owner ?? '', coordinator: opts.coordinator ?? defaults.coordinator ?? '', implementer: opts.implementer ?? defaults.implementer ?? '', ...creationBranches(model, opts.sourceTask), environment: '', paths: [], permissions: '' };
+      if (!opts.noFetch) assertOriginBranch(meta.integration);
       if (opts.priority !== undefined) meta.priority = opts.priority;
       return { message: `New ${id}${words}`, result: id, changes: [[`tasks/${taskFileName(id, title)}`, renderSkeleton(meta, description)]] };
     });

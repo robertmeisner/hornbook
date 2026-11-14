@@ -11,6 +11,8 @@ const meta = (project, id) => parseTask(fs.readFileSync(taskPath(project, id), '
 test('branch configuration, creation and source failures', () => {
   const p = fixtures.tasks(1), { project } = p;
   assert.equal(JSON.parse(git(p.remote, 'show', 'hb/backlog:hb.json')).integration, 'main');
+  // `new` refuses an integration origin lacks, so the branches the test names exist there.
+  for (const branch of ['feature/target', 'target/source']) git(project, 'push', '-q', 'origin', `main:refs/heads/${branch}`);
   task(project, ['set', 'integration', 'feature/target'], actor);
   const before = ledgerTip(p.remote);
   for (const value of ['""', '"bad branch"', '"-option"', '"@{1}"']) {

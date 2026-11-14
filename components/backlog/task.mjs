@@ -204,7 +204,8 @@ function newReceipt(type, taskId, fields, actor, role, at = new Date().toISOStri
 }
 
 // Resolve coverage against counted earlier receipts and attest strict ancestry before any ledger write.
-function attestCoverage(model, id, fields, actor, earlier = [], type) {
+// `dropped` is set only by record-batch: an entry naming no code finding of the task is pushed to it and skipped, not refused.
+function attestCoverage(model, id, fields, actor, earlier = [], type, dropped) {
   if (type === 'recheck' && fields.subject === 'code') {
     const { branch: _branch, ...rest } = fields;
     const branchHead = model.refs.get(`refs/remotes/origin/hb/task/${id}`);
@@ -231,7 +232,11 @@ function attestCoverage(model, id, fields, actor, earlier = [], type) {
   const coverage = fields.coverage.filter((c) => !stale(c)).map((c) => {
     if (!c || typeof c.receipt !== 'string' || typeof c.finding !== 'string' || !['resolved', 'unresolved'].includes(c.result)) throw new Error('malformed coverage');
     const source = sources.find((r) => r.file === c.receipt || runRef(r) === c.receipt);
-    if (!source || !(source.type === 'review' || (source.type === 'recheck' && source.subject === 'code')) || !(source.findings ?? []).some((f) => f.id === c.finding)) throw new Error(`unknown code finding ${c.receipt}#${c.finding}`);
+    if (!source || !(source.type === 'review' || (source.type === 'recheck' && source.subject === 'code')) || !(source.findings ?? []).some((f) => f.id === c.finding)) {
+      if (!dropped) throw new Error(`unknown code finding ${c.receipt}#${c.finding}`);
+      dropped.push({ receipt: c.receipt, finding: c.finding });
+      return null;
+    }
     const head = fields.head;
     const full = (h) => typeof h === 'string' && /^[0-9a-f]{40,64}$/.test(h) && git(call.project, ['rev-parse', '--verify', `${h}^{commit}`], { allowFail: true }).out === h;
     // a finding from this same batch called resolved at the same head was declined, not repaired: nothing to attest
@@ -1726,6 +1731,7 @@ const commands = {
     const actor = makeActor(opts, call.env);
     // Set by the write below when it applies a groomed proposal to a claimed task; the write may run more than once.
     let groomedWhileClaimed = null;
+    let dropped = [];
     const res = write(opts, actor, (model) => {
       const changes = [];
       // A receipt belongs to one attempt of a run: legacy receipts without an attempt are attempt zero.
@@ -1767,6 +1773,7 @@ const commands = {
       const earlier = [];
       const batchTime = Date.now();
       groomedWhileClaimed = null;
+      dropped = [];
       // Each round's proposal is kept as a version snapshot, so every recorded version can be read back.
       for (const content of batch.snapshots ?? []) {
         const parsed = parseTask(content.replace(/\r\n/g, '\n'));
@@ -1824,13 +1831,14 @@ const commands = {
         if (previous && !retry(previous, r)) continue;
         const { type, task: id, actor: a, role, ...fields } = r;
         if (fields.coverage !== undefined && !(type === 'review' || (type === 'recheck' && fields.subject === 'code'))) throw new Error('coverage requires a code review or recheck');
-        const receipt = newReceipt(type, id, attestCoverage(model, id, fields, a, earlier, type), a, role, new Date(batchTime + earlier.length).toISOString());
+        const receipt = newReceipt(type, id, attestCoverage(model, id, fields, a, earlier, type, dropped), a, role, new Date(batchTime + earlier.length).toISOString());
         changes.push(receipt);
         earlier.push({ ...JSON.parse(receipt[1]), file: receipt[0] });
       }
       return changes.length ? { message: batch.message ?? 'Record run', changes } : null;
     });
-    print(opts, { ledger: res.commit, unchanged: !!res.unchanged, ...(groomedWhileClaimed && { groomedWhileClaimed }) }, `${res.unchanged ? 'already recorded' : 'recorded'}${groomedWhileClaimed ? `\n${groomedWhileClaimed}` : ''}`);
+    print(opts, { ledger: res.commit, unchanged: !!res.unchanged, ...(groomedWhileClaimed && { groomedWhileClaimed }), ...(dropped.length && { droppedCoverage: dropped }) },
+      `${res.unchanged ? 'already recorded' : 'recorded'}${groomedWhileClaimed ? `\n${groomedWhileClaimed}` : ''}${dropped.map((d) => `\nwarning: dropped coverage entry ${d.receipt}#${d.finding}: not a code finding of the task`).join('')}`);
   },
 
   // The open material findings an adjudication must weigh, read from the same model as the gates.

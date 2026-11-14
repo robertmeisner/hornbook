@@ -73,7 +73,7 @@ function addLocalRemote(dir) {
   return bare;
 }
 
-// A new project starts small; the owner raises these in harness.json (DH-814). stepUsd must not exceed runUsd.
+// A new project starts small; the owner raises these in the project manifest (DH-814). stepUsd must not exceed runUsd.
 export const NEW_PROJECT_LIMITS = { runUsd: 10, stepUsd: 5, dayUsd: 25 };
 
 export function initProject(dir, { localRemote, platform = hostPlatform() } = {}) {

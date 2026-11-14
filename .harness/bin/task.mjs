@@ -1317,7 +1317,10 @@ const commands = {
       if (kept) out('stderr', `note: the ledger already holds tasks, so its prefix stays ${kept}; --prefix ${opts.prefix} was not applied\n`);
     }
     const checkout = ensureCheckout(call.project);
-    print(opts, { ledger: tip(call.project), checkout }, `ledger ${tip(call.project)?.slice(0, 12)}; checkout ${checkout}`);
+    // The branch the ledger records as integration: where tasks land, and what hb run and hb task new check origin for.
+    let integration = null;
+    try { integration = defaultBranch(load({ ...opts, noFetch: true })); } catch { /* no readable ledger: nothing to name */ }
+    print(opts, { ledger: tip(call.project), checkout, integration }, (d) => `ledger ${d.ledger?.slice(0, 12)}; checkout ${d.checkout}${d.integration ? `\nintegration branch recorded: ${d.integration}; change it with hb task set integration <branch>` : ''}`);
     // The roles come next: a person names them; hb start shows the table and the commands that record them. A ledger
     // whose roles are set already (an adopted one) needs no question.
     if (!opts.json && !opts.out) {

@@ -546,6 +546,7 @@ const commands = {
     show({ ...result, nextSteps: items, nextStepsNote: note });
     if (typeof result.checksNote === 'string') toStderr(result.checksNote);
     toStderr(platformLine(result.platforms));
+    if (result.models) toStderr(`models: ${result.models.set ? `modelSet "${result.models.set}"` : 'the default Codex gpt-6.1-terra'} (${result.models.reason}); to change it, edit "modelSet" in harness.json, then run hb build --bump patch and hb apply`);
     printNextSteps(items, note, toStderr);
     // After the JSON, so a clipped screen still shows them.
     toStderr('next: check the checks hb init wrote into harness.json: the commands that test this project');

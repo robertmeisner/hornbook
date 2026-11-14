@@ -1,0 +1,288 @@
+// DH-795: doctor, the run preflight, user-skill reuse and transcript evidence read the Claude config folder a hb run uses
+// (HB_CLAUDE_CONFIG_DIR, else the ambient CLAUDE_CONFIG_DIR, else the default), and never the default folder when another
+// applies. A fake claude program answers from the CLAUDE_CONFIG_DIR it is started with and logs it, so a read of the wrong
+// folder shows in the log.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { TEST_TMP } from './temp-root.mjs';
+import { preflightReport } from '../src/archon.mjs';
+import { agentAuth, claudeRtk, doctor, doctorProbe, nextSteps, skillWarnings } from '../src/doctor.mjs';
+import { transcriptFolder, workflowEvidence } from '../src/evidence.mjs';
+import { claudeSkillsRoot, install, verifyReused } from '../src/project.mjs';
+import { builderIdentity } from '../src/build.mjs';
+import { treeHash, writeFile, writeJson } from '../src/util.mjs';
+
+const HB = 'HB_CLAUDE_CONFIG_DIR';
+const PLAT = `${process.platform}-${process.arch}`;
+const ROOT = fs.mkdtempSync(path.join(TEST_TMP, 'readers-'));
+const HOME = path.join(ROOT, 'home');
+const DEFAULT = path.join(HOME, '.claude');
+const WORK = path.join(ROOT, 'work');
+const AMBIENT = path.join(ROOT, 'ambient');
+const LOG = path.join(ROOT, 'claude-calls.log');
+for (const d of [DEFAULT, WORK, AMBIENT]) fs.mkdirSync(d, { recursive: true });
+
+// The fake claude: `auth status` says loggedIn when the folder holds a file named login, `plugin list --json` lists the
+// hb-core plugin when it holds one named trusted. Every call appends the folder it saw.
+const FAKE_BIN = path.join(ROOT, 'bin');
+fs.mkdirSync(FAKE_BIN, { recursive: true });
+const FAKE = path.join(FAKE_BIN, 'fake-claude.mjs');
+fs.writeFileSync(FAKE, `import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+const dir = process.env.CLAUDE_CONFIG_DIR ?? path.join(process.env.HOME, '.claude');
+fs.appendFileSync(${JSON.stringify(LOG)}, dir + '\\n');
+if (process.argv[2] === 'auth') console.log(JSON.stringify({ loggedIn: fs.existsSync(path.join(dir, 'login')) }));
+else console.log(JSON.stringify(fs.existsSync(path.join(dir, 'trusted')) ? [{ id: 'hb-core@skills-dir', enabled: true }] : []));
+`);
+fs.writeFileSync(path.join(FAKE_BIN, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" "$@"\n`, { mode: 0o755 });
+fs.writeFileSync(path.join(FAKE_BIN, 'claude.cmd'), `@"${process.execPath}" "${FAKE}" %*\r\n`);
+
+const HOOK = { hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: 'rtk hook claude' }] }] } };
+const BASE_ENV = { ...process.env, PATH: `${FAKE_BIN}${path.delimiter}${process.env.PATH}`, HOME: HOME, USERPROFILE: HOME, HB_HOME: HOME, HB_JEV_LAUNCHER: '', DEEPSEEK_API_KEY: '' };
+delete BASE_ENV.CLAUDE_CONFIG_DIR;
+delete BASE_ENV[HB];
+const env = (extra = {}) => ({ ...BASE_ENV, ...extra });
+const calls = () => (fs.existsSync(LOG) ? fs.readFileSync(LOG, 'utf8').split('\n').filter(Boolean) : []);
+
+// Each case sets what the folders hold: login and trusted markers and an RTK hook, per folder.
+function setFolder(dir, { login = false, trusted = false, hook = false } = {}) {
+  for (const [file, on] of [['login', login], ['trusted', trusted]]) { if (on) fs.writeFileSync(path.join(dir, file), ''); else fs.rmSync(path.join(dir, file), { force: true }); }
+  if (hook) writeJson(path.join(dir, 'settings.json'), HOOK); else fs.rmSync(path.join(dir, 'settings.json'), { force: true });
+}
+const healthy = { login: true, trusted: true, hook: true };
+const bare = {};
+
+const pick = { provider: 'claude', model: 'opus', effort: 'high' };
+const RELEASE = {
+  id: 'readers-1.0.0', components: { rtk: { kind: 'tool', enabled: true, version: '1.1.0' } }, plugins: [{ id: 'core', dir: 'hb-core', name: 'hb-core' }], skills: {},
+  tools: { rtk: { version: '1.1.0', bin: { [PLAT]: 'rtk' } } }, agents: ['claude'],
+  archon: { provider: 'claude', providers: ['claude'], models: { 'harness-task': { implement: pick } } },
+};
+let n = 0;
+function project({ release = RELEASE } = {}) {
+  const dir = path.join(ROOT, `p${++n}`);
+  if (release) {
+    writeJson(path.join(dir, '.harness/active.json'), { release: release.id });
+    writeJson(path.join(dir, `.harness/releases/${release.id}/release.json`), release);
+  } else writeJson(path.join(dir, 'harness.json'), { name: 'readers', version: '1.0.0', archon: { provider: 'claude' } });
+  return dir;
+}
+const probeFor = (dir, e) => ({ ...doctorProbe(dir, e, { home: HOME, versionOf: () => '1.1.0' }), toolInstalled: () => true, jevLauncher: () => '/j', codexTrusted: () => true, cli: () => ({ state: 'same' }) });
+const steps = (dir, e) => { fs.rmSync(LOG, { force: true }); return nextSteps(dir, { probe: probeFor(dir, e), env: e }).items; };
+const byId = (items) => Object.fromEntries(items.map((i) => [i.id, i]));
+const FOLDERS = [['the active release', () => project()], ['harness.json alone', () => project({ release: null })]];
+
+for (const [where, make] of FOLDERS) {
+  test(`AC 1 ${where}: HB_CLAUDE_CONFIG_DIR decides the login from that folder, whatever the default holds`, () => {
+    const dir = make();
+    setFolder(DEFAULT, healthy);
+    setFolder(WORK, bare);
+    const missing = byId(steps(dir, env({ [HB]: WORK })));
+    assert.ok(missing['claude-login'], 'the folder has no login');
+    assert.deepEqual([...new Set(calls())], [WORK], 'claude was only ever asked for the chosen folder');
+    setFolder(DEFAULT, bare);
+    setFolder(WORK, healthy);
+    assert.equal(byId(steps(dir, env({ [HB]: WORK })))['claude-login'], undefined);
+    assert.deepEqual([...new Set(calls())], [WORK]);
+  });
+
+  test(`AC 1 ${where}: an ambient CLAUDE_CONFIG_DIR decides the login when HB_CLAUDE_CONFIG_DIR is unset`, () => {
+    const dir = make();
+    setFolder(DEFAULT, healthy);
+    setFolder(AMBIENT, bare);
+    assert.ok(byId(steps(dir, env({ CLAUDE_CONFIG_DIR: AMBIENT })))['claude-login']);
+    assert.deepEqual([...new Set(calls())], [AMBIENT]);
+    setFolder(DEFAULT, bare);
+    setFolder(AMBIENT, healthy);
+    assert.equal(byId(steps(dir, env({ CLAUDE_CONFIG_DIR: AMBIENT })))['claude-login'], undefined);
+    // HB_CLAUDE_CONFIG_DIR wins over the ambient one.
+    setFolder(WORK, bare);
+    assert.ok(byId(steps(dir, env({ CLAUDE_CONFIG_DIR: AMBIENT, [HB]: WORK })))['claude-login']);
+    assert.deepEqual([...new Set(calls())], [WORK]);
+  });
+}
+
+test('AC 1 and 2: trust and the RTK hook come from the chosen folder, and their fix texts name it', () => {
+  const dir = project();
+  setFolder(DEFAULT, healthy);
+  setFolder(WORK, { login: true });
+  const named = byId(steps(dir, env({ [HB]: WORK })));
+  assert.deepEqual(Object.keys(named).sort(), ['claude-rtk-hook', 'claude-trust']);
+  assert.ok(named['claude-trust'].step.includes(`CLAUDE_CONFIG_DIR=${WORK}`));
+  assert.ok(named['claude-rtk-hook'].step.includes(`CLAUDE_CONFIG_DIR=${WORK}`));
+  assert.ok(named['claude-rtk-hook'].step.includes(path.join(WORK, 'settings.json')));
+  // A hook that runs another rtk is the version item, and it names the settings file of the folder.
+  writeJson(path.join(WORK, 'settings.json'), { hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: 'rtk hook claude' }] }] } });
+  const old = steps(dir, { ...env({ [HB]: WORK }) });
+  assert.equal(byId(old)['claude-rtk-version'], undefined, 'the default folder has the same hook and the version matches');
+  const stale = nextSteps(dir, { probe: { ...probeFor(dir, env({ [HB]: WORK })), claudeHook: () => claudeRtk(WORK, () => '0.1.0') }, env: env({ [HB]: WORK }) }).items;
+  assert.ok(byId(stale)['claude-rtk-version'].step.includes(path.join(WORK, 'settings.json')));
+});
+
+test('AC 2: the login fix names the folder, for an ambient one too, and is unchanged for the default folder', () => {
+  const dir = project();
+  setFolder(WORK, bare);
+  setFolder(AMBIENT, bare);
+  setFolder(DEFAULT, { trusted: true, hook: true });
+  const fix = (extra) => byId(steps(dir, env(extra)))['claude-login'].step;
+  assert.equal(fix({ [HB]: WORK }), `CLAUDE_CONFIG_DIR=${WORK} claude auth login`);
+  assert.equal(fix({ CLAUDE_CONFIG_DIR: AMBIENT }), `CLAUDE_CONFIG_DIR=${AMBIENT} claude auth login`);
+  assert.equal(fix({}), 'claude auth login');
+  const defaults = byId(steps(dir, env()));
+  assert.equal(defaults['claude-login'].what, 'Claude Code is not signed in');
+  assert.equal(defaults['claude-login'].check, 'claude auth status reports "loggedIn": true');
+  setFolder(DEFAULT, { login: true, trusted: false });
+  assert.equal(byId(steps(dir, env()))['claude-trust'].step, "accept Claude Code's workspace trust prompt in this folder");
+  setFolder(DEFAULT, { login: true, trusted: true, hook: false });
+  assert.match(byId(steps(dir, env()))['claude-rtk-hook'].step, /^"[^"]*rtk[^"]*" init -g --auto-patch$|^rtk init -g --auto-patch$/);
+});
+
+test('AC 1 and 3: an unusable HB_CLAUDE_CONFIG_DIR is a refusal in doctor and the preflight, and no folder is asked instead', () => {
+  const dir = project();
+  setFolder(DEFAULT, healthy);
+  const items = steps(dir, env({ [HB]: path.join(ROOT, 'missing-folder') }));
+  assert.equal(byId(items)['claude-login'].what, 'the Claude config folder of a run is unusable');
+  assert.match(byId(items)['claude-login'].step, /HB_CLAUDE_CONFIG_DIR is .*missing-folder, which does not exist/);
+  assert.deepEqual(Object.keys(byId(items)), ['claude-login'], 'no trust or hook item is decided from another folder');
+  assert.deepEqual(calls(), []);
+});
+
+test('AC 1: the doctor rows describe the chosen folder', () => {
+  const dir = project();
+  const report = (e) => doctor(dir, { probe: probeFor(dir, e), env: e, home: HOME, external: { spend: () => ({}), projects: () => [] } });
+  setFolder(DEFAULT, healthy);
+  setFolder(WORK, bare);
+  const archon = (r) => r.components.find((c) => c.id === 'rtk');
+  const named = archon(report(env({ [HB]: WORK })));
+  assert.match(named.active, /^claude: no hook, claude folder .*work/);
+  assert.equal(archon(report(env())).active.startsWith('claude: user hook runs rtk 1.1.0'), true);
+  assert.equal(archon(report(env())).active.includes('claude folder'), false);
+});
+
+function preflightWorld() {
+  const dir = project();
+  writeFile(path.join(dir, '.archon/workflows/harness/demo/demo.yaml'), 'name: demo\nnodes:\n  - id: plan\n    provider: claude\n    model: opus\n    prompt: plan\n');
+  writeJson(path.join(dir, '.harness/active.json'), { release: RELEASE.id, builder: builderIdentity() });
+  return dir;
+}
+
+test('AC 3: the preflight judges the login of the effective folder, independent of the default login', () => {
+  const dir = preflightWorld();
+  const run = (e) => { fs.rmSync(LOG, { force: true }); return preflightReport(dir, 'demo', { env: e, auth: agentAuth }); };
+  setFolder(DEFAULT, healthy);
+  setFolder(WORK, bare);
+  const missing = run(env({ [HB]: WORK }));
+  assert.ok(missing.lines.includes('step plan: claude/opus; Claude login missing'));
+  assert.ok(missing.lines.includes(`unmet: Claude login is missing; run CLAUDE_CONFIG_DIR=${WORK} claude auth login`));
+  assert.equal(missing.ok, false);
+  assert.deepEqual([...new Set(calls())], [WORK]);
+  setFolder(DEFAULT, bare);
+  setFolder(WORK, healthy);
+  const present = run(env({ [HB]: WORK }));
+  assert.ok(present.lines.includes('step plan: claude/opus; Claude login present'));
+  assert.equal(present.lines.some((l) => l.startsWith('unmet:')), false);
+  // The default folder, with nothing set, is judged as before.
+  setFolder(DEFAULT, healthy);
+  assert.ok(run(env()).lines.includes('step plan: claude/opus; Claude login present'));
+});
+
+test('AC 3: the preflight prints an unusable HB_CLAUDE_CONFIG_DIR as an unmet line and does not ask claude', () => {
+  const dir = preflightWorld();
+  setFolder(DEFAULT, healthy);
+  fs.rmSync(LOG, { force: true });
+  const report = preflightReport(dir, 'demo', { env: env({ [HB]: 'relative/folder' }), auth: agentAuth });
+  assert.equal(report.ok, false);
+  const unmet = report.lines.filter((l) => l.startsWith('unmet:'));
+  assert.equal(unmet.length, 1, report.lines.join('\n'));
+  assert.match(unmet[0], /^unmet: HB_CLAUDE_CONFIG_DIR is relative\/folder, which is not an absolute path/);
+  assert.deepEqual(calls(), []);
+});
+
+const skill = (root, name, text) => writeFile(path.join(root, name, 'SKILL.md'), text);
+
+test('AC 4: the personal-skill check and the reuse read the skills of the effective folder', () => {
+  const p = path.join(ROOT, 'skills-project');
+  skill(path.join(p, '.claude/skills'), 'mine', 'pinned\n');
+  execFileSync('git', ['init', '-q'], { cwd: p, windowsHide: true });
+  const ledger = { files: { '.claude/skills/mine/SKILL.md': 'x' }, reused: {} };
+  skill(path.join(DEFAULT, 'skills'), 'mine', 'default copy\n');
+  skill(path.join(WORK, 'skills'), 'mine', 'pinned\n');
+  assert.deepEqual(skillWarnings(p, ledger, WORK), [], 'the chosen folder holds the pinned copy');
+  assert.equal(skillWarnings(p, ledger, DEFAULT).length, 1);
+  assert.equal(claudeSkillsRoot(RELEASE.archon, env({ [HB]: WORK })), path.join(WORK, 'skills'));
+  assert.equal(claudeSkillsRoot(RELEASE.archon, env({ CLAUDE_CONFIG_DIR: AMBIENT })), path.join(AMBIENT, 'skills'));
+  assert.equal(claudeSkillsRoot(RELEASE.archon, env()), path.join(HOME, '.claude', 'skills'));
+  assert.equal(claudeSkillsRoot(RELEASE.archon, env({ [HB]: 'relative' })), null);
+  assert.equal(claudeSkillsRoot({ provider: 'codex' }, env({ [HB]: 'relative' })), path.join(HOME, '.claude', 'skills'), 'a release with no Claude step ignores the variable');
+  const reused = { reused: { 'claude:mine': treeHash(path.join(WORK, 'skills/mine')) } };
+  assert.deepEqual(verifyReused(reused, path.join(WORK, 'skills')), []);
+  assert.equal(verifyReused(reused, path.join(DEFAULT, 'skills')).length, 1);
+  assert.equal(verifyReused(reused, null).length, 1);
+});
+
+test('AC 4: install reuses a skill copy from the chosen folder and not from the default one', () => {
+  const src = path.join(ROOT, 'src', 'rel-1');
+  const SKILL = 'shared skill\n';
+  writeFile(path.join(src, 'skills/shared/SKILL.md'), SKILL);
+  writeFile(path.join(src, 'claude/hb-x/SKILL.md'), 'x\n');
+  writeJson(path.join(src, 'release.json'), {
+    id: 'rel-1', content: treeHash(src), agents: ['claude'], tools: {}, gates: {},
+    skills: { shared: { surfaces: ['claude'], reuse: true } },
+    archon: { provider: 'claude' },
+  });
+  const reusedWith = (extra, folders) => {
+    for (const d of [DEFAULT, WORK]) fs.rmSync(path.join(d, 'skills'), { recursive: true, force: true });
+    for (const d of folders) skill(path.join(d, 'skills'), 'shared', SKILL);
+    const p = path.join(ROOT, `install-${++n}`);
+    fs.mkdirSync(p, { recursive: true });
+    execFileSync('git', ['init', '-q'], { cwd: p, windowsHide: true });
+    const saved = { ...process.env };
+    Object.assign(process.env, extra);
+    try { install(p, src); } finally { for (const k of Object.keys(extra)) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } }
+    return Object.keys(JSON.parse(fs.readFileSync(path.join(p, '.harness/ledger.json'), 'utf8')).reused);
+  };
+  const saved = { home: process.env.HB_HOME, ambient: process.env.CLAUDE_CONFIG_DIR };
+  process.env.HB_HOME = HOME;
+  delete process.env.CLAUDE_CONFIG_DIR;
+  try {
+    assert.deepEqual(reusedWith({ [HB]: WORK }, [WORK]), ['claude:shared']);
+    assert.deepEqual(reusedWith({ [HB]: WORK }, [DEFAULT]), [], 'the default folder is not consulted');
+    assert.deepEqual(reusedWith({}, [DEFAULT]), ['claude:shared'], 'unchanged for the default folder');
+    assert.deepEqual(reusedWith({}, [WORK]), []);
+  } finally {
+    if (saved.home === undefined) delete process.env.HB_HOME; else process.env.HB_HOME = saved.home;
+    if (saved.ambient !== undefined) process.env.CLAUDE_CONFIG_DIR = saved.ambient;
+  }
+});
+
+test('AC 5: transcript evidence reads the folder the record names, and the default folder for a record without one', () => {
+  const WT = path.join(ROOT, 'wt');
+  const ENC = (p) => p.replace(/[^A-Za-z0-9]/g, '-');
+  assert.equal(transcriptFolder(WT, WORK), path.join(WORK, 'projects', ENC(WT)));
+  assert.equal(transcriptFolder(WT), path.join(os.homedir(), '.claude', 'projects', ENC(WT)));
+  const transcript = (claudeDir, session, command) => {
+    const rows = [{ type: 'assistant', uuid: 'u1', message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command } }] } }];
+    writeFile(path.join(claudeDir, 'projects', ENC(WT), `${session}.jsonl`), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  };
+  const evidence = (record) => {
+    const artifacts = path.join(ROOT, `art-${++n}`);
+    writeJson(path.join(artifacts, 'run-record.json'), { run: 'r1', verdict: 'passed', workingPath: WT, steps: { implement: { sessionIds: ['S1'], provider: 'claude', origin: 'fresh', state: 'completed' } }, ...record });
+    const lines = [{ run: 'r1', workflow: 'harness-task', release: 'rel', verdict: 'passed', artifacts, at: '2026-11-14T00:00:00Z' }];
+    return workflowEvidence({ workflow: 'harness-task', release: 'rel', lines, malformed: 0, home: HOME }).steps?.[0];
+  };
+  transcript(WORK, 'S1', 'ls');
+  const named = evidence({ claudeConfig: { dir: WORK, source: HB } });
+  assert.notEqual(named?.code, 'transcript-missing', JSON.stringify(named));
+  assert.equal(named?.boundary, 'known');
+  assert.equal(named.counts.shell, 1);
+  // A record without a folder reads the default folder, where the transcript is not.
+  assert.equal(evidence({})?.code, 'transcript-missing');
+  transcript(DEFAULT, 'S1', 'ls');
+  transcript(DEFAULT, 'S1', 'ls && pwd');
+  assert.equal(evidence({})?.boundary, 'known');
+});

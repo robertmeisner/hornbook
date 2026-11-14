@@ -49,6 +49,9 @@ function userCopies() {
 }
 
 before(() => {
+  // The user's own copies live under HB_HOME here; a Claude config folder in the environment would be read instead.
+  delete process.env.CLAUDE_CONFIG_DIR;
+  delete process.env.HB_CLAUDE_CONFIG_DIR;
   process.env.HB_HOME = path.join(TEST_TMP, 'home');
   const bin = path.join(process.env.HB_HOME, '.dev-harness/tools/archon/test', path.basename(process.execPath));
   fs.mkdirSync(path.dirname(bin), { recursive: true });

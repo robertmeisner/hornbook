@@ -60,7 +60,9 @@ test('a claude-only project gets no DeepSeek probe line and no Codex step or Cod
   const r = report(release(pick('claude', 'opus'), { ...rtk, components: { ...rtk.components, policy: { kind: 'policy', enabled: true, version: '1' } } }));
   assert.deepEqual(r.nextSteps.map((s) => s.id), []);
   const out = text(r);
-  assert.doesNotMatch(out, /deepseek/i);
+  // The models line (DH-816) lists the deepseek-only set by name; that is a set, not a probe line, warning or step.
+  assert.doesNotMatch(out, /^probe deepseek/im);
+  assert.doesNotMatch(out, /^(warn|next:)[^\n]*deepseek/im);
   assert.doesNotMatch(out, /probe due/);
   assert.match(out, /probe archon never/);
   assert.match(r.components.find((c) => c.id === 'policy').active, /^claude: session hook$/);

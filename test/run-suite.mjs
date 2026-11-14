@@ -60,13 +60,14 @@ const QUICK_NAMES = [
 ];
 export const QUICK = [...SCANS, ...QUICK_NAMES.map((name) => `test/${name}.test.mjs`)];
 
-// With HB_TEST_RESULTS set, the run also writes the per-file results list there through test/test-results-reporter.mjs.
-// A reporter given explicitly replaces Node's default one, and reporters on NODE_OPTIONS (the gate's file-times) add to ours,
-// so spec is added only when NODE_OPTIONS names none.
+// With HB_TEST_RESULTS set, the run also writes the per-file results list to that file through test/test-results-reporter.mjs,
+// given as the reporter's destination so no test process needs the variable. A reporter given explicitly replaces Node's
+// default one, and reporters on NODE_OPTIONS (the gate's file-times) add to ours, so spec is added only when NODE_OPTIONS names none.
+// A copy of this runner without the reporter file beside it (a probe project) runs without results, and never fails for it.
 export function resultsReporters(env) {
-  if (!env.HB_TEST_RESULTS) return [];
-  const mine = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), 'test-results-reporter.mjs')).href;
-  const own = ['--test-reporter=' + mine, '--test-reporter-destination=stdout'];
+  const file = path.join(path.dirname(fileURLToPath(import.meta.url)), 'test-results-reporter.mjs');
+  if (!env.HB_TEST_RESULTS || !fs.existsSync(file)) return [];
+  const own = ['--test-reporter=' + pathToFileURL(file).href, '--test-reporter-destination=' + path.resolve(env.HB_TEST_RESULTS)];
   return /--test-reporter\b/.test(env.NODE_OPTIONS ?? '') ? own : ['--test-reporter=spec', '--test-reporter-destination=stdout', ...own];
 }
 
@@ -211,6 +212,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const registry = path.join(runDir, 'processes');
   fs.mkdirSync(registry);
   const env = isolatedEnv(process.env, runDir);
+  // The results file is the reporter's destination; the tests, and the nested runs they start, must not write it too.
+  const reporters = resultsReporters(env);
+  delete env.HB_TEST_RESULTS;
   env.HB_TEST_PROCESS_REGISTRY = registry;
   delete env.HB_TEST_PROCESS_OWNER;
   const preload = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), 'process-leaks.mjs')).href;
@@ -223,7 +227,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.stderr.write(result.stderr || '');
     console.error(`npm test stopped: a quick scan of the source failed (${scans.join(', ')}), and the other tests did not run.`);
   } else {
-    const child = spawn(process.execPath, suiteArgs({ cores, active, files: files.length ? files : [PATTERN], reporters: resultsReporters(env) }), { stdio: 'inherit', env, windowsHide: true });
+    const child = spawn(process.execPath, suiteArgs({ cores, active, files: files.length ? files : [PATTERN], reporters }), { stdio: 'inherit', env, windowsHide: true });
     if (held && child.pid !== undefined) {
       try {
         const entry = registerSuite(dir, child.pid);

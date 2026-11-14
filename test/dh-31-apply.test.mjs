@@ -73,6 +73,14 @@ test('apply creates and repairs setup, refuses edits, and remembers provider pro
   assert.match(hook.command, /rtk.*hook codex/);
   assert.match(JSON.stringify(readJson(path.join(project, '.codex/hooks.json'))), /hook codex/);
   assert.deepEqual(first.providers, ['codex', 'claude']);
+  // The apply that creates the ledger names the branch it recorded as integration; a later apply does not repeat it.
+  assert.equal(first.integration, 'main');
+  assert.equal(first.backlog.integration, 'main');
+  const lines = [];
+  const say = console.log;
+  console.log = (...a) => lines.push(a.join(' '));
+  try { printApply(first); } finally { console.log = say; }
+  assert.equal(lines.filter((l) => l.startsWith('Integration branch recorded: main;')).length, 1, lines.join('\n'));
   // A person who sets the harness up is product owner and owner, and names the coordinator.
   assert.deepEqual(first.roles.recorded, { po: 'human:test', owner: 'human:test', implementer: 'pool:agents' });
   assert.match(first.restartWarning, /3090/);
@@ -81,6 +89,7 @@ test('apply creates and repairs setup, refuses edits, and remembers provider pro
   assert.deepEqual(applyNext({ setup: { commands: ['git add -f -- x'] } }), ['next: save the setup: run the commands listed under "Setup files to save", in order', 'next: hb doctor']);
   const repeated = await applyProject(project, options);
   assert.equal(repeated.restartWarning, null);
+  assert.equal(repeated.integration, null);
   // The ledger exists now, so an apply with no name writes nothing under anyone's name and is not refused.
   const { actor: _named, ...unnamed } = options;
   const savedActor = process.env.HB_ACTOR;
@@ -188,7 +197,7 @@ test('apply refuses missing repository, origin and checks before installation', 
   git(dir, 'init', '-q');
   await assert.rejects(applyProject(dir), /git remote add origin/);
   git(dir, 'remote', 'add', 'origin', remote);
-  await assert.rejects(applyProject(dir), /set checks in harness.json/);
+  await assert.rejects(applyProject(dir), /no checks were found at the project root.*"checks": \{ "test": "<command>" \}/s);
   assert.equal(fs.existsSync(path.join(dir, '.harness')), false);
 });
 

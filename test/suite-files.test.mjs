@@ -39,6 +39,7 @@ function run(dir, ...args) {
   const env = { ...process.env, HB_TEST_TMP: path.join(dir, 'root') };
   delete env.NODE_TEST_CONTEXT;
   delete env.NODE_OPTIONS;
+  delete env.HB_TEST_RESULTS;
   const r = spawnSync(process.execPath, [WRAPPER, ...args], { cwd: dir, encoding: 'utf8', env, windowsHide: true });
   let ran = [];
   try { ran = fs.readFileSync(path.join(dir, 'ran.txt'), 'utf8').trim().split('\n').sort(); } catch {}

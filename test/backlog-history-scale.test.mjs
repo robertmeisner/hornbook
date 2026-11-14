@@ -206,7 +206,15 @@ describe('a commit or file git cannot give is never replaced by today\'s answer'
     const adjudication = (n, actor) => ({ ...JSON.parse(receiptFile('DH-1', 'adjudication', actor, n, { subject: 'task', dispositions: [] })[1]), file: `r${n}.json`, order: n, commit: missing });
     const appointment = { ...JSON.parse(receiptFile('*', 'appointment', 'human:robert', 0, { delegate: D1, scope: '*', owner: 'human:robert', channel: 'chat: appointed' }, 'owner')[1]), file: 'a.json', order: 0, commit: first };
     model.receipts = new Map([['*', [appointment]], ['DH-1', [adjudication(1, D1)]]]);
+    delete model.pointState;
     assert.throws(() => countedReceipts(model, 'DH-1'), new RegExp(`cannot read ledger commit ${missing}`));
+    // The prefetch reads every receipt of an appointed actor, so an unreadable commit of one no gate asks about, a
+    // grill, fails nothing.
+    const grill = { ...JSON.parse(receiptFile('DH-1', 'grill', D1, 2, { taskVersion: 'a'.repeat(64), findings: [] }, 'reviewer')[1]), file: 'r2.json', order: 2, commit: missing };
+    const asked = { ...adjudication(3, D1), commit: first };
+    model.receipts = new Map([['*', [appointment]], ['DH-1', [grill, asked]]]);
+    delete model.pointState;
+    assert.deepEqual(countedReceipts(model, 'DH-1').valid.map((r) => r.file), ['r2.json', 'r3.json']);
   });
 
   test('a task file or config.yml absent at a readable commit gives no owner, so the appointment does not count', () => {

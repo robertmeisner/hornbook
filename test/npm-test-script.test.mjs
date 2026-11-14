@@ -28,7 +28,8 @@ test('npm test runs the project test script, so a fixture that exits 1 without a
 
   // Nested runs: the child must not inherit the parent runner's context or options (docs/testing.md, Nested test runs).
   // The probe counts only its own runs: it takes a test root of its own, so the build's real registry is not touched.
-  const env = { ...process.env, npm_config_update_notifier: 'false', HB_TEST_TMP: path.join(TEST_TMP, 'probe-root') };
+  const env = { ...process.env, npm_config_update_notifier: 'false', HB_TEST_TMP: path.join(TEST_TMP, 'probe-root'), HB_TEST_RESULTS: path.join(TEST_TMP, 'probe-results.json') };
+  // The gate sets HB_TEST_RESULTS; this probe has no reporter file beside its runner and must still pass (DH-824).
   delete env.NODE_TEST_CONTEXT;
   delete env.NODE_OPTIONS;
   const run = spawnSync('npm test', { cwd: project, encoding: 'utf8', shell: true, env, timeout: 120000, windowsHide: true });

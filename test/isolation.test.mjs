@@ -64,7 +64,7 @@ test('the process runs isolated', () => {
   assert.equal(path.dirname(path.dirname(process.env.HOME)), process.env.HB_TEST_TMP);
 });
 `);
-  const env = { ...process.env, npm_config_update_notifier: 'false', HB_TEST_TMP: probeRoot };
+  const env = { ...process.env, npm_config_update_notifier: 'false', HB_TEST_TMP: probeRoot, HB_TEST_RESULTS: path.join(probeRoot, 'results.json') };
   for (const k of ['NODE_TEST_CONTEXT', 'NODE_OPTIONS', 'HB_ACTIVE_BUILDS', 'GIT_CONFIG_GLOBAL', 'HOME', 'USERPROFILE', 'XDG_CONFIG_HOME', 'HB_HOME']) delete env[k];
   env.HB_TEST_REAL_HOME = process.env.HB_TEST_REAL_HOME;
   const run = spawnSync('npm test', { cwd: project, encoding: 'utf8', shell: true, env, timeout: 120000, windowsHide: true });

@@ -34,12 +34,13 @@ test('resultsReporters: none without HB_TEST_RESULTS; spec is added only when NO
   assert.deepEqual(resultsReporters({}), []);
   const plain = resultsReporters({ HB_TEST_RESULTS: 'r.json' });
   assert.ok(plain[0] === '--test-reporter=spec' && plain.some((a) => a.endsWith('/test-results-reporter.mjs')));
+  assert.equal(plain.at(-1), '--test-reporter-destination=' + path.resolve('r.json'), 'the results file is the reporter destination');
   const own = resultsReporters({ HB_TEST_RESULTS: 'r.json', NODE_OPTIONS: `--test-reporter=${FILE_TIMES}` });
   assert.equal(own.length, 2);
   assert.ok(own[0].endsWith('/test-results-reporter.mjs'));
 });
 
-const body = (ok) => `import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport fs from 'node:fs';\n\ntest('case', () => { fs.appendFileSync('ran.txt', process.argv[1].split(/[\\\\/]/).pop() + '\\n'); });\ntest('second', () => assert.equal(1, ${ok ? 1 : 2}));\n`;
+const body = (ok) => `import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport fs from 'node:fs';\n\ntest('case', () => { fs.appendFileSync('ran.txt', process.argv[1].split(/[\\\\/]/).pop() + '\\n'); fs.appendFileSync('seen.txt', String(process.env.HB_TEST_RESULTS) + '\\n'); });\ntest('second', () => assert.equal(1, ${ok ? 1 : 2}));\n`;
 
 // A working folder with the given test files (name: passes), and the wrapper run in it with the given environment and arguments.
 function fixture(files) {
@@ -89,7 +90,27 @@ test('HB_TEST_RESULTS: one {id, status} per test file, also with the file-times 
   assert.equal(timed.out.match(/✔ case/g).length, 2, 'the spec report is printed once per file, not twice');
   fs.rmSync(results);
 
+  // A nested run inside a test must not write the results file: the variable is not passed on to the test files.
+  assert.deepEqual(fs.readFileSync(path.join(dir, 'seen.txt'), 'utf8').trim().split('\n'), Array(4).fill('undefined'));
+
   const none = run(dir, {});
   assert.equal(none.status, 1, none.out);
+  assert.equal(fs.existsSync(results), false);
+});
+
+test('a copy of the runner without the reporter file runs without results and does not fail', () => {
+  const dir = fixture({ 'test/a.test.mjs': true });
+  fs.mkdirSync(path.join(dir, 'src'));
+  fs.copyFileSync(path.join(repo, 'src/util.mjs'), path.join(dir, 'src/util.mjs'));
+  const lib = path.join(dir, 'components/backlog/lib');
+  fs.mkdirSync(lib, { recursive: true });
+  fs.copyFileSync(path.join(repo, 'components/backlog/lib/process-tree.mjs'), path.join(lib, 'process-tree.mjs'));
+  for (const f of ['run-suite', 'test-root', 'process-leaks']) fs.copyFileSync(path.join(here, `${f}.mjs`), path.join(dir, 'test', `${f}.mjs`));
+  const results = path.join(dir, 'results.json');
+  const r = spawnSync(process.execPath, [path.join(dir, 'test/run-suite.mjs')], { cwd: dir, encoding: 'utf8', windowsHide: true,
+    env: { ...process.env, HB_TEST_TMP: path.join(dir, 'root'), HB_TEST_RESULTS: results, NODE_TEST_CONTEXT: undefined, NODE_OPTIONS: undefined } });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.doesNotMatch(r.stdout + r.stderr, /ERR_MODULE_NOT_FOUND/);
+  assert.match(r.stdout, /# pass 2|ℹ pass 2/);
   assert.equal(fs.existsSync(results), false);
 });

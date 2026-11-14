@@ -153,7 +153,7 @@ test('a listed id that is unknown or not a plugin component fails the build and 
   await assert.rejects(build(project({ list: 'read-guard' })), /workflowPlugins must be an array/);
 });
 
-test('the shipped default profile lists read-guard, and a project can switch it off', async () => {
+test('the shipped default profile lists no workflow plugin, and a project can list read-guard', async () => {
   // lockProject resolves every component, so the remote ones are removed and the skills they supply come from a local fixture.
   const make = (own = {}) => {
     const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-wp-default-'));
@@ -163,8 +163,10 @@ test('the shipped default profile lists read-guard, and a project can switch it 
     });
     return dir;
   };
-  assert.deepEqual(released(await build(make())).archon.workflowPlugins, ['read-guard']);
-  assert.deepEqual(released(await build(make({ archon: { workflowPlugins: [] } }))).archon.workflowPlugins, []);
+  const rel = await build(make());
+  assert.deepEqual(released(rel).archon.workflowPlugins, []);
+  assert.ok(released(rel).plugins.some((p) => p.id === 'read-guard'), 'read-guard is built, just not named by the steps');
+  assert.deepEqual(released(await build(make({ archon: { workflowPlugins: ['read-guard'] } }))).archon.workflowPlugins, ['read-guard']);
 });
 
 // --- hb doctor ---
@@ -188,7 +190,7 @@ test('doctor warns while a listed plugin folder is missing from the origin base 
   const release = { archon: { workflowPlugins: ['read-guard'] }, plugins: [{ id: 'read-guard', dir: 'hb-read-guard', name: 'read-guard' }] };
   const p = repo();
   const dir = '.claude/skills/hb-read-guard';
-  const warning = 'workflow plugin read-guard is not on origin/main: commit and push .claude/skills/hb-read-guard; Claude workflow steps run in worktrees made from origin/main and fail with "Claude plugin not installed"';
+  const warning = 'workflow plugin read-guard is not on origin/main: commit and push .claude/skills/hb-read-guard; Claude workflow steps run in worktrees made from origin/main, whose own .claude/skills Claude Code reads, and a step naming a plugin missing there fails with "Claude plugin not installed: read-guard"';
   writeFile(path.join(p, dir, '.claude-plugin/plugin.json'), '{"name":"read-guard"}\n');
   assert.deepEqual(workflowPluginWarnings(p, release), [warning], 'not committed');
   git(p, 'add', '-A');
@@ -209,18 +211,18 @@ test('doctor says nothing about workflow plugins outside a git repository or wit
 
 // --- Archon ---
 
-// The probe's own Archon home, with the installed provider plugins linked in, so validation registers nothing in the person's home.
+// The CLI pinned in harness.lock.json, from the shared tool store; a missing one fails the test below, it never skips.
 function archonBin() {
-  for (const version of ['0.14.0', '0.13.2']) {
-    const bin = path.join(HOME, '.dev-harness/tools/archon', version, process.platform === 'win32' ? 'archon-windows-x64.exe' : `archon-${process.platform === 'darwin' ? 'darwin-arm64' : 'linux-x64'}`);
-    if (fs.existsSync(bin)) return bin;
-  }
-  return null;
+  const { version, assets } = readJson(path.join(repoRoot, 'harness.lock.json')).components.archon;
+  return path.join(HOME, '.dev-harness/tools/archon', version, assets[`${process.platform}-${process.arch}`].name);
 }
 
-test('Archon validates every generated workflow of the claude and mixed releases without errors', { skip: archonBin() ? false : 'Archon is not installed under ~/.dev-harness/tools/archon' }, async (t) => {
+// A validation of the claude and mixed releases runs in the probe's own Archon home, with the installed provider plugins linked in, so nothing is registered in the person's home.
+test('the pinned Archon validates every generated workflow of the claude and mixed releases without errors or warnings', async () => {
+  const bin = archonBin();
+  assert.ok(fs.existsSync(bin), `the Archon CLI pinned in harness.lock.json is not installed: ${bin} (run: hb tools)`);
   const plugins = path.join(HOME, '.archon/plugins');
-  if (!fs.existsSync(plugins)) return t.skip('no Archon provider plugins are installed in ~/.archon/plugins');
+  assert.ok(fs.existsSync(plugins), 'no Archon provider plugins are installed in ~/.archon/plugins (run: hb tools)');
   const home = fs.mkdtempSync(path.join(TEST_TMP, 'archon-home-'));
   fs.symlinkSync(plugins, path.join(home, 'plugins'), 'junction');
   const env = { ...process.env, HOME, USERPROFILE: HOME, ARCHON_HOME: home, DO_NOT_TRACK: '1' };
@@ -231,12 +233,8 @@ test('Archon validates every generated workflow of the claude and mixed releases
     install(cwd, rel);
     // Archon's start-up dominates, so the six validations run side by side.
     for (const w of WORKFLOWS) {
-      jobs.push(new Promise((resolve) => execFile(archonBin(), ['validate', 'workflows', w, '--cwd', cwd], { env }, (err, stdout, stderr) => resolve({ name, w, ok: !err, out: stdout + stderr }))));
+      jobs.push(new Promise((resolve) => execFile(bin, ['validate', 'workflows', w, '--cwd', cwd], { env }, (err, stdout, stderr) => resolve({ name, w, ok: !err, out: stdout + stderr }))));
     }
   }
-  for (const { name, w, ok, out } of await Promise.all(jobs)) {
-    // A provider installed for another Archon version is an installation fault, not a workflow error.
-    if (/Provider '\w+' is installed at/.test(out)) return t.skip(`the installed Archon providers do not match ${archonBin()}: ${out.trim().slice(0, 200)}`);
-    assert.ok(ok && !/ERROR|WARN/.test(out), `${name}/${w}: ${out}`);
-  }
+  for (const { name, w, ok, out } of await Promise.all(jobs)) assert.ok(ok && !/ERROR|WARN/.test(out), `${name}/${w}: ${out}`);
 });

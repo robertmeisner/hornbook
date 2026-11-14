@@ -7,7 +7,7 @@
     "model": "gpt-6.1-terra",
     "effort": "high",
     "workflowSkills": ["ds-blueprint", "ds-principles", "ds-blast-radius", "ds-explain", "ponytail", "hb-testing"],
-    "workflowPlugins": ["read-guard"]
+    "workflowPlugins": []
   },
   "improvement": { "retrospective": "blocked-only", "file_to": "split", "suggestions": "keep" },
   "checks": {},

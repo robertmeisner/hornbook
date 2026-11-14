@@ -250,7 +250,7 @@ export function workflowPluginWarnings(project, release) {
     if (!dir) return [];
     const tree = git(project, 'ls-tree', '-r', '--name-only', base, '--', `.claude/skills/${dir}/`);
     if (!tree.ok) return []; // a base ref that cannot be read is reported by pushState
-    return tree.stdout.trim() ? [] : [`workflow plugin ${id} is not on ${base}: commit and push .claude/skills/${dir}; Claude workflow steps run in worktrees made from ${base} and fail with "Claude plugin not installed"`];
+    return tree.stdout.trim() ? [] : [`workflow plugin ${id} is not on ${base}: commit and push .claude/skills/${dir}; Claude workflow steps run in worktrees made from ${base}, whose own .claude/skills Claude Code reads, and a step naming a plugin missing there fails with "Claude plugin not installed: ${id}"`];
   });
 }
 

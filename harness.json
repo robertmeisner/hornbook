@@ -26,7 +26,8 @@
   "archon": {
     "provider": "claude",
     "model": "sonnet",
-    "effort": "high"
+    "effort": "high",
+    "workflowPlugins": ["read-guard"]
   },
   "components": {
     "ds": {

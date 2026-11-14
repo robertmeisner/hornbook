@@ -242,8 +242,6 @@ test('the default profile ships shell-guard disabled, and an explicit enable bui
     version: '1.0.0',
     extends: 'hb:default',
     agents: ['claude'],
-    // read-guard is left out below, so the profile's archon.workflowPlugins, which lists it, is emptied.
-    archon: { workflowPlugins: [] },
     // Every other profile component is left out so the fixture builds offline; shell-guard stays inherited.
     components: {
       archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, core: null,

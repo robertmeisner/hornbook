@@ -9,7 +9,7 @@ import { initProject } from './edit.mjs';
 import { readRuns } from './evidence.mjs';
 import { loadManifest } from './manifest.mjs';
 import { lockName, manifestName, manifestPath } from './names.mjs';
-import { forcedLines, install, readActive, readLedger, readPending, readRelease, skipAdvice, syncLocal, verify } from './project.mjs';
+import { forcedLines, install, readActive, readLedger, readPending, readRelease, shellArg, skipAdvice, syncLocal, verify } from './project.mjs';
 import { exists, git, readJson, run, walk, writeJson } from './util.mjs';
 import { gitVersion } from './git-version.mjs';
 import { assertPlatform, hostPlatform, toolInstalled } from './tools.mjs';
@@ -84,9 +84,6 @@ function payloadChanged(project, rel, changed) {
   return walk(path.join(project, rel)).some((f) => !tracked.has(`${rel}/${f}`) || changed.has(`${rel}/${f}`));
 }
 
-const SHELL_SAFE = /^[A-Za-z0-9_./@+=,:-]+$/;
-const shellArg = (arg) => (SHELL_SAFE.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`);
-
 // A literal pathspec, so a `*`, `?`, `[` or leading `:` in a project path never widens the staging command. The paths
 // go into a file in the git folder (machine-local, never staged), one NUL-separated literal pathspec each, so the
 // command stays short enough for any shell or wrapper and stages exactly the listed set; hb apply --json lists them.
@@ -115,7 +112,7 @@ function stagingCommands(project, paths, ignored, release, version = gitVersion(
 
 // What a fresh worktree needs from this checkout: the release's files, the state apply writes, the active release
 // payload, and the removals an earlier activation made. HEAD and index ledgers still name a removal after a no-op.
-function applySetup(project) {
+export function applySetup(project) {
   const id = readActive(project).release;
   const owned = new Set(Object.keys(readLedger(project).files ?? {}));
   const changed = changedPaths(project);
@@ -132,6 +129,9 @@ function applySetup(project) {
   const release = payload && exists(path.join(project, payload)) && payloadChanged(project, payload, changed) ? payload : null;
   const branch = git(project, 'symbolic-ref', '--quiet', '--short', 'HEAD');
   const sorted = [...paths].sort();
+  // Owned files Git does not track yet, the project's ignored ones too: `git add -u` leaves them out of a commit.
+  const indexed = new Set(git(project, 'ls-files', '-z').stdout.split('\0'));
+  const untracked = [...owned].filter((rel) => exists(path.join(project, rel)) && !indexed.has(rel)).sort();
   // A removal already staged has nothing left to add, and Git refuses an explicit path that matches no file. An ignored
   // path needs -f, so the plain command never names it.
   const addable = sorted.filter((rel) => !ignored.has(rel) && !(removals.has(rel) && changed.get(rel) === 'D '));
@@ -141,6 +141,7 @@ function applySetup(project) {
     paths: sorted,
     removals: [...removals].sort(),
     ignored: [...ignored].sort(),
+    untracked,
     release,
     commands: stagingCommands(project, addable, [...ignored].sort(), release),
   };
@@ -264,15 +265,21 @@ function firstRoles(project, script, name) {
     : [`Roles for new tasks: coordinator and product owner ${name}, implementer pool:agents. The owner is a person, still to be named: ask "Under what name do you accept the work?" and record the answer: hb task role-default owner=human:<name> --channel "<their words and where>" --as ${name}.`, `Then ${change}.`] };
 }
 
-function printSetup(setup) {
+export function setupLines(setup) {
   const where = setup.detached ? 'detached HEAD' : `branch ${setup.branch}`;
-  if (!setup.paths.length && !setup.release) return console.log(`Setup files to save (${where}): none.`);
+  if (!setup.paths.length && !setup.release) return [`Setup files to save (${where}): none.`];
   // The counts here; every path in hb apply --json, which can run to hundreds.
   const removals = setup.removals.length ? `, ${setup.removals.length} of them removals` : '';
   const ignored = setup.ignored?.length ? `, ${setup.ignored.length} the project's .gitignore hides (forced)` : '';
-  console.log(`Setup files to save (${where}): ${setup.paths.length} path(s)${removals}${ignored}${setup.release ? `, and the release folder ${setup.release} (forced)` : ''}; hb apply --json lists them. Stage them with:`);
-  for (const command of setup.commands) console.log(`  ${command}`);
+  const names = setup.untracked ?? [];
+  return [
+    `Setup files to save (${where}): ${setup.paths.length} path(s)${removals}${ignored}${setup.release ? `, and the release folder ${setup.release} (forced)` : ''}; hb apply --json lists them. Stage them with:`,
+    ...setup.commands.map((command) => `  ${command}`),
+    ...(names.length ? [`New files Git does not track yet (${names.length}): ${names.slice(0, 10).join(', ')}${names.length > 10 ? ` and ${names.length - 10} more` : ''}; \`git add -u\` alone leaves them out.`] : []),
+  ];
 }
+
+const printSetup = (setup) => { for (const line of setupLines(setup)) console.log(line); };
 
 // The lines hb apply ends with: save the setup when there is some, then check the project.
 export const applyNext = (result) => [

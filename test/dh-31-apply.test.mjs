@@ -269,6 +269,10 @@ test('apply names the setup files to stage, with removals and the ignored releas
     assert.ok(first.setup.paths.includes(rel), rel);
   }
   for (const unrelated of ['notes.txt', 'src/app.mjs', '.harness/local.json']) assert.ok(!first.setup.paths.includes(unrelated), unrelated);
+  // The release's own files Git does not track yet, all of them in the result (DH-829); the project's files are not named.
+  for (const rel of ['.agents/skills/sample/SKILL.md', '.claude/skills/sample/SKILL.md']) assert.ok(first.setup.untracked.includes(rel), rel);
+  assert.ok(first.setup.untracked.every((rel) => first.setup.paths.includes(rel)));
+  for (const unrelated of ['notes.txt', 'src/app.mjs', 'harness.json']) assert.ok(!first.setup.untracked.includes(unrelated), unrelated);
   // Short commands any shell or wrapper passes: the paths are in a file in the git folder, one literal pathspec each.
   assert.match(first.setup.commands[0], /^git add -A --pathspec-from-file=\S*hb-setup-paths --pathspec-file-nul$/);
   assert.equal(first.setup.commands[1], `git add -f -- ':(literal).harness/releases/${id}'`);
@@ -277,6 +281,7 @@ test('apply names the setup files to stage, with removals and the ignored releas
   assert.ok(first.setup.commands.every((c) => c.length < 200), first.setup.commands.join('\n'));
   const firstText = applyLines(first);
   assert.match(firstText, /Setup files to save \(branch main\): \d+ path\(s\), and the release folder \.harness\/releases\/\S+ \(forced\); hb apply --json lists them\. Stage them with:/);
+  assert.match(firstText, new RegExp(`New files Git does not track yet \\(${first.setup.untracked.length}\\): .*and ${first.setup.untracked.length - 10} more`));
   assert.ok(!firstText.includes('notes.txt'));
   assert.ok(!firstText.includes('src/app.mjs'));
   assert.ok(firstText.includes(`git add -f -- ':(literal).harness/releases/${id}'`));
@@ -297,6 +302,7 @@ test('apply names the setup files to stage, with removals and the ignored releas
   const clean = await applyProject(dir, options);
   assert.equal(clean.noop, true);
   assert.deepEqual(clean.setup.paths, []);
+  assert.deepEqual(clean.setup.untracked, []);
   assert.equal(clean.setup.release, null);
   assert.deepEqual(clean.setup.commands, []);
   assert.match(applyLines(clean), /Setup files to save \(branch main\): none\./);

@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CHECKLIST, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, settleLine, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
-import { BRANCH, RECOVERY, assertCheckoutFree, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, gitPath, isLockRace, lockRetry, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
+import { BRANCH, RECOVERY, assertCheckoutFree, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, gitPath, isLockRace, lockRetry, pointReader, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { GRILLS, childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
@@ -103,8 +103,8 @@ function wrap(model, commit, opts) {
   // A read-only load keeps no cache file: its answers live in memory for this call only.
   model.ask = asker(call.project, opts.readOnly ? undefined : cache());
   model.derived = (id) => deriveTask(model, id, { repo: call.project, memo });
-  // A ledger commit's files, through the snapshot cache: the acceptance record reads a task's text at its decision.
-  model.history = (at) => readLedger(call.project, at, opts.readOnly ? null : cache());
+  // A task's file and config.yml at a ledger commit, read from that commit alone: no snapshot of it is built (DH-811).
+  model.point = pointReader(call.project);
   model.lease = (id) => {
     const { valid, legacy } = countedReceipts(model, id);
     return leaseOf(model.receipts.get(id) ?? [], valid, legacy, model.hb, now);

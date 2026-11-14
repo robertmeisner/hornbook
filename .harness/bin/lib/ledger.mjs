@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir, forgetFetch, recordFetch } from './cache.mjs';
+import { parseTask } from './format.mjs';
 import { fetchFailure, isLockRace, lockRetry } from './ref-lock.mjs';
 
 export { fetchFailure, isLockRace, lockRetry } from './ref-lock.mjs';
@@ -173,6 +174,71 @@ export function readLedger(repo, commit, cache) {
   const snap = { commit, files: entries.map(([p, blob]) => [p, blob, known.get(blob)]), order };
   cache?.putSnapshot(snap);
   return snap;
+}
+
+// A point reader answers "what did the ledger hold at this commit?" for one task: the parsed task file and the text of
+// config.yml, read straight from the commit's objects, so no snapshot of that commit is built (DH-811). `requests` are
+// { commit, id, file }; the result lists, in the same order, { config, task } (null where the commit has no such file)
+// or null for a request whose commit could not be read when `lenient`, else that request throws, naming the commit.
+// A commit is probed as <commit>^{commit}, because cat-file prints "missing" alike for an absent path and an absent
+// commit. A task whose file is gone or holds another id at that commit is looked for in that commit's tasks/ folder
+// only; only the parsed task is kept. Requests are read in chunks, one git process each, so memory stays bounded.
+export const POINT_CHUNK = 200;
+const HEADER = /^([0-9a-f]+) (\w+) (\d+)$/;
+export function pointReader(repo) {
+  const run = (args, input) => spawnGit(args, { cwd: repo, input, maxBuffer: 1 << 28, env: callEnv, windowsHide: true }).stdout;
+  // One cat-file --batch over `names`: each object's text (blobs only), or null when it is missing or not a blob.
+  const batch = (names, { commits = false } = {}) => {
+    const buf = run(['cat-file', '--batch'], names.map((n) => `${n}\n`).join(''));
+    let pos = 0;
+    return names.map((name) => {
+      const nl = buf.indexOf(10, pos);
+      const m = HEADER.exec(buf.subarray(pos, nl).toString());
+      if (!m) { pos = nl + 1; return null; }
+      const end = nl + 1 + Number(m[3]);
+      pos = end + 1;
+      return m[2] === 'blob' || (commits && m[2] === 'commit') ? buf.subarray(nl + 1, end).toString('utf8') : null;
+    });
+  };
+  const parsed = (text, id) => { try { const t = parseTask(text); return t.meta.id === id ? t : null; } catch { return null; } };
+  // Task files of one commit's tasks/ folder, by id, for the ids asked about.
+  const scan = (commit, ids) => {
+    const names = run(['ls-tree', '-z', commit, 'tasks/'], undefined).toString('utf8').split('\0').filter(Boolean)
+      .map((line) => ({ oid: line.slice(0, line.indexOf('\t')).split(' ')[2], file: line.slice(line.indexOf('\t') + 1) }))
+      .filter((e) => /^tasks\/[^/]+\.md$/.test(e.file));
+    const found = new Map();
+    for (const text of batch(names.map((e) => e.oid))) {
+      if (text === null) continue;
+      try { const t = parseTask(text); if (ids.has(t.meta.id) && !found.has(t.meta.id)) found.set(t.meta.id, t); } catch { /* not a task file */ }
+    }
+    return found;
+  };
+  return {
+    read(requests, { lenient = false } = {}) {
+      const out = [];
+      for (let i = 0; i < requests.length; i += POINT_CHUNK) {
+        const chunk = requests.slice(i, i + POINT_CHUNK);
+        // The names of three objects per request: the commit itself, its config.yml, its task file.
+        const names = chunk.flatMap((q) => [`${q.commit}^{commit}`, `${q.commit}:config.yml`, q.file ? `${q.commit}:${q.file}` : `${q.commit}:`]);
+        const texts = batch(names, { commits: true });
+        const results = chunk.map((q, k) => {
+          if (texts[3 * k] === null) {
+            if (lenient) return null;
+            throw new Error(`cannot read ledger commit ${q.commit}`);
+          }
+          return { config: texts[3 * k + 1], task: q.file && texts[3 * k + 2] !== null ? parsed(texts[3 * k + 2], q.id) : null };
+        });
+        const lost = new Map();
+        chunk.forEach((q, k) => { if (results[k] && !results[k].task) lost.set(q.commit, [...(lost.get(q.commit) ?? []), k]); });
+        for (const [commit, ks] of lost) {
+          const found = scan(commit, new Set(ks.map((k) => chunk[k].id)));
+          for (const k of ks) results[k].task = found.get(chunk[k].id) ?? null;
+        }
+        out.push(...results);
+      }
+      return out;
+    },
+  };
 }
 
 export const readTree = (repo, commit) => new Map(readLedger(repo, commit).files.map(([p, , c]) => [p, c]));

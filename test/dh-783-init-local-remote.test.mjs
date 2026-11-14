@@ -7,7 +7,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { initProject } from '../src/edit.mjs';
 import { sha256, storeDir } from '../src/util.mjs';
 
-const sh = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
+const sh = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
 const REFUSAL = 'not a git work tree; run git init, then hb init --local-remote';
 const savedHome = process.env.HB_HOME;
 let n = 0;

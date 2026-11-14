@@ -1222,7 +1222,8 @@ function projectBranch() {
 // Only a branch confirmed missing refuses; an unreachable origin does not stop a person from writing an idea down.
 // The wording is repeated in src/archon.mjs, which cannot import this file.
 function assertOriginBranch(branch) {
-  if (fetchBranch(branch).missing) throw new Error(`origin has no ${branch}. If ${branch} exists locally, push it: git push origin ${branch}. If the ledger default names the wrong branch, set the right one: hb task set integration <branch>`);
+  // ls-remote only: a write's fetches are counted (backlog-fetch-race, backlog-fetch-window), and this one needs no ref.
+  if (git(call.project, ['ls-remote', '--exit-code', 'origin', `refs/heads/${branch}`], { allowFail: true }).status === 2) throw new Error(`origin has no ${branch}. If ${branch} exists locally, push it: git push origin ${branch}. If the ledger default names the wrong branch, set the right one: hb task set integration <branch>`);
 }
 
 // The commands that redo a conflicted merge by hand, phrased as the preflight advice is.

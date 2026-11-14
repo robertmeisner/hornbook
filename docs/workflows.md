@@ -495,7 +495,7 @@ It never records anything by itself, not even at the end of `hb run --task`.
 
 ### Artifacts and hb ui
 
-In the run's artifacts folder: `check-setup.json` and `check-setup.log` record each real setup run (also under `post-fix/<round>/`); `baseline/check-setup.log` records tiered baseline setup. Setup runs before implement, verify, post-fix, final-gate and required-check checks, but not on reuse. In the run's artifacts folder: `provenance.json`, `selection.json` (the findings weighed), `evidence/receipts/<ID>/…`, `evidence/task.json` and `evidence/tasks/<task file>` (the copied evidence), `proposal.json` (the proposal whose sha256 is confirmed), and `run-record.json`. A release with `jev: true` also writes `jev/request.json` (what was sent), `jev/response.json` (the launcher's answer), `jev/route.json` (`{"route":"jev","model":…}` or `{"route":"agent","cause":…}`) and, on the Jev path, `jev/output.json` (the converted proposal). A verified absent path adds `evidence/absence/<sha256>.json`, named by the SHA-256 of the full commit ID, a NUL byte and the path. In hb ui, the run is listed as `harness-adjudicate`, with five nodes, or seven with Jev on.
+In the run's artifacts folder: `provenance.json`, `selection.json` (the findings weighed), `evidence/receipts/<ID>/…`, `evidence/task.json` and `evidence/tasks/<task file>` (the copied evidence), `proposal.json` (the proposal whose sha256 is confirmed), and `run-record.json`. A release with `jev: true` also writes `jev/request.json` (what was sent), `jev/response.json` (the launcher's answer), `jev/route.json` (`{"route":"jev","model":…}` or `{"route":"agent","cause":…}`) and, on the Jev path, `jev/output.json` (the converted proposal). A verified absent path adds `evidence/absence/<sha256>.json`, named by the SHA-256 of the full commit ID, a NUL byte and the path. In hb ui, the run is listed as `harness-adjudicate`, with five nodes, or seven with Jev on.
 
 ### Time and tokens
 
@@ -784,7 +784,7 @@ If the target already equals the candidate after an `intent` without durable con
 
 ### What it reads
 
-The task from the ledger through `hb task show` and `hb task integration-check`, origin's integration branch, `harness.json` at the target commit (the permission and `integration.mergeMessageSuffix`), the release's `checks.json`, and Archon's record of the run.
+The task from the ledger through `hb task show` and `hb task integration-check`, origin's integration branch, `harness.json` at the target commit (the permission and `integration.mergeMessageSuffix`), the release's `checks.json` and optional `check-setup.json`, and Archon's record of the run.
 
 ### What it records, and when
 
@@ -805,7 +805,7 @@ The tests run this flow against a stand-in Archon, real git worktrees and a loca
 
 ### Artifacts and hb ui
 
-In the run's artifacts folder: `check-setup.json` and `check-setup.log` record each real setup run (also under `post-fix/<round>/`); `baseline/check-setup.log` records tiered baseline setup. Setup runs before implement, verify, post-fix, final-gate and required-check checks, but not on reuse. In the run's artifacts folder: `provenance.json` and `run-record.json`. On the host: the journal `.harness/integration/<run>.json`, the receipt batch `<run>.batch.json` beside it, and `refs/hb/integrate/<run>`. In hb ui, the run is listed as `harness-integrate`, with four nodes.
+In the run's artifacts folder: `provenance.json` and `run-record.json`. On the host: the journal `.harness/integration/<run>.json` (which records the release's setup run as `hostSetup`: command, exit, duration and output digest), the receipt batch `<run>.batch.json` beside it, and `refs/hb/integrate/<run>`. In hb ui, the run is listed as `harness-integrate`, with four nodes.
 
 ### Time and tokens
 

@@ -1482,7 +1482,8 @@ function postFixEvidence(outDir, n) {
   if (!fs.existsSync(fixFile)) return null;
   let fix, entries, config, release;
   const dir = path.join(outDir, 'post-fix', String(n));
-  if (!fs.existsSync(dir)) return { pending: true };
+  // A setup that failed leaves its evidence but no checks.json: the checks have not run, so the round is retryable.
+  if (!fs.existsSync(dir) || (!fs.existsSync(path.join(dir, 'checks.json')) && fs.existsSync(path.join(dir, 'check-setup.json')))) return { pending: true };
   try {
     fix = readJson(fixFile);
     entries = readJson(path.join(dir, 'checks.json'));

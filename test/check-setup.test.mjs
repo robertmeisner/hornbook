@@ -52,11 +52,15 @@ test('setup runs before checks, baseline setup and reuse; failures stop checks',
   assert.equal(check(out, 'verify', '--reuse').status, 0); assert.equal(fs.readFileSync(path.join(dir, 'order'), 'utf8'), 'sc');
   fs.unlinkSync(path.join(repo, 'marker'));
   json(path.join(shared, 'check-tiers.json'), { quick: { q: 'node check.cjs' }, full: { f: 'node check.cjs' }, singleTest: ['node', '{test}'], baselineSetup: ['node', '-e', `require('fs').appendFileSync(${JSON.stringify(path.join(dir, 'order'))},'b')`] });
-  assert.equal(check(out, 'implement').status, 0); assert.equal(fs.readFileSync(path.join(dir, 'order'), 'utf8'), 'scsbcsc');
+  const seen = () => fs.readFileSync(path.join(dir, 'order'), 'utf8');
+  assert.equal(check(out, 'implement').status, 0); assert.equal(seen(), 'scsbcsc');
+  // A cached baseline with both logs present runs no baseline setup again, and a reused tiered result runs no setup at all.
+  assert.equal(check(out, 'verify').status, 0); assert.equal(seen(), 'scsbcscsc');
+  assert.equal(check(out, 'verify', '--reuse').status, 0); assert.equal(seen(), 'scsbcscsc');
   let baseline = JSON.parse(fs.readFileSync(path.join(out, 'baseline/results.json'))); assert.equal(baseline.checkSetup.exitCode, 0); assert.ok(fs.existsSync(baseline.checkSetup.log));
-  fs.unlinkSync(baseline.checkSetup.log); assert.equal(check(out, 'verify').status, 0); assert.equal(fs.readFileSync(path.join(dir, 'order'), 'utf8'), 'scsbcscsbcsc');
+  fs.unlinkSync(baseline.checkSetup.log); assert.equal(check(out, 'verify').status, 0); assert.equal(seen(), 'scsbcscscsbcsc');
   baseline = JSON.parse(fs.readFileSync(path.join(out, 'baseline/results.json'))); fs.unlinkSync(baseline.setup.log);
-  assert.equal(check(out, 'verify').status, 0); assert.equal(fs.readFileSync(path.join(dir, 'order'), 'utf8'), 'scsbcscsbcscsbcsc');
+  assert.equal(check(out, 'verify').status, 0); assert.equal(seen(), 'scsbcscscsbcscsbcsc');
   json(path.join(shared, 'check-setup.json'), ['node', '-e', `if(process.cwd()!==${JSON.stringify(repo)})process.exit(4);require('fs').writeFileSync('marker','ok')`]);
   baseline = JSON.parse(fs.readFileSync(path.join(out, 'baseline/results.json'))); fs.unlinkSync(baseline.checkSetup.log);
   assert.equal(check(out, 'verify').status, 0);
@@ -74,5 +78,9 @@ test('setup runs before checks, baseline setup and reuse; failures stop checks',
 test('implement and fix prompts describe setup and evidence', () => {
   const yaml = fs.readFileSync(path.join(root, 'components/workflows/harness-task/harness-task.yaml'), 'utf8');
   assert.equal((yaml.match(/If \.archon\/workflows\/harness\/\.shared\/check-setup\.json exists/g) ?? []).length, 2);
-  for (const text of ['$ARTIFACTS_DIR/check-setup.json', '$ARTIFACTS_DIR/check-setup.log', '$ARTIFACTS_DIR/post-fix/<round>/check-setup.json', '$ARTIFACTS_DIR/post-fix/<round>/check-setup.log']) assert.ok(yaml.includes(text));
+  for (const text of [
+    'Failure evidence: setup evidence is in `$ARTIFACTS_DIR/check-setup.json` and `$ARTIFACTS_DIR/check-setup.log`.',
+    'The verify step\'s setup evidence is in $ARTIFACTS_DIR/check-setup.json and $ARTIFACTS_DIR/check-setup.log.',
+    'Setup evidence for post-fix is in $ARTIFACTS_DIR/post-fix/<round>/check-setup.json and $ARTIFACTS_DIR/post-fix/<round>/check-setup.log.',
+  ]) assert.equal(yaml.split(text).length, 2, text);
 });

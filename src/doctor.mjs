@@ -467,7 +467,7 @@ function releaseSteps(release, { tools, agents, plugins, jev, probe, env }) {
     if (!hook) {
       // `rtk init` installs the hook; `rtk hook claude` is only the command the installed hook then runs.
       const init = `${probe.onPath('rtk') ? 'rtk' : pinned} init -g --auto-patch`;
-      const step = claude.named ? `CLAUDE_CONFIG_DIR=${shellFolder(claude.named)} ${init}, then check that ${shellFolder(path.join(claude.named, 'settings.json'))} holds the hook (if rtk wrote the default Claude settings instead, move the hook entry into that file)` : init;
+      const step = claude.named ? `CLAUDE_CONFIG_DIR=${shellFolder(claude.named)} ${init}, then check that ${path.join(claude.named, 'settings.json')} holds the hook (if rtk wrote the default Claude settings instead, move the hook entry into that file)` : init;
       items.push(nextStep('claude-rtk-hook', 'the Claude Code user hook for RTK is missing', 'the release pins RTK and expects Claude commands to run through it', 'person', step, 'the rtk row no longer says "claude: no hook" and names the installed rtk'));
     } else if (rtk.version && hook.version !== rtk.version) {
       // An unreadable version gets the same step, so the warning that names "the hook command doctor names" is true.
@@ -647,7 +647,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
     if (c.kind === 'tool') {
       row.installed = probe.toolInstalled(id, release.tools[id]);
       if (id === 'rtk') {
-        const hook = rtkHookReport(probe.claudeHook(), release.tools?.rtk?.version, !refusal);
+        const hook = claude.error ? { active: 'claude: hook not read, the Claude config folder is unusable', warnings: [] } : rtkHookReport(probe.claudeHook(), release.tools?.rtk?.version, !refusal);
         row.active = hook.active;
         report.warnings.push(...hook.warnings);
         row.exercised = rtk.reason ? `${rtk.value} (${rtk.reason})` : rtk.value;

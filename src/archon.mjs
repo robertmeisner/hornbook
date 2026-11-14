@@ -1181,7 +1181,8 @@ export function preflightReport(project, workflow, { task, actor, subject, branc
   }
   if (!steps.length) lines.push('steps: none; this workflow has no AI step that needs a sign-in or key');
   const deepseek = steps.some(onDeepseek);
-  if (refusal && needs.has('claude')) lines.push(`unmet: ${refusal}`);
+  // Every launch of an applying release refuses an unusable folder, whatever the workflow's steps, so the preflight does too.
+  if (refusal) lines.push(`unmet: ${refusal}`);
   for (const need of needs.values()) if (!need.present && !(refusal && need.id === 'claude')) lines.push(`unmet: ${need.label} is missing; ${need.how}`);
   lines.push(...estimateText(release.estimate, { workflow, sizeClass: taskSizeClass(project, task), deepseek }));
   lines.push(noWorktree
@@ -1207,7 +1208,7 @@ export function preflightReport(project, workflow, { task, actor, subject, branc
     launchOk = false;
     lines.push(`unmet: ${err.message}`);
   }
-  return { ok: launchOk && [...needs.values()].every((n) => n.present), lines };
+  return { ok: launchOk && !refusal && [...needs.values()].every((n) => n.present), lines };
 }
 
 // The task's size class, when the ledger records one; a preflight without --task has none.

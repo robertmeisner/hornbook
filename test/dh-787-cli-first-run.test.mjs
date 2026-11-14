@@ -11,7 +11,7 @@ delete env.HB_ACTOR;
 delete env.HB_PROJECT;
 
 test('an unknown command prints one line on stderr, no usage on stdout, and exits 2; a near match is named', () => {
-  for (const [word, hint] of [['nope', ''], ['tsk', '; did you mean task?'], ['brif', '; did you mean brief?']]) {
+  for (const [word, hint] of [['nope', ''], ['constructor', ''], ['toString', ''], ['hasOwnProperty', ''], ['tsk', '; did you mean task?'], ['brif', '; did you mean brief?']]) {
     const r = spawnSync(process.execPath, [HB, word], { cwd: TEST_TMP, encoding: 'utf8', env, windowsHide: true });
     assert.equal(r.status, 2, word);
     assert.equal(r.stdout, '', word);

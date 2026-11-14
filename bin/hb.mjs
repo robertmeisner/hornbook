@@ -1009,13 +1009,13 @@ const helpFor = cmd === 'help' ? args[0] : cmd;
 // --version keeps its one line on stdout; where this hb comes from goes to stderr.
 // The version line on stdout; on stderr the same version with where hb comes from, so a shell or wrapper that keeps only
 // one of the two streams still shows the version.
-const handler = asked ? undefined : opts.version ? () => { const line = versionLine(builderIdentity()); console.log(line); toStderr(`${line} ${originLine(hbOrigin(project)).replace(/^hb /, '')}`); } : commands[cmd];
+const handler = asked ? undefined : opts.version ? () => { const line = versionLine(builderIdentity()); console.log(line); toStderr(`${line} ${originLine(hbOrigin(project)).replace(/^hb /, '')}`); } : Object.hasOwn(commands, cmd) ? commands[cmd] : undefined;
 if (asked) {
   const script = path.join(project, '.harness/bin/task.mjs');
   if (!helpFor) { console.log(USAGE); process.exitCode = 0; }
   else if (helpFor === 'task' && cmd === 'help' && args[1] && exists(script)) {
     process.exitCode = spawnSync(process.execPath, [script, 'help', args[1]], { stdio: 'inherit', cwd: project, env: { ...process.env, HB_PROJECT: project }, windowsHide: true }).status ?? 1;
-  } else if (HELP[helpFor]) {
+  } else if (Object.hasOwn(HELP, helpFor)) {
     // The command's own lines of USAGE follow: each form, what it does and who may run it (harness-integrate, --close ...).
     const lines = USAGE.split('\n');
     const own = lines.flatMap((l, i) => {

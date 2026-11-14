@@ -34,10 +34,31 @@ export function suiteArgs({ cores, active, timeoutMs = TEST_TIMEOUT_MS, files = 
   return ['--test', `--test-timeout=${timeoutMs}`, ...(cap === null ? [] : [`--test-concurrency=${cap}`]), ...reporters, ...files];
 }
 
-// The quick tier (DH-824): the four scans and every other test file whose solo run took under 10 seconds, so a groom or an
+// The quick tier (DH-824): the four scans and every other test file whose solo run took under 5 seconds, so a groom or an
 // implement check runs it instead of the whole suite. `npm run test:quick` runs exactly these files; the full suite still
 // decides at verify and integration. test/check-tier-quick.test.mjs checks that each entry exists.
-export const QUICK = [...SCANS];
+// Measured solo on 2026-11-14 (a 10-second cut ran too long at 127-193 s on a busy machine): each name ran in under 5 seconds.
+const QUICK_NAMES = [
+  'adjudicate-deferred', 'adjudicate-task-file-citation', 'agent-guide-commands', 'archon-gitconfig-detach',
+  'archon-gitconfig-stale', 'archon-gitconfig', 'archon-projects', 'backlog-additive', 'backlog-authority-claimed',
+  'backlog-branch-defaults', 'backlog-candidate-recheck', 'backlog-decisions', 'backlog-delegation-guard', 'backlog-documents',
+  'backlog-exhausted-batch', 'backlog-fetch-window', 'backlog-goal-fit', 'backlog-guard-checkout', 'backlog-guard',
+  'backlog-history-upgrade', 'backlog-improvement', 'backlog-manifest', 'backlog-newer-receipt', 'backlog-next-order',
+  'backlog-optimisation-race', 'backlog-optimisation-release', 'backlog-optimisation', 'backlog-path-ownership',
+  'backlog-priority', 'backlog-ready', 'backlog-record-example', 'backlog-split-parent', 'backlog', 'check-tier-quick',
+  'cli-help', 'costs', 'deliver-build-lock', 'dh-161-coordinator-playbook', 'dh-17-git-start-retry', 'dh-227-guide-discovery',
+  'dh-256-hb-on-path', 'dh-358-status-failure-not-clean', 'dh-432-ui-update', 'dh-624-policy-documentation',
+  'dh-627-tracked-codex-hook', 'dh-655-cache-weight', 'dh-712-validation-cause', 'dh-74-backlog-skill',
+  'dh-783-init-local-remote', 'diff', 'doctor-tool-state', 'effort-hint', 'failed-check-report', 'groom-split-state',
+  'hb-archon', 'hb-coordinator', 'host-release', 'implement-config', 'integrate-fixture-publication', 'integrate', 'isolation',
+  'jev-build', 'jev-evidence', 'model-set-sonnet', 'npm-test-script', 'outdated', 'policy-planted-instructions',
+  'process-leaks-start-time', 'process-leaks', 'pump-confirm', 'pump', 'readme-start', 'review-contract', 'review-range',
+  'run-builder', 'run-release', 'run-reused-skills', 'run-task-prefix', 'running-suites', 'runs-cache-share', 'runs-report',
+  'sessions', 'situation-skills', 'skill-text', 'snapshot', 'split-drafts-reach-steps', 'suggestions-split',
+  'suite-agent-guard', 'suite-files', 'test-concurrency', 'test-proof', 'test-timeout', 'tools-announce', 'validate',
+  'wordmerge', 'workflow-routing',
+];
+export const QUICK = [...SCANS, ...QUICK_NAMES.map((name) => `test/${name}.test.mjs`)];
 
 // With HB_TEST_RESULTS set, the run also writes the per-file results list there through test/test-results-reporter.mjs.
 // A reporter given explicitly replaces Node's default one, and reporters on NODE_OPTIONS (the gate's file-times) add to ours,

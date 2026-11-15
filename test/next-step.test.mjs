@@ -408,7 +408,7 @@ test('hb init ends with its next lines; hb doctor --pointer prints the block alo
   assert.equal(init.status, 0, init.stderr);
   const next = init.stderr.split('\n').filter((l) => l.startsWith('next: '));
   assert.deepEqual(next.slice(-3), ['next: check the checks hb init wrote into hornbook.json: the commands that test this project',
-    'next: ask the person: "Should the AI steps run on Claude Code only, or on Codex too?" Claude Code only: set "modelSet": "claude-only" in the manifest now, so no step needs Codex; Codex too: the person installs and signs in to Codex (hb doctor names the step)',
+    'next: ask the person: "Should the AI steps run on Claude Code only, or on Codex too?" hb init picked the model set from the tools signed in (see its models line); to change it, edit "modelSet" in the manifest now; Codex too: the person installs and signs in to Codex (hb doctor names the step)',
     'next: hb apply --as <host>:<name> (your own name; a person at a terminal gives human:<their name>)']);
   assert.equal(hb('doctor', '--pointer').stdout, `${POINTER_LINES.join('\n')}\n`);
   // The version on stdout, and again on stderr with where hb comes from: either stream alone shows it.

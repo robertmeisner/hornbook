@@ -106,8 +106,12 @@ function baseline(improvement = FILING) {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'run-sg-base-'));
   const p = project(dir, undefined, improvement);
   git(p, 'init', '-q', '-b', 'main');
-  git(p, 'add', '-f', '.harness/ledger.json', '.harness/active.json');
-  git(p, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', 'commit', '-q', '-m', 'baseline', '--', '.harness/ledger.json', '.harness/active.json');
+  // The baseline holds the workflow files its ledger names: a run is refused when its tree lacks one (DH-829).
+  const release = path.join(p, '.harness/releases/rel-1');
+  installWorkflows(p, release);
+  const committed = ['.harness/ledger.json', '.harness/active.json', ...Object.keys(ledgerFiles(release))];
+  git(p, 'add', '-f', ...committed);
+  git(p, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', 'commit', '-q', '-m', 'baseline', '--', ...committed);
   const base = { git: path.join(p, '.git'), commit: git(p, 'rev-parse', 'HEAD') };
   bases.set(key, base);
   return base;

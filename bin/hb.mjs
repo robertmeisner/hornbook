@@ -19,7 +19,7 @@ import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
 import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine } from '../src/build.mjs';
 import { platformLine } from '../src/tools.mjs';
-import { addComponent, initProject, setComponent } from '../src/edit.mjs';
+import { NEW_PROJECT_LIMITS, addComponent, initProject, setComponent } from '../src/edit.mjs';
 import { stopNext, stopNotice } from '../src/limits.mjs';
 import { cleanPlan, cleanRemove, formatClean, retireRun } from '../src/clean.mjs';
 import { CODEX_QUESTION, agentAuth, doctor, hbOrigin, nextSteps, originLine, printDoctor, printNextSteps } from '../src/doctor.mjs';
@@ -38,6 +38,9 @@ import { manifestName, oldNamesNotice } from '../src/names.mjs';
 import { exists, run } from '../src/util.mjs';
 import { formatUpgrade, updateReport, upgrade } from '../src/upgrade.mjs';
 import { validateRelease } from '../src/validate.mjs';
+
+// A reader that closes early (hb ... | head) ends hb quietly, not with a stack trace.
+process.stdout.on('error', (e) => { if (e.code === 'EPIPE') process.exit(0); throw e; });
 
 const USAGE = `hb <command> [--project dir] [--help]
 
@@ -557,6 +560,10 @@ const commands = {
     if (typeof result.checksNote === 'string') toStderr(result.checksNote);
     toStderr(platformLine(result.platforms));
     if (result.models) toStderr(`models: ${result.models.set ? `modelSet "${result.models.set}"` : 'the default Codex gpt-6.1-terra'} (${result.models.reason}); to change it, edit "modelSet" in ${manifestName(project)}, then run hb build --bump patch and hb apply`);
+    if (result.manifest === 'created') {
+      const { runUsd, stepUsd, dayUsd } = NEW_PROJECT_LIMITS;
+      toStderr(`spend limits: $${runUsd} a run, $${stepUsd} a step, $${dayUsd} a day; to raise them, edit limits in ${manifestName(project)}, then run hb build --bump patch and hb apply`);
+    }
     printNextSteps(items, note, toStderr);
     // After the JSON, so a clipped screen still shows them.
     toStderr(`next: check the checks hb init wrote into ${manifestName(project)}: the commands that test this project`);
@@ -988,18 +995,32 @@ const commands = {
 
 // `hb --version` prints one line before any command dispatch; `hb version` keeps its JSON. A help request comes first.
 // `hb help <command>` asks the same as `hb <command> --help`; `hb help task <command>` asks the task script.
+// The command within edit distance 2 of a mistyped one (a transposition counts as one edit; a prefix of a command counts as one), or none.
+function nearest(word, names) {
+  const dist = (a, b) => {
+    const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+    for (let j = 1; j <= b.length; j++) d[0][j] = j;
+    for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) {
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+    }
+    return b.startsWith(a) ? Math.min(1, d[a.length][b.length]) : d[a.length][b.length];
+  };
+  const [best] = names.map((n) => [n, dist(word, n)]).sort((x, y) => x[1] - y[1] || x[0].length - y[0].length);
+  return best && best[1] <= 2 && best[1] < word.length ? best[0] : null;
+}
 const asked = opts.help || cmd === 'help';
 const helpFor = cmd === 'help' ? args[0] : cmd;
 // --version keeps its one line on stdout; where this hb comes from goes to stderr.
 // The version line on stdout; on stderr the same version with where hb comes from, so a shell or wrapper that keeps only
 // one of the two streams still shows the version.
-const handler = asked ? undefined : opts.version ? () => { const line = versionLine(builderIdentity()); console.log(line); toStderr(`${line} ${originLine(hbOrigin(project)).replace(/^hb /, '')}`); } : commands[cmd];
+const handler = asked ? undefined : opts.version ? () => { const line = versionLine(builderIdentity()); console.log(line); toStderr(`${line} ${originLine(hbOrigin(project)).replace(/^hb /, '')}`); } : Object.hasOwn(commands, cmd) ? commands[cmd] : undefined;
 if (asked) {
   const script = path.join(project, '.harness/bin/task.mjs');
   if (!helpFor) { console.log(USAGE); process.exitCode = 0; }
   else if (helpFor === 'task' && cmd === 'help' && args[1] && exists(script)) {
     process.exitCode = spawnSync(process.execPath, [script, 'help', args[1]], { stdio: 'inherit', cwd: project, env: { ...process.env, HB_PROJECT: project }, windowsHide: true }).status ?? 1;
-  } else if (HELP[helpFor]) {
+  } else if (Object.hasOwn(HELP, helpFor)) {
     // The command's own lines of USAGE follow: each form, what it does and who may run it (harness-integrate, --close ...).
     const lines = USAGE.split('\n');
     const own = lines.flatMap((l, i) => {
@@ -1012,9 +1033,12 @@ if (asked) {
     process.exitCode = 0;
   }
   else { console.error(`hb: unknown command '${helpFor}'; run: hb --help`); process.exitCode = 2; }
+} else if (!handler && cmd) {
+  const near = nearest(cmd, Object.keys(HELP));
+  console.error(`hb: unknown command '${cmd}'${near ? `; did you mean ${near}?` : ''}; run: hb --help`);
+  process.exitCode = 2;
 } else if (!handler) {
   console.log(USAGE);
-  process.exitCode = cmd ? 2 : 0;
 } else {
   try {
     if (opts.admission !== undefined && cmd !== 'deliver') throw new Error('--admission applies only to hb deliver');

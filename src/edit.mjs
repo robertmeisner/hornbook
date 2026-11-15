@@ -81,6 +81,9 @@ function chooseModels({ claude, codex }) {
   return { set: null, reason: 'no coding tool is signed in' };
 }
 
+// A new project starts small; the owner raises these in the project manifest (DH-814). stepUsd must not exceed runUsd.
+export const NEW_PROJECT_LIMITS = { runUsd: 10, stepUsd: 5, dayUsd: 25 };
+
 export function initProject(dir, { localRemote, platform = hostPlatform(), probe = agentAuth } = {}) {
   // Before the remote and the manifest: an unsupported machine is refused with nothing written.
   const tools = builderTools();
@@ -92,7 +95,7 @@ export function initProject(dir, { localRemote, platform = hostPlatform(), probe
   const name = path.basename(dir).toLowerCase().replace(/[^a-z0-9-]+/g, '-');
   const detected = detectChecks(dir);
   const models = chooseModels(probe());
-  writeJson(file, { name, version: '0.1.0', extends: 'hb:default', checks: detected.checks, ...(models.set && { modelSet: models.set }) });
+  writeJson(file, { name, version: '0.1.0', extends: 'hb:default', checks: detected.checks, limits: NEW_PROJECT_LIMITS, ...(models.set && { modelSet: models.set }) });
   return { manifest: 'created', checks: detected.checks, remote, checksNote: noteFor(detected, path.basename(file)), platforms, models };
 }
 

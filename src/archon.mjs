@@ -1160,7 +1160,7 @@ export function launchEstimateLines(project, release, workflow, { task, deepseek
 
 // `hb run --preflight`: read what the run would need, print it, and stop before any Archon process, run record or
 // model call. Launch refusals are reported as unmet requirements. Returns { ok, lines }; the caller prints and exits.
-export function preflightReport(project, workflow, { task, actor, subject, branch, claimed, message = '', noWorktree = false, env = process.env, auth = () => ({}) } = {}) {
+export function preflightReport(project, workflow, { task, actor, subject, head, branch, claimed, message = '', noWorktree = false, env = process.env, auth = () => ({}) } = {}) {
   const release = activeRelease(project);
   const steps = workflowSteps(project, workflow);
   // The login is judged with the environment a run gets, so the folder a run uses is the one asked; an unusable
@@ -1189,7 +1189,11 @@ export function preflightReport(project, workflow, { task, actor, subject, branc
     : 'worktree: the run uses its own git worktree; the current checkout is left unchanged');
   let launchOk = true;
   try {
-    if (subject !== undefined && workflow !== ADJUDICATE) throw new Error(`--subject is only for ${ADJUDICATE}`);
+    validateRunTargetOptions(workflow, { task, subject, head });
+    if (workflow === RECHECK) {
+      selectRecheckTarget(project, task, subject, head);
+      lines.push('recheck target: checked against local refs; launch fetches current refs');
+    }
     if (workflow === ADJUDICATE && !task) throw new Error(`${ADJUDICATE} needs --task`);
     if (workflow === ADJUDICATE) {
       const sel = taskScript(project, ['findings', task, ...(subject !== undefined ? ['--subject', subject] : []), '--json']);
@@ -1257,18 +1261,29 @@ export function taskRunLimitCheck(config, list) {
   return diagnostic && `hb: warning: ${diagnostic}`;
 }
 
-export function prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout = 180000 } = {}) {
+function validateRunTargetOptions(workflow, { task, subject, head }) {
   if (subject !== undefined && workflow !== ADJUDICATE && workflow !== RECHECK) throw new Error(`--subject is only for ${ADJUDICATE} or ${RECHECK}`);
   if (head !== undefined && workflow !== RECHECK) throw new Error(`--head is only for ${RECHECK}`);
   if (workflow === RECHECK) {
     if (!task) throw new Error(`${RECHECK} needs --task`);
     if (!['task', 'code'].includes(subject ?? '')) throw new Error(`${RECHECK} needs --subject task or code`);
     if (subject === 'task' && head !== undefined) throw new Error('--head is only for --subject code');
+  }
+}
+
+function selectRecheckTarget(project, task, subject, head) {
+  const sel = taskScript(project, ['recheck-target', task, '--subject', subject, ...(head !== undefined ? ['--head', head] : []), '--no-fetch', '--json']);
+  if (sel.condition === 'PAUSED') throw new Error(`${task} is paused; nothing to recheck`);
+  return sel;
+}
+
+export function prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout = 180000 } = {}) {
+  validateRunTargetOptions(workflow, { task, subject, head });
+  if (workflow === RECHECK) {
     // Capture the task version or the task branch head at launch: fetch both before the selection reads them.
     const fetched = git(project, 'fetch', '-q', 'origin', '+refs/heads/hb/*:refs/remotes/origin/hb/*');
     if (!fetched.ok) throw new Error(`cannot fetch the ledger and task branches before the recheck: ${fetched.stderr.trim() || `git exited ${fetched.status}`}`);
-    const sel = taskScript(project, ['recheck-target', task, '--subject', subject, ...(head !== undefined ? ['--head', head] : []), '--no-fetch', '--json']);
-    if (sel.condition === 'PAUSED') throw new Error(`${task} is paused; nothing to recheck`);
+    const sel = selectRecheckTarget(project, task, subject, head);
     if (!sel.work) return { noWork: { status: 'no-work', verdict: 'no-work', problems: [], recorded: null, message: `${task} has no selected ${sel.subject} finding and no uncovered ${sel.subject} target; nothing to recheck (${sel.reason})` } };
     message = `${task} ${sel.subject} ${sel.target}`;
   }

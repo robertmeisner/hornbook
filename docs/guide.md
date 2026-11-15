@@ -919,7 +919,7 @@ When the runs in progress cannot be read (Archon does not answer within 30 secon
 - **Worktree.** Whether the run uses its own git worktree and leaves the current checkout unchanged, or that `--no-worktree` was requested and the run works in the checkout.
 - **Launch checks.** The same checks a real run does, such as the actor form and a claimed task, with each refusal printed as `unmet: ...`.
 
-It exits 0 only when every check passes and every sign-in or key is present, and 1 otherwise. It starts no Archon process, writes no run record and makes no model call.
+It exits 0 only when every check passes and every sign-in or key is present, and 1 otherwise. It starts no Archon process, writes no run record and makes no model call. For example, `hb run harness-recheck --preflight --task APP-1 --subject task` checks a task recheck, and `hb run harness-recheck --preflight --task APP-1 --subject code --head <sha>` checks a code recheck. The head is optional for code and must be a full commit ID; it is not allowed for task. Preflight checks locally available refs and commits without fetching; launch fetches current refs and may therefore see a different target.
 
 ### Long run messages and the message file
 

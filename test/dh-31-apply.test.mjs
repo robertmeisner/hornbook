@@ -317,6 +317,10 @@ test('apply names the setup files to stage, with removals and the ignored releas
   const nextText = applyLines(next);
   assert.match(nextText, new RegExp(`, ${next.setup.removals.length} of them removals`));
   assert.match(nextText, /git add -f -- ':\(literal\)\.harness\/releases\/staging-1\.0\.1'/);
+  // The older release folder stops being tracked with the new one (DH-797); its files stay on disk.
+  assert.deepEqual(next.setup.stale, [`.harness/releases/${id}`]);
+  assert.ok(next.setup.commands.includes(`git rm -r -q --cached -- ':(literal).harness/releases/${id}'`));
+  assert.match(nextText, /1 older release folder\(s\) to stop tracking/);
 
   git(dir, 'add', '-A', '--', '.agents/skills/sample/SKILL.md', '.claude/skills/sample/SKILL.md');
   const again = await applyProject(dir, options);
@@ -328,6 +332,8 @@ test('apply names the setup files to stage, with removals and the ignored releas
   if (process.platform !== 'win32') stage(dir, again.setup.commands);
   else { git(dir, 'add', '-A'); git(dir, 'add', '-f', path.join('.harness', 'releases', 'staging-1.0.1')); }
   git(dir, 'commit', '-qm', 'staged removal');
+  if (process.platform !== 'win32') assert.deepEqual(git(dir, 'ls-files', '.harness/releases').split('\n').filter(Boolean).map((f) => f.split('/')[2]).filter((v, i, all) => all.indexOf(v) === i), ['staging-1.0.1']);
+  assert.ok(fs.existsSync(path.join(dir, '.harness/releases', id, 'release.json')));
   const after = await applyProject(dir, options);
   assert.deepEqual(after.setup.paths, []);
   assert.equal(after.setup.release, null);

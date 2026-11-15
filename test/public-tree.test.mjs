@@ -48,15 +48,36 @@ test('AC 1: no actor id of a real person in a tracked file', () => {
 
 test('the patterns see what they are meant to see', () => {
   const sees = (re, s) => [...s.matchAll(re)].length;
-  assert.equal(sees(HOME, '/home/user C:\\Users\\user /Users/user'), 3);
-  assert.equal(sees(EMAIL, 'sample8@example.invalid'), 1);
+  const zed = ['z', 'ed'].join(''); // joined, so this file never holds a sample the scan would flag
+  assert.equal(sees(HOME, `/home/${zed} C:\\Users\\${zed} /Users/${zed}`), 3);
+  assert.equal(sees(EMAIL, `${zed}@corp.io`), 1);
   assert.equal(NEUTRAL_DOMAIN.test('corp.io'), false);
   assert.equal(NEUTRAL_DOMAIN.test('users.noreply.github.com'), true);
-  assert.equal(HUMAN_IDS.has('zed'), false);
+  assert.equal(HUMAN_IDS.has(zed), false);
 });
 
 test('AC 3: no release folder other than the active one is tracked', () => {
   const active = JSON.parse(fs.readFileSync(path.join(ROOT, '.harness/active.json'), 'utf8')).release;
   const folders = new Set(tracked.filter((f) => f.startsWith('.harness/releases/')).map((f) => f.split('/')[2]));
   assert.deepEqual([...folders].filter((f) => f !== active), []);
+});
+
+test('AC 5: every commit CHANGELOG.md names exists in this repository', () => {
+  const shallow = execFileSync('git', ['rev-parse', '--is-shallow-repository'], { cwd: ROOT }).toString().trim() === 'true';
+  const hashes = [...fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8').matchAll(/\(([0-9a-f]{7,40})\)/g)].map((m) => m[1]);
+  assert.ok(hashes.length > 0);
+  if (shallow) return; // a shallow clone holds no history to look in
+  const missing = hashes.filter((h) => { try { execFileSync('git', ['cat-file', '-e', `${h}^{commit}`], { cwd: ROOT, stdio: 'ignore' }); return false; } catch { return true; } });
+  assert.deepEqual(missing, []);
+});
+
+test('AC 4 and 5: the community files exist and say what the task requires', () => {
+  const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+  const contributing = read('CONTRIBUTING.md');
+  for (const word of [/setup/i, /npm test/, /workflow/i, /licen[cs]/i, /without access to|do not need access/i]) assert.match(contributing, word);
+  assert.match(read('SECURITY.md'), /private vulnerability reporting/i);
+  for (const rel of ['.github/ISSUE_TEMPLATE/bug_report.md', '.github/ISSUE_TEMPLATE/feature_request.md', '.github/pull_request_template.md']) {
+    const text = read(rel);
+    for (const word of [/version/i, /command/i, /expected/i, /actual/i, /do not paste secrets/i]) assert.match(text, word, rel);
+  }
 });

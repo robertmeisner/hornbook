@@ -91,14 +91,16 @@ const shellArg = (arg) => (SHELL_SAFE.test(arg) ? arg : `'${arg.replace(/'/g, `'
 // go into a file in the git folder (machine-local, never staged), one NUL-separated literal pathspec each, so the
 // command stays short enough for any shell or wrapper and stages exactly the listed set; hb apply --json lists them.
 // The release folder alone is forced by name, as before.
-function stagingCommands(project, paths, ignored, release, version = gitVersion()) {
+function stagingCommands(project, paths, ignored, release, stale = [], version = gitVersion()) {
   const literal = (rel) => `:(literal)${rel}`;
+  // An older release folder stops being tracked when the new one is added; its files stay on disk for rollback and runs.
+  const untrack = stale.map((rel) => `git rm -r -q --cached -- ${shellArg(literal(rel))}`);
   // --pathspec-from-file came with Git 2.26; an older or unreadable Git gets the long commands with every path.
   const [major, minor] = String(version ?? '0.0').split('.').map(Number);
   if (major < 2 || (major === 2 && minor < 26)) {
     const forced = [...ignored, ...(release ? [release] : [])];
     return [...(paths.length ? [`git add -A -- ${paths.map((rel) => shellArg(literal(rel))).join(' ')}`] : []),
-      ...(forced.length ? [`git add -f -- ${forced.map((rel) => shellArg(literal(rel))).join(' ')}`] : [])];
+      ...(forced.length ? [`git add -f -- ${forced.map((rel) => shellArg(literal(rel))).join(' ')}`] : []), ...untrack];
   }
   const gitDir = git(project, 'rev-parse', '--absolute-git-dir').stdout.trim();
   const fromFile = (mode, list, name) => {
@@ -110,7 +112,7 @@ function stagingCommands(project, paths, ignored, release, version = gitVersion(
   if (paths.length) commands.push(fromFile('-A', paths, 'hb-setup-paths'));
   if (ignored.length) commands.push(fromFile('-f', [...ignored, ...(release ? [release] : [])], 'hb-setup-paths-forced'));
   else if (release) commands.push(`git add -f -- ${shellArg(literal(release))}`);
-  return commands;
+  return [...commands, ...untrack];
 }
 
 // What a fresh worktree needs from this checkout: the release's files, the state apply writes, the active release
@@ -130,6 +132,8 @@ function applySetup(project) {
   }
   const payload = id && `.harness/releases/${id}`;
   const release = payload && exists(path.join(project, payload)) && payloadChanged(project, payload, changed) ? payload : null;
+  const trackedReleases = git(project, 'ls-files', '-z', '--', '.harness/releases').stdout.split('\0').filter(Boolean);
+  const stale = payload ? [...new Set(trackedReleases.map((f) => f.split('/').slice(0, 3).join('/')))].filter((dir) => dir !== payload).sort() : [];
   const branch = git(project, 'symbolic-ref', '--quiet', '--short', 'HEAD');
   const sorted = [...paths].sort();
   // A removal already staged has nothing left to add, and Git refuses an explicit path that matches no file. An ignored
@@ -142,7 +146,8 @@ function applySetup(project) {
     removals: [...removals].sort(),
     ignored: [...ignored].sort(),
     release,
-    commands: stagingCommands(project, addable, [...ignored].sort(), release),
+    stale,
+    commands: stagingCommands(project, addable, [...ignored].sort(), release, stale),
   };
 }
 
@@ -266,11 +271,11 @@ function firstRoles(project, script, name) {
 
 function printSetup(setup) {
   const where = setup.detached ? 'detached HEAD' : `branch ${setup.branch}`;
-  if (!setup.paths.length && !setup.release) return console.log(`Setup files to save (${where}): none.`);
+  if (!setup.paths.length && !setup.release && !setup.stale?.length) return console.log(`Setup files to save (${where}): none.`);
   // The counts here; every path in hb apply --json, which can run to hundreds.
   const removals = setup.removals.length ? `, ${setup.removals.length} of them removals` : '';
   const ignored = setup.ignored?.length ? `, ${setup.ignored.length} the project's .gitignore hides (forced)` : '';
-  console.log(`Setup files to save (${where}): ${setup.paths.length} path(s)${removals}${ignored}${setup.release ? `, and the release folder ${setup.release} (forced)` : ''}; hb apply --json lists them. Stage them with:`);
+  console.log(`Setup files to save (${where}): ${setup.paths.length} path(s)${removals}${ignored}${setup.release ? `, and the release folder ${setup.release} (forced)` : ''}${setup.stale?.length ? `, and ${setup.stale.length} older release folder(s) to stop tracking (their files stay on disk)` : ''}; hb apply --json lists them. Stage them with:`);
   for (const command of setup.commands) console.log(`  ${command}`);
 }
 

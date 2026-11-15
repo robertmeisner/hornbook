@@ -15,7 +15,7 @@ import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_
 import { GRILLS, childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
 import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, STAGE, activeClaim, approves, asker, buildModel, countedReceipts, delegated, deriveTask, directGaps, ended, guardInput, makeActor, matchesResponsibility, ownerOf, ownerWide, rejectsAll, roleDefaults, snapshotFile, stageGuard, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines } from './lib/next-step.mjs';
-import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
+import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from './lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from './lib/recheck.mjs';
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, acceptanceSources, callJev, codePassages, improvementAnswers, improvementRequest, judgeCause, oneLine, receiptCite, requestSize, scrub, timeoutFrom } from './lib/jev.mjs';
 import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
@@ -753,7 +753,7 @@ function nextAction(model, t, d) {
     return d.claim ? `run: hb run harness-task --task ${id} --as ${d.claim.actor.id}` : `claim: hb task claim ${id} --as <you> (finished work kept)`;
   }
   if (d.stage === 'REVIEW') {
-    if (d.open.code.length) return `adjudicate: hb run harness-adjudicate --task ${id} --subject code --as <coordinator>`;
+    if (d.open.code.length || d.open.owed.length) return `adjudicate: hb run harness-adjudicate --task ${id} --subject code --as <coordinator>`;
     return `review: ${d.gates.find((g) => g.into === 'VERIFY')?.reasons[0] ?? 'review the task branch'}`;
   }
   if (d.stage === 'VERIFY') return `verify: integrate into ${t.meta.integration || 'main'} and record verify`;
@@ -784,7 +784,7 @@ function actionableTask(model, d) {
   const gate = d.gates.find((g) => !g.ok);
   const next_action = d.condition === 'PAUSED' ? `The PO, owner or delegated human must resume ${d.id} with hb task resume ${d.id} --channel "<channel>" --as <actor>; inspect hb task history --task ${d.id}.${d.children.length ? ` Follow the status of children ${d.children.map((c) => c.id).join(', ')}.` : ''}`
     : d.children.length ? `Follow the status of children ${d.children.map((c) => c.id).join(', ')} with hb task status <id> --json.`
-      : ended(d.stage) ? null : gate ? `For the ${gate.into} gate, inspect hb task status ${d.id} and hb task history --task ${d.id}; supply the missing evidence.` : null;
+      : ended(d.stage) ? null : gate ? `For the ${gate.into} gate, inspect hb task status ${d.id} and hb task history --task ${d.id}; supply the missing evidence.${d.open.owed?.length ? ` For an accepted finding whose repair is not code, run hb run harness-adjudicate --task ${d.id} --subject code --as <coordinator>.` : ''}` : null;
   const references = [...new Map(blockers.flatMap((b) => b.references).map((r) => [r.value, r])).values()];
   return { blockers, next_action, references };
 }
@@ -1883,7 +1883,7 @@ const commands = {
     const t = task(model, opts._[0]);
     const d = model.derived(t.id);
     const subject = selectSubject(d.stage, opts.subject);
-    const findings = d.open[subject].map(({ deferred, ...f }) => f);
+    const findings = selectionOf(d, subject).map(({ deferred, ...f }) => f);
     const advice = subject === 'code' ? countedReceipts(model, t.id).valid.flatMap((r) => (r.advice ?? []).map((f) => ({ receipt: r.file, id: f.id, text: f.text }))) : (d.advice ?? []).map(({ severity, ...f }) => f);
     // Observations are listed with the task findings as information: they are not findings and need no disposition.
     const observations = subject === 'task' ? taskObservations(model, t.id) : [];
@@ -1910,7 +1910,7 @@ const commands = {
     if (mode === 'adjudication') {
       const d = model.derived(id);
       const subject = selectSubject(d.stage, opts.subject);
-      const open = d.open[subject];
+      const open = selectionOf(d, subject);
       if (!open.length) throw new Error(`${id} has no open material ${subject} findings`);
       const task = { ref: `${ledger}:${t.file}`, text: t.raw };
       const passages = subject === 'code' ? codePassages(call.project, open) : [];
@@ -2016,7 +2016,7 @@ const commands = {
       const coordinator = actor.id === t.meta.coordinator || coordinatorFor(model, t, actor.id);
       const po = !coordinator && model.hb.pumpConfirm === true && subject === 'task' && rejectsAll({ dispositions }) && (actor.id === t.meta.po || delegated([...globals, ...valid], 'po', actor, t));
       if (!coordinator && !po) throw new Error(`${actor.id} is not the coordinator (${t.meta.coordinator}) or a delegate; the PO may confirm only a task proposal that rejects every finding, under the setting pumpConfirm`);
-      const { problems } = checkProposal(bytes, { run, task: id, subject, taskVersion: t.version, selection: d.open[subject] });
+      const { problems } = checkProposal(bytes, { run, task: id, subject, taskVersion: t.version, selection: selectionOf(d, subject) });
       if (problems.length) throw new Error(`stale or invalid proposal, nothing recorded: ${problems.join('; ')}`);
       const receipt = newReceipt('adjudication', id, { ...bound, run, dispositions }, actor, po ? 'po' : 'coordinator');
       return { message: `Adjudicate ${id} (${subject}) from run ${run.slice(0, 8)}`, changes: [receipt], result: receipt[0] };

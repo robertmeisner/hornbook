@@ -423,6 +423,7 @@ hb run --check <run-id> --as claude:me --digest <sha256>
 - `--subject task` weighs the Grill and task rechecks. `--subject code` weighs the batch reviews, branch rechecks and integrated-head rechecks. Without `--subject`, it picks `task` before IMPLEMENTING and `code` from then on.
 - `--as` is not needed to start the run, because the run records nothing. It is needed to confirm.
 - `--digest <sha256>` goes only with `--check`, and confirms the proposal.
+- **Accepted findings owed repair evidence.** For `--subject code` the selection also holds each accepted code finding that has no repair evidence yet, marked `"accepted": true` (`hb task findings`, `hb task jev-check --for adjudication`, `hb task adjudicate` and this workflow's `load` step read the same list). The proposer judges such an entry afresh at its head and rejects it, with evidence, when no code repair is needed; it also rejects any finding that names no defect in the code, such as a request to run or record checks the gates already run. Confirming a `rejected` disposition closes the finding because the last disposition wins; the VERIFY gate then no longer names it and no commit is needed. Accepting it again leaves it owed.
 - `--branch` and `--no-worktree` work as for the other workflows. The run starts from your current branch. A code finding is read at the commit it was found at.
 
 ### Checks before it starts

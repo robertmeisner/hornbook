@@ -695,6 +695,8 @@ hb run harness-adjudicate --task APP-1 --as claude:me
 
 Before IMPLEMENTING, the run picks the task's findings, and from then on its code findings; `--subject task` or `--subject code` chooses explicitly. [What the run does](workflows.md#harness-adjudicate-weigh-open-findings), and every way it can end, is on the workflows page.
 
+An accepted code finding whose repair is evidence and not code (for example a request to run the configured checks) is not stuck: while it has no repair evidence it is offered to adjudication again and `hb task findings --subject code --json` lists it with `"accepted": true`. Run `hb run harness-adjudicate --task APP-1 --subject code --as claude:me`; the last counted disposition controls, so a confirmed `rejected` disposition with evidence closes it and the task moves on with no new commit. Accepting it again leaves it owed, and a deferred finding still blocks as before. The refusal `accepted findings need independent repair evidence` and the next action of `hb task status` name this route.
+
 At the end, the run only shows the proposal. To see it again:
 
 ```bash

@@ -3577,6 +3577,8 @@ export async function run(args, options) {
 
 const main = () => { try { return pathToFileURL(fs.realpathSync(process.argv[1])).href === import.meta.url; } catch { return false; } };
 if (main()) {
+  // A reader that closes early (hb task list | head) ends the script quietly, not with a stack trace.
+  process.stdout.on('error', (e) => { if (e.code === 'EPIPE') process.exit(0); throw e; });
   const res = await run(process.argv.slice(2), {
     project: process.env.HB_PROJECT ?? path.resolve(HERE, '../..'), env: process.env, cwd: process.cwd(),
     stdout: (s) => process.stdout.write(s), stderr: (s) => process.stderr.write(s),

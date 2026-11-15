@@ -381,3 +381,37 @@ test('retry refuses a partially missing batch instead of claiming every frozen m
   assert.equal(history(p.project, 'DH-2').history.some((r) => r.type === 'handover'), false);
   assert.deepEqual(first.selection.tasks, ['DH-1', 'DH-2']);
 });
+
+test('owner-only handover preserves an established coordinator until the coordinator role is explicitly handed over', () => {
+  const p = fixtures.ready(), appointed = 'codex:previous';
+  task(p.project, ['delegate', '*', '--role', 'owner', '--delegate', appointed, '--channel', 'earlier owner delegation'], { as: 'human:robert' });
+  task(p.project, ['appoint-coordinator', 'DH-1', '--delegate', appointed, '--channel', 'earlier explicit coordinator appointment'], { as: appointed });
+  const before = show(p.project).roles.coordinator;
+  assert.ok(before.actors.includes(appointed));
+  task(p.project, ['goal-fit', 'DH-1', 'yes', 'continue existing work'], { as: appointed });
+
+  passed(handover(p.project, ['DH-1'], { roles: ['owner'], words: 'Appoint codex:new as owner for DH-1.' }));
+  assert.deepEqual(show(p.project).roles.coordinator, before, 'an unselected coordinator role keeps its holder and appointment evidence');
+  task(p.project, ['goal-fit', 'DH-1', 'yes', 'continue existing coordination'], { as: appointed });
+
+  passed(handover(p.project, ['DH-1'], { roles: ['coordinator'], words: 'Appoint codex:new as coordinator for DH-1.', source: 'owner chat 2026-11-15 message 43' }));
+  assert.equal(show(p.project).roles.coordinator.actors.includes(appointed), false);
+  assert.notEqual(run(p.project, ['goal-fit', 'DH-1', 'yes', 'retired coordinator'], { as: appointed }).status, 0);
+  task(p.project, ['goal-fit', 'DH-1', 'yes', 'new coordinator'], { as: next });
+});
+
+test('delegate feedback evaluates the recorded grant against the complete current authority', () => {
+  const p = fixtures.ready(), delegatedActor = 'codex:later';
+  passed(handover(p.project, ['DH-1'], { roles: ['po'] }));
+  for (const delegate of [delegatedActor, next]) {
+    const result = task(p.project, ['delegate', 'DH-1', '--role', 'po', '--delegate', delegate, '--channel', 'former holder grant', '--json'], { as: 'human:robert' });
+    assert.equal(result.effective, false, 'a retired holder grants nothing, even to someone who already holds the role');
+    assert.deepEqual(result.tasks, []);
+  }
+  assert.equal(show(p.project).roles.po.actors.includes(delegatedActor), false);
+  assert.equal(show(p.project).roles.po.holder, next);
+  const unaffected = task(p.project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', delegatedActor, '--channel', 'current owner grant', '--json'], { as: 'human:robert' });
+  assert.equal(unaffected.effective, true);
+  assert.deepEqual(unaffected.tasks, ['DH-1']);
+  assert.ok(show(p.project).roles.owner.actors.includes(delegatedActor));
+});

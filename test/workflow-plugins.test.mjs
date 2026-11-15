@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFile, execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -233,7 +233,13 @@ test('the pinned Archon validates every generated workflow of the claude and mix
     install(cwd, rel);
     // Archon's start-up dominates, so the six validations run side by side.
     for (const w of WORKFLOWS) {
-      jobs.push(new Promise((resolve) => execFile(bin, ['validate', 'workflows', w, '--cwd', cwd], { env, windowsHide: true }, (err, stdout, stderr) => resolve({ name, w, ok: !err, out: stdout + stderr }))));
+      jobs.push(new Promise((resolve) => {
+        const child = spawn(bin, ['validate', 'workflows', w, '--cwd', cwd], { env, windowsHide: true });
+        let out = '';
+        child.stdout.on('data', (d) => { out += d; });
+        child.stderr.on('data', (d) => { out += d; });
+        child.on('close', (code) => resolve({ name, w, ok: code === 0, out }));
+      }));
     }
   }
   for (const { name, w, ok, out } of await Promise.all(jobs)) assert.ok(ok && !/ERROR|WARN/.test(out), `${name}/${w}: ${out}`);

@@ -497,6 +497,8 @@ Every run stops at a spending limit, and a project stops starting new runs once 
 | `dayUsd` | 1000 |
 | `dayTokens` | 4000000000 |
 
+A project made by `hb init` starts with small limits written into its manifest (`hornbook.json`, or `harness.json` in an old-named project): `"limits": { "runUsd": 10, "stepUsd": 5, "dayUsd": 25 }`, so one small task can finish and a first mistake stays cheap. `hb init` prints them with the way to raise them (below). The table is the default of a project whose manifest has no `limits`; `hb init` never changes an existing manifest.
+
 The defaults come from Archon's record of the dev-harness runs on 2026-11-04: the largest run cost $16.59 (b9676e43), the most tokens in one run were 29.3M (14842127), the largest capped (non-loop) step cost $3.17 (18c1d83c, draft-r1), and the heaviest day used at least $272.68 and 348.6M tokens across 84 runs. The run limits sit about twice above the largest run, `stepUsd` about three times above the largest capped step, and the day limits three to four times above the heaviest day.
 
 - **What counts:** tokens are input (including prompt-cache reads and writes) plus output, as Archon reports them per step; USD is the cost the provider reports, which on a subscription is the API-equivalent price, not a charge. Codex reports tokens only, so on Codex steps only the token limits apply. Only AI steps (Archon kind `agent` or `loop`) count; a finished AI step without usage is printed as `unmetered steps: <steps>`.

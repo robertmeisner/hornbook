@@ -4,6 +4,8 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { runSync } from '../components/backlog/task.mjs';
 import { launchIntegrate } from '../src/integrate.mjs';
+import { laneDrop, laneLand } from '../src/lane.mjs';
+import { fixture as laneFixture, prepared, pushedWithoutRecord, message } from './lane-fixture.mjs';
 import { fixtures, snapshot, refine, task, run, tmp, writeJsonFile, git, advance, importCommits, clone } from './backlog-helpers.mjs';
 import { lostLock, withFirstPush } from './lock-race.mjs';
 import { deliver } from '../src/deliver.mjs';
@@ -205,7 +207,7 @@ test('foreground delivery reads actual effective roles and offers the same bound
   assert.equal(first.outcome, 'acceptance-required', first.reason);
   assert.equal(first.packet.authority.canDecide, false);
   assert.equal(first.packet.command, null);
-  passed(handover(q.project, ['DH-1'], { roles: ['owner'] }));
+  passed(handover(q.project, ['DH-1'], { roles: ['owner'], words: 'Now appoint codex:new as acceptance owner for DH-1.', source: 'owner chat 2026-11-15 message 43' }));
   const result = await deliver(q.project, 'DH-1', next, deps);
   assert.equal(result.outcome, 'acceptance-required', result.reason);
   assert.equal(result.packet.authority.canDecide, true);
@@ -214,6 +216,11 @@ test('foreground delivery reads actual effective roles and offers the same bound
   const packet = result.packet;
   task(q.project, ['accept', 'DH-1', '--expect-version', packet.task.version, '--expect-verify', packet.verify.receipt, '--expect-integrated', packet.integration.integrated, '--channel', 'accepted exact packet'], { as: next });
   assert.equal(status(q.project).stage, 'DONE');
+  const accepted = show(q.project);
+  assert.equal(accepted.sections.acceptance.every((c) => c.checked), true);
+  assert.equal(accepted.sections.dod.every((c) => c.checked), true);
+  assert.match(accepted.sections.summary, /accepted by: codex:new .*handover/);
+  assert.ok(accepted.sections.summary.includes(result.packet.authority.delegate));
 });
 
 test('a task-bound named owner may accept its direct record, while a per-task owner delegate still may not', () => {
@@ -252,4 +259,87 @@ test('prospective handover retires previous global delegates but preserves their
   for (const role of allRoles) assert.deepEqual(now.roles[role].actors, [next]);
   assert.match(task(p.project, ['ready', 'DH-1', '--channel', 'former PO delegate'], { as: previous, fail: true }), /may not decide/);
   assert.match(task(p.project, ['goal-fit', 'DH-1', 'yes', 'former coordinator'], { as: previous, fail: true }), /may not assess/);
+});
+
+test('generic record cannot replay an old wildcard statement onto a task absent from the frozen revision', () => {
+  const p = readyAgents();
+  const result = passed(handover(p.project, ['*'], { tasks: ['*'] }));
+  const file = history(p.project).history.find((r) => r.type === 'handover').receipt;
+  const proof = JSON.parse(git(p.remote, 'show', result.ledger + ':' + file));
+  task(p.project, ['new', 'Later task'], { as: old });
+  refine(p.project, 'DH-3', 'human:robert', Object.fromEntries(allRoles.map((role) => [role, old])));
+  const before = show(p.project, 'DH-3').ledger;
+  const replay = { ...proof, task: 'DH-3', scope: 'DH-3', selection: { ...proof.selection, tasks: ['DH-3'] } };
+  const receiptFile = writeJsonFile(tmp(), 'replayed-handover.json', replay);
+  const denied = run(p.project, ['record', 'DH-3', 'handover', '--file', receiptFile], { as: next });
+  assert.notEqual(denied.status, 0);
+  assert.match(denied.stderr, /handover has its own command/);
+  assert.equal(show(p.project, 'DH-3').ledger, before);
+  // Reading a ledger containing an invalid old-source replay must also fail closed.
+  importCommits(p.remote, 'refs/heads/hb/backlog', [{ files: { 'receipts/DH-3/replayed-handover.json': JSON.stringify(replay) } }]);
+  const after = show(p.project, 'DH-3');
+  assert.equal(after.roles.po.holder, old);
+  assert.ok(after.derived.ignored.some((r) => /selection|snapshot/.test(r.reason)));
+});
+
+test('later delegations by the former human holder cannot legalize earlier unauthorized PO or owner decisions', () => {
+  const p = fixtures.ready(), initial = show(p.project);
+  insert(p, 'old-unauthorized-po', { type: 'po-decision', outcome: 'approve', taskVersion: initial.version, channel: 'earlier unauthorized PO' });
+  passed(handover(p.project));
+  assert.equal(status(p.project).stage, 'REFINING');
+  task(p.project, ['delegate', '*', '--role', 'po', '--delegate', next, '--channel', 'future delegation'], { as: 'human:robert' });
+  assert.equal(status(p.project).stage, 'REFINING', 'a later delegation cannot repair the old unauthorized approval');
+
+  const q = fixtures.at('ACCEPTANCE'), current = show(q.project);
+  const verify = history(q.project).history.filter((r) => r.type === 'verify').at(-1).receipt;
+  insert(q, 'old-unauthorized-owner', { type: 'owner-decision', outcome: 'accept', taskVersion: current.version, verify, channel: 'earlier unauthorized owner' });
+  passed(handover(q.project));
+  assert.equal(status(q.project).stage, 'ACCEPTANCE');
+  task(q.project, ['delegate', '*', '--role', 'owner', '--delegate', next, '--channel', 'future owner delegation'], { as: 'human:robert' });
+  assert.equal(status(q.project).stage, 'ACCEPTANCE', 'a later delegation cannot repair the old unauthorized acceptance');
+});
+
+test('the owner authority pointer names its own delegation, not a later PO delegation to the same actor', () => {
+  const p = fixtures.at('ACCEPTANCE');
+  task(p.project, ['delegate', '*', '--role', 'owner', '--delegate', next, '--channel', 'owner delegation'], { as: 'human:robert' });
+  const ownerProof = history(p.project, '*').history.filter((r) => r.type === 'delegation').at(-1).receipt;
+  task(p.project, ['delegate', '*', '--role', 'po', '--delegate', next, '--channel', 'PO delegation'], { as: 'human:robert' });
+  const poProof = history(p.project, '*').history.filter((r) => r.type === 'delegation').at(-1).receipt;
+  assert.notEqual(poProof, ownerProof);
+  assert.equal(show(p.project).roles.owner.via[next], ownerProof);
+  assert.equal(show(p.project).roles.po.via[next], poProof);
+});
+
+test('wildcard grant identity survives set reordering and rejects a changed request reusing the same owner statement', () => {
+  const p = readyAgents();
+  const auth = { tasks: ['*'] };
+  const first = passed(handover(p.project, ['*'], auth));
+  task(p.project, ['new', 'Later task'], { as: old });
+  refine(p.project, 'DH-3', 'human:robert', Object.fromEntries(allRoles.map((role) => [role, old])));
+  const before = show(p.project, 'DH-3').ledger;
+  const reordered = passed(handover(p.project, ['*'], { ...auth, roles: [...allRoles].reverse() }));
+  assert.equal(reordered.unchanged, true);
+  assert.deepEqual(reordered.selection, first.selection);
+  assert.equal(show(p.project, 'DH-3').ledger, before);
+  assert.equal(show(p.project, 'DH-3').roles.po.holder, old);
+  assert.notEqual(handover(p.project, ['*'], { ...auth, note: 'ignored noise' }).status, 0);
+  assert.notEqual(handover(p.project, ['DH-3'], { ...auth, roles: ['po'] }).status, 0);
+  assert.equal(show(p.project, 'DH-3').ledger, before);
+});
+
+test('lane landing and give-up use effective PO authority and refuse the retired holders', () => {
+  const p = laneFixture();
+  prepared(p);
+  // The original coordinator performs the authorized push before its authority is replaced.
+  pushedWithoutRecord(p);
+  passed(handover(p.project, ['DH-1', 'DH-2'], { tasks: ['DH-1', 'DH-2'], roles: ['po'] }));
+  assert.match(message(() => laneDrop(p.project, { giveUp: 'DH-1', actor: 'human:robert' })), /not the coordinator.*PO/);
+  const given = laneDrop(p.project, { giveUp: 'DH-1', actor: next });
+  assert.equal(given.ok, true);
+  const q = laneFixture();
+  prepared(q);
+  passed(handover(q.project, ['DH-1', 'DH-2'], { tasks: ['DH-1', 'DH-2'], roles: ['po', 'coordinator'] }));
+  assert.match(message(() => laneLand(q.project, { actor: old })), /not the coordinator.*PO/);
+  // Passing role admission still does not confer target permission.
+  assert.match(message(() => laneLand(q.project, { actor: next })), /integration\.allow does not name/);
 });

@@ -11,6 +11,7 @@ const unique = (xs) => new Set(xs).size === xs.length;
 export function authorizationProblems(a) {
   if (!a || typeof a !== 'object' || Array.isArray(a)) return ['authorization must be an object'];
   const problems = [];
+  if (Object.keys(a).some((key) => !['owner', 'delegate', 'roles', 'tasks', 'words', 'source'].includes(key))) problems.push('authorization has unknown fields');
   if (!actor(a.owner) || !a.owner.startsWith('human:')) problems.push('authorization owner must name a human');
   if (!actor(a.delegate) || ['human', 'pool'].includes(a.delegate.split(':')[0])) problems.push('authorization delegate must name one agent');
   if (!Array.isArray(a.roles) || !a.roles.length || !unique(a.roles) || a.roles.some((r) => !HANDOVER_ROLES.includes(r))) problems.push('authorization roles must be a nonempty unique list of po, owner, coordinator or implementer');
@@ -19,7 +20,11 @@ export function authorizationProblems(a) {
   return problems;
 }
 
-export const handoverRequest = (authorization, requested) => sha256(canonical({ authorization, requested: [...new Set(requested)].sort() }));
+export const authorizationStatement = (a) => sha256(canonical({ owner: a.owner, delegate: a.delegate, words: a.words.trim(), source: a.source.trim() }));
+export const handoverRequest = (authorization, requested) => sha256(canonical({
+  statement: authorizationStatement(authorization), roles: [...authorization.roles].sort(), tasks: [...authorization.tasks].sort(),
+  requested: [...new Set(requested)].sort(),
+}));
 
 export function handoverProblems(r) {
   const problems = authorizationProblems(r.authorization);
@@ -27,6 +32,7 @@ export function handoverProblems(r) {
   if (!taskId(r.task) || r.scope !== r.task) problems.push('handover must be bound to one task');
   if (!selection || !/^[0-9a-f]{40,64}$/.test(selection.ledger ?? '') || !Array.isArray(selection.tasks) || !selection.tasks.length || !unique(selection.tasks) || selection.tasks.some((id) => !taskId(id)) || !selection.tasks.includes(r.task)) problems.push('handover needs a frozen task selection and ledger revision');
   if (!Array.isArray(selection?.requested) || !selection.requested.length || selection.requested.some((id) => id !== '*' && !taskId(id)) || selection.requested.includes('*') && selection.requested.length !== 1) problems.push('handover needs its original selectors');
+  if (!problems.length && !selection.requested.includes('*') && canonical([...selection.tasks].sort()) !== canonical([...new Set(selection.requested)].sort())) problems.push('frozen selection does not match the explicit selectors');
   if (!problems.length && r.request !== handoverRequest(r.authorization, selection.requested)) problems.push('handover request does not match its authorization and selectors');
   if (!problems.length && selection.tasks.some((id) => !r.authorization.tasks.includes('*') && !r.authorization.tasks.includes(id))) problems.push('authorization does not cover the frozen selection');
   if (r.actor?.kind !== 'agent' || r.actor?.id !== r.authorization?.delegate) problems.push('only the appointed agent records its own handover');

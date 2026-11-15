@@ -288,7 +288,7 @@ function invalidate(valid, from, { regrill = false, readyToo = false } = {}) {
 
 // A delegation counts only when the role's current holder, a human, made it.
 // The owner's own delegation of the owner role for every task, from the owner, a person.
-export const ownerWide = (delegations, actor, task) => delegations.some((r) => r.type === 'delegation' && r.role === 'owner' && r.scope === '*'
+export const ownerWide = (delegations, actor, task, before = Infinity) => delegations.some((r) => (before === Infinity || r.order < before) && r.type === 'delegation' && r.role === 'owner' && r.scope === '*'
   && r.delegate === actor.id && r.actor.kind === 'human' && r.actor.id === task.meta.owner);
 
 // An adjudication that rejects every finding it weighs, and weighs at least one.
@@ -299,18 +299,25 @@ const handoverAt = (receipts, role, task, before = Infinity) => receipts.filter(
   && r.task === task.id && r.order < before && r.authorization.roles.includes(role)).sort((a, b) => a.order - b.order).at(-1);
 export const roleHolder = (receipts, role, task, before = Infinity) => handoverAt(receipts, role, task, before)?.authorization.delegate ?? task.meta[role] ?? '';
 
-export const delegated = (delegations, role, actor, task, before = Infinity) => delegations.some((r) => {
+function delegationHolds(delegations, r, role, actor, task, before = Infinity) {
   if (validateReceipt(r).length) return false;
   const handover = handoverAt(delegations, role, task, before);
   if (handover && r.order <= handover.order) return false;
-  if ((r.type === 'appointment' && r.order >= before) || r.delegate !== actor.id || !(r.scope === '*' || r.scope === task.id)) return false;
+  if ((before !== Infinity && !(r.order < before)) || r.delegate !== actor.id || !(r.scope === '*' || r.scope === task.id)) return false;
   if (r.type === 'delegation') return r.role === role && r.actor.kind === 'human' && r.actor.id === roleHolder(delegations, role, task, before);
   if (role !== 'coordinator' || r.type !== 'appointment' || r.owner !== roleHolder(delegations, 'owner', task, before) || typeof r.channel !== 'string' || !r.channel.trim()) return false;
   if (r.actor.kind === 'human') return r.actor.id === r.owner;
   return r.actor.id === r.delegate && delegations.some((d) => !validateReceipt(d).length && d.file === r.proof && d.order < r.order && d.type === 'delegation'
     && d.role === 'owner' && d.delegate === r.delegate && d.actor.kind === 'human' && d.actor.id === r.owner
     && (d.scope === '*' || d.scope === r.scope));
-});
+}
+export const delegated = (receipts, role, actor, task, before = Infinity) => receipts.some((r) => delegationHolds(receipts, r, role, actor, task, before));
+
+export function roleEvidence(receipts, role, actor, task, before = Infinity) {
+  const appointment = handoverAt(receipts, role, task, before);
+  if (appointment?.authorization.delegate === actor.id) return appointment;
+  return receipts.filter((r) => delegationHolds(receipts, r, role, actor, task, before)).sort((a, b) => a.order - b.order).at(-1) ?? null;
+}
 
 export const holdsRole = (receipts, role, actor, task, before = Infinity) => !!actor && (role === 'implementer'
   ? matchesResponsibility(actor, roleHolder(receipts, role, task, before))
@@ -328,8 +335,7 @@ export function roleProjection(receipts, task) {
     const holder = roleHolder(receipts, role, task);
     const candidates = [...new Set([...holder.split(',').map((id) => id.trim()), ...receipts.map((r) => r.delegate)].filter(Boolean))];
     const actors = candidates.filter((id) => holdsRole(receipts, role, { id, kind: id.startsWith('human:') ? 'human' : 'agent' }, task));
-    const via = Object.fromEntries(actors.map((id) => [id, handoverAt(receipts, role, task)?.authorization.delegate === id
-      ? handoverAt(receipts, role, task).file : receipts.filter((r) => r.delegate === id && delegated(receipts, role, { id }, task)).at(-1)?.file ?? null]));
+    const via = Object.fromEntries(actors.map((id) => [id, roleEvidence(receipts, role, { id }, task)?.file ?? null]));
     return [role, { holder, actors, via }];
   }));
 }
@@ -342,7 +348,7 @@ export function effectiveRoles(model, task) {
 // `globals` holds ledger-wide receipts such as delegations with scope "*". `finished(release)` says whether a release
 // ended finished work; such a release only ends the claim and keeps everything recorded before it.
 // `rejection` is the latest authorized rejection no later acceptance has cleared: its receipt, return stage and reason.
-export function validReceipts(list, task, globals = [], { finished = () => false, pumpConfirm = false, ownerAt = () => task?.meta?.owner } = {}) {
+export function validReceipts(list, task, globals = [], { finished = () => false, pumpConfirm = false, ownerAt = () => task?.meta?.owner, handoverSelection = () => false } = {}) {
   let valid = [];
   let legacy = null;
   let paused = false;
@@ -364,6 +370,7 @@ export function validReceipts(list, task, globals = [], { finished = () => false
   for (const r of list) {
     if (validateReceipt(r).length) { skip(r, 'invalid receipt'); continue; }
     if (r.type === 'handover') {
+      if (!handoverSelection(r)) { skip(r, 'handover selection is not a verified earlier task snapshot'); continue; }
       const historical = { ...task, meta: { ...meta, owner: ownerAt(r) } };
       if (!handoverAuthority(delegations(), historical, r.authorization, r.order)) { skip(r, 'handover does not name the human owner'); continue; }
       valid.push(r);
@@ -531,6 +538,20 @@ export function versionAt(model, commit, id) {
   return cache.get(commit).get(id) ?? null;
 }
 
+function handoverSelectionHolds(model, r) {
+  if (!(model.point || model.history)) return false;
+  const cache = (model.handoverSelections ??= new Map());
+  const key = canonical(r.selection);
+  try {
+    if (r.commit && (!model.ask || model.ask.isAncestor(r.selection.ledger, r.commit) !== true)) return false;
+    if (!cache.has(key)) {
+      if (model.point) pointRead(model, r.selection.tasks.map((id) => ({ kind: 'v', commit: r.selection.ledger, id, file: model.tasks.get(id)?.file })), true);
+      cache.set(key, r.selection.tasks.every((id) => versionAt(model, r.selection.ledger, id) !== null));
+    }
+    return cache.get(key);
+  } catch { cache.set(key, false); return false; }
+}
+
 // The receipts that count for one task, with each release classified and appointment authority checked at the time.
 export function countedReceipts(model, id) {
   const task = model.tasks.get(id);
@@ -549,7 +570,7 @@ export function countedReceipts(model, id) {
     }
     return cached.get(key);
   };
-  const res = validReceipts(model.receipts.get(id) ?? [], withOwner(model, task), model.receipts.get('*') ?? [], { finished: (r) => classifyRelease(model, id, r), pumpConfirm: model.hb?.pumpConfirm === true, ownerAt });
+  const res = validReceipts(model.receipts.get(id) ?? [], withOwner(model, task), model.receipts.get('*') ?? [], { finished: (r) => classifyRelease(model, id, r), pumpConfirm: model.hb?.pumpConfirm === true, ownerAt, handoverSelection: (r) => handoverSelectionHolds(model, r) });
   return { ...res, finished: new Set(res.valid.filter((r) => r.finished).map((r) => r.file)) };
 }
 
@@ -1183,7 +1204,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       ...(decision.verify !== direct.file ? ['the acceptance does not bind the current direct record'] : []),
       ...(!holdsRole(delegations, 'owner', decision.actor, judge, decision.order) ? [`${decision.actor.id} is not the owner (${judge.meta.owner || 'none named'}) or a delegate`] : []),
       // Who recorded the delivery accepts it only as the owner or the owner's ledger-wide delegate.
-      ...(decision.actor.id === direct.actor.id && decision.actor.id !== roleHolder(delegations, 'owner', judge, decision.order) && !ownerWide(delegations, decision.actor, judge) ? [`${decision.actor.id} recorded the direct delivery and may not also accept it`] : []),
+      ...(decision.actor.id === direct.actor.id && decision.actor.id !== roleHolder(delegations, 'owner', judge, decision.order) && !ownerWide(delegations, decision.actor, judge, decision.order) ? [`${decision.actor.id} recorded the direct delivery and may not also accept it`] : []),
     ])];
     gates.push({ into: 'DONE', ok: !reasons.length, reasons, direct: true });
   }

@@ -2,7 +2,7 @@
 // hb task: backlog management on the hb/backlog ledger branch. Zero dependencies; shipped inside the pinned release.
 // Run it as a program, or call runSync() or run() to run one command in the calling process.
 import { documents } from './lib/documents.mjs';
-import { authorizationProblems, freezeSelection, handoverRequest } from './lib/handover.mjs';
+import { authorizationProblems, authorizationStatement, freezeSelection, handoverRequest } from './lib/handover.mjs';
 import { fastLaneSettings, fastLaneDiff } from './lib/fast-lane.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
@@ -1216,7 +1216,7 @@ const RECORD_EXAMPLES = {
 };
 const RECORD_EXAMPLE_TYPES = Object.keys(RECORD_EXAMPLES).join(', ');
 // A resume carries the owner in force (ownerInForce), which only hb task resume may write.
-const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'interpretation', 'close', 'reopen', 'direct', 'goal-fit', 'resume', 'answer'];
+const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'interpretation', 'close', 'reopen', 'direct', 'goal-fit', 'resume', 'answer', 'handover'];
 
 // --- refreshing a task branch after a release ---
 
@@ -2726,9 +2726,13 @@ const commands = {
     const request = handoverRequest(authorization, opts._);
     const res = write(opts, actor, (model) => {
       // Retrying an already committed request is a no-op, including after another task was created.
-      const recorded = [...model.receipts.values()].flat().find((r) => r.type === 'handover' && r.request === request
-        && !validateReceipt(r).length && countedReceipts(model, r.task).valid.some((v) => v.file === r.file));
-      if (recorded) { selection = recorded.selection; return null; }
+      const recorded = [...model.receipts.values()].flat().find((r) => r.type === 'handover'
+        && !validateReceipt(r).length && authorizationStatement(r.authorization) === authorizationStatement(authorization)
+        && countedReceipts(model, r.task).valid.some((v) => v.file === r.file));
+      if (recorded) {
+        if (recorded.request !== request) throw refuse('this owner statement already has a frozen selection and roles; use the original request or new explicit owner words and source');
+        selection = recorded.selection; return null;
+      }
       selection ??= freezeSelection(model, opts._);
       for (const id of selection.tasks) {
         const t = withOwner(model, task(model, id));

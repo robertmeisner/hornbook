@@ -41,7 +41,7 @@ test('setup runs before checks, baseline setup and reuse; failures stop checks',
   const git = (...args) => { const r = run('git', args); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
   git('init', '-q'); fs.writeFileSync(path.join(repo, '.git/info/exclude'), '.archon/\nmarker\n');
   fs.writeFileSync(path.join(repo, 'setup.cjs'), `const fs=require('fs');fs.writeFileSync('marker','ok');fs.appendFileSync(${JSON.stringify(path.join(dir, 'order'))},'s')`);
-  fs.writeFileSync(path.join(repo, 'check.cjs'), `const fs=require('fs');if(fs.readFileSync('marker','utf8')!=='ok')process.exit(1);fs.appendFileSync(${JSON.stringify(path.join(dir, 'order'))},'c');if(process.env.HB_TEST_RESULTS)fs.writeFileSync(process.env.HB_TEST_RESULTS,'[]')`);
+  fs.writeFileSync(path.join(repo, 'check.cjs'), `const fs=require('fs');if(fs.readFileSync('marker','utf8')!=='ok')process.exit(1);fs.appendFileSync(${JSON.stringify(path.join(dir, 'order'))},'c');if(process.env.HB_TEST_RESULTS)fs.writeFileSync(process.env.HB_TEST_RESULTS,'[]');if(process.cwd()===${JSON.stringify(repo)} && fs.existsSync(${JSON.stringify(path.join(dir, 'fail'))}))process.exit(1)`);
   git('add', 'setup.cjs', 'check.cjs'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base');
   json(path.join(out, 'provenance.json'), { claimBaseline: git('rev-parse', 'HEAD') });
   json(path.join(shared, 'identity.json'), { release: 'r' }); json(path.join(shared, 'checks.json'), { test: 'node check.cjs' });
@@ -53,21 +53,25 @@ test('setup runs before checks, baseline setup and reuse; failures stop checks',
   fs.unlinkSync(path.join(repo, 'marker'));
   json(path.join(shared, 'check-tiers.json'), { quick: { q: 'node check.cjs' }, full: { f: 'node check.cjs' }, singleTest: ['node', '{test}'], baselineSetup: ['node', '-e', `require('fs').appendFileSync(${JSON.stringify(path.join(dir, 'order'))},'b')`] });
   const seen = () => fs.readFileSync(path.join(dir, 'order'), 'utf8');
-  assert.equal(check(out, 'implement').status, 0); assert.equal(seen(), 'scsbcsc');
-  // A cached baseline with both logs present runs no baseline setup again, and a reused tiered result runs no setup at all.
-  assert.equal(check(out, 'verify').status, 0); assert.equal(seen(), 'scsbcscsc');
-  assert.equal(check(out, 'verify', '--reuse').status, 0); assert.equal(seen(), 'scsbcscsc');
+  assert.equal(check(out, 'implement').status, 0); assert.equal(seen(), 'scsc');
+  assert.equal(check(out, 'verify').status, 0); assert.equal(seen(), 'scscsc');
+  assert.equal(check(out, 'verify', '--reuse').status, 0); assert.equal(seen(), 'scscsc');
+  assert.equal(fs.existsSync(path.join(out, 'baseline')), false);
+  fs.writeFileSync(path.join(dir, 'fail'), '');
+  assert.equal(check(out, 'verify').status, 1); assert.equal(seen(), 'scscscscsbc');
   let baseline = JSON.parse(fs.readFileSync(path.join(out, 'baseline/results.json'))); assert.equal(baseline.checkSetup.exitCode, 0); assert.ok(fs.existsSync(baseline.checkSetup.log));
-  fs.unlinkSync(baseline.checkSetup.log); assert.equal(check(out, 'verify').status, 0); assert.equal(seen(), 'scsbcscscsbcsc');
+  // A failed full check reuses complete baseline evidence, but missing setup logs force a refresh.
+  assert.equal(check(out, 'verify').status, 1); assert.equal(seen(), 'scscscscsbcsc');
+  fs.unlinkSync(baseline.checkSetup.log); assert.equal(check(out, 'verify').status, 1); assert.equal(seen(), 'scscscscsbcscscsbc');
   baseline = JSON.parse(fs.readFileSync(path.join(out, 'baseline/results.json'))); fs.unlinkSync(baseline.setup.log);
-  assert.equal(check(out, 'verify').status, 0); assert.equal(seen(), 'scsbcscscsbcscsbcsc');
+  assert.equal(check(out, 'verify').status, 1); assert.equal(seen(), 'scscscscsbcscscsbcscsbc');
   json(path.join(shared, 'check-setup.json'), ['node', '-e', `if(process.cwd()!==${JSON.stringify(repo)})process.exit(4);require('fs').writeFileSync('marker','ok')`]);
   baseline = JSON.parse(fs.readFileSync(path.join(out, 'baseline/results.json'))); fs.unlinkSync(baseline.checkSetup.log);
-  assert.equal(check(out, 'verify').status, 0);
+  assert.equal(check(out, 'verify').status, 1);
   baseline = JSON.parse(fs.readFileSync(path.join(out, 'baseline/results.json'))); assert.match(baseline.reason, /check setup failed/); assert.equal(baseline.checks.length, 0);
   json(path.join(shared, 'check-setup.json'), ['node', '-e', 'process.stderr.write("broken");process.exit(3)']);
   let r = check(out, 'verify'); assert.equal(r.status, 1); assert.match(r.stdout, /FAIL setup.*\nbroken/);
-  baseline = JSON.parse(fs.readFileSync(path.join(out, 'baseline/results.json'))); assert.match(baseline.reason, /check setup failed/); assert.equal(baseline.checks.length, 0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(out, 'baseline/results.json'))), baseline);
   fs.unlinkSync(path.join(shared, 'check-tiers.json')); json(path.join(shared, 'check-limit.json'), { seconds: 0.2 });
   json(path.join(shared, 'check-setup.json'), ['node', '-e', 'setInterval(()=>{},1000)']);
   r = check(out, 'verify'); assert.equal(r.status, 1); assert.match(r.stdout, /FAIL setup/); assert.equal(JSON.parse(fs.readFileSync(path.join(out, 'check-setup.json'))).timedOut, true);

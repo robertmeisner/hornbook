@@ -126,7 +126,7 @@ function recheckMaterial(project, lane, step, title) {
 }
 
 // Adds the merge commit at the lane head as the task's step and asks the ledger whether its range may be integrated.
-function addStep(project, lane, { task, base, reviewedHead, how, files }, lines) {
+function addStep(project, lane, { task, base, reviewedHead, how, files }, lines, kept = false) {
   const merge = out(lane.worktree, 'rev-parse', 'HEAD');
   if (out(lane.worktree, 'rev-list', '--parents', '-n', '1', merge) !== `${merge} ${base} ${reviewedHead}`) {
     throw new Error(`${task}: the lane head ${short(merge)} is not a merge of the lane at ${short(base)} and the reviewed head ${short(reviewedHead)}; remove the lane with hb lane drop and build it again`);
@@ -136,7 +136,7 @@ function addStep(project, lane, { task, base, reviewedHead, how, files }, lines)
   lane.steps.push(step);
   lane.result = null;
   save(project, lane);
-  lines.push(`${task}: ${how}; merge ${short(merge)}; the patch ${step.samePatch ? 'is the reviewed one' : 'differs from the reviewed one'}`);
+  lines.push(`${task}: ${how}; merge ${short(merge)}${kept ? ' kept from the earlier lane' : ''}; the patch ${step.samePatch ? 'is the reviewed one' : 'differs from the reviewed one'}`);
   if (range.ok) return;
   lines.push(`  ${task} cannot land yet: ${range.problems.join('; ')}`);
   if (step.samePatch) return;
@@ -188,8 +188,10 @@ export function clearAbortedMerge(lane, task) {
   return rest.map((e) => e.slice(3));
 }
 
-// Merges one task onto the lane; a task whose merge conflicts is left out with a hand-off for its builder.
-function addTask(project, lane, task, lines) {
+// Merges one task onto the lane; a task whose merge conflicts is left out with a hand-off for its builder. `earlier` holds
+// the steps of the lane this one replaces: a step with the same base and reviewed head is fast-forwarded to, not merged
+// again, so the commit id and every recheck recorded for it stay (a new merge of the same parents would get a new id).
+function addTask(project, lane, task, lines, earlier = []) {
   const skip = (why) => { lines.push(`${task}: left out: ${why}`); };
   if (lane.steps.some((s) => s.task === task)) return lines.push(`${task}: already on the lane`);
   const show = fresh(project, ['show', task, '--json']);
@@ -201,6 +203,13 @@ function addTask(project, lane, task, lines) {
   const open = openIntegration(project, task);
   if (open) return skip(`it has an unfinished integration ${open.j.run ?? open.j.launch}; finish or close that first`);
   if (isAncestor(project, rh, base)) return skip(`the lane at ${short(base)} already contains its reviewed head ${short(rh)}`);
+  const old = earlier.find((s) => s.task === task);
+  // The old worktree is gone, so its merge is unreachable but still stored until git collects it.
+  if (old?.base === base && old.reviewedHead === rh && git(project, 'cat-file', '-e', `${old.merge}^{commit}`).ok
+    && out(project, 'rev-list', '--parents', '-n', '1', old.merge) === `${old.merge} ${base} ${rh}` && git(wt, 'merge', '--ff-only', '-q', old.merge).ok) {
+    lane.conflicts = (lane.conflicts ?? []).filter((c) => c.task !== task);
+    return addStep(project, lane, { task, base, reviewedHead: rh, how: old.how, files: old.files }, lines, true);
+  }
   const suffix = mergeSuffix(project, lane.base);
   if (!suffix.ok) throw new Error(suffix.reason);
   // The subject is the one harness-integrate gives its merge commit.
@@ -238,7 +247,7 @@ function addTask(project, lane, task, lines) {
 
 // Builds or extends the lane. Nothing is pushed and nothing is written to the ledger.
 export const lanePrep = (project, tasks) => locked(project, () => prepare(project, tasks));
-function prepare(project, tasks) {
+function prepare(project, tasks, earlier = []) {
   const lines = [];
   let lane = readJson(stateFile(project), null);
   if (!lane) {
@@ -259,7 +268,7 @@ function prepare(project, tasks) {
   if (lane.steps.length && onOrigin(project, lane, lines).k) throw new Error(`${lines.join('\n')}${lines.length ? '\n' : ''}origin's ${lane.integration} holds lane commits; record their receipts with hb lane land --as <coordinator>, or give them up with hb lane drop --give-up <task> --as <coordinator>; nothing is added`);
   sound(lane);
   const before = lane.steps.length;
-  for (const task of tasks) addTask(project, lane, task, lines);
+  for (const task of tasks) addTask(project, lane, task, lines, earlier);
   const missing = tasks.filter((t) => !lane.steps.some((s) => s.task === t));
   const conflicts = (lane.conflicts ?? []).filter((c) => tasks.includes(c.task));
   lines.push(`lane head ${short(head(lane))}: ${lane.steps.map((s) => s.task).join(' ') || 'no task'}${lane.steps.length ? '; next: hb lane check' : ''}`);
@@ -600,7 +609,8 @@ function giveUpTask(project, lane, task, actor, lines) {
 }
 
 // Rebuilds a lane that was not pushed without the named tasks, or, with none named, with the first half of its tasks
-// (for a batch whose checks failed). The tasks left out wait for the next lane.
+// (for a batch whose checks failed). The tasks left out wait for the next lane. The merges before the first task left out
+// are kept, so the rechecks recorded for them still count; the merges after it have a new first parent and are made again.
 export function laneSplit(project, without) {
   return locked(project, () => {
     const lane = load(project);
@@ -614,7 +624,7 @@ export function laneSplit(project, without) {
     if (!keep.length || keep.length === ids.length) throw new Error(`a split of ${ids.join(' ') || 'no task'} without ${without.join(' ') || 'a named task'} leaves ${keep.length ? 'every task' : 'no task'}; name other tasks, or remove the lane with hb lane drop`);
     const rest = ids.filter((t) => !keep.includes(t));
     const dropped = drop(project, lane);
-    const prep = prepare(project, keep);
+    const prep = prepare(project, keep, lane.steps);
     return { ...prep, left: rest, lines: [...pre, ...dropped.lines, `the lane is built again with ${keep.join(' ')}; ${rest.join(' ')} wait${rest.length === 1 ? 's' : ''} for the next lane: hb lane prep ${rest.join(' ')} once this one has landed`, ...prep.lines] };
   });
 }

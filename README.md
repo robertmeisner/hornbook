@@ -87,7 +87,7 @@ In Hornbook's own checkout, `harness.json` names the prospective distributable v
 
 Or call it directly as `node <path>/bin/hb.mjs`.
 
-`hb --help` lists every command, and `hb <command> --help` prints that command's usage without starting anything. A command line hb cannot read, such as an unknown option, exits 2 with one `hb: ...; run: hb --help` line on stderr; any other usage error exits 1 with one `hb: ...` line. Neither prints a Node stack trace.
+`hb --help` lists every command, and `hb <command> --help` prints that command's usage without starting anything. A command that does not exist exits 2 with the one line `hb: unknown command 'nope'; run: hb --help` on stderr (a near match adds `; did you mean task?`) and no usage text. A command line hb cannot read, such as an unknown option, exits 2 with one `hb: ...; run: hb --help` line on stderr; any other usage error exits 1 with one `hb: ...` line. Neither prints a Node stack trace, and output piped to a program that closes early (`hb task list | head`) ends quietly.
 
 ## Add it to a project
 

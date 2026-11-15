@@ -14,7 +14,7 @@ import { BRANCH, RECOVERY, assertCheckoutFree, casWrite, checkLastSeen, checkout
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { GRILLS, childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
-import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, STAGE, activeClaim, approves, asker, buildModel, countedReceipts, delegated, effectiveRoles, handoverAuthority, holdsRole, roleHolder, deriveTask, directGaps, ended, guardInput, makeActor, matchesResponsibility, ownerOf, ownerWide, rejectsAll, roleDefaults, snapshotFile, stageGuard, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
+import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, STAGE, activeClaim, approves, asker, buildModel, countedReceipts, delegated, delegationHolds, effectiveRoles, handoverAuthority, holdsRole, roleHolder, deriveTask, directGaps, ended, guardInput, makeActor, matchesResponsibility, ownerOf, ownerWide, rejectsAll, roleDefaults, snapshotFile, stageGuard, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines } from './lib/next-step.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from './lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from './lib/recheck.mjs';
@@ -2773,7 +2773,13 @@ const commands = {
     write(opts, actor, (model) => {
       if (scope !== '*') task(model, scope);
       receipt = newReceipt('delegation', scope === '*' ? '*' : scope, { role, delegate: opts.delegate, scope, channel: opts.channel }, actor, role);
-      return { message: `delegation ${scope}`, changes: [receipt], check: (after) => { const r = JSON.parse(receipt[1]); tasks = [...after.tasks.values()].filter((t) => (scope === '*' || t.id === scope) && delegated([r], role, { id: opts.delegate }, withOwner(after, t))).map((t) => t.id).sort(idOrder); } };
+      return { message: `delegation ${scope}`, changes: [receipt], check: (after) => {
+        tasks = [...after.tasks.values()].filter((t) => {
+          if (scope !== '*' && t.id !== scope) return false;
+          const authority = roleReceipts(after, t), recorded = authority.find((r) => r.file === receipt[0]);
+          return recorded && delegationHolds(authority, recorded, role, { id: opts.delegate }, withOwner(after, t));
+        }).map((t) => t.id).sort(idOrder);
+      } };
     });
     const effective = tasks.length > 0;
     const route = `a delegation counts only from the person who holds the role, as a human (hb task delegate ${scope === '*' ? "'*'" : scope} --role ${role} --delegate ${opts.delegate} --channel "<words>" --as human:<holder>)${role === 'coordinator' ? ' or from an owner-backed appointment (hb task appoint-coordinator)' : ''}`;

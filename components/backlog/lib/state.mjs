@@ -304,14 +304,15 @@ export const roleHolder = (receipts, role, task, before = Infinity) => handoverA
 const delegationLimit = (receipts, role, task, before) => receipts.filter((r) => r.type === 'handover' && !validateReceipt(r).length
   && r.task === task.id && r.order >= before && r.authorization.roles.includes(role)).reduce((limit, r) => Math.min(limit, r.order), Infinity);
 
-function delegationHolds(delegations, r, role, actor, task, before = Infinity) {
+export function delegationHolds(delegations, r, role, actor, task, before = Infinity) {
   if (validateReceipt(r).length) return false;
   const handover = handoverAt(delegations, role, task, before);
   if (handover && r.order <= handover.order) return false;
   const limit = r.type === 'appointment' ? before : delegationLimit(delegations, role, task, before);
   if ((limit !== Infinity && !(r.order < limit)) || r.delegate !== actor.id || !(r.scope === '*' || r.scope === task.id)) return false;
   if (r.type === 'delegation') return r.role === role && r.actor.kind === 'human' && r.actor.id === roleHolder(delegations, role, task, before);
-  if (role !== 'coordinator' || r.type !== 'appointment' || r.owner !== roleHolder(delegations, 'owner', task, before) || typeof r.channel !== 'string' || !r.channel.trim()) return false;
+  // An owner handover leaves an established coordinator appointment intact; only handing over coordinator retires it.
+  if (role !== 'coordinator' || r.type !== 'appointment' || r.owner !== roleHolder(delegations, 'owner', task, r.order) || typeof r.channel !== 'string' || !r.channel.trim()) return false;
   if (r.actor.kind === 'human') return r.actor.id === r.owner;
   return r.actor.id === r.delegate && delegations.some((d) => !validateReceipt(d).length && d.file === r.proof && d.order < r.order && d.type === 'delegation'
     && d.role === 'owner' && d.delegate === r.delegate && d.actor.kind === 'human' && d.actor.id === r.owner

@@ -73,6 +73,18 @@ test('a new folder inside another work tree is refused naming git init, and the 
   assert.throws(() => sh(outer, 'remote', 'get-url', 'origin'));
 });
 
+test('a subfolder of a repository that already has an origin is refused, and the outer origin is left as it was', () => {
+  const outer = project();
+  sh(outer, 'init', '-q', '-b', 'main');
+  const url = path.join(TEST_TMP, 'outer-origin.git');
+  sh(outer, 'remote', 'add', 'origin', url);
+  const inner = path.join(outer, 'sub', 'app');
+  fs.mkdirSync(inner, { recursive: true });
+  assert.throws(() => initProject(inner, { localRemote: true }), (err) => err.message.includes(`run git init in ${inner}`));
+  assert.equal(sh(outer, 'remote', 'get-url', 'origin'), url);
+  assert.equal(fs.existsSync(path.join(inner, 'harness.json')), false);
+});
+
 test('a store remotes folder that existed before stays, with its content, when the bare init fails', () => {
   const dir = project();
   sh(dir, 'init', '-q', '-b', 'main');

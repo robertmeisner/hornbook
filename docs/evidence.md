@@ -105,7 +105,7 @@ _Recorded terminal output omitted from the public copy._
 
 ## Plugins in Claude workflow steps (DH-81 probe)
 
-2026-11-15, Linux (WSL), Claude Code 2.1.325, Archon CLI 0.14.0 (the one pinned in `harness.lock.json`) with its 0.14.0 Claude provider, the Claude config folder `/home/user/.claude-work` (set as `CLAUDE_CONFIG_DIR`, the folder the runs use) and the existing Archon home, on the existing Claude Code subscription. Single-run observations, no threshold.
+2026-11-15, Linux (WSL), Claude Code 2.1.325, Archon CLI 0.14.0 (the one pinned in `harness.lock.json`) with its 0.14.0 Claude provider, the work Claude config folder (set as `CLAUDE_CONFIG_DIR`, the folder the runs use) and the existing Archon home, on the existing Claude Code subscription. Single-run observations, no threshold.
 
 Setup. In the implementer's task worktree, whose main checkout a person trusted on 2026-11-14, `claude plugin list --json` listed `read-guard@skills-dir` with `"enabled": true` (with `hb-core`, `hb-delivery`, `egm` and `ponytail`, each `@skills-dir`). The probe file `probe.txt` (lines `line 1` to `line 600` joined by `\n`, no trailing newline, so the guard counts 600) was in a system temp folder and was read by its absolute path. The two probe workflows (`hb-probe-1`, no `plugins:`; `hb-probe-2`, `plugins: ["read-guard@skills-dir"]`; one Claude node `context: fresh`, `mutates_checkout: false`) were untracked files under `.archon/workflows/` in that worktree and were deleted after the runs; `archon validate workflows` found both there, so Archon discovers an untracked workflow. The prompt tells the model to Read the file once with no offset or limit and to reply with only the last line of the tool result, or with the refusal text verbatim.
 

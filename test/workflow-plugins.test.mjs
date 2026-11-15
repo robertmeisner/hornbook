@@ -233,7 +233,7 @@ test('the pinned Archon validates every generated workflow of the claude and mix
     install(cwd, rel);
     // Archon's start-up dominates, so the six validations run side by side.
     for (const w of WORKFLOWS) {
-      jobs.push(new Promise((resolve) => execFile(bin, ['validate', 'workflows', w, '--cwd', cwd], { env }, (err, stdout, stderr) => resolve({ name, w, ok: !err, out: stdout + stderr }))));
+      jobs.push(new Promise((resolve) => execFile(bin, ['validate', 'workflows', w, '--cwd', cwd], { env, windowsHide: true }, (err, stdout, stderr) => resolve({ name, w, ok: !err, out: stdout + stderr }))));
     }
   }
   for (const { name, w, ok, out } of await Promise.all(jobs)) assert.ok(ok && !/ERROR|WARN/.test(out), `${name}/${w}: ${out}`);

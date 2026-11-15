@@ -50,8 +50,8 @@ const docFailures = ({ hbSource, version, guide, readme }) => {
   const commands = [...new Set([...usage.matchAll(/^ {2}([a-z][a-z-]*)\b/gm)].map((m) => m[1]))];
   if (!commands.length) throw new Error('USAGE text yields no commands');
   const failures = [];
-  // `(?!\.?\d)`: the line may end the sentence with a dot, but more digits make another version.
-  if (!new RegExp(`^Applies to builder ${version.replaceAll('.', '\\.')}(?!\\.?\\d)`, 'm').test(guide)) failures.push('update docs/guide.md for this builder version');
+  // A sentence-ending dot is allowed, but a version continuation is not.
+  if (!new RegExp(`^Applies to builder ${version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w+-]|\\.\\d)`, 'm').test(guide)) failures.push('update docs/guide.md for this builder version');
   for (const c of commands) {
     if (![readme, guide].some((doc) => new RegExp(`(?<![\\w-])hb ${c}(?![\\w-])`).test(doc))) failures.push(`document hb ${c} in README.md or docs/guide.md`);
   }
@@ -72,10 +72,11 @@ describe('documentation', () => {
 
   test('a fixture with every command documented passes', () => {
     assert.deepEqual(docFailures(ok), []);
+    assert.deepEqual(docFailures({ ...ok, version: '1.2.3-beta.1+build.2', guide: 'Applies to builder 1.2.3-beta.1+build.2.\nhb up hb upgrade' }), []);
   });
 
-  test('a stale builder version, or one followed by more digits, fails', () => {
-    for (const guide of ['Applies to builder 1.2.2.\nhb up hb upgrade', 'Applies to builder 1.2.34.\nhb up hb upgrade', 'Applies to builder 1.2.3.4\nhb up hb upgrade', 'hb up hb upgrade']) {
+  test('a stale or extended builder version fails', () => {
+    for (const guide of ['Applies to builder 1.2.3-beta.1\nhb up hb upgrade', 'Applies to builder 1.2.3+build.1\nhb up hb upgrade', 'Applies to builder 1.2.2.\nhb up hb upgrade', 'Applies to builder 1.2.34.\nhb up hb upgrade', 'Applies to builder 1.2.3.4\nhb up hb upgrade', 'hb up hb upgrade']) {
       assert.match(docFailures({ ...ok, guide }).join(), /builder version/, guide);
     }
   });

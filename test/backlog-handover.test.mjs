@@ -343,3 +343,41 @@ test('lane landing and give-up use effective PO authority and refuse the retired
   // Passing role admission still does not confer target permission.
   assert.match(message(() => laneLand(q.project, { actor: next })), /integration\.allow does not name/);
 });
+
+test('legacy delegation granted before handover preserves the earlier approval and acceptance it already authorized', () => {
+  const p = fixtures.ready(), initial = show(p.project), legacy = 'codex:legacy';
+  insert(p, 'legacy-po-decision', { type: 'po-decision', actor: actor(legacy), outcome: 'approve', taskVersion: initial.version, channel: 'earlier decision' });
+  task(p.project, ['delegate', '*', '--role', 'po', '--delegate', legacy, '--channel', 'legacy grant before handover'], { as: 'human:robert' });
+  assert.equal(status(p.project).stage, 'READY', 'preserve existing non-handover delegation semantics');
+  passed(handover(p.project));
+  assert.equal(status(p.project).stage, 'READY', 'handover retains the already valid approval');
+  assert.equal(show(p.project).roles.po.holder, next);
+
+  const q = fixtures.at('ACCEPTANCE'), current = show(q.project);
+  const verify = history(q.project).history.filter((r) => r.type === 'verify').at(-1).receipt;
+  insert(q, 'legacy-owner-decision', { type: 'owner-decision', actor: actor(legacy), outcome: 'accept', taskVersion: current.version, verify, channel: 'earlier acceptance' });
+  task(q.project, ['delegate', '*', '--role', 'owner', '--delegate', legacy, '--channel', 'legacy owner grant before handover'], { as: 'human:robert' });
+  assert.equal(status(q.project).stage, 'DONE');
+  const accepted = show(q.project).sections.summary;
+  passed(handover(q.project));
+  assert.equal(status(q.project).stage, 'DONE', 'handover retains the already valid acceptance');
+  assert.equal(show(q.project).sections.summary, accepted);
+});
+
+test('retry refuses a partially missing batch instead of claiming every frozen member was appointed', () => {
+  const p = readyAgents();
+  const auth = { tasks: ['*'] };
+  const first = passed(handover(p.project, ['*'], auth));
+  const secondReceipt = history(p.project, 'DH-2').history.find((r) => r.type === 'handover').receipt;
+  importCommits(p.remote, 'refs/heads/hb/backlog', [{ files: { [secondReceipt]: null } }]);
+  const before = show(p.project, 'DH-2').ledger;
+  assert.equal(show(p.project).roles.owner.holder, next);
+  assert.equal(show(p.project, 'DH-2').roles.owner.holder, old);
+  const retried = handover(p.project, ['*'], auth);
+  assert.notEqual(retried.status, 0);
+  assert.match(retried.stderr, /DH-2.*missing|missing.*DH-2/);
+  assert.equal(show(p.project).ledger, before, 'retry writes and repairs nothing');
+  assert.equal(show(p.project, 'DH-2').roles.owner.holder, old);
+  assert.equal(history(p.project, 'DH-2').history.some((r) => r.type === 'handover'), false);
+  assert.deepEqual(first.selection.tasks, ['DH-1', 'DH-2']);
+});

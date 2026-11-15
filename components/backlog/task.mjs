@@ -2731,6 +2731,10 @@ const commands = {
         && countedReceipts(model, r.task).valid.some((v) => v.file === r.file));
       if (recorded) {
         if (recorded.request !== request) throw refuse('this owner statement already has a frozen selection and roles; use the original request or new explicit owner words and source');
+        const frozen = canonical(recorded.selection);
+        const missing = recorded.selection.tasks.filter((id) => !model.tasks.has(id) || !countedReceipts(model, id).valid.some((r) =>
+          r.type === 'handover' && r.request === request && canonical(r.selection) === frozen));
+        if (missing.length) throw refuse('handover has missing or ineffective evidence for ' + missing.join(', ') + '; nothing recorded; inspect the frozen batch without recreating historical appointments');
         selection = recorded.selection; return null;
       }
       selection ??= freezeSelection(model, opts._);

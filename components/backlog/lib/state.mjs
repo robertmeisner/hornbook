@@ -288,7 +288,7 @@ function invalidate(valid, from, { regrill = false, readyToo = false } = {}) {
 
 // A delegation counts only when the role's current holder, a human, made it.
 // The owner's own delegation of the owner role for every task, from the owner, a person.
-export const ownerWide = (delegations, actor, task, before = Infinity) => delegations.some((r) => (before === Infinity || r.order < before) && r.type === 'delegation' && r.role === 'owner' && r.scope === '*'
+export const ownerWide = (delegations, actor, task, before = Infinity) => delegations.some((r) => (delegationLimit(delegations, 'owner', task, before) === Infinity || r.order < delegationLimit(delegations, 'owner', task, before)) && r.type === 'delegation' && r.role === 'owner' && r.scope === '*'
   && r.delegate === actor.id && r.actor.kind === 'human' && r.actor.id === task.meta.owner);
 
 // An adjudication that rejects every finding it weighs, and weighs at least one.
@@ -299,11 +299,17 @@ const handoverAt = (receipts, role, task, before = Infinity) => receipts.filter(
   && r.task === task.id && r.order < before && r.authorization.roles.includes(role)).sort((a, b) => a.order - b.order).at(-1);
 export const roleHolder = (receipts, role, task, before = Infinity) => handoverAt(receipts, role, task, before)?.authorization.delegate ?? task.meta[role] ?? '';
 
+// Legacy human delegations could authorize an earlier decision. Preserve the authority already established when
+// that role is handed over; a grant by the retired holder after that boundary cannot repair an old decision.
+const delegationLimit = (receipts, role, task, before) => receipts.filter((r) => r.type === 'handover' && !validateReceipt(r).length
+  && r.task === task.id && r.order >= before && r.authorization.roles.includes(role)).reduce((limit, r) => Math.min(limit, r.order), Infinity);
+
 function delegationHolds(delegations, r, role, actor, task, before = Infinity) {
   if (validateReceipt(r).length) return false;
   const handover = handoverAt(delegations, role, task, before);
   if (handover && r.order <= handover.order) return false;
-  if ((before !== Infinity && !(r.order < before)) || r.delegate !== actor.id || !(r.scope === '*' || r.scope === task.id)) return false;
+  const limit = r.type === 'appointment' ? before : delegationLimit(delegations, role, task, before);
+  if ((limit !== Infinity && !(r.order < limit)) || r.delegate !== actor.id || !(r.scope === '*' || r.scope === task.id)) return false;
   if (r.type === 'delegation') return r.role === role && r.actor.kind === 'human' && r.actor.id === roleHolder(delegations, role, task, before);
   if (role !== 'coordinator' || r.type !== 'appointment' || r.owner !== roleHolder(delegations, 'owner', task, before) || typeof r.channel !== 'string' || !r.channel.trim()) return false;
   if (r.actor.kind === 'human') return r.actor.id === r.owner;

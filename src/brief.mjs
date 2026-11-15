@@ -114,7 +114,8 @@ function implementGuidance(project) {
 
 function runList(client) {
   const raw = client.runs();
-  if (raw && raw.scopeFallback === true) throw new Error("Archon's run list fell back to another scope");
+  // Archon answers for another scope when the folder is not one of its projects; the brief names the fix once.
+  if (raw && raw.scopeFallback === true) throw Object.assign(new Error("Archon's run list fell back to another scope"), { unregistered: true });
   const rows = Array.isArray(raw) ? raw : raw?.runs;
   if (!Array.isArray(rows)) throw new Error("Archon's run list is unreadable");
   return rows;
@@ -167,6 +168,8 @@ function hasProposal(project, row, client) {
   try { fs.statSync(path.join(runArtifacts(detail, row.id), 'proposal.json')); return true; }
   catch (e) { if (e.code === 'ENOENT') return false; throw e; }
 }
+
+const REGISTER_FIX = 'Archon does not list this project yet; its first run registers it: hb run harness-groom --task <task id>';
 
 const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
 const nextOf = (backlog) => (Array.isArray(backlog.next) ? backlog.next : []);
@@ -434,13 +437,13 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   const fetchErr = fetched && !fetched.ok ? `origin fetch: ${firstLine(fetched.stderr) || `git exited ${fetched.status}`}` : null;
   const client = archon ?? defaultArchon(project);
   const backlog = part(() => backlogOf(project, { fetch, now }));
-  let listing = null, listErr = null;
-  try { listing = runList(client); } catch (e) { listErr = firstLine(e.message); }
+  let listing = null, listErr = null, listFix = null;
+  try { listing = runList(client); } catch (e) { listErr = firstLine(e.message); if (e.unregistered) listFix = REGISTER_FIX; }
   const release = part(() => releaseOf(project));
   const active = release.unavailable ? null : release.id;
   if (fetchErr && !release.unavailable) release.fetchUnavailable = fetchErr;
   const runs = {
-    active: listErr ? { unavailable: listErr }
+    active: listErr ? { unavailable: listErr, ...(listFix && { fix: listFix }) }
       : listing.filter((r) => ['running', 'pending', 'paused'].includes(r.status)).map((r) => activeRow(r, now)),
     toRecord: part(() => toRecordOf({ project, listing, listErr, backlog, client, fetchErr })),
   };
@@ -536,7 +539,7 @@ function releaseRows(release) {
 
 function activeRows(active) {
   const unavailable = unavailableRows(active);
-  if (unavailable) return unavailable;
+  if (unavailable) return active.fix ? [...unavailable, `  fix: ${active.fix}`] : unavailable;
   return active.map((r) => `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} step ${r.currentStep ?? '-'} elapsed ${r.elapsed ?? '-'}`);
 }
 

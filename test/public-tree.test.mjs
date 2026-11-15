@@ -9,7 +9,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, maxBuffer: 1 << 26 }).toString().split('\0').filter(Boolean);
+const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, maxBuffer: 1 << 26, windowsHide: true }).toString().split('\0').filter(Boolean);
 const texts = tracked.flatMap((rel) => {
   const abs = path.join(ROOT, rel);
   if (!fs.existsSync(abs) || fs.statSync(abs).isDirectory()) return []; // a path deleted in the worktree, or a submodule
@@ -63,11 +63,11 @@ test('AC 3: no release folder other than the active one is tracked', () => {
 });
 
 test('AC 5: every commit CHANGELOG.md names exists in this repository', () => {
-  const shallow = execFileSync('git', ['rev-parse', '--is-shallow-repository'], { cwd: ROOT }).toString().trim() === 'true';
+  const shallow = execFileSync('git', ['rev-parse', '--is-shallow-repository'], { cwd: ROOT, windowsHide: true }).toString().trim() === 'true';
   const hashes = [...fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8').matchAll(/\(([0-9a-f]{7,40})\)/g)].map((m) => m[1]);
   assert.ok(hashes.length > 0);
   if (shallow) return; // a shallow clone holds no history to look in
-  const missing = hashes.filter((h) => { try { execFileSync('git', ['cat-file', '-e', `${h}^{commit}`], { cwd: ROOT, stdio: 'ignore' }); return false; } catch { return true; } });
+  const missing = hashes.filter((h) => { try { execFileSync('git', ['cat-file', '-e', `${h}^{commit}`], { cwd: ROOT, stdio: 'ignore', windowsHide: true }); return false; } catch { return true; } });
   assert.deepEqual(missing, []);
 });
 

@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s harness-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.144.
+Applies to builder 0.12.145.
 
 The Hornbook builder repository keeps its [logo](assets/logo.png), [hero](assets/hero.png), [social preview](assets/social-preview.png) and [image prompts](assets/prompts.md) under `docs/assets/`. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -78,17 +78,82 @@ This assumes the worktrees are on the same filesystem and that `node_modules` is
 
 ## How it works
 
+The diagram shows what each part is and what calls, reads or writes what. Boxes are parts; each arrow is labelled with what the part does to the one it points at.
+
+```mermaid
+flowchart TD
+  builder["hb builder<br/>harness.json, release lifecycle"]
+  release["release<br/>numbered, never changes"]
+  project["your project<br/>the active release, beside your files"]
+  subgraph comps ["components/"]
+    core["core<br/>session-start hook"]
+    readguard["read-guard<br/>hook and reading agent"]
+    shellguard["shell-guard<br/>hook"]
+    policy["policy<br/>policy.md"]
+    backlog["backlog<br/>task.mjs"]
+    delivery["delivery<br/>skills"]
+    subgraph wf ["workflows"]
+      groom["harness-groom"]
+      adjudicate["harness-adjudicate"]
+      recheck["harness-recheck"]
+      task["harness-task"]
+      integrate["harness-integrate"]
+      selftest["harness-selftest"]
+    end
+  end
+  claude["Claude Code<br/>host"]
+  codex["Codex<br/>host"]
+  archon["Archon<br/>workflow runner"]
+  ledger["hb/backlog<br/>ledger branch"]
+  integ["integration branch<br/>landing target"]
+  main["main<br/>default branch"]
+
+  builder -->|"reads and builds"| comps
+  builder -->|"builds, checks and numbers"| release
+  builder -->|"activates or rolls back"| project
+  release -->|"is the active harness of"| project
+  core -->|"loads the policy into"| claude
+  readguard -->|"stops unbounded reads in"| claude
+  shellguard -->|"stops unsafe commands in"| claude
+  policy -->|"is read by"| claude
+  policy -->|"is read by"| codex
+  delivery -->|"gives skills to"| claude
+  delivery -->|"gives skills to"| codex
+  claude -->|"calls hb task through"| backlog
+  codex -->|"calls hb task through"| backlog
+  backlog -->|"reads and writes tasks and receipts on"| ledger
+  claude -->|"starts hb run on"| archon
+  codex -->|"starts hb run on"| archon
+  archon -->|"runs the steps of"| wf
+  wf -->|"read tasks and receipts from"| ledger
+  integrate -->|"merges checked work into"| integ
+  integ -->|"is main unless the task names another"| main
 ```
-components ──► hb build ──► release ──► hb activate ──► your project
-(skills, rules,            (numbered,                   (files added beside
- workflows, tools)          checked)                     yours, recorded)
-                                                              │
-                     backlog branch hb/backlog ◄──────────────┤ agents read and
-                     (tasks + receipts)                       │ write tasks
-                                                              ▼
-                                            Archon runs the workflows
-                                            (plan, groom, implement, review)
-```
+
+- **hb builder:** exists so one tool builds, checks, installs and rolls back a harness from a manifest, `harness.json`.
+- **release:** exists so a project always runs a numbered build that cannot change under it.
+- **your project:** is where the active release sits beside your own files, so the harness never has to be copied by hand.
+- **components/:** are the ingredients the builder assembles, kept as plain directories so each can be changed and checked alone.
+- **core:** exists so every Claude Code session starts with the harness's policy already loaded.
+- **read-guard:** exists so an agent does not pull a huge file into its context, and can hand the reading to a cheap subagent.
+- **shell-guard:** exists so the clearest unsafe shell commands stop before they run and the agent is told the safer call.
+- **policy:** exists so every agent works under the same written rules.
+- **backlog:** exists so tasks and their receipts are read and written by one script, `hb task`, that enforces the gates.
+- **delivery:** exists so agents have the skills that say how to take, build, review and accept a task.
+- **workflows:** exist so the repeatable stages of a task are fixed sequences that cannot skip a step.
+- **harness-groom:** exists to refine a task until its criteria can be built and checked.
+- **harness-adjudicate:** exists to weigh review findings so only real defects stop a task.
+- **harness-recheck:** exists to confirm that a repaired task or code head fixes what was found.
+- **harness-task:** exists to build a claimed task and review it in a loop on its own branch.
+- **harness-integrate:** exists to merge checked work into the integration branch and record that it was verified.
+- **harness-selftest:** exists to check that the installed release and its workflows still run.
+- **Claude Code** and **Codex:** are the hosts where people and agents work, and both get the same policy and skills.
+- **Archon:** exists to run each workflow in its own git worktree and keep the run state and limits.
+- **hb/backlog:** exists to hold every task and receipt in git, shared with the remote, apart from your code.
+- **integration branch:** exists to collect checked work before it reaches main; it is `main` unless the task names another.
+- **main:** is the project's default branch, where accepted work ends up.
+
+Mechanism detail for each workflow is in [Workflows explained](workflows.md).
 
 ### The pieces
 
@@ -209,7 +274,7 @@ You need:
 
 - Node 22 or later, and Git. On Windows, Git Bash.
 - A repository with at least one commit and a remote. With no remote, `hb init --local-remote` creates a local one.
-- Claude Code or Codex, installed and signed in. Codex is the default workflow provider: the workflows run their AI steps on Codex. For a Claude-only person, add `"modelSet": "claude-only"` to `harness.json`, then run `hb build --bump patch` and `hb apply`; in a test copy, the build printed `"modelSource": "set:claude-only"` and the apply that followed activated `copy-d-0.1.1`. See [Choosing the model for each step](#choosing-the-model-for-each-step).
+- Claude Code or Codex, installed and signed in. Codex is the default workflow provider: the workflows run their AI steps on Codex. `hb init` picks the model set from the tools signed in and prints a `models:` line saying what it chose: only Claude Code gives `"modelSet": "sonnet-only"` in `harness.json`; Codex signed in (alone or with Claude Code), or neither tool, keeps the default Codex profile. To change it later, edit `modelSet` in `harness.json`, then run `hb build --bump patch` and `hb apply`; a build from the `sonnet-only` file reports `"modelSource": "set:sonnet-only"`. See [Choosing the model for each step](#choosing-the-model-for-each-step).
 - The dev-harness builder, installed once per machine. It is not published to npm, so get a checkout of its repository from the team that maintains it, then run `npm install -g <path-to>/dev-harness`.
 
 You do not install Archon or RTK. `hb apply` and `hb sync` download the pinned versions of both before they write the machine-local files, and `hb tools` downloads them and prints their paths. RTK is optional; the RTK effects are under [Install and initialise](#install-and-initialise).
@@ -695,6 +760,8 @@ hb run harness-adjudicate --task APP-1 --as claude:me
 
 Before IMPLEMENTING, the run picks the task's findings, and from then on its code findings; `--subject task` or `--subject code` chooses explicitly. [What the run does](workflows.md#harness-adjudicate-weigh-open-findings), and every way it can end, is on the workflows page.
 
+An accepted code finding whose repair is evidence and not code (for example a request to run the configured checks) is not stuck: while it has no repair evidence it is offered to adjudication again and `hb task findings --subject code --json` lists it with `"accepted": true`. Run `hb run harness-adjudicate --task APP-1 --subject code --as claude:me`; the last counted disposition controls, so a confirmed `rejected` disposition with evidence closes it and the task moves on with no new commit. Accepting it again leaves it owed, and a deferred finding still blocks as before. The refusal `accepted findings need independent repair evidence` and the next action of `hb task status` name this route.
+
 At the end, the run only shows the proposal. To see it again:
 
 ```bash
@@ -1014,7 +1081,7 @@ hb lane split APP-2                # build the lane again without APP-2; with no
 - **The lane:** `prep` starts at origin's integration branch and adds one merge commit per task, with the subject `harness-integrate` uses, the lane as first parent and the task's reviewed head as second parent. Each task keeps its own compared range, from the lane before its merge to its merge commit, so the ledger's range check and the recheck work per task. A task joins only at VERIFY, for the lane's integration branch, when its reviewed head is the task branch head and it has no unfinished `harness-integrate` run; any other task is left out with the reason and `prep` exits 1, with the lane built for the rest. `prep` with more tasks extends the lane. A project has one lane at a time; its state is in `.harness/integration/lane/`.
 - **Conflicts in long lines:** the guide, the README and prompts keep a paragraph on one line, so two tasks that change different words of it conflict line by line. In Markdown and YAML files `prep` merges such a block word by word. A block where both sides changed the same words, and a conflict in any other file, goes back to the task's builder: `prep` aborts that merge, leaves the task out, goes on with the other tasks and writes `.harness/integration/lane/<lane>/conflict-<task>.md`. The file holds both sides of each conflicted file since the merge base, the lane commits that changed it (their subjects name the tasks), and the route for the task's claimant: once the lane has landed, merge origin's integration branch into the task branch in a worktree of its own, resolve only those files, push, and get an independent code recheck with `hb run harness-recheck --task <id> --subject code`; the task then joins the next lane. `prep` and `hb lane status` print the file's path.
 - **The recheck comes first:** a task whose merged patch differs from the reviewed one (a word merge, or an earlier task of the batch changed a neighbouring line) needs an independent recheck of its merge commit before the batch lands. `prep` says so at once, before any check runs: it and `hb lane status` name the merge commit to recheck and the reviewer's material, `.harness/integration/lane/<lane>/recheck-<task>.txt`, which lists every line the merge itself composed. The lane never records a recheck. A reviewer who is not the implementer records it under their own name, with `hb task record <id> recheck --file <recheck.json> --as <reviewer>` (the file holds `{"subject":"code","head":"<merge commit>","findings":[]}`) or with `hb run harness-recheck --task <id> --subject code --head <merge commit>`. The recheck can be made while the checks run; until it is on the ledger `land` refuses, naming the task, the merge commit and the command.
-- **The checks:** `check` runs the checks of the active release once, in a fresh worktree at the head of the batch. Each waits for a shared full-check slot, and its raw output is kept under `.harness/integration/host-checks/<lane>/`. A second `check` on the same head reuses the pass. When a check fails nothing is pushed. `check` prints the failing tests and names the tasks whose own merged files the failing output names; `hb lane split <task>...` then builds the lane again from origin without those tasks, and `hb lane split` with no task keeps the first half of the batch. The tasks left out wait for the next lane.
+- **The checks:** `check` runs the checks of the active release once, in a fresh worktree at the head of the batch. Each waits for a shared full-check slot, and its raw output is kept under `.harness/integration/host-checks/<lane>/`. A second `check` on the same head reuses the pass. When a check fails nothing is pushed. `check` prints the failing tests and names the tasks whose own merged files the failing output names; `hb lane split <task>...` then builds the lane again from origin without those tasks, and `hb lane split` with no task keeps the first half of the batch. The tasks left out wait for the next lane. A split keeps the merge commits before the first task left out (same commit ids, as long as origin's branch and the task's reviewed head are the same), so the rechecks recorded for them still count and are not asked for again; the merges after it have a new first parent and are made again.
 - **Landing:** `land` holds the lock a `harness-integrate` finish holds, so the two never move the branch at the same time. It first reads from the ledger that the actor is the coordinator or PO of every task, before it writes anything. Before the push it also requires all of this: the checks passed on the exact head of the lane under the active release and their retained output still matches its record; origin's integration branch still is where the lane started; `integration.allow` in `harness.json` names the actor for the branch; and the ledger accepts every task's range. It then pushes the head together with a fence commit on the ledger in one atomic push, and records one verify receipt per task in one ledger write: the task's merge commit as the compared range, the head of the batch as the integrated commit, the one run of the checks, and `batch` naming the tasks. If the receipts cannot be recorded after the push, `hb lane land` again pushes nothing and records only the receipts that are missing: a task that already holds this lane's receipt is skipped. `integration.allow`, read at origin's current tip, must name the actor on this path too. A task the ledger no longer accepts after the push (it left VERIFY, or its range needs a recheck) is named with the reason, and the other tasks get their receipts. The lane then stays until each such task is recorded by another `land` or given up with `hb lane drop --give-up <task> --as <coordinator>`, which writes one line into the lane's state and prints the verify receipt the ledger then needs for it; only the task's coordinator or PO gives it up. Every task of a lane whose head origin holds and whose receipts are not all recorded can be given up the same way, and `hb lane check` runs on such a head in a fresh worktree even when the lane's own worktree is gone, after which `land` records. What the lane owes is read from origin's branch each time, per task: a task whose merge origin holds is owed its verify receipt until it holds one or is given up, and the tasks after the last merge origin holds are no longer owed by the lane. When origin holds only the first merges, `hb lane check` runs on the last of them and `land` records those tasks. A plain `drop` refuses while a task is owed and while origin cannot be read; once nothing is owed it closes the lane, also when origin holds some of its merges. `split` and `prep` refuse while origin holds any merge of the lane. A saved push record that origin no longer holds is cleared, and a push clears what an earlier landing noted as unrecorded or given up. While origin holds the lane head and the lane's own push proof names it, a pass of the checks recorded on that head stays the evidence: a release or a retained log that changes later does not ask for a new run. A `land` that is about to push, for example after origin was reset, applies every check of a first landing. Once the receipts are recorded the lane is marked as recorded, so a cleanup that fails is only reported and `hb lane drop` removes what is left. The lane never accepts a task: each task waits at ACCEPTANCE for its owner.
 - **When the branch moves meanwhile:** an integration that lands while a lane is being built moves the branch, and `land` refuses. Drop the lane and build it again.
 

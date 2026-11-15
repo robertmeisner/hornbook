@@ -78,17 +78,82 @@ This assumes the worktrees are on the same filesystem and that `node_modules` is
 
 ## How it works
 
+The diagram shows what each part is and what calls, reads or writes what. Boxes are parts; each arrow is labelled with what the part does to the one it points at.
+
+```mermaid
+flowchart TD
+  builder["hb builder<br/>harness.json, release lifecycle"]
+  release["release<br/>numbered, never changes"]
+  project["your project<br/>the active release, beside your files"]
+  subgraph comps ["components/"]
+    core["core<br/>session-start hook"]
+    readguard["read-guard<br/>hook and reading agent"]
+    shellguard["shell-guard<br/>hook"]
+    policy["policy<br/>policy.md"]
+    backlog["backlog<br/>task.mjs"]
+    delivery["delivery<br/>skills"]
+    subgraph wf ["workflows"]
+      groom["harness-groom"]
+      adjudicate["harness-adjudicate"]
+      recheck["harness-recheck"]
+      task["harness-task"]
+      integrate["harness-integrate"]
+      selftest["harness-selftest"]
+    end
+  end
+  claude["Claude Code<br/>host"]
+  codex["Codex<br/>host"]
+  archon["Archon<br/>workflow runner"]
+  ledger["hb/backlog<br/>ledger branch"]
+  integ["integration branch<br/>landing target"]
+  main["main<br/>default branch"]
+
+  builder -->|"reads and builds"| comps
+  builder -->|"builds, checks and numbers"| release
+  builder -->|"activates or rolls back"| project
+  release -->|"is the active harness of"| project
+  core -->|"loads the policy into"| claude
+  readguard -->|"stops unbounded reads in"| claude
+  shellguard -->|"stops unsafe commands in"| claude
+  policy -->|"is read by"| claude
+  policy -->|"is read by"| codex
+  delivery -->|"gives skills to"| claude
+  delivery -->|"gives skills to"| codex
+  claude -->|"calls hb task through"| backlog
+  codex -->|"calls hb task through"| backlog
+  backlog -->|"reads and writes tasks and receipts on"| ledger
+  claude -->|"starts hb run on"| archon
+  codex -->|"starts hb run on"| archon
+  archon -->|"runs the steps of"| wf
+  wf -->|"read tasks and receipts from"| ledger
+  integrate -->|"merges checked work into"| integ
+  integ -->|"is main unless the task names another"| main
 ```
-components ──► hb build ──► release ──► hb activate ──► your project
-(skills, rules,            (numbered,                   (files added beside
- workflows, tools)          checked)                     yours, recorded)
-                                                              │
-                     backlog branch hb/backlog ◄──────────────┤ agents read and
-                     (tasks + receipts)                       │ write tasks
-                                                              ▼
-                                            Archon runs the workflows
-                                            (plan, groom, implement, review)
-```
+
+- **hb builder:** exists so one tool builds, checks, installs and rolls back a harness from a manifest, `harness.json`.
+- **release:** exists so a project always runs a numbered build that cannot change under it.
+- **your project:** is where the active release sits beside your own files, so the harness never has to be copied by hand.
+- **components/:** are the ingredients the builder assembles, kept as plain directories so each can be changed and checked alone.
+- **core:** exists so every Claude Code session starts with the harness's policy already loaded.
+- **read-guard:** exists so an agent does not pull a huge file into its context, and can hand the reading to a cheap subagent.
+- **shell-guard:** exists so the clearest unsafe shell commands stop before they run and the agent is told the safer call.
+- **policy:** exists so every agent works under the same written rules.
+- **backlog:** exists so tasks and their receipts are read and written by one script, `hb task`, that enforces the gates.
+- **delivery:** exists so agents have the skills that say how to take, build, review and accept a task.
+- **workflows:** exist so the repeatable stages of a task are fixed sequences that cannot skip a step.
+- **harness-groom:** exists to refine a task until its criteria can be built and checked.
+- **harness-adjudicate:** exists to weigh review findings so only real defects stop a task.
+- **harness-recheck:** exists to confirm that a repaired task or code head fixes what was found.
+- **harness-task:** exists to build a claimed task and review it in a loop on its own branch.
+- **harness-integrate:** exists to merge checked work into the integration branch and record that it was verified.
+- **harness-selftest:** exists to check that the installed release and its workflows still run.
+- **Claude Code** and **Codex:** are the hosts where people and agents work, and both get the same policy and skills.
+- **Archon:** exists to run each workflow in its own git worktree and keep the run state and limits.
+- **hb/backlog:** exists to hold every task and receipt in git, shared with the remote, apart from your code.
+- **integration branch:** exists to collect checked work before it reaches main; it is `main` unless the task names another.
+- **main:** is the project's default branch, where accepted work ends up.
+
+Mechanism detail for each workflow is in [Workflows explained](workflows.md).
 
 ### The pieces
 

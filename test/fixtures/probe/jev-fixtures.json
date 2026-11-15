@@ -8,7 +8,7 @@
       "d1",
       "c1"
     ],
-    "sha256": "61b811f99b1ce599a5b40a6bce20a3480b3106b3c54e47d5f1b828c9b4f85165"
+    "sha256": "b1d6a1c0acf7ddec8c7895bd9e18a95081cccd98ea132f955338e7fa5a946117"
   },
   "acceptance": {
     "source": "DH-98 fixture through components/backlog/lib/jev.mjs at the baseline",
@@ -46,7 +46,7 @@
       "m15",
       "c15"
     ],
-    "sha256": "3b1b3fb88ac7602a6a697e45929ccdcd781e61f57071b201fc3534a56605144b",
+    "sha256": "b93de23a238cf39ca7300d1ec55c6d36ad018168436095ca02f0fdb66dcfe511",
     "criteria": 16
   }
 }

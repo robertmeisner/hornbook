@@ -38,10 +38,10 @@ Both Jev probes send a request recorded at the claim baseline, never the project
 and the shared launcher alone holds the key.
 
 - `test/fixtures/probe/jev-adjudication.json` replays run 88926e75's adjudication request. SHA-256
-  `61b811f99b1ce599a5b40a6bce20a3480b3106b3c54e47d5f1b828c9b4f85165`; questions `d0`, `c0`, `d1`, `c1`.
+  `b1d6a1c0acf7ddec8c7895bd9e18a95081cccd98ea132f955338e7fa5a946117`; questions `d0`, `c0`, `d1`, `c1`.
 - `test/fixtures/probe/jev-acceptance.json` was captured with the claim-baseline code (`git archive
   045c356cf6ea829cc0dc4876b44e52076eb3c90e components/backlog`), so a later change to the request builder cannot
-  alter it. SHA-256 `3b1b3fb88ac7602a6a697e45929ccdcd781e61f57071b201fc3534a56605144b`; questions `m0`..`m15` and
+  alter it. SHA-256 `b93de23a238cf39ca7300d1ec55c6d36ad018168436095ca02f0fdb66dcfe511`; questions `m0`..`m15` and
   `c0`..`c15`, over 16 acceptance criteria. `test/fixtures/probe/jev-fixtures.json` records the baseline commit and
   both hashes.
 

@@ -6,16 +6,25 @@ import test from 'node:test';
 import { parseTask } from '../components/backlog/lib/format.mjs';
 import { preflightReport } from '../src/archon.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
-import { git, ledgerTip, makeProject, setup, task, taskPath } from './backlog-helpers.mjs';
+import { fixtures, git, ledgerTip, makeProject, setup, task, taskPath } from './backlog-helpers.mjs';
 
 const as = { as: 'claude:coord' };
 const integrationOf = (remote) => JSON.parse(git(remote, 'show', 'hb/backlog:hb.json')).integration;
 const meta = (project, id) => parseTask(fs.readFileSync(taskPath(project, id), 'utf8')).meta;
 // What the person is told: the missing branch and the commands that fix it, which differ by what is wrong. A task that
-// exists is corrected by a scope change, never by the ledger default.
+// belongs to a run is corrected by a scope change, never by the ledger default; source-task creation leaves its source alone.
 const FIXES = (b, fix) => [`origin has no ${b}.`, `git push origin ${b}`, fix];
 const hasFixes = (text, b, fix = 'hb task set integration <branch>') => FIXES(b, fix).forEach((part) => assert.ok(text.includes(part), `${part} missing from: ${text}`));
 const TASK_FIX = (id) => `hb task scope-change ${id} --reason <reason> --regrill`;
+
+const hasSourceFix = (text, branch, id) => {
+  assert.ok(text.includes(`origin has no ${branch}.`), text);
+  assert.ok(text.includes(`source task ${id}`), text);
+  assert.ok(text.includes(`local branch ${JSON.stringify(branch)} exists, push that exact branch to origin`), text);
+  assert.ok(text.includes('create the new task without --source-task'), text);
+  assert.ok(!text.includes('scope-change') && !text.includes('hb task set integration'), text);
+  assert.ok(!text.includes('git push'), 'source recovery is prose, never an unquoted copyable command');
+};
 
 test('a ledger created on develop records develop, and a new task gets it as baseline and integration', () => {
   const { project } = makeProject();
@@ -79,6 +88,45 @@ test('a missing integration is refused by new, new --batch and the groom preflig
 
   // A new task copied from a source whose integration is gone is told about the source, not the ledger default.
   const sourced = task(project, ['new', 'Copied', '--source-task', 'DH-1'], { ...as, fail: true });
-  hasFixes(sourced, 'release', TASK_FIX('DH-1'));
+  hasSourceFix(sourced, 'release', 'DH-1');
   assert.ok(sourced.includes('source task DH-1') && !sourced.includes('hb task set integration'), sourced);
+});
+
+test('source-task refusal names an exact valid shell-sensitive branch as non-executable advice', () => {
+  const { project, remote } = setup(1);
+  const branch = 'topic$HOME';
+  git(project, 'check-ref-format', `refs/heads/${branch}`);
+  const file = taskPath(project, 'DH-1');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^integration:.*$/m, `integration: ${branch}`));
+  task(project, ['save', 'DH-1'], { as: 'human:robert' });
+  const tip = ledgerTip(remote);
+  const text = task(project, ['new', 'Copied', '--source-task', 'DH-1'], { ...as, fail: true });
+  hasSourceFix(text, branch, 'DH-1');
+  assert.equal(ledgerTip(remote), tip, 'refusal writes no task or source receipt');
+});
+
+test('missing source integration preserves DONE and claimed custody and allows ordinary creation', () => {
+  for (const stage of ['DONE', 'IMPLEMENTING']) {
+    const { project, remote } = stage === 'DONE' ? fixtures.at('DONE') : fixtures.claimed();
+    const main = git(remote, 'rev-parse', 'refs/heads/main');
+    git(remote, 'update-ref', 'refs/heads/available', main);
+    task(project, ['set', 'integration', 'available'], { as: 'human:robert' });
+    git(remote, 'update-ref', '-d', 'refs/heads/main');
+    const before = task(project, ['show', 'DH-1', '--json']);
+    const tip = ledgerTip(remote);
+    assert.equal(before.derived.stage, stage);
+    const text = task(project, ['new', 'Copied', '--source-task', 'DH-1'], { ...as, fail: true });
+    hasSourceFix(text, 'main', 'DH-1');
+    assert.equal(ledgerTip(remote), tip, 'a refusal leaves the whole ledger unchanged');
+    const assertSourceUnchanged = () => {
+      const after = task(project, ['show', 'DH-1', '--json']);
+      assert.equal(after.raw, before.raw, 'source task bytes stay unchanged');
+      assert.equal(after.derived.stage, before.derived.stage);
+      assert.deepEqual(after.derived.claim, before.derived.claim, 'source claimant, claim receipt and baseline stay unchanged');
+    };
+    assertSourceUnchanged();
+    const created = task(project, ['new', 'Without source', '--json'], as).id;
+    assert.deepEqual([meta(project, created).baseline, meta(project, created).integration], ['available', 'available']);
+    assertSourceUnchanged();
+  }
 });

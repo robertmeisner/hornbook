@@ -1266,7 +1266,7 @@ function projectBranch() {
 function assertOriginBranch(branch, source) {
   // ls-remote only: a write's fetches are counted (backlog-fetch-race, backlog-fetch-window), and this one needs no ref.
   if (git(call.project, ['ls-remote', '--exit-code', 'origin', `refs/heads/${branch}`], { allowFail: true }).status === 2) throw new Error(source
-    ? `origin has no ${branch}. It is the integration of source task ${source}. If ${branch} exists locally, push it: git push origin ${branch}. If ${source}'s integration names the wrong branch, correct it: hb task scope-change ${source} --reason <reason> --regrill`
+    ? `origin has no ${branch}. It is the integration of source task ${source}. If the local branch ${JSON.stringify(branch)} exists, push that exact branch to origin under your existing authority. Or create the new task without --source-task to use the ledger defaults; leave source task ${source} unchanged.`
     : `origin has no ${branch}. If ${branch} exists locally, push it: git push origin ${branch}. If the ledger default names the wrong branch, set the right one: hb task set integration <branch>`);
 }
 

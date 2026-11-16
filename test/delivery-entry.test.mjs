@@ -144,6 +144,35 @@ test('an unavailable continuation never turns into a misleading fresh build comm
   }
 });
 
+test('an answered coordinator stop cannot resume beside a different unsettled source attempt', async () => {
+  const f = fixture({ deliveryRuns: [{ run: 'older-B', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'older-branch' } }],
+    resume: { run: 'answered-A', verdict: 'passed', recorded: { delivery: { outcome: 'unchanged' } } } });
+  const continued = [];
+  f.deps.continuation = () => ({ action: 'resume', run: 'answered-A' });
+  f.deps.continueRun = async (_project, opts) => { continued.push(opts); return { started: { run: opts.runId } }; };
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /older-B.*answered-A|answered-A.*older-B/);
+  assert.ok(result.nextAction.includes('hb run --check older-B --as codex:worker'));
+  assert.ok(result.nextAction.includes('hb run --check answered-A --as codex:worker'));
+  assert.deepEqual(continued, []);
+  assert.deepEqual(f.resumed, []);
+  assert.deepEqual(f.calls, []);
+});
+
+test('an answered coordinator stop whose published receipt settles its source still continues', async () => {
+  const f = fixture({ deliveryRuns: [{ run: 'answered-A', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'answered-branch' } }],
+    history: [{ type: 'run', receipt: 'source-A.json' }], receipts: { 'source-A.json': { run: 'answered-A', delivery: { outcome: 'pushed' } } },
+    resume: { run: 'answered-A', verdict: 'passed', recorded: { delivery: { outcome: 'unchanged' } } } });
+  const continued = [];
+  f.deps.continuation = () => ({ action: 'resume', run: 'answered-A' });
+  f.deps.continueRun = async (_project, opts) => { continued.push(opts.runId); return { started: { run: opts.runId } }; };
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'admission-required');
+  assert.deepEqual(continued, ['answered-A']);
+  assert.deepEqual(f.calls, []);
+});
+
 test('an accepted DONE delivery is a repeatable no-op after the entry guards', async () => {
   const journal = { j: { task: 'DH-1', phase: 'done', run: 'integration-1' } };
   const history = [{ type: 'verify', receipt: VERIFY }, { type: 'verify', receipt: 'later-verify' }, { type: 'accept', receipt: 'owner-accept' }];

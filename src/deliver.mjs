@@ -265,6 +265,8 @@ export async function deliver(project, id, actor, {
         if (unfinished) return unfinished;
         const refused = attemptRefusal(attempt);
         if (refused) return refused;
+        if (attempt?.run && attempt.run !== continued.run) return stop(`unsettled source run ${attempt.run} differs from answered coordinator run ${continued.run}; resolve both before continuation`, state,
+          { runs: [attempt.run, continued.run], nextAction: `hb run --check ${attempt.run} --as ${actor}; hb run --check ${continued.run} --as ${actor}` });
         building();
         try {
           const launched = await continueRun(project, { mode: 'resume', runId: continued.run, actor });

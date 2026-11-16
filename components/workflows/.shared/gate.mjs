@@ -83,7 +83,7 @@ function coreDigest() {
   return sha256(paths.map((p) => `${p}\0${hashFile(p)}\n`).join(''));
 }
 
-function verify(release, digest) {
+function verify(release, digest, quiet = false) {
   if (!fs.existsSync('.harness/ledger.json')) die('no .harness/ledger.json; activation is not committed and pushed');
   const ledger = readJson('.harness/ledger.json');
   if (ledger.release !== release) die(`worktree holds ${ledger.release}, workflow expects ${release}; activation not pushed`);
@@ -93,7 +93,35 @@ function verify(release, digest) {
   for (const root of roots) for (const f of walk(root)) { const rel = `${root}/${f}`; if (!ledger.files[rel] && !ledger.preexisting?.[rel]) drift.push(rel); }
   if (drift.length) die(`harness surfaces drifted: ${drift.join(', ')}`);
   if (coreDigest() !== digest) die('core digest differs from the digest built into this workflow');
-  console.log(`harness ${release} verified`);
+  if (!quiet) console.log(`harness ${release} verified`);
+}
+
+// Capture the same live-surface verification as the recorder before a groom's checkout can disappear. The completed
+// final gate binds these bytes by their digest; old runs without this proof retain the existing fail-closed behavior.
+function groomSurfaceProof(outDir, run, release, digest) {
+  let caller;
+  try { caller = JSON.parse(process.env.ARCHON_NODE_EXECUTION); } catch { die('groom surface proof: missing or invalid node identity'); }
+  if (caller?.runId !== run || caller.path !== 'final-gate' || process.env.WORKFLOW_ID !== run) die('groom surface proof: wrong node or run');
+  const provenanceFile = path.join(outDir, 'provenance.json');
+  const provenanceBytes = fs.readFileSync(provenanceFile);
+  const provenance = JSON.parse(provenanceBytes);
+  if (provenance.run !== run || provenance.workflow !== 'harness-groom' || provenance.release !== release ||
+      !/^[0-9a-f]{40}$/.test(provenance.baseline ?? '')) die('groom surface proof: provenance mismatch');
+  verify(release, digest, true);
+  const head = git('rev-parse', 'HEAD'), tree = git('rev-parse', 'HEAD^{tree}'), status = git('status', '--porcelain');
+  if (head.status !== 0 || tree.status !== 0 || status.status !== 0 || status.stdout.trim() ||
+      head.stdout.trim() !== provenance.baseline) die('groom surface proof: checkout is not clean at the recorded baseline');
+  const ledger = readJson('.harness/ledger.json');
+  const proof = { schema: 1, run, workflow: 'harness-groom', release, baseline: provenance.baseline,
+    head: head.stdout.trim(), tree: tree.stdout.trim(), ledgerSha256: sha256(JSON.stringify(ledger)),
+    provenanceSha256: sha256(provenanceBytes) };
+  const file = path.join(outDir, 'groom-surface-proof.json');
+  const bytes = Buffer.from(JSON.stringify(proof, null, 2) + '\n');
+  try { fs.writeFileSync(file, bytes, { flag: 'wx' }); }
+  catch (e) {
+    if (e.code !== 'EEXIST' || !fs.lstatSync(file).isFile() || !fs.readFileSync(file).equals(bytes)) throw e;
+  }
+  console.log(`groom surface proof ${sha256(bytes)}`);
 }
 
 // The slow lines of one result, from its recorded fields and the budget recorded with them.
@@ -2528,6 +2556,7 @@ else if (cmd === 'implement-complete') await implementComplete(...args);
 else if (cmd === 'verify') verify(...args);
 else if (cmd === 'checks') await checks(...args);
 else if (cmd === 'groom-baseline') await groomBaseline(...args);
+else if (cmd === 'groom-surface-proof') groomSurfaceProof(...args);
 else if (cmd === 'groom-baseline-report') {
   const file = path.resolve(args[0], 'groom-baseline/results.json');
   const result = readJson(file);

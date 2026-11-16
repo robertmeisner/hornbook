@@ -243,5 +243,6 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
+      node .archon/workflows/harness/.shared/gate.mjs groom-surface-proof "$ARTIFACTS_DIR" "$WORKFLOW_ID" {{releaseId}} {{coreDigest}}
       node .archon/workflows/harness/.shared/gate.mjs settled "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs groom-baseline-report "$ARTIFACTS_DIR"

@@ -45,6 +45,13 @@ test('recorded exact interpretation and done decisions reach claimant next-step 
   const answered = run(project, ['next-step', 'DH-1'], { as: 'codex:w1' }).stdout;
   assert.ok(answered.includes(`hb run --resume ${runId} --as codex:w1`), answered);
   assert.doesNotMatch(answered, /hb run harness-task|hb deliver/);
+  fs.unlinkSync(path.join(project, '.harness/runs.jsonl'));
+  const missingJournal = run(project, ['next-step', 'DH-1'], { as: 'codex:w1' });
+  assert.equal(missingJournal.status, 0, missingJournal.stderr);
+  assert.match(missingJournal.stdout, /run journal.*unavailable/i);
+  assert.ok(missingJournal.stdout.includes(runId), missingJournal.stdout);
+  assert.doesNotMatch(missingJournal.stdout, /hb run harness-task|hb deliver|hb run --resume/);
+  assert.match(missingJournal.stdout, /restore.*runs\.jsonl|inspect.*host/i);
 });
 const HB = path.join(REPO, 'bin/hb.mjs');
 const V = 'a'.repeat(64), I = 'b'.repeat(40), R = 'receipts/APP-1/verify.json';

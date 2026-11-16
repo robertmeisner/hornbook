@@ -9,9 +9,13 @@ export function stoppedContinuation(project, { id, version, claim, decisions = [
   const blocked = (reason, run = null, nextAction = inspect) => ({ action: 'blocked', run, reason, nextAction });
   const fresh = (reason, run) => ({ action: 'fresh', run, reason, nextAction: `hb run harness-task --task ${id} --as ${actor}` });
   const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
+  const knownStops = Array.isArray(decisions) ? [...new Set(decisions.filter((d) => d?.taskVersion === version && typeof d.run === 'string' && d.run
+    && typeof d.question === 'string' && d.question.trim() && (typeof d.answer === 'string' && d.answer.trim() || typeof d.done === 'string' && d.done.trim())).map((d) => d.run))] : [];
+  const missingJournal = () => knownStops.length ? blocked(`run journal proof is unavailable for known coordinator stop ${knownStops.join(', ')}; current ledger decisions do not replace its launch proof`, knownStops.length === 1 ? knownStops[0] : null,
+    `inspect the original host records and restore .harness/runs.jsonl before continuing; hb task status ${id}`) : null;
   let rows;
   try { rows = fs.readFileSync(path.join(project, '.harness/runs.jsonl'), 'utf8').split('\n').filter((s) => s.trim()).map(JSON.parse); }
-  catch (e) { return e.code === 'ENOENT' ? null : blocked(`run evidence is unreadable: ${e.message}`); }
+  catch (e) { return e.code === 'ENOENT' ? missingJournal() : blocked(`run evidence is unreadable: ${e.message}`); }
   if (rows.some((row) => !row || typeof row !== 'object' || Array.isArray(row))) return blocked('run evidence contains an invalid journal entry');
   const launches = new Map(), pending = new Map();
   for (const row of rows) {
@@ -26,7 +30,7 @@ export function stoppedContinuation(project, { id, version, claim, decisions = [
     } catch { /* an unproven run cannot be attributed to this task without its record */ }
   }
   if (pending.size) return blocked('a source launch has no run id; resolve that launch before continuing');
-  if (!launches.size) return null;
+  if (!launches.size) return missingJournal();
   const sources = [...launches].map(([run, proof]) => {
     const artifacts = rows.filter((r) => r.run === run && r.workflow === 'harness-task' && r.artifacts).at(-1)?.artifacts;
     try { return { run, proof, artifacts, record: read(path.join(artifacts, 'run-record.json')) }; }

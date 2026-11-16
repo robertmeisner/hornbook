@@ -1,8 +1,8 @@
 {
-  "release": "hornbook-0.12.160",
-  "lockFingerprint": "0fdd8177c529859badb35cb8a9d85ae02555174be727626c63db1250ba132589",
-  "provider": "codex",
-  "model": "gpt-6.1-terra",
+  "release": "hornbook-0.12.161",
+  "lockFingerprint": "955a2d2e9b68878381972deb36a06ce9b31a5e837e0d98414837b225eae41f2a",
+  "provider": "claude",
+  "model": "sonnet",
   "effort": "xhigh",
   "modelSource": "workflow-models.yaml"
 }

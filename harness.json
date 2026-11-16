@@ -1,6 +1,6 @@
 {
   "name": "hornbook",
-  "version": "0.12.160",
+  "version": "0.12.161",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -24,8 +24,8 @@
     "fileSeconds": 180
   },
   "archon": {
-    "provider": "codex",
-    "model": "gpt-6.1-terra",
+    "provider": "claude",
+    "model": "sonnet",
     "effort": "xhigh",
     "workflowPlugins": [
       "read-guard"

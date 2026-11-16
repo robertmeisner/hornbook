@@ -1,0 +1,51 @@
+import { execFileSync } from 'node:child_process';
+import { scrub } from './jev.mjs';
+import { parseYaml } from './format.mjs';
+
+export const sources = [
+  ['docs/guide.md', 'Guide', 'guide'], ['docs/workflows.md', 'Workflows', 'guide'],
+  ['docs/backlog.md', 'Backlog', 'specification'], ['docs/testing.md', 'Testing', 'guide'],
+  ['docs/capabilities.md', 'Capabilities', 'specification'], ['docs/evidence.md', 'Evidence', 'other'],
+  ['docs/agent-guide.md', 'Agent guide', 'guide'], ['docs/decision-record.md', 'Decision record', 'specification'],
+  ['README.md', 'README', 'readme'],
+];
+
+export function refused(line) {
+  const text = line.replace(/<(secret|email)>/g, '<literal-$1>');
+  const starts = [0, ...[...text.matchAll(/[\\/]/g)].map((m) => m.index + 1)];
+  const sensitive = starts.some((start) => /<(?:secret|email)>/.test(scrub(text.slice(start))));
+  return sensitive || /\bfile:\/\/(?!localhost(?:\/|$))[^\s/]+\/[^\s/]+/i.test(line) || /\bfile:\/\/(?:localhost)?\/(?:home|Users|c\/Users)\/[^\s/]+/i.test(line) || /(?:\b[A-Za-z]:[\\/](?!\.\.\.(?:[\\/]|$|[\s`]))[^\s'"`<>|\\/]+|\\\\[^\s\\]+\\[^\s\\]+|(?<!(?<![A-Za-z0-9+./-])[A-Za-z][A-Za-z0-9+.-]*:)(?<![^\s'"`(=<>|;&:])\/\/[^\s/'"`]+\/[^\s/'"`]+|(?<![\w./~-])(?:\/Users\/|\/home\/|\/c\/Users\/)[^\s/]+)/i.test(line);
+}
+
+export function documents(repo, ref, files, now) {
+  const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  let commit;
+  try { commit = git('rev-parse', '--verify', `${ref}^{commit}`).trim(); } catch { throw new Error(`unknown commit: ${ref}`); }
+  const existing = [...files].filter(([p]) => /^docs\/[^/]+\.md$/.test(p)).map(([file, content]) => {
+    const front = content.replace(/\r\n?/g, '\n').match(/^---\n([\s\S]*?)\n---(?:\n|$)/);
+    if (!front) return null;
+    const meta = parseYaml(front[1]);
+    return { file, content, meta };
+  }).filter(Boolean);
+  let next = Math.max(0, ...existing.map(({ meta }) => Number(/^doc-(\d+)$/.exec(meta.id)?.[1] ?? 0))) + 1;
+  const changes = [], results = [], errors = [];
+  for (const [source, title, type] of sources) {
+    let text;
+    try { text = git('show', `${commit}:${source}`).replace(/\r\n?|\n/g, '\n'); } catch { throw new Error(`missing source: ${source}`); }
+    text.split('\n').forEach((line, i) => { if (refused(line)) errors.push(`${source}:${i + 1}`); });
+    const old = existing.find(({ meta }) => meta.source === source && /^doc-\d+$/.test(meta.id));
+    const id = old ? old.meta.id : `doc-${next++}`;
+    const file = `docs/${id} - ${title.replaceAll(' ', '-')}.md`;
+    const body = old?.content.split('\n\n').slice(1).join('\n\n');
+    if (old && body === text) { results.push(`${id} ${source} unchanged`); continue; }
+    const changed = git('log', '-1', '--format=%H', commit, '--', source).trim().slice(0, 12);
+    const date = now.slice(0, 16).replace('T', ' ');
+    const created = old?.meta.created_date ?? date;
+    const content = `---\nid: ${id}\ntitle: ${title}\ntype: ${type}\ncreated_date: ${created}\nupdated_date: ${date}\nsource: ${source}\n---\nCopy of ${source}, last changed at commit ${changed}. Edit the source file, not this copy.\n\n${text}`;
+    if (old && old.file !== file) changes.push([old.file, null]);
+    changes.push([file, content]);
+    results.push(`${id} ${source} ${old ? 'updated' : 'added'}`);
+  }
+  if (errors.length) throw new Error(`refused lines: ${errors.join(', ')}`);
+  return { commit, changes, results };
+}

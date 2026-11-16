@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
-import { standInSource } from './archon-stand-in.mjs';
+import { publishStandInState, standInSource } from './archon-stand-in.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
 import { checkRun, lineWait, waitRun, withRecordLock } from '../src/archon.mjs';
 import { builderIdentity } from '../src/build.mjs';
@@ -58,7 +58,7 @@ after(() => { for (const [k, v] of Object.entries(previous)) if (v === undefined
 
 const flag = (...names) => { for (const n of names) fs.writeFileSync(path.join(STATE, n), ''); };
 const unflag = (n) => fs.rmSync(path.join(STATE, n), { force: true });
-const runs = (list) => fs.writeFileSync(path.join(STATE, 'state.json'), JSON.stringify({ runs: list.map((r) => ({ transcript_path: path.join(root, 'logs', `${UUID}.jsonl`), checkout_baseline: { commit: baseline }, ...r })) }));
+const runs = (list) => publishStandInState(fs, STATE, { runs: list.map((r) => ({ transcript_path: path.join(root, 'logs', `${UUID}.jsonl`), checkout_baseline: { commit: baseline }, ...r })) });
 const run = (status, extra = {}) => ({ id: UUID, workflow_name: 'harness-selftest', status, metadata: {}, ...extra });
 const calls = (sub) => {
   const f = path.join(STATE, 'argv.jsonl');

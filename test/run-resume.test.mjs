@@ -18,7 +18,7 @@ import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { endRecordedPid } from './started-pid.mjs';
 import { ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
-import { clearStandInFlags, resetStandInDirectory, standInAdoptedId, standInSource } from './archon-stand-in.mjs';
+import { clearStandInFlags, publishStandInState, resetStandInDirectory, standInAdoptedId, standInSource } from './archon-stand-in.mjs';
 import { git, makeReady, setup, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -68,7 +68,7 @@ const FAST = { confirmMs: 60000, pollMs: 20, heartbeatMs: 1000, spendMs: 3000, r
 const flag = (...names) => { for (const n of names) fs.writeFileSync(path.join(STATE, n), ''); };
 const unflag = () => clearStandInFlags(fs, STATE);
 const state = () => JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
-const writeState = (runs) => fs.writeFileSync(path.join(STATE, 'state.json'), JSON.stringify({ runs }));
+const writeState = (runs) => publishStandInState(fs, STATE, { runs });
 const calls = (sub) => {
   const f = path.join(STATE, 'argv.jsonl');
   const all = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];

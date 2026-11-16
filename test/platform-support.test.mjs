@@ -46,6 +46,7 @@ test('AC 1: hb init on a supported platform exits 0, prints the supported list o
 test('AC 2: init on an unsupported platform throws before writing a manifest or adding a remote', () => {
   const dir = repo();
   assert.throws(() => initProject(dir, { platform: OTHER, localRemote: true }), refused(OTHER));
+  assert.equal(exists(path.join(dir, 'hornbook.json')), false);
   assert.equal(exists(path.join(dir, 'harness.json')), false);
   assert.equal(git(dir, 'remote'), '');
   // The CLI: a preload makes this process look like an Intel Mac, so the real command refuses.
@@ -54,6 +55,8 @@ test('AC 2: init on an unsupported platform throws before writing a manifest or 
   const r = spawnSync(process.execPath, ['--import', preload, CLI, 'init', '--project', dir, '--local-remote'], { encoding: 'utf8', windowsHide: true });
   assert.notEqual(r.status, 0);
   assert.ok(refused(OTHER)({ message: r.stderr }));
+  assert.equal(git(dir, 'remote'), '');
+  assert.equal(exists(path.join(dir, 'hornbook.json')), false);
   assert.equal(exists(path.join(dir, 'harness.json')), false);
 });
 

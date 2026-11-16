@@ -17,7 +17,7 @@ const project = () => {
 };
 const manifest = (dir) => manifestPath(dir);
 
-test('AC 1: a new harness.json holds the small limits and resolveLimits accepts them', () => {
+test('AC 1: a new hornbook.json holds the small limits and resolveLimits accepts them', () => {
   const dir = project();
   initProject(dir);
   const { limits } = JSON.parse(fs.readFileSync(manifest(dir), 'utf8'));
@@ -25,7 +25,7 @@ test('AC 1: a new harness.json holds the small limits and resolveLimits accepts 
   assert.deepEqual(resolveLimits(limits), { ...DEFAULT_LIMITS, runUsd: 10, stepUsd: 5, dayUsd: 25 });
 });
 
-test('AC 2: an existing harness.json is left byte for byte unchanged', () => {
+test('AC 2: an existing hornbook.json is left byte for byte unchanged', () => {
   const dir = project();
   const own = '{"name":"mine","version":"2.0.0",\n  "extends":"hb:default"}';
   fs.writeFileSync(manifest(dir), own);

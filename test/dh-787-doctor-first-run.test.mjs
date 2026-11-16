@@ -107,7 +107,25 @@ test('pushState: origin holds only the integration branch', () => {
 test('pushState: origin/HEAD is unset, so the branch this checkout tracks is read', () => {
   const dir = checkout(originWith(['dev', 'feature']));
   git(dir, 'fetch', '-q', 'origin');
-  assert.match(pushState(dir, 'r1'), /^not pushed: origin has several branches \(origin\/dev, origin\/feature\) and no default; run git remote set-head origin -a$/);
+  assert.match(pushState(dir, 'r1'), /integration branch is unavailable;.*inspect the ledger/);
+  git(dir, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/missing');
+  assert.match(pushState(dir, 'r1'), /integration branch is unavailable/);
+  git(dir, 'checkout', '--orphan', 'hb/backlog');
+  writeJson(path.join(dir, 'hb.json'), { integration: 'feature' });
+  git(dir, 'add', 'hb.json');
+  git(dir, ...GIT_ID, 'commit', '-q', '-m', 'backlog');
+  git(dir, 'checkout', '-q', '--orphan', 'local');
+  assert.match(pushState(dir, 'r1'), /integration branch.*feature.*git remote set-head origin feature/);
+  git(dir, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/missing');
+  assert.match(pushState(dir, 'r1'), /integration branch.*feature.*git remote set-head origin feature/);
+  git(dir, 'checkout', '-q', 'hb/backlog');
+  writeJson(path.join(dir, 'hb.json'), { integration: 'other' });
+  git(dir, 'add', 'hb.json');
+  git(dir, ...GIT_ID, 'commit', '-q', '-m', 'change integration');
+  assert.match(pushState(dir, 'r1'), /git fetch origin 'refs\/heads\/other:refs\/remotes\/origin\/other' and git remote set-head origin other/);
+  git(dir, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/dev');
+  assert.equal(pushState(dir, 'r1'), 'pushed to origin/dev');
+  git(dir, 'symbolic-ref', '--delete', 'refs/remotes/origin/HEAD');
   git(dir, 'checkout', '-q', '-b', 'tracking', 'origin/dev');
   assert.equal(pushState(dir, 'r1'), 'pushed to origin/dev');
 });

@@ -12,7 +12,7 @@ import { skillsComponent } from './skill-fixtures.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
-const SKILLS = ['ds-blast-radius', 'ds-principles', 'hb-testing', 'ponytail'];
+const SKILLS = ['hb-testing', 'hb-engineering', 'ponytail'];
 const SURFACES = ['.claude', '.agents'];
 let project;
 let installed;

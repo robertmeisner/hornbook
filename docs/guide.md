@@ -19,6 +19,8 @@ A blocker, failed check, changed revision, excessive or unreadable diff, or unce
 
 Hornbook gives every project the same well-tested setup for AI coding agents, such as Claude Code and Codex. It installs agreed skills, rules and review workflows next to your own files without overwriting them. It keeps one shared task list that many agents can work on at once. Every change to the setup is a numbered release you can inspect, switch to, and undo.
 
+The default harness includes Hornbook's compact engineering guidance alongside hb-testing and hb-review; it no longer bundles DS skills. On upgrade, obsolete harness-owned skill files are removed while user-owned and external copies remain.
+
 The repository test runner also fails on detected leaked test processes and names the responsible test file; see [test process cleanup](testing.md#leaked-test-processes). A timed-out Linux check ends its shell process group before another check starts.
 
 ## Check tiers

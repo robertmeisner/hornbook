@@ -12,11 +12,9 @@ import { writeFile, writeJson } from '../src/util.mjs';
 // needed. The checks read the skill bodies from the release that was built, the text the agents get.
 const REPO = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(REPO, 'components', c);
-const SKILLS = ['ds-blueprint', 'ds-principles', 'ds-blast-radius', 'ponytail', 'hb-testing'];
+const SKILLS = ['hb-engineering', 'ponytail', 'hb-testing'];
 const PINNED = {
-  'ds-blueprint': '.claude/skills/ds-blueprint/SKILL.md',
-  'ds-principles': '.claude/skills/ds-principles/SKILL.md',
-  'ds-blast-radius': '.claude/skills/ds-blast-radius/SKILL.md',
+  'hb-engineering': 'components/delivery/skills/hb-engineering/SKILL.md',
   ponytail: '.claude/skills/hb-ponytail/skills/ponytail/SKILL.md',
   'hb-testing': 'components/delivery/skills/hb-testing/SKILL.md',
 };
@@ -39,9 +37,8 @@ function project(workflows, models = 'default: codex/gpt-6.1-terra\n') {
       core: { kind: 'plugin', source: local(components('core')) },
       policy: { kind: 'policy', source: local(components('policy')) },
       backlog: { kind: 'backlog', source: local(components('backlog')) },
-      delivery: { kind: 'plugin', source: local(components('delivery')), codexSkills: ['hb-testing'] },
+      delivery: { kind: 'plugin', source: local(components('delivery')), codexSkills: ['hb-testing', 'hb-engineering'] },
       ponytail: { kind: 'plugin', source: local(ponytail), codexSkills: ['ponytail'] },
-      ds: { kind: 'skills', source: local(src) },
       workflows: { kind: 'workflows', source: local(workflows), include: ['.shared', 'harness-adjudicate', 'harness-groom', 'harness-recheck', 'harness-selftest', 'harness-task'] },
     },
   });
@@ -84,9 +81,9 @@ test('the release being built carries the pinned text of every skill, so the che
   for (const name of SKILLS) assert.equal(bodies[name], skillBody(pinnedText(name)), `${name} in the release is its pinned copy`);
 });
 
-test('AC 1: the implement and fix prompts carry the hb-testing rules, and review carries hb-testing and ds-blast-radius', () => {
+test('AC 1: the implement and fix prompts carry the hb-testing rules, and review carries hb-testing and hb-engineering', () => {
   const nodes = nodesOf(workflows['harness-task']);
-  for (const name of ['ponytail', 'ds-principles', 'hb-testing']) {
+  for (const name of ['ponytail', 'hb-engineering', 'hb-testing']) {
     assert.ok(nodes.implement.includes(uniqueSentence(name)), `implement holds the ${name} sentence`);
     assert.ok(contains(nodes.implement, bodies[name]), `implement holds the whole ${name} body`);
   }
@@ -95,8 +92,8 @@ test('AC 1: the implement and fix prompts carry the hb-testing rules, and review
     assert.ok(nodes[r].includes(uniqueSentence('hb-testing')), `${r} holds the hb-testing sentence`);
   }
   for (const r of ['review-r1', 'review-r2', 'review-r3']) {
-    for (const name of ['hb-testing', 'ds-blast-radius']) assert.ok(contains(nodes[r], bodies[name]), `${r} holds the whole ${name} body`);
-    assert.ok(nodes[r].includes(uniqueSentence('ds-blast-radius')), `${r} holds the ds-blast-radius sentence`);
+    for (const name of ['hb-testing', 'hb-engineering']) assert.ok(contains(nodes[r], bodies[name]), `${r} holds the whole ${name} body`);
+    assert.ok(nodes[r].includes(uniqueSentence('hb-engineering')), `${r} holds the hb-engineering sentence`);
   }
   // Each sentence is found in its own skill's body only.
   for (const name of SKILLS) assert.ok(uniqueSentence(name), `${name} has a sentence no other skill has`);
@@ -140,18 +137,18 @@ test('skill lists allow every named workflow skill and the guide', () => {
 });
 
 test('skill list naming detects whole names in prompt forms', () => {
-  for (const form of ['the ds-explain skill', 'the `ds-explain` skill', '$ds-explain', 'use ds-explain']) {
-    assert.deepEqual(missingSkills('workflow', 'step', `  skills: [ds-blueprint]\n  ${form}`), ['workflow step names ds-explain without allowing it']);
-    assert.deepEqual(missingSkills('workflow', 'step', `  skills: [ds-explain]\n  ${form}`), []);
+  for (const form of ['the hb-engineering skill', 'the `hb-engineering` skill', '$hb-engineering', 'use hb-engineering']) {
+    assert.deepEqual(missingSkills('workflow', 'step', `  skills: [ponytail]\n  ${form}`), ['workflow step names hb-engineering without allowing it']);
+    assert.deepEqual(missingSkills('workflow', 'step', `  skills: [hb-engineering]\n  ${form}`), []);
   }
-  assert.deepEqual(missingSkills('workflow', 'step', '  skills: [ds-blueprint]\n  use ds-explainer'), []);
+  assert.deepEqual(missingSkills('workflow', 'step', '  skills: [ponytail]\n  use hb-engineeringer'), []);
 });
 
 test('AC 3: no node mapped to Codex has a skills line', () => {
   const claude = builds['claude-only'];
   for (const [workflow, ids] of Object.entries({ 'harness-groom': ['draft-r1', 'draft-r2', 'draft-r3'] })) {
     const nodes = nodesOf(yamlOf(claude.dir, workflow));
-    for (const id of ids) assert.deepEqual(skillsLine(nodes[id]), ['ds-blueprint', 'ds-principles', 'hb-guide'], `${workflow} ${id}`);
+    for (const id of ids) assert.deepEqual(skillsLine(nodes[id]), ['hb-engineering', 'hb-guide'], `${workflow} ${id}`);
     for (const [id, text] of Object.entries(nodes)) if (id.startsWith('review-')) assert.equal(skillsLine(text), null, `${workflow} ${id}`);
   }
   for (const [set, build] of Object.entries(builds)) {

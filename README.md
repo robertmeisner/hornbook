@@ -1,5 +1,7 @@
 # Hornbook
 
+The default harness includes Hornbook's compact engineering guidance alongside hb-testing and hb-review; it no longer bundles DS skills. On upgrade, obsolete harness-owned skill files are removed while user-owned and external copies remain.
+
 Hornbook builds and installs a versioned AI coding harness for a software project. It is for people and coding agents who want a shared way to define tasks, run checks, review changes and record decisions. For fast-lane integration, a trusted reviewed full-tier check can be reused when the candidate tree, release and check and execution contracts match. Quick-only or invalid evidence and changed trees run host checks, as do non-fast-lane tasks.
 
 Archon runs the individual workflow steps; Hornbook supplies the project-specific releases, task records and gates around those runs. A review plugin can inspect a change; Hornbook also coordinates the work before and after review. See the [glossary](#glossary).

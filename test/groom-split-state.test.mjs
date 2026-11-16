@@ -81,7 +81,7 @@ test('the built groom prompts read split-state.json and bind its fixed value', a
   const skills = fs.mkdtempSync(path.join(TEST_TMP, 'skills-'));
   writeJson(path.join(dir, 'harness.json'), {
     name: 'fixture', version: '1.0.0', agents: ['claude', 'codex'],
-    archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: ['ds-blueprint', 'ds-principles', 'ds-blast-radius', 'ponytail', 'hb-testing'] },
+    archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing'] },
     checks: { ok: 'node -e 0' },
     components: {
       core: { kind: 'plugin', source: { type: 'local', path: path.join(repoRoot, 'components/core') } },

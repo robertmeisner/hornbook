@@ -28,11 +28,6 @@
     "model": "gpt-6.1-terra",
     "effort": "xhigh"
   },
-  "components": {
-    "ds": {
-      "reuse": "none"
-    }
-  },
   "improvement": {
     "retrospective": "always",
     "file_to": "project",

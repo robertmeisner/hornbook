@@ -62,7 +62,7 @@ function fixture(improvement, jev) {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'retro-build-'));
   writeJson(path.join(dir, 'harness.json'), {
     name: 'retro-fixture', version: '1.0.0', agents: ['claude'], ...(improvement && { improvement }), ...(jev !== undefined && { jev }),
-    archon: { provider: 'claude', model: 'm', effort: 'low', workflowSkills: ['ds-blueprint', 'ds-principles', 'ds-blast-radius', 'ponytail', 'hb-testing', 'ds-ship', 'ds-before-ship'] },
+    archon: { provider: 'claude', model: 'm', effort: 'low', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing', 'ds-ship', 'ds-before-ship'] },
     components: {
       policy: { kind: 'policy', source: { type: 'local', path: path.join(repoRoot, 'components/policy') } },
       workflows: { kind: 'workflows', source: { type: 'local', path: path.join(repoRoot, 'components/workflows') } },

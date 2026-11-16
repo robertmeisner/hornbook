@@ -19,7 +19,7 @@ function manifest(jev) {
     version: '1.0.0',
     ...(jev === undefined ? {} : { jev }),
     agents: ['claude'],
-    archon: { provider: 'claude', model: 'm', effort: 'low', workflowSkills: ['ds-blueprint', 'ds-principles', 'ds-blast-radius', 'ponytail', 'hb-testing', 'ds-ship', 'ds-before-ship'] },
+    archon: { provider: 'claude', model: 'm', effort: 'low', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing', 'ds-ship', 'ds-before-ship'] },
     components: {
       policy: { kind: 'policy', source: { type: 'local', path: local('policy') } },
       workflows: { kind: 'workflows', source: { type: 'local', path: local('workflows') } },

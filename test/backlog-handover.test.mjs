@@ -415,3 +415,34 @@ test('delegate feedback evaluates the recorded grant against the complete curren
   assert.deepEqual(unaffected.tasks, ['DH-1']);
   assert.ok(show(p.project).roles.owner.actors.includes(delegatedActor));
 });
+
+for (const paused of [false, true]) test('handover preserves ' + (paused ? 'an already paused' : 'a fresh') + ' IDEA without refining or approving it', () => {
+  const p = fixtures.tasks(0);
+  task(p.project, ['new', 'Unrefined idea', '--po', 'human:robert', '--owner', 'human:robert', '--coordinator', old, '--implementer', old], { as: 'human:robert' });
+  if (paused) {
+    // Existing metadata pauses are readable independently of checkpoint receipts; keep their original stage.
+    const file = fs.readdirSync(path.join(p.project, 'backlog/tasks')).find((name) => name.startsWith('dh-1 - '));
+    importCommits(p.remote, 'refs/heads/hb/backlog', [{ files: { ['tasks/' + file]: show(p.project).raw.replace('status: IDEA', 'status: IDEA\ncondition: PAUSED') } }]);
+  }
+  const before = show(p.project), receipts = history(p.project).history;
+  assert.equal(before.derived.stage, 'IDEA');
+  assert.equal(before.meta.status, 'IDEA');
+  assert.equal(before.derived.condition, paused ? 'PAUSED' : null);
+  const file = writeJsonFile(tmp(), 'idea-handover.json', authorization());
+  const preview = passed(run(p.project, ['handover', 'DH-1', '--authorization', file, '--dry-run', '--json'], { as: next }));
+  assert.equal(show(p.project).ledger, before.ledger, 'preview writes nothing');
+  passed(handover(p.project));
+  const after = show(p.project);
+  assert.equal(after.derived.stage, 'IDEA', 'administrative handover starts no refinement');
+  assert.equal(status(p.project).stage, 'IDEA');
+  assert.deepEqual(preview.stages, []);
+  assert.equal(preview.files.some((entry) => entry.path.startsWith('tasks/')), false);
+  assert.equal(after.derived.condition, before.derived.condition);
+  assert.equal(after.meta.status, before.meta.status);
+  assert.deepEqual(after.meta, before.meta);
+  assert.equal(after.version, before.version);
+  assert.equal(after.raw, before.raw);
+  assert.deepEqual(after.sections, before.sections, 'scope, criteria and approval view remain unchanged');
+  assert.deepEqual(history(p.project).history.filter((r) => r.type !== 'handover'), receipts);
+  for (const role of allRoles) assert.equal(after.roles[role].holder, next);
+});

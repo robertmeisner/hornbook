@@ -2748,6 +2748,9 @@ const commands = {
         for (const [file, text] of changes) {
           const id = JSON.parse(text).task;
           if (!countedReceipts(after, id).valid.some((r) => r.file === file)) throw refuse('handover of ' + id + ' did not count; nothing recorded');
+          const beforeState = model.derived(id), afterState = after.derived(id);
+          const changed = ['stage', 'condition', 'version'].filter((key) => beforeState[key] !== afterState[key]);
+          if (changed.length) throw refuse('handover of ' + id + ' would change ' + changed.join(', ') + '; nothing recorded');
         }
       } };
     });

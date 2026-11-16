@@ -420,6 +420,6 @@ describe('the docs say what changed', () => {
     assert.match(guide, /Git 2\.\d+/);
     assert.match(text('docs/testing.md'), /HB_TEST_REAL_HOME/);
     assert.match(text('docs/testing.md'), /HB_TEST_TMP/);
-    assert.match(text('README.md'), /harness file|hb doctor/);
+    assert.match(text('docs/readme-reference.md'), /harness file|hb doctor/);
   });
 });

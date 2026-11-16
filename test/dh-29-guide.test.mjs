@@ -454,7 +454,7 @@ test('AC12: a damaged stored release is named with the step that rebuilds it, an
 });
 
 test('AC13: README and docs/guide.md name the generated hb-guide skill and hb guide', () => {
-  for (const file of ['README.md', 'docs/guide.md']) {
+  for (const file of ['docs/readme-reference.md', 'docs/guide.md']) {
     const text = fs.readFileSync(path.join(repoRoot, file), 'utf8');
     assert.ok(text.includes('hb-guide'), `${file} names hb-guide`);
     assert.ok(text.includes('hb guide'), `${file} names hb guide`);

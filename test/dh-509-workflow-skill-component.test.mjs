@@ -245,9 +245,9 @@ test('the guide, README and capabilities document the route', () => {
   assert.ok(guide.includes('hb upgrade'));
   assert.ok(guide.includes(pluginSentence('ponytail')));
 
-  const readme = fs.readFileSync(path.join(repo, 'README.md'), 'utf8');
+  const readme = fs.readFileSync(path.join(repo, 'docs/readme-reference.md'), 'utf8');
   assert.match(readme, /cannot be disabled/);
-  assert.ok(readme.includes('docs/guide.md#your-own-version-of-a-workflow-skill'));
+  assert.ok(readme.includes('guide.md#your-own-version-of-a-workflow-skill'));
 
   const capabilities = fs.readFileSync(path.join(repo, 'docs/capabilities.md'), 'utf8');
   assert.match(capabilities, /workflow skill.*dh-509-workflow-skill-component\.test\.mjs/s);

@@ -342,7 +342,7 @@ describe('the docs define the fields and say where text goes', () => {
   const root = path.join(import.meta.dirname, '..');
   const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
   const guide = read('docs/guide.md');
-  const readme = read('README.md');
+  const readme = read('docs/readme-reference.md');
   const skill = read('components/delivery/skills/hb-delivery/SKILL.md');
   const FIELDS = ['title', 'labels', 'dependencies', 'po', 'owner', 'coordinator', 'implementer', 'baseline', 'integration', 'environment', 'paths', 'permissions'];
   // One bullet per field, with its definition and one example in code.

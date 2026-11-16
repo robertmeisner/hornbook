@@ -1707,6 +1707,8 @@ Its `harness.json` extends the builder by a git reference, which [Making it your
 
 Every built release carries `LICENSES.md`: Hornbook's own LICENSE text first, then the id, pin, licence id and upstream licence text of each component it copies from a git source. The texts also sit under `licenses/<component>/` in the release (the build looks in the component's root, then in its repository root), and activation copies the manifest to `.harness/LICENSES.md`, which `hb verify` reports like any owned file. Neither is part of the release content hash. A copied component with no licence file, or whose licence is not MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause or ISC, stops the build and names the component; to accept it anyway, put `licenseDecision` with your reason on its entry in `harness.json`, and the reason is written into `LICENSES.md`. A component that declares no `license` takes the one the builder detects (MIT or Apache-2.0 only), so declare any other id in the profile. `node src/licences.mjs` regenerates THIRD-PARTY-NOTICES.md in the Hornbook source.
 
+For a short introduction and quickstart, see the [README](../README.md).
+
 ## What it does not promise
 
 - **Tamper-evident, not tamper-proof.** Agents can edit files, so the harness detects and reports changes to its records but cannot prevent them. Names such as `--as claude:me` are declared by whoever runs the command.
@@ -1719,7 +1721,7 @@ Every built release carries `LICENSES.md`: Hornbook's own LICENSE text first, th
 
 ## Where to read more
 
-- [README.md](../README.md): every command and option.
+- [README](../README.md): introduction and quickstart; [command reference](readme-reference.md): the longer routes.
 - `hb guide` prints the agent guide of the active release, the same text as the generated `hb-guide` skill in `skills/hb-guide/` of that release: a map of the installation, the route for improving the harness, and the recovery steps for a refused gate, a blocked run or a stale branch. The guide files sit outside the release content hash, so `hb guide` prints the copy in the release folder without checking it; a stored release is never rewritten to change its guide, so to restore a changed copy, move its folder out of `.harness/releases` (keep it for review), then run `hb sync`, which rebuilds the release from the project's lock with the builder's current guide. The skill shows each workflow's `description:` verbatim, so `hb build` accepts it only as a one-line plain value, a one-line quoted value, or a literal block with no empty line in it, and names the workflow file when it refuses another form.
 - [docs/workflows.md](workflows.md): each workflow step by step, every way it can end and what to do next.
 - [docs/capabilities.md](capabilities.md): what works where, and how it was checked.

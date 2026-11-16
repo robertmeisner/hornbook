@@ -32,7 +32,7 @@ test('every hb command the agent guide names is in the hb usage, with the flags 
 });
 
 // The first-run route in the README must not fail in an empty folder or commit a path from the person's machine.
-const readme = fs.readFileSync(path.join(REPO, 'README.md'), 'utf8');
+const readme = fs.readFileSync(path.join(REPO, 'docs/readme-reference.md'), 'utf8');
 const guideDoc = fs.readFileSync(path.join(REPO, 'docs/guide.md'), 'utf8');
 
 test('the README route runs git init before hb init, and the first commit works in an empty folder', () => {

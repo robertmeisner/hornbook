@@ -81,3 +81,5 @@ After the PO answers every exact coordinator item with `hb task interpret` (an i
 When recording a run drops invalid review coverage, `hb run --check` reports each receipt and finding in `recorded.droppedCoverage`; `hb deliver` reports them in `source.recorded.droppedCoverage`, including on resume. These entries do not themselves block recording.
 
 A finished groom can be recorded with `hb run --wait` or `hb run --check` after a newer release is activated. It is checked against its recorded release and baseline. If that release is missing or altered, restore its original local release files and host snapshot, then retry; do not substitute the active release.
+
+Backlog Git diagnostics use the C locale so retry classification is independent of the caller's language. If a ledger write exhausts five attempts (exit 75), inspect current state with `hb brief` and rerun the original command after contention clears; the failure is not success and does not call for a larger limit or an automatic retry loop.

@@ -5,9 +5,9 @@ import cp from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { casWrite } from '../components/backlog/lib/ledger.mjs';
+import { casWrite, setGitEnv, setGitSpawn } from '../components/backlog/lib/ledger.mjs';
 import { clone, fixtures, git, run, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
-import { lostLock, withFirstPush } from './lock-race.mjs';
+import { ledgerPush, lostLock, withFirstPush } from './lock-race.mjs';
 const tipOf = (p) => git(p, 'rev-parse', 'refs/remotes/origin/hb/backlog');
 const ok = (r) => { assert.equal(r.status, 0, r.stderr); return r; };
 test('batch creation validates all entries and writes ordered IDs in one commit', () => {
@@ -139,4 +139,38 @@ test('hb task record-batch records its receipts once when another writer moves t
   assert.equal(lost.status, 75, lost.stderr);
   assert.equal(lost.stderr.trim(), 'task: contention: the ledger moved during 5 attempts; run the command again');
   assert.equal(receipts(tipOf(project)), receipts(tip));
+});
+
+test('a locale-sensitive ledger rejection uses the actual C child environment and records one rebuilt write', (t) => {
+  const { root, remote, project } = fixtures.tasks(1);
+  const other = clone(root, remote, 'locale-contender');
+  const locales = [];
+  let first = true, moved, prepares = 0, result;
+  setGitEnv({ ...process.env, LC_ALL: 'de_DE.UTF-8', LANG: 'de_DE.UTF-8', LANGUAGE: 'de' });
+  setGitSpawn({ spawn: (command, args, options) => {
+    const spec = ledgerPush(command, args);
+    if (!spec || options.cwd !== project) return cp.spawnSync(command, args, options);
+    const actual = Object.fromEntries(['LC_ALL', 'LANG', 'LANGUAGE'].map((name) => [name, options.env[name]]));
+    locales.push(actual);
+    if (!first) return cp.spawnSync(command, args, options);
+    first = false;
+    const rejected = lostLock(other, spec);
+    moved = rejected.moved;
+    const marker = Object.values(actual).every((value) => value === 'C') ? '[remote rejected]' : '[entfernt zurückgewiesen]';
+    return { ...rejected, stdout: rejected.stdout.replace('[remote rejected]', marker) };
+  } });
+  try {
+    result = casWrite(project, () => { prepares++; return plan('locale-safe'); });
+  } finally {
+    setGitSpawn();
+    setGitEnv();
+  }
+  assert.equal(result.attempts, 2);
+  assert.equal(prepares, 2);
+  assert.deepEqual(locales, Array.from({ length: 2 }, () => ({ LC_ALL: 'C', LANG: 'C', LANGUAGE: 'C' })));
+  assert.equal(git(project, 'rev-parse', `${result.commit}^`), moved, 'the write is rebuilt on the real rival ledger tip');
+  assert.equal(git(project, 'rev-list', '--count', `${moved}..${result.commit}`), '1', 'the requested write is recorded once');
+  assert.equal(git(project, 'show', `${result.commit}:notes/locale-safe`), 'locale-safe');
+  assert.equal(git(remote, 'rev-parse', 'refs/heads/hb/backlog'), result.commit);
+  t.diagnostic(`observed Git push child locales: ${JSON.stringify(locales)}; two prepares, one recorded write`);
 });

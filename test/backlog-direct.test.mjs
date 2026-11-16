@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { runSync } from '../components/backlog/task.mjs';
-import { directGaps } from '../components/backlog/lib/state.mjs';
+import { buildModel, countedReceipts, directGaps } from '../components/backlog/lib/state.mjs';
 import { git, link, makeReady, refine, run, setup, stageOf, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const OWNER = 'human:robert';
@@ -208,10 +208,32 @@ test('direct refuses an accepted code finding with no repair evidence and a depe
   assert.equal(stageOf(p.project, 'DH-2'), 'REFINING');
 });
 
-test('direct honors a PO answer after a finished release with the task ref behind the reviewed candidate', () => {
+
+test('direct honors the answer to an old task finding through approval, review and finished release', () => {
   const p = project(1);
-  makeReady(p.project, 'DH-1');
+  const oldVersion = task(p.project, ['status', 'DH-1', '--json']).version;
+  task(p.project, ['record', 'DH-1', 'grill', '--file', p.json('task-finding.json', { findings: [{ id: 'Q1', severity: 'blocker', text: 'Which store?' }] })], { as: REVIEWER });
+  const receipt = task(p.project, ['history', 'DH-1', '--json']).history.filter((r) => r.type === 'grill').at(-1).receipt;
+  const ref = `${receipt}#Q1`;
+  refine(p.project, 'DH-1', OWNER, { description: 'Use the file store for this work.' });
+  const repairedVersion = task(p.project, ['status', 'DH-1', '--json']).version;
+  assert.notEqual(repairedVersion, oldVersion);
+
+  // The otherwise independently reviewed range is refused without the old finding's answer.
+  p.review('DH-1', 1);
+  const before = ledgerCommits(p);
+  const missing = direct(p, ['DH-1', ...range(p, 1)]);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /unadjudicated material findings.*#Q1/);
+  assert.equal(ledgerCommits(p), before);
+  assert.notEqual(run(p.project, ['lesson', 'Use the file store', '--task', 'DH-1', '--answers', ref], { as: 'codex:stranger' }).status, 0);
+  assert.notEqual(run(p.project, ['lesson', 'Use the file store', '--task', 'DH-1', '--answers', `${receipt}#other`], { as: OWNER }).status, 0);
+  assert.equal(ledgerCommits(p), before);
+  const answer = run(p.project, ['lesson', 'Use the file store', '--task', 'DH-1', '--answers', ref], { as: OWNER });
+  assert.equal(answer.status, 0, answer.stderr);
+  task(p.project, ['ready', 'DH-1', '--channel', 'chat: independently reviewed task is ready'], { as: OWNER });
   task(p.project, ['claim', 'DH-1'], { as: 'codex:w1' });
+
   const lagging = git(p.project, 'rev-parse', 'origin/hb/task/DH-1');
   fs.writeFileSync(path.join(p.project, 'repair.txt'), 'repaired\n');
   git(p.project, 'add', 'repair.txt');
@@ -222,21 +244,22 @@ test('direct honors a PO answer after a finished release with the task ref behin
   task(p.project, ['record', 'DH-1', 'run', '--file', p.json('native-run.json', { run: 'native', head, verdict: 'pass', claimant: 'codex:w1', role: 'implementer' })], { as: 'codex:w1' });
   task(p.project, ['record', 'DH-1', 'review', '--file', p.json('native-review.json', { base: p.commits[1], head, verdict: 'approve', findings: [] })], { as: REVIEWER });
   assert.equal(task(p.project, ['release', 'DH-1', '--reason', 'finished', '--json'], { as: 'claude:coord' }).finished, true);
-  task(p.project, ['record', 'DH-1', 'recheck', '--file', p.json('task-finding.json', { subject: 'task', findings: [{ id: 'Q1', severity: 'blocker', text: 'Which store?' }] })], { as: 'codex:rev' });
-  const receipt = task(p.project, ['history', 'DH-1', '--json']).history.filter((r) => r.type === 'recheck').at(-1).receipt;
-  const ref = `${receipt}#Q1`;
+  const state = task(p.project, ['status', 'DH-1', '--json']);
+  assert.deepEqual(state.open.task, []);
+  const history = task(p.project, ['history', 'DH-1', '--json']).history;
+  const answerReceipt = history.find((r) => r.type === 'answer');
+  const names = git(p.project, 'ls-tree', '-r', '--name-only', 'origin/hb/backlog').split('\n');
+  const files = new Map(names.map((name) => [name, git(p.project, 'show', `origin/hb/backlog:${name}`)]));
+  const allHistory = task(p.project, ['history', '--json']).history;
+  const order = new Map(allHistory.map((r, index) => [r.receipt, { index }]));
+  const counted = countedReceipts(buildModel(files, order), 'DH-1');
+  assert.ok(counted.valid.some((r) => r.file === answerReceipt.receipt));
+  const savedAnswer = JSON.parse(git(p.project, 'show', `origin/hb/backlog:${answerReceipt.receipt}`));
+  assert.deepEqual([savedAnswer.receipt, savedAnswer.finding], [receipt, 'Q1']);
+  assert.ok(history.findIndex((r) => r.type === 'answer') < history.findLastIndex((r) => r.type === 'review'));
+  assert.ok(history.findLastIndex((r) => r.type === 'review') < history.findLastIndex((r) => r.type === 'release'));
+
   const args = ['DH-1', '--range', `${p.commits[1]}..${head}`, '--implementer', 'codex:w1', '--checks', p.json('native-checks.json', { commit: head, checks: [{ name: 'unit tests', command: 'npm test', exitCode: 0 }] })];
-  const before = ledgerCommits(p);
-  const missing = direct(p, args);
-  assert.equal(missing.status, 1);
-  assert.match(missing.stderr, /unadjudicated material findings/);
-  assert.equal(ledgerCommits(p), before);
-  const unauthorized = run(p.project, ['lesson', 'Use the file store', '--task', 'DH-1', '--answers', ref], { as: 'codex:stranger' });
-  assert.notEqual(unauthorized.status, 0);
-  const unrelated = run(p.project, ['lesson', 'Use the file store', '--task', 'DH-1', '--answers', `${receipt}#other`], { as: OWNER });
-  assert.notEqual(unrelated.status, 0);
-  assert.equal(ledgerCommits(p), before);
-  assert.equal(run(p.project, ['lesson', 'Use the file store', '--task', 'DH-1', '--answers', ref], { as: OWNER }).status, 0);
   const answered = direct(p, args);
   assert.equal(answered.status, 0, answered.stderr);
   assert.equal(stageOf(p.project, 'DH-1'), 'ACCEPTANCE');

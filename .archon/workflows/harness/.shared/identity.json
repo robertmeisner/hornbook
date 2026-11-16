@@ -1,6 +1,6 @@
 {
-  "release": "hornbook-0.12.155",
-  "lockFingerprint": "031678553b563fef4cfd1a7298837373ffe8870be1dddcfd16551097cd693a3a",
+  "release": "hornbook-0.12.156",
+  "lockFingerprint": "d5149156276f3d0cd8cbf99848b4e4f1dcc05585f2aa2884b275eed6493cc6d0",
   "provider": "codex",
   "model": "gpt-6.1-terra",
   "effort": "xhigh",

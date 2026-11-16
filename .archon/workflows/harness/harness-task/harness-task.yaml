@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.155 ce065ae6d95e2b2fbe11d0f3298fb1b55f5be9e5d1123df346c5bfc4e581f486
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.156 7c7b86989015c0751ba09592420db17b050cdbff72d04010a8f78084fbd6f36e
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-task "$ARGUMENTS"
       node .archon/workflows/harness/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 
@@ -57,7 +57,7 @@ nodes:
 
         When present, read `$ARTIFACTS_DIR/baseline/results.json` for unavailable baseline evidence, and `$ARTIFACTS_DIR/classification/results.json` and its baseline and isolated logs. Follow each item’s guidance: investigate baseline failures, shared state for suite-only failures, changed behavior for regressions, and missing or ambiguous evidence for unknown results. A classification never makes a failing gate pass.
 
-        Use $ponytail and $ds-principles. When you write or change tests, follow $hb-testing, and run only the checks closest to your change, one at a time: the test files that cover the files you changed, and any focused check given only those files, such as a lint or type check of those files. Do not run the full project checks (npm test, a lint or build of the whole project, or node --test with no file argument) unless the project's own instructions explicitly require it; the checks gate runs the configured checks after a complete report and records the result. Implement the task with tests. Run the checks closest to your change. Do not edit generated harness paths or the backlog/ folder.
+        Use $ponytail and $hb-engineering. When you write or change tests, follow $hb-testing, and run only the checks closest to your change, one at a time: the test files that cover the files you changed, and any focused check given only those files, such as a lint or type check of those files. Do not run the full project checks (npm test, a lint or build of the whole project, or node --test with no file argument) unless the project's own instructions explicitly require it; the checks gate runs the configured checks after a complete report and records the result. Implement the task with tests. Run the checks closest to your change. Do not edit generated harness paths or the backlog/ folder.
 
         Time rule: a time or speed finding never justifies removing or weakening an assertion or a case; make the test faster instead, for example by building its fixture once and sharing it across its cases.
 
@@ -102,48 +102,13 @@ nodes:
         | **full** | The rules above. Default. |
         | **ultra** | Also question the request: before building, push back on any part the need does not justify. |
 
-        # Engineering principles
+        # Engineering guidance
 
-        If a trigger matches, apply the rule. Name principles that changed a decision.
+        Work toward the approved outcome with the smallest complete change. Trace callers, tests, configuration and user-visible effects before changing code. Reuse existing project patterns and preserve validation, error handling and data. Check ownership before editing newly identified paths; paths and plans guide work while scope and exclusions bind it.
 
-        ## Design
+        When design choices matter, model the data and states first, validate input at boundaries, and keep the result easy to read. When debugging, inspect evidence, find the first cause and verify the real behavior. Test observable outcomes and keep each check focused.
 
-        1. **Subtract, then add little.** Remove dead code and stale checks first, then make the shortest diff that works. No abstraction with one user. Apply when sizing a diff or tempted to add a layer.
-        2. **Data shape first.** Choose the core types and structures before logic. Apply before writing new logic.
-        3. **Model the domain.** Put states in one structure, such as a typed union, state machine, or lookup table, not scattered conditionals. Apply when code branches a lot or repeats a shape across files.
-        4. **Redesign for the new need.** Fit a new requirement as if it existed from day one. Apply when an addition strains the design.
-        5. **Low reader load.** Inline one-caller wrappers and shrink mutable scope. Apply when code is hard to trace.
-        6. **Guards at boundaries.** Validate where input enters: CLI, config, network, files, external APIs. Trust types inside and keep core logic pure. Apply when adding validation or error handling.
-        7. **Idempotent steps.** Rerunning a step, even after a crash, reaches the same state. Apply to commands, setup, and retries.
-        8. **No shared writers.** Give each concurrent actor its own file, branch, or key before using locks. Apply when parallel work touches shared state.
-        9. **Migrate, then delete.** Move every caller and delete the old API in one change. No shims. Apply when replacing an API or rewriting in phases.
-        10. **Compare options.** For an unprecedented design, sketch two or three. Prefer fewer, polished features. Apply to novel architecture, UX, or scope choices.
-
-        ## Debugging and verification
-
-        11. **Fix root causes.** Fix where state first went wrong. A guard fixes only legitimate states. Apply when debugging.
-        12. **Attack the premise.** After two failed fixes that share an assumption, write it down and test it directly. Apply before a third attempt.
-        13. **Prove it works.** Run the real thing and read the actual output, not a proxy. Apply before claiming done.
-        14. **Verifiable units.** Split work into steps that each end in a passing check. Apply to sweeps, migrations, and stacked commits.
-        15. **Test behavior.** Assert what callers can observe, so tests survive refactors. Apply when writing or keeping a test.
-        16. **Explain the number.** Find what limits a measurement and confirm it measured the right work. Apply to benchmarks and eval scores.
-        17. **Build the tool.** Script bulk or repeated work so it can be rerun. Apply to large edit sets or checks.
-
-        ## Process
-
-        18. **Guard the context.** Keep summaries, not dumps. Send bulk reading to subagents. Apply when outputs or files are large.
-        19. **Do not block on the human.** On reversible work, proceed and show the result. Apply when tempted to ask "should I?".
-        20. **Encode repeated lessons.** A correction given twice becomes a lint, test, or script. Apply when a mistake recurs.
-        21. **Comments explain why.** Keep a comment only for a reason the code cannot show, such as an external constraint or a public API contract. Delete narration and dead code. Fix code whose surprise needs a comment. Apply when writing or reviewing code.
-
-        ## Types
-
-        - Make illegal states unrepresentable. Use discriminated unions, not optional-field bags.
-        - Parse external data once at the boundary into a named type. Trust it inside.
-        - Use `unknown` for untrusted input. Never `any`. No `as` casts before validation.
-        - Derive types from a schema, not hand-written guards.
-        - Add a `never` check in default branches so new variants fail the build.
-        - Brand primitives that must not mix, such as user IDs and order IDs.
+        Respect the assigned role and recorded delegation. Keep dirty or user-owned data under its owner's custody. Report exact commands and results, including failures and limits; do not claim unrun checks. Independent review remains independent. Do not exceed spending, access or publication authority.
 
         # Writing tests
 
@@ -257,34 +222,14 @@ nodes:
 
       A first review lists every blocker in one pass: go through each acceptance criterion and each changed file before you answer, and hold nothing back for a later round. Every blocker found later costs a whole fix and review round.
 
-      On a first review, or when this session does not already hold the change, review the whole change: `git diff origin/<integration>...HEAD` (three dots), the review range the task message's Review range line names. That is the task branch's own change since its merge base with the integration branch. Content the integration branch already had at the merge base of HEAD and origin/<integration> is outside the review and must not be raised or repaired. Findings may concern the task's own change, including how it uses integrated code, and what a merge resolution changed. The existence of a prior integration merge is not itself a defect. Read each merge the task branch made since the batch baseline named in the message, listed by `git rev-list --merges HEAD --not <batch baseline> origin/<integration>`, with `git show --remerge-diff <merge>`. A resolution that dropped or changed the task's own work shows there: examine it for a defect, such as task work lost where it should stay or a conflict resolved wrongly, and do not treat the change as a defect in itself, because a correct resolution may adapt the task's code to integrated changes. A re-review that continues this session does not repeat the merge walk. If the message names no review range, review the diff against the merge base with $BASE_BRANCH and read no merges. If a range or the merge walk cannot be read (the message names no batch baseline, or git rejects a command), return a blocker that says what could not be read, because the change was not seen. Use $ds-blast-radius. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Put in blockers only a blocker: a defect that makes the change wrong, breaks an acceptance criterion, weakens a test, or risks data or safety, each citing file:line and how it fails. Put nonblocking suggestions in advice, with an ID and text; they remain visible and do not stop delivery. Pending external, historical and operator-only delivery verification (several full-suite passes, another platform, live provider runs, a release) is never a source defect, and tests, fixtures and docs that cover the change are in scope even when they are not in the task's paths. Do not edit anything.
-      # ds-blast-radius
+      On a first review, or when this session does not already hold the change, review the whole change: `git diff origin/<integration>...HEAD` (three dots), the review range the task message's Review range line names. That is the task branch's own change since its merge base with the integration branch. Content the integration branch already had at the merge base of HEAD and origin/<integration> is outside the review and must not be raised or repaired. Findings may concern the task's own change, including how it uses integrated code, and what a merge resolution changed. The existence of a prior integration merge is not itself a defect. Read each merge the task branch made since the batch baseline named in the message, listed by `git rev-list --merges HEAD --not <batch baseline> origin/<integration>`, with `git show --remerge-diff <merge>`. A resolution that dropped or changed the task's own work shows there: examine it for a defect, such as task work lost where it should stay or a conflict resolved wrongly, and do not treat the change as a defect in itself, because a correct resolution may adapt the task's code to integrated changes. A re-review that continues this session does not repeat the merge walk. If the message names no review range, review the diff against the merge base with $BASE_BRANCH and read no merges. If a range or the merge walk cannot be read (the message names no batch baseline, or git rejects a command), return a blocker that says what could not be read, because the change was not seen. Use $hb-engineering. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Put in blockers only a blocker: a defect that makes the change wrong, breaks an acceptance criterion, weakens a test, or risks data or safety, each citing file:line and how it fails. Put nonblocking suggestions in advice, with an ID and text; they remain visible and do not stop delivery. Pending external, historical and operator-only delivery verification (several full-suite passes, another platform, live provider runs, a release) is never a source defect, and tests, fixtures and docs that cover the change are in scope even when they are not in the task's paths. Do not edit anything.
+      # Engineering guidance
 
-      Listing callers is easy. The job is finding the breakage that a text search will not show, and proving the change is safe with a run instead of an argument.
+      Work toward the approved outcome with the smallest complete change. Trace callers, tests, configuration and user-visible effects before changing code. Reuse existing project patterns and preserve validation, error handling and data. Check ownership before editing newly identified paths; paths and plans guide work while scope and exclusions bind it.
 
-      ## Steps
+      When design choices matter, model the data and states first, validate input at boundaries, and keep the result easy to read. When debugging, inspect evidence, find the first cause and verify the real behavior. Test observable outcomes and keep each check focused.
 
-      1. Read the change: the diff, the symbols it adds, changes or removes, and the behavior it now has that the diff does not spell out.
-      2. Find the one or two facts the change is safe because of, for example "this only removes cache entries that are already expired". Most risk clears if that fact holds. Spend your effort here.
-      3. Look where search stops. Read the source of libraries you call at their pinned version. Check timing: async ordering, teardown, retries. Follow data that leaves the code: API responses, database columns, file formats, config, other languages reading the same data.
-      4. Grade each key fact by how far you proved it:
-         1. you said so (worthless alone),
-         2. you pointed at a real file and line,
-         3. you traced the failure path and showed it cannot be reached,
-         4. you ran a script or test against the real code that fails loudly if you are wrong,
-         5. you reproduced it in the running app.
-      5. Push each key fact to level 4 when it is cheap. Usually that is one small script calling the exact function in question.
-      6. Report: the key facts, their proof level with the command and output, any real breakage found, and what stayed unproven.
-
-      ## Stop when
-
-      - Every key fact is at level 4 or higher, or you have said why it could not be, and the report is written.
-      - Or you found a real break. Report it with the repro and stop.
-
-      ## Rules
-
-      - A convincing write-up is not proof. Show output.
-      - Do not fix anything here. Hand fixes to the normal flow.
+      Respect the assigned role and recorded delegation. Keep dirty or user-owned data under its owner's custody. Report exact commands and results, including failures and limits; do not claim unrun checks. Independent review remains independent. Do not exceed spending, access or publication authority.
 
       When the change adds or changes tests, check them against $hb-testing by reading the diff; do not rerun tests against the baseline or time them for this check. A breach the diff shows belongs in advice, or blockers when a test cannot fail or was weakened. Running time is at most advice, and a check or test file that was already slow at the baseline is not a finding. checks.json names any check or test file over its time budget in `slowCheck` and `slowFiles`, timed while other test files ran at the same time. For a test file the change adds that is in `slowFiles`, run it alone with `node --test <file>`: it belongs in advice only when that run's `duration_ms` is also over the file budget. A slow file that existed at the batch baseline is at most advice.
 
@@ -468,34 +413,14 @@ nodes:
 
       A first review lists every blocker in one pass: go through each acceptance criterion and each changed file before you answer, and hold nothing back for a later round. Every blocker found later costs a whole fix and review round.
 
-      On a first review, or when this session does not already hold the change, review the whole change: `git diff origin/<integration>...HEAD` (three dots), the review range the task message's Review range line names. That is the task branch's own change since its merge base with the integration branch. Content the integration branch already had at the merge base of HEAD and origin/<integration> is outside the review and must not be raised or repaired. Findings may concern the task's own change, including how it uses integrated code, and what a merge resolution changed. The existence of a prior integration merge is not itself a defect. Read each merge the task branch made since the batch baseline named in the message, listed by `git rev-list --merges HEAD --not <batch baseline> origin/<integration>`, with `git show --remerge-diff <merge>`. A resolution that dropped or changed the task's own work shows there: examine it for a defect, such as task work lost where it should stay or a conflict resolved wrongly, and do not treat the change as a defect in itself, because a correct resolution may adapt the task's code to integrated changes. A re-review that continues this session does not repeat the merge walk. If the message names no review range, review the diff against the merge base with $BASE_BRANCH and read no merges. If a range or the merge walk cannot be read (the message names no batch baseline, or git rejects a command), return a blocker that says what could not be read, because the change was not seen. Use $ds-blast-radius. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Put in blockers only a blocker: a defect that makes the change wrong, breaks an acceptance criterion, weakens a test, or risks data or safety, each citing file:line and how it fails. Put nonblocking suggestions in advice, with an ID and text; they remain visible and do not stop delivery. Pending external, historical and operator-only delivery verification (several full-suite passes, another platform, live provider runs, a release) is never a source defect, and tests, fixtures and docs that cover the change are in scope even when they are not in the task's paths. Do not edit anything.
-      # ds-blast-radius
+      On a first review, or when this session does not already hold the change, review the whole change: `git diff origin/<integration>...HEAD` (three dots), the review range the task message's Review range line names. That is the task branch's own change since its merge base with the integration branch. Content the integration branch already had at the merge base of HEAD and origin/<integration> is outside the review and must not be raised or repaired. Findings may concern the task's own change, including how it uses integrated code, and what a merge resolution changed. The existence of a prior integration merge is not itself a defect. Read each merge the task branch made since the batch baseline named in the message, listed by `git rev-list --merges HEAD --not <batch baseline> origin/<integration>`, with `git show --remerge-diff <merge>`. A resolution that dropped or changed the task's own work shows there: examine it for a defect, such as task work lost where it should stay or a conflict resolved wrongly, and do not treat the change as a defect in itself, because a correct resolution may adapt the task's code to integrated changes. A re-review that continues this session does not repeat the merge walk. If the message names no review range, review the diff against the merge base with $BASE_BRANCH and read no merges. If a range or the merge walk cannot be read (the message names no batch baseline, or git rejects a command), return a blocker that says what could not be read, because the change was not seen. Use $hb-engineering. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Put in blockers only a blocker: a defect that makes the change wrong, breaks an acceptance criterion, weakens a test, or risks data or safety, each citing file:line and how it fails. Put nonblocking suggestions in advice, with an ID and text; they remain visible and do not stop delivery. Pending external, historical and operator-only delivery verification (several full-suite passes, another platform, live provider runs, a release) is never a source defect, and tests, fixtures and docs that cover the change are in scope even when they are not in the task's paths. Do not edit anything.
+      # Engineering guidance
 
-      Listing callers is easy. The job is finding the breakage that a text search will not show, and proving the change is safe with a run instead of an argument.
+      Work toward the approved outcome with the smallest complete change. Trace callers, tests, configuration and user-visible effects before changing code. Reuse existing project patterns and preserve validation, error handling and data. Check ownership before editing newly identified paths; paths and plans guide work while scope and exclusions bind it.
 
-      ## Steps
+      When design choices matter, model the data and states first, validate input at boundaries, and keep the result easy to read. When debugging, inspect evidence, find the first cause and verify the real behavior. Test observable outcomes and keep each check focused.
 
-      1. Read the change: the diff, the symbols it adds, changes or removes, and the behavior it now has that the diff does not spell out.
-      2. Find the one or two facts the change is safe because of, for example "this only removes cache entries that are already expired". Most risk clears if that fact holds. Spend your effort here.
-      3. Look where search stops. Read the source of libraries you call at their pinned version. Check timing: async ordering, teardown, retries. Follow data that leaves the code: API responses, database columns, file formats, config, other languages reading the same data.
-      4. Grade each key fact by how far you proved it:
-         1. you said so (worthless alone),
-         2. you pointed at a real file and line,
-         3. you traced the failure path and showed it cannot be reached,
-         4. you ran a script or test against the real code that fails loudly if you are wrong,
-         5. you reproduced it in the running app.
-      5. Push each key fact to level 4 when it is cheap. Usually that is one small script calling the exact function in question.
-      6. Report: the key facts, their proof level with the command and output, any real breakage found, and what stayed unproven.
-
-      ## Stop when
-
-      - Every key fact is at level 4 or higher, or you have said why it could not be, and the report is written.
-      - Or you found a real break. Report it with the repro and stop.
-
-      ## Rules
-
-      - A convincing write-up is not proof. Show output.
-      - Do not fix anything here. Hand fixes to the normal flow.
+      Respect the assigned role and recorded delegation. Keep dirty or user-owned data under its owner's custody. Report exact commands and results, including failures and limits; do not claim unrun checks. Independent review remains independent. Do not exceed spending, access or publication authority.
 
       When the change adds or changes tests, check them against $hb-testing by reading the diff; do not rerun tests against the baseline or time them for this check. A breach the diff shows belongs in advice, or blockers when a test cannot fail or was weakened. Running time is at most advice, and a check or test file that was already slow at the baseline is not a finding. checks.json names any check or test file over its time budget in `slowCheck` and `slowFiles`, timed while other test files ran at the same time. For a test file the change adds that is in `slowFiles`, run it alone with `node --test <file>`: it belongs in advice only when that run's `duration_ms` is also over the file budget. A slow file that existed at the batch baseline is at most advice.
 
@@ -679,34 +604,14 @@ nodes:
 
       A first review lists every blocker in one pass: go through each acceptance criterion and each changed file before you answer, and hold nothing back for a later round. Every blocker found later costs a whole fix and review round.
 
-      On a first review, or when this session does not already hold the change, review the whole change: `git diff origin/<integration>...HEAD` (three dots), the review range the task message's Review range line names. That is the task branch's own change since its merge base with the integration branch. Content the integration branch already had at the merge base of HEAD and origin/<integration> is outside the review and must not be raised or repaired. Findings may concern the task's own change, including how it uses integrated code, and what a merge resolution changed. The existence of a prior integration merge is not itself a defect. Read each merge the task branch made since the batch baseline named in the message, listed by `git rev-list --merges HEAD --not <batch baseline> origin/<integration>`, with `git show --remerge-diff <merge>`. A resolution that dropped or changed the task's own work shows there: examine it for a defect, such as task work lost where it should stay or a conflict resolved wrongly, and do not treat the change as a defect in itself, because a correct resolution may adapt the task's code to integrated changes. A re-review that continues this session does not repeat the merge walk. If the message names no review range, review the diff against the merge base with $BASE_BRANCH and read no merges. If a range or the merge walk cannot be read (the message names no batch baseline, or git rejects a command), return a blocker that says what could not be read, because the change was not seen. Use $ds-blast-radius. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Put in blockers only a blocker: a defect that makes the change wrong, breaks an acceptance criterion, weakens a test, or risks data or safety, each citing file:line and how it fails. Put nonblocking suggestions in advice, with an ID and text; they remain visible and do not stop delivery. Pending external, historical and operator-only delivery verification (several full-suite passes, another platform, live provider runs, a release) is never a source defect, and tests, fixtures and docs that cover the change are in scope even when they are not in the task's paths. Do not edit anything.
-      # ds-blast-radius
+      On a first review, or when this session does not already hold the change, review the whole change: `git diff origin/<integration>...HEAD` (three dots), the review range the task message's Review range line names. That is the task branch's own change since its merge base with the integration branch. Content the integration branch already had at the merge base of HEAD and origin/<integration> is outside the review and must not be raised or repaired. Findings may concern the task's own change, including how it uses integrated code, and what a merge resolution changed. The existence of a prior integration merge is not itself a defect. Read each merge the task branch made since the batch baseline named in the message, listed by `git rev-list --merges HEAD --not <batch baseline> origin/<integration>`, with `git show --remerge-diff <merge>`. A resolution that dropped or changed the task's own work shows there: examine it for a defect, such as task work lost where it should stay or a conflict resolved wrongly, and do not treat the change as a defect in itself, because a correct resolution may adapt the task's code to integrated changes. A re-review that continues this session does not repeat the merge walk. If the message names no review range, review the diff against the merge base with $BASE_BRANCH and read no merges. If a range or the merge walk cannot be read (the message names no batch baseline, or git rejects a command), return a blocker that says what could not be read, because the change was not seen. Use $hb-engineering. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Put in blockers only a blocker: a defect that makes the change wrong, breaks an acceptance criterion, weakens a test, or risks data or safety, each citing file:line and how it fails. Put nonblocking suggestions in advice, with an ID and text; they remain visible and do not stop delivery. Pending external, historical and operator-only delivery verification (several full-suite passes, another platform, live provider runs, a release) is never a source defect, and tests, fixtures and docs that cover the change are in scope even when they are not in the task's paths. Do not edit anything.
+      # Engineering guidance
 
-      Listing callers is easy. The job is finding the breakage that a text search will not show, and proving the change is safe with a run instead of an argument.
+      Work toward the approved outcome with the smallest complete change. Trace callers, tests, configuration and user-visible effects before changing code. Reuse existing project patterns and preserve validation, error handling and data. Check ownership before editing newly identified paths; paths and plans guide work while scope and exclusions bind it.
 
-      ## Steps
+      When design choices matter, model the data and states first, validate input at boundaries, and keep the result easy to read. When debugging, inspect evidence, find the first cause and verify the real behavior. Test observable outcomes and keep each check focused.
 
-      1. Read the change: the diff, the symbols it adds, changes or removes, and the behavior it now has that the diff does not spell out.
-      2. Find the one or two facts the change is safe because of, for example "this only removes cache entries that are already expired". Most risk clears if that fact holds. Spend your effort here.
-      3. Look where search stops. Read the source of libraries you call at their pinned version. Check timing: async ordering, teardown, retries. Follow data that leaves the code: API responses, database columns, file formats, config, other languages reading the same data.
-      4. Grade each key fact by how far you proved it:
-         1. you said so (worthless alone),
-         2. you pointed at a real file and line,
-         3. you traced the failure path and showed it cannot be reached,
-         4. you ran a script or test against the real code that fails loudly if you are wrong,
-         5. you reproduced it in the running app.
-      5. Push each key fact to level 4 when it is cheap. Usually that is one small script calling the exact function in question.
-      6. Report: the key facts, their proof level with the command and output, any real breakage found, and what stayed unproven.
-
-      ## Stop when
-
-      - Every key fact is at level 4 or higher, or you have said why it could not be, and the report is written.
-      - Or you found a real break. Report it with the repro and stop.
-
-      ## Rules
-
-      - A convincing write-up is not proof. Show output.
-      - Do not fix anything here. Hand fixes to the normal flow.
+      Respect the assigned role and recorded delegation. Keep dirty or user-owned data under its owner's custody. Report exact commands and results, including failures and limits; do not claim unrun checks. Independent review remains independent. Do not exceed spending, access or publication authority.
 
       When the change adds or changes tests, check them against $hb-testing by reading the diff; do not rerun tests against the baseline or time them for this check. A breach the diff shows belongs in advice, or blockers when a test cannot fail or was weakened. Running time is at most advice, and a check or test file that was already slow at the baseline is not a finding. checks.json names any check or test file over its time budget in `slowCheck` and `slowFiles`, timed while other test files ran at the same time. For a test file the change adds that is in `slowFiles`, run it alone with `node --test <file>`: it belongs in advice only when that run's `duration_ms` is also over the file budget. A slow file that existed at the batch baseline is at most advice.
 
@@ -826,7 +731,7 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/harness/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final 15
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.155 ce065ae6d95e2b2fbe11d0f3298fb1b55f5be9e5d1123df346c5bfc4e581f486
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.156 7c7b86989015c0751ba09592420db17b050cdbff72d04010a8f78084fbd6f36e
       node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse

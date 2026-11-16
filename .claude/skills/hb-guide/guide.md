@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s harness-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.155.
+Applies to builder 0.12.156.
 
 The Hornbook builder repository keeps its [logo](assets/logo.png), [hero](assets/hero.png), [social preview](assets/social-preview.png) and [image prompts](assets/prompts.md) under `docs/assets/`. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -18,6 +18,8 @@ A blocker, failed check, changed revision, excessive or unreadable diff, or unce
 ## In one paragraph
 
 Hornbook gives every project the same well-tested setup for AI coding agents, such as Claude Code and Codex. It installs agreed skills, rules and review workflows next to your own files without overwriting them. It keeps one shared task list that many agents can work on at once. Every change to the setup is a numbered release you can inspect, switch to, and undo.
+
+The default harness includes Hornbook's compact engineering guidance alongside hb-testing and hb-review; it no longer bundles DS skills. On upgrade, obsolete skill files owned by the harness are removed while user-owned and external copies remain.
 
 The repository test runner also fails on detected leaked test processes and names the responsible test file; see [test process cleanup](testing.md#leaked-test-processes). A timed-out Linux check ends its shell process group before another check starts.
 
@@ -733,6 +735,8 @@ To send finished work back for rework, the owner rejects it with `hb task reject
 `hb task status APP-1` shows every stage and what it still needs. Read it whenever a task is not moving.
 
 For automation, `hb task status APP-1 --json` and `hb run --check <run-id> --as claude:me --json` add `actionable`: `{ "blockers": [{ "message": "...", "references": [] }], "next_action": "...", "references": [] }`. References have `{ "kind": "ledger", "value": "<commit>:<ledger-relative receipt path>" }` or `{ "kind": "run", "value": "<run-id>:<artifact-relative path>" }`; a run ID alone identifies its record when no artifact is available. Empty reference and blocker arrays mean none are known, and `next_action: null` means no action is needed or can be determined. Missing evidence is named in the blocker instead of an invented reference. A parent follows its children, and a paused task needs a human with authority to resume it.
+
+A finished groom remains recordable with `hb run --wait <run-id> --as <actor>` or `hb run --check <run-id> --as <actor>` after activation of a newer release. Its recorded release, host, baseline and gates still govern verification. If the recorded release is missing or altered, restore its original local release files and recorded host snapshot, then retry; the active release is not a substitute. An unsupported or changed query engine also blocks recording until its verified engine evidence is restored.
 
 Run-check JSON is one object on stdout; progress and diagnostics remain on stderr. For example, a running check returns `"actionable": { "blockers": [], "next_action": "Check again later: hb run --check ...", "references": [{ "kind": "run", "value": "<run-id>" }] }`. A passed adjudication inspection includes `proposal.text` and `proposal.digest`, and its action gives the digest confirmation command. Confirmation verifies the original proposal bytes, not the JSON text. Checking is not read-only: a finished check can record receipts, deliver a passing claimed task branch, file or keep the suggestions a run's steps left and update the cost record; a running check records nothing, and an adjudication inspection records no decision. JSON retains the same exit codes and delivery and confirmation behavior as the ordinary check.
 

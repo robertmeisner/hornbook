@@ -45,7 +45,7 @@ export function stoppedContinuation(project, { id, version, claim, decisions = [
     catch (e) { if (e.code !== 'ENOENT') throw e; }
   } catch { return blocked('the source stop evidence is unavailable', run); }
   if (!stop && diagnostic?.blocked !== true) return null;
-  if (!stop || !Array.isArray(stop.remaining)) return blocked('the saved coordinator stop is unavailable; restore its artifacts before continuing', run);
+  if (!stop || !Array.isArray(stop.remaining) || stop.remaining.some((item) => typeof item !== 'string' || !/^\s*(coordinator|run|verify):\s*\S/i.test(item))) return blocked('the saved coordinator stop is unavailable or malformed; restore its artifacts before continuing', run);
   const questions = stop?.coordinatorItems ?? diagnostic.coordinatorItems;
   if (!Array.isArray(questions) || !questions.length || questions.some((q) => typeof q !== 'string' || !q.trim())) return blocked('the exact coordinator items are unavailable', run);
   const otherStops = sources.slice(0, -1).filter((s) => s.proof.version === version && s.proof.claimReceipt === claim?.receipt && s.record?.status === 'failed'
@@ -57,6 +57,7 @@ export function stoppedContinuation(project, { id, version, claim, decisions = [
   let provenance, active;
   try { provenance = read(path.join(artifacts, 'provenance.json')); active = read(path.join(project, '.harness/active.json')); }
   catch { return blocked('the source provenance or active release is unavailable', run); }
+  if (!provenance || typeof provenance !== 'object' || Array.isArray(provenance) || !active || typeof active !== 'object' || Array.isArray(active)) return blocked('the source provenance or active release is malformed', run);
   const mismatched = provenance.run !== run || provenance.workflow !== 'harness-task' || provenance.criteriaSnapshot?.id !== id
     || provenance.criteriaSnapshot?.version !== version.slice(0, 12)
     || ['branch', 'baseline', 'claimBaseline', 'release'].some((key) => !proof[key] || provenance[key] !== proof[key]);

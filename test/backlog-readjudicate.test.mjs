@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { selectionOf } from '../components/backlog/lib/adjudicate.mjs';
-import { commitOnTaskBranch, fixtures, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { commitOnTaskBranch, fixtures, git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 // One claimed task with a review finding F1 on a committed head; the helpers record each disposition.
 function reviewed() {
@@ -55,6 +57,27 @@ test('resolved repair evidence removes the finding from the owed list', () => {
   task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'recheck.json', { subject: 'code', head: repaired, findings: [], coverage: [{ receipt: source, finding: 'F1', result: 'resolved' }] })], { as: 'claude:reviewer' });
   assert.deepEqual(findings(), []);
   assert.equal(status().stage, 'VERIFY');
+});
+
+test('off-branch resolved coverage leaves a branch-gate finding selectable for rejection', () => {
+  const { project, t, head, source, adjudicate, findings, status } = reviewed();
+  adjudicate('accepted');
+  // The recheck descends from the finding, but is on neither the task nor integration branch.
+  git(project, 'checkout', '-q', '-b', 'off-branch', head);
+  fs.writeFileSync(path.join(project, 'off-branch.txt'), 'unrelated repair\n');
+  git(project, 'add', 'off-branch.txt');
+  git(project, 'commit', '-qm', 'off-branch repair');
+  const otherHead = git(project, 'rev-parse', 'HEAD');
+  task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'off-branch.json', {
+    subject: 'code', head: otherHead, findings: [], coverage: [{ receipt: source, finding: 'F1', result: 'resolved' }],
+  })], { as: 'claude:reviewer' });
+  assert.match(JSON.stringify(status().gates), /accepted findings need independent repair evidence/);
+  assert.deepEqual(findings().map((f) => [f.receipt, f.finding, f.accepted]), [[source, 'F1', true]]);
+  adjudicate('rejected');
+  assert.deepEqual(findings(), []);
+  assert.doesNotMatch(JSON.stringify(status().gates), /need independent repair evidence/);
+  assert.equal(status().stage, 'VERIFY');
+  assert.equal(git(project, 'rev-parse', 'HEAD'), otherHead);
 });
 
 test('selectionOf adds owed entries to the open code findings once, and leaves task findings alone', () => {

@@ -74,11 +74,19 @@ This is an export for local review. Privacy cleanup, independent review of the e
 
 The [reference](docs/readme-reference.md) preserves the full earlier README, including [requirements](docs/readme-reference.md#requirements), [setup](docs/readme-reference.md#add-it-to-a-project), [extensions](docs/readme-reference.md#extend-it), [everyday commands](docs/readme-reference.md#everyday-commands), [backlog](docs/readme-reference.md#backlog), [workflows](docs/readme-reference.md#run-workflows), and [shared prerequisites](docs/readme-reference.md#shared-prerequisites). See also the [guide](docs/guide.md), [choosing a workflow](docs/guide.md#which-workflow-for-which-job), [workflow reference](docs/workflows.md), [capabilities](docs/capabilities.md), and [testing guide](docs/testing.md).
 
-Delivery guidance uses a concise `hb-delivery` router: read its direct situation link before acting, including refused gates, blocked runs and stale branches. Its installed playbook retains complete rules and a coverage map; see [workflow routing](docs/guide.md#which-workflow-for-which-job).
+Delivery guidance uses a concise `hb-delivery` router: read its direct situation link before acting, including refused gates, blocked runs and stale branches. Its installed playbook retains complete rules and a coverage map; see [workflow routing](docs/guide.md#which-workflow-for-which-job). Authorized [direct delivery](docs/guide.md#delivered-outside-the-workflows) recognizes `approve` verdicts in any letter case without replacing the original review receipt.
 
 After a failed unpublished batch check, `hb lane split <task>...` excludes the named tasks for a later lane; no names keeps the first half, rounded up. A failed one-task lane needs repair and `hb lane check` again, or `hb lane drop` then `hb lane prep <task>` to rebuild it.
 
 Grooming requires the task's PO; an unnamed owner alone does not block it. Missing-PO advice uses the assigned PO's per-task save route without changing future-task defaults; owner onboarding and acceptance authority remain separate. See [task role recovery](docs/guide.md#a-task-from-idea-to-done).
+
+An older-project refusal names local installed guidance to read before updating; `hb guide` can be gated there. After activation use `hb start`, `hb changes`, `hb guide` and the selected role paths, reading selected files in full and following applicable router references.
+
+Missing-integration advice distinguishes restoring an available branch from [correcting the task's target](docs/guide.md#correcting-a-tasks-integration-target). A wrong target needs authorized scope-change, integration edit/save, re-grooming, exact-version READY and a new claim. Scope-change clears the old claim. Claiming again preserves a branch's own commits and original baseline; a contained branch may advance to the corrected integration and use its head as the new baseline. Existing authority and review gates still apply.
+
+Checks run directly on a dirty worktree record `key: null` and cannot be reused; task completion and post-fix gates still require a clean tree. The [workflow reference](docs/workflows.md) identifies the setup evidence and nodes for task and self-test runs separately.
+
+Optional `checkSetup` runs before checks in fresh groom, lane and integration worktrees. Setup failure or timeout stops checks and landing; matching intact setup evidence allows reuse without rerunning setup or checks. See [project check setup](docs/guide.md#checks).
 
 `hb apply` and an activated `hb upgrade` print setup-saving commands and list new release-owned files as `setup.untracked`. `hb doctor` warns when HEAD lacks required `.harness/` or `.archon/` files; a worktree launch or preflight refuses that incomplete tree. Integration launches and `--no-worktree` remain excluded. See [saving release files](docs/guide.md#adding-it-to-a-project-that-already-has-code).
 
@@ -93,3 +101,5 @@ A finished groom can be recorded with `hb run --wait` or `hb run --check` after 
 For workflow authoring, follow the `hb-archon` skill and its examples; use the installed `hb-guide` for the release and recovery route.
 
 Backlog Git diagnostics use the C locale so retry classification is independent of the caller's language. If a ledger write exhausts five attempts (exit 75), inspect current state with `hb brief` and rerun the original command after contention clears; the failure is not success and does not call for a larger limit or an automatic retry loop.
+
+A failed detached run's retained log names a structured failure artifact when available, or explicitly says the evidence is unavailable, and gives the command to check and record the run. This diagnostic does not copy provider content or record a verdict. See [detached runs](docs/guide.md#starting-a-run-in-the-background-and-waiting-for-it).

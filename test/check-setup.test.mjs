@@ -6,6 +6,8 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { validate, loadManifest } from '../src/manifest.mjs';
 import { buildRelease } from '../src/build.mjs';
+import { keptSetup } from '../src/integrate.mjs';
+import { sha256 } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -79,12 +81,119 @@ test('setup runs before checks, baseline setup and reuse; failures stop checks',
   const post = path.join(out, 'post-fix/1'); fs.mkdirSync(post, { recursive: true }); r = check(post, 'post-fix'); assert.equal(r.status, 1); assert.match(r.stdout, /FAIL setup/); assert.ok(fs.existsSync(path.join(post, 'check-setup.log')));
 });
 
-test('implement and fix prompts describe setup and evidence', () => {
-  const yaml = fs.readFileSync(path.join(root, 'components/workflows/harness-task/harness-task.yaml'), 'utf8');
-  assert.equal((yaml.match(/If \.archon\/workflows\/harness\/\.shared\/check-setup\.json exists/g) ?? []).length, 2);
-  for (const text of [
-    'Failure evidence: setup evidence is in `$ARTIFACTS_DIR/check-setup.json` and `$ARTIFACTS_DIR/check-setup.log`.',
-    'The verify step\'s setup evidence is in $ARTIFACTS_DIR/check-setup.json and $ARTIFACTS_DIR/check-setup.log.',
+
+const sourceText = (file) => fs.readFileSync(path.join(root, file), 'utf8').replace(/\r\n/g, '\n');
+
+const SETUP_SENTENCE = 'If .archon/workflows/harness/.shared/check-setup.json exists, run its argv command once before your closest checks.';
+const SETUP_EVIDENCE = {
+  implement: ['Failure evidence: setup evidence is in `$ARTIFACTS_DIR/check-setup.json` and `$ARTIFACTS_DIR/check-setup.log`.'],
+  fix: [
+    "The verify step's setup evidence is in $ARTIFACTS_DIR/check-setup.json and $ARTIFACTS_DIR/check-setup.log.",
     'Setup evidence for post-fix is in $ARTIFACTS_DIR/post-fix/<round>/check-setup.json and $ARTIFACTS_DIR/post-fix/<round>/check-setup.log.',
-  ]) assert.equal(yaml.split(text).length, 2, text);
+  ],
+};
+
+// Read the literal prompt belonging to this node, including implement's loop prompt.
+function promptOf(yaml, id) {
+  const lines = yaml.split(/\r?\n/), node = new RegExp('^\\s*- id: ' + id + '(?:\\s|$)');
+  const start = lines.findIndex((line) => node.test(line));
+  assert.ok(start >= 0, id + ' node exists');
+  const indent = (line) => line.match(/^ */)[0].length;
+  const own = indent(lines[start]);
+  const end = lines.findIndex((line, i) => i > start && /^\s*- id:/.test(line) && indent(line) <= own);
+  const block = lines.slice(start, end < 0 ? undefined : end);
+  const at = block.findIndex((line) => /^\s*prompt:\s*\|\s*$/.test(line));
+  assert.ok(at >= 0, id + ' prompt exists');
+  const body = [];
+  for (const line of block.slice(at + 1)) {
+    if (line.trim() && indent(line) <= indent(block[at])) break;
+    body.push(line);
+  }
+  return body.join('\n');
+}
+function assertPromptSetup(yaml, id) {
+  const prompt = promptOf(yaml, id);
+  for (const sentence of [SETUP_SENTENCE, ...SETUP_EVIDENCE[id]]) {
+    assert.equal(prompt.split(sentence).length - 1, 1, id + ': ' + sentence);
+  }
+}
+
+test('implement and fix prompts each describe their own setup and evidence', () => {
+  const yaml = sourceText('components/workflows/harness-task/harness-task.yaml');
+  for (const id of ['implement', 'fix']) assertPromptSetup(yaml, id);
+});
+
+test('setup instruction checks reject moving either instruction into the other prompt', () => {
+  const yaml = sourceText('components/workflows/harness-task/harness-task.yaml');
+  for (const id of ['implement', 'fix']) {
+    const offset = id === 'fix' ? yaml.indexOf('        - id: fix\n') : 0;
+    let moved = yaml.slice(0, offset) + yaml.slice(offset).replace(SETUP_SENTENCE, '');
+    const anchor = id === 'implement' ? "The verify step's setup evidence is in" : 'Failure evidence: setup evidence is in';
+    const padding = id === 'implement' ? '            ' : '        ';
+    moved = moved.replace(anchor, SETUP_SENTENCE + '\n\n' + padding + anchor);
+    assert.equal(moved.split(SETUP_SENTENCE).length - 1, 2, 'whole-YAML count still passes');
+    assert.throws(() => assertPromptSetup(moved, id), new RegExp(id));
+  }
+});
+
+test('task and selftest artifact descriptions keep their own setup artifacts and nodes', () => {
+  const page = sourceText('docs/workflows.md');
+  const artifacts = (name) => page.split('## `' + name + '`:')[1].split('\n## ')[0]
+    .split('### Artifacts and hb ui\n')[1].split('\n### ')[0];
+  const task = artifacts('harness-task'), selftest = artifacts('harness-selftest');
+  for (const body of [task, selftest]) {
+    assert.equal(body.split("In the run's artifacts folder:").length - 1, 1);
+    assert.ok(body.includes('check-setup.json') && body.includes('check-setup.log'));
+  }
+  assert.doesNotMatch(task, /required-check/);
+  assert.match(task, /post-fix\/<round>/);
+  assert.doesNotMatch(selftest, /\bimplement\b|\bverify\b|post-fix|baseline\//);
+  assert.match(selftest, /required-check/);
+});
+
+test('setup guide distinguishes dirty checks evidence from later clean-tree gates', () => {
+  const guide = sourceText('docs/guide.md');
+  const note = guide.split('\n').find((line) => line.startsWith('This assumes the worktrees'));
+  assert.match(note, /checks key none/);
+  assert.match(note, /key: null/);
+  assert.match(note, /implement-complete/);
+  assert.match(note, /clean/);
+  assert.doesNotMatch(note, /the next check or/);
+});
+
+
+// Fresh-worktree project-check inventory; rows point at executable behavior coverage.
+test('DH-869 fresh-worktree setup context inventory remains complete', () => {
+  const inventory = [
+    ['task and post-fix checks', 'test/check-setup.test.mjs', 'setup runs before checks, baseline setup and reuse'],
+    ['implementation baseline', 'test/check-setup.test.mjs', 'missing setup logs force a refresh'],
+    ['groom and sibling reuse', 'test/groom-baseline.test.mjs', 'DH-869 groom setup precedes baseline setup'],
+    ['integration host and reuse', 'test/integrate-pins.test.mjs', 'DH-869 integration retains setup output'],
+    ['lane host and reuse', 'test/lane.test.mjs', 'DH-869 lane setup evidence controls'],
+    ['integration/lane to groom', 'test/groom-baseline.test.mjs', 'DH-869 integration and lane setup copies'],
+  ];
+  assert.equal(inventory.length, 6);
+  for (const [context, file, behavior] of inventory) assert.ok(fs.readFileSync(path.join(root, file), 'utf8').includes(behavior), context);
+});
+
+
+test('DH-869 supervised setup duration is diagnostic while outcome and intact proof remain mandatory', (t) => {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'hb-setup-duration-'));
+  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  const run = 'duration', candidate = 'a'.repeat(40), command = ['project-setup'];
+  const execution = { node: process.version, platform: process.platform, arch: process.arch, limitSeconds: 0.02 };
+  const output = '.harness/integration/host-checks/duration/' + 'f'.repeat(32) + '.log';
+  const log = path.join(project, output), bytes = Buffer.from('successful supervised setup\n');
+  fs.mkdirSync(path.dirname(log), { recursive: true }); fs.writeFileSync(log, bytes);
+  const setup = { command, candidate, execution, exitCode: 0, timedOut: false, cleanupConfirmed: true, durationMs: 38, output, outputSha256: sha256(bytes) };
+  const valid = proof => keptSetup(project, run, proof, { command, candidate, execution });
+  assert.equal(valid(setup), true, 'startup/I/O can put outer elapsed duration beyond the supervised command budget');
+  assert.equal(valid({ ...setup, durationMs: 38.5 }), true, 'finite diagnostic timings need not be rounded');
+  for (const change of [
+    { exitCode: 7 }, { timedOut: true }, { cleanupConfirmed: false },
+    { command: ['different'] }, { candidate: 'b'.repeat(40) }, { execution: { ...execution, limitSeconds: 1 } },
+    { durationMs: -1 }, { durationMs: NaN }, { durationMs: Infinity }, { outputSha256: 'wrong' },
+  ]) assert.equal(valid({ ...setup, ...change }), false, JSON.stringify(change));
+  fs.appendFileSync(log, 'altered'); assert.equal(valid(setup), false);
+  fs.rmSync(log); assert.equal(valid(setup), false);
 });

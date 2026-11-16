@@ -90,6 +90,8 @@ An older-project refusal names local installed guidance to read before updating;
 
 Missing-integration advice distinguishes restoring an available branch from [correcting the task's target](docs/guide.md#correcting-a-tasks-integration-target). A wrong target needs authorized scope-change, integration edit/save, re-grooming, exact-version READY and a new claim. Scope-change clears the old claim. Claiming again preserves a branch's own commits and original baseline; a contained branch may advance to the corrected integration and use its head as the new baseline. Existing authority and review gates still apply.
 
+An interrupted post-fix node can be retried for the same valid review/fix and clean committed tree. Round-local attempt evidence proves that its prior check tree ended; live or unknown owners and conflicting evidence refuse recovery. Prior partial logs are retained, and only complete fresh checks can pass. See [interrupted post-fix checks](docs/guide.md#interrupted-post-fix-checks).
+
 Checks run directly on a dirty worktree record `key: null` and cannot be reused; task completion and post-fix gates still require a clean tree. The [workflow reference](docs/workflows.md) identifies the setup evidence and nodes for task and self-test runs separately.
 
 Optional `checkSetup` runs before checks in fresh groom, lane and integration worktrees. Setup failure or timeout stops checks and landing; matching intact setup evidence allows reuse without rerunning setup or checks. See [project check setup](docs/guide.md#checks).

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { acquireHeavyCheck, identityGone, loadAverage, processIdentity } from './heavy-checks.mjs';
+import { acquireHeavyCheck, groupGone, identityGone, loadAverage, processIdentity } from './heavy-checks.mjs';
 import { DETACHED, STOP_SIGNALS, endTree, whenReady } from './process-tree.mjs';
 import { manifestName } from './names.mjs';
 
@@ -281,6 +281,7 @@ function runCheck(name, command, env, seconds, options = {}) {
       const supervisor = processIdentity(message.pid) ?? (Number.isInteger(message.pid) && message.pid > 0 ? { pid: message.pid, start: null } : null);
       if (supervisor && options.slot?.supervise) options.slot.supervise(supervisor);
       if (stopped) return;
+      try { postFixSupervisor(supervisor); } catch (e) { die('post-fix: cannot record check owner: ' + e.message); }
       try { child.send({ start: true }); } catch { /* the supervisor is gone; its exit settles the result */ }
     });
     child.on('exit', (code) => settle(process.platform === 'linux' ? supervisorStatus : code, supervisorError));
@@ -1419,7 +1420,6 @@ function head(outDir, raw) {
 function saveReview(outDir, raw, contract = 'legacy') {
   const n = roundCall('save-review', raw);
   const file = (k) => roundFile(outDir, 'reviews', k);
-  if (fs.existsSync(file(n))) die(`round: review ${n} is already saved`);
   if (n > 1 && !fs.existsSync(file(n - 1))) die(`round: review ${n - 1} is not saved`);
   const headFile = roundFile(outDir, 'review-heads', n);
   if (!fs.existsSync(headFile)) die(`round: review head ${n} is not captured`);
@@ -1440,6 +1440,12 @@ function saveReview(outDir, raw, contract = 'legacy') {
   }
   const bad = receiptProblem(review, n, { verdict: ['approve', 'changes'], findings: true });
   if (bad) die(`round: the review output ${bad}`);
+  if (fs.existsSync(file(n))) {
+    const saved = readJson(file(n));
+    if (n < 2 || JSON.stringify(saved) !== JSON.stringify(review)) die(`round: review ${n} is already saved with different evidence`);
+    replayPostFix(outDir, n - 1);
+    return console.log(`review ${n}: reusing the identical saved review`);
+  }
   writeJson(file(n), review);
   console.log(`review ${n}: ${review.verdict}, ${review.findings.length} finding(s)`);
   // The ledger is context for the next review and fix, never a gate: a ledger that cannot be written stops nothing.
@@ -1485,7 +1491,6 @@ function findingsLedger(outDir, n) {
 function fixed(outDir, raw) {
   const n = roundCall('fix-check', raw);
   const receipt = roundFile(outDir, 'fixes', n);
-  fs.rmSync(receipt, { force: true });
   const reviewFile = roundFile(outDir, 'reviews', n);
   if (!fs.existsSync(reviewFile)) die(`round: review ${n} is not saved`);
   let review;
@@ -1493,6 +1498,10 @@ function fixed(outDir, raw) {
   const problem = receiptProblem(review, n, { verdict: ['approve', 'changes'], findings: true });
   if (problem) die(`round: reviews/${page(n)}.json ${problem}`);
   if (!commitOf(review.head)) die(`round: reviews/${page(n)}.json head ${review.head} is not a commit`);
+  if (fs.existsSync(receipt)) {
+    replayPostFix(outDir, n);
+    return console.log(`round ${n}: reusing the identical fix receipt`);
+  }
   const now = git('rev-parse', 'HEAD').stdout.trim();
   // A fix may decline findings with a reason each (declined/NN.json); the next review checks the reasons.
   const declinedFile = path.join(outDir, 'declined', `${page(n)}.json`);
@@ -1519,17 +1528,109 @@ function checkLogPath(dir, name, log) {
     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(log.slice(base.length + 1)));
 }
 
+
+// Round-local retry evidence; the existing lock protocol serializes the same round.
+function postFixAttemptContext(outDir, n, run, node) {
+  const digest = (dir, k) => {
+    const file = roundFile(outDir, dir, k);
+    return fs.existsSync(file) ? sha256(fs.readFileSync(file)) : null;
+  };
+  const tiers = tierConfig();
+  let budget = {};
+  try { budget = readJson(SHARED + '/test-budget.json'); } catch {}
+  return { n, run, node, fix: digest('fixes', n), review: digest('reviews', n), captured: digest('review-heads', n), declined: digest('declined', n),
+    approval: node === 'save-review-r' + (n + 1) ? digest('reviews', n + 1) : null,
+    approvalHead: node === 'save-review-r' + (n + 1) ? digest('review-heads', n + 1) : null,
+    setup: fs.existsSync(SHARED + '/check-setup.json') ? readJson(SHARED + '/check-setup.json') : null,
+    checks: sha256(JSON.stringify([checkKeyConfig(tiers, 'post-fix', selectedChecks(tiers, 'post-fix')),
+      readJson(SHARED + '/identity.json').release, executionOf(checkLimit(budget))])) };
+}
+const postFixAttemptFile = (outDir, n) => path.join(outDir, 'post-fix', String(n), 'attempt.json');
+const identityShape = (x) => Number.isInteger(x?.pid) && x.pid > 0 && (x.start === null || (Number.isSafeInteger(x.start) && x.start >= 0));
+const knownIdentity = (x) => identityShape(x) && x.start !== null;
+function savePostFixAttempt(file, value) {
+  const temp = file + '.' + randomUUID() + '.tmp';
+  fs.writeFileSync(temp, JSON.stringify(value, null, 2));
+  fs.renameSync(temp, file);
+}
+let activePostFixAttempt = null;
+function postFixSupervisor(supervisor) {
+  if (!activePostFixAttempt) return;
+  const { file, value } = activePostFixAttempt;
+  value.supervisor = supervisor;
+  savePostFixAttempt(file, value); // Before the supervisor is told to start its check.
+}
+function postFixAttempt(outDir, n, replay = false) {
+  const file = postFixAttemptFile(outDir, n);
+  if (!fs.existsSync(file)) return null;
+  try {
+    const a = readJson(file), c = a?.context;
+    let setup = null;
+    const setupFile = path.join(outDir, 'post-fix', String(n), 'check-setup.json');
+    if (fs.existsSync(setupFile)) {
+      setup = readJson(setupFile);
+      if (!c?.setup || !sameCommand(setup?.command, c.setup) || typeof setup.timedOut !== 'boolean'
+        || !(setup.exitCode === null || (Number.isInteger(setup.exitCode) && setup.exitCode >= 0))
+        || !Number.isFinite(setup.durationMs) || setup.durationMs < 0
+        || setup.log !== path.join(outDir, 'post-fix', String(n), 'check-setup.log') || !logEvidence(setup.log)) throw new Error('malformed setup evidence');
+    }
+    const expected = c && postFixAttemptContext(outDir, n, c.run, c.node);
+    const repairedSetup = a?.state === 'running' && !fs.existsSync(path.join(outDir, 'post-fix', String(n), 'checks.json'))
+      && setup && setup.exitCode !== 0 && JSON.stringify({ ...c, setup: expected?.setup }) === JSON.stringify(expected);
+    if (a?.version !== 1 || !identityShape(a.owner) || (a.supervisor !== null && !identityShape(a.supervisor)) || !['running', 'complete'].includes(a.state) || c?.n !== n || typeof c.run !== 'string'
+      || !['fix-check-r' + n, 'save-review-r' + (n + 1)].includes(c.node)
+      || (JSON.stringify(c) !== JSON.stringify(expected) && !repairedSetup)
+      || (process.env.WORKFLOW_ID && process.env.WORKFLOW_ID !== c.run)) throw new Error('conflicting attempt context');
+    if (replay || a.state === 'running') {
+      if (!knownIdentity(a.owner) || !identityGone(a.owner)
+        || (a.supervisor !== null && (!knownIdentity(a.supervisor) || !identityGone(a.supervisor) || !groupGone(a.supervisor.pid)))) throw new Error('attempt owner or check tree is live or unknown');
+    }
+    if (replay) {
+      const fix = readJson(roundFile(outDir, 'fixes', n)), review = readJson(roundFile(outDir, 'reviews', n));
+      const captured = readJson(roundFile(outDir, 'review-heads', n));
+      if (receiptProblem(fix, n, { strings: ['reviewed', 'head', 'tree'] })
+        || receiptProblem(review, n, { verdict: ['approve', 'changes'], findings: true })
+        || receiptProblem(captured, n) || captured.head !== review.head || captured.tree !== review.tree
+        || fix.reviewed !== review.head || !commitOf(review.head) || git('rev-parse', review.head + '^{tree}').stdout.trim() !== review.tree || !commitOf(fix.head)
+        || git('rev-parse', fix.head + '^{tree}').stdout.trim() !== fix.tree
+        || git('rev-parse', 'HEAD').stdout.trim() !== fix.head || notClean()) throw new Error('fix/review is not valid, clean and current');
+      if (c.node === 'save-review-r' + (n + 1)) {
+        const approval = readJson(roundFile(outDir, 'reviews', n + 1)), head = readJson(roundFile(outDir, 'review-heads', n + 1));
+        if (receiptProblem(approval, n + 1, { verdict: ['approve'], findings: true }) || receiptProblem(head, n + 1)
+          || approval.head !== fix.head || approval.tree !== fix.tree || head.head !== approval.head || head.tree !== approval.tree) throw new Error('approving review does not match the fix');
+      }
+    }
+    return { ...a, file };
+  } catch (e) { return { error: 'post-fix ' + n + ': cannot retry: ' + e.message }; }
+}
+function replayPostFix(outDir, n) {
+  checkTaskContext(outDir);
+  const a = postFixAttempt(outDir, n, true);
+  if (!a || a.error) die(a?.error ?? 'post-fix ' + n + ': no proven interrupted attempt');
+  const file = path.join(outDir, 'post-fix', String(n), 'checks.json');
+  if (fs.existsSync(file)) {
+    const state = postFixEvidence(outDir, n);
+    if (state.error) die(state.error);
+  } else if (a.state !== 'running') die('post-fix ' + n + ': complete attempt has no check evidence');
+  return a;
+}
+
 // A fix's evidence must describe the committed tree and the current checks and release. Returns null when the round has
-// no fix receipt; { pending } when its checks have not run yet (no post-fix/<n>/ folder: they run when the next review
-// approves, or in the last round); an { error } object when its evidence is missing, malformed or does not describe that
+// no fix receipt; { pending } before checks start or for a proven ended interrupted attempt; an { error } object
+// when its evidence is missing, malformed or does not describe that
 // fix; else the entries and the fix receipt. The decision (die or a pass/fail route) is left to the caller.
 function postFixEvidence(outDir, n) {
   const fixFile = roundFile(outDir, 'fixes', n);
   if (!fs.existsSync(fixFile)) return null;
   let fix, entries, config, release;
   const dir = path.join(outDir, 'post-fix', String(n));
-  // A setup that failed leaves its evidence but no checks.json: the checks have not run, so the round is retryable.
-  if (!fs.existsSync(dir) || (!fs.existsSync(path.join(dir, 'checks.json')) && fs.existsSync(path.join(dir, 'check-setup.json')))) return { pending: true };
+  if (!fs.existsSync(dir)) return { pending: true };
+  const attempt = postFixAttempt(outDir, n);
+  if (attempt?.error) return attempt;
+  if (!fs.existsSync(path.join(dir, 'checks.json'))) {
+    if (attempt?.state === 'running') return { pending: true };
+    return { error: `post-fix ${n}: missing or malformed evidence: no checks.json and no proven interrupted attempt` };
+  }
   try {
     fix = readJson(fixFile);
     entries = readJson(path.join(dir, 'checks.json'));
@@ -1570,7 +1671,7 @@ function postFix(outDir, n) {
   return state.entries.every((r) => r.exitCode === 0);
 }
 
-// Full checks for fix n, once, on its clean committed head. The last allowed round's fix is never reviewed, so its
+// Full checks for fix n on its clean committed head, with proven interrupted retries. The last allowed round's fix is never reviewed, so its
 // checks run at once; an earlier fix's run in fix-route when the next review approves (the number is the workflow's).
 async function postFixChecks(outDir, raw, last) {
   const n = roundCall('fix-check', raw);
@@ -1583,11 +1684,48 @@ async function runPostFix(outDir, n) {
   const fix = readJson(roundFile(outDir, 'fixes', n));
   const now = git('rev-parse', 'HEAD').stdout.trim();
   const tree = git('rev-parse', 'HEAD^{tree}').stdout.trim();
-  if (fix.head !== now || fix.tree !== tree || notClean()) die(`post-fix ${n}: fix tree is not clean and current`);
-  const dir = path.join(outDir, 'post-fix', String(n));
-  fs.mkdirSync(dir, { recursive: true });
-  await checks(dir, 'post-fix');
-  postFix(outDir, n);
+  if (fix.head !== now || fix.tree !== tree || notClean()) die('post-fix ' + n + ': fix tree is not clean and current');
+  const dir = path.join(outDir, 'post-fix', String(n)), lock = dir + '.lock';
+  let attempt = postFixAttempt(outDir, n);
+  if (attempt?.error) die(attempt.error);
+  if (fs.existsSync(dir)) {
+    const state = postFixEvidence(outDir, n);
+    if (state?.error) die(state.error);
+    if (state?.pending) attempt = replayPostFix(outDir, n);
+  }
+  const run = process.env.WORKFLOW_ID, caller = JSON.parse(process.env.ARCHON_NODE_EXECUTION);
+  const context = postFixAttemptContext(outDir, n, run, caller.path);
+  const me = { run, ...processIdentity(process.pid) };
+  fs.mkdirSync(path.dirname(dir), { recursive: true });
+  const owner = lockOwner(lock);
+  if (!(fs.existsSync(lock) ? owner && attempt && sameOwner(owner, { run: attempt.context.run, ...attempt.owner }) && identityGone(owner) && takeOverLock(lock, owner, me) : publishLock(lock, me))) die('post-fix ' + n + ': attempt owner is live or unknown');
+  try {
+    // Admission may have waited behind another retry: only the current locked evidence can authorize a rerun.
+    const held = postFixAttempt(outDir, n);
+    const state = fs.existsSync(dir) ? postFixEvidence(outDir, n) : null;
+    if (held?.error || state?.error || JSON.stringify(held) !== JSON.stringify(attempt)
+      || JSON.stringify(postFixAttemptContext(outDir, n, run, caller.path)) !== JSON.stringify(context)
+      || git('rev-parse', 'HEAD').stdout.trim() !== fix.head || git('rev-parse', 'HEAD^{tree}').stdout.trim() !== fix.tree || notClean()) {
+      releaseLock(lock, me);
+      die(held?.error ?? state?.error ?? 'post-fix ' + n + ': attempt or evidence changed while acquiring its lock');
+    }
+    if (state?.entries?.some(entry => entry.exitCode !== 0)) {
+      releaseLock(lock, me);
+      return; // Keep the complete failure on the normal fix route; it is not an interrupted attempt.
+    }
+    if (attempt?.state === 'running') fs.renameSync(dir, dir + '.interrupted-' + randomUUID());
+    fs.mkdirSync(dir, { recursive: true });
+    const value = { version: 1, state: 'running', context, owner: processIdentity(process.pid), supervisor: null };
+    activePostFixAttempt = { file: postFixAttemptFile(outDir, n), value };
+    savePostFixAttempt(activePostFixAttempt.file, value);
+    await checks(dir, 'post-fix');
+    value.state = 'complete';
+    savePostFixAttempt(activePostFixAttempt.file, value);
+    postFix(outDir, n);
+  } finally {
+    activePostFixAttempt = null;
+    releaseLock(lock, me);
+  }
 }
 
 async function fixRoute(outDir, raw) {

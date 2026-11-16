@@ -7,7 +7,7 @@ description: How to work in a dev-harness project. Covers task delivery, release
 
 ## Working in this project
 
-Load this skill before you start work and after a command refuses or a run blocks. After an update or lost context, `hb start --as <you>` shows your role and next step.
+Load this skill before you start work and after a command refuses or a run blocks. After an update or lost context, `hb start --as <you>` shows your role and next step. After activation, use `hb guide`.
 
 Words: the *ledger* is `hb/backlog`, holding tasks and their *receipts* (step records); a *gate* is a stage prerequisite; a *claim* holds a task for its builder; the *PO* approves READY; the *owner* accepts the result.
 
@@ -72,9 +72,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.158`.
-- Lock fingerprint: `96b28e4592764ea8db2d7d46808b0628c7bd3d64ce1f3e0f7c0c26ecb2e05524`.
-- Builder version: `0.12.158`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.159`.
+- Lock fingerprint: `307c9b30821479b9de04c36e0ad97166087cc920e374c849e5eac51cdb984ba6`.
+- Builder version: `0.12.159`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
@@ -87,9 +87,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `read-guard`: plugin, version local-672e9871c072, enabled.
 - `shell-guard`: plugin, version local-48ccaefb3070, disabled.
 - `policy`: policy, version local-70ef92123f39, enabled.
-- `backlog`: backlog, version local-8889fc702699, enabled.
-- `delivery`: plugin, version local-d081b9d532cd, enabled.
-- `workflows`: workflows, version local-92acbdaa72ba, enabled.
+- `backlog`: backlog, version local-8b60a26f8694, enabled.
+- `delivery`: plugin, version local-ffe1ff7e2657, enabled.
+- `workflows`: workflows, version local-ca00df15b0d4, enabled.
 
 ### Workflows
 

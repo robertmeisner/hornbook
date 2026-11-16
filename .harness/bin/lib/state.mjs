@@ -736,9 +736,10 @@ export function directGaps(task, valid, implementers = new Set()) {
   return gaps;
 }
 
-// An approving review: a review or code recheck with no material finding of its own and no verdict other than approve.
+// An approving review: a review or code recheck with no material finding and only approve (case-insensitive) or no verdict.
 export const approves = (r) => (r.type === 'review' || (r.type === 'recheck' && r.subject === 'code'))
-  && (r.verdict ?? 'approve') === 'approve' && !(r.findings ?? []).some((f) => MATERIAL.has(f.severity));
+  && (r.verdict == null || typeof r.verdict === 'string' && r.verdict.toLowerCase() === 'approve')
+  && !(r.findings ?? []).some((f) => MATERIAL.has(f.severity));
 
 function gitSha(model, ref) {
   return model.refs?.get(ref) ?? null;

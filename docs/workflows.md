@@ -98,6 +98,10 @@ When `workflow-models.yaml` or a model set gives a continued node another provid
 
 `hb run` checks each completed node against the `sessions` of the release the run itself was built with, named in its `provenance.json`, so a run on an earlier release keeps that release's rules. A continuation that fails is not replaced by a fresh start: Archon fails the node when its source has no session, for example because the source failed or was skipped.
 
+### Plugins in Claude steps
+
+Archon switches off every installed Claude plugin that a step does not name. A Claude prompt step of `harness-groom`, `harness-task` or `harness-adjudicate` therefore loads the plugins `archon.workflowPlugins` lists, through a `plugins:` line that `hb build` writes, and all other plugins are off in it. The default profile lists none, so a project opts in (this project lists `read-guard`). Codex steps, script steps and the `implement` loop step have no such line. See [Guards in workflow steps](guide.md#guards-in-workflow-steps) for the setting, the committed-and-pushed requirement, the trust that counts and what a step does when a listed plugin is missing.
+
 ### What `hb run` reports
 
 When a run ends, `hb run` prints a summary with these fields:

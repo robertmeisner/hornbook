@@ -235,15 +235,37 @@ export function stepLine(s) {
   return `${head}: shell ${c.shell}, rewritten ${c.rewritten}, piped ${c.piped} (rewritten part ${c.rewrittenPart}, of which partly ${c.partly}; raw ${c.raw}${align}), unmatched hook ${c.unmatchedHook}, skills ${c.skills.length ? c.skills.join(', ') : 'none'}${other}.`;
 }
 
-// The ref the release ledger is read on: origin's default branch, origin/main, the branch checked out here tracks, else
-// the only branch of origin that is fetched. `no git remote` means no origin at all.
-export function pushState(project, id) {
+// Share the current origin-base lookup between release status and workflow-plugin warnings.
+function originBase(project) {
   const refs = git(project, 'for-each-ref', '--format=%(refname)', 'refs/remotes/origin').stdout.split(/\r?\n/)
     .filter((r) => r && r !== 'refs/remotes/origin/HEAD').map((r) => r.slice('refs/remotes/'.length));
-  if (!refs.length && !git(project, 'remote', 'get-url', 'origin').ok) return 'no git remote: worktree runs need one (or --no-worktree)';
   const head = git(project, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD').stdout.trim();
   const upstream = git(project, 'rev-parse', '--abbrev-ref', '@{upstream}').stdout.trim();
   const base = [head, 'origin/main', upstream].find((r) => refs.includes(r)) ?? (refs.length === 1 ? refs[0] : '');
+  return { refs, base };
+}
+
+// Claude workflow steps name these plugins, and a worktree sees only what is on the base branch, so a folder that is
+// not committed and pushed makes the step fail instead of running unguarded. pushState reports a missing remote.
+export function workflowPluginWarnings(project, release) {
+  const listed = release.archon?.workflowPlugins ?? [];
+  const base = listed.length ? originBase(project).base : '';
+  if (!base) return [];
+  return listed.flatMap((id) => {
+    const dir = release.plugins.find((p) => p.id === id)?.dir;
+    if (!dir) return [];
+    const tree = git(project, 'ls-tree', '-r', '--name-only', base, '--', `.claude/skills/${dir}/`);
+    if (!tree.ok) return []; // a base ref that cannot be read is reported by pushState
+    return tree.stdout.trim() ? [] : [`workflow plugin ${id} is not on ${base}: commit and push .claude/skills/${dir}; Claude workflow steps run in worktrees made from ${base}, whose own .claude/skills Claude Code reads, and a step naming a plugin missing there fails with "Claude plugin not installed: ${id}"`];
+  });
+}
+
+
+// The ref the release ledger is read on: origin's default branch, origin/main, the branch checked out here tracks, else
+// the only branch of origin that is fetched. `no git remote` means no origin at all.
+export function pushState(project, id) {
+  const { refs, base } = originBase(project);
+  if (!refs.length && !git(project, 'remote', 'get-url', 'origin').ok) return 'no git remote: worktree runs need one (or --no-worktree)';
   if (!base) {
     if (!refs.length) return 'not pushed: origin is configured but none of its branches is fetched; run git fetch origin';
     const ledger = git(project, 'show', 'refs/remotes/origin/hb/backlog:hb.json');
@@ -643,6 +665,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
     return report;
   }
   const release = readJson(path.join(releasePath(project, active.release), 'release.json'));
+  report.warnings.push(...workflowPluginWarnings(project, release));
   const checks = readJson(path.join(releasePath(project, active.release), 'archon/harness/.shared/checks.json'), {});
   if (!Object.keys(checks).length) report.warnings.push(`set checks in ${manifestName(project)}`);
   // Where the workflow models come from, what else could be chosen, and the file that overrides it.

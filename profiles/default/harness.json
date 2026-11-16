@@ -6,7 +6,8 @@
     "provider": "codex",
     "model": "gpt-6.1-terra",
     "effort": "high",
-    "workflowSkills": ["hb-engineering", "ponytail", "hb-testing"]
+    "workflowSkills": ["hb-engineering", "ponytail", "hb-testing"],
+    "workflowPlugins": []
   },
   "improvement": { "retrospective": "blocked-only", "file_to": "split", "suggestions": "keep" },
   "checks": {},

@@ -39,6 +39,7 @@ nodes:
         - id: draft
           hb_resume: previous
           systemPrompt: {{policy}}
+          #hb-claude plugins: {{workflowPlugins}}
           #hb-claude skills: [hb-engineering, hb-guide]
           prompt: |
             {{skill-rules:hb-engineering}}
@@ -92,6 +93,7 @@ nodes:
           hb_fresh_twin: resume-route resume fresh
           mutates_checkout: false
           systemPrompt: {{policy}}
+          #hb-claude plugins: {{workflowPlugins}}
           output_format:
             type: object
             properties:
@@ -139,6 +141,7 @@ nodes:
           hb_fresh_twin: resume-route resume fresh
           mutates_checkout: false
           systemPrompt: {{policy}}
+          #hb-claude plugins: {{workflowPlugins}}
           output_format:
             type: object
             properties:
@@ -202,6 +205,7 @@ nodes:
           mutates_checkout: false
           hb_effort: medium
           systemPrompt: {{policy}}
+          #hb-claude plugins: {{workflowPlugins}}
           output_format:
             type: object
             properties:

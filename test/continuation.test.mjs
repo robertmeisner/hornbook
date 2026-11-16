@@ -109,6 +109,24 @@ test('a later passing source supersedes the old stop', () => {
   assert.equal(f.select(), null);
 });
 
+test('a missing journal distinguishes a known stopped run from a task never launched', () => {
+  const known = fixture();
+  fs.unlinkSync(path.join(known.project, '.harness/runs.jsonl'));
+  assert.equal(known.select().action, 'blocked');
+  assert.equal(known.select().run, run);
+  assert.doesNotMatch(known.select().nextAction, /harness-task|--resume/);
+  fs.writeFileSync(path.join(known.project, '.harness/runs.jsonl'), '');
+  assert.equal(known.select().action, 'blocked', 'an empty replacement journal does not erase the known stop');
+  const neverLaunched = fixture();
+  fs.unlinkSync(path.join(neverLaunched.project, '.harness/runs.jsonl'));
+  neverLaunched.input.decisions = [];
+  assert.equal(neverLaunched.select(), null);
+  const oldVersion = fixture();
+  fs.unlinkSync(path.join(oldVersion.project, '.harness/runs.jsonl'));
+  oldVersion.input.decisions = oldVersion.input.decisions.map((d) => ({ ...d, taskVersion: 'older' }));
+  assert.equal(oldVersion.select(), null);
+});
+
 test('two stopped sources of the same claim are ambiguous and a live continuation is waited for', () => {
   const f = fixture(), second = '00000000-0000-4000-8000-000000000002';
   const secondArtifacts = path.join(f.project, 'second');

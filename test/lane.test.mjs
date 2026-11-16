@@ -551,3 +551,49 @@ test('hb lane through the CLI: prep, check and land of one task run from the rel
   assert.match(hb(p, ['lane', 'status']).stdout, /^no lane/);
   assert.equal(hb(p, ['lane', 'land', '--as', COORD, '--recheck-as', 'claude:x']).status, 2);
 });
+
+
+test('DH-869 lane setup evidence controls checks, reuse and landing', () => {
+  const p = fixture(), before = originMain(p);
+  const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
+  const shared = path.join(p.project, '.harness/releases/test/archon/harness/.shared');
+  const marker = path.join(p.root, 'setup-count');
+  const setup = [process.execPath, '-e', `require('fs').appendFileSync(${JSON.stringify(marker)},'s');console.log("setup output")`];
+  fs.writeFileSync(path.join(shared, 'check-setup.json'), JSON.stringify(setup));
+  const first = laneCheck(p.project);
+  assert.equal(first.ok, true, first.lines.join('\n'));
+  assert.equal(fs.readFileSync(marker, 'utf8'), 's');
+  assert.equal(first.checks[0].setup.exitCode, 0);
+  const log = path.join(p.project, first.checks[0].setup.output);
+  assert.match(fs.readFileSync(log, 'utf8'), /setup output/);
+  assert.equal(laneCheck(p.project).reused, true);
+  assert.equal(fs.readFileSync(marker, 'utf8'), 's'); assert.equal(checksRun(p), 1);
+  fs.appendFileSync(log, 'corrupt');
+  assert.match(message(() => laneLand(p.project, { actor: COORD })), /retained log/);
+  assert.equal(originMain(p), before);
+  assert.equal(laneCheck(p.project).ok, true);
+  assert.equal(fs.readFileSync(marker, 'utf8'), 'ss'); assert.equal(checksRun(p), 2);
+  fs.writeFileSync(path.join(shared, 'check-setup.json'), JSON.stringify([...setup, 'changed']));
+  assert.equal(laneCheck(p.project).ok, true);
+  assert.equal(fs.readFileSync(marker, 'utf8'), 'sss'); assert.equal(checksRun(p), 3);
+  assert.equal(laneLand(p.project, { actor: COORD }).integrated, prep.head);
+  assert.deepEqual(receipts(p, 'DH-1', 'verify')[0].checks[0].setup.command, [...setup, 'changed']);
+});
+
+test('DH-869 lane setup failure and timeout retain output and prevent checks and landing', () => {
+  for (const [tag, code, timedOut] of [['failed', 'console.error("setup failed");process.exit(7)', false], ['timeout', 'setInterval(()=>{},1000)', true]]) {
+    const p = fixture(), before = originMain(p);
+    lanePrep(p.project, ['DH-1', 'DH-2']);
+    const shared = path.join(p.project, '.harness/releases/test/archon/harness/.shared');
+    fs.writeFileSync(path.join(shared, 'check-limit.json'), JSON.stringify({ seconds: 0.2 }));
+    fs.writeFileSync(path.join(shared, 'check-setup.json'), JSON.stringify([process.execPath, '-e', code]));
+    const result = laneCheck(p.project);
+    assert.equal(result.ok, false, tag);
+    assert.equal(checksRun(p), 0);
+    const lane = JSON.parse(fs.readFileSync(path.join(p.project, '.harness/integration/lane/current.json')));
+    assert.equal(lane.result.setup.timedOut, timedOut);
+    assert.ok(fs.existsSync(path.join(p.project, lane.result.setup.output)));
+    assert.match(message(() => laneLand(p.project, { actor: COORD })), /checks did not pass/);
+    untouched(p, before);
+  }
+});

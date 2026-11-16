@@ -164,3 +164,19 @@ test('a permission refused for want of an allow entry is retried, but once the e
   assert.equal(await refusal(check(p, run)), 'target-moved');
   assert.equal(verifies(p).length, 0);
 });
+
+
+test('DH-869 integration retains setup output, reuses intact proof and reruns after loss', async () => {
+  const checkSetup = [process.execPath, '-e', 'require("fs").appendFileSync(process.env.FAKE_CHECK_COUNTER+".setup","s");console.log("integration setup")'];
+  const p = fixture({ allow: null, checkSetup }), st = useArchon(p);
+  const marker = process.env.FAKE_CHECK_COUNTER + '.setup';
+  assert.equal(await refusal(integrate(p)), 'permission');
+  const j = journal(p, journalFiles(p)[0].replace('.json', ''));
+  assert.match(fs.readFileSync(path.join(p.project, j.hostSetup.output), 'utf8'), /integration setup/);
+  assert.deepEqual(j.hostChecks[0].setup, j.hostSetup);
+  assert.equal(await refusal(check(p, j.run)), 'permission');
+  assert.equal(st.checksRun(), 1); assert.equal(fs.readFileSync(marker, 'utf8'), 's');
+  fs.rmSync(path.join(p.project, j.hostSetup.output));
+  assert.equal(await refusal(check(p, j.run)), 'permission');
+  assert.equal(st.checksRun(), 2); assert.equal(fs.readFileSync(marker, 'utf8'), 'ss');
+});

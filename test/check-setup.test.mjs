@@ -88,3 +88,18 @@ test('implement and fix prompts describe setup and evidence', () => {
     'Setup evidence for post-fix is in $ARTIFACTS_DIR/post-fix/<round>/check-setup.json and $ARTIFACTS_DIR/post-fix/<round>/check-setup.log.',
   ]) assert.equal(yaml.split(text).length, 2, text);
 });
+
+
+// Fresh-worktree project-check inventory; rows point at executable behavior coverage.
+test('DH-869 fresh-worktree setup context inventory remains complete', () => {
+  const inventory = [
+    ['task and post-fix checks', 'test/check-setup.test.mjs', 'setup runs before checks, baseline setup and reuse'],
+    ['implementation baseline', 'test/check-setup.test.mjs', 'missing setup logs force a refresh'],
+    ['groom and sibling reuse', 'test/groom-baseline.test.mjs', 'DH-869 groom setup precedes baseline setup'],
+    ['integration host and reuse', 'test/integrate-pins.test.mjs', 'DH-869 integration retains setup output'],
+    ['lane host and reuse', 'test/lane.test.mjs', 'DH-869 lane setup evidence controls'],
+    ['integration/lane to groom', 'test/groom-baseline.test.mjs', 'DH-869 integration and lane setup copies'],
+  ];
+  assert.equal(inventory.length, 6);
+  for (const [context, file, behavior] of inventory) assert.ok(fs.readFileSync(path.join(root, file), 'utf8').includes(behavior), context);
+});

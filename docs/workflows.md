@@ -328,6 +328,9 @@ flowchart TD
 | `integrity` | gate | Runs even when an earlier node failed, so an unsettled run still proves what it recorded. Checks the harness files again, that the run did not change `backlog/` since its baseline, and that the worktree has no uncommitted files. |
 | `final-gate` | gate | Runs after `integrity`, even when an earlier node failed. Checks that the last round settled. |
 
+Fresh groom baselines first run optional `checkSetup`, then the tier's baseline setup and project checks, under the same check limit. `groom-baseline/results.json` records setup command, outcome, timing and digest; `groom-baseline/check-setup.log` retains output. Failed or timed-out setup blocks grooming before later commands. Reuse from a groom, sibling, integration or lane requires matching setup configuration and successful intact setup output, copied into the consuming groom.
+
+
 The size counts the title line, Description, Scope, Excluded, paths, permissions, environment, dependencies, Acceptance Criteria, Definition of Done and Implementation Plan, with their labels and list numbering. Other fields, Open Questions and Notes do not count.
 
 A round settles when its synthesis and both reviewers report no blocker finding, a reviewer of the round named every finding its `open.json` lists as resolved, and the round's proposal and split drafts are within the size budget. The size is measured from the files in `rounds/<n>/`, so a `SIZE` finding itself never decides it. A fixed task's round never settles while it holds split drafts.
@@ -776,6 +779,8 @@ After the run settles, on a plain `hb run` as on `hb run --check`, and also for 
 ### Recovery
 
 `hb run --check <run-id> --as <launch actor>` repeats every step above, so it re-reads every pin and runs the checks again unless it holds a pass of the same candidate (below). It retries `lock-held`, `ledger-unreadable`, `range-differs`, an interruption before the push, and `check-failed` or `permission` only when their cause is outside the code, because the retry runs the same candidate and the same permission read at the pinned target. A code fix, or an allow entry committed to the target, moves the pin, so the retry refuses `target-moved` and a new launch is needed. It refuses for good a moved target, changed task facts or release, and a wrong candidate. A process killed while holding the lock leaves the lock file; the next finish on this machine takes it over once that process has gone.
+
+Lane and integration host checks run optional `checkSetup` before project checks using the existing bounded setup supervisor. Setup records and raw logs remain under `.harness/integration/host-checks/<run-or-lane>/`, including failures and timeouts. A failed or timed-out setup prevents checks and landing; a successful setup proof is retained with each check and verify receipt. Host reuse validates setup argv, execution contract and retained output digest before reusing the checks.
 
 The ledger's range check runs before the checks, so a candidate that needs a recheck is refused with `range-differs`, naming the candidate, before the suite is spent on it. A retry reuses the passed checks the journal holds for the same candidate, release and check commands when each retained output under `.harness/integration/host-checks/<run>/` still matches its recorded hash; a failed check, or a missing or altered output, runs the checks again.
 

@@ -418,6 +418,19 @@ function ledgerVerifyReceipt(project, task, run) {
 function keptChecks(project, run, supply, contract) {
   const list = Object.entries(contract.checks);
   if (!Array.isArray(supply) || supply.length !== list.length) return null;
+  let checkSetup = null;
+  if (contract.checkSetup) {
+    const setup = supply[0]?.setup;
+    if (!setup || JSON.stringify(setup.command) !== JSON.stringify(contract.checkSetup) || setup.candidate !== contract.baseline
+      || setup.exitCode !== 0 || setup.timedOut || setup.cleanupConfirmed !== true
+      || !Number.isInteger(setup.durationMs) || setup.durationMs < 0 || setup.durationMs > contract.execution.limitSeconds * 1000
+      || !['node', 'platform', 'arch', 'limitSeconds'].every(k => setup.execution?.[k] === contract.execution[k])
+      || typeof setup.output !== 'string' || !new RegExp(`^\\.harness/integration/host-checks/${run}/[0-9a-f]{32}\\.log$`).test(setup.output)
+      || supply.some(c => JSON.stringify(c.setup) !== JSON.stringify(setup))) return null;
+    const file = path.resolve(project, setup.output);
+    if (!logEvidence(file) || sha256(fs.readFileSync(file)) !== setup.outputSha256) return null;
+    checkSetup = { command: setup.command, exitCode: 0, timedOut: false, durationMs: setup.durationMs, log: 'check-setup.log', sha256: setup.outputSha256, logFile: file };
+  } else if (supply.some(c => c.setup)) return null;
   const checks = [];
   for (const [i, [checkName, command]] of list.entries()) {
     const h = supply[i];
@@ -431,7 +444,7 @@ function keptChecks(project, run, supply, contract) {
     if (sha256(bytes) !== h.outputSha256) return null;
     checks.push({ name: checkName, exitCode: 0, timedOut: false, log: `${sha256(checkName).slice(0, 16)}.log`, sha256: sha256(bytes), durationMs: h.durationMs, logFile: file });
   }
-  return checks;
+  return { checks, checkSetup };
 }
 
 // The host checks of a finished integration whose updated candidate is now the baseline (DH-678). The journal is an
@@ -450,7 +463,7 @@ function integrationEvidence(project, contract, baseline) {
       if (!checks) continue;
       const receipt = ledgerVerifyReceipt(project, j.task, j.run);
       if (!receipt || receipt.integrated !== baseline || JSON.stringify(receipt.checks) !== JSON.stringify(j.hostChecks)) continue;
-      return { run: j.run, checks };
+      return { run: j.run, ...checks };
     } catch { /* an unreadable journal is not evidence */ }
   }
   return null;
@@ -474,7 +487,7 @@ function laneEvidence(project, contract, baseline) {
         const receipt = ledgerVerifyReceipt(project, s.task, id);
         return receipt && receipt.integrated === baseline && JSON.stringify(receipt.checks) === JSON.stringify(r.records);
       });
-      if (held) return { run: id, checks };
+      if (held) return { run: id, ...checks };
     } catch { /* an unreadable lane record is not evidence */ }
   }
   return null;
@@ -625,14 +638,22 @@ async function groomBaseline(outDir) {
   const tiers = tierConfig(), config = tiers ? tiers.quick : selectedChecks(tiers, 'full');
   const budget = fs.existsSync(`${SHARED}/test-budget.json`) ? readJson(`${SHARED}/test-budget.json`) : {};
   const seconds = checkLimit(budget);
-  const contract = { project: fs.realpathSync(runs), checks: config, tiers, execution: executionOf(seconds), release: provenance.release, baseline, ...(tiers && { tier: 'quick' }) };
+  const checkSetup = fs.existsSync(`${SHARED}/check-setup.json`) ? readJson(`${SHARED}/check-setup.json`) : null;
+  if (checkSetup !== null && !(Array.isArray(checkSetup) && checkSetup.length && checkSetup.every(x => typeof x === 'string' && x.trim()))) die('malformed checkSetup');
+  const contract = { project: fs.realpathSync(runs), checks: config, tiers, execution: executionOf(seconds), release: provenance.release, baseline, ...(tiers && { tier: 'quick' }), ...(checkSetup && { checkSetup }) };
   const hostContract = tiers ? { ...contract, checks: tiers.full, tier: 'full' } : contract;
   const dir = path.join(root, 'groom-baseline');
   fs.mkdirSync(dir, { recursive: true });
   const hash = (f) => sha256(fs.readFileSync(f));
   const manifestFile = path.join(dir, 'results.json');
   // A complete passing list in the configured order, whose logs (and setup log) in dir still match their hashes.
-  const validChecks = (result, dir) => Array.isArray(result.checks) && result.checks.length === Object.keys(config).length
+  const validSetup = (result, dir) => checkSetup
+    ? result.checkSetup?.exitCode === 0 && !result.checkSetup.timedOut
+      && JSON.stringify(result.checkSetup.command) === JSON.stringify(checkSetup)
+      && Number.isInteger(result.checkSetup.durationMs) && result.checkSetup.durationMs >= 0 && result.checkSetup.durationMs <= seconds * 1000
+      && result.checkSetup.log === 'check-setup.log' && hash(path.join(dir, 'check-setup.log')) === result.checkSetup.sha256
+    : !result.checkSetup;
+  const validChecks = (result, dir) => validSetup(result, dir) && Array.isArray(result.checks) && result.checks.length === Object.keys(config).length
     && result.checks.every((x, i) => x.name === Object.keys(config)[i] && typeof x.log === 'string' && /^[a-f0-9]{16}\.log$/.test(x.log) && hash(path.join(dir, x.log)) === x.sha256 && x.exitCode === 0 && !x.timedOut)
     && (result.setup ? result.setup.exitCode === 0 && hash(path.join(dir, 'setup.log')) === result.setup.sha256 : true) && !!tiers?.baselineSetup === !!result.setup;
   // A baseline-check node that completed and passed is evidence whatever the run's final status or verdict (DH-678);
@@ -668,25 +689,28 @@ async function groomBaseline(outDir) {
     };
     for (const entry of reused.result.checks) fs.copyFileSync(path.join(reused.runDir, 'groom-baseline', entry.log), path.join(dir, entry.log));
     if (result.setup) fs.copyFileSync(path.join(reused.runDir, 'groom-baseline/setup.log'), path.join(dir, 'setup.log'));
+    if (result.checkSetup) fs.copyFileSync(path.join(reused.runDir, 'groom-baseline/check-setup.log'), path.join(dir, 'check-setup.log'));
   } else if (integration || lane) {
     const [source, host] = integration ? ['integration', integration] : ['lane', lane];
     result = {
       contract: hostContract,
       checks: host.checks.map(({ logFile, ...x }) => ({ ...x, origin: { source, run: host.run } })),
-      setup: null, reusedFrom: host.run, reusedSource: source,
+      setup: null, checkSetup: host.checkSetup ? (({ logFile, ...proof }) => proof)(host.checkSetup) : null, reusedFrom: host.run, reusedSource: source,
     };
     for (const entry of host.checks) fs.copyFileSync(entry.logFile, path.join(dir, entry.log));
+    if (host.checkSetup) fs.copyFileSync(host.checkSetup.logFile, path.join(dir, 'check-setup.log'));
   } else if (handoff.sibling) {
     const { result: shared, dir: from } = handoff.sibling;
     result = {
       contract,
       checks: shared.checks.map((x) => ({ ...x, origin: { source: 'sibling', run: shared.run } })),
-      setup: shared.setup, reusedFrom: shared.run, reusedSource: 'sibling',
+      setup: shared.setup, checkSetup: shared.checkSetup, reusedFrom: shared.run, reusedSource: 'sibling',
     };
     for (const entry of shared.checks) fs.copyFileSync(path.join(from, entry.log), path.join(dir, entry.log));
     if (result.setup) fs.copyFileSync(path.join(from, 'setup.log'), path.join(dir, 'setup.log'));
+    if (result.checkSetup) fs.copyFileSync(path.join(from, 'check-setup.log'), path.join(dir, 'check-setup.log'));
   } else {
-    result = { contract, checks: [], setup: null };
+    result = { contract, checks: [], setup: null, checkSetup: null };
     const temp = baselineTemp('hb-groom-baseline-', root);
     const worktree = path.join(temp, 'checkout');
     let added = false;
@@ -695,6 +719,13 @@ async function groomBaseline(outDir) {
       if (!provenance.release || !/^[a-f0-9]{40,64}$/.test(baseline)) throw new Error('baseline or release unavailable');
       if (git('worktree', 'add', '--detach', worktree, baseline).status !== 0) throw new Error('cannot create baseline worktree');
       added = true; baselineWorktree = { worktree, temp };
+      if (checkSetup) {
+        const t = performance.now();
+        const setup = await runCheck('groom-check-setup', checkSetup, process.env, seconds, { cwd: worktree });
+        const file = path.join(dir, 'check-setup.log'); fs.writeFileSync(file, `${setup.stdout}${setup.stderr}`);
+        result.checkSetup = { command: checkSetup, exitCode: setup.status, timedOut: setup.timedOut, durationMs: Math.round(performance.now() - t), log: 'check-setup.log', sha256: hash(file) };
+        if (setup.status !== 0 || setup.timedOut) throw new Error('check setup failed or timed out');
+      }
       if (tiers?.baselineSetup) {
         const setup = await runCheck('groom-setup', tiers.baselineSetup, process.env, seconds, { cwd: worktree });
         const file = path.join(dir, 'setup.log'); fs.writeFileSync(file, `${setup.stdout}${setup.stderr}`);
@@ -735,7 +766,8 @@ async function groomBaseline(outDir) {
           if (!result.error && validChecks(result, dir)) handoff.lock.publish((tmp) => {
             for (const entry of result.checks) fs.copyFileSync(path.join(dir, entry.log), path.join(tmp, entry.log));
             if (result.setup) fs.copyFileSync(path.join(dir, 'setup.log'), path.join(tmp, 'setup.log'));
-            fs.writeFileSync(path.join(tmp, 'result.json'), JSON.stringify({ run: runIdOf(root), contract, publishedAt: new Date().toISOString(), checks: result.checks, setup: result.setup }));
+            if (result.checkSetup) fs.copyFileSync(path.join(dir, 'check-setup.log'), path.join(tmp, 'check-setup.log'));
+            fs.writeFileSync(path.join(tmp, 'result.json'), JSON.stringify({ run: runIdOf(root), contract, publishedAt: new Date().toISOString(), checks: result.checks, setup: result.setup, checkSetup: result.checkSetup }));
           });
         } catch (e) { console.error(`groom baseline: the result could not be shared (${e.message})`); }
         finally { handoff.lock.release(); groomLock = null; }

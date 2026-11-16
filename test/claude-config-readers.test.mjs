@@ -230,7 +230,22 @@ test('the login command quotes a folder for the shell', () => {
     assert.equal(claudeLoginCommand('/home/me/$work', 'linux'), "CLAUDE_CONFIG_DIR='/home/me/$work' claude auth login");
     assert.equal(claudeLoginCommand('/home/me/work', 'linux'), 'CLAUDE_CONFIG_DIR=/home/me/work claude auth login');
   }
-  assert.equal(claudeLoginCommand('C:\\Users\\me\\my work', 'win32'), 'CLAUDE_CONFIG_DIR="C:\\\\Users\\\\me\\\\my work" claude auth login');
+  assert.equal(claudeLoginCommand('C:\\Users\\me\\my work', 'win32'), String.raw`CLAUDE_CONFIG_DIR='C:\Users\me\my work' claude auth login`);
+});
+
+test('Windows login folder is a literal shell word in Git Bash', () => {
+  const dollar = 'C:/hb/$DH795_QUOTE';
+  assert.equal(shellFolder(dollar, 'win32'), "'C:/hb/$DH795_QUOTE'");
+  assert.equal(claudeLoginCommand(dollar, 'win32'), "CLAUDE_CONFIG_DIR='C:/hb/$DH795_QUOTE' claude auth login");
+  if (process.platform !== 'win32') {
+    // Git Bash follows Bash quoting. Exercise win32 output in a POSIX shell without claiming a native Windows run.
+    for (const folder of [dollar, String.raw`C:\Users\me\my work`, "C:/hb/it's $DH795_QUOTE `printf wrong`"]) {
+      const actual = execFileSync('sh', ['-c', `printf %s ${shellFolder(folder, 'win32')}`], {
+        encoding: 'utf8', windowsHide: true, env: { ...process.env, DH795_QUOTE: 'expanded' },
+      });
+      assert.equal(actual, folder);
+    }
+  }
 });
 
 test('the doctor RTK row says the folder is unusable, not that the hook is missing', () => {

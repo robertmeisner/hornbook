@@ -40,7 +40,7 @@ nodes:
           hb_resume: previous
           systemPrompt: {{policy}}
           #hb-claude plugins: {{workflowPlugins}}
-          #hb-claude skills: [hb-engineering, hb-guide]
+          #hb-claude skills: [hb-guide]
           prompt: |
             {{skill-rules:hb-engineering}}
 

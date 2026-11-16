@@ -144,11 +144,33 @@ test('skill list naming detects whole names in prompt forms', () => {
   assert.deepEqual(missingSkills('workflow', 'step', '  skills: [ponytail]\n  use hb-engineeringer'), []);
 });
 
+// Archon loads a Claude step's skills only from the project's and the user's skill folders, never from inside a plugin, and
+// `archon validate` refuses a node that names another one (DH-880). The release says which skills it installs for Claude.
+test('a skills line on a Claude node names only skills the release installs for Claude as folders of their own', () => {
+  let checked = 0;
+  for (const [set, build] of Object.entries(builds)) {
+    const installed = JSON.parse(fs.readFileSync(path.join(build.dir, 'release.json'), 'utf8')).skills;
+    for (const w of WORKFLOWS) {
+      for (const [id, text] of Object.entries(nodesOf(yamlOf(build.dir, w)))) {
+        if (providerOf(text) !== 'claude') continue;
+        for (const name of skillsLine(text) ?? []) {
+          checked++;
+          assert.ok(installed[name]?.surfaces?.includes('claude'), `${set} ${w} ${id} names ${name}, which the release does not install as a Claude skill folder`);
+        }
+      }
+    }
+  }
+  assert.ok(checked > 0, 'some node on Claude has a skills line');
+  // The draft still gets the engineering rules: they are in its prompt.
+  const draft = nodesOf(yamlOf(builds['claude-only'].dir, 'harness-groom'))['draft-r1'];
+  assert.ok(contains(draft, bodies['hb-engineering']), 'the draft prompt holds the hb-engineering rules');
+});
+
 test('AC 3: no node mapped to Codex has a skills line', () => {
   const claude = builds['claude-only'];
   for (const [workflow, ids] of Object.entries({ 'harness-groom': ['draft-r1', 'draft-r2', 'draft-r3'] })) {
     const nodes = nodesOf(yamlOf(claude.dir, workflow));
-    for (const id of ids) assert.deepEqual(skillsLine(nodes[id]), ['hb-engineering', 'hb-guide'], `${workflow} ${id}`);
+    for (const id of ids) assert.deepEqual(skillsLine(nodes[id]), ['hb-guide'], `${workflow} ${id}`);
     for (const [id, text] of Object.entries(nodes)) if (id.startsWith('review-')) assert.equal(skillsLine(text), null, `${workflow} ${id}`);
   }
   for (const [set, build] of Object.entries(builds)) {

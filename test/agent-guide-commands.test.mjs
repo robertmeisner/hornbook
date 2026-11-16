@@ -39,6 +39,10 @@ test('the README route runs git init before hb init, and the first commit works 
   const step = readme.split('\n').find((l) => l.startsWith('   - `git init` unless'));
   assert.ok(step && step.indexOf('`git init`') < step.indexOf('`hb init`') && /refuses outside a git work tree/.test(step));
   assert.match(readme, /git commit -m "First commit"\s+# in an empty folder, create a file first/);
+  const start = readme.split('## Start here')[1].split('## ')[0];
+  const add = readme.split('## Add it to a project')[1].split('## ')[0];
+  assert.match(start, /`git push --set-upstream origin HEAD`/);
+  assert.match(add, /^git push --set-upstream origin HEAD$/m);
 });
 
 test('the README per-project install names the git form and says to read package.json before git add -A', () => {

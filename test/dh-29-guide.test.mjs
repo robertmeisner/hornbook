@@ -109,7 +109,7 @@ test('AC2: SKILL.md has front matter naming the skill, a load-when description, 
   assert.ok(close > 1, 'front matter closes with ---');
   assert.ok(lines.slice(1, close).includes('name: hb-guide'));
   assert.match(lines.slice(1, close).join('\n'), /^description: .*\b(load|Load)\b/m);
-  assert.ok(Buffer.byteLength(skill) <= 20500, `SKILL.md is ${Buffer.byteLength(skill)} bytes`);
+  assert.ok(Buffer.byteLength(skill) <= 20000, `SKILL.md is ${Buffer.byteLength(skill)} bytes`);
   assert.match(skill, /guide\.md/);
   assert.match(skill, /full user guide/);
   assert.match(skill, /source document/);
@@ -122,7 +122,7 @@ test('AC2: the map with every shipped workflow stays under the size limit', asyn
   const ds = { ds: skillsComponent(path.join(tmp, `skills-${++n}`)) };
   const release = await buildRelease(guideProject({ include: ['.shared', 'harness-adjudicate', 'harness-groom', 'harness-selftest', 'harness-task'], extra: ds }));
   const bytes = Buffer.byteLength(skillOf(release));
-  assert.ok(bytes <= 20500, `SKILL.md is ${bytes} bytes with every shipped workflow`);
+  assert.ok(bytes <= 20000, `SKILL.md is ${bytes} bytes with every shipped workflow`);
   assert.equal(Object.keys(releaseOf(release).gates).length, 4);
 });
 

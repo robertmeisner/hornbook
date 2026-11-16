@@ -1,15 +1,15 @@
 ---
 name: hb-guide
-description: How to work in a project that uses the dev-harness. Covers a task's route from idea to done, this installation's release, workflows, checks, hb commands and roles, and recovery. Load it before starting work in this project, and again when a command refuses or a run blocks.
+description: How to work in a dev-harness project. Covers task delivery, release, workflows, checks, commands, roles and recovery. Load before work and after a refusal or blocked run.
 ---
 
 # Working in a dev-harness project
 
 ## Working in this project
 
-Load this skill before you start work and when a command refuses or a run blocks. If you are unsure what you know about this project's harness (after an hb update, after a lost context), run `hb start --as <you>`: it shows your role and your next step again.
+Load this skill before you start work and after a command refuses or a run blocks. After an update or lost context, `hb start --as <you>` shows your role and next step.
 
-Words: the *ledger* is the `hb/backlog` branch holding every task and its *receipts*, one record per step; a *gate* is what a stage needs before the next; a *claim* holds one task for its builder; the *PO* (product owner) approves a task as READY, its *owner* accepts the result.
+Words: the *ledger* is `hb/backlog`, holding tasks and their *receipts* (step records); a *gate* is a stage prerequisite; a *claim* holds a task for its builder; the *PO* approves READY; the *owner* accepts the result.
 
 | Role | Decides | Who may hold it |
 | --- | --- | --- |

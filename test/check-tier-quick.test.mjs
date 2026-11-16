@@ -114,3 +114,13 @@ test('a copy of the runner without the reporter file runs without results and do
   assert.match(r.stdout, /# pass 2|ℹ pass 2/);
   assert.equal(fs.existsSync(results), false);
 });
+
+test('a whole-suite failing quick scan stops before other tests and leaves results unavailable', () => {
+  const dir = fixture({ [SCANS[0]]: false, 'test/not-scan.test.mjs': true });
+  const results = path.join(dir, 'results.json');
+  const r = run(dir, { HB_TEST_RESULTS: results });
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /npm test stopped: a quick scan of the source failed/);
+  assert.deepEqual(r.ran, [path.basename(SCANS[0])], 'the remaining suite did not run');
+  assert.equal(fs.existsSync(results), false, 'an early scan has no per-file baseline evidence');
+});

@@ -1428,6 +1428,7 @@ function saveReview(outDir, raw, contract = 'legacy') {
   if (fs.existsSync(file(n))) {
     const saved = readJson(file(n));
     if (n < 2 || JSON.stringify(saved) !== JSON.stringify(review)) die(`round: review ${n} is already saved with different evidence`);
+    if (!fs.existsSync(postFixAttemptFile(outDir, n - 1))) die(`round: review ${n} is already saved`);
     replayPostFix(outDir, n - 1);
     return console.log(`review ${n}: reusing the identical saved review`);
   }

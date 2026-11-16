@@ -197,3 +197,54 @@ test('DH-869 supervised setup duration is diagnostic while outcome and intact pr
   fs.appendFileSync(log, 'altered'); assert.equal(valid(setup), false);
   fs.rmSync(log); assert.equal(valid(setup), false);
 });
+
+
+test('DH-870 controlled checks, reuse and baseline records keep their literal bytes', (t) => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-record-bytes-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const repo = path.join(dir, 'repo'), out = path.join(dir, 'out'), shared = path.join(repo, '.archon/workflows/harness/.shared');
+  fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
+  const preload = path.join(dir, 'inputs.cjs'), uuid = '00000000-0000-4000-8000-000000000001';
+  fs.writeFileSync(preload, 'if(process.argv[1]===' + JSON.stringify(gate) + '&&process.argv[2]!=="check-supervisor"){Object.defineProperty(globalThis,"performance",{value:{now:()=>0}});require("node:os").loadavg=()=>[7,0,0];require("node:crypto").randomUUID=()=>"' + uuid + '";require("node:module").syncBuiltinESMExports();}');
+  const env = { ...process.env, HB_HEAVY_CHECKS: '0', NODE_OPTIONS: [process.env.NODE_OPTIONS, '--require=' + JSON.stringify(preload)].filter(Boolean).join(' ') };
+  const run = (cmd, args) => spawnSync(cmd, args, { cwd: repo, env, encoding: 'utf8', windowsHide: true });
+  const git = (...args) => { const r = run('git', args); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  git('init', '-q'); fs.writeFileSync(path.join(repo, '.git/info/exclude'), '.archon/\n');
+  const order = path.join(dir, 'order'), fail = path.join(dir, 'fail');
+  fs.writeFileSync(path.join(repo, 'setup.cjs'), 'require("fs").appendFileSync(' + JSON.stringify(order) + ',"s");process.stdout.write("setup\\n")');
+  fs.writeFileSync(path.join(repo, 'check.cjs'), 'const fs=require("fs");fs.appendFileSync(' + JSON.stringify(order) + ',"c");process.stdout.write("check\\n");if(process.env.HB_TEST_RESULTS)fs.writeFileSync(process.env.HB_TEST_RESULTS,"[]");if(process.cwd()===' + JSON.stringify(repo) + '&&fs.existsSync(' + JSON.stringify(fail) + '))process.exit(1)');
+  git('add', 'setup.cjs', 'check.cjs'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base');
+  const head = git('rev-parse', 'HEAD'), tree = git('rev-parse', 'HEAD^{tree}');
+  const setup = ['node', 'setup.cjs'], command = 'node check.cjs';
+  const tiers = { quick: { q: command }, full: { f: command }, singleTest: ['node', '{test}'], baselineSetup: ['node', '-e', 'process.stdout.write("baseline\\n")'] };
+  json(path.join(out, 'provenance.json'), { claimBaseline: head });
+  json(path.join(shared, 'identity.json'), { release: 'r' }); json(path.join(shared, 'check-tiers.json'), tiers);
+  json(path.join(shared, 'check-setup.json'), setup); json(path.join(shared, 'check-limit.json'), { seconds: 10 });
+  const check = (...args) => run(process.execPath, [gate, 'checks', out, ...args]);
+  const execution = { node: process.version, platform: process.platform, arch: process.arch, limitSeconds: 10 };
+  const key = sha256(JSON.stringify([tree, { tier: 'full', contract: tiers }, 'r'])).slice(0, 32);
+  const stem = sha256('f').slice(0, 16), log = path.join(out, 'check-f.log'), results = path.join(out, 'test-results-' + stem + '.json');
+  const expected = { name: 'f', command, exitCode: 0, log, head, tree, key, step: 'verify', reused: false, execution, durationMs: 0, loadAverage: 7, slowCheck: false, slowFiles: [], testConcurrency: null, testResults: results, testEvidenceAvailable: true };
+  const raw = file => fs.readFileSync(file, 'utf8');
+  assert.equal(check('verify').status, 0);
+  assert.equal(raw(path.join(out, 'checks.json')), JSON.stringify([expected], null, 2));
+  assert.equal(raw(path.join(out, 'check-setup.json')), JSON.stringify({ command: setup, exitCode: 0, timedOut: false, durationMs: 0, log: path.join(out, 'check-setup.log') }, null, 2));
+  assert.equal(raw(log), 'check\n'); assert.equal(raw(path.join(out, 'check-setup.log')), 'setup\n');
+  assert.equal(check('verify', '--reuse').status, 0);
+  assert.equal(raw(path.join(out, 'checks.json')), JSON.stringify([{ ...expected, reused: true }], null, 2));
+  assert.equal(raw(order), 'sc');
+  fs.writeFileSync(fail, '');
+  const failed = check('verify'); assert.equal(failed.status, 1, failed.stderr);
+  assert.equal(raw(path.join(out, 'checks.json')), JSON.stringify([{ ...expected, exitCode: 1, log: log + '.' + uuid }], null, 2));
+  assert.equal(raw(log), 'check\n'); assert.equal(raw(log + '.' + uuid), 'check\n');
+  const baseDir = path.join(out, 'baseline');
+  const baseline = {
+    key: sha256(JSON.stringify([head, tiers, 'r'])), baseline: head, complete: true,
+    checks: [{ name: 'f', exitCode: 0, timedOut: false, results: path.join(baseDir, stem + '.json'), log: path.join(baseDir, stem + '.log'), durationMs: 0, loadAverage: 7 }],
+    reason: null,
+    checkSetup: { command: setup, exitCode: 0, timedOut: false, log: path.join(baseDir, 'check-setup.log') },
+    setup: { exitCode: 0, timedOut: false, log: path.join(baseDir, 'setup.log') },
+  };
+  assert.equal(raw(path.join(baseDir, 'results.json')), JSON.stringify(baseline, null, 2));
+  for (const [file, bytes] of [[stem + '.log', 'check\n'], ['check-setup.log', 'setup\n'], ['setup.log', 'baseline\n'], [stem + '.json', '[]']]) assert.equal(raw(path.join(baseDir, file)), bytes);
+});

@@ -810,3 +810,62 @@ test('DH-869 integration and lane setup copies survive a groom reuse chain', () 
     }
   } finally { clearIntegration(); }
 });
+
+
+test('DH-870 controlled groom and all adoption records keep literal bytes', async () => {
+  const preload = path.join(tmp, 'record-inputs.cjs');
+  fs.writeFileSync(preload, 'if(process.argv[1]===' + JSON.stringify(gate) + '&&process.argv[2]!=="check-supervisor"){Object.defineProperty(globalThis,"performance",{value:{now:()=>0}});require("node:os").loadavg=()=>[7,0,0];require("node:module").syncBuiltinESMExports();}');
+  const env = { HB_HEAVY_CHECKS: '0', NODE_OPTIONS: [process.env.NODE_OPTIONS, '--require=' + JSON.stringify(preload)].filter(Boolean).join(' ') };
+  const argv = text => [process.execPath, '-e', 'process.stdout.write(' + JSON.stringify(text) + ')'];
+  const checkSetup = argv('setup\n'), config = { bytes: argv('check\n') };
+  const tiers = { quick: config, full: config, singleTest: ['node', '{test}'], baselineSetup: argv('baseline\n') };
+  const options = { release: 'literal-groom', seconds: 30, tiers, checkSetup };
+  const digest = text => createHash('sha256').update(text).digest('hex');
+  const contract = { project: fs.realpathSync(runs), checks: config, tiers, execution: execution(), release: options.release, baseline, tier: 'quick', checkSetup };
+  const entry = { name: 'bytes', exitCode: 0, timedOut: false, log: digest('bytes').slice(0, 16) + '.log', sha256: digest('check\n'), durationMs: 0, loadAverage: null };
+  const setupProof = { command: checkSetup, exitCode: 0, timedOut: false, durationMs: 0, log: 'check-setup.log', sha256: digest('setup\n') };
+  const fresh = { contract, checks: [entry], setup: { exitCode: 0, timedOut: false, sha256: digest('baseline\n') }, checkSetup: setupProof, repair: null, red: [] };
+  const runControlled = opts => {
+    const r = prepare(config, opts);
+    const proc = spawnSync(process.execPath, [gate, 'groom-baseline', r.art], { cwd: repo, encoding: 'utf8', env: groomEnv(r.id, env), windowsHide: true });
+    assert.equal(proc.status, 0, proc.stderr);
+    return { ...r, proc, result: json(r.file) };
+  };
+  const assertBytes = (r, expected) => {
+    assert.equal(fs.readFileSync(r.file, 'utf8'), JSON.stringify(expected, null, 2) + '\n');
+    assert.equal(fs.readFileSync(path.join(r.art, 'groom-baseline', entry.log), 'utf8'), 'check\n');
+    assert.equal(fs.readFileSync(path.join(r.art, 'groom-baseline/check-setup.log'), 'utf8'), 'setup\n');
+  };
+  const first = runControlled(options); assertBytes(first, fresh); record(first);
+  const next = runControlled(options);
+  assertBytes(next, { ...fresh, checks: [{ ...entry, origin: { source: 'groom', run: first.id } }], reusedFrom: first.id, reusedSource: 'groom' });
+  const siblingOptions = { ...options, release: 'literal-sibling', env };
+  const one = await groom(config, siblingOptions), two = await groom(config, siblingOptions);
+  assert.equal(one.proc.status, 0, one.proc.stderr); assert.equal(two.proc.status, 0, two.proc.stderr);
+  const sibling = { contract: { ...contract, release: siblingOptions.release }, checks: [{ ...entry, origin: { source: 'sibling', run: one.id } }], setup: fresh.setup, checkSetup: setupProof, reusedFrom: one.id, reusedSource: 'sibling', repair: null, red: [] };
+  assertBytes(two, sibling);
+  clearIntegration();
+  try {
+    for (const source of ['integration', 'lane']) {
+      clearIntegration();
+      const hostConfig = { bytes: [...config.bytes, source] }, release = 'literal-host-' + source;
+      const j = integrationJournal({ checks: hostConfig, release, execution: execution() });
+      if (source === 'integration') saveLedger(receiptOf(j));
+      else {
+        fs.rmSync(journalFile(j.run));
+        write(path.join(integrationDir, 'lane', j.run, 'lane.json'), { v: 1, id: j.run, steps: [{ task: j.task }], result: { head: baseline, release, checks: hostConfig, records: j.hostChecks }, outcome: 'landed' });
+        saveLedger(receiptOf(j));
+      }
+      const r = prepare(hostConfig, { release, seconds: 30 });
+      const proc = spawnSync(process.execPath, [gate, 'groom-baseline', r.art], { cwd: repo, encoding: 'utf8', env: groomEnv(r.id, env), windowsHide: true });
+      assert.equal(proc.status, 0, proc.stderr);
+      const expected = {
+        contract: { project: fs.realpathSync(runs), checks: hostConfig, tiers: null, execution: execution(), release, baseline },
+        checks: [{ name: 'bytes', exitCode: 0, timedOut: false, log: entry.log, sha256: j.hostChecks[0].outputSha256, durationMs: j.hostChecks[0].durationMs, origin: { source, run: j.run } }],
+        setup: null, checkSetup: null, reusedFrom: j.run, reusedSource: source, repair: null, red: [],
+      };
+      assert.equal(fs.readFileSync(r.file, 'utf8'), JSON.stringify(expected, null, 2) + '\n');
+      assert.deepEqual(fs.readFileSync(path.join(r.art, 'groom-baseline', entry.log)), fs.readFileSync(path.join(repo, j.hostChecks[0].output)));
+    }
+  } finally { clearIntegration(); }
+});

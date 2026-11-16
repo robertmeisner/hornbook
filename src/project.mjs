@@ -25,6 +25,25 @@ export const readPending = (p) => readJson(pendingFile(p), null);
 export const readLocal = (p) => readJson(path.join(stateDir(p), 'local.json'), { entries: [], skipped: [] });
 export const releasePath = (p, id) => path.join(releasesDir(p), id);
 
+const SHELL_SAFE = /^[A-Za-z0-9_./@+=,:-]+$/;
+export const shellArg = (arg) => (SHELL_SAFE.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`);
+
+// The ledger-named files under .harness/ and .archon/ that a Git tree (a commit, or the index as ':0') lacks, sorted.
+// A run executes these, so a worktree cut from a tree without one fails late (DH-829). An unreadable ref lacks nothing.
+export function missingFromTree(project, ref) {
+  const tree = git(project, 'ls-tree', '-r', '--name-only', '-z', ref);
+  if (!tree.ok) return [];
+  const have = new Set(tree.stdout.split('\0'));
+  return Object.keys(readLedger(project).files ?? {}).filter((rel) => /^\.(harness|archon)\//.test(rel) && !have.has(rel)).sort();
+}
+
+// The names the person sees (ten at most, then the count) and the one command that stages them all, forced because a
+// project's own ignore rules may hide these files.
+export function missingText(files) {
+  const shown = files.slice(0, 10).join(', ');
+  return `${shown}${files.length > 10 ? ` and ${files.length - 10} more` : ''}; save them: git add -f -- ${files.map((rel) => shellArg(`:(literal)${rel}`)).join(' ')}`;
+}
+
 const BLOCK_START = '# >>> hornbook (managed, regenerated on activation)';
 const BLOCK_END = '# <<< hornbook';
 const OWN_ROOTS = (rel) => rel.match(/^(\.claude\/skills\/[^/]+|\.agents\/skills\/[^/]+|\.archon\/workflows\/harness|\.harness\/bin|\.harness\/rules\/[^/]+)\//)?.[1];

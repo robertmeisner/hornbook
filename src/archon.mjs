@@ -15,7 +15,7 @@ import { accounting, checkRunList, renderCosts } from './costs.mjs';
 import { readRuns } from './evidence.mjs';
 import { HB_VAR, claudeConfig, claudeConfigLine, claudeConfigMismatch, claudeEnv, claudeLoginCommand, namedFolder } from './claude-config.mjs';
 import { DEEPSEEK, deepseekRelease, onDeepseek, parseNodes } from './models.mjs';
-import { ledgerProblems, readActive, readLedger, readRelease, releaseJev, releasePath, surfaceDrift, verifyReused, claudeSkillsRoot } from './project.mjs';
+import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, readRelease, releaseJev, releasePath, surfaceDrift, verifyReused, claudeSkillsRoot } from './project.mjs';
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
 import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, settleLaunch } from './integrate.mjs';
@@ -1038,6 +1038,12 @@ export function checkRunMessage(workflow, route, message) {
 // A task's integration is part of its approved text, so the fix for a wrong one is a scope change, not the ledger default.
 const originMissing = (branch, id) => `origin has no ${branch}. Branch (literal JSON data): ${JSON.stringify(branch)}. Fetch refspec (literal JSON data): ${JSON.stringify(`refs/heads/${branch}:refs/remotes/origin/${branch}`)}. Push that exact branch if it exists locally, only under existing authority. If it is restored remotely, fetch the exact refspec from origin to populate the tracking ref, including in single-branch clones. If ${id}'s integration names the wrong branch, correct it: hb task scope-change ${id} --reason <reason> --regrill --as <po-or-delegate>. Only the task's PO or recorded delegate changes its target. Then edit the integration field in ${id}'s task file and save: hb task save ${id} --as <po-or-delegate>. Re-groom: hb run harness-groom --task ${id} --as <coordinator-or-po>; while a current claim makes it applicable, its authorized coordinator or PO adds --claimed. Scope-change clears the counted claim. Wait for and check the groom, resolve its findings, then have the PO or delegate approve that exact new version: hb task ready ${id} --channel "<approval and where>" --as <po-or-delegate>. After this READY, the original claimant should claim again: hb task claim ${id} --as <original-claimant>. Existing claim rules preserve own commits and the original baseline of a branch with its own commits; a branch fully contained in the corrected integration may fast-forward and use that integration as its new baseline. Do not release unnecessarily. Then retry the task run as its claimant.`;
 
+// A worktree run is cut from a tree; a release file that tree lacks fails the run at its provenance step (DH-829).
+function refuseUnsaved(project, ref) {
+  const missing = missingFromTree(project, ref);
+  if (missing.length) throw refused(`${ref} lacks ${missing.length} file(s) the active release needs, so the run cut from it would fail: ${missingText(missing)}. Commit them${ref === 'HEAD' ? '' : ' to the branch and push it'}, then run again.`, 'release-files-unsaved');
+}
+
 // Every check a new run needs before any Archon process starts. Returns the run message, the base branch, the task's
 // integration branch for a task run, which the run's gate checks against, and warnings to print before the run starts.
 // Every harness-task run with a task refreshes its integration branch; a worktree run also checks the task branch.
@@ -1050,6 +1056,8 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     throw new Error('a run started without --task cannot begin "Backlog task": hb sets that prefix for a --task run, whose task is the one it delivers; start it with --task <ID> --as <host>:<name>, or reword the message');
   }
   let base = git(project, 'branch', '--show-current').stdout.trim();
+  // A harness-task run checks the task branch it is cut from; any other worktree run is cut from this checkout's commit.
+  if (!noWorktree && !(task && workflow === 'harness-task')) refuseUnsaved(project, 'HEAD');
   let integration, sourceFacts, recovery;
   const warnings = [];
   const originalMessage = message ?? '';
@@ -1070,6 +1078,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     if (noWorktree) warnings.push(`hb: warning: a --no-worktree run cannot deliver its task branch automatically: delivery needs a host launch proof that only a managed run records. The run still starts; rerun it as a managed run (hb run harness-task --task ${task} --as ${actor}) to deliver.`);
     else {
       const checked = checkTaskBranch(project, task, { integration, actor });
+      refuseUnsaved(project, checked.ref);
       if (!branch) warnings.push(...releaseSourceWarnings(project, checked.ref, checked.release));
     }
     // A managed rerun continues the implement session of the latest unfinished run for this task and task branch, or

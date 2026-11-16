@@ -90,6 +90,8 @@ Checks run directly on a dirty worktree record `key: null` and cannot be reused;
 
 Optional `checkSetup` runs before checks in fresh groom, lane and integration worktrees. Setup failure or timeout stops checks and landing; matching intact setup evidence allows reuse without rerunning setup or checks. See [project check setup](docs/guide.md#checks).
 
+`hb apply` and an activated `hb upgrade` print setup-saving commands and list new release-owned files as `setup.untracked`. `hb doctor` warns when HEAD lacks required `.harness/` or `.archon/` files; a worktree launch or preflight refuses that incomplete tree. Integration launches and `--no-worktree` remain excluded. See [saving release files](docs/guide.md#adding-it-to-a-project-that-already-has-code).
+
 Repeating `hb deliver <id> --as <claimant>` for an authorized, unpaused DONE task returns `complete` and identifies it as already complete; no admission or new delivery work is needed.
 
 After the PO answers every exact coordinator item with `hb task interpret` (an interpretation or `--done`), `hb task next-step <id> --as <claimant>` offers `hb run --resume <run-id>` and then `--wait`, including for an independent claimant. An authorized coordinator claimant using `hb deliver` continues that same failed run and worktree through the remaining gates and independent review. Unanswered, ambiguous or unavailable evidence blocks continuation; a changed task version names the fresh-run route and keeps the READY, claim and recovery gates. See [continuing a stopped task run](docs/guide.md#continuing-a-stopped-task-run).

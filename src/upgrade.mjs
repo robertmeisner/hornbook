@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { applySetup, setupLines } from './apply.mjs';
 import { observeUi, uiLine } from './archon.mjs';
 import { buildRelease, builderIdentity, builderRoot, lockProject } from './build.mjs';
 import { releaseOrder } from './changes.mjs';
@@ -110,6 +111,8 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
         ? `${why ?? ''}${built.id} is active. Review the changes, commit and push them; hb rollback returns to ${active.release ?? 'nothing'}.`
         : `${why ?? ''}${built.id} is installed but not active; hb activate ${built.id} switches to it.`,
     };
+    // The files the person still has to save, as hb apply lists them; a folder that is not a Git work tree has none.
+    if (activateNow && git(project, 'rev-parse', '--is-inside-work-tree').stdout.trim() === 'true') out.setup = applySetup(project);
     // The installed release is not the active one: its pin is a plan, never the pinned CLI this project runs.
     if (!activateNow) out.planned = { status: 'planned', release: built.id, pin: builtPin, activated: false };
     return out;
@@ -131,6 +134,7 @@ export function formatUpgrade(result) {
   if (result.planned) lines.push(`planned release: ${result.planned.release} with Archon ${result.planned.pin ?? 'none'} (installed, not active)`);
   lines.push(uiLine(result.ui));
   lines.push(result.message);
+  if (result.setup) lines.push(...setupLines(result.setup));
   return lines.join('\n');
 }
 

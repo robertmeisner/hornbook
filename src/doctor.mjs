@@ -19,7 +19,7 @@ import { loadManifest } from './manifest.mjs';
 import { probeReminder, probeStatus } from './probe.mjs';
 import { PROVIDER_CLI } from './provider-cli.mjs';
 import { MODELS_FILE, deepseekRelease, modelSets, onDeepseek, readModelSet, readModels } from './models.mjs';
-import { JEV_MARKER, RTK_SKIP, liveSkips, readActive, readLedger, readLocal, releasePath, trackedCodexHook, verify } from './project.mjs';
+import { JEV_MARKER, RTK_SKIP, liveSkips, missingFromTree, missingText, readActive, readLedger, readLocal, releasePath, trackedCodexHook, verify } from './project.mjs';
 import { builderTools, hostPlatform, platformRefusal, supportedPlatforms, toolInstalled, toolPath } from './tools.mjs';
 import { exists, git, hashFile, readJson, run, treeHash, userHome } from './util.mjs';
 import { gitVersion } from './git-version.mjs';
@@ -646,6 +646,8 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const claudeDir = claude.error ? null : claude.named ?? path.join(userHome(), '.claude');
   report.warnings.push(...skillWarnings(project, ledger, claudeDir));
   report.warnings.push(...instructionWarnings(project));
+  const unsaved = missingFromTree(project, 'HEAD');
+  if (unsaved.length) report.warnings.push(`the committed tree (HEAD) lacks ${unsaved.length} file(s) the active release needs, so a run cut from it fails: ${missingText(unsaved)}`);
   // hb never writes the project's instruction files; it prints the lines that let an agent reading only them find hb.
   const pointer = missingPointer(project);
   if (pointer) report.warnings.push(`${pointerAdvice(pointer)}${needsBlock(pointer) ? `:\n${POINTER_LINES.map((l) => `      ${l}`).join('\n')}` : ''}`);

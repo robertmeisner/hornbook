@@ -77,5 +77,5 @@ test('current groom authoring example matches the admitted workflow', () => {
   const groom = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
   assert.match(section, /current/i);
   assert.ok(groom.includes(excerpt), 'groom excerpt matches source');
-  assert.match(fs.readFileSync(path.join(source, 'SKILL.md'), 'utf8'), /#hb-claude skills: \[hb-engineering, hb-guide\]/);
+  assert.match(fs.readFileSync(path.join(source, 'SKILL.md'), 'utf8'), /#hb-claude skills: \[hb-guide\]/);
 });

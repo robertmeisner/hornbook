@@ -41,3 +41,16 @@ for (const [name, args, script] of [
     assert.equal(status, 0, stderr);
   });
 }
+
+test('a closed stdout pipe preserves an already set failure status', { skip: process.platform === 'win32' && 'needs bash' }, () => {
+  const script = `await import(${JSON.stringify(HB)}); process.exitCode = 7; process.stdout.write('more output');`;
+  const r = spawnSync('bash', ['-c', '"$@" | true; exit ${PIPESTATUS[0]}', '_', process.execPath, '--input-type=module', '-e', script], { cwd: TEST_TMP, env, encoding: 'utf8', windowsHide: true });
+  assert.equal(r.status, 7, r.stderr);
+  assert.doesNotMatch(r.stderr, /EPIPE|^\s+at\s|Unhandled 'error'/m);
+});
+
+test('a stdout write error reports one line and fails', { skip: process.platform !== 'linux' && 'needs /dev/full' }, () => {
+  const r = spawnSync('bash', ['-c', '"$@" > /dev/full', '_', process.execPath, HB, '--help'], { cwd: TEST_TMP, env, encoding: 'utf8', windowsHide: true });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /^hb: stdout: .*ENOSPC.*\n$/);
+});

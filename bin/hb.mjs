@@ -39,8 +39,11 @@ import { exists, run } from '../src/util.mjs';
 import { formatUpgrade, updateReport, upgrade } from '../src/upgrade.mjs';
 import { validateRelease } from '../src/validate.mjs';
 
-// A reader that closes early (hb ... | head) ends hb quietly, not with a stack trace.
-process.stdout.on('error', (e) => { if (e.code === 'EPIPE') process.exit(0); throw e; });
+process.stdout.on('error', (e) => {
+  if (e.code === 'EPIPE') process.exit(process.exitCode || 0);
+  console.error(`hb: stdout: ${e.message.replace(/[\r\n]+/g, ' ')}`);
+  process.exit(process.exitCode || 1);
+});
 
 const USAGE = `hb <command> [--project dir] [--help]
 

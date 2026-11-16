@@ -214,10 +214,13 @@ test('a newer CLI retains proof-backed post-push recovery without rerunning chec
   assert.match(noProof.stderr, /retained log no longer matches/);
   assert.deepEqual(receipts(p, 'DH-1', 'verify'), []);
   fs.writeFileSync(stateFile, saved);
-  const recovered = newer(['lane', 'land', '--as', COORD]);
+  const recovered = newer(['lane', 'land', '--as', COORD], { HB_TEST_LANE_FAIL: 'cleanup' });
   assert.equal(recovered.status, 0, recovered.stderr + recovered.stdout);
   assert.match(recovered.stdout, /checks are not run again/);
-  assert.equal(receipts(p, 'DH-1', 'verify')[0].integrated, state.result.head);
+  assert.deepEqual(receipts(p, 'DH-1', 'verify').map((r) => r.integrated), [state.result.head]);
+  const repeated = newer(['lane', 'land', '--as', COORD]);
+  assert.equal(repeated.status, 0, repeated.stderr + repeated.stdout);
+  assert.deepEqual(receipts(p, 'DH-1', 'verify').map((r) => r.integrated), [state.result.head]);
   assert.equal(tools.checksRun(), 1);
 });
 

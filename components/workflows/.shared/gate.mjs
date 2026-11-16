@@ -423,7 +423,7 @@ function keptChecks(project, run, supply, contract) {
     const setup = supply[0]?.setup;
     if (!setup || JSON.stringify(setup.command) !== JSON.stringify(contract.checkSetup) || setup.candidate !== contract.baseline
       || setup.exitCode !== 0 || setup.timedOut || setup.cleanupConfirmed !== true
-      || !Number.isInteger(setup.durationMs) || setup.durationMs < 0 || setup.durationMs > contract.execution.limitSeconds * 1000
+      || !Number.isFinite(setup.durationMs) || setup.durationMs < 0
       || !['node', 'platform', 'arch', 'limitSeconds'].every(k => setup.execution?.[k] === contract.execution[k])
       || typeof setup.output !== 'string' || !new RegExp(`^\\.harness/integration/host-checks/${run}/[0-9a-f]{32}\\.log$`).test(setup.output)
       || supply.some(c => JSON.stringify(c.setup) !== JSON.stringify(setup))) return null;
@@ -650,7 +650,7 @@ async function groomBaseline(outDir) {
   const validSetup = (result, dir) => checkSetup
     ? result.checkSetup?.exitCode === 0 && !result.checkSetup.timedOut
       && JSON.stringify(result.checkSetup.command) === JSON.stringify(checkSetup)
-      && Number.isInteger(result.checkSetup.durationMs) && result.checkSetup.durationMs >= 0 && result.checkSetup.durationMs <= seconds * 1000
+      && Number.isFinite(result.checkSetup.durationMs) && result.checkSetup.durationMs >= 0
       && result.checkSetup.log === 'check-setup.log' && hash(path.join(dir, 'check-setup.log')) === result.checkSetup.sha256
     : !result.checkSetup;
   const validChecks = (result, dir) => validSetup(result, dir) && Array.isArray(result.checks) && result.checks.length === Object.keys(config).length

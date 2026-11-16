@@ -6,6 +6,8 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { validate, loadManifest } from '../src/manifest.mjs';
 import { buildRelease } from '../src/build.mjs';
+import { keptSetup } from '../src/integrate.mjs';
+import { sha256 } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -102,4 +104,26 @@ test('DH-869 fresh-worktree setup context inventory remains complete', () => {
   ];
   assert.equal(inventory.length, 6);
   for (const [context, file, behavior] of inventory) assert.ok(fs.readFileSync(path.join(root, file), 'utf8').includes(behavior), context);
+});
+
+
+test('DH-869 supervised setup duration is diagnostic while outcome and intact proof remain mandatory', (t) => {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'hb-setup-duration-'));
+  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  const run = 'duration', candidate = 'a'.repeat(40), command = ['project-setup'];
+  const execution = { node: process.version, platform: process.platform, arch: process.arch, limitSeconds: 0.02 };
+  const output = '.harness/integration/host-checks/duration/' + 'f'.repeat(32) + '.log';
+  const log = path.join(project, output), bytes = Buffer.from('successful supervised setup\n');
+  fs.mkdirSync(path.dirname(log), { recursive: true }); fs.writeFileSync(log, bytes);
+  const setup = { command, candidate, execution, exitCode: 0, timedOut: false, cleanupConfirmed: true, durationMs: 38, output, outputSha256: sha256(bytes) };
+  const valid = proof => keptSetup(project, run, proof, { command, candidate, execution });
+  assert.equal(valid(setup), true, 'startup/I/O can put outer elapsed duration beyond the supervised command budget');
+  assert.equal(valid({ ...setup, durationMs: 38.5 }), true, 'finite diagnostic timings need not be rounded');
+  for (const change of [
+    { exitCode: 7 }, { timedOut: true }, { cleanupConfirmed: false },
+    { command: ['different'] }, { candidate: 'b'.repeat(40) }, { execution: { ...execution, limitSeconds: 1 } },
+    { durationMs: -1 }, { durationMs: NaN }, { durationMs: Infinity }, { outputSha256: 'wrong' },
+  ]) assert.equal(valid({ ...setup, ...change }), false, JSON.stringify(change));
+  fs.appendFileSync(log, 'altered'); assert.equal(valid(setup), false);
+  fs.rmSync(log); assert.equal(valid(setup), false);
 });

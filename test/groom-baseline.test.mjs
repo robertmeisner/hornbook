@@ -785,7 +785,8 @@ test('DH-869 integration and lane setup copies survive a groom reuse chain', () 
       const j = integrationJournal({ checks: config });
       const output = `.harness/integration/host-checks/${j.run}/${'f'.repeat(32)}.log`;
       fs.writeFileSync(path.join(repo, output), 'host setup\n');
-      const setup = { command: checkSetup, candidate: baseline, execution: execution(), exitCode: 0, timedOut: false, durationMs: 1, output, outputSha256: hash(path.join(repo, output)), cleanupConfirmed: true };
+      // Successful command, but startup/I/O makes the diagnostic outer duration exceed the 30-second contract.
+      const setup = { command: checkSetup, candidate: baseline, execution: execution(), exitCode: 0, timedOut: false, durationMs: 31_000, output, outputSha256: hash(path.join(repo, output)), cleanupConfirmed: true };
       j.checkSetup = checkSetup; j.hostSetup = setup; j.hostChecks = j.hostChecks.map(c => ({ ...c, setup }));
       if (source === 'integration') { saveJournal(j); saveLedger(receiptOf(j)); }
       else {

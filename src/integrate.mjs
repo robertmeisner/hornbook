@@ -483,12 +483,13 @@ export function keptHostSetup(project, run, { command, cwd, candidate, execution
   return setup;
 }
 
+// The supervisor decides command timeout; outer duration includes startup and evidence I/O.
 export function keptSetup(project, run, setup, { command, candidate, execution }) {
   if (command === null) return !setup;
   if (!validSetup(command) || !setup || JSON.stringify(setup.command) !== JSON.stringify(command)
     || setup.candidate !== candidate || JSON.stringify(setup.execution) !== JSON.stringify(execution)
     || setup.exitCode !== 0 || setup.timedOut || setup.cleanupConfirmed !== true
-    || !Number.isInteger(setup.durationMs) || setup.durationMs < 0 || setup.durationMs > execution.limitSeconds * 1000
+    || !Number.isFinite(setup.durationMs) || setup.durationMs < 0
     || typeof setup.output !== 'string' || !new RegExp(`^\\.harness/integration/host-checks/${run}/[0-9a-f]{32}\\.log$`).test(setup.output)) return false;
   try { return sha256(fs.readFileSync(path.join(project, setup.output))) === setup.outputSha256; } catch { return false; }
 }

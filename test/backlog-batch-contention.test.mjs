@@ -149,10 +149,10 @@ test('a locale-sensitive ledger rejection uses the actual C child environment an
   setGitEnv({ ...process.env, LC_ALL: 'de_DE.UTF-8', LANG: 'de_DE.UTF-8', LANGUAGE: 'de' });
   setGitSpawn({ spawn: (command, args, options) => {
     const spec = ledgerPush(command, args);
-    if (!spec || options.cwd !== project) return cp.spawnSync(command, args, options);
+    if (!spec || options.cwd !== project) return cp.spawnSync(command, args, { ...options, windowsHide: true });
     const actual = Object.fromEntries(['LC_ALL', 'LANG', 'LANGUAGE'].map((name) => [name, options.env[name]]));
     locales.push(actual);
-    if (!first) return cp.spawnSync(command, args, options);
+    if (!first) return cp.spawnSync(command, args, { ...options, windowsHide: true });
     first = false;
     const rejected = lostLock(other, spec);
     moved = rejected.moved;

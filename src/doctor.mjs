@@ -54,7 +54,21 @@ function backlogReport(project) {
   for (const task of leaves) counts.set(task.stage, (counts.get(task.stage) ?? 0) + 1);
   const stages = Object.fromEntries(counts);
   const claims = who.claims.map((c) => ({ task: c.task, actor: c.actor.id, expires: c.expires, expired: c.expired }));
-  return { state: 'ok', ledger: list.ledger, stages, parents: list.tasks.length - leaves.length, claims, mismatches: list.mismatches ?? [], verify: verifyResult };
+  return { state: 'ok', ledger: list.ledger, stages, parents: list.tasks.length - leaves.length, claims, settings: { integration: list.settings?.integration ?? null, legacyIntegration: list.settings?.legacyIntegration ?? null }, mismatches: list.mismatches ?? [], verify: verifyResult };
+}
+
+// The caller supplies a fresh origin read; this diagnostic never fetches or changes a ref.
+export function integrationWarnings({ integration, legacyIntegration } = {}, compared) {
+  if (!legacyIntegration) return [];
+  const warnings = [];
+  if (!integration || integration === legacyIntegration) warnings.push(`integration transition unfinished: integration ${integration ?? '(unset)'}; legacyIntegration ${legacyIntegration}; choose a different integration branch`);
+  if (!compared?.ok) return [...warnings, `integration comparison unavailable for ${integration ?? '(unset)'} and ${legacyIntegration}: cannot read origin`];
+  const heads = new Map(compared.stdout.trim().split(/\r?\n/).map((line) => line.split(/\s+/)).filter(([head, ref]) => /^[a-f0-9]{40,64}$/.test(head) && ref).map(([head, ref]) => [ref, head]));
+  const branches = [...new Set([integration, legacyIntegration].filter(Boolean))];
+  for (const branch of branches) if (!heads.has(`refs/heads/${branch}`)) warnings.push(`integration comparison: origin has no ${branch}`);
+  const target = heads.get(`refs/heads/${integration}`), legacy = heads.get(`refs/heads/${legacyIntegration}`);
+  if (target && legacy && target !== legacy) warnings.push(`integration branches differ: ${integration} ${target.slice(0, 12)}; ${legacyIntegration} ${legacy.slice(0, 12)}; the temporary legacy drain needs the coordinator's attention`);
+  return warnings;
 }
 
 const claimRefresh = 'git fetch --prune origin "+refs/heads/hb/*:refs/remotes/origin/hb/*"';
@@ -597,6 +611,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   // Each part the release installed into the project, current or older than this hb, so "up to date" is not a guess.
   try { report.parts = partsOf(project, { drift: report.drift ?? [] }); } catch { report.parts = []; }
   report.claimReleases = claimReleases(project, report.backlog, active.release);
+  if (report.backlog.settings?.legacyIntegration) report.warnings.push(...integrationWarnings(report.backlog.settings, git(project, 'ls-remote', '--heads', 'origin')));
   const steps = nextSteps(project, { probe, env });
   const manualFile = active.release && path.join(releasePath(project, active.release), 'release.json');
   const manualRelease = manualFile && exists(manualFile) ? readJson(manualFile) : null;

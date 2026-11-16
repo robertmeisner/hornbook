@@ -1,4 +1,4 @@
-import { GROOM_SURFACE_PROOF_COMMAND } from '../src/groom-proof-command.mjs';
+import { GROOM_SURFACE_PROOF_COMMAND, GROOM_SURFACE_PROOF_BOOTSTRAP } from '../src/groom-proof-command.mjs';
 import { builderIdentity, builderRoot } from '../src/identity.mjs';
 import { hostPath, importHost } from '../src/host.mjs';
 // A run is checked against the release it started on (its provenance.json), not the active one.
@@ -315,7 +315,7 @@ test('trusted producer detects tracked managed-byte changes hidden from Git stat
 function captureGroom(w, overrides = {}) {
   const provenance = { run: w.runId, workflow: 'harness-groom', release: A, baseline };
   writeJson(path.join(w.artifacts, 'provenance.json'), provenance);
-  return spawnSync('sh', ['-c', GROOM_SURFACE_PROOF_COMMAND], {
+  return spawnSync(process.execPath, ['--input-type=module', '-e', GROOM_SURFACE_PROOF_BOOTSTRAP, w.artifacts, w.runId], {
     cwd: w.wt, encoding: 'utf8', windowsHide: true,
     env: { ...process.env, ARTIFACTS_DIR: w.artifacts, HB_CLI: path.join(hostPath(builderIdentity()), 'bin/hb.mjs'),
       WORKFLOW_ID: w.runId, ARCHON_NODE_EXECUTION: JSON.stringify({ runId: w.runId, path: 'final-gate' }), ...overrides },

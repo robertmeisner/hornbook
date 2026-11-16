@@ -102,6 +102,37 @@ test('requires the claimant and coordinator authority', async () => {
   }
 });
 
+test('an accepted DONE delivery is a repeatable no-op after the entry guards', async () => {
+  const journal = { j: { task: 'DH-1', phase: 'done', run: 'integration-1' } };
+  const history = [{ type: 'verify', receipt: VERIFY }, { type: 'verify', receipt: 'later-verify' }, { type: 'accept', receipt: 'owner-accept' }];
+  const f = fixture({ stage: 'DONE', admission: null, journals: [journal], history });
+  const before = JSON.stringify({ journal, history });
+  for (const key of ['runs', 'readJournals', 'readReceipt', 'deliveryRuns', 'recordAdmission']) f.deps[key] = () => { throw new Error(`unexpected ${key}`); };
+  for (let i = 0; i < 2; i++) {
+    const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+    assert.equal(result.outcome, 'complete');
+    assert.equal(result.task, 'DH-1');
+    assert.match(result.reason, /already complete/i);
+  }
+  assert.equal(JSON.stringify({ journal, history }), before);
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(f.resumed, []);
+  assert.deepEqual(f.recovered, []);
+});
+
+test('DONE still respects pause, parent, claim, role and finding guards', async () => {
+  for (const config of [
+    { status: { condition: 'PAUSED' } }, { status: { children: ['DH-2'] } },
+    { claim: 'codex:other' }, { coordinator: 'codex:other' },
+    { status: { open: { task: ['finding'], code: [] } } },
+    { status: { open: { task: [], code: ['finding'] } } },
+  ]) {
+    const f = fixture({ stage: 'DONE', ...config });
+    assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'blocked');
+    assert.deepEqual(f.calls, []);
+  }
+});
+
 test('does not mistake a passed source run for delivered code', async () => {
   for (const sourceOutcome of ['refused', null]) {
     const f = fixture({ sourceOutcome });
@@ -916,7 +947,7 @@ const TASK_STUB = `const kind = process.argv[2];
 if (kind === 'show') console.log(JSON.stringify({ ledger: 'HEAD', version: 'v', meta: { coordinator: 'codex:worker', po: 'human:po', owner: 'human:owner' }, sections: { acceptance: 'criteria' } }));
 else if (kind === 'history') console.log(JSON.stringify({ ledger: 'HEAD', history: process.argv.includes('*') ? [] : [{ type: 'verify', receipt: 'receipts/DH-1/verify/01.json' }] }));
 else if (process.env.STUB_PAUSED) console.log(JSON.stringify({ ledger: 'HEAD', version: 'v', stage: 'IMPLEMENTING', condition: 'PAUSED', claim: { actor: { id: 'codex:worker' } }, open: { task: [], code: [] }, children: [] }));
-else console.log(JSON.stringify({ ledger: 'HEAD', version: 'v', stage: 'ACCEPTANCE', claim: { actor: { id: 'codex:worker' } }, open: { task: [], code: [] }, children: [] }));
+else console.log(JSON.stringify({ ledger: 'HEAD', version: 'v', stage: process.env.STUB_DONE ? 'DONE' : 'ACCEPTANCE', claim: { actor: { id: 'codex:worker' } }, open: { task: [], code: [] }, children: [] }));
 `;
 
 function cliDeliveryProject() {
@@ -975,6 +1006,18 @@ test('the CLI keeps exit zero for a delivery that hands off with acceptance-requ
   assert.equal(result.status, 0, result.stderr);
   assert.equal(JSON.parse(result.stdout).outcome, 'acceptance-required');
   assert.doesNotMatch(result.stderr, /hb: blocked:/);
+});
+
+test('the CLI reports an already complete task successfully without admission', () => {
+  const f = cliDeliveryProject();
+  for (let i = 0; i < 2; i++) {
+    const result = runCli(f, ['deliver', 'DH-1', '--as', 'codex:worker'], { STUB_DONE: '1' });
+    assert.equal(result.status, 0, result.stderr);
+    const answer = JSON.parse(result.stdout);
+    assert.equal(answer.outcome, 'complete');
+    assert.equal(answer.task, 'DH-1');
+    assert.match(answer.reason, /already complete/i);
+  }
 });
 
 test('the CLI exposes admission only for delivery', () => {

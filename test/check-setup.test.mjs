@@ -79,12 +79,82 @@ test('setup runs before checks, baseline setup and reuse; failures stop checks',
   const post = path.join(out, 'post-fix/1'); fs.mkdirSync(post, { recursive: true }); r = check(post, 'post-fix'); assert.equal(r.status, 1); assert.match(r.stdout, /FAIL setup/); assert.ok(fs.existsSync(path.join(post, 'check-setup.log')));
 });
 
-test('implement and fix prompts describe setup and evidence', () => {
-  const yaml = fs.readFileSync(path.join(root, 'components/workflows/harness-task/harness-task.yaml'), 'utf8');
-  assert.equal((yaml.match(/If \.archon\/workflows\/harness\/\.shared\/check-setup\.json exists/g) ?? []).length, 2);
-  for (const text of [
-    'Failure evidence: setup evidence is in `$ARTIFACTS_DIR/check-setup.json` and `$ARTIFACTS_DIR/check-setup.log`.',
-    'The verify step\'s setup evidence is in $ARTIFACTS_DIR/check-setup.json and $ARTIFACTS_DIR/check-setup.log.',
+
+const sourceText = (file) => fs.readFileSync(path.join(root, file), 'utf8').replace(/\r\n/g, '\n');
+
+const SETUP_SENTENCE = 'If .archon/workflows/harness/.shared/check-setup.json exists, run its argv command once before your closest checks.';
+const SETUP_EVIDENCE = {
+  implement: ['Failure evidence: setup evidence is in `$ARTIFACTS_DIR/check-setup.json` and `$ARTIFACTS_DIR/check-setup.log`.'],
+  fix: [
+    "The verify step's setup evidence is in $ARTIFACTS_DIR/check-setup.json and $ARTIFACTS_DIR/check-setup.log.",
     'Setup evidence for post-fix is in $ARTIFACTS_DIR/post-fix/<round>/check-setup.json and $ARTIFACTS_DIR/post-fix/<round>/check-setup.log.',
-  ]) assert.equal(yaml.split(text).length, 2, text);
+  ],
+};
+
+// Read the literal prompt belonging to this node, including implement's loop prompt.
+function promptOf(yaml, id) {
+  const lines = yaml.split(/\r?\n/), node = new RegExp('^\\s*- id: ' + id + '(?:\\s|$)');
+  const start = lines.findIndex((line) => node.test(line));
+  assert.ok(start >= 0, id + ' node exists');
+  const indent = (line) => line.match(/^ */)[0].length;
+  const own = indent(lines[start]);
+  const end = lines.findIndex((line, i) => i > start && /^\s*- id:/.test(line) && indent(line) <= own);
+  const block = lines.slice(start, end < 0 ? undefined : end);
+  const at = block.findIndex((line) => /^\s*prompt:\s*\|\s*$/.test(line));
+  assert.ok(at >= 0, id + ' prompt exists');
+  const body = [];
+  for (const line of block.slice(at + 1)) {
+    if (line.trim() && indent(line) <= indent(block[at])) break;
+    body.push(line);
+  }
+  return body.join('\n');
+}
+function assertPromptSetup(yaml, id) {
+  const prompt = promptOf(yaml, id);
+  for (const sentence of [SETUP_SENTENCE, ...SETUP_EVIDENCE[id]]) {
+    assert.equal(prompt.split(sentence).length - 1, 1, id + ': ' + sentence);
+  }
+}
+
+test('implement and fix prompts each describe their own setup and evidence', () => {
+  const yaml = sourceText('components/workflows/harness-task/harness-task.yaml');
+  for (const id of ['implement', 'fix']) assertPromptSetup(yaml, id);
+});
+
+test('setup instruction checks reject moving either instruction into the other prompt', () => {
+  const yaml = sourceText('components/workflows/harness-task/harness-task.yaml');
+  for (const id of ['implement', 'fix']) {
+    const offset = id === 'fix' ? yaml.indexOf('        - id: fix\n') : 0;
+    let moved = yaml.slice(0, offset) + yaml.slice(offset).replace(SETUP_SENTENCE, '');
+    const anchor = id === 'implement' ? "The verify step's setup evidence is in" : 'Failure evidence: setup evidence is in';
+    const padding = id === 'implement' ? '            ' : '        ';
+    moved = moved.replace(anchor, SETUP_SENTENCE + '\n\n' + padding + anchor);
+    assert.equal(moved.split(SETUP_SENTENCE).length - 1, 2, 'whole-YAML count still passes');
+    assert.throws(() => assertPromptSetup(moved, id), new RegExp(id));
+  }
+});
+
+test('task and selftest artifact descriptions keep their own setup artifacts and nodes', () => {
+  const page = sourceText('docs/workflows.md');
+  const artifacts = (name) => page.split('## `' + name + '`:')[1].split('\n## ')[0]
+    .split('### Artifacts and hb ui\n')[1].split('\n### ')[0];
+  const task = artifacts('harness-task'), selftest = artifacts('harness-selftest');
+  for (const body of [task, selftest]) {
+    assert.equal(body.split("In the run's artifacts folder:").length - 1, 1);
+    assert.ok(body.includes('check-setup.json') && body.includes('check-setup.log'));
+  }
+  assert.doesNotMatch(task, /required-check/);
+  assert.match(task, /post-fix\/<round>/);
+  assert.doesNotMatch(selftest, /\bimplement\b|\bverify\b|post-fix|baseline\//);
+  assert.match(selftest, /required-check/);
+});
+
+test('setup guide distinguishes dirty checks evidence from later clean-tree gates', () => {
+  const guide = sourceText('docs/guide.md');
+  const note = guide.split('\n').find((line) => line.startsWith('This assumes the worktrees'));
+  assert.match(note, /checks key none/);
+  assert.match(note, /key: null/);
+  assert.match(note, /implement-complete/);
+  assert.match(note, /clean/);
+  assert.doesNotMatch(note, /the next check or/);
 });

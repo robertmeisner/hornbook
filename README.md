@@ -72,6 +72,10 @@ This is an export for local review. Privacy cleanup, independent review of the e
 
 Claude workflow plugins are opt-in: `archon.workflowPlugins` in `harness.json` defaults to `[]`; this project lists `["read-guard"]`. Only Claude prompt steps load the listed plugins; Codex, scripts and the `implement` loop do not. Set `[]` or disable a component to stop loading it. Commit and push each plugin folder under `.claude/skills`: Claude reads the run worktree’s own copy, and a missing listed plugin fails the step with `Claude plugin not installed: <id>`; doctor warns while the folder is absent from the origin base. A person must trust the repository’s main checkout under the run’s Claude config folder, chosen from `HB_CLAUDE_CONFIG_DIR`, then `CLAUDE_CONFIG_DIR`, then `~/.claude`; trusting an Archon worktree folder does not substitute for this. Ponytail may be listed, but its hooks are untested in workflow steps and share the user’s mode flag with interactive sessions. The read and shell guards apply in Claude workflow steps only when their plugin is listed. See [Guards in workflow steps](docs/guide.md#guards-in-workflow-steps).
 
+## Backlog
+
+For backlog work, see [where work goes from task branch through integration to an activated release](docs/guide.md#where-work-goes-branches-and-releases), including `main` as the landing target and the temporary legacy drain.
+
 ## More documentation
 
 The [reference](docs/readme-reference.md) preserves the full earlier README, including [requirements](docs/readme-reference.md#requirements), [setup](docs/readme-reference.md#add-it-to-a-project), [extensions](docs/readme-reference.md#extend-it), [everyday commands](docs/readme-reference.md#everyday-commands), [backlog](docs/readme-reference.md#backlog), [workflows](docs/readme-reference.md#run-workflows), and [shared prerequisites](docs/readme-reference.md#shared-prerequisites). See also the [guide](docs/guide.md), [choosing a workflow](docs/guide.md#which-workflow-for-which-job), [workflow reference](docs/workflows.md), [capabilities](docs/capabilities.md), and [testing guide](docs/testing.md).

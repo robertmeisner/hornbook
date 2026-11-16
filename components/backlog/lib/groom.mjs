@@ -232,6 +232,7 @@ export function claimChecks(model, t, actor, holders, exclusive) {
   const d = model.derived(id);
   if (d.stage === CLOSED) throw refuse(`${id} is closed (${d.closed?.kind ?? 'its children are closed'}); its PO reopens it with hb task reopen ${id} --channel "<words>" --as <po>`);
   if (!d.claim && STAGE[d.stage] >= STAGE.VERIFY) throw refuse(`${id} is ${d.stage}; finished work needs no claim`);
+  if (model.hb.legacyIntegration === `hb/task/${id}`) throw refuse(`${id}'s own branch ${model.hb.legacyIntegration} is retired; any remaining work is the owner's decision`);
   const ready = d.gates.find((g) => g.into === 'READY');
   if (!ready?.ok) throw refuse(`${id} is not READY: ${ready?.reasons.join('; ')}`);
   if (d.stage === 'READY' && !t.sections.acceptance.length) throw refuse(`${id} is READY without acceptance criteria; send it back to grooming`);

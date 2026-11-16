@@ -84,6 +84,8 @@ An older-project refusal names local installed guidance to read before updating;
 
 Missing-integration advice distinguishes restoring an available branch from [correcting the task's target](docs/guide.md#correcting-a-tasks-integration-target). A wrong target needs authorized scope-change, integration edit/save, re-grooming, exact-version READY and a new claim. Scope-change clears the old claim. Claiming again preserves a branch's own commits and original baseline; a contained branch may advance to the corrected integration and use its head as the new baseline. Existing authority and review gates still apply.
 
+Checks run directly on a dirty worktree record `key: null` and cannot be reused; task completion and post-fix gates still require a clean tree. The [workflow reference](docs/workflows.md) identifies the setup evidence and nodes for task and self-test runs separately.
+
 Repeating `hb deliver <id> --as <claimant>` for an authorized, unpaused DONE task returns `complete` and identifies it as already complete; no admission or new delivery work is needed.
 
 After the PO answers every exact coordinator item with `hb task interpret` (an interpretation or `--done`), `hb task next-step <id> --as <claimant>` offers `hb run --resume <run-id>` and then `--wait`, including for an independent claimant. An authorized coordinator claimant using `hb deliver` continues that same failed run and worktree through the remaining gates and independent review. Unanswered, ambiguous or unavailable evidence blocks continuation; a changed task version names the fresh-run route and keeps the READY, claim and recovery gates. See [continuing a stopped task run](docs/guide.md#continuing-a-stopped-task-run).

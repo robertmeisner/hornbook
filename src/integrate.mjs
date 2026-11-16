@@ -542,7 +542,7 @@ function hostChecks(project, at, candidate) {
       j.hostSetup = keptHostSetup(project, j.run, { command: j.checkSetup, cwd: wt, candidate, execution });
       cleanupConfirmed = j.hostSetup.cleanupConfirmed;
       save(at.file, j);
-      if (!cleanupConfirmed || j.hostSetup.exitCode !== 0 || j.hostSetup.timedOut) refuse('check-failed', `setup ${j.checkSetup.join(' ')} exited ${j.hostSetup.exitCode}${j.hostSetup.timedOut ? ' (timed out)' : ''}${cleanupConfirmed ? '' : `; process cleanup unconfirmed, worktree retained at ${wt}`}`, at);
+      if (!cleanupConfirmed || j.hostSetup.exitCode !== 0 || j.hostSetup.timedOut) refuse('check-failed', `setup ${j.checkSetup.join(' ')} exited ${j.hostSetup.exitCode}${j.hostSetup.timedOut ? ` (timed out after ${execution.limitSeconds} s)` : ''}${cleanupConfirmed ? '' : `; process cleanup unconfirmed, worktree retained at ${wt}`}`, at);
     }
     return Object.entries(j.checks).map(([name, command]) => keptHostCheck(project, j.run, { name, command, cwd: wt, candidate, execution, setup: j.hostSetup }));
   } finally {

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { agentAuth } from './doctor.mjs';
-import { manifestPath } from './names.mjs';
+import { manifestName, manifestPath } from './names.mjs';
 import { readProjectManifest, writeProjectManifest } from './manifest.mjs';
 import { readActive, releasePath, workflowSkillRoute } from './project.mjs';
 import { builderTools, assertPlatform, hostPlatform, supportedPlatforms } from './tools.mjs';
@@ -83,6 +83,11 @@ function chooseModels({ claude, codex }) {
 
 // A new project starts small; the owner raises these in the project manifest (DH-814). stepUsd must not exceed runUsd.
 export const NEW_PROJECT_LIMITS = { runUsd: 10, stepUsd: 5, dayUsd: 25 };
+
+export function newProjectLimitsLine(dir) {
+  const { runUsd, stepUsd, dayUsd } = NEW_PROJECT_LIMITS;
+  return `spend limits: $${runUsd} a run, $${stepUsd} a step, $${dayUsd} a day; to raise them, edit limits in ${manifestName(dir)}, then run hb build --bump patch and hb apply`;
+}
 
 export function initProject(dir, { localRemote, platform = hostPlatform(), probe = agentAuth } = {}) {
   // Before the remote and the manifest: an unsupported machine is refused with nothing written.

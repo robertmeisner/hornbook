@@ -19,7 +19,7 @@ import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
 import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine } from '../src/build.mjs';
 import { platformLine } from '../src/tools.mjs';
-import { NEW_PROJECT_LIMITS, addComponent, initProject, setComponent } from '../src/edit.mjs';
+import { addComponent, initProject, newProjectLimitsLine, setComponent } from '../src/edit.mjs';
 import { stopNext, stopNotice } from '../src/limits.mjs';
 import { cleanPlan, cleanRemove, formatClean, retireRun } from '../src/clean.mjs';
 import { CODEX_QUESTION, agentAuth, doctor, hbOrigin, nextSteps, originLine, printDoctor, printNextSteps } from '../src/doctor.mjs';
@@ -565,8 +565,7 @@ const commands = {
     toStderr(platformLine(result.platforms));
     if (result.models) toStderr(`models: ${result.models.set ? `modelSet "${result.models.set}"` : 'the default Codex gpt-6.1-terra'} (${result.models.reason}); to change it, edit "modelSet" in ${manifestName(project)}, then run hb build --bump patch and hb apply`);
     if (result.manifest === 'created') {
-      const { runUsd, stepUsd, dayUsd } = NEW_PROJECT_LIMITS;
-      toStderr(`spend limits: $${runUsd} a run, $${stepUsd} a step, $${dayUsd} a day; to raise them, edit limits in ${manifestName(project)}, then run hb build --bump patch and hb apply`);
+      toStderr(newProjectLimitsLine(project));
     }
     printNextSteps(items, note, toStderr);
     // After the JSON, so a clipped screen still shows them.

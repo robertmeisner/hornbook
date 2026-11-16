@@ -244,13 +244,13 @@ test('save-review refuses bad evidence and a bad output, writing no review', () 
   assert.deepEqual(r, { n: 1, head: head(good), tree: git(good, 'rev-parse', 'HEAD^{tree}'), verdict: 'changes', findings: [finding('F1', 'should', 't')] });
 });
 
-test('fixed refuses a missing or bad review and clears a stale receipt first', () => {
+test('fixed refuses a missing or bad review and retains stale evidence', () => {
   const cwd = repo();
   writeJson(path.join(art(cwd), 'fixes/01.json'), { n: 1, reviewed: 'a', head: 'b', tree: 't' });
   const missing = fixCheck(cwd, 1);
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /GATE FAILED: round: review 1 is not saved/);
-  assert.ok(!fs.existsSync(path.join(art(cwd), 'fixes/01.json')), 'the old receipt is deleted first');
+  assert.deepEqual(readJson(path.join(art(cwd), 'fixes/01.json')), { n: 1, reviewed: 'a', head: 'b', tree: 't' }, 'invalid old evidence is retained on refusal');
 
   const writeReview = (dir, data) => { writeJson(path.join(art(dir), 'reviews/01.json'), data); };
   const refused = (dir, re) => { const res = fixCheck(dir, 1); assert.equal(res.status, 1); assert.equal(res.stdout, ''); assert.match(res.stderr, re); };

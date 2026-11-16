@@ -122,6 +122,21 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
         assert.equal(record.provenance.release, 'test');
         assert.equal(record.baseline, oldBaseline);
       }
+      const releaseFile = path.join(p, '.harness/releases/test/release.json');
+      const originalRelease = fs.readFileSync(releaseFile);
+      fs.rmSync(path.join(artifacts, 'run-record.json'), { force: true });
+      try {
+        fs.writeFileSync(releaseFile, '{');
+        for (const command of ['--check', '--wait']) {
+          const cli = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', command, UUID, '--as', 'claude:wait', '--project', p], { encoding: 'utf8', windowsHide: true });
+          assert.equal(cli.status, 1, cli.stderr + cli.stdout);
+          assert.match(cli.stderr, /release test is altered or unreadable/);
+          assert.match(cli.stderr, /restore the recorded release and its baseline before retrying/);
+          assert.equal(fs.existsSync(path.join(artifacts, 'run-record.json')), false);
+        }
+      } finally {
+        fs.writeFileSync(releaseFile, originalRelease);
+      }
       runs([run('completed', { checkout_baseline: { commit: oldBaseline }, workflow_name: 'harness-groom', working_path: p, nodes: [{ nodeId: 'x', state: 'failed' }] })]);
       const failed = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--check', UUID, '--as', 'claude:wait', '--project', p], { encoding: 'utf8', windowsHide: true });
       assert.equal(failed.status, 1);

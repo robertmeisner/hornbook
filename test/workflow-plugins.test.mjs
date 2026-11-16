@@ -153,7 +153,7 @@ test('a listed id that is unknown or not a plugin component fails the build and 
   await assert.rejects(build(project({ list: 'read-guard' })), /workflowPlugins must be an array/);
 });
 
-test('the shipped default profile lists no workflow plugin, and a project can list read-guard', async () => {
+test('the shipped default profile lists read-guard, and a project can opt out', async () => {
   // lockProject resolves every component, so the remote ones are removed and the skills they supply come from a local fixture.
   const make = (own = {}) => {
     const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-wp-default-'));
@@ -164,9 +164,9 @@ test('the shipped default profile lists no workflow plugin, and a project can li
     return dir;
   };
   const rel = await build(make());
-  assert.deepEqual(released(rel).archon.workflowPlugins, []);
-  assert.ok(released(rel).plugins.some((p) => p.id === 'read-guard'), 'read-guard is built, just not named by the steps');
-  assert.deepEqual(released(await build(make({ archon: { workflowPlugins: ['read-guard'] } }))).archon.workflowPlugins, ['read-guard']);
+  assert.deepEqual(released(rel).archon.workflowPlugins, ['read-guard']);
+  assert.ok(released(rel).plugins.some((p) => p.id === 'read-guard'), 'read-guard is built and listed by default');
+  assert.deepEqual(released(await build(make({ archon: { workflowPlugins: [] } }))).archon.workflowPlugins, []);
 });
 
 // --- hb doctor ---

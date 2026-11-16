@@ -1,0 +1,46 @@
+import path from 'node:path';
+import { claudeConfig, claudeEnv, shellFolder } from './claude-config.mjs';
+import { git, run } from './util.mjs';
+
+const listPlugins = (cwd, env) => run('claude', ['plugin', 'list', '--json'], { cwd, env, allowFail: true });
+
+// One offline list in the main checkout, under the same configuration the run hands to Archon.
+// Return one refusal for every unmet listed plugin; this never installs, enables or trusts anything.
+export function workflowPluginsProblem(project, release, steps, { base, noWorktree, env = process.env, list = listPlugins } = {}) {
+  const ids = release.archon?.workflowPlugins;
+  if (!Array.isArray(ids) || !ids.length || !steps.some((step) => step.provider === 'claude')) return null;
+  const config = claudeConfig(release.archon, env);
+  const chosen = claudeEnv(config, env).env;
+  const common = git(project, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+  const checkout = common.ok ? path.dirname(common.stdout.trim()) : project;
+  const problems = [];
+  let rows;
+  try {
+    const result = list(checkout, { ...chosen, ...(config && { CLAUDE_CONFIG_DIR: config.dir }) });
+    if (!result.ok) throw new Error(result.error?.message || result.stderr?.trim() || 'command exited ' + result.status);
+    try { rows = JSON.parse(result.stdout); } catch { throw new Error('output is not JSON'); }
+    if (!Array.isArray(rows)) throw new Error('output is not an array');
+  } catch (err) {
+    rows = undefined;
+    problems.push('claude plugin list --json is unreadable: ' + err.message);
+  }
+  for (const id of ids) {
+    const plugin = release.plugins?.find((entry) => entry.id === id);
+    if (!plugin?.name || !plugin?.dir) { problems.push(id + ': release plugin name or folder is missing'); continue; }
+    const name = plugin.name + '@skills-dir';
+    const entry = rows?.find((row) => row?.id === name);
+    if (!entry || entry.enabled !== true || entry.errors?.length) problems.push(id + ' (' + name + ') is missing, disabled or reports errors');
+    if (!noWorktree) {
+      const ref = 'origin/' + (base || '<no base branch>');
+      const tree = base && git(project, 'ls-tree', '-r', '--name-only', ref, '--', ':(literal).claude/skills/' + plugin.dir + '/');
+      if (!tree?.ok || !tree.stdout.trim()) problems.push(id + ' (' + name + '): .claude/skills/' + plugin.dir + '/ has no readable files on ' + ref);
+    }
+  }
+  if (!problems.length) return null;
+  const folders = ids.map((id) => release.plugins?.find((entry) => entry.id === id)?.dir).filter(Boolean);
+  return 'Workflow plugins are not ready: ' + problems.join('; ') + '. Claude config folder: ' + (config?.dir ?? 'default') + '. '
+    + 'Accept Claude Code workspace trust once in the main checkout ' + JSON.stringify(checkout) + ' under this folder: start '
+    + (config ? 'CLAUDE_CONFIG_DIR=' + shellFolder(config.dir) + ' ' : '') + 'claude there and accept its trust dialog. '
+    + 'Commit and push ' + folders.map((dir) => '.claude/skills/' + dir + '/').join(', ') + ' to the run base branch ' + JSON.stringify(base || '(none; choose a branch)') + '. '
+    + 'Or opt out with archon.workflowPlugins: []. Nothing launched.';
+}

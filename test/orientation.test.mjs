@@ -202,6 +202,8 @@ test('a project behind this hb: a ledger command and hb run refuse in three line
     assert.doesNotMatch(res.stderr, GATES, args.join(' '));
   }
   const doctor = hb('doctor');
+  assert.match(doctor.stdout, /hb refuses new runs, hb lane commands other than land, hb deliver, hb pump/);
+  assert.match(doctor.stdout, /hb lane land can finish a checked lane through the verified active-release host/);
   assert.doesNotMatch(doctor.stderr, GATES);
   assert.match(doctor.stdout, /\n {2}task script: older \(\d+ file\(s\)\)\n/);
   assert.match(doctor.stdout, /\n {2}hb compares everything a release takes from it \(its code, components\/, profiles\/ and the guide, .*\); hb tells a newer hb from an older one by the version in package\.json and, at the same version, by git ancestry/);

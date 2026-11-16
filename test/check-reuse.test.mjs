@@ -249,8 +249,12 @@ test('harness-task: the stop check always runs, verify and final-gate reuse, rev
 
 test('hb-delivery step 7 carries the rule for the coordinator and its builds', () => {
   // The component source, not a generated copy under .claude/skills or .agents/skills.
-  const skill = fs.readFileSync(path.join(root, 'components/delivery/skills/hb-delivery/SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
-  const line = skill.split('\n').find((l) => l.startsWith('7. **Implement**'));
+  const entry = fs.readFileSync(path.join(root, 'components/delivery/skills/hb-delivery/SKILL.md'), 'utf8');
+  assert.ok(entry.includes('(coordinator-playbook.md#implementation-review-and-verification)'), 'entry directly routes implementation');
+  const reference = fs.readFileSync(path.join(root, 'components/delivery/skills/hb-delivery/coordinator-playbook.md'), 'utf8').replace(/\r\n/g, '\n');
+  const implementation = reference.split('## Implementation, review and verification\n')[1]?.split('\n## ')[0];
+  assert.ok(implementation, 'routed implementation section is present');
+  const line = implementation.split('\n').find((l) => l.startsWith('7. **Implement**'));
   assert.ok(line, 'hb-delivery has no step 7');
   assert.ok(line.includes(NO_MERGE), line);
 });

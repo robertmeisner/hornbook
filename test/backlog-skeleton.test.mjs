@@ -358,7 +358,10 @@ describe('the docs define the fields and say where text goes', () => {
 
   test('the guide and the hb-delivery backlog section define each field with one example, and say which fields READY requires', () => {
     const fieldsPart = guide.slice(guide.search(/^### The fields of a task$/m), guide.search(/^### A task from idea to done$/m));
-    const backlog = skill.slice(skill.indexOf('## The backlog'), skill.indexOf('## Stages and what moves a task'));
+    assert.ok(skill.includes('(coordinator-playbook.md#backlog-records)'), 'entry directly routes task fields before editing');
+    const reference = read('components/delivery/skills/hb-delivery/coordinator-playbook.md');
+    const backlog = reference.split('## Backlog records\n')[1]?.split('\n## ')[0];
+    assert.ok(backlog, 'routed backlog section is present');
     for (const f of FIELDS) {
       assert.ok(defined(fieldsPart, f), `guide defines ${f} with an example`);
       assert.ok(defined(backlog, f), `hb-delivery defines ${f} with an example`);

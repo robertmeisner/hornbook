@@ -10,8 +10,8 @@ import { TEST_TMP } from './temp-root.mjs';
 const root = path.resolve(import.meta.dirname, '..');
 const harnessText = fs.readFileSync(path.join(root, 'harness.json'), 'utf8');
 const allow = JSON.parse(harnessText).integration.allow;
-const COORDINATORS = ['claude:dh-coordinator', 'codex:dh-coordinator'];
 const entriesFor = (target) => allow.filter((e) => e.target === target);
+const COORDINATORS = entriesFor('hb/task/DH-2')[0]?.actors ?? [];
 
 test('integration.allow holds exactly one main entry for the two coordinators', () => {
   assert.deepEqual(entriesFor('main'), [{ target: 'main', actors: COORDINATORS }]);
@@ -19,6 +19,7 @@ test('integration.allow holds exactly one main entry for the two coordinators', 
 
 test('the hb/task/DH-2 entry is kept with its two actors', () => {
   assert.deepEqual(entriesFor('hb/task/DH-2'), [{ target: 'hb/task/DH-2', actors: COORDINATORS }]);
+  assert.deepEqual(COORDINATORS.map((actor) => actor.split(':')), [['claude', 'dh-coordinator'], ['codex', 'dh-coordinator']]);
 });
 
 test('permission accepts a coordinator for main and hb/task/DH-2 and refuses an unlisted actor', () => {
@@ -30,8 +31,10 @@ test('permission accepts a coordinator for main and hb/task/DH-2 and refuses an 
     git('add', 'harness.json');
     git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'fixture');
     for (const branch of ['main', 'hb/task/DH-2']) {
-      assert.equal(permission(dir, 'HEAD', branch, 'claude:dh-coordinator').ok, true, branch);
-      assert.equal(permission(dir, 'HEAD', branch, 'human:nobody').ok, false, branch);
+      for (const actor of COORDINATORS) assert.equal(permission(dir, 'HEAD', branch, actor).ok, true, `${branch}: ${actor}`);
+      const unlisted = 'codex:unlisted-agent';
+      assert.ok(!COORDINATORS.includes(unlisted));
+      assert.equal(permission(dir, 'HEAD', branch, unlisted).ok, false, branch);
     }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

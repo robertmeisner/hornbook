@@ -8,7 +8,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { changesText, hbId, releaseChanges, startChanges, startScreen, thisHb } from '../src/changes.mjs';
 import { markOriented } from '../src/session.mjs';
-import { hashFile } from '../src/util.mjs';
+import { activate, readActive } from '../src/project.mjs';
+import { hashFile, treeHash, walk } from '../src/util.mjs';
 import { fixtures } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -232,4 +233,162 @@ test('the hb-coordinator skill tells the coordinator to check each agent session
   const duty = fs.readFileSync(path.join(ROOT, 'components/delivery/skills/hb-coordinator/SKILL.md'), 'utf8').split('\n').find((l) => l.startsWith('- **After an update'));
   assert.ok(duty?.includes('`hb start`'), 'the duty line names hb start');
   assert.match(duty, / Reason: \S/);
+});
+
+function navigationProject() {
+  const guide = (id, answer) => {
+    const text = '---\nname: hb-guide\ndescription: Fixture installed guidance.\n---\n' + GUIDE(id, answer + '\n');
+    return { '.claude/skills/hb-guide/SKILL.md': text, '.agents/skills/hb-guide/SKILL.md': text };
+  };
+  const role = (answer) => ({
+    ...skillBoth('hb-coordinator', answer + '\nRead [recovery](recovery.md) when recovery applies.\n'),
+    '.claude/skills/hb-delivery/skills/hb-coordinator/recovery.md': answer + ' recovery.\n',
+    '.agents/skills/hb-coordinator/recovery.md': answer + ' recovery.\n',
+  });
+  const first = { ...FIRST, ...guide(R1, 'Old installed answer.'), ...role('Old role answer.') };
+  const second = { ...SECOND, ...guide(R2, 'Current installed answer.'), ...role('Current role answer.') };
+  const project = twoReleases(first, second);
+  const git = gitIn(project);
+  const newerScript = fs.readFileSync(path.join(project, '.harness/bin/task.mjs'), 'utf8');
+  git('checkout', '-q', '--detach', 'HEAD^');
+  const old = JSON.parse(fs.readFileSync(path.join(project, '.harness/active.json')));
+  const oldBuilder = { version: '0.0.1', fingerprint: HASH('d') };
+  fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({
+    ...old, builder: oldBuilder, activatedBy: oldBuilder,
+    history: [{ release: R1, action: 'activate', at: '2000-01-01T00:00:00.000Z' }],
+  }));
+  // A neutral stored release with the same layout install/build produce; activate is the real project activation API.
+  const oldScript = fs.readFileSync(path.join(project, '.harness/bin/task.mjs'), 'utf8');
+  for (const [id, files, task, builder] of [[R1, first, oldScript, oldBuilder], [R2, second, newerScript, thisHb()]]) {
+    const dir = path.join(project, '.harness/releases', id);
+    fs.mkdirSync(dir, { recursive: true });
+    const skills = {};
+    for (const [rel, text] of Object.entries(files)) {
+      let target;
+      if (rel.startsWith('.claude/skills/')) target = 'claude/' + rel.slice('.claude/skills/'.length);
+      if (rel.startsWith('.agents/skills/')) {
+        target = 'skills/' + rel.slice('.agents/skills/'.length);
+        const name = rel.slice('.agents/skills/'.length).split('/')[0];
+        skills[name] = { surfaces: ['codex'] };
+      }
+      if (rel.startsWith('.archon/workflows/harness/')) target = 'archon/harness/' + rel.slice('.archon/workflows/harness/'.length);
+      if (target) {
+        fs.mkdirSync(path.dirname(path.join(dir, target)), { recursive: true });
+        fs.writeFileSync(path.join(dir, target), text);
+      }
+    }
+    fs.cpSync(path.join(project, '.harness/bin'), path.join(dir, 'bin'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'bin/task.mjs'), task);
+    const content = treeHash(dir, walk(dir).filter((f) => !f.startsWith('skills/hb-guide/')));
+    fs.writeFileSync(path.join(dir, 'release.json'), JSON.stringify({
+      id, content, lockFingerprint: HASH('a'), builder, agents: [], skills,
+      components: {}, plugins: {}, tools: {}, gates: {}, improvement: null,
+    }));
+  }
+  return project;
+}
+
+test('older-project guidance can be read locally before activation; current start, changes and role routes work afterward', () => {
+  const project = navigationProject();
+  const env = envOf(agentTree);
+  const hb = hbIn(project, env);
+  marked(env, project, R1);
+  const activeFile = path.join(project, '.harness/active.json');
+  const before = fs.readFileSync(activeFile);
+  const refused = hb('guide');
+  assert.equal(refused.status, 1, refused.stderr);
+  const local = /local guide for active [^:]+: ([^;\n]+)/.exec(refused.stderr)?.[1];
+  assert.ok(local, refused.stderr);
+  const oldText = fs.readFileSync(path.join(project, local), 'utf8');
+  assert.match(oldText, /Old installed answer\./);
+  assert.doesNotMatch(oldText, /Current installed answer/);
+  assert.deepEqual(fs.readFileSync(activeFile), before, 'following the printed local path performs no update');
+  assert.match(refused.stderr, /hb upgrade --bump patch/);
+  assert.match(refused.stderr, /Then hb start --as/);
+  assert.equal(hb('run', 'harness-task').status, 1, 'the old-project run gate is preserved');
+
+  activate(project, R2);
+  assert.equal(readActive(project).release, R2);
+  const unoriented = hb('task', 'record', 'DH-1', 'grill', '--as', 'claude:coord');
+  assert.equal(unoriented.status, 1);
+  assert.match(unoriented.stderr, /has not read how the harness works/);
+  const started = hb('start', '--as', 'claude:coord');
+  assert.equal(started.status, 0, started.stderr);
+  assert.match(started.stdout, /what changed since fx-1\.0\.0/);
+  const selected = listOf(started.stdout).map((line) => line.replace(/^\d+\. /, ''));
+  const bodies = selected.filter((entry) => !entry.startsWith('hb ')).map((entry) => [entry, fs.readFileSync(path.join(project, entry), 'utf8')]);
+  assert.match(bodies.find(([entry]) => entry.endsWith('hb-guide/SKILL.md'))?.[1] ?? '', /Current installed answer/);
+  const [rolePath, roleText] = bodies.find(([entry]) => entry.endsWith('hb-coordinator/SKILL.md'));
+  assert.match(roleText, /Current role answer/);
+  const reference = /\[recovery\]\(([^)]+)\)/.exec(roleText)[1];
+  assert.match(fs.readFileSync(path.join(project, path.dirname(rolePath), reference), 'utf8'), /Current role answer\. recovery/);
+  assert.equal(hb('task', 'list').status, 0);
+  const current = hb('guide');
+  assert.equal(current.status, 0, current.stderr);
+  assert.match(current.stdout, /Current installed answer/);
+  const changes = hb('changes');
+  assert.equal(changes.status, 0, changes.stderr);
+  assert.match(changes.stdout, /hb-coordinator/);
+  assert.match(changes.stdout, /reads each file it lists in full before its next write/);
+
+  const ledgerFile = path.join(project, '.harness/ledger.json');
+  const ledger = JSON.parse(fs.readFileSync(ledgerFile));
+  fs.writeFileSync(ledgerFile, JSON.stringify({ ...ledger, release: 'unavailable-history' }));
+  marked(env, project, R1);
+  const missingHistory = hb('start', '--as', 'claude:coord');
+  assert.equal(missingHistory.status, 0, missingHistory.stderr);
+  assert.match(missingHistory.stdout, /cannot be listed/);
+  assert.match(missingHistory.stdout, /read each of these in full/);
+  const currentPath = listOf(missingHistory.stdout).find((line) => line.endsWith('hb-guide/SKILL.md')).replace(/^\d+\. /, '');
+  assert.match(fs.readFileSync(path.join(project, currentPath), 'utf8'), /Current installed answer/);
+  assert.match(hb('guide').stdout, /Current installed answer/, 'missing comparison history does not redirect to future builder docs');
+});
+
+test('missing or unreadable old installed guide entries keep the update/start route and report unavailable guidance', () => {
+  const project = navigationProject();
+  const hb = hbIn(project, envOf(scriptTree));
+  const stored = path.join(project, '.harness/releases', R1, 'skills/hb-guide/SKILL.md');
+  fs.unlinkSync(stored);
+  const fallback = hb('guide');
+  const local = /local guide for active [^:]+: ([^;\n]+)/.exec(fallback.stderr)?.[1];
+  assert.equal(local, '.claude/skills/hb-guide/SKILL.md', fallback.stderr);
+  assert.match(fs.readFileSync(path.join(project, local), 'utf8'), /Old installed answer/);
+  for (const surface of ['.claude', '.agents']) fs.unlinkSync(path.join(project, surface, 'skills/hb-guide/SKILL.md'));
+  const missing = hb('guide');
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /local guide for active fx-1\.0\.0 is missing, empty or unreadable/);
+  assert.match(missing.stderr, /hb upgrade --bump patch/);
+  assert.match(missing.stderr, /Then hb start/);
+  for (const surface of ['.claude', '.agents']) fs.mkdirSync(path.join(project, surface, 'skills/hb-guide/SKILL.md'));
+  fs.mkdirSync(stored);
+  const unreadable = hb('guide');
+  assert.equal(unreadable.status, 1);
+  assert.match(unreadable.stderr, /local guide for active fx-1\.0\.0 is missing, empty or unreadable/);
+  assert.doesNotMatch(unreadable.stderr, /local guide for active fx-1\.0\.0:/);
+  for (const file of [stored, ...['.claude', '.agents'].map((surface) => path.join(project, surface, 'skills/hb-guide/SKILL.md'))]) {
+    fs.rmdirSync(file);
+    fs.writeFileSync(file, '---\nname: hb-guide\n---\n');
+  }
+  const empty = hb('guide');
+  assert.equal(empty.status, 1);
+  assert.match(empty.stderr, /local guide for active fx-1\.0\.0 is missing, empty or unreadable/);
+});
+
+test('an unreadable current stored guide names the existing supported recovery instead of exposing a raw read error', () => {
+  const project = navigationProject();
+  activate(project, R2);
+  const guide = path.join(project, '.harness/releases', R2, 'skills/hb-guide/SKILL.md');
+  fs.unlinkSync(guide);
+  fs.mkdirSync(guide);
+  const res = hbIn(project, envOf(scriptTree))('guide');
+  assert.equal(res.status, 1);
+  assert.match(res.stderr, /unreadable hb-guide/);
+  assert.match(res.stderr, /hb upgrade --bump patch/);
+  assert.equal(readActive(project).release, R2);
+  fs.rmdirSync(guide);
+  fs.writeFileSync(guide, '---\nname: hb-guide\n---\n');
+  const empty = hbIn(project, envOf(scriptTree))('guide');
+  assert.equal(empty.status, 1);
+  assert.match(empty.stderr, /unreadable hb-guide.*empty guide body/);
+  assert.match(empty.stderr, /hb upgrade --bump patch/);
 });

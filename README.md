@@ -76,6 +76,8 @@ The [reference](docs/readme-reference.md) preserves the full earlier README, inc
 
 Delivery guidance uses a concise `hb-delivery` router: read its direct situation link before acting, including refused gates, blocked runs and stale branches. Its installed playbook retains complete rules and a coverage map; see [workflow routing](docs/guide.md#which-workflow-for-which-job).
 
+After a failed unpublished batch check, `hb lane split <task>...` excludes the named tasks for a later lane; no names keeps the first half, rounded up. A failed one-task lane needs repair and `hb lane check` again, or `hb lane drop` then `hb lane prep <task>` to rebuild it.
+
 Repeating `hb deliver <id> --as <claimant>` for an authorized, unpaused DONE task returns `complete` and identifies it as already complete; no admission or new delivery work is needed.
 
 After the PO answers every exact coordinator item with `hb task interpret` (an interpretation or `--done`), `hb task next-step <id> --as <claimant>` offers `hb run --resume <run-id>` and then `--wait`, including for an independent claimant. An authorized coordinator claimant using `hb deliver` continues that same failed run and worktree through the remaining gates and independent review. Unanswered, ambiguous or unavailable evidence blocks continuation; a changed task version names the fresh-run route and keeps the READY, claim and recovery gates. See [continuing a stopped task run](docs/guide.md#continuing-a-stopped-task-run).

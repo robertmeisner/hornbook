@@ -13,7 +13,7 @@ import { publishStandInState, resetStandInDirectory, standInSource } from './arc
 import { branchName, leftoverCommand, supervisionOf, unconfirmedCleanup } from '../src/archon.mjs';
 import { cancelDetached, launchDetached } from '../src/detach.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
-import { endRecordedPid } from './started-pid.mjs';
+import { endRecordedPid, startTimeOf } from './started-pid.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
@@ -126,6 +126,18 @@ beforeEach(cleanup);
 
 const launch = (workflow = 'harness-selftest', opts = {}) => launchDetached(p, workflow, 'x', { noWorktree: true, actor: 'claude:test', timing: FAST, ...opts });
 
+// The stand-in's socket ending lets Archon's process exit normally, after it has published its terminal status.
+async function finishDetached(result, detail) {
+  const run = await peer('run');
+  const owner = await recordOf(`supervisor-${result.supervisorPid}.pid`);
+  const state = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
+  Object.assign(state.runs.find((r) => r.id === UUID), detail);
+  publishStandInState(fs, STATE, state);
+  run.sock.end();
+  await until(() => startTimeOf(owner.pid) !== owner.startTime, 'the supervisor to finish');
+  return fs.readFileSync(result.started.log, 'utf8');
+}
+
 describe('hb run --detach starts a run that outlives its command', () => {
   // Processes this file starts are ended before the folder is removed; Windows will not remove a folder in use.
   after(cleanup);
@@ -199,6 +211,56 @@ ${fs.readFileSync(log, 'utf8')}`);
     const { pid } = await peer('run');
   });
 
+  test('a terminal failure appends a precise structured evidence pointer without provider content or a verdict', async () => {
+    const r = await launch();
+    assert.ok(r.started, JSON.stringify(r));
+    const transcript = path.join(STATE, 'archon with spaces', 'logs', `${UUID}.jsonl`);
+    const evidence = path.join(STATE, 'archon with spaces', 'artifacts', 'runs', UUID, 'failure-source.json');
+    const secret = 'sk-provider-secret-must-stay-out';
+    const raw = 'PRIVATE PROVIDER TRANSCRIPT';
+    fs.mkdirSync(path.dirname(transcript), { recursive: true });
+    fs.mkdirSync(path.dirname(evidence), { recursive: true });
+    fs.writeFileSync(transcript, `${secret}\n${raw}`);
+    fs.writeFileSync(evidence, JSON.stringify({ step: 'required-check', file: 'checks.json', cause: `${secret} ${raw}` }));
+    fs.writeFileSync(path.join(path.dirname(evidence), 'checks.json'), JSON.stringify([{ name: secret, log: raw, exitCode: 1 }]));
+    const before = runsLines();
+    const log = await finishDetached(r, { status: 'failed', transcript_path: transcript, error: secret, nodes: [{ nodeId: 'required-check', state: 'failed', outputPreview: raw }] });
+    assert.ok(log.includes(`hb: run ${UUID} failed; structured failure evidence: ${JSON.stringify(evidence)}`), log);
+    assert.ok(log.includes(`hb run --check ${UUID} --as <you>`), log);
+    assert.ok(!log.includes(secret) && !log.includes(raw), 'the new diagnostic never copies evidence contents or provider fields');
+    assert.deepEqual(runsLines(), before, 'the supervisor still records no verdict or receipts');
+    assert.equal(calls('cancel').length, 0);
+  });
+
+  for (const located of [false, true]) test(`a terminal failure says evidence is unavailable when ${located ? 'the retained files are missing' : 'its artifact location is missing'}`, async () => {
+    const r = await launch();
+    assert.ok(r.started, JSON.stringify(r));
+    const log = await finishDetached(r, { status: 'failed', ...(located && { transcript_path: path.join(STATE, 'absent', 'logs', `${UUID}.jsonl`) }) });
+    assert.ok(log.includes(`hb: run ${UUID} failed; structured failure evidence unavailable`), log);
+    assert.ok(log.includes(`hb run --check ${UUID} --as <you>`), log);
+    assert.ok(!log.includes('structured failure evidence:'), 'no nonexistent evidence is offered');
+    assert.ok(!runsLines().some((l) => l.verdict || l.stopped));
+  });
+
+  test('a terminal status read that hangs ends with a truthful unavailable diagnostic', async () => {
+    const r = await launch('harness-selftest', { timing: { ...FAST, readMs: 1000 } });
+    assert.ok(r.started, JSON.stringify(r));
+    flag('get.hang');
+    const log = await finishDetached(r, { status: 'failed', error: 'sk-private-provider-error' });
+    assert.ok(log.includes(`hb: final status and failure evidence unavailable for run ${UUID}`), log);
+    assert.ok(log.includes(`hb run --check ${UUID} --as <you>`), log);
+    assert.ok(!log.includes(`run ${UUID} failed`) && !log.includes('sk-private-provider-error'), 'an unavailable status is not a failure verdict or a provider error');
+    assert.ok(!runsLines().some((l) => l.verdict || l.stopped));
+  });
+
+  test('a terminal success adds no failure diagnostic and still records no verdict', async () => {
+    const r = await launch();
+    assert.ok(r.started, JSON.stringify(r));
+    const log = await finishDetached(r, { status: 'completed' });
+    assert.ok(!log.includes('failure evidence') && !log.includes(`run ${UUID} failed`), log);
+    assert.ok(!runsLines().some((l) => l.verdict || l.stopped));
+  });
+
   test('the supervisor stops a detached run at its spend limit after the launch has returned, with the reason in runs.jsonl', async () => {
     flag('spend.over');
     const r = await launch();
@@ -212,6 +274,7 @@ ${fs.readFileSync(log, 'utf8')}`);
     const size = fs.statSync(r.started.log).size;
     await sleep(400);
     assert.equal(fs.statSync(r.started.log).size, size, 'the supervisor has exited: no heartbeat follows the cancel');
+    assert.ok(!fs.readFileSync(r.started.log, 'utf8').includes('failure evidence'), 'a spend stop keeps its own reason');
   });
 });
 

@@ -707,7 +707,7 @@ for (const kind of ['project', 'task']) {
     }
   });
   test(`${kind} lock recovers a replaced PID of a real process through the real reader even when its namespace link is denied`, { skip: process.platform !== 'linux' }, async () => {
-    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' }); // owned, bounded, never signalled by delivery
+    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore', windowsHide: true }); // owned, bounded, never signalled by delivery
     const real = fs.readlinkSync;
     try {
       const f = fixture();

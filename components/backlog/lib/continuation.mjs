@@ -2,19 +2,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { git } from './ledger.mjs';
+import { statePath, stateRel } from './names.mjs';
 
 export function stoppedContinuation(project, { id, version, claim, decisions = [] } = {}) {
   const actor = claim?.actor?.id ?? '<claimant>';
-  const inspect = `inspect .harness/runs.jsonl and hb ui; hb task status ${id}`;
+  const inspect = `inspect ${stateRel(project, 'runs.jsonl')} and hb ui; hb task status ${id}`;
   const blocked = (reason, run = null, nextAction = inspect) => ({ action: 'blocked', run, reason, nextAction });
   const fresh = (reason, run) => ({ action: 'fresh', run, reason, nextAction: `hb run harness-task --task ${id} --as ${actor}` });
   const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
   const knownStops = Array.isArray(decisions) ? [...new Set(decisions.filter((d) => d?.taskVersion === version && typeof d.run === 'string' && d.run
     && typeof d.question === 'string' && d.question.trim() && (typeof d.answer === 'string' && d.answer.trim() || typeof d.done === 'string' && d.done.trim())).map((d) => d.run))] : [];
   const missingJournal = () => knownStops.length ? blocked(`run journal proof is unavailable for known coordinator stop ${knownStops.join(', ')}; current ledger decisions do not replace its launch proof`, knownStops.length === 1 ? knownStops[0] : null,
-    `inspect the original host records and restore .harness/runs.jsonl before continuing; hb task status ${id}`) : null;
+    `inspect the original host records and restore ${stateRel(project, 'runs.jsonl')} before continuing; hb task status ${id}`) : null;
   let rows;
-  try { rows = fs.readFileSync(path.join(project, '.harness/runs.jsonl'), 'utf8').split('\n').filter((s) => s.trim()).map(JSON.parse); }
+  try { rows = fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8').split('\n').filter((s) => s.trim()).map(JSON.parse); }
   catch (e) { return e.code === 'ENOENT' ? missingJournal() : blocked(`run evidence is unreadable: ${e.message}`); }
   if (rows.some((row) => !row || typeof row !== 'object' || Array.isArray(row))) return blocked('run evidence contains an invalid journal entry');
   const launches = new Map(), pending = new Map();
@@ -59,7 +60,7 @@ export function stoppedContinuation(project, { id, version, claim, decisions = [
   if (record.status !== 'failed') return blocked(`the recorded source is ${record.status}; --resume continues a failed run only`, run, `hb run --check ${run} --as ${actor}`);
   if (!claim?.receipt || proof.claimReceipt !== claim.receipt || proof.actor !== actor || proof.claimBaseline !== claim.baseline) return blocked('the source claim or claimant changed; recovery never creates or transfers a claim', run);
   let provenance, active;
-  try { provenance = read(path.join(artifacts, 'provenance.json')); active = read(path.join(project, '.harness/active.json')); }
+  try { provenance = read(path.join(artifacts, 'provenance.json')); active = read(statePath(project, 'active.json')); }
   catch { return blocked('the source provenance or active release is unavailable', run); }
   if (!provenance || typeof provenance !== 'object' || Array.isArray(provenance) || !active || typeof active !== 'object' || Array.isArray(active)) return blocked('the source provenance or active release is malformed', run);
   const mismatched = provenance.run !== run || provenance.workflow !== 'harness-task' || provenance.criteriaSnapshot?.id !== id

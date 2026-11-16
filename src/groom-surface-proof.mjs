@@ -5,6 +5,7 @@ import { builderRoot } from './identity.mjs';
 import { hostPath, verifyHost } from './host.mjs';
 import { readLedger, surfaceDrift } from './project.mjs';
 import { git } from './util.mjs';
+import { showState } from './names.mjs';
 
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
@@ -23,8 +24,9 @@ export function captureGroomSurfaceProof(outDir, run) {
   if (!head.ok || !tree.ok || !status.ok || status.stdout.trim() || head.stdout.trim() !== provenance.baseline) {
     throw new Error('groom surface proof: checkout is not clean at the recorded baseline');
   }
-  const activeResult = git(project, 'show', provenance.baseline + ':.harness/active.json');
-  const ledgerResult = git(project, 'show', provenance.baseline + ':.harness/ledger.json');
+  const show = (spec) => git(project, 'show', spec);
+  const activeResult = showState(show, provenance.baseline, 'active.json');
+  const ledgerResult = showState(show, provenance.baseline, 'ledger.json');
   if (!activeResult.ok || !ledgerResult.ok) throw new Error('groom surface proof: baseline activation evidence missing');
   const active = JSON.parse(activeResult.stdout), baselineLedger = JSON.parse(ledgerResult.stdout);
   const host = hostPath(active.builder);

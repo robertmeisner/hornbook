@@ -12,7 +12,7 @@ import { acquireHeavyCheckSync } from '../components/backlog/lib/heavy-checks.mj
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
 import { actorOf, archonJson, checksKey, fetchBranch, gone, taskScript, verifyRun } from './archon.mjs';
 import { checkLimitSeconds } from './manifest.mjs';
-import { MANIFEST_NAMES } from './names.mjs';
+import { MANIFEST_NAMES, stateName, statePath, stateRel } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
 import { exists, git, readJson, sha256 } from './util.mjs';
 
@@ -48,7 +48,7 @@ export class Refusal extends Error {
 
 // --- journal ---
 
-const dir = (project) => path.join(project, '.harness/integration');
+const dir = (project) => statePath(project, 'integration');
 const fileOf = (project, name) => path.join(dir(project), `${name}.json`);
 const now = () => new Date().toISOString();
 
@@ -341,7 +341,7 @@ function acceptCandidate(project, at, wt) {
 
 // The host's record of the verification that accepted the candidate. It is written before the candidate is pinned; the
 // journal keeps its digest, and a later finish, possibly with the run's worktree gone, needs both to agree and to name
-// this run and candidate. Anyone who can write .harness can change both, so this guards against loss and accidents.
+// this run and candidate. Anyone who can write the state folder can change both, so this guards against loss and accidents.
 const evidenceFile = (project, run) => path.join(dir(project), 'evidence', `${run}.json`);
 function writeEvidence(project, at, record, candidate) {
   const { j } = at;
@@ -474,7 +474,7 @@ export function keptHostSetup(project, run, { command, cwd, candidate, execution
   const id = randomBytes(16).toString('hex'), resultFile = path.join(path.dirname(cwd), `setup-${id}.json`);
   const ms = Math.max(1, Math.min(0x7fffffff, Math.ceil(execution.limitSeconds * 1000)));
   const res = runTimed(process.execPath, [path.join(import.meta.dirname, 'setup-supervisor.mjs'), resultFile, String(ms), ...command], { cwd, encoding: 'utf8', maxBuffer: 1 << 28 });
-  const result = readJson(resultFile, null), output = `.harness/integration/host-checks/${run}/${id}.log`;
+  const result = readJson(resultFile, null), output = stateRel(project, `integration/host-checks/${run}/${id}.log`);
   const bytes = Buffer.from(`${res.stdout ?? ''}${res.stderr ?? ''}`);
   fs.writeFileSync(path.join(project, output), bytes, { flag: 'wx' });
   const setup = { command, candidate, execution, exitCode: res.error ? 1 : result?.status ?? 1, timedOut: result?.timedOut === true, cleanupConfirmed: result?.cleanupConfirmed === true, durationMs: Math.round(performance.now() - t), output, outputSha256: sha256(bytes) };
@@ -483,6 +483,9 @@ export function keptHostSetup(project, run, { command, cwd, candidate, execution
   return setup;
 }
 
+// The path a kept host-check log may have: under the state folder in use, named by a random id.
+const hostLog = (project, run) => new RegExp(`^${stateName(project).replace('.', '\\.')}/integration/host-checks/${run}/[0-9a-f]{32}\\.log$`);
+
 // The supervisor decides command timeout; outer duration includes startup and evidence I/O.
 export function keptSetup(project, run, setup, { command, candidate, execution }) {
   if (command === null) return !setup;
@@ -490,7 +493,7 @@ export function keptSetup(project, run, setup, { command, candidate, execution }
     || setup.candidate !== candidate || JSON.stringify(setup.execution) !== JSON.stringify(execution)
     || setup.exitCode !== 0 || setup.timedOut || setup.cleanupConfirmed !== true
     || !Number.isFinite(setup.durationMs) || setup.durationMs < 0
-    || typeof setup.output !== 'string' || !new RegExp(`^\\.harness/integration/host-checks/${run}/[0-9a-f]{32}\\.log$`).test(setup.output)) return false;
+    || typeof setup.output !== 'string' || !hostLog(project, run).test(setup.output)) return false;
   try { return sha256(fs.readFileSync(path.join(project, setup.output))) === setup.outputSha256; } catch { return false; }
 }
 
@@ -500,7 +503,7 @@ export function keptHostCheck(project, run, { name, command, cwd, candidate, exe
   const folder = path.join(dir(project), 'host-checks', run);
   fs.mkdirSync(folder, { recursive: true });
   const id = randomBytes(16).toString('hex');
-  const output = `.harness/integration/host-checks/${run}/${id}.log`;
+  const output = stateRel(project, `integration/host-checks/${run}/${id}.log`);
   fs.writeFileSync(path.join(project, output), outputBytes, { flag: 'wx' });
   const record = hostCheckRecord({ name, command, candidate, execution, exitCode, durationMs, loadAverage, outputSha256, output, setup });
   fs.writeFileSync(path.join(folder, `${id}.json`), `${JSON.stringify(record, null, 2)}\n`, { flag: 'wx' });
@@ -510,7 +513,7 @@ export function keptHostCheck(project, run, { name, command, cwd, candidate, exe
 // Whether kept host-check records are a complete pass of `checks` at `candidate` under `execution` that can stand for a
 // new run: the release still configures exactly these check commands, and there is one passed record per check, in
 // order, each with its retained log still matching its recorded hash. It trusts what the host itself wrote into the
-// project's git-ignored .harness/integration: the records and the logs.
+// project's git-ignored integration folder in the state folder: the records and the logs.
 export function keptPass(project, run, records, { checks, candidate, release, execution }) {
   const list = Object.entries(checks ?? {});
   if (!list.length || !execution || !Array.isArray(records) || records.length !== list.length) return false;
@@ -520,7 +523,7 @@ export function keptPass(project, run, records, { checks, candidate, release, ex
   return records.every((c, i) => {
     if (!keptSetup(project, run, c?.setup, { command, candidate, execution })) return false;
     if (c?.name !== list[i][0] || c.command !== list[i][1] || c.candidate !== candidate || c.exitCode !== 0 || JSON.stringify(c.execution) !== JSON.stringify(execution)) return false;
-    if (typeof c.output !== 'string' || !new RegExp(`^\\.harness/integration/host-checks/${run}/[0-9a-f]{32}\\.log$`).test(c.output)) return false;
+    if (typeof c.output !== 'string' || !hostLog(project, run).test(c.output)) return false;
     try { return sha256(fs.readFileSync(path.join(project, c.output))) === c.outputSha256; } catch { return false; }
   });
 }

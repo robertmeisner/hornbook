@@ -22,7 +22,7 @@ import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAn
 import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
 import { listLine, plan as decisionPlan, readDecisions } from './lib/decisions.mjs';
 import { DEFAULT_HALF_LIFE_DAYS, LOG_FILE, LOG_STATUSES, flagged, isDay, nextId, optionKey, replay, utcDay, validHalfLife, weight } from './lib/optimisation.mjs';
-import { lockName, manifestName } from './lib/names.mjs';
+import { lockName, manifestName, showState, stateName, statePath, stateRel } from './lib/names.mjs';
 import { stoppedContinuation } from './lib/continuation.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
@@ -50,7 +50,7 @@ function scriptHash() {
 
 function harness() {
   let release = 'unknown';
-  try { release = JSON.parse(fs.readFileSync(path.join(call.project, '.harness/active.json'), 'utf8')).release ?? 'unknown'; } catch {}
+  try { release = JSON.parse(fs.readFileSync(statePath(call.project, 'active.json'), 'utf8')).release ?? 'unknown'; } catch {}
   return { release, scriptHash: scriptHash() };
 }
 
@@ -278,11 +278,12 @@ function guardWrite() {
       throw new Error('this process may only read the backlog (HB_READONLY is set, as in workflow runs)');
     }
   }
-  const file = path.join(call.project, '.harness/ledger.json');
+  const file = statePath(call.project, 'ledger.json');
+  const bin = `${stateRel(call.project, 'bin')}/`;
   if (!fs.existsSync(file)) return;
   const hash = (f) => createHash('sha256').update(fs.readFileSync(f).toString('latin1').replace(/\r\n/g, '\n')).digest('hex');
   for (const [rel, want] of Object.entries(JSON.parse(fs.readFileSync(file, 'utf8')).files ?? {})) {
-    if (!rel.startsWith('.harness/bin/')) continue;
+    if (!rel.startsWith(bin)) continue;
     const f = path.join(call.project, rel);
     if (!fs.existsSync(f) || hash(f) !== want) throw new Error(`the task script differs from the active release (${rel}); restore it with hb activate before writing`);
   }
@@ -975,7 +976,7 @@ function projectFacts() {
 
 // What no agent does, condensed from the shipped policy; the policy itself stays the rule.
 const NEVER = [
-  'write receipts, .harness/ or the generated hb-* skills by hand, or commit to backlog/ with git (a task file under backlog/tasks/ is edited, then saved with hb task save <id>)',
+  "write receipts, the project's state folder or the generated hb-* skills by hand, or commit to backlog/ with git (a task file under backlog/tasks/ is edited, then saved with hb task save <id>)",
   'work around a refusal: it names the missing step; supply it and run the command again',
   "review or recheck a change you built, or invent a reviewer, an approval or a person's words",
   "start paid heavy runs, raise limits, publish or send data to a new service without the owner's words",
@@ -1223,9 +1224,9 @@ const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-dec
 
 // --- refreshing a task branch after a release ---
 
-// The release a commit's .harness/ledger.json names; null when the ref or file is missing or says none.
+// The release a commit's ledger.json names, in either state folder; null when the ref or file is missing or says none.
 function releaseAt(ref, cwd = call.project) {
-  const shown = git(cwd, ['show', `${ref}:.harness/ledger.json`], { allowFail: true });
+  const shown = showState((spec) => git(cwd, ['show', spec], { allowFail: true }), ref, 'ledger.json');
   if (!shown.ok) return null;
   try {
     const release = JSON.parse(shown.out).release;
@@ -1233,10 +1234,10 @@ function releaseAt(ref, cwd = call.project) {
   } catch { return null; }
 }
 
-// The release this checkout activated; null when .harness/active.json is missing or says none.
+// The release this checkout activated; null when active.json is missing or says none.
 function activeRelease() {
   try {
-    const release = JSON.parse(fs.readFileSync(path.join(call.project, '.harness/active.json'), 'utf8')).release;
+    const release = JSON.parse(fs.readFileSync(statePath(call.project, 'active.json'), 'utf8')).release;
     return typeof release === 'string' && release ? release : null;
   } catch { return null; }
 }
@@ -1477,13 +1478,13 @@ const commands = {
       }
       const kids = model.children.get(id);
       if (kids) throw refuse(`${id} already has children (${kids.join(', ')}); its drafts were turned into tasks already`);
-      // The run must be the exact harness-groom run .harness/runs.jsonl recorded, with its artifacts and no problems.
+      // The run must be the exact harness-groom run runs.jsonl recorded, with its artifacts and no problems.
       let line = null;
       try {
-        const lines = fs.readFileSync(path.join(call.project, '.harness/runs.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
+        const lines = fs.readFileSync(statePath(call.project, 'runs.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
         line = lines.filter((r) => r.run === run && r.workflow === 'harness-groom' && r.artifacts).at(-1);
       } catch { /* reported below */ }
-      if (!line) throw refuse(`cannot find harness-groom run ${run} in .harness/runs.jsonl; nothing written`);
+      if (!line) throw refuse(`cannot find harness-groom run ${run} in ${stateRel(call.project, 'runs.jsonl')}; nothing written`);
       const artifacts = line.artifacts;
       let record;
       try { record = JSON.parse(fs.readFileSync(path.join(artifacts, 'run-record.json'), 'utf8')); } catch (e) { throw refuse(`cannot read the artifacts of run ${run}: ${e.message}; nothing written`); }
@@ -2126,7 +2127,7 @@ const commands = {
       if (valid.some((r) => r.type === 'interpretation' && r.run === opts.run && r.question === opts.question)) throw refuse('this question already has a decision; use scope-change for a new answer');
       let lines, record, diagnostic, context, pending = [];
       try {
-        lines = fs.readFileSync(path.join(call.project, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+        lines = fs.readFileSync(statePath(call.project, 'runs.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
         const line = lines.filter((r) => r.run === opts.run && r.workflow === 'harness-task' && r.artifacts).at(-1);
         record = JSON.parse(fs.readFileSync(path.join(line.artifacts, 'run-record.json'), 'utf8'));
         diagnostic = JSON.parse(fs.readFileSync(path.join(line.artifacts, 'implement-diagnostic.json'), 'utf8'));
@@ -2475,14 +2476,14 @@ const commands = {
     if (!['IMPLEMENTING', 'REVIEW'].includes(d.stage)) return reply('ineligible', {}, `${id} is ${d.stage}; a task branch is refreshed only at IMPLEMENTING or REVIEW, so nothing was merged.`);
 
     const active = activeRelease();
-    if (!active) throw new Error('cannot read the active release from .harness/active.json; nothing was merged. Run hb doctor, activate a release, then run this command again.');
+    if (!active) throw new Error(`cannot read the active release from ${stateRel(call.project, 'active.json')}; nothing was merged. Run hb doctor, activate a release, then run this command again.`);
 
     const remote = fetchBranch(branch);
     if (remote.missing) throw new Error(`origin has no ${branch}; nothing was merged. Claim ${id} with hb task claim ${id} --as ${actor.id}, then run this command again.`);
     if (remote.error) throw new Error(`${remote.error}; nothing was merged.`);
     const head = git(call.project, ['rev-parse', remote.ref]).out;
     const branchRelease = releaseAt(remote.ref);
-    if (!branchRelease) throw new Error(`${branch} has no readable .harness/ledger.json naming a release; nothing was merged. Restore the harness files on the branch, or claim ${id} again.`);
+    if (!branchRelease) throw new Error(`${branch} has no readable ledger.json naming a release in ${stateRel(call.project)}; nothing was merged. Restore the harness files on the branch, or claim ${id} again.`);
     if (branchRelease === active) return reply('no-op', { release: active, head }, `${id} needs no refresh: ${branch} already names the active harness ${active}; nothing was merged or pushed.`);
 
     // Who may push this branch: its claimant, its coordinator or its PO, and no one else.
@@ -3358,7 +3359,7 @@ function proposeParallel(opts) {
   const model = load(opts);
   const settings = parallelSettings(model.hb);
   const actor = opts.as || call.env.HB_ACTOR ? makeActor(opts, call.env) : null;
-  // The runs in progress are read here from hb's own run records, kept in the main checkout's .harness folder (a linked
+  // The runs in progress are read here from hb's own run records, kept in the main checkout's state folder (a linked
   // worktree has none); never from the environment, which can be stale or forged.
   const common = commonDir(call.project);
   const running = runningTasks(common && path.basename(common) === '.git' ? path.dirname(common) : call.project);
@@ -3429,9 +3430,9 @@ function claimPlan(model, id, actor, settings) {
 function knownScripts() {
   const base = git(call.project, ['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD'], { allowFail: true }).out || 'origin/main';
   const histories = [];
-  const remote = git(call.project, ['show', `${base}:.harness/active.json`], { allowFail: true });
+  const remote = showState((spec) => git(call.project, ['show', spec], { allowFail: true }), base, 'active.json');
   if (remote.ok) histories.push(JSON.parse(remote.out).history ?? []);
-  try { histories.push(JSON.parse(fs.readFileSync(path.join(call.project, '.harness/active.json'), 'utf8')).history ?? []); } catch {}
+  try { histories.push(JSON.parse(fs.readFileSync(statePath(call.project, 'active.json'), 'utf8')).history ?? []); } catch {}
   const entries = histories.flat();
   const scripts = new Set(entries.map((h) => h.scriptHash).filter(Boolean));
   const newest = entries.map((h) => h.release).filter(Boolean).sort(compareReleases).pop() ?? null;
@@ -3623,7 +3624,7 @@ function prepare(args, sync) {
   if (!cmd || !commands[cmd]) { out('stdout', `${HELP}\n`); call.status = cmd ? 1 : 0; return null; }
   if (sync && cmd === 'groom') throw new Error('groom loads project rule modules, so it runs only through run(), not runSync()');
   // A project holding both names of its settings or pin file is refused before any command runs.
-  manifestName(call.project); lockName(call.project);
+  manifestName(call.project); lockName(call.project); stateName(call.project);
   fetchWindow(call.env);
   return () => commands[cmd](opts);
 }

@@ -78,7 +78,7 @@ test('refuses a gates, sessions or node binding that disagrees with the rendered
   fails((r) => { delete r.sessions.w; }, /sessions cannot be verified/);
   fails((r) => { r.archon.models.w.review.model = 'other'; }, /archon\.models cannot be verified .*disagrees with the provider bindings/);
   fails((r) => { delete r.archon.models; }, /archon\.models cannot be verified .*records no mapping/);
-  assert.throws(() => releaseFacts(structuredClone({ ...f.record, gates: { w: ['other'] } }), f.dir, parser), /nothing was started and no receipt was written; restore \.harness\/releases\/fixture-\d+ from the recorded local release and retry/);
+  assert.throws(() => releaseFacts(structuredClone({ ...f.record, gates: { w: ['other'] } }), f.dir, parser), /nothing was started and no receipt was written; restore .*release-\d+ from the recorded local release and retry/);
 });
 
 test('refuses tools the pinned lock cannot prove, and needs no lock when no tools are recorded', () => {

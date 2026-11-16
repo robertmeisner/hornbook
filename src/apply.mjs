@@ -8,14 +8,14 @@ import { doctor as inspect } from './doctor.mjs';
 import { initProject, newProjectLimitsLine } from './edit.mjs';
 import { readRuns } from './evidence.mjs';
 import { loadManifest } from './manifest.mjs';
-import { lockName, manifestName, manifestPath } from './names.mjs';
+import { lockName, manifestName, manifestPath, showState, statePath, stateRel } from './names.mjs';
 import { forcedLines, install, readActive, readLedger, readPending, readRelease, shellArg, skipAdvice, syncLocal, verify } from './project.mjs';
 import { exists, git, readJson, run, walk, writeJson } from './util.mjs';
 import { gitVersion } from './git-version.mjs';
 import { assertPlatform, hostPlatform, toolInstalled } from './tools.mjs';
 
 export function adoptBacklog(dir) {
-  const script = path.join(dir, '.harness/bin/task.mjs');
+  const script = statePath(dir, 'bin/task.mjs');
   if (!exists(script)) return null;
   const res = spawnSync(process.execPath, [script, 'init', '--adopt', '--json'], { cwd: dir, encoding: 'utf8', windowsHide: true });
   return res.status === 0 ? JSON.parse(res.stdout) : { warning: `backlog checkout not set up: ${res.stderr.trim()}` };
@@ -34,13 +34,13 @@ function neverActivated(project, id) {
     if (active.release === id || (active.history ?? []).some((h) => h?.release === id || h?.from === id)) return false;
     if (readLedger(project).release === id) return false;
     if (readPending(project)?.target === id) return false;
-    const runs = readRuns(path.join(project, '.harness/runs.jsonl'));
+    const runs = readRuns(statePath(project, 'runs.jsonl'));
     return runs.malformed === 0 && !runs.lines.some((line) => line?.release === id);
   } catch { return false; }
 }
 
 // The state files a later apply or a fresh worktree reads, besides the release's own files in the ledger.
-const SETUP_STATE = ['.harness/.gitignore', '.harness/active.json', '.harness/ledger.json'];
+const setupState = (project) => ['.gitignore', 'active.json', 'ledger.json'].map((f) => stateRel(project, f));
 
 // Repo-relative paths Git reports as changed against HEAD or the index, staged and unstaged, each untracked file
 // under its own name, mapped to its two status letters. With -z Git never quotes a path, so spaces, metacharacters
@@ -63,7 +63,7 @@ function changedPaths(project) {
 
 // The paths a ledger names, from a commit or the index; an absent or unreadable ledger names nothing.
 function ledgerPaths(project, ref) {
-  const res = git(project, 'show', `${ref}:.harness/ledger.json`);
+  const res = showState((spec) => git(project, 'show', spec), ref, 'ledger.json');
   if (!res.ok) return [];
   try { return Object.keys(JSON.parse(res.stdout).files ?? {}); } catch { return []; }
 }
@@ -78,7 +78,7 @@ function ignoredOwned(project, owned) {
   return res.status === 0 ? res.stdout.split('\0').filter(Boolean) : [];
 }
 
-// The active release payload is ignored by `.harness/.gitignore`, so it is outstanding until force-added and committed.
+// The active release payload is ignored by the state folder's .gitignore, so it is outstanding until force-added and committed.
 function payloadChanged(project, rel, changed) {
   const tracked = new Set(git(project, 'ls-files', '-z', '--', `:(literal)${rel}`).stdout.split('\0').filter(Boolean));
   return walk(path.join(project, rel)).some((f) => !tracked.has(`${rel}/${f}`) || changed.has(`${rel}/${f}`));
@@ -117,7 +117,7 @@ export function applySetup(project) {
   const owned = new Set(Object.keys(readLedger(project).files ?? {}));
   const changed = changedPaths(project);
   const ignored = new Set(ignoredOwned(project, owned));
-  const paths = new Set([...owned, manifestName(project), lockName(project), ...SETUP_STATE].filter((rel) => changed.has(rel)));
+  const paths = new Set([...owned, manifestName(project), lockName(project), ...setupState(project)].filter((rel) => changed.has(rel)));
   for (const rel of ignored) paths.add(rel);
   const removals = new Set();
   for (const rel of [...ledgerPaths(project, 'HEAD'), ...ledgerPaths(project, ':0')]) {
@@ -125,7 +125,7 @@ export function applySetup(project) {
     paths.add(rel);
     removals.add(rel);
   }
-  const payload = id && `.harness/releases/${id}`;
+  const payload = id && stateRel(project, `releases/${id}`);
   const release = payload && exists(path.join(project, payload)) && payloadChanged(project, payload, changed) ? payload : null;
   const branch = git(project, 'symbolic-ref', '--quiet', '--short', 'HEAD');
   const sorted = [...paths].sort();
@@ -198,7 +198,7 @@ export async function applyProject(project, { force, actor, ignoreUnreadableRuns
   const modified = verify(project).filter((p) => p.startsWith('modified:'));
   if (modified.length && !force) throw new Error(`apply refused, nothing written:\n  ${modified.join('\n  ')}\n  hb apply --force replaces them with the release's copies`);
   const id = releaseId(manifest);
-  const leftovers = [path.join(project, '.harness/build', id), path.join(project, '.harness/releases', id)];
+  const leftovers = [statePath(project, 'build', id), statePath(project, 'releases', id)];
   let replaced = null;
   if (leftovers.some((dir) => exists(dir)) && neverActivated(project, id)) {
     for (const dir of leftovers) fs.rmSync(dir, { recursive: true, force: true });
@@ -209,8 +209,8 @@ export async function applyProject(project, { force, actor, ignoreUnreadableRuns
   assertPlatform(readJson(path.join(built.dir, 'release.json')).tools ?? {}, platform);
   const activation = install(project, built.dir, { force, ignoreUnreadableRuns });
   const release = readRelease(project, readActive(project).release).release;
-  const state = path.join(project, '.harness/providers.json');
-  const uiFile = path.join(project, '.harness/ui.json');
+  const state = statePath(project, 'providers.json');
+  const uiFile = statePath(project, 'ui.json');
   let ui = readJson(uiFile, null);
   if (ui && gone(ui.pid)) { fs.rmSync(uiFile); ui = null; }
   const record = readJson(state, { registered: [] });
@@ -223,7 +223,7 @@ export async function applyProject(project, { force, actor, ignoreUnreadableRuns
     writeJson(state, record);
   };
   const missingTools = Object.entries(release.tools ?? {}).some(([name, tool]) => !toolInstalled(name, tool));
-  const localFile = path.join(project, '.harness/local.json');
+  const localFile = statePath(project, 'local.json');
   const previousLocal = exists(localFile) ? fs.readFileSync(localFile, 'utf8') : null;
   const hadBacklog = exists(path.join(project, 'backlog/.git'));
   const registeredBefore = record.registered.length;
@@ -231,7 +231,7 @@ export async function applyProject(project, { force, actor, ignoreUnreadableRuns
   try { tools = await installTools(project, { onProvider }); }
   catch (err) { if (warning()) console.error(warning()); throw err; }
   const local = syncLocal(project);
-  const script = path.join(project, '.harness/bin/task.mjs');
+  const script = statePath(project, 'bin/task.mjs');
   let backlog = null;
   if (exists(script)) {
     // No fallback name: an existing ledger needs none, and a ledger task init creates refuses an unnamed first commit.

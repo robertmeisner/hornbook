@@ -39,10 +39,18 @@ if (process.argv.includes('--forget')) {
   process.exit(0);
 }
 
+// The project's state folder, as the lookup in names.mjs answers it (a hook cannot import it): .hornbook, or .harness when
+// only that exists; both is refused, and the line below shows the refusal.
+function stateFolder(project) {
+  const [current, old] = ['.hornbook', '.harness'].map((name) => existsSync(join(project, name)));
+  if (current && old) throw new Error(`both .hornbook and .harness exist in ${project}; keep one: move what .harness holds into .hornbook and delete .harness`);
+  return old ? '.harness' : '.hornbook';
+}
+
 // The compact backlog summary: one line per part, offline and time-bounded. A workflow node skips it, as the policy says.
 function summary() {
   const project = process.env.CLAUDE_PROJECT_DIR || process.cwd();
-  const script = join(project, '.harness/bin/task.mjs');
+  const script = join(project, stateFolder(project), 'bin/task.mjs');
   if (process.env.HB_READONLY !== undefined || !existsSync(script)) return null;
   const res = spawnSync(process.execPath, [script, 'brief', '--no-fetch', '--short'], { cwd: project, encoding: 'utf8', timeout: 8000, windowsHide: true });
   if (res.status === 0) {

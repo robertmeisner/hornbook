@@ -1,12 +1,13 @@
 // hb clean: lists merged run branches, the worktrees of finished, checked runs, of failed runs hb recorded blocked, and
 // of finished integrations whose journal, receipt and merged candidate agree, and removes them on --yes. A task's
 // branch on the fetched backlog and any branch its receipts name are always kept. Run records (Archon's artifacts,
-// logs, workflow sources, .harness/runs.jsonl, last-run logs) are never touched.
+// logs, workflow sources, runs.jsonl, last-run logs) are never touched.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { archonBin, archonEnv, gone } from './archon.mjs';
 import { exists, git, run, storeDir } from './util.mjs';
+import { statePath, stateRel } from './names.mjs';
 
 const CANDIDATE = /^hb\/(?:task\/([^/]+)|[a-z][a-z0-9-]*-\d+)$/;
 // The project's own convention for a commit head; a receipt head of another shape names a branch.
@@ -69,7 +70,7 @@ function archonRuns(project) {
 // A run is checked only by a verification line, passed or blocked, and the last one wins. Launch, stop and paused
 // lines do not count, so an unchecked detached run keeps its worktree.
 function verdicts(project) {
-  const file = path.join(project, '.harness/runs.jsonl');
+  const file = statePath(project, 'runs.jsonl');
   const out = new Map();
   if (!exists(file)) return out;
   for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
@@ -137,7 +138,7 @@ export function leftovers(project) {
 // finished integration, else { j }. Rechecked before removal, because the file is ordinary project state.
 function journal(project, id) {
   if (!/^[A-Za-z0-9._-]+$/.test(id)) return { problem: `run ${id} cannot name an integration journal` };
-  const file = path.join(project, '.harness/integration', `${id}.json`);
+  const file = statePath(project, 'integration', `${id}.json`);
   const rel = path.relative(project, file);
   if (!exists(file)) return null;
   const bad = (why) => ({ problem: `integration journal ${rel} ${why}` });
@@ -239,8 +240,8 @@ function receiptRefs(list) {
 // the branches. With a backlog ref but no usable task script the plan fails: the protected refs cannot be known.
 function backlog(project, L) {
   if (!L) return null;
-  const script = path.join(project, '.harness/bin/task.mjs');
-  if (!exists(script)) throw new Error(`hb/backlog is fetched but .harness/bin/task.mjs is missing: refusing to clean without the task script`);
+  const script = statePath(project, 'bin/task.mjs');
+  if (!exists(script)) throw new Error(`hb/backlog is fetched but ${stateRel(project, 'bin/task.mjs')} is missing: refusing to clean without the task script`);
   // The task script keeps its disk cache in <project>/.git; pointing HB_PROJECT at a folder without .git (and git at
   // the repository through GIT_DIR) keeps that cache in memory, so this read writes no file.
   const gitDir = must(project, ['rev-parse', '--absolute-git-dir'], 'git rev-parse failed').trim();

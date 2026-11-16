@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { ACTIVE, archonJson, gone, taskScript } from './archon.mjs';
 import { run } from './util.mjs';
+import { statePath } from './names.mjs';
 
 const HB = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
 const TASK_ID = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
@@ -264,7 +265,7 @@ function projectIo(project, actor) {
     recorded() {
       const out = new Map();
       let text = '';
-      try { text = fs.readFileSync(path.join(project, '.harness/runs.jsonl'), 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+      try { text = fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
       for (const line of text.split('\n')) {
         try { const r = JSON.parse(line); if (r?.run && ['passed', 'blocked'].includes(r.verdict)) out.set(r.run, r.verdict); } catch { /* a blank or partial line */ }
       }

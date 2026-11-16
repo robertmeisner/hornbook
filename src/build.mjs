@@ -4,7 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkLimitSeconds, loadManifest, readProjectManifest, writeProjectManifest } from './manifest.mjs';
-import { RELEASE_LOCK, lockName, lockPath, manifestName } from './names.mjs';
+import { DIGEST_STATE, lockName, lockPath, manifestName, RELEASE_LOCK, statePath, stateRel } from './names.mjs';
 import { componentContent, diffLocks, lockFingerprint, resolveComponent, sourceKey } from './resolve.mjs';
 import { LIMITS_FILE, resolveLimits } from './limits.mjs';
 import { MODELS_FILE, applyModels, parseNodes, readModelSet, readModels, resolveModels, writeEffortHints } from './models.mjs';
@@ -134,7 +134,7 @@ export const releaseId = (manifest) => `${manifest.name}-${manifest.version}`;
 function coreDigest(releaseDir) {
   const entries = [];
   for (const f of walk(path.join(releaseDir, 'claude'))) entries.push([`.claude/skills/${f}`, path.join(releaseDir, 'claude', f)]);
-  for (const root of ['bin', 'rules']) for (const f of walk(path.join(releaseDir, root))) entries.push([`.harness/${root}/${f}`, path.join(releaseDir, root, f)]);
+  for (const root of ['bin', 'rules']) for (const f of walk(path.join(releaseDir, root))) entries.push([`${DIGEST_STATE}/${root}/${f}`, path.join(releaseDir, root, f)]);
   const shared = path.join(releaseDir, 'archon/harness/.shared');
   // jev.json only marks the setting for hb task jev-check; leaving it out keeps groom and task identical
   // between a release with Jev on and one with it off, and it grants nothing a run can use.
@@ -551,7 +551,7 @@ function resolveWorkflowPlugins(manifest, plugins) {
 // guideSources is the test seam for renderGuide: when given, the skill and guide.md are built from its texts, not the builder's documents.
 export async function buildRelease(dir, options = {}) {
   const own = !options.recovery && fs.realpathSync(dir) === fs.realpathSync(builderRoot) && readProjectManifest(dir).name === 'hornbook';
-  const files = [manifestName(dir), lockName(dir), '.harness/.gitignore', ...(own ? ['package.json', 'package-lock.json'] : [])];
+  const files = [manifestName(dir), lockName(dir), stateRel(dir, '.gitignore'), ...(own ? ['package.json', 'package-lock.json'] : [])];
   const saved = Object.fromEntries(files.map((f) => [f, exists(path.join(dir, f)) ? fs.readFileSync(path.join(dir, f)) : null]));
   try {
     if (options.bump) { loadManifest(dir); bumpVersion(dir, options.bump); }
@@ -581,7 +581,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   const { manifest, lock, diff } = await lockProject(dir, { write: !recovery });
   const limits = resolveLimits(manifest.limits, manifestName(dir));
   const id = releaseId(manifest);
-  const out = path.resolve(outDir ?? path.join(dir, '.harness/build'), id);
+  const out = path.resolve(outDir ?? statePath(dir, 'build'), id);
   const tmp = `${out}.tmp`;
   fs.rmSync(tmp, { recursive: true, force: true });
 
@@ -746,7 +746,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
     if (existing.content !== content) throw new Error(`${id} already exists with different content; bump the version`);
     return { id, dir: out, diff, unchanged: true, guideDiffers, sessionFallbacks: existing.sessionFallbacks ?? {}, ...source };
   }
-  if (!recovery) writeFile(path.join(dir, '.harness/.gitignore'), HARNESS_GITIGNORE);
+  if (!recovery) writeFile(statePath(dir, '.gitignore'), HARNESS_GITIGNORE);
   fs.renameSync(tmp, out);
   return { id, dir: out, diff, unchanged: false, sessionFallbacks, ...source };
 }
@@ -767,8 +767,8 @@ async function checkRuleIds(releaseDir) {
 }
 
 export async function recoverRelease(project) {
-  const active = readJson(path.join(project, '.harness/active.json'), {});
-  if (!active.release || exists(path.join(project, '.harness/releases', active.release))) return false;
+  const active = readJson(statePath(project, 'active.json'), {});
+  if (!active.release || exists(statePath(project, 'releases', active.release))) return false;
   if (!active.content) throw new Error('active release has no content hash; reinstall it');
   const saved = readJson(lockPath(project));
   const temps = [];
@@ -785,7 +785,7 @@ export async function recoverRelease(project) {
     // The current layout first; then the legacy one, for a release built before the marker was written for every Jev project.
     const result = (await rebuild(false)) ?? (await rebuild(true));
     if (!result) throw new Error('rebuilt release content or lock mismatch');
-    const dest = path.join(project, '.harness/releases', active.release);
+    const dest = statePath(project, 'releases', active.release);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     const staging = fs.mkdtempSync(path.join(path.dirname(dest), '.rebuild-'));
     try {

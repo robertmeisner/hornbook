@@ -7,7 +7,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { acquireHeavyCheck, groupGone, identityGone, loadAverage, processIdentity } from './heavy-checks.mjs';
 import { DETACHED, STOP_SIGNALS, endTree, whenReady } from './process-tree.mjs';
-import { manifestName } from './names.mjs';
+import { DIGEST_STATE, manifestName, stateName, statePath, stateRel } from './names.mjs';
 
 const SHARED = '.archon/workflows/harness/.shared';
 // Every process the gate starts hides its console window on Windows (DH-152); the caller's options pass through unchanged.
@@ -75,20 +75,23 @@ function walk(dir, prefix = '') {
 // leaves it out of the digest too; it stays in the drift check below.
 function coreDigest() {
   const plugins = (fs.existsSync('.claude/skills') ? fs.readdirSync('.claude/skills', { withFileTypes: true }) : []).filter((e) => e.isDirectory() && e.name.startsWith('hb-') && e.name !== 'hb-guide');
-  const paths = [
-    ...plugins.flatMap((e) => walk(`.claude/skills/${e.name}`).map((f) => `.claude/skills/${e.name}/${f}`)),
-    ...['.harness/bin', '.harness/rules'].flatMap((r) => walk(r).map((f) => `${r}/${f}`)),
-    ...walk(SHARED).filter((f) => f !== 'jev.json').map((f) => `${SHARED}/${f}`),
-  ].sort();
-  return sha256(paths.map((p) => `${p}\0${hashFile(p)}\n`).join(''));
+  // Each entry is [the name in the digest, the file]: the digest names the state folder by its fixed name, whatever the project calls it.
+  const entries = [
+    ...plugins.flatMap((e) => walk(`.claude/skills/${e.name}`).map((f) => [`.claude/skills/${e.name}/${f}`, `.claude/skills/${e.name}/${f}`])),
+    ...['bin', 'rules'].flatMap((r) => walk(statePath('.', r)).map((f) => [`${DIGEST_STATE}/${r}/${f}`, statePath('.', r, f)])),
+    ...walk(SHARED).filter((f) => f !== 'jev.json').map((f) => [`${SHARED}/${f}`, `${SHARED}/${f}`]),
+  ].sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  return sha256(entries.map(([name, file]) => `${name}\0${hashFile(file)}\n`).join(''));
 }
 
 function verify(release, digest) {
-  if (!fs.existsSync('.harness/ledger.json')) die('no .harness/ledger.json; activation is not committed and pushed');
-  const ledger = readJson('.harness/ledger.json');
+  const ledgerFile = statePath('.', 'ledger.json');
+  if (!fs.existsSync(ledgerFile)) die(`no ${ledgerFile}; activation is not committed and pushed`);
+  const ledger = readJson(ledgerFile);
   if (ledger.release !== release) die(`worktree holds ${ledger.release}, workflow expects ${release}; activation not pushed`);
   const drift = Object.entries({ ...ledger.files, ...ledger.preexisting }).filter(([f, h]) => !fs.existsSync(f) || hashFile(f) !== h).map(([f]) => f);
-  const roots = ['.archon/workflows/harness', '.harness/bin', ...(fs.existsSync('.harness/rules') ? fs.readdirSync('.harness/rules').map((d) => `.harness/rules/${d}`) : []), ...(fs.existsSync('.claude/skills') ? fs.readdirSync('.claude/skills', { withFileTypes: true }).filter((e) => e.isDirectory() && e.name.startsWith('hb-')).map((e) => `.claude/skills/${e.name}`) : [])];
+  const rulesDir = stateRel('.', 'rules');
+  const roots = ['.archon/workflows/harness', stateRel('.', 'bin'), ...(fs.existsSync(rulesDir) ? fs.readdirSync(rulesDir).map((d) => `${rulesDir}/${d}`) : []), ...(fs.existsSync('.claude/skills') ? fs.readdirSync('.claude/skills', { withFileTypes: true }).filter((e) => e.isDirectory() && e.name.startsWith('hb-')).map((e) => `.claude/skills/${e.name}`) : [])];
   roots.push(...new Set(Object.keys({ ...ledger.files, ...ledger.preexisting }).map((f) => f.match(/^(\.(?:agents|claude)\/skills\/[^/]+)\//)?.[1]).filter(Boolean)));
   for (const root of roots) for (const f of walk(root)) { const rel = `${root}/${f}`; if (!ledger.files[rel] && !ledger.preexisting?.[rel]) drift.push(rel); }
   if (drift.length) die(`harness surfaces drifted: ${drift.join(', ')}`);
@@ -432,7 +435,7 @@ function reusable(entries, list, { key, head, tree, execution, root }) {
       && (r.testResults === undefined || testResults(r.testResults) !== null));
 }
 
-// The project's main checkout: a run worktree's .harness holds only tracked files, so its integration state and the
+// The project's main checkout: a run worktree's state folder holds only tracked files, so its integration state and the
 // ledger ref live here (DH-678).
 function projectCheckout() {
   const common = git('rev-parse', '--git-common-dir');
@@ -475,7 +478,7 @@ function keptChecks(project, run, supply, contract) {
       || setup.exitCode !== 0 || setup.timedOut || setup.cleanupConfirmed !== true
       || !Number.isFinite(setup.durationMs) || setup.durationMs < 0
       || !['node', 'platform', 'arch', 'limitSeconds'].every(k => setup.execution?.[k] === contract.execution[k])
-      || typeof setup.output !== 'string' || !new RegExp(`^\\.harness/integration/host-checks/${run}/[0-9a-f]{32}\\.log$`).test(setup.output)
+      || typeof setup.output !== 'string' || !new RegExp(`^${stateName(project).replace('.', '\\.')}/integration/host-checks/${run}/[0-9a-f]{32}\\.log$`).test(setup.output)
       || supply.some(c => JSON.stringify(c.setup) !== JSON.stringify(setup))) return null;
     const file = path.resolve(project, setup.output);
     if (!logEvidence(file) || sha256(fs.readFileSync(file)) !== setup.outputSha256) return null;
@@ -489,7 +492,7 @@ function keptChecks(project, run, supply, contract) {
       || typeof h.output !== 'string' || typeof h.outputSha256 !== 'string'
       || !['node', 'platform', 'arch', 'limitSeconds'].every((k) => h.execution?.[k] === contract.execution[k])) return null;
     const file = path.resolve(project, h.output);
-    if (path.dirname(file) !== path.join(project, '.harness/integration/host-checks', run) || !logEvidence(file)) return null;
+    if (path.dirname(file) !== statePath(project, 'integration/host-checks', run) || !logEvidence(file)) return null;
     const bytes = fs.readFileSync(file);
     if (sha256(bytes) !== h.outputSha256) return null;
     checks.push({ name: checkName, exitCode: 0, timedOut: false, log: `${sha256(checkName).slice(0, 16)}.log`, sha256: sha256(bytes), durationMs: h.durationMs, logFile: file });
@@ -501,7 +504,7 @@ function keptChecks(project, run, supply, contract) {
 // index only: it counts only when the ledger's verify receipt records the same candidate and equal checks, and every
 // retained output still hashes to its record.
 function integrationEvidence(project, contract, baseline) {
-  const folder = path.join(project, '.harness/integration');
+  const folder = statePath(project, 'integration');
   if (!fs.existsSync(folder)) return null;
   for (const name of fs.readdirSync(folder)) {
     if (!/^[\w-]+\.json$/.test(name)) continue;
@@ -522,7 +525,7 @@ function integrationEvidence(project, contract, baseline) {
 // The same for a closed lane (DH-721): lane.json exists only once the lane closed. The checks passed on the baseline
 // commit, and at least one landed step that was not given up holds this lane's single verify receipt for it.
 function laneEvidence(project, contract, baseline) {
-  const folder = path.join(project, '.harness/integration/lane');
+  const folder = statePath(project, 'integration/lane');
   if (!fs.existsSync(folder)) return null;
   for (const id of fs.readdirSync(folder)) {
     if (!/^[\w-]+$/.test(id)) continue;
@@ -1213,7 +1216,7 @@ function taskCriteria(task) {
 function provenance(outDir, runId, workflow, task) {
   const git = (...a) => spawnHidden('git', a, { encoding: 'utf8' }).stdout.trim();
   const identity = readJson(`${SHARED}/identity.json`);
-  const active = readJson('.harness/active.json');
+  const active = readJson(statePath('.', 'active.json'));
   if (active.release !== identity.release || active.lockFingerprint !== identity.lockFingerprint) die('active release does not match workflow identity');
   const originalTask = task;
   let snapshot;
@@ -1822,7 +1825,7 @@ function approved(outDir) {
   console.log(`review ${r.n} approved ${now}`);
 }
 
-const refLock = () => import(pathToFileURL(path.resolve('.harness/bin/lib/ref-lock.mjs')).href);
+const refLock = () => import(pathToFileURL(path.resolve(statePath('.', 'bin/lib/ref-lock.mjs'))).href);
 // A fetch that loses a ref-lock race with another git process in this repository is tried again, as hb task does.
 async function fetchRefs(fail, refspec) {
   const { isLockRace, lockRetry, LOCK_ATTEMPTS } = await refLock();
@@ -1834,7 +1837,7 @@ async function loadTask(outDir, args) {
   const id = String(args).trim().split(/\s+/)[0];
   if (!id) die('message must start with the task id');
   await fetchRefs('cannot fetch the ledger', '+refs/heads/hb/*:refs/remotes/origin/hb/*');
-  const res = spawnHidden(process.execPath, ['.harness/bin/task.mjs', 'show', id, '--ref', 'origin/hb/backlog', '--json'], { encoding: 'utf8' });
+  const res = spawnHidden(process.execPath, [statePath('.', 'bin/task.mjs'), 'show', id, '--ref', 'origin/hb/backlog', '--json'], { encoding: 'utf8' });
   if (res.status !== 0) die(`cannot load ${id}: ${res.stderr.trim()}`);
   fs.writeFileSync(path.join(outDir, 'task.json'), res.stdout);
   const task = JSON.parse(res.stdout);
@@ -1925,7 +1928,7 @@ function splitStateCommand(outDir) {
   console.log(`split-state: ${state.fixed ? 'fixed' : 'open'} (${state.reason})`);
 }
 
-const format = () => import(pathToFileURL(path.resolve('.harness/bin/lib/format.mjs')).href);
+const format = () => import(pathToFileURL(path.resolve(statePath('.', 'bin/lib/format.mjs'))).href);
 const byNumber = (a, b) => parseInt(a, 10) - parseInt(b, 10) || (a < b ? -1 : 1);
 const draftNames = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir).sort(byNumber) : []);
 // The split drafts 1.md..m.md in order, each by its raw-byte hash; the host recomputes it from rounds/<n>/split/.
@@ -2166,12 +2169,12 @@ async function settled(outDir) {
   console.log(`round ${round.n} settled`);
 }
 
-const adjudicate = () => import(pathToFileURL(path.resolve('.harness/bin/lib/adjudicate.mjs')).href);
+const adjudicate = () => import(pathToFileURL(path.resolve(statePath('.', 'bin/lib/adjudicate.mjs'))).href);
 
 // The current open material findings for "<id> <subject>": a fresh ledger fetch, then the task script's own query.
 async function currentSelection(id, subject) {
   await fetchRefs('cannot fetch', '+refs/heads/*:refs/remotes/origin/*');
-  const res = spawnHidden(process.execPath, ['.harness/bin/task.mjs', 'findings', id, '--subject', subject, '--ref', 'origin/hb/backlog', '--json'], { encoding: 'utf8' });
+  const res = spawnHidden(process.execPath, [statePath('.', 'bin/task.mjs'), 'findings', id, '--subject', subject, '--ref', 'origin/hb/backlog', '--json'], { encoding: 'utf8' });
   if (res.status !== 0) die(`cannot load findings for ${id}: ${(res.stderr ?? '').trim() || res.error?.message || 'the task script failed'}`);
   try { return JSON.parse(res.stdout); } catch (e) { die(`cannot read findings for ${id}: ${e.message}`); }
 }
@@ -2211,7 +2214,7 @@ async function loadFindings(outDir, args) {
   // Code findings are judged at the head they describe. An unavailable head is not fatal here: the Jev step
   // verifies it before any absence claim and routes the whole run to the agent with a cause.
   writeJson(path.join(outDir, 'selection.json'), selection);
-  const show = spawnHidden(process.execPath, ['.harness/bin/task.mjs', 'show', id, '--ref', selection.ledger, '--json'], { encoding: 'utf8' });
+  const show = spawnHidden(process.execPath, [statePath('.', 'bin/task.mjs'), 'show', id, '--ref', selection.ledger, '--json'], { encoding: 'utf8' });
   if (show.status !== 0) die(`cannot load ${id}: ${show.stderr.trim()}`);
   fs.writeFileSync(path.join(outDir, 'evidence', 'task.json'), show.stdout);
   // The task file itself, byte for byte, so the proposer can read and cite it as evidence/<file>.
@@ -2292,7 +2295,7 @@ async function finalAdjudication(outDir) {
   console.log(`proposal sha256 ${digest}`);
 }
 
-const recheck = () => import(pathToFileURL(path.resolve('.harness/bin/lib/recheck.mjs')).href);
+const recheck = () => import(pathToFileURL(path.resolve(statePath('.', 'bin/lib/recheck.mjs'))).href);
 
 // The current recheck target for "<id> <subject> <version|commit>": a fresh ledger fetch, then the task script's
 // own selection and coverage. For a task the captured version must still be current; a code commit never changes.
@@ -2300,7 +2303,7 @@ async function currentRecheck(id, subject, target) {
   await fetchRefs('cannot fetch', '+refs/heads/*:refs/remotes/origin/*');
   const args = ['recheck-target', id, '--subject', subject, '--ref', 'origin/hb/backlog', '--json',
     ...(subject === 'task' ? ['--expect-version', target] : ['--head', target])];
-  const res = spawnHidden(process.execPath, ['.harness/bin/task.mjs', ...args], { encoding: 'utf8' });
+  const res = spawnHidden(process.execPath, [statePath('.', 'bin/task.mjs'), ...args], { encoding: 'utf8' });
   if (res.status !== 0) die(`cannot load the recheck target for ${id}: ${(res.stderr ?? '').trim() || res.error?.message || 'the task script failed'}`);
   try { return JSON.parse(res.stdout); } catch (e) { die(`cannot read the recheck target for ${id}: ${e.message}`); }
 }
@@ -2321,7 +2324,7 @@ async function loadRecheck(outDir, args) {
     fs.writeFileSync(path.join(outDir, 'evidence', receipt), blob.stdout);
   }
   writeJson(path.join(outDir, 'selection.json'), selection);
-  const show = spawnHidden(process.execPath, ['.harness/bin/task.mjs', 'show', id, '--ref', selection.ledger, '--json'], { encoding: 'utf8' });
+  const show = spawnHidden(process.execPath, [statePath('.', 'bin/task.mjs'), 'show', id, '--ref', selection.ledger, '--json'], { encoding: 'utf8' });
   if (show.status !== 0) die(`cannot load ${id}: ${show.stderr.trim()}`);
   fs.writeFileSync(path.join(outDir, 'evidence', 'task.json'), show.stdout);
   // The task file itself, byte for byte, so the reviewer can read and cite it as evidence/<file>.
@@ -2377,7 +2380,7 @@ async function finalRecheck(outDir) {
   console.log(`proposal sha256 ${digest}`);
 }
 
-const jev = () => import(pathToFileURL(path.resolve('.harness/bin/lib/jev.mjs')).href);
+const jev = () => import(pathToFileURL(path.resolve(statePath('.', 'bin/lib/jev.mjs'))).href);
 
 // The optional Jev path of harness-adjudicate. It answers `jev` only with a converted proposal that the
 // same save-adjudication checks accept; every other outcome answers `agent`, records its cause and never
@@ -2521,7 +2524,7 @@ async function taskNotes(outDir) {
       return { ok: r.status === 0, err: (r.stderr ?? '').trim() || r.error?.message || 'git fetch failed' };
     });
     if (!fetched.ok) throw new Error(`cannot fetch the ledger: ${fetched.err}`);
-    const res = spawnHidden(process.execPath, ['.harness/bin/task.mjs', 'show', pinned.id, '--ref', 'origin/hb/backlog', '--json'], { encoding: 'utf8', timeout: 60000 });
+    const res = spawnHidden(process.execPath, [statePath('.', 'bin/task.mjs'), 'show', pinned.id, '--ref', 'origin/hb/backlog', '--json'], { encoding: 'utf8', timeout: 60000 });
     if (res.status !== 0) throw new Error(`cannot load ${pinned.id}: ${(res.stderr ?? '').trim() || res.error?.message}`);
     task = JSON.parse(res.stdout);
     const block = (s) => (typeof s === 'string' && s.trim() ? s.trim() : '(none)');
@@ -2707,6 +2710,9 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
     die(message);
   }
 }
+
+// A project holding both of its state folders is refused before any command writes (DH-804).
+try { stateName('.'); } catch (e) { die(e.message); }
 
 const [cmd, ...args] = process.argv.slice(2);
 if (cmd === 'check-supervisor') await superviseCheck(JSON.parse(args[0]));

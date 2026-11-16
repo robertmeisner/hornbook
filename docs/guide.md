@@ -193,7 +193,7 @@ Every task names who does what. These are fields in the task file, filled in wit
 
 - **`hb/backlog`** holds task definitions, claims, reviews and decisions separately from code. It is never the code's landing branch.
 - **A task's baseline** is the branch from which its own `hb/task/<id>` branch starts. The implementer commits there; independent reviewers check the complete change.
-- **The task's integration target** is where the coordinator lands the reviewed work and verifies the exact result. It may be `main` itself; a separate integration branch is optional. The authorized owner accepts that verified result.
+- **The task's integration target** is where the coordinator lands the reviewed work, advances the branch by fast-forward and verifies the exact result. It may be `main` itself; a separate integration branch is optional. The authorized owner accepts that verified result.
 - **`main`** is the usual default branch. A **release** is a numbered build activated for a project; merging code does not activate it. After activation, new runs use that release, while existing runs keep the one they started with.
 
 After a release, a task branch may still contain the older harness. At IMPLEMENTING or REVIEW, use `hb task refresh <id> --as <claimant-or-authorized-coordinator>` to merge the task's integration target without replacing its work. If the branch has no commits of its own, release and reapprove/reclaim it to start from the current baseline. A claimant may instead merge the updated target into their branch, preserve all commits and rerun review and checks. At VERIFY or later, the work integrates as it is; a merge would require a new review.

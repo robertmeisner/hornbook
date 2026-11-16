@@ -154,9 +154,9 @@ test('pure integration diagnostics distinguish divergence, unfinished settings, 
 function withRemoteReads(fn) {
   const originalSpawn = cp.spawnSync;
   const calls = [];
-  cp.spawnSync = (command, args, options) => {
+  cp.spawnSync = function spawnSync(command, args, options) {
     if (command === 'git' && args[0] === 'ls-remote') calls.push(args);
-    return originalSpawn(command, args, { ...options, windowsHide: true });
+    return originalSpawn.call(this, command, args, options);
   };
   syncBuiltinESMExports();
   try { return fn(calls); } finally { cp.spawnSync = originalSpawn; syncBuiltinESMExports(); }

@@ -70,9 +70,11 @@ Keep the printed `manifestSha256` outside the candidate and use it for verificat
 
 This is an export for local review. Privacy cleanup, independent review of the exact final candidate and publication authorization remain pending. See the [export and verification details](docs/guide.md#preparing-a-local-review-candidate).
 
-## More documentation
+## Backlog
 
 For backlog work, see [where work goes from task branch through integration to an activated release](docs/guide.md#where-work-goes-branches-and-releases), including `main` as the landing target and the temporary legacy drain.
+
+## More documentation
 
 The [reference](docs/readme-reference.md) preserves the full earlier README, including [requirements](docs/readme-reference.md#requirements), [setup](docs/readme-reference.md#add-it-to-a-project), [extensions](docs/readme-reference.md#extend-it), [everyday commands](docs/readme-reference.md#everyday-commands), [backlog](docs/readme-reference.md#backlog), [workflows](docs/readme-reference.md#run-workflows), and [shared prerequisites](docs/readme-reference.md#shared-prerequisites). See also the [guide](docs/guide.md), [choosing a workflow](docs/guide.md#which-workflow-for-which-job), [workflow reference](docs/workflows.md), [capabilities](docs/capabilities.md), and [testing guide](docs/testing.md).
 

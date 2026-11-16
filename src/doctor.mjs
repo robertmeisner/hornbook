@@ -9,7 +9,7 @@ import { POINTER_LINES, missingPointer, needsBlock, pointerAdvice } from './brie
 import { partsOf, versionsOf } from './changes.mjs';
 
 // What is shared and what the project pins, said where the versions are shown.
-export const SPLIT = 'hb itself (bin/hb.mjs and src/: init, apply, doctor, run, brief, start, help) is one program, shared on the machine or kept per project; the parts below (skills, workflows, policy, hooks, the task script that runs every hb task command, the lock) were installed into this project by its active release and are pinned by it, so a newer hb can meet an older release. While they are older than this hb, hb refuses new runs, hb lane, hb deliver, hb pump and every hb task command that writes except the ledger decisions accept, reject, ready, close, reopen, lesson, goal-fit, claim, release, heartbeat, interpret, delegate, role-default, set, save and new (the reads of hb task run too), which still run through the installed task script of the project; the way out (apply, upgrade, install, activate, rollback, build, validate, diff, sync, doctor, changes, help, start, --version, projects and the hb run forms that wait for, check, resume or cancel a run) runs too, and an update can run while runs finish on the release they started on:';
+export const SPLIT = 'hb itself (bin/hb.mjs and src/: init, apply, doctor, run, brief, start, help) is one program, shared on the machine or kept per project; the parts below (skills, workflows, policy, hooks, the task script that runs every hb task command, the lock) were installed into this project by its active release and are pinned by it, so a newer hb can meet an older release. While they are older than this hb, hb refuses new runs, hb lane commands other than land, hb deliver, hb pump and every hb task command that writes except the ledger decisions accept, reject, ready, close, reopen, lesson, goal-fit, claim, release, heartbeat, interpret, delegate, role-default, set, save and new (the reads of hb task run too), which still run through the installed task script of the project; hb lane land can finish a checked lane through the verified active-release host, subject to orientation and landing checks; the way out (apply, upgrade, install, activate, rollback, build, validate, diff, sync, doctor, changes, help, start, --version, projects and the hb run forms that wait for, check, resume or cancel a run) runs too, and an update can run while runs finish on the release they started on:';
 import { harnessEntries, personalFiles, staleSafeDirectories } from './archon-gitconfig.mjs';
 import { builderIdentity, builderRoot } from './build.mjs';
 import { readRuns, rtkExercised, workflowEvidence } from './evidence.mjs';
@@ -235,10 +235,16 @@ export function stepLine(s) {
   return `${head}: shell ${c.shell}, rewritten ${c.rewritten}, piped ${c.piped} (rewritten part ${c.rewrittenPart}, of which partly ${c.partly}; raw ${c.raw}${align}), unmatched hook ${c.unmatchedHook}, skills ${c.skills.length ? c.skills.join(', ') : 'none'}${other}.`;
 }
 
-function pushState(project, id) {
-  const base = git(project, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD').stdout.trim()
-    || (git(project, 'rev-parse', '--verify', 'origin/main').ok ? 'origin/main' : '');
-  if (!base) return 'no git remote: worktree runs need one (or --no-worktree)';
+// The ref the release ledger is read on: origin's default branch, origin/main, the branch checked out here tracks, else
+// the only branch of origin that is fetched. `no git remote` means no origin at all.
+export function pushState(project, id) {
+  const refs = git(project, 'for-each-ref', '--format=%(refname)', 'refs/remotes/origin').stdout.split(/\r?\n/)
+    .filter((r) => r && r !== 'refs/remotes/origin/HEAD').map((r) => r.slice('refs/remotes/'.length));
+  if (!refs.length && !git(project, 'remote', 'get-url', 'origin').ok) return 'no git remote: worktree runs need one (or --no-worktree)';
+  const head = git(project, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD').stdout.trim();
+  const upstream = git(project, 'rev-parse', '--abbrev-ref', '@{upstream}').stdout.trim();
+  const base = [head, 'origin/main', upstream].find((r) => refs.includes(r)) ?? (refs.length === 1 ? refs[0] : '');
+  if (!base) return refs.length ? `not pushed: origin has several branches (${refs.join(', ')}) and no default; run git remote set-head origin -a` : 'not pushed: origin is configured but none of its branches is fetched; run git fetch origin';
   const shown = git(project, 'show', `${base}:.harness/ledger.json`);
   if (!shown.ok) return `not pushed: ${base} has no ledger`;
   return JSON.parse(shown.stdout).release === id ? `pushed to ${base}` : `not pushed: ${base} has ${JSON.parse(shown.stdout).release}`;
@@ -412,7 +418,7 @@ function providerSteps({ providers, deepseek, probe, env }) {
   const has = (p) => providers.includes(p);
   if (has('claude') && !probe.onPath('claude')) items.push(nextStep('claude-cli', PROVIDER_CLI.claude.title, 'the project runs AI steps on Claude Code', 'person', PROVIDER_CLI.claude.install, 'claude --version'));
   // A Claude-only project needs no Codex: its agent sets the model set instead of asking the person to install it.
-  const codexWhy = 'the project runs AI steps on Codex (a project that runs on Claude Code only sets "modelSet": "claude-only" in the manifest instead, then hb build --bump patch and hb apply)';
+  const codexWhy = 'the project runs AI steps on Codex (hb init picks the model set from the tools signed in: a project that runs on Claude Code only gets "modelSet": "sonnet-only" in the manifest; to change the set later, edit "modelSet" there, then hb build --bump patch and hb apply)';
   if (has('codex') && !probe.onPath('codex')) items.push(nextStep('codex-cli', PROVIDER_CLI.codex.title, codexWhy, 'person', PROVIDER_CLI.codex.install, 'codex --version'));
   const folder = probe.claude?.() ?? {};
   if (has('claude') && !deepseek && probe.onPath('claude') && folder.error) items.push(nextStep('claude-login', 'the Claude config folder of a run is unusable', 'the project runs AI steps on Claude Code', 'person', folder.error, 'hb doctor no longer lists claude-login'));
@@ -442,7 +448,7 @@ function platformStep(tools, probe) {
 }
 
 // Rules 6-11: the pinned tools, Jev, and the Claude and Codex trust and RTK hooks. Only a release records these.
-function releaseSteps(release, { tools, agents, plugins, jev, probe, env }) {
+function releaseSteps(release, { tools, agents, plugins, jev, probe, env, codex }) {
   const items = [];
   // Without a download for this platform `hb tools` cannot install anything: one step replaces the install steps.
   const unsupported = platformStep(release.tools ?? {}, probe);
@@ -474,28 +480,32 @@ function releaseSteps(release, { tools, agents, plugins, jev, probe, env }) {
       items.push(nextStep('claude-rtk-version', `the Claude Code user hook runs rtk ${hook.version ?? 'of unknown version'}, not the pinned ${rtk.version}`, 'the release pins RTK, and Claude commands should run through that version', 'person', `in the user Claude settings (${claude.named ? path.join(claude.named, 'settings.json') : '.claude/settings.json in your home folder'}) change the RTK hook command to: ${pinned} hook claude (written inside a JSON string, each quote is \\")`, 'hb doctor no longer warns that the Claude hook runs another rtk'));
     }
   }
-  if (!unsupported && agents.includes('codex') && rtk && !probe.local().entries.some((e) => e.kind === 'codex-hook')) {
+  if (!unsupported && codex && agents.includes('codex') && rtk && !probe.local().entries.some((e) => e.kind === 'codex-hook')) {
     // hb sync never writes a file the project tracks, so there the step is the project's own edit, and the check
     // passes once the tracked file holds the entry.
     const tracked = probe.codexHookTracked?.() ?? null;
     if (!tracked) items.push(nextStep('codex-rtk-hook', 'the Codex project hook for RTK is missing', 'the release pins RTK and expects Codex commands to run through it', 'agent', 'hb sync', 'the rtk row says "codex: project hook"'));
     else if (!tracked.present) items.push(nextStep('codex-rtk-hook', 'the Codex project hook for RTK is missing', 'the release pins RTK and expects Codex commands to run through it; the project tracks its own .codex/hooks.json, which hb sync never changes', 'agent', `add ${CODEX_HOOK_ENTRY} to the hooks.PreToolUse list of the project's .codex/hooks.json and commit it (rtk must be on PATH)`, 'hb doctor no longer lists codex-rtk-hook'));
   }
-  if (agents.includes('codex') && probe.onPath('codex') && !probe.codexTrusted()) {
+  if (codex && agents.includes('codex') && probe.onPath('codex') && !probe.codexTrusted()) {
     items.push(nextStep('codex-trust', 'the project is not trusted by Codex', 'without trust Codex does not load the project policy or run its hooks', 'person', 'accept the Codex trust prompt and approve the hooks with /hooks', 'the policy row says "codex: config block"'));
   }
   return items;
 }
 
-function releaseNextSteps(project, id, release, probe, env) {
-  const archon = release.archon ?? {};
-  // A release lists its default provider beside the mapped ones; a model mapping names the provider of every step, so
-  // the default is not asked for when no mapped step uses it.
+// A release lists its default provider beside the mapped ones; a model mapping names the provider of every step, so
+// the default is not asked for when no mapped step uses it.
+function releaseProviders(archon = {}) {
   const mapped = archon.models ? [...new Set(Object.values(archon.models).flatMap((w) => Object.values(w).map((m) => m.provider)).filter(Boolean))] : [];
   const listed = [...new Set(archon.providers ?? (archon.provider ? [archon.provider] : []))];
-  const providers = mapped.length ? [...new Set([...listed.filter((p) => p !== archon.provider || mapped.includes(p)), ...mapped])] : listed;
+  return mapped.length ? [...new Set([...listed.filter((p) => p !== archon.provider || mapped.includes(p)), ...mapped])] : listed;
+}
+
+function releaseNextSteps(project, id, release, probe, env) {
+  const archon = release.archon ?? {};
+  const providers = releaseProviders(archon);
   const tools = Object.entries(release.tools ?? {}).filter(([tid]) => release.components?.[tid]?.enabled !== false);
-  const extras = { tools, agents: release.agents ?? [], plugins: release.plugins ?? [], jev: exists(path.join(releasePath(project, id), JEV_MARKER)), probe, env };
+  const extras = { tools, codex: providers.includes('codex'), agents: release.agents ?? [], plugins: release.plugins ?? [], jev: exists(path.join(releasePath(project, id), JEV_MARKER)), probe, env };
   return {
     items: [...providerSteps({ providers, deepseek: deepseekRelease(archon.models), probe, env }), ...releaseSteps(release, extras)],
     note: noteFor(providers, probe),
@@ -557,6 +567,9 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   // The last attempt per service, from the local probe history only: doctor never calls a service or spends.
   report.probes = probeStatus(project);
   report.probeReminder = probeReminder(project, { now });
+  // A project whose mapped steps use no DeepSeek model has no DeepSeek probe to show or to remind of.
+  const mapped = Object.values(archonFacts(project)?.models ?? {}).flatMap((w) => Object.values(w));
+  if (mapped.length && !mapped.some(onDeepseek)) { delete report.probes.deepseek; report.probeReminder = null; }
   // Files the project had before the harness (adopted, not owned): --force does not replace them, so drift says another way.
   report.preexisting = Object.keys(readJson(path.join(project, '.harness/ledger.json'), {}).preexisting ?? {});
   // Where the running hb comes from, and whether it is the kind the project chose.
@@ -681,7 +694,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
       row.installed = exists(path.join(project, '.archon/workflows/harness/harness-task/harness-task.yaml'));
       row.active = pushState(project, release.id);
     } else if (c.kind === 'policy') {
-      row.active = `claude: ${pluginList?.some((p) => p.id === 'hb-core@skills-dir') ? 'session hook' : 'not loaded'}, codex: ${probe.codexTrusted() ? 'config block' : 'project not trusted'}`;
+      row.active = `claude: ${pluginList?.some((p) => p.id === 'hb-core@skills-dir') ? 'session hook' : 'not loaded'}${releaseProviders(release.archon).includes('codex') ? `, codex: ${probe.codexTrusted() ? 'config block' : 'project not trusted'}` : ''}`;
     }
     if (c.kind === 'backlog' && report.backlog.state === 'ok') row.active = `ledger ${report.backlog.ledger.slice(0, 12)}`;
     report.components.push(row);
@@ -748,8 +761,8 @@ export function printDoctor(r) {
 // The person's choice between Claude Code alone and Codex too, as one question with its two answers: before hb apply
 // (hb init's next line) and after it (doctor, while a Codex step is open).
 export const CODEX_QUESTION = {
-  before: 'ask the person: "Should the AI steps run on Claude Code only, or on Codex too?" Claude Code only: set "modelSet": "claude-only" in the manifest now, so no step needs Codex; Codex too: the person installs and signs in to Codex (hb doctor names the step)',
-  after: 'ask the person: "Should the AI steps run on Claude Code only, or on Codex too?" Claude Code only: set "modelSet": "claude-only" in the manifest, then hb build --bump patch and hb apply, and the Codex step above is gone; Codex too: the Codex step above is the person\'s (install and sign in)',
+  before: 'ask the person: "Should the AI steps run on Claude Code only, or on Codex too?" hb init picked the model set from the tools signed in (see its models line); to change it, edit "modelSet" in the manifest now; Codex too: the person installs and signs in to Codex (hb doctor names the step)',
+  after: 'ask the person: "Should the AI steps run on Claude Code only, or on Codex too?" hb init picked the model set from the tools signed in; to run on Claude Code only, set "modelSet" in the manifest (hb init writes "sonnet-only" when only Claude Code is signed in), then hb build --bump patch and hb apply, and the Codex step above is gone; Codex too: the Codex step above is the person\'s (install and sign in)',
 };
 
 // Only what is known is said: hb run from inside its own repository is that checkout (no choice to report); a folder

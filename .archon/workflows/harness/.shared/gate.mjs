@@ -963,11 +963,6 @@ async function checks(outDir, step = null, flag) {
     const post = step === 'post-fix' ? null : latestPostFix(outDir, list, { key, head, tree, execution, root });
     if (post) return reuse(post, 'post-fix');
   }
-  let baseline = null;
-  if (tiers) {
-    const releaseStop = stoppable();
-    try { baseline = await baselineEvidence(root, tiers, release, seconds, process.env, checkSetup); } finally { releaseStop(); }
-  }
   console.log(`checks key ${key ?? 'none'}`);
   // Time budgets only report; they never change an exit code or the key. test-budget.json is not in the key.
   console.log(`check limit ${seconds} s`);
@@ -977,7 +972,6 @@ async function checks(outDir, step = null, flag) {
   const env = { ...process.env, ...(timed && { NODE_OPTIONS: [process.env.NODE_OPTIONS, flags].filter(Boolean).join(' ') }) };
   const results = [];
   const stopHandlers = stoppable();
-  if (baseline?.reason) console.log(`baseline evidence unavailable: ${baseline.reason}`);
   if (checkSetup) {
     const t = performance.now();
     const res = await runCheck('check-setup', checkSetup, process.env, seconds);
@@ -1041,7 +1035,11 @@ async function checks(outDir, step = null, flag) {
     // The remaining checks would meet the same cause, and a rerun to classify the failure would too.
     if (stop) { blockedBy = { step, check: name, ...stop, head, tree, log }; break; }
   }
-  if (tiers && step !== 'implement' && !blockedBy && results.some((r) => r.exitCode !== 0)) await classify(root, tiers, baseline, results, seconds, env);
+  if (tiers && step !== 'implement' && !blockedBy && results.some((r) => r.exitCode !== 0)) {
+    const baseline = await baselineEvidence(root, tiers, release, seconds, process.env, checkSetup);
+    if (baseline.reason) console.log(`baseline evidence unavailable: ${baseline.reason}`);
+    await classify(root, tiers, baseline, results, seconds, env);
+  }
   stopHandlers();
   fs.writeFileSync(file, JSON.stringify(results, null, 2));
   if (blockedBy) {

@@ -12,7 +12,7 @@ const COMMANDS = { npm: 'npm run', pnpm: 'pnpm', yarn: 'yarn', bun: 'bun run' };
 const allChecks = (manager) => Object.fromEntries(Object.keys(SCRIPTS).map((s) => [s, `${COMMANDS[manager]} ${s}`]));
 const note = (manager) => `checks were derived with ${manager}; review them in hornbook.json before hb apply`;
 const GENERIC = 'checks were derived; review them in hornbook.json before hb apply';
-const CREATED_KEYS = ['checks', 'checksNote', 'manifest', 'nextSteps', 'nextStepsNote', 'platforms', 'remote'];
+const CREATED_KEYS = ['checks', 'checksNote', 'manifest', 'models', 'nextSteps', 'nextStepsNote', 'platforms', 'remote'];
 
 let n = 0;
 function project(files) {

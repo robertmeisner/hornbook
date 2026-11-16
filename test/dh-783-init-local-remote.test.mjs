@@ -5,6 +5,7 @@ import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { initProject } from '../src/edit.mjs';
+import { manifestPath } from '../src/names.mjs';
 import { sha256, storeDir } from '../src/util.mjs';
 
 const sh = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
@@ -27,7 +28,7 @@ const bareOf = (dir) => path.join(storeDir(), 'remotes', `proj-${sha256(path.res
 test('refuses outside a git work tree, writes nothing, and a rerun after git init works', () => {
   const dir = project();
   assert.throws(() => initProject(dir, { localRemote: true }), { message: REFUSAL });
-  assert.equal(fs.existsSync(path.join(dir, 'harness.json')), false);
+  assert.equal(fs.existsSync(manifestPath(dir)), false);
   assert.equal(fs.existsSync(path.join(storeDir(), 'remotes')), false);
   sh(dir, 'init', '-q', '-b', 'main');
   const { remote } = initProject(dir, { localRemote: true });
@@ -64,7 +65,7 @@ test('a new folder inside another work tree is refused naming git init, and the 
   fs.mkdirSync(inner, { recursive: true });
   assert.throws(() => initProject(inner, { localRemote: true }), (err) => err.message.includes(`run git init in ${inner}`) && /not its root/.test(err.message));
   assert.throws(() => sh(outer, 'remote', 'get-url', 'origin'));
-  assert.equal(fs.existsSync(path.join(inner, 'harness.json')), false);
+  assert.equal(fs.existsSync(manifestPath(inner)), false);
   assert.equal(fs.existsSync(path.join(storeDir(), 'remotes', `app-${sha256(path.resolve(inner)).slice(0, 8)}.git`)), false);
   // After git init in the folder it is its own root, and the remote goes to it.
   sh(inner, 'init', '-q', '-b', 'main');
@@ -73,16 +74,38 @@ test('a new folder inside another work tree is refused naming git init, and the 
   assert.throws(() => sh(outer, 'remote', 'get-url', 'origin'));
 });
 
-test('a store remotes folder that existed before stays, with its content, when the bare init fails', () => {
+test('a subfolder of a repository that already has an origin is refused, and the outer origin is left as it was', () => {
+  const outer = project();
+  sh(outer, 'init', '-q', '-b', 'main');
+  const url = path.join(TEST_TMP, 'outer-origin.git');
+  sh(outer, 'remote', 'add', 'origin', url);
+  const inner = path.join(outer, 'sub', 'app');
+  fs.mkdirSync(inner, { recursive: true });
+  assert.throws(() => initProject(inner, { localRemote: true }), (err) => err.message.includes(`run git init in ${inner}`));
+  assert.equal(sh(outer, 'remote', 'get-url', 'origin'), url);
+  assert.equal(fs.existsSync(manifestPath(inner)), false);
+});
+
+// A repository on a detached HEAD: the bare init gets an empty branch name and fails.
+const detached = () => {
   const dir = project();
   sh(dir, 'init', '-q', '-b', 'main');
   sh(dir, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'first');
   sh(dir, 'checkout', '-q', '--detach');
-  const keep = path.join(storeDir(), 'remotes', 'other.git', 'keep.txt');
-  fs.mkdirSync(path.dirname(keep), { recursive: true });
-  fs.writeFileSync(keep, 'mine');
-  assert.throws(() => initProject(dir, { localRemote: true }));
-  assert.equal(fs.readFileSync(keep, 'utf8'), 'mine');
-  assert.equal(fs.existsSync(bareOf(dir)), false);
-  fs.rmSync(path.join(storeDir(), 'remotes'), { recursive: true });
+  return dir;
+};
+
+test('when the bare init fails, what this attempt created is removed and a folder that existed before stays with its content', () => {
+  const remotes = path.join(storeDir(), 'remotes');
+  const fresh = detached();
+  assert.throws(() => initProject(fresh, { localRemote: true }));
+  assert.equal(fs.existsSync(bareOf(fresh)), false);
+  const kept = detached();
+  const sibling = path.join(remotes, 'other.git', 'keep.txt');
+  const own = path.join(bareOf(kept), 'keep.txt');
+  for (const f of [sibling, own]) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, 'mine'); }
+  assert.throws(() => initProject(kept, { localRemote: true }));
+  assert.equal(fs.readFileSync(sibling, 'utf8'), 'mine');
+  assert.equal(fs.readFileSync(own, 'utf8'), 'mine');
+  fs.rmSync(remotes, { recursive: true });
 });

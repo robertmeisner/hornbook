@@ -1,0 +1,6 @@
+default: codex/gpt-6.1-terra xhigh
+harness-task.review: codex/gpt-6.1-sol xhigh
+harness-groom.grill-risk: codex/gpt-6.1-sol xhigh
+harness-groom.grill-structure: codex/gpt-6.1-sol xhigh
+harness-adjudicate.propose: codex/gpt-6.1-sol xhigh
+harness-recheck.review: codex/gpt-6.1-sol xhigh

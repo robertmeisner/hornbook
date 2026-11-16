@@ -353,9 +353,11 @@ test('the branch check runs only for harness-task worktree runs with --task; the
   assert.match(refusal(() => preflightRun(unclaimed, 'harness-task', '', { task: ID, actor: ACTOR, noWorktree: true })), new RegExp(`${ID} must be claimed by ${ACTOR} before a run \\(claim: none\\)`));
 });
 
-test('a groom of a task with no po or owner is refused before any model step', () => {
+test('a groom of a task with no PO is refused before any model step with per-task recovery', () => {
   const { project } = setup({ claim: null, roles: false });
-  assert.match(refusal(() => preflightRun(project, 'harness-groom', '', { task: ID, actor: ACTOR })), new RegExp(`^${ID} has no product owner and no owner yet, and a groom proposal must keep the roles it has\\. Nothing launched\\..*hb task role-default po=<name> owner=<name>.*hb task save ${ID}`));
+  const advice = refusal(() => preflightRun(project, 'harness-groom', '', { task: ID, actor: ACTOR }));
+  assert.match(advice, new RegExp('^' + ID + ' has no product owner yet.*Nothing launched.*hb task save ' + ID + ' --as <the product owner>'));
+  assert.doesNotMatch(advice, /hb task role-default|has no owner/);
 });
 
 test('a --task run needs a well-formed actor, except harness-adjudicate', () => {

@@ -10,6 +10,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { deliveryLines, writeDeliveryLine } from '../src/archon.mjs';
 import * as sourceApi from '../src/archon.mjs';
 import { deliver } from '../src/deliver.mjs';
+import { processStart } from '../src/retrospect.mjs';
 import { ON_BRANCH } from '../src/limits.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
@@ -657,24 +658,156 @@ test('different projects can deliver concurrently', async () => {
 });
 
 // The lock file and the metadata a test gives it; each lock case runs against a fresh fixture.
-const lockAt = (f, body) => {
+const lockAt = (f, body, kind = 'project') => {
   const dir = path.join(f.project, '.git', 'hb');
   fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, 'delivery.lock');
+  const file = path.join(dir, kind === 'task' ? 'delivery-DH-1.lock' : 'delivery.lock');
   const text = typeof body === 'string' ? body : JSON.stringify(body);
   fs.writeFileSync(file, text);
   return { file, text };
 };
 const holder = (overrides = {}) => ({ host: os.hostname(), pid: DEAD_PID, started: '2026-01-01T00:00:00.000Z', task: 'DH-9', ...overrides });
 
-test('an unreadable project lock refuses with manual clearing instructions and remains untouched', async () => {
+const BOOT = '11111111-1111-1111-1111-111111111111';
+const NS = 'pid:[4026531836]';
+const ownProof = (over = {}) => ({ platform: 'linux', state: 'live', identity: `linux:${BOOT}:200`, pidNamespace: NS, ...over });
+const provenHolder = (over = {}) => holder({ identityVersion: 1, identity: `linux:${BOOT}:100`, pidNamespace: NS, ...over });
+const safeAdvice = (result) => {
+  assert.match(result.nextAction, /inspect .*hb task status .*preserve .*coordinator.*retry/);
+  assert.doesNotMatch(`${result.reason} ${result.nextAction}`, /end it yourself|remove .*by hand|\brm\s|\bkill\s/i);
+};
+
+for (const kind of ['project', 'task']) {
+  test(`${kind} lock recovers a proven occupied PID replacement without signalling it`, async () => {
+    const f = fixture();
+    const { file } = lockAt(f, provenHolder({ pid: process.pid }), kind);
+    const result = await deliver(f.project, 'DH-1', 'codex:worker', { ...f.deps, readLockProcess: () => ownProof() });
+    assert.equal(result.outcome, 'admission-required');
+    assert.deepEqual(f.calls, ['harness-task']);
+    assert.equal(fs.existsSync(file), false);
+  });
+  test(`${kind} lock recovers validated new and legacy ESRCH holders`, async () => {
+    for (const prior of [provenHolder(), holder()]) {
+      const f = fixture();
+      const { file } = lockAt(f, prior, kind);
+      const result = await deliver(f.project, 'DH-1', 'codex:worker', {
+        ...f.deps, readLockProcess: (pid) => pid === process.pid ? ownProof() : { platform: 'linux', state: 'dead', identity: null, pidNamespace: null },
+      });
+      assert.equal(result.outcome, 'admission-required');
+      assert.equal(fs.existsSync(file), false);
+      assert.deepEqual(f.calls, ['harness-task']);
+    }
+  });
+  test(`${kind} lock preserves matching, partial, foreign and inconclusive proof`, async () => {
+    const cases = [
+      [provenHolder({ pid: process.pid, identity: ownProof().identity }), ownProof()],
+      [provenHolder({ identity: null }), ownProof({ state: 'dead' })],
+      [provenHolder({ identity: `linux:${BOOT}:0100` }), ownProof({ state: 'dead' })],
+      [provenHolder({ pidNamespace: null }), ownProof({ state: 'dead' })],
+      [provenHolder({ identityVersion: 2 }), ownProof({ state: 'dead' })],
+      [provenHolder({ identityVersion: undefined }), ownProof({ state: 'dead' })],
+      [provenHolder({ pidNamespace: 'pid:[999]' }), ownProof({ state: 'dead' })],
+      [provenHolder({ identity: 'linux:22222222-2222-2222-2222-222222222222:100' }), ownProof({ state: 'dead' })],
+      [provenHolder({ host: 'another-host' }), ownProof({ state: 'dead' })],
+      [provenHolder(), ownProof({ state: 'unknown' })],
+      [provenHolder(), ownProof({ identity: null })],
+      [provenHolder(), ownProof({ pidNamespace: null })],
+      [provenHolder(), ownProof({ pidNamespace: 'pid:[999]' })],
+      [provenHolder(), ownProof({ identity: 'linux:22222222-2222-2222-2222-222222222222:200' })],
+    ];
+    for (const [held, live] of cases) {
+      const f = fixture();
+      const { file, text } = lockAt(f, held, kind);
+      const result = await deliver(f.project, 'DH-1', 'codex:worker', {
+        ...f.deps, readLockProcess: (pid) => pid === process.pid ? ownProof() : live,
+      });
+      assert.equal(result.outcome, 'blocked', JSON.stringify(held));
+      safeAdvice(result);
+      assert.equal(fs.readFileSync(file, 'utf8'), text);
+      assert.deepEqual(f.calls, []);
+    }
+  });
+  test(`${kind} new-format lock never downgrades to non-Linux legacy ESRCH recovery`, async () => {
+    const f = fixture();
+    const { file, text } = lockAt(f, provenHolder(), kind);
+    const result = await deliver(f.project, 'DH-1', 'codex:worker', {
+      ...f.deps, readLockProcess: (pid) => ({ platform: 'win32', state: pid === process.pid ? 'live' : 'dead' }),
+    });
+    assert.equal(result.outcome, 'blocked');
+    safeAdvice(result);
+    assert.equal(fs.readFileSync(file, 'utf8'), text);
+    assert.deepEqual(f.calls, []);
+  });
+test(`${kind} lock preserves an existing takeover marker and names inspection`, async () => {
+    const f = fixture();
+    const { file, text } = lockAt(f, provenHolder(), kind);
+    const claim = `${file}.${DEAD_PID}.takeover`;
+    const marker = JSON.stringify({ pid: DEAD_PID, task: 'DH-8' });
+    fs.writeFileSync(claim, marker);
+    const result = await deliver(f.project, 'DH-1', 'codex:worker', {
+      ...f.deps, readLockProcess: (pid) => ownProof({ state: pid === process.pid ? 'live' : 'dead' }),
+    });
+    assert.equal(result.outcome, 'blocked');
+    safeAdvice(result);
+    assert.ok(result.nextAction.includes(claim));
+    assert.equal(fs.readFileSync(file, 'utf8'), text);
+    assert.equal(fs.readFileSync(claim, 'utf8'), marker);
+    assert.deepEqual(f.calls, []);
+  });
+  test(`${kind} takeover rechecks the inspected bytes and preserves a successor`, async () => {
+    const f = fixture();
+    const { file } = lockAt(f, provenHolder(), kind);
+    const next = JSON.stringify(holder({ pid: process.pid, task: 'DH-8' }));
+    const result = await deliver(f.project, 'DH-1', 'codex:worker', {
+      ...f.deps,
+      readLockProcess: (pid) => {
+        if (pid !== process.pid) { fs.writeFileSync(file, next); return ownProof({ state: 'dead' }); }
+        return ownProof();
+      },
+    });
+    assert.equal(result.outcome, 'blocked');
+    assert.equal(fs.readFileSync(file, 'utf8'), next);
+    assert.deepEqual(f.calls, []);
+  });
+}
+test('new delivery records keep kernel proof separate from the informational timestamp', async () => {
+  const f = fixture();
+  const original = f.deps.task;
+  let records;
+  f.deps.task = (...args) => {
+    records ??= ['delivery.lock', 'delivery-DH-1.lock'].map((file) => JSON.parse(fs.readFileSync(path.join(f.project, '.git/hb', file), 'utf8')));
+    return original(...args);
+  };
+  assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'admission-required');
+  for (const record of records) {
+    assert.equal(typeof record.started, 'string');
+    if (process.platform === 'linux') {
+      assert.equal(record.identityVersion, 1);
+      assert.equal(record.identity, processStart(process.pid));
+      assert.equal(record.pidNamespace, fs.readlinkSync('/proc/self/ns/pid'));
+      assert.notEqual(record.started, record.identity);
+    } else assert.equal(record.identityVersion, undefined);
+  }
+});
+test('unreadable own Linux proof refuses before publishing either lock', async () => {
+  for (const proof of [ownProof({ identity: null }), ownProof({ pidNamespace: null }), ownProof({ identity: 'not-kernel-proof' }), ownProof({ pidNamespace: 'pid:[0]' }), ownProof({ state: 'unknown' })]) {
+    const f = fixture();
+    const result = await deliver(f.project, 'DH-1', 'codex:worker', { ...f.deps, readLockProcess: () => proof });
+    assert.equal(result.outcome, 'blocked');
+    safeAdvice(result);
+    assert.equal(fs.existsSync(path.join(f.project, '.git/hb/delivery.lock')), false);
+    assert.equal(fs.existsSync(path.join(f.project, '.git/hb/delivery-DH-1.lock')), false);
+    assert.deepEqual(f.calls, []);
+  }
+});
+
+test('an unreadable project lock refuses with safe inspection advice and remains untouched', async () => {
   const f = fixture();
   const { file, text } = lockAt(f, 'prior owner');
   const result = await deliver(f.project, 'DH-2', 'codex:worker', f.deps);
   assert.equal(result.outcome, 'blocked');
   assert.match(result.reason, /is unreadable/);
-  assert.match(result.reason, /remove .*delivery\.lock by hand/);
-  assert.match(result.nextAction, /remove .*delivery\.lock by hand \(rm ".*"\), then run hb deliver DH-2 --as codex:worker/);
+  safeAdvice(result);
   assert.equal(fs.readFileSync(file, 'utf8'), text);
   assert.deepEqual(f.calls, []);
 });
@@ -685,31 +818,31 @@ test('an older lock without a host name is never taken over', async () => {
   const result = await deliver(f.project, 'DH-2', 'codex:worker', f.deps);
   assert.equal(result.outcome, 'blocked');
   assert.match(result.reason, /records no host name \(the older format\)/);
-  assert.match(result.reason, /remove .*delivery\.lock by hand/);
+  safeAdvice(result);
   assert.equal(fs.readFileSync(file, 'utf8'), text);
   assert.deepEqual(f.calls, []);
 });
 
-test('a lock without a readable pid refuses with manual clearing instructions', async () => {
+test('a lock without a readable pid refuses with safe inspection advice', async () => {
   for (const held of [{ host: os.hostname(), task: 'DH-9' }, { host: os.hostname(), pid: '123', task: 'DH-9' }]) {
     const f = fixture();
     const { file, text } = lockAt(f, held);
     const result = await deliver(f.project, 'DH-2', 'codex:worker', f.deps);
     assert.equal(result.outcome, 'blocked');
     assert.match(result.reason, /records no readable process id/);
-    assert.match(result.reason, /remove .*delivery\.lock by hand/);
+    safeAdvice(result);
     assert.equal(fs.readFileSync(file, 'utf8'), text);
     assert.deepEqual(f.calls, []);
   }
 });
 
-test('a lock from another host refuses with manual clearing instructions and is kept', async () => {
+test('a lock from another host refuses with safe inspection advice and is kept', async () => {
   const f = fixture();
   const { file, text } = lockAt(f, holder({ host: 'another-host', pid: process.pid }));
   const result = await deliver(f.project, 'DH-2', 'codex:worker', f.deps);
   assert.equal(result.outcome, 'blocked');
   assert.match(result.reason, /belongs to host another-host/);
-  assert.match(result.reason, /remove .*delivery\.lock by hand/);
+  safeAdvice(result);
   assert.equal(fs.readFileSync(file, 'utf8'), text);
   assert.deepEqual(f.calls, []);
 });
@@ -720,7 +853,7 @@ test('a live local holder refuses with its pid, task and inspection command', as
   const result = await deliver(f.project, 'DH-2', 'codex:worker', f.deps);
   assert.equal(result.outcome, 'blocked');
   assert.match(result.reason, new RegExp(`held by process ${process.pid} on .* for task DH-9; inspect it with hb task status DH-9 --json`));
-  assert.match(result.nextAction, new RegExp(`if process ${process.pid} is stuck, end it yourself, then run hb deliver DH-2 --as codex:worker`));
+  safeAdvice(result);
   assert.equal(fs.readFileSync(file, 'utf8'), text);
   assert.deepEqual(f.calls, []);
 });
@@ -738,7 +871,7 @@ test('an indeterminate holder is refused rather than taken over', async () => {
     const result = await deliver(f.project, 'DH-2', 'codex:worker', f.deps);
     assert.equal(result.outcome, 'blocked');
     assert.match(result.reason, new RegExp(`cannot determine whether delivery process ${pid} on .* still exists`));
-    assert.match(result.reason, /remove .*delivery\.lock by hand/);
+    safeAdvice(result);
     assert.equal(fs.readFileSync(file, 'utf8'), text);
     assert.deepEqual(f.calls, []);
   } finally { process.kill = real; }
@@ -790,7 +923,7 @@ test('a dead lock claimed by another takeover refuses without stealing it', asyn
   assert.equal(result.outcome, 'blocked');
   assert.match(result.reason, new RegExp(`another delivery \\(process ${process.pid}\\) is taking over the stale delivery lock .* for task DH-9`));
   assert.ok(result.nextAction.includes(claim), result.nextAction);
-  assert.match(result.nextAction, /remove .* by hand \(rm ".*"; rm ".*"\), then run hb deliver DH-2 --as codex:worker again/);
+  safeAdvice(result);
   assert.equal(fs.readFileSync(file, 'utf8'), text, 'the dead lock is not renamed');
   assert.deepEqual(f.calls, []);
 });
@@ -1060,7 +1193,8 @@ test('a CLI lock refusal exits nonzero and its last line names the stop and the 
   const result = runCli(f, ['deliver', 'DH-1', '--as', 'codex:worker']);
   assert.equal(result.status, 1, result.stderr);
   assert.equal(JSON.parse(result.stdout).outcome, 'blocked');
-  assert.match(lastLine(result.stderr), /^hb: blocked: the delivery lock .* belongs to host another-host .*; next: if no delivery is running, remove .*delivery\.lock by hand \(rm .*\), then run hb deliver DH-1 --as codex:worker$/);
+  assert.match(lastLine(result.stderr), /^hb: blocked: the delivery lock .* belongs to host another-host .*; next: inspect /);
+  assert.doesNotMatch(lastLine(result.stderr), /end it yourself|remove .*by hand|\brm\s|\bkill\s/i);
 });
 
 test('a CLI task-state refusal exits nonzero and its last line names the stop and the next command', () => {

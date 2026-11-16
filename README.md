@@ -37,6 +37,8 @@ node ../hornbook/bin/hb.mjs doctor
 
 A project's full check should write per-file results to the supplied `HB_TEST_RESULTS` path for baseline evidence. Missing results, including a whole-suite run stopped by a failing quick scan, are unavailable evidence. See [check tiers](docs/guide.md#check-tiers).
 
+If creation with `--source-task` finds that source's integration branch missing on origin, restore the exact named local branch under existing push authority or create the new task without `--source-task` to use the ledger defaults. The refusal gives push advice as prose and leaves the source task's DONE state and claim unchanged. See [task branches](docs/guide.md#a-task-from-idea-to-done).
+
 If doctor cannot choose among fetched branches, it names the ledger integration branch and the command to set the local origin default; if the ledger is unavailable, inspect it before choosing a branch.
 
 Use `--local-remote` only if the project has no remote. Follow the setup commands printed by apply to save the release, then configure your real remote and push. For existing projects, installation choices, trust, accounts and next steps, see [Start here](docs/readme-reference.md#start-here) and the [guide](docs/guide.md).

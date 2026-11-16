@@ -151,7 +151,7 @@ test('pushState quotes an integration branch with an apostrophe for both Bash an
   assert.ok(commands[2].includes("'feat''oops'"), commands[2]);
   assert.ok(commands[2].includes("'refs/heads/feat''oops:refs/remotes/origin/feat''oops'"), commands[2]);
   if (process.platform !== 'win32') {
-    const bash = spawnSync('sh', ['-c', commands[1]], { cwd: dir, encoding: 'utf8' });
+    const bash = spawnSync('sh', ['-c', commands[1]], { cwd: dir, encoding: 'utf8', windowsHide: true });
     assert.equal(bash.status, 0, bash.stderr);
     assert.equal(git(dir, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD'), `origin/${branch}`);
   }

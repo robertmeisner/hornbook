@@ -7,6 +7,7 @@ import { preflightReport, workflowSteps } from '../src/archon.mjs';
 import { buildRelease, builderIdentity, estimateFromCosts } from '../src/build.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { fixtures, git } from './backlog-helpers.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const REPO = path.resolve(import.meta.dirname, '..');
@@ -271,4 +272,58 @@ test('preflight reports the subject restriction and integration admission', () =
   const integration = preflightReport(w.project, 'harness-integrate', { env: {} });
   assert.equal(integration.ok, false);
   assert.ok(integration.lines.some((line) => line.includes('needs --task')));
+});
+
+
+test('recheck CLI preflight validates subjects and code heads without launching or recording a run', () => {
+  const fx = fixtures.claimed();
+  const w = { ...fx, home: path.join(fx.root, 'home') };
+  const rel = path.join(w.project, '.harness/releases', RELEASE);
+  const exe = path.basename(process.execPath);
+  const archon = { version: '9.9.9', bin: { [plat]: exe } };
+  writeJson(path.join(rel, 'release.json'), { id: RELEASE, agents: [], skills: {}, components: {}, tools: { archon } });
+  const installed = path.join(w.home, '.dev-harness/tools/archon/9.9.9', exe);
+  fs.mkdirSync(path.dirname(installed), { recursive: true });
+  fs.copyFileSync(process.execPath, installed);
+  const shim = path.join(w.root, 'probe.cjs');
+  const marker = path.join(w.root, 'archon-started');
+  const log = path.join(w.root, 'fetch.log');
+  writeFile(shim, PROBE);
+  const nodeOptions = [process.env.NODE_OPTIONS, '--require "' + shim.replaceAll('\\', '/') + '"'].filter(Boolean).join(' ');
+  writeJson(path.join(w.project, '.harness/active.json'), { release: RELEASE, builder: builderIdentity() });
+  for (const workflow of ['harness-recheck', 'harness-adjudicate', 'demo']) {
+    writeFile(path.join(w.project, '.archon/workflows/harness', workflow, workflow + '.yaml'), workflow === 'harness-recheck' ? DEEPSEEK : NO_AI);
+  }
+  git(w.project, 'fetch', '-q', 'origin', '+refs/heads/hb/*:refs/remotes/origin/hb/*');
+  const head = git(w.project, 'rev-parse', 'HEAD');
+  const invoke = (...args) => cli(w, [...args, '--preflight'], { HB_ACTOR: '', HB_FETCH_WINDOW: '0', DEEPSEEK_API_KEY: 'fixture-key', NODE_OPTIONS: nodeOptions, HB_ARCHON_MARKER: marker, HB_FETCH_LOG: log });
+  for (const args of [
+    ['harness-recheck', '--task', 'DH-1', '--subject', 'task'],
+    ['harness-recheck', '--task', 'DH-1', '--subject', 'code'],
+    ['harness-recheck', '--task', 'DH-1', '--subject', 'code', '--head', head],
+  ]) {
+    const result = invoke(...args);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /launch checks:/);
+  }
+  for (const [args, expected] of [
+    [['harness-recheck', '--subject', 'task'], /needs --task/],
+    [['harness-recheck', '--task', 'DH-1'], /needs --subject task or code/],
+    [['harness-recheck', '--task', 'DH-1', '--subject', 'wrong'], /needs --subject task or code/],
+    [['harness-recheck', '--task', 'DH-1', '--subject', 'task', '--head', head], /--head is only for --subject code/],
+    [['harness-recheck', '--task', 'DH-1', '--subject', 'code', '--head', 'bad'], /--head must be a full commit id/],
+    [['harness-recheck', '--task', 'DH-1', '--subject', 'code', '--head', '0'.repeat(40)], /is not a commit/],
+    [['demo', '--subject', 'code'], /--subject is only for/],
+    [['demo', '--head', head], /--head is only for/],
+    [['harness-adjudicate', '--task', 'DH-1', '--head', head], /--head is only for/],
+  ]) {
+    const result = invoke(...args);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stdout, expected);
+  }
+  const adjudication = invoke('harness-adjudicate', '--task', 'DH-1', '--subject', 'task');
+  assert.equal(adjudication.status, 0, adjudication.stdout + adjudication.stderr);
+  assert.equal(fs.existsSync(marker), false, 'no Archon process or provider started');
+  assert.equal(fs.existsSync(log), false, 'no network fetch');
+  assert.equal(fs.existsSync(path.join(w.project, '.harness/runs.jsonl')), false);
 });

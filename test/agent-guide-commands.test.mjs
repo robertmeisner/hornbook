@@ -51,6 +51,7 @@ test('the guide says a preflight run ends with the hb brief hint', () => {
   assert.ok(!guideDoc.includes('`--preflight` ends with an `unmet:` line'));
   assert.match(guideDoc, /last line is the `hb brief` hint/);
   const bullet = guideDoc.split('\n').find((l) => l.startsWith('- **Launch checks.**'));
-  assert.match(bullet, /refuses, the last line of the output is the `hb brief` hint/);
-  assert.match(bullet, /all pass, the last line is `launch checks: /);
+  assert.match(bullet, /missing integration branch for `harness-groom` or `harness-task` ends with the `hb brief` hint/);
+  assert.match(bullet, /Early argument or recheck-target validation errors can instead end with the `unmet:` line/);
+  assert.match(bullet, /launch checks pass, the last line is `launch checks: /);
 });

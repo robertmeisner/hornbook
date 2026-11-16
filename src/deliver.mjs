@@ -9,6 +9,9 @@ import { journals, recoverLaunch, REFUSALS } from './integrate.mjs';
 import { readActive } from './project.mjs';
 import { git } from './util.mjs';
 
+const taskRole = (show, role, actor) => show.roles
+  ? show.roles[role]?.actors?.includes(actor) === true
+  : role === 'coordinator' ? [show.meta.coordinator, ...(show.coordinators ?? [])].includes(actor) : show.meta[role] === actor;
 const receiptAt = (project, ledger, file) => {
   const res = git(project, 'show', `${ledger}:${file}`);
   if (!res.ok) throw new Error(`cannot read receipt ${file}`);
@@ -246,7 +249,7 @@ export async function deliver(project, id, actor, {
     if (state.status.condition === 'PAUSED') return stop('task is paused', state);
     if (state.status.children?.length) return stop('parent task: deliver its children separately', state);
     if (state.status.claim?.actor?.id !== actor) return stop('actor does not hold the task claim', state);
-    if (actor === 'pool:agents' || ![state.show.meta.coordinator, state.show.meta.po, ...(state.show.coordinators ?? [])].includes(actor)) return stop('actor is not the task coordinator or PO', state);
+    if (actor === 'pool:agents' || !(taskRole(state.show, 'coordinator', actor) || taskRole(state.show, 'po', actor))) return stop('actor is not the task coordinator or PO', state);
     if ((state.status.open?.task?.length ?? 0) || (state.status.open?.code?.length ?? 0)) return stop(`findings need coordinator adjudication; run hb run harness-adjudicate --task ${id} --subject ${state.status.open.code?.length ? 'code' : 'task'} --as ${actor}`, state);
     // A claimed REVIEW task with no independent review has one safe next step: review the committed batch through the
     // workflow. Existing recovery evidence keeps precedence, and delivery itself launches nothing.
@@ -317,7 +320,7 @@ export async function deliver(project, id, actor, {
       }
     }
     if (state.status.condition === 'PAUSED') return stop('task is paused', state, { source });
-    if (state.status.claim?.actor?.id !== actor || ![state.show.meta.coordinator, state.show.meta.po, ...(state.show.coordinators ?? [])].includes(actor)) return stop('claim or integration authority changed', state, { source });
+    if (state.status.claim?.actor?.id !== actor || !(taskRole(state.show, 'coordinator', actor) || taskRole(state.show, 'po', actor))) return stop('claim or integration authority changed', state, { source });
     if ((state.status.open?.task?.length ?? 0) || (state.status.open?.code?.length ?? 0)) return stop('material findings need coordinator adjudication', state, { source });
     if (state.status.stage === 'VERIFY' && state.status.fastLane && !state.status.fastLane.eligible) {
       const reason = state.status.fastLane.reason ?? 'diff attestation missing or stale';
@@ -384,7 +387,8 @@ export async function deliver(project, id, actor, {
       // The owner in force (hb task show's owner: the field, else the owner default); an empty field is no owner.
       const owner = show.owner || show.meta.owner || null;
       const delegation = delegations.filter((d) => d.role === 'owner' && d.delegate === actor && (d.scope === '*' || d.scope === id) && d.actor?.kind === 'human' && d.actor?.id === owner).at(-1) ?? null;
-      const canDecide = !!owner && (actor === owner || !!delegation);
+      const canDecide = !!owner && (show.roles ? taskRole(show, 'owner', actor) : actor === owner || !!delegation);
+      const authorityReceipt = show.roles?.owner?.via?.[actor] ?? delegation?.receipt ?? null;
       const version = show.version;
       const command = `hb task accept ${id} --expect-version ${version} --expect-verify ${verify.receipt} --expect-integrated ${verify.integrated} --channel "<your decision>" --as ${actor}`;
       return {
@@ -401,7 +405,7 @@ export async function deliver(project, id, actor, {
           const source = rows.filter((r) => r.type === 'run' && !ignored.has(r.receipt)).map((r) => receipt(h.ledger, r)).find((r) => r.run === review?.run);
           return source?.interpretations ?? [];
         })(),
-        authority: { owner, delegate: delegation ? delegation.receipt : null, canDecide },
+        authority: { owner, delegate: authorityReceipt, canDecide },
         limitations: [
           `the decision binds task version ${version} and verify receipt ${verify.receipt} at ${verify.integrated ?? 'the integrated head'}; a later verify or task version needs a new decision`,
           ...(canDecide ? [] : [`${actor} is not the owner (${owner ?? 'unset'}) or a current owner delegate, so the decision stays with the owner`]),

@@ -55,10 +55,11 @@ test('tiers isolate and cache baseline and classify full failures without changi
   assert.equal(JSON.parse(fs.readFileSync(path.join(out, 'provenance.json'))).claimBaseline, claim);
   const gate = (...args) => run(process.execPath, [gateFile, 'checks', out, ...args]);
   let result = gate('implement'); assert.equal(result.status, 0, result.stderr);
-  assert.equal(fs.readFileSync(path.join(temp, 'runs'), 'utf8'), 'b');
-  assert.equal(fs.readFileSync(path.join(temp, 'setup'), 'utf8'), 's');
+  assert.equal(fs.existsSync(path.join(temp, 'runs')), false);
+  assert.equal(fs.existsSync(path.join(temp, 'setup')), false);
+  assert.equal(fs.existsSync(path.join(out, 'baseline')), false);
   result = gate('verify', '--reuse'); assert.equal(result.status, 1, result.stdout + result.stderr);
-  assert.equal(fs.readFileSync(path.join(temp, 'runs'), 'utf8'), 'bf');
+  assert.equal(fs.readFileSync(path.join(temp, 'runs'), 'utf8'), 'fb');
   assert.equal(fs.readFileSync(path.join(temp, 'arg'), 'utf8'), 'a; $x');
   const classified = JSON.parse(fs.readFileSync(path.join(out, 'classification/results.json')));
   assert.equal(classified.evidence[0].classification, 'regression');
@@ -69,14 +70,14 @@ test('tiers isolate and cache baseline and classify full failures without changi
   assert.equal(saved.baseline, claim);
   fs.unlinkSync(saved.checks[0].results);
   assert.equal(gate('verify').status, 1);
-  assert.equal(fs.readFileSync(path.join(temp, 'runs'), 'utf8'), 'bfbf');
+  assert.equal(fs.readFileSync(path.join(temp, 'runs'), 'utf8'), 'fbfb');
   assert.equal(fs.readFileSync(path.join(temp, 'setup'), 'utf8'), 'ss');
   tiers.baselineSetup = ['node', '-e', 'process.exit(1)'];
   write(path.join(shared, 'check-tiers.json'), JSON.stringify(tiers));
   tiers.quick.quick = 'node -e "process.exit(1)"';
   write(path.join(shared, 'check-tiers.json'), JSON.stringify(tiers));
   result = gate('implement'); assert.equal(result.status, 1);
-  assert.match(JSON.parse(fs.readFileSync(path.join(out, 'baseline/results.json'))).reason, /setup failed/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(out, 'baseline/results.json'))).key, saved.key);
   tiers.singleTest = ['node', '-e', 'process.exit(0)', '{test}'];
   write(path.join(shared, 'check-tiers.json'), JSON.stringify(tiers));
   result = gate('verify'); assert.equal(result.status, 1);
@@ -96,6 +97,13 @@ test('tiers isolate and cache baseline and classify full failures without changi
   assert.equal(next.baseline, batch);
   assert.notEqual(next.key, saved.key);
   assert.equal(JSON.parse(fs.readFileSync(path.join(out, 'classification/results.json'))).evidence[0].classification, 'baseline');
+  const historicalBaseline = fs.readFileSync(path.join(out, 'baseline/results.json'), 'utf8');
+  const historicalClassification = fs.readFileSync(path.join(out, 'classification/results.json'), 'utf8');
+  tiers.full.full = 'node -e "process.exit(0)"';
+  write(path.join(shared, 'check-tiers.json'), JSON.stringify(tiers));
+  assert.equal(gate('verify').status, 0);
+  assert.equal(fs.readFileSync(path.join(out, 'baseline/results.json'), 'utf8'), historicalBaseline);
+  assert.equal(fs.readFileSync(path.join(out, 'classification/results.json'), 'utf8'), historicalClassification);
 });
 
 test('failure classifications use valid same-check baseline evidence and cap isolated reruns', (t) => {
@@ -159,10 +167,21 @@ test('quick passes never satisfy a full gate even when commands are identical', 
   const verify = gate('verify', '--reuse'); assert.equal(verify.status, 0, verify.stderr);
   const full = JSON.parse(fs.readFileSync(path.join(out, 'checks.json')))[0];
   assert.notEqual(quick, full.key); assert.equal(full.reused, false);
-  assert.equal(fs.readFileSync(path.join(temp, 'marker'), 'utf8'), 'xxx');
+  assert.equal(fs.readFileSync(path.join(temp, 'marker'), 'utf8'), 'xx');
+  assert.equal(fs.existsSync(path.join(out, 'baseline')), false);
+  assert.equal(git('worktree', 'list', '--porcelain').match(/^worktree /gm).length, 1);
   assert.equal(gate('final-gate', '--reuse').status, 0);
   assert.equal(JSON.parse(fs.readFileSync(path.join(out, 'checks.json')))[0].reused, true);
-  assert.equal(fs.readFileSync(path.join(temp, 'marker'), 'utf8'), 'xxx');
+  assert.equal(fs.readFileSync(path.join(temp, 'marker'), 'utf8'), 'xx');
+  assert.equal(fs.existsSync(path.join(out, 'baseline')), false);
+  assert.equal(git('worktree', 'list', '--porcelain').match(/^worktree /gm).length, 1);
+  const blocked = path.join(temp, 'blocked'); fs.mkdirSync(blocked);
+  fs.writeFileSync(path.join(blocked, 'provenance.json'), JSON.stringify({ claimBaseline: git('rev-parse', 'HEAD') }));
+  fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ quick: { t: 'node check.cjs' }, full: { t: 'command-that-does-not-exist-dh850' }, singleTest: ['node', '{test}'] }));
+  const cannotStart = run(process.execPath, [gateFile, 'checks', blocked, 'verify']);
+  assert.equal(cannotStart.status, 1); assert.match(cannotStart.stderr, /checks cannot start/);
+  assert.equal(fs.existsSync(path.join(blocked, 'baseline')), false);
+  assert.equal(fs.existsSync(path.join(blocked, 'classification')), false);
 });
 
 test('workflow prompts direct retries to evidence and groom changed expectations', () => {

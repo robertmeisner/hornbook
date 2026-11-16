@@ -2348,9 +2348,9 @@ const commands = {
     if (raw === undefined) throw new Error('usage: set <key> <value> [--channel "<why>"] --as <actor> (who may change which key: hb task help set)');
     const actor = makeActor(opts, call.env);
     let value;
-    if (['integration', 'goalFit'].includes(key) && !raw.startsWith('"')) value = raw;
+    if (['integration', 'legacyIntegration', 'goalFit'].includes(key) && !raw.startsWith('"')) value = raw;
     else try { value = JSON.parse(raw); } catch { throw new Error(`${key} needs a JSON value, not ${raw}`); }
-    if (key === 'integration' && (typeof value !== 'string' || !value || value.startsWith('-') || !git(call.project, ['check-ref-format', '--branch', value], { allowFail: true }).ok || !git(call.project, ['check-ref-format', `refs/heads/${value}`], { allowFail: true }).ok)) throw new Error('integration needs a valid nonempty Git branch name');
+    if (['integration', 'legacyIntegration'].includes(key) && (typeof value !== 'string' || !value || value.startsWith('-') || !git(call.project, ['check-ref-format', '--branch', value], { allowFail: true }).ok || !git(call.project, ['check-ref-format', `refs/heads/${value}`], { allowFail: true }).ok)) throw new Error(`${key} needs a valid nonempty Git branch name`);
     if (key === 'goalFit' && !['warn', 'required'].includes(value)) throw new Error('goalFit must be warn or required');
     if (key === 'maxRunChars' && (!Number.isInteger(value) || value <= 0)) throw new Error('maxRunChars needs a positive integer');
     const sub = key.split('.')[1];
@@ -2364,7 +2364,24 @@ const commands = {
         if (model.hb.maxRunChars === value) return null;
         return { message: `Set ${key}${note}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, maxRunChars: value }, null, 2)}\n`]] };
       }
-      if (key === 'integration' || key === 'goalFit') {
+      if (key === 'legacyIntegration') {
+        const retired = model.hb.legacyIntegration;
+        if (retired && retired !== value) throw refuse(`${retired} is already retired; cannot change legacyIntegration and allow its own task to be claimed again`);
+        const held = [...model.tasks.keys()].find((id) => `hb/task/${id}` === value && model.derived(id).claim);
+        if (held) throw refuse(`${held} has an active claim on its own branch ${value}; release that claim before setting legacyIntegration`);
+      }
+      if (key === 'integration' && model.hb.legacyIntegration) {
+        const legacy = model.hb.legacyIntegration;
+        if (value === legacy) throw refuse(`${value} is retired; integration must differ from legacyIntegration`);
+        // Read inside every CAS attempt, before the same-value shortcut: a rival may have moved either branch.
+        const remote = git(call.project, ['ls-remote', '--heads', 'origin', `refs/heads/${value}`, `refs/heads/${legacy}`], { allowFail: true });
+        if (!remote.ok) throw refuse(`integration comparison unavailable: cannot read origin; ${remote.err || 'Git returned no heads'}`);
+        const heads = new Map(remote.out.split(/\r?\n/).map((line) => line.split(/\s+/)).filter(([head, ref]) => /^[a-f0-9]{40,64}$/.test(head) && ref).map(([head, ref]) => [ref, head]));
+        for (const branch of [value, legacy]) if (!heads.has(`refs/heads/${branch}`)) throw refuse(`origin has no ${branch}; integration was not changed`);
+        const targetHead = heads.get(`refs/heads/${value}`), legacyHead = heads.get(`refs/heads/${legacy}`);
+        if (targetHead !== legacyHead) throw refuse(`integration heads differ: ${value} ${targetHead.slice(0, 12)}; ${legacy} ${legacyHead.slice(0, 12)}; make origin's heads equal before changing integration`);
+      }
+      if (['integration', 'legacyIntegration', 'goalFit'].includes(key)) {
         if (model.hb[key] === value) return null;
         return { message: `Set ${key}${note}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, [key]: value }, null, 2)}\n`]] };
       }
@@ -2833,7 +2850,7 @@ const commands = {
     const rows = (opts.status ? byOrdinal(model).map((t) => row(t, 0)).filter((r) => !r.children.length && r.stage === opts.status)
       : byOrdinal(model).filter((t) => !model.parents.has(t.id)).flatMap((t) => tree(t, 0))).filter(shown);
     const line = (r) => `${'  '.repeat(r.depth)}${r.id.padEnd(8)} ${r.stage.padEnd(12)} ${r.claimant ?? ''} ${r.title}${r.children.length ? ` (parent, ${r.done}/${r.children.length} children DONE)` : ''}${r.route === 'direct' ? ' (direct)' : ''}`;
-    print(opts, { ledger: model.commit, mismatches: byOrdinal(model).filter((t) => { const d = model.derived(t.id); return !ended(d.stage) && d.condition !== 'SUPERSEDED'; }).flatMap((t) => branchMismatches(model, t)), tasks: rows.map(({ depth, done, ...r }) => r) }, () => rows.map(line).join('\n') || 'no tasks');
+    print(opts, { ledger: model.commit, settings: { integration: model.hb.integration ?? null, legacyIntegration: model.hb.legacyIntegration ?? null }, mismatches: byOrdinal(model).filter((t) => { const d = model.derived(t.id); return !ended(d.stage) && d.condition !== 'SUPERSEDED'; }).flatMap((t) => branchMismatches(model, t)), tasks: rows.map(({ depth, done, ...r }) => r) }, () => rows.map(line).join('\n') || 'no tasks');
   },
 
   // Read only: the estimate of each finished task and what its last verified range delivered, with its rounds.
@@ -3316,7 +3333,7 @@ function control(opts, type, fields, receiptTask, check) {
   print(opts, { id, type }, `recorded ${type} for ${id}`);
 }
 
-const SETTINGS = ['parallel.max', 'parallel.exclusive', 'parallel.additive', 'integration', 'fastLane', 'goalFit', 'maxRunChars', 'pumpConfirm'];
+const SETTINGS = ['parallel.max', 'parallel.exclusive', 'parallel.additive', 'integration', 'legacyIntegration', 'fastLane', 'goalFit', 'maxRunChars', 'pumpConfirm'];
 
 // One stderr note per other task a successful claim shares exact files with.
 function sharedNotes(id, shared) {

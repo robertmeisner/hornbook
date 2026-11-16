@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { acquireHeavyCheck, identityGone, loadAverage, processIdentity } from './heavy-checks.mjs';
+import { acquireHeavyCheck, groupGone, identityGone, loadAverage, processIdentity } from './heavy-checks.mjs';
 import { DETACHED, STOP_SIGNALS, endTree, whenReady } from './process-tree.mjs';
 import { manifestName } from './names.mjs';
 
@@ -281,6 +281,7 @@ function runCheck(name, command, env, seconds, options = {}) {
       const supervisor = processIdentity(message.pid) ?? (Number.isInteger(message.pid) && message.pid > 0 ? { pid: message.pid, start: null } : null);
       if (supervisor && options.slot?.supervise) options.slot.supervise(supervisor);
       if (stopped) return;
+      try { postFixSupervisor(supervisor); } catch (e) { die('post-fix: cannot record check owner: ' + e.message); }
       try { child.send({ start: true }); } catch { /* the supervisor is gone; its exit settles the result */ }
     });
     child.on('exit', (code) => settle(process.platform === 'linux' ? supervisorStatus : code, supervisorError));
@@ -322,6 +323,55 @@ function baselineTemp(prefix, root) {
   const id = runIdOf(root);
   return fs.mkdtempSync(path.join(os.tmpdir(), /^[A-Za-z0-9._-]+$/.test(id) ? `${prefix}${id}-` : prefix));
 }
+
+// Keep record envelopes and admission policy at the callers; share only execution and owned log writing.
+async function runRecorded(name, command, env, seconds, log, { exclusive = false, stopAware = false, started = performance.now(), ...options } = {}) {
+  const res = await runCheck(name, command, env, seconds, options);
+  if (stopAware && stopped) return null;
+  const durationMs = Math.round(performance.now() - started);
+  if (options.slot) await releaseHeavyCheck(options.slot);
+  const text = (res.stdout ?? '') + (res.stderr ?? '');
+  if (exclusive) {
+    // Never replace earlier output, including a directory occupying the original log path.
+    try { fs.writeFileSync(log, text, { flag: 'wx' }); }
+    catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      log += '.' + randomUUID();
+      fs.writeFileSync(log, text, { flag: 'wx' });
+    }
+  } else fs.writeFileSync(log, text);
+  return { res, durationMs, log, text };
+}
+
+function baselineCheckout(prefix, root) {
+  const temp = baselineTemp(prefix, root), worktree = path.join(temp, 'checkout');
+  let added = false;
+  return {
+    worktree,
+    add(baseline) {
+      if (git('worktree', 'add', '--detach', worktree, baseline).status !== 0) throw new Error('cannot create baseline worktree');
+      added = true;
+      baselineWorktree = { worktree, temp };
+    },
+    remove(failed) {
+      if (added) {
+        if (git('worktree', 'remove', '--force', worktree).status !== 0) failed();
+        else baselineWorktree = null;
+      }
+      if (!fs.existsSync(worktree)) fs.rmSync(temp, { recursive: true, force: true });
+    },
+  };
+}
+
+function adoptGroomEvidence(result, source, run, dir, sourceLog) {
+  result.checks = result.checks.map((x) => ({ ...x, origin: { source, run } }));
+  for (const entry of result.checks) fs.copyFileSync(sourceLog(entry.log), path.join(dir, entry.log));
+  if (result.setup) fs.copyFileSync(sourceLog('setup.log'), path.join(dir, 'setup.log'));
+  if (result.checkSetup) fs.copyFileSync(sourceLog('check-setup.log'), path.join(dir, 'check-setup.log'));
+  return result;
+}
+
+const shellCannotStart = (status) => status === 126 || status === 127;
 
 async function admitHeavyCheck(root) {
   const holder = await acquireHeavyCheck({ project: process.cwd(), run: runIdOf(root), env: process.env });
@@ -684,41 +734,36 @@ async function groomBaseline(outDir) {
   if (reused) {
     result = {
       ...reused.result,
-      checks: reused.result.checks.map((x) => ({ ...x, origin: { source: 'groom', run: reused.candidate } })),
+      checks: reused.result.checks,
       reusedFrom: reused.candidate, reusedSource: 'groom',
     };
-    for (const entry of reused.result.checks) fs.copyFileSync(path.join(reused.runDir, 'groom-baseline', entry.log), path.join(dir, entry.log));
-    if (result.setup) fs.copyFileSync(path.join(reused.runDir, 'groom-baseline/setup.log'), path.join(dir, 'setup.log'));
-    if (result.checkSetup) fs.copyFileSync(path.join(reused.runDir, 'groom-baseline/check-setup.log'), path.join(dir, 'check-setup.log'));
+    adoptGroomEvidence(result, 'groom', reused.candidate, dir, (log) => path.join(reused.runDir, 'groom-baseline', log));
   } else if (integration || lane) {
     const [source, host] = integration ? ['integration', integration] : ['lane', lane];
     result = {
       contract: hostContract,
-      checks: host.checks.map(({ logFile, ...x }) => ({ ...x, origin: { source, run: host.run } })),
+      checks: host.checks.map(({ logFile, ...x }) => x),
       setup: null, checkSetup: host.checkSetup ? (({ logFile, ...proof }) => proof)(host.checkSetup) : null, reusedFrom: host.run, reusedSource: source,
     };
-    for (const entry of host.checks) fs.copyFileSync(entry.logFile, path.join(dir, entry.log));
-    if (host.checkSetup) fs.copyFileSync(host.checkSetup.logFile, path.join(dir, 'check-setup.log'));
+    const logs = new Map(host.checks.map((x) => [x.log, x.logFile]));
+    if (host.checkSetup) logs.set('check-setup.log', host.checkSetup.logFile);
+    adoptGroomEvidence(result, source, host.run, dir, (log) => logs.get(log));
   } else if (handoff.sibling) {
     const { result: shared, dir: from } = handoff.sibling;
     result = {
       contract,
-      checks: shared.checks.map((x) => ({ ...x, origin: { source: 'sibling', run: shared.run } })),
+      checks: shared.checks,
       setup: shared.setup, checkSetup: shared.checkSetup, reusedFrom: shared.run, reusedSource: 'sibling',
     };
-    for (const entry of shared.checks) fs.copyFileSync(path.join(from, entry.log), path.join(dir, entry.log));
-    if (result.setup) fs.copyFileSync(path.join(from, 'setup.log'), path.join(dir, 'setup.log'));
-    if (result.checkSetup) fs.copyFileSync(path.join(from, 'check-setup.log'), path.join(dir, 'check-setup.log'));
+    adoptGroomEvidence(result, 'sibling', shared.run, dir, (log) => path.join(from, log));
   } else {
     result = { contract, checks: [], setup: null, checkSetup: null };
-    const temp = baselineTemp('hb-groom-baseline-', root);
-    const worktree = path.join(temp, 'checkout');
-    let added = false;
+    const checkout = baselineCheckout('hb-groom-baseline-', root);
+    const { worktree } = checkout;
     const releaseStop = stoppable();
     try {
       if (!provenance.release || !/^[a-f0-9]{40,64}$/.test(baseline)) throw new Error('baseline or release unavailable');
-      if (git('worktree', 'add', '--detach', worktree, baseline).status !== 0) throw new Error('cannot create baseline worktree');
-      added = true; baselineWorktree = { worktree, temp };
+      checkout.add(baseline);
       if (checkSetup) {
         const t = performance.now();
         const setup = await runCheck('groom-check-setup', checkSetup, process.env, seconds, { cwd: worktree });
@@ -744,21 +789,16 @@ async function groomBaseline(outDir) {
           : (process.env.PATH ?? '').split(path.delimiter).some((p) => executableFile(path.resolve(worktree, p, executable))));
         const slot = available && !tiers ? await admitHeavyCheck(root) : null; // the quick tier takes no heavy slot
         const load = slot ? loadAverage() : null;
-        const t = performance.now();
-        const check = available ? await runCheck(`groom-${log}`, command, process.env, seconds, { cwd: worktree, slot }) : { status: null, timedOut: false, stdout: '', stderr: `cannot start ${executable}` };
-        const durationMs = Math.round(performance.now() - t);
-        if (slot) await releaseHeavyCheck(slot);
-        if (check.status === 126 || check.status === 127) check.status = null;
-        fs.writeFileSync(path.join(dir, log), `${check.stdout}${check.stderr}`);
+        const recorded = available ? await runRecorded('groom-' + log, command, process.env, seconds, path.join(dir, log), { cwd: worktree, slot }) : null;
+        const check = recorded ? recorded.res : { status: null, timedOut: false, stdout: '', stderr: 'cannot start ' + executable };
+        const durationMs = recorded?.durationMs;
+        if (shellCannotStart(check.status)) check.status = null;
+        if (!available) fs.writeFileSync(path.join(dir, log), check.stdout + check.stderr);
         result.checks.push({ name, exitCode: check.status, timedOut: check.timedOut, log, sha256: hash(path.join(dir, log)), ...(available && { durationMs, loadAverage: load }) });
       }
     } catch (e) { result.error = e.message; }
     finally {
-      if (added) {
-        if (git('worktree', 'remove', '--force', worktree).status !== 0) result.error = 'cannot remove baseline worktree';
-        else baselineWorktree = null;
-      }
-      if (!fs.existsSync(worktree)) fs.rmSync(temp, { recursive: true, force: true });
+      checkout.remove(() => { result.error = 'cannot remove baseline worktree'; });
       releaseStop();
       if (handoff.lock) {
         // Only a complete passing result is shared; the lock goes in every case.
@@ -815,15 +855,11 @@ async function baselineEvidence(root, tiers, release, seconds, env, checkSetup) 
     if (saved.key === key && saved.complete && (!checkSetup || (saved.checkSetup?.exitCode === 0 && fs.existsSync(saved.checkSetup.log))) && (!tiers.baselineSetup || (saved.setup?.exitCode === 0 && fs.existsSync(saved.setup.log))) && saved.checks.length === Object.keys(tiers.full).length && saved.checks.every((x) => fs.existsSync(x.log) && testResults(x.results))) return saved;
   } catch {}
   const record = { key, baseline, complete: false, checks: [], reason: 'baseline unavailable' };
-  const temp = baselineTemp('hb-baseline-', root);
-  const worktree = path.join(temp, 'checkout');
-  let added = false;
+  const checkout = baselineCheckout('hb-baseline-', root);
+  const { worktree } = checkout;
   try {
     if (typeof baseline !== 'string' || !/^[0-9a-f]{40}$/.test(baseline) || !release) throw new Error('missing baseline or release');
-    const add = git('worktree', 'add', '--detach', worktree, baseline);
-    if (add.status !== 0) throw new Error('cannot create baseline worktree');
-    added = true;
-    baselineWorktree = { worktree, temp };
+    checkout.add(baseline);
     if (checkSetup) {
       const setup = await runCheck('check-setup', checkSetup, env, seconds, { cwd: worktree });
       record.checkSetup = { command: checkSetup, exitCode: setup.status, timedOut: setup.timedOut, log: path.join(dir, 'check-setup.log') };
@@ -842,23 +878,14 @@ async function baselineEvidence(root, tiers, release, seconds, env, checkSetup) 
       fs.rmSync(results, { force: true });
       const slot = await admitHeavyCheck(root);
       const load = loadAverage();
-      const t = performance.now();
-      const res = await runCheck(`baseline-${stem}`, command, { ...env, HB_TEST_RESULTS: results }, seconds, { cwd: worktree, slot });
-      const durationMs = Math.round(performance.now() - t);
-      await releaseHeavyCheck(slot);
-      fs.writeFileSync(log, `${res.stdout}${res.stderr}`);
+      const { res, durationMs } = await runRecorded('baseline-' + stem, command, { ...env, HB_TEST_RESULTS: results }, seconds, log, { cwd: worktree, slot });
       record.checks.push({ name, exitCode: res.status, timedOut: res.timedOut, results, log, durationMs, loadAverage: load });
     }
     record.complete = record.checks.every((x) => !x.timedOut && x.exitCode !== null && testResults(x.results));
     record.reason = record.complete && record.checks.every((x) => x.exitCode === 0) ? null : 'baseline suite failed or evidence unavailable';
   } catch (e) { record.reason = e.message; }
   finally {
-    if (added) {
-      const removed = git('worktree', 'remove', '--force', worktree);
-      if (removed.status !== 0) { record.complete = false; record.reason = 'cannot remove baseline worktree'; }
-      else baselineWorktree = null;
-    }
-    if (!fs.existsSync(worktree)) fs.rmSync(temp, { recursive: true, force: true });
+    checkout.remove(() => { record.complete = false; record.reason = 'cannot remove baseline worktree'; });
     fs.writeFileSync(file, JSON.stringify(record, null, 2));
   }
   return record;
@@ -930,7 +957,7 @@ function cannotStart(res, text, env, passedBefore) {
   const own = /^hb-cannot-start:(.*)$/m.exec(text);
   if (own) return { declared: true, cause: `the project's check says so: ${plain(own[1].trim(), env) ? own[1].trim() : 'read its log for the reason'}` };
   if (res.spawnError) return { declared: false, cause: `the check process did not start (${res.spawnError})` };
-  if (!passedBefore && (res.status === 126 || res.status === 127 || (process.platform === 'win32' && res.status === 9009))) return { declared: false, cause: `a command of the check is missing or cannot be run (exit code ${res.status})` };
+  if (!passedBefore && (shellCannotStart(res.status) || (process.platform === 'win32' && res.status === 9009))) return { declared: false, cause: `a command of the check is missing or cannot be run (exit code ${res.status})` };
   return null;
 }
 // The check commands that have exited 0 in this run, kept in the run's artifacts.
@@ -1025,20 +1052,9 @@ async function checks(outDir, step = null, flag) {
     const t = performance.now();
     const testFile = tiers && step !== 'implement' ? path.resolve(outDir, `test-results-${sha256(name).slice(0, 16)}.json`) : null;
     if (testFile) fs.rmSync(testFile, { force: true });
-    const res = await runCheck(name, command, testFile ? { ...env, HB_TEST_RESULTS: testFile } : env, seconds, { slot });
-    if (stopped) return;
-    const durationMs = Math.round(performance.now() - t);
-    if (slot) await releaseHeavyCheck(slot);
-    const baseLog = path.join(outDir, `check-${name}.log`);
-    const text = `${res.stdout ?? ''}${res.stderr ?? ''}`;
-    // Never replace earlier output, including a directory occupying the original log path.
-    let log = baseLog;
-    try { fs.writeFileSync(log, text, { flag: 'wx' }); }
-    catch (e) {
-      if (e.code !== 'EEXIST') throw e;
-      log = `${baseLog}.${randomUUID()}`;
-      fs.writeFileSync(log, text, { flag: 'wx' });
-    }
+    const recorded = await runRecorded(name, command, testFile ? { ...env, HB_TEST_RESULTS: testFile } : env, seconds, path.join(outDir, 'check-' + name + '.log'), { slot, started: t, exclusive: true, stopAware: true });
+    if (!recorded) return;
+    const { res, durationMs, log, text } = recorded;
     // Read only the lines of the reporter the gate added; the last line for a path is the gate's own.
     const fileMs = {};
     if (timed) for (const m of text.matchAll(/^# hb-test-file (\d+) (.+)$/gm)) fileMs[m[2]] = Number(m[1]);
@@ -1404,7 +1420,6 @@ function head(outDir, raw) {
 function saveReview(outDir, raw, contract = 'legacy') {
   const n = roundCall('save-review', raw);
   const file = (k) => roundFile(outDir, 'reviews', k);
-  if (fs.existsSync(file(n))) die(`round: review ${n} is already saved`);
   if (n > 1 && !fs.existsSync(file(n - 1))) die(`round: review ${n - 1} is not saved`);
   const headFile = roundFile(outDir, 'review-heads', n);
   if (!fs.existsSync(headFile)) die(`round: review head ${n} is not captured`);
@@ -1425,6 +1440,13 @@ function saveReview(outDir, raw, contract = 'legacy') {
   }
   const bad = receiptProblem(review, n, { verdict: ['approve', 'changes'], findings: true });
   if (bad) die(`round: the review output ${bad}`);
+  if (fs.existsSync(file(n))) {
+    const saved = readJson(file(n));
+    if (n < 2 || JSON.stringify(saved) !== JSON.stringify(review)) die(`round: review ${n} is already saved with different evidence`);
+    if (!fs.existsSync(postFixAttemptFile(outDir, n - 1))) die(`round: review ${n} is already saved`);
+    replayPostFix(outDir, n - 1);
+    return console.log(`review ${n}: reusing the identical saved review`);
+  }
   writeJson(file(n), review);
   console.log(`review ${n}: ${review.verdict}, ${review.findings.length} finding(s)`);
   // The ledger is context for the next review and fix, never a gate: a ledger that cannot be written stops nothing.
@@ -1470,7 +1492,6 @@ function findingsLedger(outDir, n) {
 function fixed(outDir, raw) {
   const n = roundCall('fix-check', raw);
   const receipt = roundFile(outDir, 'fixes', n);
-  fs.rmSync(receipt, { force: true });
   const reviewFile = roundFile(outDir, 'reviews', n);
   if (!fs.existsSync(reviewFile)) die(`round: review ${n} is not saved`);
   let review;
@@ -1478,6 +1499,10 @@ function fixed(outDir, raw) {
   const problem = receiptProblem(review, n, { verdict: ['approve', 'changes'], findings: true });
   if (problem) die(`round: reviews/${page(n)}.json ${problem}`);
   if (!commitOf(review.head)) die(`round: reviews/${page(n)}.json head ${review.head} is not a commit`);
+  if (fs.existsSync(receipt)) {
+    replayPostFix(outDir, n);
+    return console.log(`round ${n}: reusing the identical fix receipt`);
+  }
   const now = git('rev-parse', 'HEAD').stdout.trim();
   // A fix may decline findings with a reason each (declined/NN.json); the next review checks the reasons.
   const declinedFile = path.join(outDir, 'declined', `${page(n)}.json`);
@@ -1504,17 +1529,109 @@ function checkLogPath(dir, name, log) {
     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(log.slice(base.length + 1)));
 }
 
+
+// Round-local retry evidence; the existing lock protocol serializes the same round.
+function postFixAttemptContext(outDir, n, run, node) {
+  const digest = (dir, k) => {
+    const file = roundFile(outDir, dir, k);
+    return fs.existsSync(file) ? sha256(fs.readFileSync(file)) : null;
+  };
+  const tiers = tierConfig();
+  let budget = {};
+  try { budget = readJson(SHARED + '/test-budget.json'); } catch {}
+  return { n, run, node, fix: digest('fixes', n), review: digest('reviews', n), captured: digest('review-heads', n), declined: digest('declined', n),
+    approval: node === 'save-review-r' + (n + 1) ? digest('reviews', n + 1) : null,
+    approvalHead: node === 'save-review-r' + (n + 1) ? digest('review-heads', n + 1) : null,
+    setup: fs.existsSync(SHARED + '/check-setup.json') ? readJson(SHARED + '/check-setup.json') : null,
+    checks: sha256(JSON.stringify([checkKeyConfig(tiers, 'post-fix', selectedChecks(tiers, 'post-fix')),
+      readJson(SHARED + '/identity.json').release, executionOf(checkLimit(budget))])) };
+}
+const postFixAttemptFile = (outDir, n) => path.join(outDir, 'post-fix', String(n), 'attempt.json');
+const identityShape = (x) => Number.isInteger(x?.pid) && x.pid > 0 && (x.start === null || (Number.isSafeInteger(x.start) && x.start >= 0));
+const knownIdentity = (x) => identityShape(x) && x.start !== null;
+function savePostFixAttempt(file, value) {
+  const temp = file + '.' + randomUUID() + '.tmp';
+  fs.writeFileSync(temp, JSON.stringify(value, null, 2));
+  fs.renameSync(temp, file);
+}
+let activePostFixAttempt = null;
+function postFixSupervisor(supervisor) {
+  if (!activePostFixAttempt) return;
+  const { file, value } = activePostFixAttempt;
+  value.supervisor = supervisor;
+  savePostFixAttempt(file, value); // Before the supervisor is told to start its check.
+}
+function postFixAttempt(outDir, n, replay = false) {
+  const file = postFixAttemptFile(outDir, n);
+  if (!fs.existsSync(file)) return null;
+  try {
+    const a = readJson(file), c = a?.context;
+    let setup = null;
+    const setupFile = path.join(outDir, 'post-fix', String(n), 'check-setup.json');
+    if (fs.existsSync(setupFile)) {
+      setup = readJson(setupFile);
+      if (!c?.setup || !sameCommand(setup?.command, c.setup) || typeof setup.timedOut !== 'boolean'
+        || !(setup.exitCode === null || (Number.isInteger(setup.exitCode) && setup.exitCode >= 0))
+        || !Number.isFinite(setup.durationMs) || setup.durationMs < 0
+        || setup.log !== path.join(outDir, 'post-fix', String(n), 'check-setup.log') || !logEvidence(setup.log)) throw new Error('malformed setup evidence');
+    }
+    const expected = c && postFixAttemptContext(outDir, n, c.run, c.node);
+    const repairedSetup = a?.state === 'running' && !fs.existsSync(path.join(outDir, 'post-fix', String(n), 'checks.json'))
+      && setup && setup.exitCode !== 0 && JSON.stringify({ ...c, setup: expected?.setup }) === JSON.stringify(expected);
+    if (a?.version !== 1 || !identityShape(a.owner) || (a.supervisor !== null && !identityShape(a.supervisor)) || !['running', 'complete'].includes(a.state) || c?.n !== n || typeof c.run !== 'string'
+      || !['fix-check-r' + n, 'save-review-r' + (n + 1)].includes(c.node)
+      || (JSON.stringify(c) !== JSON.stringify(expected) && !repairedSetup)
+      || (process.env.WORKFLOW_ID && process.env.WORKFLOW_ID !== c.run)) throw new Error('conflicting attempt context');
+    if (replay || a.state === 'running') {
+      if (!knownIdentity(a.owner) || !identityGone(a.owner)
+        || (a.supervisor !== null && (!knownIdentity(a.supervisor) || !identityGone(a.supervisor) || !groupGone(a.supervisor.pid)))) throw new Error('attempt owner or check tree is live or unknown');
+    }
+    if (replay) {
+      const fix = readJson(roundFile(outDir, 'fixes', n)), review = readJson(roundFile(outDir, 'reviews', n));
+      const captured = readJson(roundFile(outDir, 'review-heads', n));
+      if (receiptProblem(fix, n, { strings: ['reviewed', 'head', 'tree'] })
+        || receiptProblem(review, n, { verdict: ['approve', 'changes'], findings: true })
+        || receiptProblem(captured, n) || captured.head !== review.head || captured.tree !== review.tree
+        || fix.reviewed !== review.head || !commitOf(review.head) || git('rev-parse', review.head + '^{tree}').stdout.trim() !== review.tree || !commitOf(fix.head)
+        || git('rev-parse', fix.head + '^{tree}').stdout.trim() !== fix.tree
+        || git('rev-parse', 'HEAD').stdout.trim() !== fix.head || notClean()) throw new Error('fix/review is not valid, clean and current');
+      if (c.node === 'save-review-r' + (n + 1)) {
+        const approval = readJson(roundFile(outDir, 'reviews', n + 1)), head = readJson(roundFile(outDir, 'review-heads', n + 1));
+        if (receiptProblem(approval, n + 1, { verdict: ['approve'], findings: true }) || receiptProblem(head, n + 1)
+          || approval.head !== fix.head || approval.tree !== fix.tree || head.head !== approval.head || head.tree !== approval.tree) throw new Error('approving review does not match the fix');
+      }
+    }
+    return { ...a, file };
+  } catch (e) { return { error: 'post-fix ' + n + ': cannot retry: ' + e.message }; }
+}
+function replayPostFix(outDir, n) {
+  checkTaskContext(outDir);
+  const a = postFixAttempt(outDir, n, true);
+  if (!a || a.error) die(a?.error ?? 'post-fix ' + n + ': no proven interrupted attempt');
+  const file = path.join(outDir, 'post-fix', String(n), 'checks.json');
+  if (fs.existsSync(file)) {
+    const state = postFixEvidence(outDir, n);
+    if (state.error) die(state.error);
+  } else if (a.state !== 'running') die('post-fix ' + n + ': complete attempt has no check evidence');
+  return a;
+}
+
 // A fix's evidence must describe the committed tree and the current checks and release. Returns null when the round has
-// no fix receipt; { pending } when its checks have not run yet (no post-fix/<n>/ folder: they run when the next review
-// approves, or in the last round); an { error } object when its evidence is missing, malformed or does not describe that
+// no fix receipt; { pending } before checks start or for a proven ended interrupted attempt; an { error } object
+// when its evidence is missing, malformed or does not describe that
 // fix; else the entries and the fix receipt. The decision (die or a pass/fail route) is left to the caller.
 function postFixEvidence(outDir, n) {
   const fixFile = roundFile(outDir, 'fixes', n);
   if (!fs.existsSync(fixFile)) return null;
   let fix, entries, config, release;
   const dir = path.join(outDir, 'post-fix', String(n));
-  // A setup that failed leaves its evidence but no checks.json: the checks have not run, so the round is retryable.
-  if (!fs.existsSync(dir) || (!fs.existsSync(path.join(dir, 'checks.json')) && fs.existsSync(path.join(dir, 'check-setup.json')))) return { pending: true };
+  if (!fs.existsSync(dir)) return { pending: true };
+  const attempt = postFixAttempt(outDir, n);
+  if (attempt?.error) return attempt;
+  if (!fs.existsSync(path.join(dir, 'checks.json'))) {
+    if (attempt?.state === 'running') return { pending: true };
+    return { error: `post-fix ${n}: missing or malformed evidence: no checks.json and no proven interrupted attempt` };
+  }
   try {
     fix = readJson(fixFile);
     entries = readJson(path.join(dir, 'checks.json'));
@@ -1555,7 +1672,7 @@ function postFix(outDir, n) {
   return state.entries.every((r) => r.exitCode === 0);
 }
 
-// Full checks for fix n, once, on its clean committed head. The last allowed round's fix is never reviewed, so its
+// Full checks for fix n on its clean committed head, with proven interrupted retries. The last allowed round's fix is never reviewed, so its
 // checks run at once; an earlier fix's run in fix-route when the next review approves (the number is the workflow's).
 async function postFixChecks(outDir, raw, last) {
   const n = roundCall('fix-check', raw);
@@ -1568,11 +1685,48 @@ async function runPostFix(outDir, n) {
   const fix = readJson(roundFile(outDir, 'fixes', n));
   const now = git('rev-parse', 'HEAD').stdout.trim();
   const tree = git('rev-parse', 'HEAD^{tree}').stdout.trim();
-  if (fix.head !== now || fix.tree !== tree || notClean()) die(`post-fix ${n}: fix tree is not clean and current`);
-  const dir = path.join(outDir, 'post-fix', String(n));
-  fs.mkdirSync(dir, { recursive: true });
-  await checks(dir, 'post-fix');
-  postFix(outDir, n);
+  if (fix.head !== now || fix.tree !== tree || notClean()) die('post-fix ' + n + ': fix tree is not clean and current');
+  const dir = path.join(outDir, 'post-fix', String(n)), lock = dir + '.lock';
+  let attempt = postFixAttempt(outDir, n);
+  if (attempt?.error) die(attempt.error);
+  if (fs.existsSync(dir)) {
+    const state = postFixEvidence(outDir, n);
+    if (state?.error) die(state.error);
+    if (state?.pending) attempt = replayPostFix(outDir, n);
+  }
+  const run = process.env.WORKFLOW_ID, caller = JSON.parse(process.env.ARCHON_NODE_EXECUTION);
+  const context = postFixAttemptContext(outDir, n, run, caller.path);
+  const me = { run, ...processIdentity(process.pid) };
+  fs.mkdirSync(path.dirname(dir), { recursive: true });
+  const owner = lockOwner(lock);
+  if (!(fs.existsSync(lock) ? owner && attempt && sameOwner(owner, { run: attempt.context.run, ...attempt.owner }) && identityGone(owner) && takeOverLock(lock, owner, me) : publishLock(lock, me))) die('post-fix ' + n + ': attempt owner is live or unknown');
+  try {
+    // Admission may have waited behind another retry: only the current locked evidence can authorize a rerun.
+    const held = postFixAttempt(outDir, n);
+    const state = fs.existsSync(dir) ? postFixEvidence(outDir, n) : null;
+    if (held?.error || state?.error || JSON.stringify(held) !== JSON.stringify(attempt)
+      || JSON.stringify(postFixAttemptContext(outDir, n, run, caller.path)) !== JSON.stringify(context)
+      || git('rev-parse', 'HEAD').stdout.trim() !== fix.head || git('rev-parse', 'HEAD^{tree}').stdout.trim() !== fix.tree || notClean()) {
+      releaseLock(lock, me);
+      die(held?.error ?? state?.error ?? 'post-fix ' + n + ': attempt or evidence changed while acquiring its lock');
+    }
+    if (state?.entries?.some(entry => entry.exitCode !== 0)) {
+      releaseLock(lock, me);
+      return; // Keep the complete failure on the normal fix route; it is not an interrupted attempt.
+    }
+    if (attempt?.state === 'running') fs.renameSync(dir, dir + '.interrupted-' + randomUUID());
+    fs.mkdirSync(dir, { recursive: true });
+    const value = { version: 1, state: 'running', context, owner: processIdentity(process.pid), supervisor: null };
+    activePostFixAttempt = { file: postFixAttemptFile(outDir, n), value };
+    savePostFixAttempt(activePostFixAttempt.file, value);
+    await checks(dir, 'post-fix');
+    value.state = 'complete';
+    savePostFixAttempt(activePostFixAttempt.file, value);
+    postFix(outDir, n);
+  } finally {
+    activePostFixAttempt = null;
+    releaseLock(lock, me);
+  }
 }
 
 async function fixRoute(outDir, raw) {

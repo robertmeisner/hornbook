@@ -1,6 +1,6 @@
 {
   "name": "hornbook",
-  "version": "0.12.159",
+  "version": "0.12.160",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -27,7 +27,9 @@
     "provider": "codex",
     "model": "gpt-6.1-terra",
     "effort": "xhigh",
-    "workflowPlugins": ["read-guard"]
+    "workflowPlugins": [
+      "read-guard"
+    ]
   },
   "improvement": {
     "retrospective": "always",

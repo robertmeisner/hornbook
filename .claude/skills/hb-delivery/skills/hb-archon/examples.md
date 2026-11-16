@@ -67,6 +67,7 @@ Current excerpt from `components/workflows/harness-groom/harness-groom.yaml`:
         - id: draft
           hb_resume: previous
           systemPrompt: {{policy}}
+          #hb-claude plugins: {{workflowPlugins}}
           #hb-claude skills: [hb-engineering, hb-guide]
           prompt: |
 ```

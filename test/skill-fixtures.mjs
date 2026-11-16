@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { writeFile } from '../src/util.mjs';
 
-export const FIXTURE_SKILLS = ['ds-blueprint', 'ds-principles', 'ds-blast-radius', 'ponytail', 'hb-testing'];
+export const FIXTURE_SKILLS = ['hb-engineering', 'ponytail', 'hb-testing'];
 
 // Writes <dir>/<name>/SKILL.md for each named fixture skill and returns the component entry that ships them.
 export function skillsComponent(dir, names = FIXTURE_SKILLS) {

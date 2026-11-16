@@ -43,7 +43,7 @@ function builderProject(extra = {}) {
   writeFile(path.join(dir, 'mine/my-skill/SKILL.md'), '---\nname: my-skill\ndescription: x\n---\nmine\n');
   writeJson(path.join(dir, 'harness.json'), {
     name: 'fixture', version: '1.0.0', agents: ['claude', 'codex'],
-    archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: ['ds-blueprint', 'ds-principles', 'ds-blast-radius', 'ponytail'] },
+    archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: ['hb-engineering', 'ponytail'] },
     checks: { ok: 'node -e 0' },
     components: {
       up: { kind: 'skills', source: { type: 'git', url: path.join(tmp, 'up'), path: 'skills', constraint: '1' } },
@@ -855,4 +855,25 @@ test('own release prepares one version and remains current after its inputs are 
   assert.equal(readActive(downstream).builder.version, '1.2.4');
   assert.equal(fs.readFileSync(path.join(own, 'package.json'), 'utf8'), packageBefore);
   assert.equal(releaseGate({ project: downstream, active: readActive(downstream), cmd: 'run', me: builderIdentity(), env: {} }).state, 'current');
+});
+
+test('upgrade removes obsolete owned DS files and preserves preexisting and external skills', async () => {
+  const b = builderProject({ ds: { kind: 'skills', source: { type: 'local', path: 'old-ds' }, reuse: 'none' } });
+  for (const name of ['ds-owned', 'ds-personal']) writeFile(path.join(b, `old-ds/${name}/SKILL.md`), `${name}\n`);
+  const old = await buildRelease(b);
+  const p = userProject();
+  const personal = path.join(p, '.agents/skills/ds-personal/SKILL.md');
+  const external = path.join(process.env.HB_HOME, '.agents/skills/ds-owned/SKILL.md');
+  writeFile(personal, 'ds-personal\n');
+  writeFile(external, 'external\n');
+  install(p, old.dir);
+  assert.ok(fs.existsSync(path.join(p, '.agents/skills/ds-owned/SKILL.md')));
+  const manifest = readJson(path.join(b, 'harness.json'));
+  delete manifest.components.ds;
+  writeJson(path.join(b, 'harness.json'), manifest);
+  const next = await buildRelease(b, { bump: 'patch' });
+  install(p, next.dir);
+  assert.equal(fs.existsSync(path.join(p, '.agents/skills/ds-owned/SKILL.md')), false);
+  assert.equal(fs.readFileSync(personal, 'utf8'), 'ds-personal\n');
+  assert.equal(fs.readFileSync(external, 'utf8'), 'external\n');
 });

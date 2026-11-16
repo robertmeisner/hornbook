@@ -17,7 +17,7 @@ let tmp;
 let n = 0;
 let base; // the default project and its build, made once; tests that install or recover copy it
 let groom; // the project with harness-groom and its build, made on first use and shared by the tests that read it
-const groomRelease = () => (groom ??= buildRelease(guideProject({ include: ['.shared', 'harness-selftest', 'harness-groom'] })));
+const groomRelease = () => (groom ??= buildRelease(guideProject({ include: ['.shared', 'harness-selftest', 'harness-groom'], extra: { skills: skillsComponent(path.join(tmp, `groom-skills-${++n}`)) } })));
 const savedTmp = { TMPDIR: process.env.TMPDIR, TMP: process.env.TMP, TEMP: process.env.TEMP };
 
 before(async () => {
@@ -44,7 +44,7 @@ function guideProject({ include = ['.shared', 'harness-selftest'], workflowsPath
   writeFile(path.join(dir, 'mine/my-skill/SKILL.md'), '---\nname: my-skill\ndescription: x\n---\nmine\n');
   writeJson(path.join(dir, 'harness.json'), {
     name: 'fixture', version: '1.0.0', agents: ['claude', 'codex'],
-    archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: ['ds-blueprint', 'ds-principles', 'ds-blast-radius', 'ponytail', 'hb-testing'] },
+    archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing'] },
     checks,
     components: {
       mine: { kind: 'skills', source: { type: 'local', path: 'mine' } },

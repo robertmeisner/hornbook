@@ -87,3 +87,9 @@ A change people can see updates `docs/guide.md` and the README in the same chang
 ## Diagnosing blockers
 
 For every project blocker, consider the harness, its instructions, policies and orchestration as possible root causes. Check command, session or run evidence before repeating unchanged work or changing criteria. Record the supported cause or uncertainty in the existing task, preserve work, and fix the responsible layer without weakening quality or authority gates.
+
+## Integration migration in progress (DH-185)
+
+The integration branch is moving from `hb/task/DH-2` to `main`. Until no task past IDEA names `hb/task/DH-2`, the coordinator keeps the two branches equal with fast-forward pushes only (never force), one project lane at a time, alternating branches.
+
+Tasks that already have approvals, claims or runs finish on `hb/task/DH-2`; the "branch mismatch, use scope-change --regrill" warnings for them are expected and are not fixed by scope-change. New tasks, IDEA tasks, run-filed ideas and split children get baseline and integration `main` in a save before their first groom. `hb/task/DH-2` is kept until nothing needs it, and a later task removes this section when the drain ends.

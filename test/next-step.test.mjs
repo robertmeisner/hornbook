@@ -14,6 +14,38 @@ import { advance, fixtures, git, makeProject, makeReady, refine, run, setup, sna
 import { TEST_TMP } from './temp-root.mjs';
 
 const REPO = path.resolve(import.meta.dirname, '..');
+test('recorded exact interpretation and done decisions reach claimant next-step through the real ledger', () => {
+  const { project, root } = setup(1);
+  makeReady(project, 'DH-1');
+  task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+  const shown = task(project, ['show', 'DH-1', '--json']);
+  const claimed = task(project, ['status', 'DH-1', '--json']).claim;
+  const runId = '00000000-0000-4000-8000-000000000827';
+  const artifacts = path.join(root, 'stopped');
+  fs.mkdirSync(artifacts);
+  const branch = git(project, 'branch', '--show-current');
+  const proof = { task: 'DH-1', version: shown.version, actor: 'codex:w1', claimReceipt: claimed.receipt, claimBaseline: claimed.baseline, baseline: claimed.baseline, branch, release: 'test' };
+  const provenance = { ...proof, run: runId, workflow: 'harness-task', criteriaSnapshot: { id: 'DH-1', version: shown.version.slice(0, 12) } };
+  const items = ['coordinator: interpret the current criterion', 'coordinator: finish the reserved action'];
+  for (const [file, value] of Object.entries({
+    'provenance.json': provenance, 'task-context.json': { id: 'DH-1', version: shown.version },
+    'run-record.json': { run: runId, status: 'failed', verdict: 'blocked', completedAt: '2026-11-14T00:00:00.000Z', provenance, workingPath: project },
+    'implement-diagnostic.json': { blocked: true, coordinatorItems: items },
+    'implement-stop.json': { coordinatorItems: items, remaining: items },
+  })) writeJsonFile(artifacts, file, value);
+  writeJsonFile(path.join(project, '.harness'), 'active.json', { release: 'test' });
+  fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), [
+    { run: runId, workflow: 'harness-task', deliveryLaunch: proof }, { run: runId, workflow: 'harness-task', artifacts },
+  ].map((row) => JSON.stringify(row)).join('\n'));
+  task(project, ['interpret', 'DH-1', '--run', runId, '--question', items[0], '--criterion', '1', '--answer', 'Keep the approved behavior.', '--widen-scope', 'no'], { as: 'human:robert' });
+  const unanswered = run(project, ['next-step', 'DH-1'], { as: 'codex:w1' }).stdout;
+  assert.match(unanswered, /unanswered coordinator items/);
+  assert.doesNotMatch(unanswered, /hb run harness-task|hb run --resume/);
+  task(project, ['interpret', 'DH-1', '--run', runId, '--question', items[1], '--done', 'Completed in the named checkout.'], { as: 'human:robert' });
+  const answered = run(project, ['next-step', 'DH-1'], { as: 'codex:w1' }).stdout;
+  assert.ok(answered.includes(`hb run --resume ${runId} --as codex:w1`), answered);
+  assert.doesNotMatch(answered, /hb run harness-task|hb deliver/);
+});
 const HB = path.join(REPO, 'bin/hb.mjs');
 const V = 'a'.repeat(64), I = 'b'.repeat(40), R = 'receipts/APP-1/verify.json';
 // lead (the task's own coordinator or PO field) follows the roles unless a row says otherwise, as for a delegate.
@@ -32,6 +64,10 @@ const CLOSE = (as) => ['or, if the project will not do it, close it (kind declin
 
 // stage, the actor's roles and what else differs, whether the actor acts, and the exact lines.
 const TABLE = [
+  ['answered stop, independent claimant', { stage: 'REVIEW', actor: 'codex:w1', claimant: 'codex:w1', roles: ['claimant'], continuation: { action: 'resume', run: 'stopped-run', reason: 'all coordinator items are answered' } }, true,
+    ['run stopped-run: all coordinator items are answered', 'hb run --resume stopped-run --as codex:w1', 'hb run --wait stopped-run --as codex:w1']],
+  ['unanswered stop, claimant', { stage: 'IMPLEMENTING', actor: 'codex:w1', claimant: 'codex:w1', roles: ['claimant'], continuation: { action: 'blocked', run: 'stopped-run', reason: 'coordinator: decide', nextAction: 'hb task show APP-1' } }, false,
+    ['run stopped-run: coordinator: decide', 'hb task show APP-1']],
   ['REFINING, coordinator, no goal-fit line', { stage: 'REFINING', roles: ['coordinator'], goalFit: false }, true,
     ['hb task goal-fit APP-1 yes|partly|no "<the goals it serves and why>" --as claude:coord', 'hb run harness-groom --task APP-1 --as claude:coord', 'hb run --wait <the run id it printed> --as claude:coord', 'hb task status APP-1']],
   ['REFINING with open grill findings, coordinator', { stage: 'REFINING', openTask: true, roles: ['coordinator'] }, true, ADJUDICATE('task')],

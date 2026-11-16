@@ -23,6 +23,7 @@ import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
 import { listLine, plan as decisionPlan, readDecisions } from './lib/decisions.mjs';
 import { DEFAULT_HALF_LIFE_DAYS, LOG_FILE, LOG_STATUSES, flagged, isDay, nextId, optionKey, replay, utcDay, validHalfLife, weight } from './lib/optimisation.mjs';
 import { lockName, manifestName } from './lib/names.mjs';
+import { stoppedContinuation } from './lib/continuation.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
 const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run', 'verify']);
@@ -942,6 +943,8 @@ function stepView(model, id, actor) {
     onlyPo: gate('READY')?.reasons.length === 1 && gate('READY').reasons[0] === 'no PO approval for the current version',
     goalFit: hasGoalFit(model, id), reviewNeed: gate('VERIFY')?.reasons[0] ?? null, integration, version: d.version,
     verify: verify?.file ?? null, integrated: verify?.integrated ?? null, peers, nextReady, file: t.file ? `backlog/${t.file}` : null,
+    continuation: ['IMPLEMENTING', 'REVIEW'].includes(d.stage) && d.claim
+      ? stoppedContinuation(call.project, { id, version: t.version, claim: d.claim, decisions: valid.filter((r) => r.type === 'interpretation') }) : null,
   };
 }
 

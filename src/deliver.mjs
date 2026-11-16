@@ -2,8 +2,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
+import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
 import { ACTIVE, archonJson, deliveryLines, runWorkflow, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
 import { leftovers } from './clean.mjs';
+import { recoverRun } from './detach.mjs';
 import { ON_BRANCH } from './limits.mjs';
 import { journals, recoverLaunch, REFUSALS } from './integrate.mjs';
 import { readActive } from './project.mjs';
@@ -99,6 +101,7 @@ function acquireDeliveryLock(lock, id, actor, body, beforeTakeover = null) {
 export async function deliver(project, id, actor, {
   task = taskScript, runs = archonJson, launch = runWorkflow, readJournals = journals,
   resume = waitRun, recover = recoverLaunch, readReceipt = receiptAt, deliveryRuns = deliveryLines, active = readActive,
+  continuation = stoppedContinuation, continueRun = recoverRun,
   admission, recordAdmission = writeDeliveryLine, sayAdmission = (entry) => console.error(`hb: admission ${JSON.stringify(entry)}`),
   sayLock = (line) => console.error(line), now = () => new Date().toISOString(), beforeTakeover = null, countLeftovers = leftovers,
 } = {}) {
@@ -252,6 +255,33 @@ export async function deliver(project, id, actor, {
     if (actor === 'pool:agents' || !(taskRole(state.show, 'coordinator', actor) || taskRole(state.show, 'po', actor))) return stop('actor is not the task coordinator or PO', state);
     if ((state.status.open?.task?.length ?? 0) || (state.status.open?.code?.length ?? 0)) return stop(`findings need coordinator adjudication; run hb run harness-adjudicate --task ${id} --subject ${state.status.open.code?.length ? 'code' : 'task'} --as ${actor}`, state);
     if (state.status.stage === 'DONE') return { outcome: 'complete', task: id, reason: `task ${id} is already complete`, status: state.status };
+    if (['IMPLEMENTING', 'REVIEW'].includes(state.status.stage)) {
+      const continued = continuation(project, { id, version: state.show.version, claim: state.status.claim, decisions: state.show.interpretations ?? [] });
+      if (continued) {
+        if (continued.action !== 'resume') return stop(continued.reason, state, { nextAction: continued.nextAction, runs: continued.run ? [continued.run] : [] });
+        let unfinished, attempt;
+        try { unfinished = integrationRefusal(openIntegrations()); attempt = sourceAttempt(); }
+        catch (e) { return stop(`cannot establish continuation evidence: ${e.message}; inspect the existing run before any retry`, state); }
+        if (unfinished) return unfinished;
+        const refused = attemptRefusal(attempt);
+        if (refused) return refused;
+        building();
+        try {
+          const launched = await continueRun(project, { mode: 'resume', runId: continued.run, actor });
+          if (launched?.error) return stop(launched.error, state, { nextAction: `hb run --check ${continued.run} --as ${actor}` });
+        } catch (e) {
+          return stop(`source run ${continued.run} cannot continue: ${e.message}`, state, { nextAction: `hb run --check ${continued.run} --as ${actor}` });
+        }
+        const source = await resumeRun(continued.run, 'source run');
+        state = read();
+        if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) && state.status.stage === 'VERIFY') {
+          return { outcome: 'admission-required', task: id, source, status: state.status,
+            nextAction: `Assess current capacity, then continue with hb deliver ${id} --as ${actor} --admission "<instruction and current capacity decision>"` };
+        }
+        return stop(`continued source run ${continued.run} ${source.verdict === 'running' ? `is still ${source.status}` : `did not reach VERIFY${source.message ? `: ${source.message}` : ''}`}; inspect its existing evidence before retrying`, state,
+          { source, nextAction: `hb run --${source.verdict === 'running' ? 'wait' : 'check'} ${continued.run} --as ${actor}` });
+      }
+    }
     // A claimed REVIEW task with no independent review has one safe next step: review the committed batch through the
     // workflow. Existing recovery evidence keeps precedence, and delivery itself launches nothing.
     if (state.status.stage === 'REVIEW') {

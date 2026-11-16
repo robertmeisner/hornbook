@@ -1,0 +1,121 @@
+import { after, test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
+import { nextStep } from '../components/backlog/lib/next-step.mjs';
+import { git } from './backlog-helpers.mjs';
+import { TEST_TMP } from './temp-root.mjs';
+
+const root = fs.mkdtempSync(path.join(TEST_TMP, 'coordinator-continuation-'));
+after(() => fs.rmSync(root, { recursive: true, force: true }));
+const worktree = path.join(root, 'worktree');
+fs.mkdirSync(worktree);
+git(worktree, 'init', '-q', '-b', 'task-run');
+const version = 'a'.repeat(64), run = '00000000-0000-4000-8000-000000000001';
+const claim = { actor: { id: 'codex:builder' }, receipt: 'claim.json', baseline: 'b'.repeat(40) };
+const questions = ['coordinator: interpret criterion 1', 'coordinator: perform the reserved action'];
+let n = 0;
+function fixture() {
+  const project = path.join(root, String(++n)), artifacts = path.join(project, 'artifacts');
+  fs.mkdirSync(path.join(project, '.harness'), { recursive: true });
+  fs.mkdirSync(artifacts);
+  const write = (file, value) => fs.writeFileSync(path.join(project, file), JSON.stringify(value));
+  const proof = { task: 'APP-1', version, actor: claim.actor.id, claimReceipt: claim.receipt, claimBaseline: claim.baseline, baseline: claim.baseline, release: 'test', branch: 'task-run' };
+  const provenance = { ...proof, run, workflow: 'harness-task', criteriaSnapshot: { id: 'APP-1', version: version.slice(0, 12) } };
+  const record = { run, status: 'failed', verdict: 'blocked', workingPath: worktree, provenance };
+  const rows = [{ run, workflow: 'harness-task', deliveryLaunch: proof }, { run, workflow: 'harness-task', artifacts }];
+  const journal = () => fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n'));
+  journal();
+  write('.harness/active.json', { release: 'test' });
+  write('artifacts/run-record.json', record);
+  write('artifacts/provenance.json', provenance);
+  write('artifacts/implement-diagnostic.json', { blocked: true, coordinatorItems: questions });
+  write('artifacts/implement-stop.json', { coordinatorItems: questions, remaining: questions });
+  const decisions = [{ taskVersion: version, run, question: questions[0], criterion: 1, answer: 'Use the existing requirement.' },
+    { taskVersion: version, run, question: questions[1], done: 'Completed at the named location.' }];
+  const input = { id: 'APP-1', version, claim, decisions };
+  const select = () => stoppedContinuation(project, input);
+  return { project, artifacts, proof, provenance, record, rows, journal, write, input, select };
+}
+
+test('both interpretation and done decisions select the existing run for an independent claimant', () => {
+  const f = fixture(), continuation = f.select();
+  assert.equal(continuation.action, 'resume');
+  assert.equal(continuation.run, run);
+  const step = nextStep({ id: 'APP-1', stage: 'REVIEW', actor: claim.actor.id, claimant: claim.actor.id, roles: new Set(['claimant']), continuation });
+  assert.ok(step.lines.includes(`hb run --resume ${run} --as codex:builder`));
+  assert.ok(step.lines.includes(`hb run --wait ${run} --as codex:builder`));
+  assert.equal(step.lines.some((line) => /hb deliver|hb run harness-task/.test(line)), false);
+});
+
+test('an answer for another run, item or version cannot answer the stop; notes cannot answer it', () => {
+  for (const patch of [{ run: 'other-run' }, { question: `${questions[0]} ` }, { taskVersion: 'old-version' }]) {
+    const f = fixture();
+    f.input.decisions[0] = { ...f.input.decisions[0], ...patch };
+    const result = f.select();
+    assert.equal(result.action, 'blocked');
+    assert.match(result.reason, /unanswered coordinator items/);
+    assert.doesNotMatch(result.nextAction, /harness-task|--resume/);
+  }
+  const f = fixture();
+  f.input.decisions = [];
+  f.input.notes = 'All items answered.';
+  assert.equal(f.select().action, 'blocked');
+});
+
+test('a changed task version names the fresh route without resuming the old run', () => {
+  const f = fixture();
+  f.input.version = 'c'.repeat(64);
+  assert.equal(f.select().action, 'fresh');
+  assert.match(f.select().reason, /current READY and claim gates/);
+  assert.equal(f.select().nextAction, 'hb run harness-task --task APP-1 --as codex:builder');
+});
+
+test('ambiguous, stale, missing and ineligible evidence names recovery and never a new build', () => {
+  const cases = [
+    (f) => { f.rows.push({ ...f.rows[0], run: 'another-run' }, { ...f.rows[1], run: 'another-run' }); f.journal(); },
+    (f) => { f.proof.claimReceipt = 'reclaimed.json'; f.journal(); },
+    (f) => { f.write('.harness/active.json', { release: 'new' }); },
+    (f) => { f.provenance.baseline = 'wrong'; f.write('artifacts/provenance.json', f.provenance); },
+    (f) => { f.record.workingPath = path.join(root, 'gone'); f.write('artifacts/run-record.json', f.record); },
+    (f) => { f.record.status = 'cancelled'; f.write('artifacts/run-record.json', f.record); },
+    (f) => { f.record.stopped = 'token limit'; f.write('artifacts/run-record.json', f.record); },
+    (f) => { f.write('artifacts/implement-stop.json', { coordinatorItems: [], remaining: [] }); },
+    (f) => { fs.unlinkSync(path.join(f.artifacts, 'implement-stop.json')); },
+    (f) => { fs.unlinkSync(path.join(f.artifacts, 'run-record.json')); },
+    (f) => { f.rows.shift(); f.journal(); },
+    (f) => { f.rows.push({ workflow: 'harness-task', deliveryLaunch: { task: 'APP-1', branch: 'pending' } }); f.journal(); },
+    (f) => { fs.appendFileSync(path.join(f.project, '.harness/runs.jsonl'), '\n{'); },
+    (f) => { f.rows.push(null); f.journal(); },
+    (f) => { f.write('artifacts/implement-stop.json', { coordinatorItems: questions, remaining: [...questions, 'run: unfinished code'] }); },
+  ];
+  for (const change of cases) {
+    const f = fixture(); change(f);
+    const result = f.select();
+    assert.equal(result.action, 'blocked', result.reason);
+    assert.doesNotMatch(result.nextAction, /harness-task|--resume/, result.reason);
+  }
+});
+
+test('a later passing source supersedes the old stop', () => {
+  const f = fixture();
+  f.record.status = 'completed'; f.record.verdict = 'passed';
+  f.write('artifacts/run-record.json', f.record);
+  assert.equal(f.select(), null);
+});
+
+test('two stopped sources of the same claim are ambiguous and a live continuation is waited for', () => {
+  const f = fixture(), second = '00000000-0000-4000-8000-000000000002';
+  const secondArtifacts = path.join(f.project, 'second');
+  fs.cpSync(f.artifacts, secondArtifacts, { recursive: true });
+  fs.writeFileSync(path.join(secondArtifacts, 'run-record.json'), JSON.stringify({ ...f.record, run: second }));
+  f.rows.push({ run: second, workflow: 'harness-task', deliveryLaunch: f.proof }, { run: second, workflow: 'harness-task', artifacts: secondArtifacts });
+  f.journal();
+  assert.match(f.select().reason, /more than one stopped source/);
+  assert.equal(f.select().action, 'blocked');
+  const active = fixture();
+  active.rows.push({ run, recovery: 'resume', state: 'started' }); active.journal();
+  assert.match(active.select().nextAction, /hb run --wait/);
+  assert.equal(active.select().action, 'blocked');
+});

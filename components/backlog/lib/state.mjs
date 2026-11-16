@@ -1078,8 +1078,9 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     .map((r) => ({ ...r, coverage: (r.coverage ?? []).filter((c) => c.result === 'resolved') })).filter((r) => r.coverage.length);
   const branchRepairs = codeRepairs(branchSources, codeAdjudications, [...branchSources, ...integrationRepairEvidence].sort((a, b) => a.order - b.order), implementers);
   const repairs = allRepairs;
-  // Accepted code findings with no repair evidence yet: adjudication weighs them again (the last disposition wins).
-  open.owed = allRepairs.filter((r) => !r.repair).map(({ repair, ...e }) => ({ ...e, accepted: true }));
+  // Offer every finding still owed by either gate; off-branch coverage may resolve allRepairs but not branchRepairs.
+  const owed = [...allRepairs, ...branchRepairs].filter((r) => !r.repair);
+  open.owed = [...new Map(owed.map(({ repair, ...e }) => [`${e.receipt}#${e.finding}`, { ...e, accepted: true }])).values()];
   if (review) open.code = materialUnresolved(branchSources, codeAdjudications, branchEvidence, implementers, fastSelected);
   if (ok) {
     const reasons = [];

@@ -2925,7 +2925,7 @@ function recordRun(project, record, actor, trustedId, message, recovery) {
   writeJsonAtomic(file, batch);
   recovery?.verify();
   const written = taskScript(project, ['record-batch', '--file', file, '--as', actor, '--json']);
-  return { task: id, receipts: batch.receipts.length, proposalApplied: !!batch.proposal, ...(questions.length && { questions: questions.map(questionLine) }), status: taskScript(project, ['status', id, '--json']).stage, delivery, deferred, unchanged: !!written.unchanged, ...(checkpoint && { checkpoint }), ...(written.groomedWhileClaimed && { groomedWhileClaimed: written.groomedWhileClaimed }) };
+  return { task: id, receipts: batch.receipts.length, proposalApplied: !!batch.proposal, ...(written.droppedCoverage?.length && { droppedCoverage: written.droppedCoverage }), ...(questions.length && { questions: questions.map(questionLine) }), status: taskScript(project, ['status', id, '--json']).stage, delivery, deferred, unchanged: !!written.unchanged, ...(checkpoint && { checkpoint }), ...(written.groomedWhileClaimed && { groomedWhileClaimed: written.groomedWhileClaimed }) };
 }
 
 const COSTS_BEGIN = /^<!-- hb:costs:begin -->\r?\n/m;

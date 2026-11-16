@@ -44,3 +44,5 @@ Use `--local-remote` only if the project has no remote. Follow the setup command
 ## More documentation
 
 The [reference](docs/readme-reference.md) preserves the full earlier README, including [requirements](docs/readme-reference.md#requirements), [setup](docs/readme-reference.md#add-it-to-a-project), [extensions](docs/readme-reference.md#extend-it), [everyday commands](docs/readme-reference.md#everyday-commands), [backlog](docs/readme-reference.md#backlog), [workflows](docs/readme-reference.md#run-workflows), and [shared prerequisites](docs/readme-reference.md#shared-prerequisites). See also the [guide](docs/guide.md), [choosing a workflow](docs/guide.md#which-workflow-for-which-job), [workflow reference](docs/workflows.md), [capabilities](docs/capabilities.md), and [testing guide](docs/testing.md).
+
+When recording a run drops invalid review coverage, `hb run --check` reports each receipt and finding in `recorded.droppedCoverage`; `hb deliver` reports them in `source.recorded.droppedCoverage`, including on resume. These entries do not themselves block recording.

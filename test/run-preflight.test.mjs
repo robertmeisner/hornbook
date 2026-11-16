@@ -186,7 +186,10 @@ test('a task whose integration branch origin lacks is refused before start, in b
   for (const noWorktree of [false, true]) {
     const { project } = setup({ integration: 'release' });
     const opts = { task: ID, actor: ACTOR, ...(noWorktree && { noWorktree: true }) };
-    assert.equal(refusal(() => preflightRun(project, 'harness-task', '', opts)), `${fix}\n${POINTER}`, String(noWorktree));
+    const advice = refusal(() => preflightRun(project, 'harness-task', '', opts));
+    assert.ok(advice.startsWith(fix), advice);
+    assert.ok(advice.endsWith(`\n${POINTER}`), advice);
+    for (const part of [`hb task save ${ID}`, `hb run harness-groom --task ${ID}`, '--claimed', 'Scope-change clears the counted claim', `hb task ready ${ID}`, `hb task claim ${ID} --as <original-claimant>`, 'own commits', 'original baseline', 'fully contained', 'new baseline', 'Do not release']) assert.ok(advice.includes(part), `${part} missing: ${advice}`);
   }
 });
 

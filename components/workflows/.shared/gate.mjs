@@ -1109,7 +1109,7 @@ function commits(outDir) {
   if (!integration) die("HB_INTEGRATION_BRANCH is not set: start the run through hb run harness-task --task <ID> --as <actor>, or set it to the task's integration branch");
   const ref = `origin/${integration}`;
   if (spawnHidden('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { encoding: 'utf8' }).status !== 0) {
-    die(`cannot resolve ${ref}: push that branch or correct the task's integration field, then run again`);
+    die(`cannot resolve ${ref}: this local ref is unavailable. If ${integration} exists remotely, fetch it: git fetch origin ${integration}. If it exists only locally, push it under existing authority: git push origin ${integration}. If the task's target is wrong, its PO or recorded delegate runs hb task scope-change <ID> --reason <reason> --regrill --as <po-or-delegate>, then edit the integration field in the task file and save: hb task save <ID> --as <po-or-delegate>. Re-groom: hb run harness-groom --task <ID> --as <coordinator-or-po>; while a current claim makes it applicable, its authorized coordinator or PO adds --claimed. Scope-change clears the counted claim. Wait for and check the groom, resolve its findings, then approve that exact new version: hb task ready <ID> --channel "<approval and where>" --as <po-or-delegate>. After this READY, the original claimant should claim again: hb task claim <ID> --as <original-claimant>. Existing claim rules preserve own commits and the original baseline of a branch with its own commits; a branch fully contained in the corrected integration may fast-forward and use that integration as its new baseline. Do not release unnecessarily. Then retry the task run as its claimant.`);
   }
   const list = (...a) => {
     const r = git(...a);

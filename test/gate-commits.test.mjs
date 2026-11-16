@@ -220,7 +220,8 @@ test('without HB_INTEGRATION_BRANCH the gate refuses with its own advice, not th
 test('an integration branch origin does not have is refused with the push advice, not the merge rule', () => {
   const res = mkRepo().commits('hb/task/DH-9');
   assert.equal(res.status, 1);
-  assert.match(res.stderr, /cannot resolve origin\/hb\/task\/DH-9: push that branch or correct the task's integration field, then run again/);
+  assert.match(res.stderr, /cannot resolve origin\/hb\/task\/DH-9/);
+  for (const part of ['local ref', 'git fetch origin hb/task/DH-9', 'git push origin hb/task/DH-9', 'existing authority', 'hb task scope-change <ID>', 'edit the integration field', 'hb task save <ID>', 'hb run harness-groom --task <ID>', '--claimed', 'Scope-change clears the counted claim', 'hb task ready <ID>', 'hb task claim <ID> --as <original-claimant>', 'own commits', 'original baseline', 'fully contained', 'new baseline', 'Do not release']) assert.ok(res.stderr.includes(part), `${part} missing: ${res.stderr}`);
   assert.doesNotMatch(res.stderr, new RegExp(PHRASE));
 });
 

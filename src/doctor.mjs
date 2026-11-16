@@ -252,9 +252,15 @@ export function pushState(project, id) {
     if (typeof branch !== 'string' || branch.startsWith('-') || !git(project, 'check-ref-format', `refs/heads/${branch}`).ok) {
       return `not pushed: origin has several branches (${refs.join(', ')}) and no valid default; ledger integration branch is unavailable; inspect the ledger and determine the integration branch before setting the origin default`;
     }
-    const quoted = (value) => /^[A-Za-z0-9_./-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
-    const fetch = refs.includes(`origin/${branch}`) ? '' : `git fetch origin ${quoted(`refs/heads/${branch}:refs/remotes/origin/${branch}`)} and `;
-    return `not pushed: origin has several branches (${refs.join(', ')}) and no valid default; ledger integration branch is ${branch}; run ${fetch}git remote set-head origin ${quoted(branch)}`;
+    const bashQuote = (value) => /^[A-Za-z0-9_./-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+    const powershellQuote = (value) => /^[A-Za-z0-9_./-]+$/.test(value) ? value : `'${value.replaceAll("'", "''")}'`;
+    const ref = `refs/heads/${branch}:refs/remotes/origin/${branch}`;
+    const command = (quote, separator) => (refs.includes(`origin/${branch}`) ? '' : `git fetch origin ${quote(ref)}${separator}`) + `git remote set-head origin ${quote(branch)}`;
+    const bash = command(bashQuote, ' and ');
+    const powershell = command(powershellQuote, ' and ');
+    const fix = bash === powershell ? `run ${bash}`
+      : `Bash: ${command(bashQuote, '; ')}; PowerShell: ${command(powershellQuote, '; ')}`;
+    return `not pushed: origin has several branches (${refs.join(', ')}) and no valid default; ledger integration branch is ${branch}; ${fix}`;
   }
   const shown = git(project, 'show', `${base}:.harness/ledger.json`);
   if (!shown.ok) return `not pushed: ${base} has no ledger`;

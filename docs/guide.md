@@ -843,7 +843,7 @@ Work goes through hb and the installed workflows. A step is done by hand only in
 
 Outside a workflow node, do project work with the installed workflow that fits it. Each folder in `.archon/workflows/harness/` is one, except `.shared`.
 
-- Refining a task, including its Grill, task rechecks and repairs: `hb run harness-groom --task <id>`. A task with no `po` or `owner` is refused before any model step, because a groom proposal must keep them: set `po`, `owner`, `coordinator` and `implementer` in the task front matter and save it with `hb task save <id>` first.
+- Refining a task, including its Grill, task rechecks and repairs: `hb run harness-groom --task <id>`. Grooming requires a product owner (`po`) before any model step; an unnamed owner does not block grooming. The assigned PO fills only this task's `po` and saves it under its own actor with `hb task save <id> --as <the product owner>`; a person acting as PO saves as themselves. This recovery needs no role-default change and grants no authority; existing owner onboarding and acceptance-owner gates remain unchanged.
 - Writing or changing code, tests or docs, including review repairs: claim the task and run `hb run harness-task --task <id>`.
 - Weighing findings: `hb run harness-adjudicate --task <id>`, or record the decision by hand as the fallback.
 - Rechecking a repaired task version or code head: `hb run harness-recheck --task <id> --subject task|code`, then inspect and confirm as above.

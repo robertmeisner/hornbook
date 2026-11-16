@@ -101,3 +101,12 @@ test('groom preserves an owner default and a recorded owner handover without rew
   assert.equal(after.raw, before.raw);
   assert.doesNotThrow(() => groom(project, id));
 });
+
+for (const [file, prefix] of [['docs/guide.md', '- Refining a task,'], ['docs/workflows.md', '`load` ']]) {
+  test(file + ' keeps grooming role recovery PO-required and owner-optional', () => {
+    const entry = fs.readFileSync(path.join(import.meta.dirname, '..', file), 'utf8').split('\n').find((line) => line.startsWith(prefix));
+    assert.match(entry, /requires a product owner/);
+    assert.match(entry, /unnamed owner does not block grooming/);
+    assert.ok(entry.includes('hb task save <id> --as <the product owner>'), entry);
+  });
+}

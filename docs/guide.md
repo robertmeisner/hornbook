@@ -325,7 +325,7 @@ The ownership record in `.harness/ledger.json` distinguishes harness-owned `file
 
 ### Checks
 
-`checks` in `harness.json` is the list of commands that every workflow gate runs, each with a name. They can run any command, including smoke or end-to-end tests that start the app; no separate run-the-app feature is needed.
+`checks` in the project manifest (`hornbook.json` for a fresh project) is the list of commands that every workflow gate runs, each with a name. They can run any command, including smoke or end-to-end tests that start the app; no separate run-the-app feature is needed.
 
 `hb init` detects them from the root of the project only:
 
@@ -334,14 +334,14 @@ The ownership record in `.harness/ledger.json` distinguishes harness-owned `file
 
 Detection runs once, at `hb init`. An existing `hornbook.json` or legacy `harness.json` keeps its checks.
 
-To change them, edit `checks` in `harness.json`, then run:
+To change them, edit `checks` in the project manifest, then run:
 
 ```bash
 hb build --bump patch
 hb apply
 ```
 
-The checks are part of the release, so a change needs a new version; `hb apply` alone refuses changed content under the same version. `hb build --bump patch` also writes the new version into `harness.json`. Afterwards `.archon/workflows/harness/.shared/checks.json` equals the `checks` in `harness.json`.
+The checks are part of the release, so a change needs a new version; `hb apply` alone refuses changed content under the same version. `hb build --bump patch` also writes the new version into the project manifest. Afterwards `.archon/workflows/harness/.shared/checks.json` equals the `checks` in that manifest.
 
 Monorepo example: a root `package.json` with `"workspaces": ["packages/*"]` and no test script, and two packages, `packages/api` and `packages/web`, each with a `test` script. Detection finds nothing at the root, so set the checks by hand:
 
@@ -370,7 +370,7 @@ git commit -m "Add dev harness"
 git push
 ```
 
-Commit `harness.json` and `harness.lock.json` with the generated paths. The `.codex` files and `.harness/local.json` stay out of git. Workflows see only pushed commits.
+Commit the project manifest (`hornbook.json` for a fresh project) and `harness.lock.json` with the generated paths. The `.codex` files and `.harness/local.json` stay out of git. Workflows see only pushed commits.
 
 ### Reading hb doctor
 

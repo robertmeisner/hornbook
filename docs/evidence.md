@@ -121,3 +121,25 @@ The id reported by Claude Code and named in `plugins:` was `read-guard@skills-di
 Not run, with reasons. The loop-node probe: Archon 0.14.0's validator warns that `plugins` is ignored on a loop node (`'plugins' is not supported on this node type (loop) — it is ignored at run time`), so the build leaves the line off `implement` and no run could show more. The missing-folder probe (run 4 of the earlier plan): the worktree's own `.claude/skills` decides what Claude Code lists, so a folder absent from the base branch fails the node with `Claude plugin not installed: <id>`; `hb doctor` warns about it, and the earlier run below is the nearest evidence.
 
 Earlier evidence, not counted. 2026-11-13, in a fresh temporary repository that no person had trusted: run 1 `096081ac-60f4-4071-84be-2310b7f26074` completed with `600	line 600` (no `plugins:`); run 2 `b0ddc359-db33-4d3a-b388-31a31ebf3592` with `plugins: ["read-guard@skills-dir"]` failed, `failureClass: misconfigured`: `Claude plugin not installed: read-guard@skills-dir. Installed: (suppressed)@skills-dir`, because `claude plugin list --json` there reported only `(suppressed)@skills-dir` ("2 project-scope directories under ./.claude/skills/ that may load as plugins were skipped because this workspace was not trusted when plugins were scanned"). That run is why the default list is `[]`.
+
+## DH-81: post-activation real groom observation
+
+2026-11-16, Linux (WSL), Node v24.22.2, Archon 0.14.0. After qualified Hornbook 0.12.160 activation `88331ad8f9228cab7d94099d2a7b32d1badae05a`, the coordinator ran ordinary `harness-groom` on DH-875, loaded version `da6faeaa6b01ca6973b0b295490362b9aba2e6e2fc0808a336fa3e03db0663f9`. It completed at 21:26:55 UTC with host verdict passed. All five gates (`provenance`, `baseline-check`, `split-state`, `integrity`, `final-gate`) completed; 17 nodes completed and 25 conditional nodes skipped. No failed checks or problems were recorded, including plugin-scope or checkout/surface-mutation failures.
+
+Single-run observations: the tasks and releases differ, so these counts make no performance or savings claim. Both UUIDs have passed terminal entries in the canonical `.harness/runs.jsonl` cost-report input index (lines 3648 and 3658). The protected `docs/costs.md` contents and literal rows were not inspected for this append.
+
+| Observation | Task | Run | Release / baseline | Input, all | Cached input | Output |
+|---|---|---|---|---:|---:|---:|
+| Earlier groom | DH-863 | `318a46c5-408f-4f03-9792-ee5634cd208d` | 0.12.155 / `8dbb67da368e1c2b5cbe9d13f497c31e621afb36` | 1123781 | 929536 | 9840 |
+| Post-activation groom | DH-875 | `97a320f7-c3b6-4ba0-bd1c-b7284e014837` | 0.12.160 / `88331ad8f9228cab7d94099d2a7b32d1badae05a` | 922321 | 754688 | 9292 |
+
+These are exact `run-record.json` fields `tokens.run.input`, `tokens.run.cacheRead` and `tokens.run.output`; cached input is included in all input. Each run matches its three reported node totals, with zero unknown nodes. Both used Codex: draft requested `gpt-6.1-terra`, risk and structure Grill requested `gpt-6.1-sol`, all at `xhigh`; resolved model fields were null.
+
+Raw evidence is under `artifacts/runs/<UUID>/` in the project Archon workspace. SHA256 receipts:
+
+| Run | `run-record.json` | `provenance.json` |
+|---|---|---|
+| `318a46c5-408f-4f03-9792-ee5634cd208d` | `297b366098c4febda8019c72765efd035d20dfcab738a02b8f46b14c0e99ccef` | `eb62f08bd2935e599f5a9b772ec47216ef04544b86f85e5beaef2b2865d85b5d` |
+| `97a320f7-c3b6-4ba0-bd1c-b7284e014837` | `f7a255b2018d08a487922b4c0986d9c405c9cb27e754842c9b1618e561eea523` | `98ea32ac5254918e371c9344777a19d78be49162128c6e4f97eea43da5bb3f9d` |
+
+The new provenance binds the activation baseline above, release content `629edffe5713e0f9bc857654388faa1f5ea5eba452a8e83215e7585a94c495f4`, builder sourceContent `937cf8c043477e075c86cf08b0d4a69885b93d8a73f9c740746d15abca4cc514`, lock fingerprint `0fdd8177c529859badb35cb8a9d85ae02555174be727626c63db1250ba132589` and groom digest `261bc4a88cde735d4870039b6de0cddd0a96236c3736e4dee3ef22da4405d904`. This Codex observation is separate from the Claude hook proof in probes `bf4d1541-1b93-4035-a795-690743159303` and `8d059c66-e435-45d4-ac72-b9b049a539f4` above. Their two-of-three allowance and the loop/missing-folder cases not run remain as recorded. This post-activation documentation append makes no new full-suite claim for its successor Git tree.

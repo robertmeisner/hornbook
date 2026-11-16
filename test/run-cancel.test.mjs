@@ -18,7 +18,7 @@ import { importHost } from '../src/host.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
 import { endRecordedPid } from './started-pid.mjs';
 import { ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
-import { publishStandInState, standInSource } from './archon-stand-in.mjs';
+import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
 import { git, makeReady, setup, task } from './backlog-helpers.mjs';
 
@@ -176,8 +176,7 @@ function start(t, queryTimeout = 30000) {
 }
 
 beforeEach(() => {
-  fs.rmSync(STATE, { recursive: true, force: true });
-  fs.mkdirSync(STATE);
+  resetStandInDirectory(fs, STATE);
   fs.rmSync(path.join(p, '.harness/runs.jsonl'), { force: true });
   state([]);
 });

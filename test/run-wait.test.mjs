@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
-import { publishStandInState, standInSource } from './archon-stand-in.mjs';
+import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
 import { checkRun, lineWait, waitRun, withRecordLock } from '../src/archon.mjs';
 import { builderIdentity } from '../src/build.mjs';
@@ -86,8 +86,7 @@ const progress = () => {
 };
 
 beforeEach(() => {
-  fs.rmSync(STATE, { recursive: true, force: true });
-  fs.mkdirSync(STATE, { recursive: true });
+  resetStandInDirectory(fs, STATE);
   runs([run('running')]);
   fs.rmSync(path.join(p, '.harness/runs.jsonl'), { force: true });
   for (const ref of RECORD_REFS().split('\n').filter(Boolean)) spawnSync('git', ['update-ref', '-d', ref], { cwd: p, windowsHide: true });

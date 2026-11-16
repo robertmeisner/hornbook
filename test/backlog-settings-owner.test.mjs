@@ -98,13 +98,13 @@ test('the owner agent changes and clears the po, coordinator and implementer def
 // Criterion 7: no user-visible text still says that only a person may change a setting the owner may now change.
 test('the help, the guide, the README and the skills do not say a person alone changes a setting', () => {
   const helpText = run(setup(0).project, ['help'], {}).stdout;
-  const files = ['docs/guide.md', 'README.md', 'components/delivery/skills/hb-coordinator/SKILL.md', 'components/delivery/skills/hb-owner/SKILL.md',
+  const files = ['docs/guide.md', 'docs/readme-reference.md', 'components/delivery/skills/hb-coordinator/SKILL.md', 'components/delivery/skills/hb-owner/SKILL.md',
     'components/delivery/skills/hb-batch/SKILL.md', 'components/delivery/skills/hb-delivery/SKILL.md', 'components/delivery/skills/hb-delivery/backlog.md'];
   const stale = /only a person may (change|set)|(only|alone) a person (changes|sets)|(\(|—|, )a person only\)?|only a person changes it|the person runs `hb task set|person runs hb task set/i;
   for (const [name, text] of [['hb task help', helpText], ...files.map((f) => [f, fs.readFileSync(path.join(ROOT, f), 'utf8')])]) {
     assert.equal(text.match(stale)?.[0], undefined, name);
   }
-  for (const f of ['docs/guide.md', 'README.md', 'components/delivery/skills/hb-coordinator/SKILL.md', 'components/delivery/skills/hb-owner/SKILL.md']) {
+  for (const f of ['docs/guide.md', 'docs/readme-reference.md', 'components/delivery/skills/hb-coordinator/SKILL.md', 'components/delivery/skills/hb-owner/SKILL.md']) {
     assert.match(fs.readFileSync(path.join(ROOT, f), 'utf8'), /parallel\.additive/, `${f} says who may change the settings`);
   }
   assert.match(helpText, /parallel\.exclusive.*REPLACES the defaults/s);

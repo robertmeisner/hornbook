@@ -8,7 +8,7 @@ import { runSync } from '../components/backlog/task.mjs';
 import { usageBlock } from '../src/guide.mjs';
 
 const REPO = path.resolve(import.meta.dirname, '..');
-const readme = fs.readFileSync(path.join(REPO, 'README.md'), 'utf8');
+const readme = fs.readFileSync(path.join(REPO, 'docs/readme-reference.md'), 'utf8');
 const hbUsage = usageBlock(fs.readFileSync(path.join(REPO, 'bin/hb.mjs'), 'utf8'));
 const taskUsage = runSync(['--help'], { project: REPO }).stdout;
 const hbCommands = new Set([...hbUsage.matchAll(/^ {2}([a-z]+)\b/gm)].map((m) => m[1]));

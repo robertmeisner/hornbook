@@ -814,7 +814,7 @@ test('task-fields states the size classes and the split decision, and the drafte
 });
 
 test('the README and the guide say which rounds are recorded and what a mismatch does', () => {
-  for (const f of ['README.md', 'docs/guide.md']) {
+  for (const f of ['docs/readme-reference.md', 'docs/guide.md']) {
     const text = fs.readFileSync(path.join(repoRoot, f), 'utf8').replace(/\s+/g, ' ');
     for (const phrase of [/bash nodes printed/, /round mismatch/, /task text unchanged/]) assert.ok(phrase.test(text), `${f}: ${phrase}`);
   }
@@ -917,7 +917,7 @@ test('the drafter and synthesis prompts list every defined section marker and no
 });
 
 test('the README and the guide say that a groom run refuses a proposal whose sections do not read back', () => {
-  for (const f of ['README.md', 'docs/guide.md']) {
+  for (const f of ['docs/readme-reference.md', 'docs/guide.md']) {
     assert.match(fs.readFileSync(path.join(repoRoot, f), 'utf8').replace(/\s+/g, ' '), /refuses a proposal whose sections do not read back/, f);
   }
 });

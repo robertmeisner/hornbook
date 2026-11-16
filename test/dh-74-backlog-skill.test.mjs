@@ -239,11 +239,11 @@ test('AC4: the playbook and receipt examples are kept intact and their entry poi
 });
 
 test('AC4: README and guide point to the usable scratch board route', () => {
-  const readme = read('README.md');
+  const readme = read('docs/readme-reference.md');
   const guide = read('docs/guide.md');
   const section = guide.match(/### Viewing the backlog on a scratch board\n([\s\S]*?)(?=\n### )/)?.[1];
   assert.ok(section, 'guide includes the scratch board section');
-  for (const [file, text] of [['README.md', readme], ['docs/guide.md', section]]) {
+  for (const [file, text] of [['docs/readme-reference.md', readme], ['docs/guide.md', section]]) {
     assert.match(text, /hb-delivery/, `${file} names the skill`);
     assert.match(text, /Windows Git Bash/, `${file} names the Windows route`);
     for (const command of ['hb task save', 'hb task status', 'hb task show']) assert.ok(text.includes(command), `${file} names ${command}`);

@@ -360,7 +360,7 @@ test('the role table, what stays apart, the naming and the recording rule are on
   for (const f of ['components/delivery/skills/hb-delivery/SKILL.md', 'docs/agent-guide.md']) {
     for (const s of [roleTableMarkdown(), DEFAULT, COMBINE, APART, NAMES, RECORDING]) assert.ok(read(f).includes(s), `${f}: ${s.slice(0, 50)}`);
   }
-  const readme = read('README.md').split('## Start here\n')[1].split('\n## ')[0];
+  const readme = read('docs/readme-reference.md').split('## Start here\n')[1].split('\n## ')[0];
   for (const s of [DEFAULT, NAMES, RECORDING]) assert.ok(readme.includes(s), `README: ${s.slice(0, 50)}`);
   // The default in the same words in the skills of the two roles it gives and in the cold-start chain.
   for (const f of ['components/delivery/skills/hb-po/SKILL.md', 'components/delivery/skills/hb-coordinator/SKILL.md', 'docs/cold-start.md', 'docs/guide.md']) assert.ok(read(f).includes(DEFAULT), f);

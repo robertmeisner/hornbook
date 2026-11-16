@@ -9,7 +9,7 @@ test('coordinator references describe supported delivery and recovery', () => {
   const examples = read('components/delivery/skills/hb-delivery/receipt-examples.md');
   for (const text of ['hb deliver APP-1 --as', 'acceptance-required', 'ancestor', 'harness-integrate', 'hb run --cancel', 'scope-change', 'independent']) assert.ok(playbook.includes(text), text);
   for (const text of ['## Grill', '## Review', '## Code recheck', '## Task recheck', '## Verify', '## Adjudication confirmation', '--digest']) assert.ok(examples.includes(text), text);
-  for (const file of ['components/delivery/skills/hb-delivery/SKILL.md', 'docs/guide.md', 'README.md']) assert.match(read(file), /coordinator-playbook\.md/);
+  for (const file of ['components/delivery/skills/hb-delivery/SKILL.md', 'docs/guide.md', 'docs/readme-reference.md']) assert.match(read(file), /coordinator-playbook\.md/);
 });
 
 // The fallback payloads must pass the same validator `hb task record` uses, or a coordinator following them cannot record.

@@ -496,10 +496,10 @@ test('the guide, the README and AGENTS.md describe exact pins, the upgrade order
   }
   assert.match(guide, /Why `hb sync` and not `hb tools`/);
   assert.match(guide, /DH-147/);
-  const readme = doc('README.md');
+  const readme = doc('docs/readme-reference.md');
   assert.match(readme, /"constraint":"5\.3\.3"/);
   assert.match(readme, /hb install \.harness\/build\/my-project-0\.2\.1 --no-activate/);
-  assert.match(readme, /docs\/guide\.md#keeping-the-harness-up-to-date/);
+  assert.match(readme, /guide\.md#keeping-the-harness-up-to-date/);
   assert.match(readme, /a moved release is refused/);
   assert.match(readme, /a range in your own `harness\.json` still moves within that range/);
   assert.match(readme, /checksum file on every refresh, even when its pin is unchanged/);

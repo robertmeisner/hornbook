@@ -709,7 +709,7 @@ describe('hb brief: the session start hook and the printed rules', () => {
     assert.ok(skill.indexOf('## Start of a session') < skill.indexOf('## The backlog'));
     assert.match(fs.readFileSync(path.join(ROOT, 'AGENTS.md'), 'utf8'), /hb brief/);
     assert.match(fs.readFileSync(path.join(ROOT, 'docs/guide.md'), 'utf8'), /### Seeing what is going on[\s\S]*hb brief/);
-    assert.match(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8'), /## Everyday commands[\s\S]*hb brief/);
+    assert.match(fs.readFileSync(path.join(ROOT, 'docs/readme-reference.md'), 'utf8'), /## Everyday commands[\s\S]*hb brief/);
     assert.match(fs.readFileSync(path.join(ROOT, 'bin/hb.mjs'), 'utf8'), /brief \[--json\]/);
   });
 });

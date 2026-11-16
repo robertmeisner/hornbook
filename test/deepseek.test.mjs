@@ -203,7 +203,7 @@ test('hb run gives the fake Archon the DeepSeek environment, stops without the k
 test('the guide and README document deepseek-only', () => {
   const text = (f) => read(path.join(REPO, f)).replace(/\s+/g, ' ');
   const guide = text('docs/guide.md');
-  for (const [f, t] of [['docs/guide.md', guide], ['README.md', text('README.md')]]) {
+  for (const [f, t] of [['docs/guide.md', guide], ['docs/readme-reference.md', text('docs/readme-reference.md')]]) {
     for (const phrase of [/`deepseek-only`/, /`claude\/deepseek-flash`/, /`DEEPSEEK_API_KEY`/, /in your environment, not in a file/, /`hb run` stops/,
       /`hb run` points the whole Archon process at `https:\/\/api\.deepseek\.com\/anthropic`/, /cannot mix DeepSeek with other steps/,
       /[Rr]uns started from `hb serve` are not covered/, /Claude plugins, hooks and skills still load/]) {

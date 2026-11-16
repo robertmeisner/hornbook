@@ -45,7 +45,7 @@ test("hb brief has implement guidance for this repository's own configuration, a
 });
 
 test('the guide and the README describe sonnet-only', () => {
-  for (const f of ['docs/guide.md', 'README.md']) {
+  for (const f of ['docs/guide.md', 'docs/readme-reference.md']) {
     const text = fs.readFileSync(path.join(REPO, f), 'utf8').replace(/\s+/g, ' ');
     for (const phrase of [/`sonnet-only`/, /`claude\/sonnet` at high effort/, /signed in/, /`archon\.effort`[^.]*`high`|`high`[^.]*`archon\.effort`/]) assert.match(text, phrase, `${f}: ${phrase}`);
   }

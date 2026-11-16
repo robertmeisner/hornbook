@@ -246,7 +246,7 @@ export function pushState(project, id) {
   const base = [head, 'origin/main', upstream].find((r) => refs.includes(r)) ?? (refs.length === 1 ? refs[0] : '');
   if (!base) {
     if (!refs.length) return 'not pushed: origin is configured but none of its branches is fetched; run git fetch origin';
-    const ledger = git(project, 'show', 'refs/heads/hb/backlog:hb.json');
+    const ledger = git(project, 'show', 'refs/remotes/origin/hb/backlog:hb.json');
     let branch;
     try { branch = ledger.ok ? JSON.parse(ledger.stdout).integration : null; } catch { /* unreadable ledger */ }
     if (typeof branch !== 'string' || branch.startsWith('-') || !git(project, 'check-ref-format', `refs/heads/${branch}`).ok) {

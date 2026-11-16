@@ -95,3 +95,16 @@ test('no shipped skill, the policy or the guides name a skill the release does n
     assert.doesNotMatch(skill(d), /\bDH-\d+\b/, d);
   }
 });
+
+test('delivery directly routes roles and recovery without recursive bounded startup', () => {
+  const text = skill('hb-delivery');
+  assert.ok(text.includes('Read every matching reference **before**'));
+  assert.ok(text.includes('A workflow node, bounded subagent or reviewer'));
+  assert.ok(text.includes('nested delivery process or review panel'));
+  assert.ok(text.includes('outside-workflow native independent reviewer'));
+  assert.ok(text.includes('explicitly assigned Grill/review receipt'));
+  assert.ok(text.includes('A workflow node only reads the backlog and never writes it'));
+  for (const anchor of ['authority-and-identity', 'coordinator-session', 'refine-and-ready', 'foreground-delivery',
+    'claims-and-stale-branches', 'run-control-and-stopped-run-recovery', 'recovery-refusal-checklist',
+    'acceptance-and-state-recovery', 'safety-and-process-custody']) assert.ok(text.includes('(coordinator-playbook.md#' + anchor + ')'), anchor);
+});

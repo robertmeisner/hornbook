@@ -67,9 +67,9 @@ test('offline release packages both references on both surfaces', async () => {
     assert.match(text, /open `hb-delivery` and follow its coordinator playbook link/i);
     for (const surface of ['claude/hb-delivery/skills/hb-delivery', 'skills/hb-delivery']) {
       const skill = path.join(built.dir, surface, 'SKILL.md');
-      const link = read(skill).match(/\[coordinator playbook\]\(([^)]+)\)/);
+      const link = read(skill).match(/\[[^\]]+\]\((coordinator-playbook\.md(?:#[^)]*)?)\)/);
       assert.ok(link, `${surface} links the playbook`);
-      assert.equal(read(path.resolve(path.dirname(skill), link[1])), read('components/delivery/skills/hb-delivery/coordinator-playbook.md'));
+      assert.equal(read(path.resolve(path.dirname(skill), link[1].split('#')[0])), read('components/delivery/skills/hb-delivery/coordinator-playbook.md'));
     }
   }
 });

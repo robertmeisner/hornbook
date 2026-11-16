@@ -60,6 +60,11 @@ test('AC 4: an existing harness.json is not probed and stays byte for byte the s
 
 test('DoD 2: a release built from an init-written Claude-only harness.json reports modelSource set:sonnet-only', async () => {
   const { dir } = initWith({ claude: true, codex: false });
+  const manifest = manifestOf(dir);
+  assert.equal(manifest.modelSet, 'sonnet-only');
+  // Keep the init-written selection while replacing the remote default profile with local workflow fixtures.
+  manifest.extends = path.resolve(import.meta.dirname, 'fixtures/models');
+  fs.writeFileSync(manifestPath(dir), JSON.stringify(manifest, null, 2));
   fs.writeFileSync(path.join(dir, 'README.md'), 'demo\n');
   const built = await buildRelease(dir, { outDir: path.join(dir, 'out') });
   assert.equal(built.modelSource, 'set:sonnet-only');

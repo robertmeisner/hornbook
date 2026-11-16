@@ -1679,14 +1679,28 @@ async function runPostFix(outDir, n) {
     if (state?.pending) attempt = replayPostFix(outDir, n);
   }
   const run = process.env.WORKFLOW_ID, caller = JSON.parse(process.env.ARCHON_NODE_EXECUTION);
+  const context = postFixAttemptContext(outDir, n, run, caller.path);
   const me = { run, ...processIdentity(process.pid) };
   fs.mkdirSync(path.dirname(dir), { recursive: true });
   const owner = lockOwner(lock);
   if (!(fs.existsSync(lock) ? owner && attempt && sameOwner(owner, { run: attempt.context.run, ...attempt.owner }) && identityGone(owner) && takeOverLock(lock, owner, me) : publishLock(lock, me))) die('post-fix ' + n + ': attempt owner is live or unknown');
   try {
+    // Admission may have waited behind another retry: only the current locked evidence can authorize a rerun.
+    const held = postFixAttempt(outDir, n);
+    const state = fs.existsSync(dir) ? postFixEvidence(outDir, n) : null;
+    if (held?.error || state?.error || JSON.stringify(held) !== JSON.stringify(attempt)
+      || JSON.stringify(postFixAttemptContext(outDir, n, run, caller.path)) !== JSON.stringify(context)
+      || git('rev-parse', 'HEAD').stdout.trim() !== fix.head || git('rev-parse', 'HEAD^{tree}').stdout.trim() !== fix.tree || notClean()) {
+      releaseLock(lock, me);
+      die(held?.error ?? state?.error ?? 'post-fix ' + n + ': attempt or evidence changed while acquiring its lock');
+    }
+    if (state?.entries?.some(entry => entry.exitCode !== 0)) {
+      releaseLock(lock, me);
+      return; // Keep the complete failure on the normal fix route; it is not an interrupted attempt.
+    }
     if (attempt?.state === 'running') fs.renameSync(dir, dir + '.interrupted-' + randomUUID());
     fs.mkdirSync(dir, { recursive: true });
-    const value = { version: 1, state: 'running', context: postFixAttemptContext(outDir, n, run, caller.path), owner: processIdentity(process.pid), supervisor: null };
+    const value = { version: 1, state: 'running', context, owner: processIdentity(process.pid), supervisor: null };
     activePostFixAttempt = { file: postFixAttemptFile(outDir, n), value };
     savePostFixAttempt(activePostFixAttempt.file, value);
     await checks(dir, 'post-fix');

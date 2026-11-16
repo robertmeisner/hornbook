@@ -348,3 +348,46 @@ test('interrupted post-fix refuses unsafe replay without rewriting evidence or r
   assert.equal(result.status, 0, result.stderr);
   assert.equal(r.run(['approved', r.out], 'approved').status, 0);
 });
+
+
+test('interrupted post-fix contender respects a failure completed before its lock admission', { skip: process.platform !== 'linux', timeout: 20000 }, async (t) => {
+  const r = retryFixture(t), fail = path.join(r.dir, 'fail'), paused = path.join(r.dir, 'paused');
+  fs.appendFileSync(path.join(r.repo, 'check.cjs'), "\nif(n==='second'&&fs.existsSync("+JSON.stringify(fail)+"))process.exit(9);\n");
+  r.git('add', 'check.cjs'); r.git('commit', '-qm', 'fixture failure control');
+  await interruptRetryFixture(t, r, 'deferred');
+  assert.equal(r.run(['save-review', r.out, '2', 'defects-only-v1'], 'save-review-r2', r.approve).status, 0);
+  // Pause B after validating old interrupted O, immediately before its lockOwner read.
+  const preload = path.join(r.dir, 'pause.mjs');
+  fs.writeFileSync(preload, [
+    "import fs from 'node:fs';",
+    "const read=fs.readFileSync, lock="+JSON.stringify(r.post+'.lock/owner.json')+";",
+    "let once=false;",
+    "fs.readFileSync=function(file,...args){if(String(file)===lock&&!once){once=true;fs.writeFileSync("+JSON.stringify(paused)+",'ready');fs.readSync(0,Buffer.alloc(1),0,1,null);}return read.call(this,file,...args);};",
+  ].join('\n'));
+  const child = spawn(process.execPath, ['--import', preload, retryGate, 'fix-route', r.out, '2'], { cwd: r.repo, env: { ...process.env, ...retryCaller('save-review-r2') }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+  const owner = processIdentity(child.pid);
+  t.after(() => { if (!identityGone(owner)) child.kill('SIGTERM'); });
+  let stderr = ''; child.stderr.on('data', b => { stderr += b; }); child.stdout.resume();
+  const exited = new Promise(resolve => child.once('exit', code => resolve(code)));
+  await new Promise((resolve, reject) => {
+    const cancel = whenReady(paused, resolve);
+    child.once('error', e => { cancel(); reject(e); });
+    child.once('exit', () => { cancel(); reject(new Error('contender ended before pause: '+stderr)); });
+  });
+  fs.writeFileSync(fail, '');
+  const a = r.body('deferred');
+  assert.equal(a.status, 0, a.stderr); assert.equal(a.stdout, 'fix\n');
+  const checks = path.join(r.post, 'checks.json'), attempt = path.join(r.post, 'attempt.json');
+  const failure = fs.readFileSync(checks), completed = fs.readFileSync(attempt);
+  assert.deepEqual(JSON.parse(failure).map(x => x.exitCode), [0, 9]);
+  assert.equal(JSON.parse(completed).state, 'complete');
+  const order = fs.readFileSync(r.order), archives = fs.readdirSync(path.dirname(r.post)).filter(n => n.startsWith('1.interrupted-'));
+  fs.unlinkSync(fail); child.stdin.end('continue');
+  assert.notEqual(await exited, 0, 'a stale contender must refuse instead of replacing complete failure with a pass');
+  assert.deepEqual(fs.readFileSync(checks), failure); assert.deepEqual(fs.readFileSync(attempt), completed);
+  assert.deepEqual(fs.readFileSync(r.order), order, 'no extra check ran after the completed failure');
+  assert.deepEqual(fs.readdirSync(path.dirname(r.post)).filter(n => n.startsWith('1.interrupted-')), archives, 'the complete failed attempt was not archived');
+  assert.notEqual(r.run(['approved', r.out], 'approved').status, 0);
+  const next = r.body('deferred');
+  assert.equal(next.status, 0, next.stderr); assert.equal(next.stdout, 'fix\n', 'the complete failure keeps the normal fix route');
+});

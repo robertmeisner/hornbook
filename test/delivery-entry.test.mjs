@@ -94,6 +94,21 @@ async function completeDelivery(f, project = f.project) {
   return deliver(project, 'DH-1', 'codex:worker', f.deps);
 }
 
+test('delivery exposes dropped coverage from launched and resumed source runs', async () => {
+  const droppedCoverage = [{ receipt: 'one', finding: 'A' }, { receipt: 'two', finding: 'B' }];
+  const launched = fixture();
+  const launch = launched.deps.launch;
+  launched.deps.launch = async (...args) => {
+    const result = await launch(...args);
+    if (args[1] === 'harness-task') result.recorded.droppedCoverage = droppedCoverage;
+    return result;
+  };
+  assert.deepEqual((await deliver(launched.project, 'DH-1', 'codex:worker', launched.deps)).source.recorded.droppedCoverage, droppedCoverage);
+  const resumed = fixture({ deliveryRuns: [{ run: 'lost', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }],
+    resume: { run: 'lost', verdict: 'passed', recorded: { delivery: { outcome: 'pushed' }, droppedCoverage } } });
+  assert.deepEqual((await deliver(resumed.project, 'DH-1', 'codex:worker', resumed.deps)).source.recorded.droppedCoverage, droppedCoverage);
+});
+
 test('requires the claimant and coordinator authority', async () => {
   for (const config of [{ claim: 'codex:other' }, { coordinator: 'codex:other' }]) {
     const f = fixture(config);

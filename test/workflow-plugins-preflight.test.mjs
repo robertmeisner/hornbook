@@ -147,7 +147,7 @@ test('preflight report and real CLI print unmet and stop before Archon; prepareR
   const report = preflightReport(f.project, 'demo', { env: f.env, auth: () => ({ claude: true }) });
   assert.equal(report.ok, false);
   assert.ok(report.lines.some((line) => line.startsWith('unmet:') && line.includes('read-guard@skills-dir')));
-  const result = spawnSync(process.execPath, [cli, 'run', 'demo', '--preflight'], { cwd: f.project, env: f.env, encoding: 'utf8' });
+  const result = spawnSync(process.execPath, [cli, 'run', 'demo', '--preflight'], { cwd: f.project, env: f.env, encoding: 'utf8', windowsHide: true });
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stdout, /unmet:.*read-guard@skills-dir/);
   // A real launch must refuse before looking for or starting Archon, not merely in the report.

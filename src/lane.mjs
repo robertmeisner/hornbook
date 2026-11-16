@@ -317,7 +317,7 @@ export function laneCheck(project) {
           cleanupConfirmed = false;
           setup = keptHostSetup(project, lane.id, { command: checkSetup, cwd: wt, candidate, execution });
           cleanupConfirmed = setup.cleanupConfirmed;
-          lines.push(`setup: exit ${setup.exitCode} in ${Math.round(setup.durationMs / 1000)} s; output ${setup.output}${setup.timedOut ? ' (timed out)' : ''}`);
+          lines.push(`setup: exit ${setup.exitCode} in ${Math.round(setup.durationMs / 1000)} s; output ${setup.output}${setup.timedOut ? ` (timed out after ${execution.limitSeconds} s)` : ''}`);
           if (setup.exitCode !== 0 || setup.timedOut || !cleanupConfirmed) failure = fs.readFileSync(path.join(project, setup.output), 'utf8');
         }
         for (const [name, command] of failure === null ? list : []) {

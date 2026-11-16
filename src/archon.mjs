@@ -360,6 +360,41 @@ function passedBefore(artifacts, wt) {
   return before?.verdict === 'passed' && typeof wt === 'string' && before.workingPath === wt;
 }
 
+// Only a completed groom's own trusted final gate can attest a missing checkout. The proof is tied to the
+// pinned release, run, baseline ledger, provenance bytes and Git tree; old or incomplete runs remain blocked.
+function groomSurfaceProof(project, runId, detail, artifacts, provenance, started) {
+  try {
+    if (detail.id !== runId || detail.workflow_name !== 'harness-groom' || detail.status !== 'completed' ||
+        provenance?.run !== runId || provenance.workflow !== 'harness-groom' || provenance.release !== started.id ||
+        !/^[0-9a-f]{40}$/.test(provenance.baseline ?? '') || provenance.baseline !== detail.checkout_baseline?.commit) return false;
+    const workflowFile = path.join(releasePath(project, started.id), 'archon/harness/harness-groom/harness-groom.yaml');
+    const parsed = parseNodes(fs.readFileSync(workflowFile, 'utf8'));
+    const gate = parsed.nodes.find((n) => n.id === 'final-gate' && n.indent === 2);
+    const command = 'node .archon/workflows/harness/.shared/gate.mjs groom-surface-proof "$ARTIFACTS_DIR" "$WORKFLOW_ID" ';
+    if (!gate || !parsed.lines.some((line, i) => parsed.owner[i] === gate && line.trim().startsWith(command))) return false;
+    const nodes = (detail.nodes ?? []).filter((n) => n.nodeId === 'final-gate');
+    if (nodes.length !== 1 || nodes[0].state !== 'completed') return false;
+    const line = String(nodes[0].outputPreview ?? '').split(/\r?\n/)[0];
+    const match = /^groom surface proof ([0-9a-f]{64})$/.exec(line);
+    if (!match) return false;
+    const file = path.join(artifacts, 'groom-surface-proof.json');
+    if (!fs.lstatSync(file).isFile()) return false;
+    const bytes = fs.readFileSync(file);
+    if (createHash('sha256').update(bytes).digest('hex') !== match[1]) return false;
+    const proof = JSON.parse(bytes);
+    const tree = git(project, 'rev-parse', `${provenance.baseline}^{tree}`);
+    const baselineLedger = git(project, 'show', `${provenance.baseline}:.harness/ledger.json`);
+    if (!baselineLedger.ok) return false;
+    const provenanceBytes = fs.readFileSync(path.join(artifacts, 'provenance.json'));
+    return Object.keys(proof).sort().join(',') === 'baseline,head,ledgerSha256,provenanceSha256,release,run,schema,tree,workflow' &&
+      proof.schema === 1 && proof.run === runId && proof.workflow === 'harness-groom' &&
+      proof.release === started.id && proof.baseline === provenance.baseline && proof.head === provenance.baseline &&
+      tree.ok && proof.tree === tree.stdout.trim() &&
+      proof.ledgerSha256 === createHash('sha256').update(JSON.stringify(JSON.parse(baselineLedger.stdout))).digest('hex') &&
+      proof.provenanceSha256 === createHash('sha256').update(provenanceBytes).digest('hex');
+  } catch { return false; }
+}
+
 export function verifyRun(project, runId, workflow, { surfaces = true, actor, recovery } = {}) {
   const query = recovery ? (_project, args, timeout) => recovery.read(args, timeout) : archonJson;
   const detail = query(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS);
@@ -394,7 +429,7 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
         if (!exists(file) || hashFile(file) !== h) problems.push(`surface changed in run: ${f}`);
       }
       for (const f of surfaceFiles(wt, ledger)) if (!ledger.files[f] && !ledger.preexisting?.[f]) problems.push(`surface changed in run: ${f}`);
-    } else if (!passedBefore(artifacts, wt)) problems.push(`worktree ${wt} is gone; surfaces not verified`);
+    } else if (!passedBefore(artifacts, wt) && !(workflow === 'harness-groom' && groomSurfaceProof(project, runId, detail, artifacts, provenance, started))) problems.push(`worktree ${wt} is gone; surfaces not verified`);
     // The reused skills are those of the folder the run recorded, not of this shell's environment.
     const recorded = claudeConfigOf(project, runId);
     problems.push(...verifyReused(ledger, recorded && recorded.source !== 'default' ? path.join(recorded.dir, 'skills') : claudeSkillsRoot(release.archon, { HB_HOME: process.env.HB_HOME })));

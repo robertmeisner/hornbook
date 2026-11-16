@@ -498,6 +498,26 @@ test('gate proposal prints the split hash second and the sizes after it; the hos
   assert.deepEqual(problemRounds((a) => fs.cpSync(path.join(a, 'rounds/3/split'), path.join(a, 'rounds/1/split'), { recursive: true })), [1], 'drafts without a split line');
 });
 
+test('a settled four-draft split remains hash-bound and rejects a changed child', () => {
+  const { cwd, art } = gateDir();
+  writeDrafts(art, Object.fromEntries(Array.from({ length: 4 }, (_, i) => [`${i + 1}.md`, draft(art, i + 1)])));
+  const proposal = gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1'));
+  assert.equal(proposal.status, 0, proposal.stderr);
+  const nodes = [{ nodeId: 'check-proposal-r1', state: 'completed', outputPreview: preview(proposal.stdout.trim()) }];
+  const saved = [];
+  for (const g of ['grill-structure', 'grill-risk']) {
+    const res = gate(cwd, ['save-grill', 'art', g, '1'], as('save-grills-r1'), '{"findings":[]}');
+    assert.equal(res.status, 0, res.stderr);
+    saved.push(res.stdout.trim());
+    nodes.push({ nodeId: `${g}-r1`, state: 'completed' });
+  }
+  nodes.push({ nodeId: 'save-grills-r1', state: 'completed', outputPreview: saved.join('\n') });
+  assert.match(proposal.stdout, /^round 1: split 4 sha256 [0-9a-f]{32}$/m);
+  assert.deepEqual(roundProblems(nodes, art, 'completed'), []);
+  fs.appendFileSync(path.join(art, 'rounds/1/split/4.md'), 'changed\n');
+  assert.ok(roundProblems(nodes, art, 'completed').some((p) => p.problem.includes('split/ does not match')));
+});
+
 test('gate proposal refuses misnamed or wrong split drafts before writing, and moves good ones into the round', () => {
   const ok = (art) => draft(art, 1);
   const cases = [

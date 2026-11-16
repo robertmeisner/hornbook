@@ -1,13 +1,14 @@
 // A run is checked against the release it started on (its provenance.json), not the active one.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test, { before } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { checksKey, verifyRun } from '../src/archon.mjs';
 import { activate, install, releasePath } from '../src/project.mjs';
-import { readJson, treeHash, writeFile, writeJson } from '../src/util.mjs';
+import { hashFile, readJson, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
 
 const A = 'rel-a-1.0.0';
 const B = 'rel-b-1.0.0';
@@ -22,6 +23,7 @@ function makeRelease(id, { gates, rule, checks, model }) {
   const files = {
     'claude/hb-x/SKILL.md': 'hb-x\n',
     'archon/harness/flow.yaml': 'flow\n',
+    'archon/harness/harness-groom/harness-groom.yaml': '  - id: final-gate\n    bash: |\n      node .archon/workflows/harness/.shared/gate.mjs groom-surface-proof \"$ARTIFACTS_DIR\" \"$WORKFLOW_ID\" test digest\n',
     'archon/harness/.shared/checks.json': JSON.stringify({ commands: [checks] }),
     'bin/task.mjs': 'task\n',
     'rules/r/rule.md': rule,
@@ -32,7 +34,7 @@ function makeRelease(id, { gates, rule, checks, model }) {
   const skill = { surfaces: ['agents'], reuse: true };
   writeJson(path.join(dir, 'release.json'), {
     id, content: treeHash(dir), agents: ['claude'], tools: { archon: tool }, skills: { shared: skill, copied: skill },
-    gates: { gated: gates }, archon: { models: { gated: { done: model } } },
+    gates: { gated: gates, 'harness-groom': ['done', 'final-gate'] }, archon: { models: { gated: { done: model } } },
   });
   return dir;
 }
@@ -87,16 +89,16 @@ function world({ provenance = { release: A } } = {}) {
     working_path: wt, transcript_path: path.join(root, 'logs/run.jsonl'), checkout_baseline: { commit: baseline },
     status: 'completed', completed_at: 'now', nodes: [done],
   };
-  const verify = (change = {}) => {
+  const verify = (change = {}, workflow = 'gated') => {
     writeJson(detailFile, { ...detail, ...change });
     const previous = process.env.NODE_OPTIONS;
     process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
-    try { return verifyRun(p, runId, 'gated'); } finally {
+    try { return verifyRun(p, runId, workflow); } finally {
       if (previous === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = previous;
     }
   };
   const lastRun = () => JSON.parse(fs.readFileSync(path.join(p, '.harness/runs.jsonl'), 'utf8').trim().split('\n').at(-1));
-  return { p, wt, artifacts, verify, lastRun };
+  return { p, wt, artifacts, verify, lastRun, runId };
 }
 
 const bound = (provider, model) => ({ nodeId: 'done', state: 'completed', execution: { binding: { provider, model: { requested: model } } } });
@@ -202,4 +204,123 @@ test('a run with no provenance.json is checked against the active release', () =
   const r = w.verify();
   assert.deepEqual(r.gates, { done: 'completed', other: 'absent' });
   assert.equal(w.lastRun().release, B);
+});
+
+const digest = (s) => createHash('sha256').update(s).digest('hex');
+
+function missingGroom() {
+  const w = world();
+  const provenance = { run: w.runId, workflow: 'harness-groom', release: A, baseline };
+  const provenancePath = path.join(w.artifacts, 'provenance.json');
+  writeJson(provenancePath, provenance);
+  const ledger = JSON.parse(sh(w.p, 'show', `${baseline}:.harness/ledger.json`));
+  const proof = { schema: 1, run: w.runId, workflow: 'harness-groom', release: A,
+    baseline, head: baseline, tree: sh(w.p, 'rev-parse', `${baseline}^{tree}`),
+    ledgerSha256: digest(JSON.stringify(ledger)), provenanceSha256: digest(fs.readFileSync(provenancePath)) };
+  const file = path.join(w.artifacts, 'groom-surface-proof.json');
+  writeJson(file, proof);
+  const node = () => ({ nodeId: 'final-gate', state: 'completed', outputPreview: `groom surface proof ${digest(fs.readFileSync(file))}` });
+  const check = (overrides = {}) => w.verify({ id: w.runId, workflow_name: 'harness-groom', ...overrides, nodes: overrides.nodes ?? [done, node()] }, 'harness-groom');
+  sh(w.p, 'worktree', 'remove', w.wt);
+  return { ...w, proof, file, node, check };
+}
+
+test('a completed groom with a bound clean surface proof can be recorded after its checkout disappears', () => {
+  const w = missingGroom();
+  const r = w.check();
+  assert.equal(r.verdict, 'passed', r.problems.join('\n'));
+});
+
+test('missing groom checkout fails closed for tampered or untrusted surface proof', () => {
+  for (const defect of ['tampered', 'wrong-run', 'wrong-tree', 'wrong-ledger', 'wrong-baseline', 'partial-path', 'wrong-provenance', 'missing-proof', 'missing-node', 'failed-node', 'bad-release']) {
+    const w = missingGroom();
+    const original = w.node();
+    if (defect === 'tampered') fs.appendFileSync(w.file, ' ');
+    if (['wrong-run', 'wrong-tree', 'wrong-ledger', 'wrong-baseline', 'partial-path'].includes(defect)) {
+      const data = readJson(w.file);
+      if (defect === 'wrong-run') data.run = 'some-other-run';
+      if (defect === 'wrong-tree') data.tree = '0'.repeat(40);
+      if (defect === 'wrong-ledger') data.ledgerSha256 = '0'.repeat(64);
+      if (defect === 'wrong-baseline') data.baseline = '0'.repeat(40);
+      if (defect === 'partial-path') data.files = [];
+      writeJson(w.file, data);
+    }
+    if (defect === 'bad-release') fs.appendFileSync(path.join(releasePath(w.p, A), 'rules/r/rule.md'), 'tampered');
+    if (defect === 'wrong-provenance') fs.appendFileSync(path.join(w.artifacts, 'provenance.json'), ' ');
+    if (defect === 'missing-proof') fs.rmSync(w.file);
+    const nodes = defect === 'missing-node' ? [done] : [done, defect === 'failed-node' ? { ...w.node(), state: 'failed' } : ['tampered', 'missing-proof'].includes(defect) ? original : w.node()];
+    const r = w.check({ nodes });
+    assert.equal(r.verdict, 'blocked', defect);
+  }
+});
+
+// Exercise the real producer and recorder together; the missing checkout is removed only after the node proof is written.
+function captureGroom(w) {
+  const provenance = { run: w.runId, workflow: 'harness-groom', release: A, baseline };
+  writeJson(path.join(w.artifacts, 'provenance.json'), provenance);
+  const roots = ['.harness/bin', '.harness/rules', '.archon/workflows/harness/.shared'];
+  const plugins = path.join(w.wt, '.claude/skills');
+  if (fs.existsSync(plugins)) for (const e of fs.readdirSync(plugins, { withFileTypes: true })) {
+    if (e.isDirectory() && e.name.startsWith('hb-') && e.name !== 'hb-guide') roots.push(`.claude/skills/${e.name}`);
+  }
+  const files = roots.flatMap((r) => walk(path.join(w.wt, r)).filter((f) => !(r.endsWith('/.shared') && f === 'jev.json')).map((f) => `${r}/${f}`)).sort();
+  const core = digest(files.map((f) => `${f}\0${hashFile(path.join(w.wt, f))}\n`).join(''));
+  const gate = path.resolve('components/workflows/.shared/gate.mjs');
+  return spawnSync(process.execPath, [gate, 'groom-surface-proof', w.artifacts, w.runId, A, core], {
+    cwd: w.wt, encoding: 'utf8', windowsHide: true,
+    env: { ...process.env, WORKFLOW_ID: w.runId, ARCHON_NODE_EXECUTION: JSON.stringify({ runId: w.runId, path: 'final-gate' }) },
+  });
+}
+
+test('real final gate captures surfaces and the missing-worktree groom recorder verifies its proof', () => {
+  const w = world();
+  const capture = captureGroom(w);
+  assert.equal(capture.status, 0, capture.stderr);
+  assert.match(capture.stdout, /^groom surface proof [0-9a-f]{64}\n$/);
+  sh(w.p, 'worktree', 'remove', w.wt);
+  const r = w.verify({ id: w.runId, workflow_name: 'harness-groom', nodes: [done,
+    { nodeId: 'final-gate', state: 'completed', outputPreview: capture.stdout.trim() }] }, 'harness-groom');
+  assert.equal(r.verdict, 'passed', r.problems.join('\n'));
+});
+
+test('surface capture refuses a modified or extra managed surface before writing evidence', () => {
+  for (const defect of ['modified', 'extra']) {
+    const w = world();
+    if (defect === 'modified') fs.appendFileSync(path.join(w.wt, '.harness/rules/r/rule.md'), 'bad');
+    else writeFile(path.join(w.wt, '.claude/skills/hb-extra/SKILL.md'), 'unexpected');
+    const capture = captureGroom(w);
+    assert.notEqual(capture.status, 0, defect);
+    assert.match(capture.stderr, /harness surfaces drifted/, defect);
+    assert.equal(fs.existsSync(path.join(w.artifacts, 'groom-surface-proof.json')), false);
+  }
+});
+
+test('missing-checkout groom still verifies all four split drafts and rejects a changed draft', () => {
+  const w = missingGroom();
+  const round = path.join(w.artifacts, 'rounds/1');
+  const version = 'a'.repeat(64);
+  writeJson(path.join(round, 'round.json'), { n: 1, version });
+  writeFile(path.join(round, 'proposal.md'), 'parent proposal\n');
+  writeFile(path.join(w.artifacts, 'proposal.md'), 'parent proposal\n');
+  const hash32 = (f) => digest(fs.readFileSync(f)).slice(0, 32);
+  const names = ['1.md', '2.md', '3.md', '4.md'];
+  for (const name of names) writeFile(path.join(round, 'split', name), `draft ${name}\n`);
+  const split = digest(names.map((name) => `${name}\0${hash32(path.join(round, 'split', name))}\n`).join('')).slice(0, 32);
+  const proposal = hash32(path.join(round, 'proposal.md'));
+  const saves = [];
+  for (const grill of ['grill-structure', 'grill-risk']) {
+    const file = path.join(round, `${grill}.json`);
+    writeJson(file, { round: 1, version, findings: [] });
+    saves.push(`${grill} round 1 sha256 ${hash32(file)}`);
+  }
+  const nodes = [done, w.node(),
+    { nodeId: 'check-proposal-r1', state: 'completed', outputPreview: `round 1: proposal version ${version} sha256 ${proposal}\nround 1: split 4 sha256 ${split}` },
+    { nodeId: 'grill-structure-r1', state: 'completed' }, { nodeId: 'grill-risk-r1', state: 'completed' },
+    { nodeId: 'save-grills-r1', state: 'completed', outputPreview: saves.join('\n') }];
+  const good = w.check({ nodes });
+  assert.equal(good.verdict, 'passed', good.problems.join('\n'));
+  fs.appendFileSync(path.join(round, 'split/4.md'), 'changed\n');
+  const bad = w.check({ nodes });
+  assert.equal(bad.verdict, 'blocked');
+  assert.ok(bad.problems.some((x) => x.includes('split/ does not match')));
 });

@@ -56,3 +56,5 @@ The [reference](docs/readme-reference.md) preserves the full earlier README, inc
 Repeating `hb deliver <id> --as <claimant>` for an authorized, unpaused DONE task returns `complete` and identifies it as already complete; no admission or new delivery work is needed.
 
 When recording a run drops invalid review coverage, `hb run --check` reports each receipt and finding in `recorded.droppedCoverage`; `hb deliver` reports them in `source.recorded.droppedCoverage`, including on resume. These entries do not themselves block recording.
+
+A finished groom can be recorded with `hb run --wait` or `hb run --check` after a newer release is activated. It is checked against its recorded release and baseline. If that release is missing or altered, restore its original local release files and host snapshot, then retry; do not substitute the active release.

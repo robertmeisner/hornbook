@@ -442,7 +442,7 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
   const detail = query(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS);
   const artifacts = runArtifacts(detail, runId);
   const provenance = readJson(path.join(artifacts, 'provenance.json'), null);
-  if (recovery && (detail.id !== runId || detail.workflow_name !== workflow || detail.status !== 'failed' || provenance?.run !== runId || provenance?.baseline !== detail.checkout_baseline?.commit)) throw new Error('historical run evidence changed before recording');
+  if (recovery && (detail.id !== runId || detail.workflow_name !== workflow || detail.status !== (recovery.status ?? 'failed') || provenance?.run !== runId || provenance?.baseline !== detail.checkout_baseline?.commit)) throw new Error('historical run evidence changed before recording');
   const started = runRelease(project, provenance, detail.checkout_baseline?.commit ?? null);
   if (recovery && started.problems.length) throw new Error(`historical release evidence cannot be verified: ${started.problems.join('; ')}`);
   const { release, ledger } = started;
@@ -1966,7 +1966,7 @@ export async function checkRun(project, runId, actor, { digest, reconcile, close
   recovery?.verify();
   const settled = await withRecordLock(project, runId, async () => {
     const detail = query(project, ['workflow', 'get', runId], STATUS_READ_MS);
-    if (recovery && (detail.id !== runId || detail.workflow_name !== 'harness-task' || detail.status !== 'failed')) throw new Error('historical run changed before recording');
+    if (recovery && (detail.id !== runId || detail.workflow_name !== (recovery.workflow ?? 'harness-task') || detail.status !== (recovery.status ?? 'failed'))) throw new Error('historical run changed before recording');
     if (reconcile && detail.workflow_name !== INTEGRATE) throw new Error(`--reconcile applies only to ${INTEGRATE} runs; ${runId} is ${detail.workflow_name}`);
     if (close && detail.workflow_name !== INTEGRATE) throw new Error(`--close applies only to ${INTEGRATE} runs; ${runId} is ${detail.workflow_name}`);
     if (close && reconcile) throw new Error('--close and --reconcile are different recoveries; give one');

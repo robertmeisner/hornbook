@@ -31,6 +31,10 @@ node ../hornbook/bin/hb.mjs doctor
 
 `hb doctor` shows the last recorded Archon and Jev probes, and DeepSeek too unless a nonempty model mapping excludes it. With no mapping, DeepSeek remains visible; its reminder appears when no successful observation is recorded or the last one is over seven days old. Doctor makes no service call. See [Behaviour probes](docs/guide.md#behaviour-probes).
 
+`hb doctor` prints a `models:` line naming the active source (`workflow-models.yaml`, `set:<name>` or the default profile), available model sets and the override file. The stale `modelSet` warning is suppressed only while the active release was built from `workflow-models.yaml` and that file is still present; checks drift still warns.
+
+A project's full check should write per-file results to the supplied `HB_TEST_RESULTS` path for baseline evidence. Missing results, including a whole-suite run stopped by a failing quick scan, are unavailable evidence. See [check tiers](docs/guide.md#check-tiers).
+
 If doctor cannot choose among fetched branches, it names the ledger integration branch and the command to set the local origin default; if the ledger is unavailable, inspect it before choosing a branch.
 
 Use `--local-remote` only if the project has no remote. Follow the setup commands printed by apply to save the release, then configure your real remote and push. For existing projects, installation choices, trust, accounts and next steps, see [Start here](docs/readme-reference.md#start-here) and the [guide](docs/guide.md).

@@ -653,7 +653,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
     const manifest = loadManifest(project);
     const sorted = (o) => JSON.stringify(Object.entries(o ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
     const built = typeof release.archon?.modelSource === 'string' && release.archon.modelSource.startsWith('set:') ? release.archon.modelSource.slice(4) : null;
-    const edited = [...(sorted(manifest.checkTiers?.full ?? manifest.checks) !== sorted(checks) ? ['checks'] : []), ...(source !== MODELS_FILE && (manifest.modelSet ?? null) !== built ? ['modelSet'] : [])];
+    const edited = [...(sorted(manifest.checkTiers?.full ?? manifest.checks) !== sorted(checks) ? ['checks'] : []), ...((source !== MODELS_FILE || !exists(path.join(project, MODELS_FILE))) && (manifest.modelSet ?? null) !== built ? ['modelSet'] : [])];
     if (edited.length) report.warnings.push(`${manifestName(project)} changed since ${release.id} was built (${edited.join(', ')}); it takes effect in a new release: hb build --bump patch, then hb apply`);
   } catch { /* an unreadable manifest is reported by the build that reads it */ }
   const local = probe.local();

@@ -29,6 +29,8 @@ node ../hornbook/bin/hb.mjs doctor
 
 `hb init` creates `hornbook.json` with $10 per run, $5 per step and $25 per day USD limits; it leaves an existing manifest unchanged. Existing projects retain their configured limits; this repository uses `harness.json` with `runUsd` $50 and `dayTokens` 4,000,000,000, and defaults for other keys. See [spend limits](docs/guide.md#spend-limits) for what these limits cover.
 
+`hb doctor` shows the last recorded Archon and Jev probes, and DeepSeek too unless a nonempty model mapping excludes it. With no mapping, DeepSeek remains visible; its reminder appears when no successful observation is recorded or the last one is over seven days old. Doctor makes no service call. See [Behaviour probes](docs/guide.md#behaviour-probes).
+
 Use `--local-remote` only if the project has no remote. Follow the setup commands printed by apply to save the release, then configure your real remote and push. For existing projects, installation choices, trust, accounts and next steps, see [Start here](docs/readme-reference.md#start-here) and the [guide](docs/guide.md).
 
 ![Tasks move through grooming, implementation, review and acceptance](docs/assets/readme-workflow.svg)

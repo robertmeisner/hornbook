@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { runSync } from '../components/backlog/task.mjs';
+import { directGaps } from '../components/backlog/lib/state.mjs';
 import { git, link, makeReady, refine, run, setup, stageOf, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const OWNER = 'human:robert';
@@ -205,4 +206,55 @@ test('direct refuses an accepted code finding with no repair evidence and a depe
   assert.equal(d.status, 1, d.stdout);
   assert.match(d.stderr, /DH-2: it would be REFINING, not ACCEPTANCE: direct record receipts\/DH-2\/\S+: dependency DH-1 is REFINING/);
   assert.equal(stageOf(p.project, 'DH-2'), 'REFINING');
+});
+
+test('direct honors a PO answer after a finished release with the task ref behind the reviewed candidate', () => {
+  const p = project(1);
+  makeReady(p.project, 'DH-1');
+  task(p.project, ['claim', 'DH-1'], { as: 'codex:w1' });
+  const lagging = git(p.project, 'rev-parse', 'origin/hb/task/DH-1');
+  fs.writeFileSync(path.join(p.project, 'repair.txt'), 'repaired\n');
+  git(p.project, 'add', 'repair.txt');
+  git(p.project, 'commit', '-qm', 'repair task');
+  git(p.project, 'push', '-q', 'origin', 'HEAD:main');
+  const head = git(p.project, 'rev-parse', 'HEAD');
+  assert.notEqual(lagging, head);
+  task(p.project, ['record', 'DH-1', 'run', '--file', p.json('native-run.json', { run: 'native', head, verdict: 'pass', claimant: 'codex:w1', role: 'implementer' })], { as: 'codex:w1' });
+  task(p.project, ['record', 'DH-1', 'review', '--file', p.json('native-review.json', { base: p.commits[1], head, verdict: 'approve', findings: [] })], { as: REVIEWER });
+  assert.equal(task(p.project, ['release', 'DH-1', '--reason', 'finished', '--json'], { as: 'claude:coord' }).finished, true);
+  task(p.project, ['record', 'DH-1', 'recheck', '--file', p.json('task-finding.json', { subject: 'task', findings: [{ id: 'Q1', severity: 'blocker', text: 'Which store?' }] })], { as: 'codex:rev' });
+  const receipt = task(p.project, ['history', 'DH-1', '--json']).history.filter((r) => r.type === 'recheck').at(-1).receipt;
+  const ref = `${receipt}#Q1`;
+  const args = ['DH-1', '--range', `${p.commits[1]}..${head}`, '--implementer', 'codex:w1', '--checks', p.json('native-checks.json', { commit: head, checks: [{ name: 'unit tests', command: 'npm test', exitCode: 0 }] })];
+  const before = ledgerCommits(p);
+  const missing = direct(p, args);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /unadjudicated material findings/);
+  assert.equal(ledgerCommits(p), before);
+  const unauthorized = run(p.project, ['lesson', 'Use the file store', '--task', 'DH-1', '--answers', ref], { as: 'codex:stranger' });
+  assert.notEqual(unauthorized.status, 0);
+  const unrelated = run(p.project, ['lesson', 'Use the file store', '--task', 'DH-1', '--answers', `${receipt}#other`], { as: OWNER });
+  assert.notEqual(unrelated.status, 0);
+  assert.equal(ledgerCommits(p), before);
+  assert.equal(run(p.project, ['lesson', 'Use the file store', '--task', 'DH-1', '--answers', ref], { as: OWNER }).status, 0);
+  const answered = direct(p, args);
+  assert.equal(answered.status, 0, answered.stderr);
+  assert.equal(stageOf(p.project, 'DH-1'), 'ACCEPTANCE');
+});
+
+test('direct task answers preserve chronology and never settle code findings or repair evidence', () => {
+  const task = { id: 'DH-1', sections: { description: 'Work' } };
+  const finding = { type: 'grill', file: 'task-review', order: 1, findings: [{ id: 'F', severity: 'blocker' }] };
+  const answer = { type: 'answer', order: 2, receipt: 'task-review', finding: 'F' };
+  const deferred = { type: 'adjudication', subject: 'task', order: 3, dispositions: [{ receipt: 'task-review', finding: 'F', disposition: 'deferred' }] };
+  assert.equal(directGaps(task, [finding, answer]).length, 0);
+  assert.match(directGaps(task, [finding, answer, deferred]).join(' '), /task-review#F \(deferred\)/);
+  assert.equal(directGaps(task, [finding, answer, deferred, { ...answer, order: 4 }]).length, 0);
+  assert.match(directGaps(task, [finding, { ...answer, finding: 'other' }]).join(' '), /task-review#F/);
+
+  const code = { type: 'review', file: 'code-review', order: 1, head: 'a', findings: [{ id: 'F', severity: 'blocker' }] };
+  const codeAnswer = { ...answer, receipt: 'code-review' };
+  assert.match(directGaps(task, [code, codeAnswer]).join(' '), /code-review#F/);
+  const accepted = { type: 'adjudication', subject: 'code', order: 3, repairEvidenceRule: 1, dispositions: [{ receipt: 'code-review', finding: 'F', disposition: 'accepted' }] };
+  assert.match(directGaps(task, [code, codeAnswer, accepted]).join(' '), /accepted findings need independent repair evidence.*code-review#F/);
 });

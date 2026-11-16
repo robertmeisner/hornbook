@@ -715,13 +715,20 @@ const REPAIR_ROUTE = (id) => `; if the repair is not code, run hb run harness-ad
 
 const openText = (open) => open.map((e) => `${e.receipt}#${e.finding}${e.deferred ? ' (deferred)' : ''}`).join(', ');
 
+// Counted PO answers settle only task findings, in the same order as task adjudications.
+const taskFindingDecisions = (valid) => [...valid.filter((r) => r.type === 'adjudication' && r.subject === 'task'),
+  ...valid.filter((r) => r.type === 'answer').map((a) => ({ order: a.order, dispositions: [{ receipt: a.receipt, finding: a.finding, disposition: 'answered' }] }))].sort((a, b) => a.order - b.order);
+
 // What a direct delivery (hb task direct) of a task still lacks, from the receipts that count: a Description, a
 // decision on every material finding of every groom, review and recheck, and independent repair evidence for every
 // accepted code finding, as the VERIFY gate asks. Empty when nothing is missing.
 export function directGaps(task, valid, implementers = new Set()) {
   const gaps = [];
   if (!task.sections.description) gaps.push('its Description is empty');
-  const open = materialUnresolved(valid.filter((r) => ['grill', 'review', 'recheck'].includes(r.type)).map(blockersOf), valid.filter((r) => r.type === 'adjudication'));
+  const sources = valid.filter((r) => ['grill', 'review', 'recheck'].includes(r.type)).map(blockersOf);
+  const taskDecisions = taskFindingDecisions(valid);
+  const adjudications = valid.filter((r) => r.type === 'adjudication');
+  const open = sources.flatMap((r) => materialUnresolved([r], taskSource(r) ? taskDecisions : adjudications));
   if (open.length) gaps.push(`unadjudicated material findings ${openText(open)}; adjudicate them (hb run harness-adjudicate --task ${task.id} --as <coordinator>) or repair them first`);
   const code = valid.filter((r) => r.type === 'review' || (r.type === 'recheck' && r.subject === 'code')).sort((a, b) => a.order - b.order);
   const owed = codeRepairs(code, valid.filter((r) => r.type === 'adjudication' && r.subject === 'code'), code, implementers).filter((r) => !r.repair);
@@ -909,7 +916,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const taskAdjudications = of('adjudication', (r) => r.subject === 'task');
   // A PO's answer settles its finding like an adjudication that decides it, at any version, but it is not one: the
   // approval check and advice below keep reading taskAdjudications alone (DH-728).
-  const taskDecisions = [...taskAdjudications, ...of('answer').map((a) => ({ order: a.order, dispositions: [{ receipt: a.receipt, finding: a.finding, disposition: 'answered' }] }))].sort((a, b) => a.order - b.order);
+  const taskDecisions = taskFindingDecisions(valid);
   // A counted task recheck of the current version, or of a version a path-only chain reaches it from, reviews it.
   const versionRechecks = of('recheck', (r) => r.subject === 'task' && reaches(r.taskVersion)).filter((r) => independent(r, V));
   // Which task findings are open (DH-684). Every material finding a counted Grill or task recheck recorded, at any version

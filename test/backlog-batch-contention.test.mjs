@@ -21,15 +21,15 @@ test('batch creation validates all entries and writes ordered IDs in one commit'
   }
   fs.writeFileSync(file, JSON.stringify([{ title: 'First', description: 'Details' }, { title: 'Second' }]));
   let pushes = 0;
-  const spawn = cp.spawnSync;
+  const originalSpawn = cp.spawnSync;
   cp.spawnSync = function (command, args, options) {
     if (command === 'git' && options?.cwd === project && args[0] === 'push') pushes++;
-    return spawn.call(this, command, args, options);
+    return originalSpawn.call(this, command, args, options);
   };
   syncBuiltinESMExports();
   let r;
   try { r = ok(run(project, ['new', '--batch', file, '--json'], { as: 'claude:coord' })); }
-  finally { cp.spawnSync = spawn; syncBuiltinESMExports(); }
+  finally { cp.spawnSync = originalSpawn; syncBuiltinESMExports(); }
   assert.equal(pushes, 1);
   assert.deepEqual(JSON.parse(r.stdout), { ids: ['DH-2', 'DH-3'] });
   assert.equal(git(project, 'rev-parse', `${tipOf(project)}^`), before);

@@ -1217,7 +1217,8 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   }
 
   const passed = gates.filter((g, i) => gates.slice(0, i + 1).every((x) => x.ok));
-  const worked = list.some((r) => r.type !== 'migrated') || (legacy && legacy.legacyStage !== 'IDEA');
+  // Changing role holders is administrative and does not start refinement of an idea.
+  const worked = list.some((r) => r.type !== 'migrated' && r.type !== 'handover') || (legacy && legacy.legacyStage !== 'IDEA');
   const stage = passed.length ? passed[passed.length - 1].into : worked || (!legacy && task.meta.status !== 'IDEA') ? 'REFINING' : 'IDEA';
   let fastLane = null;
   if (selected?.attestation === 'observable' && fastLaneSettings(model.hb).enabled) {

@@ -1059,13 +1059,11 @@ if (asked) {
         const runId = opts.check ?? opts.wait;
         const selected = hostForRun(runId);
         snapshot = await verifiedHost(selected.bound);
-        // Only the ordinary check of a terminal failed harness-task run uses the current reader. Every other older
-        // run, including a correctly completed one and another workflow, keeps its historical route: the host recorded
-        // for its own release, below. A different or unqualified active engine, a special check mode or mismatched
-        // evidence refuses here, before any recording.
+        // Finished historical grooms and ordinary failed-task checks use the verified reader. Other older runs keep
+        // their recorded host; unqualified engine or inconsistent historical evidence refuses before recording.
         const ordinary = !args.length && !['wait', 'digest', 'reconcile', 'close', 'reverify', 'detach', 'preflight', 'task', 'branch', 'no-worktree', 'subject', 'head'].some((k) => opts[k] !== undefined);
         const failedTask = selected.detail.id === opts.check && selected.detail.workflow_name === 'harness-task' && selected.detail.status === 'failed' && selected.provenance.run === opts.check && selected.provenance.workflow === 'harness-task';
-        if (selected.detail.workflow_name === 'harness-groom' && (selected.detail.id !== runId || selected.provenance.run !== runId || selected.provenance.workflow !== 'harness-groom')) throw new Error(`run ${runId} has inconsistent provenance; restore its recorded artifacts and retry`);
+        if (selected.bound.release.id !== readActive(project).release && selected.detail.workflow_name === 'harness-groom' && (selected.detail.id !== runId || selected.provenance.run !== runId || selected.provenance.workflow !== 'harness-groom')) throw new Error(`run ${runId} has inconsistent provenance; restore its recorded artifacts and retry`);
         const finishedGroom = selected.detail.id === runId && selected.detail.workflow_name === 'harness-groom' && ['completed', 'failed'].includes(selected.detail.status) && selected.provenance.run === runId && selected.provenance.workflow === 'harness-groom';
         if (finishedGroom && selected.bound.release.id !== readActive(project).release) {
           const active = readActive(project);

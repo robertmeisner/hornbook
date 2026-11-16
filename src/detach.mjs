@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ACTIVE, RUN_ID, appendRunsLine, archonEnv, archonTry, cancelRun, checkSpend, cleanupResult, lastAttemptOf, launchLine, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, restoreMessageFile, runMessageRoute, unconfirmedCleanup, withRecordLock } from './archon.mjs';
+import { ACTIVE, RUN_ID, appendRunsLine, archonEnv, archonTry, cancelRun, checkSpend, cleanupResult, lastAttemptOf, launchLine, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, restoreMessageFile, runArtifacts, runMessageRoute, unconfirmedCleanup, withRecordLock } from './archon.mjs';
 import { settleLaunch } from './integrate.mjs';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 
@@ -309,6 +309,17 @@ function readAsync(bin, args, env, timeout) {
   });
 }
 
+// Name retained structured evidence without reading or copying its contents, node previews or provider errors.
+function failureEvidence(detail, runId) {
+  if (typeof detail.transcript_path !== 'string' || !path.isAbsolute(detail.transcript_path)) return null;
+  const artifacts = runArtifacts(detail, runId);
+  for (const name of ['failure-source.json', 'checks-blocked.json', 'implement-diagnostic.json', 'checks.json']) {
+    const file = path.join(artifacts, name);
+    try { if (file.length <= 500 && fs.lstatSync(file).isFile()) return file; } catch { /* evidence not retained */ }
+  }
+  return null;
+}
+
 // The environment of the run child: GIT_CONFIG_GLOBAL is the harness the launch named, and the helper name is dropped.
 export function runEnvOf(env) {
   const { HB_RUN_GIT_CONFIG_GLOBAL: gitConfig, ...rest } = env;
@@ -422,6 +433,16 @@ export async function supervise() {
     const status = (limited || clients.length) && runId ? cancelRun(bin, project, runId, plain, timing.readMs) : null;
     const cleanup = status !== null ? cleanupResult(bin, project, runId, plain, timing.readMs) : undefined;
     if (limited) out(`hb: spend stop requested for run ${runId}; Archon reports it ${status ?? 'without a status'}; ${cleanup ?? unconfirmedCleanup()}\n`);
+    if (!limited && !clients.length && runId) {
+      const detail = await readAsync(bin, ['workflow', 'get', runId, '--verbose', '--json'], plain, timing.readMs);
+      const check = `hb run --check ${runId} --as <you> to verify and record the result`;
+      if (detail?.status === 'failed') {
+        const file = failureEvidence(detail, runId);
+        out(`hb: run ${runId} failed; ${file ? `structured failure evidence: ${JSON.stringify(file)}` : 'structured failure evidence unavailable'}; run ${check}\n`);
+      } else if (!detail?.status) {
+        out(`hb: final status and failure evidence unavailable for run ${runId}; run ${check}\n`);
+      }
+    }
     server.close();
     if (!['win32', 'linux'].includes(process.platform)) { try { fs.unlinkSync(endpoint(token)); } catch {} }
     const deadline = setTimeout(() => process.exit(code ?? 1), 2000);

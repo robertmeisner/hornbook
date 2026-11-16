@@ -113,6 +113,12 @@ export function guideBody(skill) {
 // Prints from an installed release. Throws naming the step when the release has no guide.
 export function readGuide(releaseDir) {
   const file = path.join(releaseDir, GUIDE_DIR, 'SKILL.md');
-  if (!fs.existsSync(file)) throw new Error(`release ${path.basename(releaseDir)} has no hb-guide skill; build and activate a new release with this builder (hb upgrade --bump patch)`);
-  return guideBody(fs.readFileSync(file, 'utf8'));
+  try {
+    const body = guideBody(fs.readFileSync(file, 'utf8'));
+    if (!body.trim()) throw new Error('empty guide body');
+    return body;
+  } catch (error) {
+    const why = error.code === 'ENOENT' ? 'has no hb-guide skill' : `has unreadable hb-guide (${error.code ?? error.message})`;
+    throw new Error(`release ${path.basename(releaseDir)} ${why}; build and activate a new release with this builder (hb upgrade --bump patch)`);
+  }
 }

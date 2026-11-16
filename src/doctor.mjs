@@ -418,7 +418,7 @@ function providerSteps({ providers, deepseek, probe, env }) {
   const has = (p) => providers.includes(p);
   if (has('claude') && !probe.onPath('claude')) items.push(nextStep('claude-cli', PROVIDER_CLI.claude.title, 'the project runs AI steps on Claude Code', 'person', PROVIDER_CLI.claude.install, 'claude --version'));
   // A Claude-only project needs no Codex: its agent sets the model set instead of asking the person to install it.
-  const codexWhy = 'the project runs AI steps on Codex (a project that runs on Claude Code only sets "modelSet": "claude-only" in the manifest instead, then hb build --bump patch and hb apply)';
+  const codexWhy = 'the project runs AI steps on Codex (hb init picks the model set from the tools signed in: a project that runs on Claude Code only gets "modelSet": "sonnet-only" in the manifest; to change the set later, edit "modelSet" there, then hb build --bump patch and hb apply)';
   if (has('codex') && !probe.onPath('codex')) items.push(nextStep('codex-cli', PROVIDER_CLI.codex.title, codexWhy, 'person', PROVIDER_CLI.codex.install, 'codex --version'));
   const folder = probe.claude?.() ?? {};
   if (has('claude') && !deepseek && probe.onPath('claude') && folder.error) items.push(nextStep('claude-login', 'the Claude config folder of a run is unusable', 'the project runs AI steps on Claude Code', 'person', folder.error, 'hb doctor no longer lists claude-login'));
@@ -761,8 +761,8 @@ export function printDoctor(r) {
 // The person's choice between Claude Code alone and Codex too, as one question with its two answers: before hb apply
 // (hb init's next line) and after it (doctor, while a Codex step is open).
 export const CODEX_QUESTION = {
-  before: 'ask the person: "Should the AI steps run on Claude Code only, or on Codex too?" Claude Code only: set "modelSet": "claude-only" in the manifest now, so no step needs Codex; Codex too: the person installs and signs in to Codex (hb doctor names the step)',
-  after: 'ask the person: "Should the AI steps run on Claude Code only, or on Codex too?" Claude Code only: set "modelSet": "claude-only" in the manifest, then hb build --bump patch and hb apply, and the Codex step above is gone; Codex too: the Codex step above is the person\'s (install and sign in)',
+  before: 'ask the person: "Should the AI steps run on Claude Code only, or on Codex too?" hb init picked the model set from the tools signed in (see its models line); to change it, edit "modelSet" in the manifest now; Codex too: the person installs and signs in to Codex (hb doctor names the step)',
+  after: 'ask the person: "Should the AI steps run on Claude Code only, or on Codex too?" hb init picked the model set from the tools signed in; to run on Claude Code only, set "modelSet" in the manifest (hb init writes "sonnet-only" when only Claude Code is signed in), then hb build --bump patch and hb apply, and the Codex step above is gone; Codex too: the Codex step above is the person\'s (install and sign in)',
 };
 
 // Only what is known is said: hb run from inside its own repository is that checkout (no choice to report); a folder

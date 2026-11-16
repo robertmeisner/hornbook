@@ -1,13 +1,13 @@
 name: harness-adjudicate
 description: Propose dispositions for one task's open findings selected for adjudication. A fresh-context node weighs each finding against its evidence and proposes accepted, rejected or deferred with a reason. The proposal is not a decision; the coordinator inspects it with hb run --check and confirms its sha256 with --digest. Message is "<task id> <task|code>", for example "DH-3 code"; hb run --task sets it.
-provider: claude
-model: sonnet
-effort: high
+provider: codex
+model: gpt-6.1-terra
+effort: xhigh
 nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.144 137d5ef01f73c0c005d46abd5dd23692a307d9af87df2446ec86f9ec9c4cb1dc
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.150 5b3c3ad0124af2bbeaf63e6e5d4cf4d784e96ee97ee1cdac4c815ec92dac4370
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-adjudicate "$ARGUMENTS"
 
   - id: load
@@ -23,9 +23,9 @@ nodes:
       node .archon/workflows/harness/.shared/gate.mjs jev-adjudicate "$ARTIFACTS_DIR"
 
   - id: propose
-    provider: claude
-    model: "sonnet"
-    effort: high
+    provider: codex
+    model: "gpt-6.1-sol"
+    effort: xhigh
     depends_on: [propose-jev]
     when: "$propose-jev.output == 'agent'"
     context: fresh
@@ -48,7 +48,6 @@ nodes:
             additionalProperties: false
       required: [findings]
       additionalProperties: false
-    maxBudgetUsd: 10
     prompt: |
       Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/propose.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       You have no earlier context and you decide nothing: you propose, and the coordinator decides. Read $ARTIFACTS_DIR/selection.json. It lists every finding selected for adjudication for this task and subject, each with its source receipt, finding id, severity, text and, for code, the head it was found at. The source receipts are copied under $ARTIFACTS_DIR/evidence/receipts/ and the task is in $ARTIFACTS_DIR/evidence/task.json. The task file itself is also copied under $ARTIFACTS_DIR/evidence/ by its ledger path, for example evidence/tasks/<file>.md. When a groom split the task and that run's files are still on this machine, the child drafts of each source receipt's round are copied to $ARTIFACTS_DIR/evidence/split/<groom run>/<round>/<k>.md. For a task finding they belong to the current task text: judge a finding about a child draft against that draft and cite it as evidence/split/<groom run>/<round>/<k>.md. When a finding cites a child draft that is not there, say so in the reason.
@@ -57,6 +56,8 @@ nodes:
       - accepted: the finding is right and needs a repair, which an independent recheck will confirm later. A code finding is judged at its own head, so a code finding that was right stays accepted even when a later commit repairs it: only an independent recheck confirms that repair. A task finding that the current task text already addresses is not accepted: it is rejected as already addressed, with a reference to the text that addresses it.
       - rejected: the finding is wrong or does not apply, or, for a task finding only, the current task text already addresses it; say why. For a task finding, also rejected as out of proportion: it only asks for more detail, more cases or more evidence than the task's outcome needs, or its repair would add a check to a task that already holds about 10 separate checks in its acceptance criteria; say that it is out of proportion. A rejected finding adds no text to the task.
       - deferred: it cannot be settled now. A deferred finding keeps blocking the next gate.
+
+      A finding that names no defect in the code is rejected, not accepted: for example a request to run or record checks (lint, typecheck, tests) that the gates already run. An entry with "accepted": true was accepted earlier and has no repair evidence yet: judge it afresh at its head, as if it were new. Reject it, with evidence, when no code repair is needed (the repair is evidence, not code, or the finding was wrong); accept it again only for a real defect in the code.
 
       Return every finding exactly once, with its receipt and finding id unchanged, a non-empty reason, and evidence as a list of references that exist. Each reference has one of these forms and nothing else:
       - "evidence/<file>" for a file under $ARTIFACTS_DIR/evidence/, with no line number.
@@ -85,7 +86,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.144 137d5ef01f73c0c005d46abd5dd23692a307d9af87df2446ec86f9ec9c4cb1dc
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.150 5b3c3ad0124af2bbeaf63e6e5d4cf4d784e96ee97ee1cdac4c815ec92dac4370
       node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs check-adjudication "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

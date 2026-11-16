@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { agentAuth } from './doctor.mjs';
 import { manifestPath } from './names.mjs';
 import { readProjectManifest, writeProjectManifest } from './manifest.mjs';
 import { readActive, releasePath, workflowSkillRoute } from './project.mjs';
@@ -73,10 +74,17 @@ function addLocalRemote(dir) {
   return bare;
 }
 
+// Only Claude Code signed in gets the mid-price Claude set; Codex signed in (alone or with Claude) or nothing keeps the default profile.
+function chooseModels({ claude, codex }) {
+  if (codex) return { set: null, reason: claude ? 'Codex and Claude Code are both signed in' : 'Codex is signed in' };
+  if (claude) return { set: 'sonnet-only', reason: 'only Claude Code is signed in' };
+  return { set: null, reason: 'no coding tool is signed in' };
+}
+
 // A new project starts small; the owner raises these in the project manifest (DH-814). stepUsd must not exceed runUsd.
 export const NEW_PROJECT_LIMITS = { runUsd: 10, stepUsd: 5, dayUsd: 25 };
 
-export function initProject(dir, { localRemote, platform = hostPlatform() } = {}) {
+export function initProject(dir, { localRemote, platform = hostPlatform(), probe = agentAuth } = {}) {
   // Before the remote and the manifest: an unsupported machine is refused with nothing written.
   const tools = builderTools();
   assertPlatform(tools, platform);
@@ -86,8 +94,9 @@ export function initProject(dir, { localRemote, platform = hostPlatform() } = {}
   if (exists(file)) return { manifest: 'exists', remote, checksNote: null, platforms };
   const name = path.basename(dir).toLowerCase().replace(/[^a-z0-9-]+/g, '-');
   const detected = detectChecks(dir);
-  writeJson(file, { name, version: '0.1.0', extends: 'hb:default', checks: detected.checks, limits: NEW_PROJECT_LIMITS });
-  return { manifest: 'created', checks: detected.checks, remote, checksNote: noteFor(detected, path.basename(file)), platforms };
+  const models = chooseModels(probe());
+  writeJson(file, { name, version: '0.1.0', extends: 'hb:default', checks: detected.checks, limits: NEW_PROJECT_LIMITS, ...(models.set && { modelSet: models.set }) });
+  return { manifest: 'created', checks: detected.checks, remote, checksNote: noteFor(detected, path.basename(file)), platforms, models };
 }
 
 export function addComponent(dir, id, kind, { git: repo, local, path: sub }) {

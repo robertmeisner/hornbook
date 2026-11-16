@@ -54,6 +54,8 @@ nodes:
       - rejected: the finding is wrong or does not apply, or, for a task finding only, the current task text already addresses it; say why. For a task finding, also rejected as out of proportion: it only asks for more detail, more cases or more evidence than the task's outcome needs, or its repair would add a check to a task that already holds about 10 separate checks in its acceptance criteria; say that it is out of proportion. A rejected finding adds no text to the task.
       - deferred: it cannot be settled now. A deferred finding keeps blocking the next gate.
 
+      A finding that names no defect in the code is rejected, not accepted: for example a request to run or record checks (lint, typecheck, tests) that the gates already run. An entry with "accepted": true was accepted earlier and has no repair evidence yet: judge it afresh at its head, as if it were new. Reject it, with evidence, when no code repair is needed (the repair is evidence, not code, or the finding was wrong); accept it again only for a real defect in the code.
+
       Return every finding exactly once, with its receipt and finding id unchanged, a non-empty reason, and evidence as a list of references that exist. Each reference has one of these forms and nothing else:
       - "evidence/<file>" for a file under $ARTIFACTS_DIR/evidence/, with no line number.
       - "<commit>:<path>" or "<commit>:<path>:<line>", where <commit> is a commit id in hexadecimal.

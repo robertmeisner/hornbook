@@ -1,6 +1,6 @@
 {
   "name": "hornbook",
-  "version": "0.12.144",
+  "version": "0.12.150",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -24,9 +24,9 @@
     "fileSeconds": 180
   },
   "archon": {
-    "provider": "claude",
-    "model": "sonnet",
-    "effort": "high"
+    "provider": "codex",
+    "model": "gpt-6.1-terra",
+    "effort": "xhigh"
   },
   "components": {
     "ds": {
@@ -38,7 +38,7 @@
     "file_to": "project",
     "suggestions": "keep"
   },
-  "modelSet": "sonnet-only",
+  "modelSet": "terra-haiku",
   "jev": true,
   "limits": {
     "dayTokens": 4000000000,

@@ -1,3 +1,4 @@
+import { GROOM_SURFACE_PROOF_COMMAND } from './groom-proof-command.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -679,7 +680,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
       model: manifest.archon.model, effort: manifest.archon.effort, ...(modelSource && { modelSource }),
     });
     ({ gates, models, sessions, sessionFallbacks, descriptions } = renderWorkflows(manifest, tmp, {
-      provider: manifest.archon.provider, model: manifest.archon.model, effort: manifest.archon.effort,
+      provider: manifest.archon.provider, model: manifest.archon.model, effort: manifest.archon.effort, groomProofCommand: GROOM_SURFACE_PROOF_COMMAND,
       implementMaxTries: manifest.implementMaxTries ?? 20, releaseId: id, coreDigest: coreDigest(tmp), policy: JSON.stringify(policy),
     }, mapping, agents, limits.stepUsd));
   }

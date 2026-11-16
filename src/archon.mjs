@@ -1,3 +1,4 @@
+import { GROOM_SURFACE_PROOF_COMMAND } from './groom-proof-command.mjs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
@@ -14,7 +15,7 @@ import { accounting, checkRunList, renderCosts } from './costs.mjs';
 import { readRuns } from './evidence.mjs';
 import { HB_VAR, claudeConfig, claudeConfigLine, claudeConfigMismatch, claudeEnv, claudeLoginCommand, namedFolder } from './claude-config.mjs';
 import { DEEPSEEK, deepseekRelease, onDeepseek, parseNodes } from './models.mjs';
-import { ledgerProblems, readActive, readLedger, readRelease, releaseJev, releasePath, surfaceFiles, verifyReused, claudeSkillsRoot } from './project.mjs';
+import { ledgerProblems, readActive, readLedger, readRelease, releaseJev, releasePath, surfaceDrift, verifyReused, claudeSkillsRoot } from './project.mjs';
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
 import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, settleLaunch } from './integrate.mjs';
@@ -360,6 +361,43 @@ function passedBefore(artifacts, wt) {
   return before?.verdict === 'passed' && typeof wt === 'string' && before.workingPath === wt;
 }
 
+// Archon 0.14 records the launch workflow-source digest separately from its archived files.
+function trustedGroomSource(detail, runId, releaseYaml) {
+  const meta = detail.metadata?.workflow_source;
+  if (meta?.version !== 1 || detail.metadata?.dispatch?.source !== 'project' ||
+      detail.metadata?.dispatch?.pack !== 'harness' || !/^[0-9a-f]{64}$/.test(meta.digest ?? '') ||
+      typeof meta.root !== 'string' || path.basename(meta.root) !== runId) return false;
+  const root = meta.root;
+  if (!fs.lstatSync(root).isDirectory() || fs.realpathSync(root) !== path.resolve(root)) return false;
+  const manifestFile = path.join(root, 'manifest.json');
+  if (!fs.lstatSync(manifestFile).isFile()) return false;
+  const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+  if (manifest.version !== 1 || manifest.engine_version !== '0.14.0' || manifest.workflow_name !== 'harness-groom') return false;
+  for (const key of ['origin', 'captured_at', 'digest', 'file_count', 'byte_count']) if (manifest[key] !== meta[key]) return false;
+  if (JSON.stringify(manifest.source_config) !== JSON.stringify(meta.source_config)) return false;
+  const files = [];
+  const visit = (relative) => {
+    for (const e of fs.readdirSync(path.join(root, relative), { withFileTypes: true })) {
+      const rel = relative ? relative + '/' + e.name : e.name;
+      if (rel === 'manifest.json') continue;
+      if (e.isDirectory()) visit(rel);
+      else if (e.isFile() && fs.lstatSync(path.join(root, rel)).isFile()) files.push(rel);
+      else throw new Error('non-regular workflow source');
+    }
+  };
+  visit('');
+  files.sort();
+  let size = 0;
+  const hash = createHash('sha256');
+  for (const file of files) {
+    const bytes = fs.readFileSync(path.join(root, file)); size += bytes.length;
+    hash.update(file + '\0' + createHash('sha256').update(bytes).digest('hex') + '\n');
+  }
+  if (files.length !== meta.file_count || size !== meta.byte_count || hash.digest('hex') !== meta.digest) return false;
+  const workflow = 'project/.archon/workflows/harness/harness-groom/harness-groom.yaml';
+  return files.includes(workflow) && fs.readFileSync(path.join(root, workflow)).equals(releaseYaml);
+}
+
 // Only a completed groom's own trusted final gate can attest a missing checkout. The proof is tied to the
 // pinned release, run, baseline ledger, provenance bytes and Git tree; old or incomplete runs remain blocked.
 function groomSurfaceProof(project, runId, detail, artifacts, provenance, started) {
@@ -370,8 +408,9 @@ function groomSurfaceProof(project, runId, detail, artifacts, provenance, starte
     const workflowFile = path.join(releasePath(project, started.id), 'archon/harness/harness-groom/harness-groom.yaml');
     const parsed = parseNodes(fs.readFileSync(workflowFile, 'utf8'));
     const gate = parsed.nodes.find((n) => n.id === 'final-gate' && n.indent === 2);
-    const command = 'node .archon/workflows/harness/.shared/gate.mjs groom-surface-proof "$ARTIFACTS_DIR" "$WORKFLOW_ID" ';
-    if (!gate || !parsed.lines.some((line, i) => parsed.owner[i] === gate && line.trim().startsWith(command))) return false;
+    const commands = parsed.lines.filter((line, i) => parsed.owner[i] === gate && line.trim() && !line.trim().startsWith('#'));
+    if (!gate || commands.at(-1)?.trim() !== GROOM_SURFACE_PROOF_COMMAND) return false;
+    if (!trustedGroomSource(detail, runId, fs.readFileSync(workflowFile))) return false;
     const nodes = (detail.nodes ?? []).filter((n) => n.nodeId === 'final-gate');
     if (nodes.length !== 1 || nodes[0].state !== 'completed') return false;
     const line = String(nodes[0].outputPreview ?? '').split(/\r?\n/)[0];
@@ -384,7 +423,10 @@ function groomSurfaceProof(project, runId, detail, artifacts, provenance, starte
     const proof = JSON.parse(bytes);
     const tree = git(project, 'rev-parse', `${provenance.baseline}^{tree}`);
     const baselineLedger = git(project, 'show', `${provenance.baseline}:.harness/ledger.json`);
-    if (!baselineLedger.ok) return false;
+    const execution = nodes[0].execution, sample = execution?.invocation?.checkoutStart;
+    if (execution?.runId !== runId || execution.path !== 'final-gate' || sample?.kind !== 'git' ||
+        sample.commit !== provenance.baseline || !tree.ok || sample.tree !== tree.stdout.trim() ||
+        sample.worktree?.status !== 'clean' || !baselineLedger.ok) return false;
     const provenanceBytes = fs.readFileSync(path.join(artifacts, 'provenance.json'));
     return Object.keys(proof).sort().join(',') === 'baseline,head,ledgerSha256,provenanceSha256,release,run,schema,tree,workflow' &&
       proof.schema === 1 && proof.run === runId && proof.workflow === 'harness-groom' &&
@@ -424,11 +466,7 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
   if (release) {
     if (!required.length) problems.push('workflow has no declared gates');
     if (!surfaces) { /* checked by the caller from git */ } else if (wt && exists(wt)) {
-      for (const [f, h] of Object.entries({ ...ledger.files, ...ledger.preexisting })) {
-        const file = path.join(wt, f);
-        if (!exists(file) || hashFile(file) !== h) problems.push(`surface changed in run: ${f}`);
-      }
-      for (const f of surfaceFiles(wt, ledger)) if (!ledger.files[f] && !ledger.preexisting?.[f]) problems.push(`surface changed in run: ${f}`);
+      for (const { rel } of surfaceDrift(wt, ledger)) problems.push(`surface changed in run: ${rel}`);
     } else if (!passedBefore(artifacts, wt) && !(workflow === 'harness-groom' && groomSurfaceProof(project, runId, detail, artifacts, provenance, started))) problems.push(`worktree ${wt} is gone; surfaces not verified`);
     // The reused skills are those of the folder the run recorded, not of this shell's environment.
     const recorded = claudeConfigOf(project, runId);

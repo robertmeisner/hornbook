@@ -180,6 +180,7 @@ function orientationGate(projectDir, name, rest, flags, called = process.argv.sl
   const check = orientation({ project: projectDir, release: active.release, activated: activatedAt(active), hb: hbId(me), reads: readsOnly(name, rest, flags), session });
   for (const line of check.lines) console.error(line);
   if (check.refuse) process.exit(1);
+  return { state: gate.state, active: JSON.stringify(active) };
 }
 
 // A project that still uses the old file names gets one notice line on stderr (stdout and --json are untouched); a project
@@ -418,7 +419,7 @@ function afterActivation(write) {
   if (n > 0) write(finishingLine(n, readActive(project).release));
 }
 
-orientationGate(project, cmd, args, opts, process.argv.slice(2), !cmd || opts.version || noHarnessProject(project));
+const invocationGate = orientationGate(project, cmd, args, opts, process.argv.slice(2), !cmd || opts.version || noHarnessProject(project));
 
 // The written parts must be the parsed ones, so a rolled-over date (Feb 30) is refused.
 const ISO = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})?)?$/;
@@ -725,16 +726,17 @@ const commands = {
     }
   },
   // A batch of reviewed tasks: merged in order, checked once, landed together (src/lane.mjs).
-  async lane() {
+  async lane(host = null) {
     const [sub, ...tasks] = args;
     if (!['prep', 'check', 'land', 'status', 'drop', 'split'].includes(sub) || (!['prep', 'split'].includes(sub) && tasks.length) || (opts['give-up'] !== undefined && sub !== 'drop')) throw Object.assign(new Error(`usage: ${HELP.lane}`), { exitCode: 2 });
     if (sub !== 'status') {
-      await recoverRelease(project);
-      const drift = verify(project).filter((p) => /\.harness\/(bin|rules)\//.test(p));
+      await (host ? host.recoverRelease : recoverRelease)(project);
+      const drift = (host ? host.verify : verify)(project).filter((p) => /\.harness\/(bin|rules)\//.test(p));
       if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
     }
+    if (host) await host.revalidate();
     const r = sub === 'prep' ? lanePrep(project, tasks) : sub === 'check' ? laneCheck(project) : sub === 'status' ? laneStatus(project) : sub === 'drop' ? laneDrop(project, { giveUp: opts['give-up'] ?? null, actor: opts.as ?? process.env.HB_ACTOR })
-      : sub === 'split' ? laneSplit(project, tasks) : laneLand(project, { actor: opts.as ?? process.env.HB_ACTOR });
+      : sub === 'split' ? laneSplit(project, tasks) : (host ? host.laneLand : laneLand)(project, { actor: opts.as ?? process.env.HB_ACTOR });
     if (opts.json) { const { lines, ...data } = r; show(data); } else for (const line of r.lines) console.log(line);
     if (r.ok === false) process.exitCode = 1;
   },
@@ -1084,6 +1086,23 @@ if (asked) {
         }
       } else snapshot = await selectedHost(opts.wait ?? opts.check);
       if (recovery) await handler();
+      else if (invocationGate?.state === 'landing' && cmd === 'lane' && args[0] === 'land') {
+        // The caller has passed its own orientation gate. Invoke only the verified active host's landing API;
+        // entering its CLI would ask the same session for an incompatible second hb identity.
+        const revalidate = async () => {
+          if (JSON.stringify(readActive(project)) !== invocationGate.active) throw new Error('active release changed since orientation; retry');
+          const bound = hostRelease(project);
+          if (fs.realpathSync(hostPath(bound.builder)) !== fs.realpathSync(snapshot)) throw new Error('active host changed since selection; retry');
+          verifyHost(snapshot, bound.builder);
+          releaseFacts(bound.release, bound.dir, await hostParser(snapshot, bound.release.id));
+        };
+        await revalidate();
+        const lane = await import(pathToFileURL(path.join(snapshot, 'src/lane.mjs')).href);
+        const build = await import(pathToFileURL(path.join(snapshot, 'src/build.mjs')).href);
+        const installed = await import(pathToFileURL(path.join(snapshot, 'src/project.mjs')).href);
+        if (typeof lane.laneLand !== 'function' || typeof build.recoverRelease !== 'function' || typeof installed.verify !== 'function') throw new Error('the active release host does not support verified lane landing');
+        await handler({ laneLand: lane.laneLand, recoverRelease: build.recoverRelease, verify: installed.verify, revalidate });
+      }
       else if (fs.realpathSync(builderRoot) !== fs.realpathSync(snapshot)) {
         // A release built before hb lane existed has a host without it; that host would only print the usage text.
         if (cmd === 'lane' && !exists(path.join(snapshot, 'src/lane.mjs'))) throw new Error('the active release was built by a builder without hb lane; build and activate a release with a current builder (hb upgrade), then run hb lane again');

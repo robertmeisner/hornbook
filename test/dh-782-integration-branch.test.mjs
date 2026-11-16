@@ -4,9 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { parseTask } from '../components/backlog/lib/format.mjs';
-import { preflightReport } from '../src/archon.mjs';
+import { preflightReport, preflightRun } from '../src/archon.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
-import { fixtures, git, ledgerTip, makeProject, setup, task, taskPath } from './backlog-helpers.mjs';
+import { commitOnTaskBranch, fixtures, git, ledgerTip, makeProject, makeReady, setup, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const as = { as: 'claude:coord' };
 const integrationOf = (remote) => JSON.parse(git(remote, 'show', 'hb/backlog:hb.json')).integration;
@@ -16,6 +16,9 @@ const meta = (project, id) => parseTask(fs.readFileSync(taskPath(project, id), '
 const FIXES = (b, fix) => [`origin has no ${b}.`, `git push origin ${b}`, fix];
 const hasFixes = (text, b, fix = 'hb task set integration <branch>') => FIXES(b, fix).forEach((part) => assert.ok(text.includes(part), `${part} missing from: ${text}`));
 const TASK_FIX = (id) => `hb task scope-change ${id} --reason <reason> --regrill`;
+const hasTaskRecovery = (text, id) => {
+  for (const part of [TASK_FIX(id), 'PO or recorded delegate', 'edit the integration field', `hb task save ${id}`, `hb run harness-groom --task ${id}`, '--claimed', 'Scope-change clears the counted claim', 'exact new version', `hb task ready ${id}`, `hb task claim ${id} --as <original-claimant>`, 'own commits', 'original baseline', 'fully contained', 'new baseline', 'Do not release']) assert.ok(text.includes(part), `${part} missing from: ${text}`);
+};
 
 const hasSourceFix = (text, branch, id) => {
   assert.ok(text.includes(`origin has no ${branch}.`), text);
@@ -82,9 +85,11 @@ test('a missing integration is refused by new, new --batch and the groom preflig
   const unmet = report.lines.filter((l) => l.startsWith('unmet:'));
   assert.equal(report.ok, false);
   assert.equal(unmet.length, 1);
-  hasFixes(unmet[0], 'release', TASK_FIX('DH-1'));
+  assert.ok(unmet[0].includes('origin has no release.'), unmet[0]);
+  assert.ok(unmet[0].includes('Branch (literal JSON data): "release"'), unmet[0]);
+  hasTaskRecovery(unmet[0], 'DH-1');
   assert.ok(!unmet[0].includes('hb task set integration'), 'a task that exists is not told to change the ledger default');
-  assert.ok(unmet[0].startsWith('unmet:') && unmet[0].includes('origin has no release. If release exists locally, push it: git push origin release.'));
+  assert.ok(unmet[0].startsWith('unmet:') && unmet[0].includes('origin has no release.'));
 
   // A new task copied from a source whose integration is gone is told about the source, not the ledger default.
   const sourced = task(project, ['new', 'Copied', '--source-task', 'DH-1'], { ...as, fail: true });
@@ -129,4 +134,64 @@ test('missing source integration preserves DONE and claimed custody and allows o
     assert.deepEqual([meta(project, created).baseline, meta(project, created).integration], ['available', 'available']);
     assertSourceUnchanged();
   }
+});
+
+for (const ownCommit of [false, true]) test(`an already-claimed wrong target follows the ${ownCommit ? 'own-commit preservation' : 'contained-branch restart'} rule`, () => {
+  const { project, remote } = setup(1);
+  const id = 'DH-1', claimant = 'codex:w1', po = 'human:robert', coordinator = 'claude:coord';
+  const file = taskPath(project, id);
+  git(project, 'push', '-q', 'origin', 'main:refs/heads/release');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^integration:.*$/m, 'integration: release'));
+  task(project, ['save', id], { as: po });
+  makeReady(project, id);
+  task(project, ['claim', id], { as: claimant });
+  const before = task(project, ['status', id, '--json']);
+  if (ownCommit) { commitOnTaskBranch(project, id); git(project, 'checkout', '-q', 'main'); }
+  const branchHead = git(remote, 'rev-parse', before.claim.branch);
+  fs.appendFileSync(path.join(project, 'app.txt'), 'corrected integration advanced\n');
+  git(project, 'add', 'app.txt'); git(project, 'commit', '-qm', 'fixture corrected integration advances');
+  git(project, 'push', '-q', 'origin', 'main');
+  const correctedHead = git(remote, 'rev-parse', 'main');
+  git(project, 'push', '-q', 'origin', '--delete', 'release'); // only this fixture's local bare remote
+  const build = () => preflightRun(project, 'harness-task', '', { task: id, actor: claimant, noWorktree: true });
+  assert.throws(build, (e) => { hasTaskRecovery(e.message, id); return true; });
+  const groom = (actor, claimed) => preflightRun(project, 'harness-groom', '', { task: id, actor, claimed });
+  assert.throws(() => groom(coordinator, false), /is claimed by codex:w1/);
+  assert.throws(() => groom(claimant, true), /--claimed is for/);
+  assert.throws(() => groom(coordinator, true), (e) => { hasTaskRecovery(e.message, id); return true; });
+  const beforeUnauthorized = task(project, ['status', id, '--json']);
+  task(project, ['scope-change', id, '--reason', 'unauthorized target change', '--regrill'], { as: claimant });
+  const unauthorized = task(project, ['status', id, '--json']);
+  assert.equal(unauthorized.stage, beforeUnauthorized.stage, 'an unauthorized scope-change receipt does not reopen the task');
+  assert.equal(unauthorized.claim.receipt, before.claim.receipt);
+
+  task(project, ['scope-change', id, '--reason', 'correct the wrong integration branch', '--regrill'], { as: po });
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^integration:.*$/m, 'integration: main'));
+  task(project, ['save', id], { as: po });
+  const changed = task(project, ['status', id, '--json']);
+  assert.notEqual(changed.version, before.version);
+  assert.equal(changed.claim, null, 'scope-change clears the counted claim');
+  assert.equal(changed.gates.find((g) => g.into === 'READY').ok, false, 'old-version Grill and approval do not authorize the edited task');
+  assert.throws(build, /must be claimed|claim is not authorized for the current task version/);
+  assert.match(task(project, ['claim', id], { as: claimant, fail: true }), /READY|grill|approval/);
+  assert.match(groom(coordinator, true).message, /^DH-1\nRun input:/, 'scope-change cleared the claim, so --claimed is not needed for this groom');
+
+  // Supported fixture records model the exact-version Grill/READY result; no provider workflow is started.
+  task(project, ['record', id, 'grill', '--file', writeJsonFile(tmp(), 'corrected-grill.json', { taskVersion: changed.version, findings: [] })], { as: 'claude:corrected-reviewer', env: { HB_SESSION: 'corrected-target-review' } });
+  task(project, ['ready', id, '--channel', 'fixture PO approves this corrected exact version'], { as: po });
+  const approved = task(project, ['status', id, '--json']);
+  assert.equal(approved.version, changed.version);
+  assert.equal(approved.claim, null, 'fresh READY does not restore the cleared claim');
+  assert.equal(approved.gates.find((g) => g.into === 'READY').ok, true);
+  assert.equal(approved.gates.find((g) => g.into === 'IMPLEMENTING').ok, false, 'READY alone does not create a new claim');
+  assert.throws(build, /must be claimed/);
+  task(project, ['claim', id], { as: claimant });
+  const renewed = task(project, ['status', id, '--json']);
+  assert.notEqual(renewed.claim.receipt, before.claim.receipt);
+  assert.deepEqual([renewed.claim.actor.id, renewed.claim.branch], [claimant, before.claim.branch]);
+  assert.equal(renewed.claim.baseline, ownCommit ? before.claim.baseline : correctedHead);
+  assert.equal(git(remote, 'rev-parse', before.claim.branch), ownCommit ? branchHead : correctedHead);
+  git(project, 'checkout', '-q', '-B', 'recovered-task', `origin/${renewed.claim.branch}`);
+  assert.equal(build().integration, 'main');
+  assert.equal(task(project, ['history', '--task', id, '--json']).history.some((r) => r.type === 'release'), false);
 });

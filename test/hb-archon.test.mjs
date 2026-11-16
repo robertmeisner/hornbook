@@ -69,3 +69,13 @@ test('default guidance replaces DS in the release and rendered workflows', () =>
     assert.doesNotMatch(text, /ds-(?:blueprint|principles|blast-radius)|\{\{skill/);
   }
 });
+
+test('current groom authoring example matches the admitted workflow', () => {
+  const examples = fs.readFileSync(path.join(source, 'examples.md'), 'utf8');
+  const section = examples.split('## hb_rounds with hb_resume\n')[1].split('\n## ')[0];
+  const excerpt = section.match(/```yaml\n([\s\S]*?)\n```/)[1];
+  const groom = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
+  assert.match(section, /current/i);
+  assert.ok(groom.includes(excerpt), 'groom excerpt matches source');
+  assert.match(fs.readFileSync(path.join(source, 'SKILL.md'), 'utf8'), /#hb-claude skills: \[hb-engineering, hb-guide\]/);
+});

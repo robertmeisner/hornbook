@@ -87,3 +87,5 @@ After the PO answers every exact coordinator item with `hb task interpret` (an i
 When recording a run drops invalid review coverage, `hb run --check` reports each receipt and finding in `recorded.droppedCoverage`; `hb deliver` reports them in `source.recorded.droppedCoverage`, including on resume. These entries do not themselves block recording.
 
 A finished groom can be recorded with `hb run --wait` or `hb run --check` after a newer release is activated. It is checked against its recorded release and baseline. If that release is missing or altered, restore its original local release files and host snapshot, then retry; do not substitute the active release.
+
+For workflow authoring, follow the `hb-archon` skill and its examples; use the installed `hb-guide` for the release and recovery route.

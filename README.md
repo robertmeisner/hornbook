@@ -80,6 +80,8 @@ After a failed unpublished batch check, `hb lane split <task>...` excludes the n
 
 Grooming requires the task's PO; an unnamed owner alone does not block it. Missing-PO advice uses the assigned PO's per-task save route without changing future-task defaults; owner onboarding and acceptance authority remain separate. See [task role recovery](docs/guide.md#a-task-from-idea-to-done).
 
+An older-project refusal names local installed guidance to read before updating; `hb guide` can be gated there. After activation use `hb start`, `hb changes`, `hb guide` and the selected role paths, reading selected files in full and following applicable router references.
+
 Repeating `hb deliver <id> --as <claimant>` for an authorized, unpaused DONE task returns `complete` and identifies it as already complete; no admission or new delivery work is needed.
 
 After the PO answers every exact coordinator item with `hb task interpret` (an interpretation or `--done`), `hb task next-step <id> --as <claimant>` offers `hb run --resume <run-id>` and then `--wait`, including for an independent claimant. An authorized coordinator claimant using `hb deliver` continues that same failed run and worktree through the remaining gates and independent review. Unanswered, ambiguous or unavailable evidence blocks continuation; a changed task version names the fresh-run route and keeps the READY, claim and recovery gates. See [continuing a stopped task run](docs/guide.md#continuing-a-stopped-task-run).

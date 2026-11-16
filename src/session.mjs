@@ -10,6 +10,7 @@ import tty from 'node:tty';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { hbId, releaseOrder } from './changes.mjs';
 import { unknownWhy } from './identity.mjs';
+import { GUIDE_DIR, guideBody } from './guide.mjs';
 import { git, sha256, userHome, writeJsonAtomic } from './util.mjs';
 
 // HB_PROC_ROOT and HB_PROC_START point the process walk at a fake tree; they count only under the test runner.
@@ -123,6 +124,21 @@ export function coordinatorOf(project) {
   } catch { return null; }
 }
 
+// A blocked command cannot use hb guide. Read the active installation's copy directly, without updating it.
+function localGuideAdvice(project, release) {
+  const candidates = ['.claude/skills/hb-guide/SKILL.md', '.agents/skills/hb-guide/SKILL.md'];
+  if (/^[\w+-][\w.+-]*$/.test(release)) candidates.unshift(`.harness/releases/${release}/${GUIDE_DIR}SKILL.md`);
+  for (const rel of candidates) {
+    try {
+      const file = path.join(project, rel);
+      if (fs.statSync(file).isFile() && guideBody(fs.readFileSync(file, 'utf8')).trim()) {
+        return `local guide for active ${release}: ${rel}; read this installed copy in full and follow applicable references; it is not authenticated historical change evidence`;
+      }
+    } catch { /* try the other installed surface, without changing or rebuilding anything */ }
+  }
+  return `local guide for active ${release} is missing, empty or unreadable; keep the supported update and start sequence above`;
+}
+
 // Gate 1. Returns { state, lines, refuse }: 'current', 'way-out' and 'exempt' say nothing; 'unknown' prints a notice and
 // runs; 'behind' (an older hb built and activated the release), 'branch' (the project's integration branch has a
 // release of this hb that this checkout lacks) and 'ahead' (a newer hb built it) refuse with three lines (behind passes the
@@ -186,6 +202,7 @@ export function releaseGate({ project, active, cmd, args = [], opts = {}, me, en
         `hb: who: hb checks no role for it; by the shipped rules the project's coordinator${holder ? ` (${holder})` : ''} runs it. If that is not you, tell them: "hb ${me.version} refuses in this project because its release ${rel} is older; please run hb upgrade --bump patch". Then hb start --as ${you}`];
     }
   }
+  lines[2] += `. Before updating, ${localGuideAdvice(project, rel)}.`;
   if (pass !== '1') return { state, refuse: true, lines };
   const where = record({ at: new Date().toISOString(), command: [cmd, ...args].join(' '), hb: hbId(me), release: rel, state });
   if (!where) return { state: 'refused', refuse: true, lines: [`hb: ${PASS_VAR} is used only when it can be recorded, and its record could not be written; nothing was written`, ...lines] };

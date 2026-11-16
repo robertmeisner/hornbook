@@ -22,7 +22,7 @@ process.env.HB_HOME = fs.mkdtempSync(path.join(TEST_TMP, 'home-'));
 const HOME = os.userInfo().homedir;
 const WORKFLOWS = ['harness-groom', 'harness-task', 'harness-adjudicate'];
 const SKILLS = skillsComponent(fs.mkdtempSync(path.join(TEST_TMP, 'wp-skills-')));
-const ARCHON = { provider: 'claude', model: 'opus', effort: 'high', workflowSkills: ['ds-blueprint', 'ds-principles', 'ds-blast-radius', 'ponytail', 'hb-testing'] };
+const ARCHON = { provider: 'claude', model: 'opus', effort: 'high', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing'] };
 const local = (p) => ({ kind: 'plugin', source: { type: 'local', path: p } });
 
 // A project that builds the three real workflows with the real read-guard and core plugins and a second fixture plugin.
@@ -199,6 +199,21 @@ test('doctor warns while a listed plugin folder is missing from the origin base 
   git(p, 'push', '-q', 'origin', 'main');
   assert.deepEqual(workflowPluginWarnings(p, release), [], 'committed and pushed');
   assert.deepEqual(workflowPluginWarnings(p, { ...release, archon: { workflowPlugins: [] } }), []);
+});
+
+test('doctor workflow plugin warnings follow the current origin upstream and sole-branch lookup', () => {
+  const release = { archon: { workflowPlugins: ['read-guard'] }, plugins: [{ id: 'read-guard', dir: 'hb-read-guard' }] };
+  const p = repo();
+  git(p, 'branch', '-m', 'integration');
+  git(p, 'push', '-qu', 'origin', 'integration');
+  git(p, 'remote', 'set-head', 'origin', '--delete');
+  git(p, 'update-ref', '-d', 'refs/remotes/origin/main');
+  const warnsOnIntegration = () => assert.match(workflowPluginWarnings(p, release)[0] ?? '', /read-guard is not on origin\/integration:/);
+  warnsOnIntegration();
+  git(p, 'branch', '--unset-upstream');
+  warnsOnIntegration();
+  git(p, 'update-ref', 'refs/remotes/origin/other', 'HEAD');
+  assert.deepEqual(workflowPluginWarnings(p, release), [], 'an ambiguous base remains for pushState to diagnose');
 });
 
 test('doctor says nothing about workflow plugins outside a git repository or without a base branch', () => {

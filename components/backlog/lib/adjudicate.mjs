@@ -19,6 +19,14 @@ export function selectSubject(stage, subject) {
   return subject;
 }
 
+// The findings an adjudication weighs: the open ones, and for code the accepted ones still owed repair evidence, so a
+// finding whose repair is not code can be rejected again (the last disposition wins).
+export function selectionOf(derived, subject) {
+  if (subject !== 'code') return derived.open[subject];
+  const listed = new Set(derived.open.code.map(key));
+  return [...derived.open.code, ...derived.open.owed.filter((e) => !listed.has(key(e)))];
+}
+
 // Merges the proposer's dispositions with the selection; the proposer names only receipt, finding, disposition, reason, evidence.
 export function buildProposal(selection, output, run) {
   const byKey = new Map(selection.findings.map((f) => [key(f), f]));

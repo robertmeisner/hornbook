@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test, { afterEach } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { dirtyFiles, git, setGitSpawn, spawnGit } from '../components/backlog/lib/ledger.mjs';
+import { dirtyFiles, git, gitEnv, setGitEnv, setGitSpawn, spawnGit } from '../components/backlog/lib/ledger.mjs';
 
 const repo = fs.mkdtempSync(path.join(TEST_TMP, 'dh17-'));
 assert.equal(spawnSync('git', ['init', '-q'], { cwd: repo, windowsHide: true }).status, 0);
@@ -22,7 +22,7 @@ function seam(...queued) {
   });
   return seen;
 }
-afterEach(() => setGitSpawn());
+afterEach(() => { setGitSpawn(); setGitEnv(); });
 
 test('a refused start is tried again and the call returns its normal result', () => {
   for (const code of ['EAGAIN', 'ENOMEM']) {
@@ -67,4 +67,33 @@ test('a process that started is never run again, and an exit with nothing printe
   seen = seam({ status: 1, signal: null, stdout: '', stderr: '' });
   assert.deepEqual(git(repo, ['merge-base', '--is-ancestor', 'a', 'b'], { allowFail: true }), { ok: false, status: 1, out: '', err: '' });
   assert.equal(seen.attempts, 1);
+});
+
+test('Git children pin C after locale merging without changing caller objects or other inputs', () => {
+  const ambient = Object.freeze({ LC_ALL: 'de_DE.UTF-8', LANG: 'de_DE.UTF-8', LANGUAGE: 'de', HOME: 'fixture-home', HB_SAMPLE: 'ambient' });
+  const perCall = Object.freeze({ LC_ALL: 'fr_FR.UTF-8', LANG: 'pl_PL.UTF-8', LANGUAGE: 'fr', GIT_INDEX_FILE: 'fixture-index', HB_SAMPLE: 'override' });
+  const calls = [];
+  setGitEnv(ambient);
+  setGitSpawn({ spawn: (command, args, options) => {
+    calls.push({ command, args, options });
+    return { status: 0, signal: null, stdout: '', stderr: '' };
+  } });
+  git(repo, ['status'], { env: perCall, input: 'unchanged input' });
+  const input = Buffer.from('binary input');
+  const options = Object.freeze({ cwd: repo, input, env: ambient, maxBuffer: 1234 });
+  spawnGit(['cat-file', '--batch'], options);
+  dirtyFiles(repo);
+  for (const { options: child } of calls) {
+    for (const name of ['LC_ALL', 'LANG', 'LANGUAGE']) assert.equal(child.env[name], 'C', name);
+    assert.equal(child.env.HOME, 'fixture-home');
+  }
+  assert.equal(calls[0].options.env.GIT_INDEX_FILE, 'fixture-index');
+  assert.equal(calls[0].options.env.HB_SAMPLE, 'override');
+  assert.equal(calls[0].options.input, 'unchanged input');
+  assert.equal(calls[1].options.input, input);
+  assert.equal(calls[1].options.maxBuffer, 1234);
+  assert.equal(options.env, ambient);
+  assert.equal(ambient.LC_ALL, 'de_DE.UTF-8');
+  assert.equal(perCall.LC_ALL, 'fr_FR.UTF-8');
+  assert.equal(gitEnv(), ambient);
 });

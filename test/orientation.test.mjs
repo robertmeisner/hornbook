@@ -190,7 +190,7 @@ test('a project behind this hb: a ledger command and hb run refuse in three line
     const lines = res.stderr.trimEnd().split('\n');
     assert.equal(lines.length, 3, res.stderr);
     assert.match(lines[0], /^hb: this project's harness is release fx-1\.0\.0, built by hb 0\.0\.1 \(aaaaaaaaaaaa\); the hb you called is /);
-    assert.match(lines[1], /so new runs, hb lane, hb deliver, hb pump and the other task commands that write refuse until the project is updated, while the reads of hb task and its decisions \(accept, reject, ready, .*, save, new\) still run; nothing was written\. The update: hb upgrade --bump patch \(it says itself when a run in progress holds it\)$/);
+    assert.match(lines[1], /so new runs, hb lane commands other than land, hb deliver, hb pump and the other task commands that write refuse until the project is updated, while the reads of hb task and its decisions \(accept, reject, ready, .*, save, new\) still run; nothing was written\. The update: hb upgrade --bump patch \(it says itself when a run in progress holds it\)$/);
     assert.match(lines[2], /^hb: who: hb checks no role for it; by the shipped rules the project's coordinator \(claude:coord\) runs it\. If that is not you, tell them: ".*"\. Then hb start --as /);
   }
   assert.equal(tipOf(remote), before, 'the ledger is unchanged');
@@ -202,6 +202,8 @@ test('a project behind this hb: a ledger command and hb run refuse in three line
     assert.doesNotMatch(res.stderr, GATES, args.join(' '));
   }
   const doctor = hb('doctor');
+  assert.match(doctor.stdout, /hb refuses new runs, hb lane commands other than land, hb deliver, hb pump/);
+  assert.match(doctor.stdout, /hb lane land can finish a checked lane through the verified active-release host/);
   assert.doesNotMatch(doctor.stderr, GATES);
   assert.match(doctor.stdout, /\n {2}task script: older \(\d+ file\(s\)\)\n/);
   assert.match(doctor.stdout, /\n {2}hb compares everything a release takes from it \(its code, components\/, profiles\/ and the guide, .*\); hb tells a newer hb from an older one by the version in package\.json and, at the same version, by git ancestry/);
@@ -212,10 +214,11 @@ const behindGate = (cmd, args, state = 'behind') => releaseGate({ project: tmp('
 
 test('a project behind this hb: the 16 ledger decisions and the reads pass gate 1 and reach the task script; runs, lane, deliver, pump and the other task commands that write still refuse', () => {
   assert.equal(DECISIONS.length, 16);
+  assert.deepEqual(behindGate('lane', ['land']), { state: 'landing', lines: [] });
   for (const sub of DECISIONS) assert.deepEqual(behindGate('task', [sub, 'DH-1']), { state: 'decision', lines: [] }, sub);
   // Reads of the ledger pass too (the PO's decision of 2026-11-12): a bound accept needs next-step, show, status, list.
   for (const sub of ['list', 'show', 'status', 'history', 'who', 'findings', 'next-step']) assert.deepEqual(behindGate('task', [sub, 'DH-1']), { state: 'decision', lines: [] }, sub);
-  for (const [cmd, args] of [['task', ['record', 'DH-1']], ['task', ['scope-change', 'DH-1']], ['task', ['paths', 'DH-1']], ['task', ['acceptx']], ['run', ['harness-task']], ['lane', ['status']], ['deliver', ['DH-1']], ['pump', []]]) {
+  for (const [cmd, args] of [['task', ['record', 'DH-1']], ['task', ['scope-change', 'DH-1']], ['task', ['paths', 'DH-1']], ['task', ['acceptx']], ['run', ['harness-task']], ['lane', ['status']], ['lane', ['prep', 'DH-1']], ['lane', ['check']], ['lane', ['drop']], ['lane', ['split']], ['deliver', ['DH-1']], ['pump', []]]) {
     const gate = behindGate(cmd, args);
     assert.equal(gate.refuse, true, `${cmd} ${args[0]}`);
     assert.equal(gate.lines.length, 3);
@@ -252,6 +255,11 @@ test('the decisions pass only the behind state of gate 1: ahead and branch refus
   // ahead: the release was built by a newer hb than this one.
   const ahead = releaseGate({ project: tmp('gate'), active: { release: 'fx-1.0.0', builder: { version: '9.0.0', fingerprint: 'c'.repeat(64) } }, cmd: 'task', args: ['new', 'x'], me, env: cleanEnv(), origin: () => ({}), terminal: () => false });
   assert.deepEqual([ahead.state, ahead.refuse], ['ahead', true]);
+  const aheadLand = releaseGate({ project: tmp('gate'), active: { release: 'fx-1.0.0', builder: { version: '9.0.0', fingerprint: 'c'.repeat(64) } }, cmd: 'lane', args: ['land'], me, env: cleanEnv(), origin: () => ({}), terminal: () => false });
+  assert.deepEqual([aheadLand.state, aheadLand.refuse], ['ahead', true]);
+  const unknownLand = releaseGate({ project: tmp('gate'), active: { release: 'fx-1.0.0' }, cmd: 'lane', args: ['land'], me, env: cleanEnv() });
+  assert.equal(unknownLand.state, 'unknown');
+  assert.match(unknownLand.lines[0], /nothing is refused/);
   // branch: the integration branch holds a release this hb built that this checkout lacks.
   const { project } = releasedProject(OLD);
   const git = gitIn(project);
@@ -269,6 +277,9 @@ test('the decisions pass only the behind state of gate 1: ahead and branch refus
   const branch = hbIn(wt, noAgent())('task', 'new', 'x', '--as', 'claude:coord');
   assert.equal(branch.status, 1, branch.stderr);
   assert.match(branch.stderr, /git merge /);
+  const branchLand = hbIn(wt, noAgent())('lane', 'land', '--as', 'claude:coord');
+  assert.equal(branchLand.status, 1);
+  assert.match(branchLand.stderr, /git merge /);
   // gate 2 is unchanged: without hb start an agent session is refused a decision in a project behind; after it, accepted.
   const behind = releasedProject(OLD).project;
   const hb = hbIn(behind, withAgent());
@@ -614,7 +625,7 @@ test('doctor states the versions, what holds when they differ, and what the comp
   fs.writeFileSync(path.join(dir, '.harness/active.json'), JSON.stringify({ release: 'p-1.0.0', builder: { version: '0.0.1', fingerprint: 'a'.repeat(64) } }));
   const v = versionsOf(dir, { version: '0.8.0', fingerprint: 'b'.repeat(64) });
   assert.deepEqual([v.release, v.built, v.differs, v.order], ['p-1.0.0', '0.0.1 (aaaaaaaaaaaa)', true, 'newer']);
-  assert.match(v.note, /refuses new runs, hb lane, hb deliver, hb pump and the other task commands that write until the project is updated \(the reads of hb task and its ledger decisions accept, .*, save and new still run, and the update can run beside runs in progress\): its coordinator runs hb upgrade --bump patch/);
+  assert.match(v.note, /refuses new runs, hb lane commands other than land, hb deliver, hb pump and the other task commands that write until the project is updated \(the reads of hb task and its ledger decisions accept, .*, save and new still run, and the update can run beside runs in progress\): its coordinator runs hb upgrade --bump patch/);
   assert.match(v.limit, /an hb installed without git, or a release built from uncommitted hb files, has no commit/);
   assert.equal(versionsOf(dir, { version: '0.0.1', fingerprint: 'a'.repeat(64) }).differs, false);
 });

@@ -90,7 +90,7 @@ test('the built harness-selftest is unchanged, and the policy carries the sugges
 });
 
 test('the three documents describe the file, its limits, the summary and where an idea goes', () => {
-  for (const file of ['docs/workflows.md', 'docs/guide.md', 'README.md']) {
+  for (const file of ['docs/workflows.md', 'docs/guide.md', 'docs/readme-reference.md']) {
     const text = fs.readFileSync(path.join(repoRoot, file), 'utf8');
     for (const phrase of ['suggestions/<node-id>.json', 'at most 3', '600 characters', 'harness', 'process', 'project', 'task',
       'improvement', 'suggestions: <line>', 'suggestions: failed:']) assert.ok(text.includes(phrase), `${file}: ${phrase}`);

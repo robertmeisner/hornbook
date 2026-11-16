@@ -383,7 +383,7 @@ describe('the docs say what changed', () => {
     assert.match(guide, /never edits your own Git files/);
     assert.match(guide, /60 seconds after its entry was written/);
     assert.match(guide, /how many of them are stale/);
-    const readme = text('README.md');
+    const readme = text('docs/readme-reference.md');
     assert.match(readme, /unwritten for a minute/);
     assert.match(readme, /entry count and stale count/);
     assert.match(readme, /never from your files/);

@@ -30,11 +30,13 @@ export const setGitSpawn = (over = {}) => { starter = { spawn: spawnHidden, slee
 const notStarted = (res) => res.error?.syscall === 'spawnSync git' && res.status === null && res.signal === null;
 const refused = (res) => notStarted(res) && ['EAGAIN', 'ENOMEM'].includes(res.error.code);
 export function spawnGit(args, options, { allowFail = false } = {}) {
-  let res = starter.spawn('git', args, options);
+  // Retry diagnostics are parsed in English, including direct batch/status calls.
+  const childOptions = { ...options, env: { ...(options?.env ?? process.env), LC_ALL: 'C', LANG: 'C', LANGUAGE: 'C' } };
+  let res = starter.spawn('git', args, childOptions);
   for (const ms of RETRY_MS) {
     if (!refused(res)) break;
     starter.sleep(ms);
-    res = starter.spawn('git', args, options);
+    res = starter.spawn('git', args, childOptions);
   }
   if (res.error && (refused(res) || !allowFail)) {
     throw new Error(`git ${args.join(' ')}: Git ${notStarted(res) ? 'could not run' : 'did not complete'} (${res.error.code ?? 'no code'}: ${res.error.message})`);

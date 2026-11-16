@@ -119,7 +119,12 @@ test('failed checks name the failing test and the task whose file it names; hb l
   assert.deepEqual([failed.ok, failed.suspects], [false, ['DH-2']]);
   assert.match(failed.lines.join('\n'), /not ok 1 - src\/dh-2\/DH-2\.txt[\s\S]*next: hb lane split DH-2 /);
   assert.match(laneStatus(p.project).next, /^hb lane split/);
+  for (const advice of [failed.lines.join('\n'), laneStatus(p.project).next]) {
+    assert.match(advice, /named tasks.*excluded.*later lane/);
+    assert.match(advice, /first half.*rounded up/);
+  }
   assert.match(message(() => laneSplit(p.project, ['DH-3'])), /DH-3 is not on the lane/);
+  assert.match(message(() => laneSplit(p.project, ['DH-1', 'DH-2'])), /leaves no task/);
   const split = laneSplit(p.project, ['DH-2']);
   assert.deepEqual([split.steps.map((s) => s.task), split.left, laneStatus(p.project).checks], [['DH-1'], ['DH-2'], 'not run on this head']);
   assert.match(split.lines.join('\n'), /hb lane prep DH-2 once this one has landed/);
@@ -127,9 +132,90 @@ test('failed checks name the failing test and the task whose file it names; hb l
   // With no task named, the first half stays.
   laneDrop(p.project);
   lanePrep(p.project, ['DH-2', 'DH-1']);
-  assert.deepEqual(laneSplit(p.project, []).steps.map((s) => s.task), ['DH-2']);
+  process.env.FAKE_CHECK_FAIL = 'unrelated-output.txt';
+  let unnamedFailure;
+  try { unnamedFailure = laneCheck(p.project); } finally { delete process.env.FAKE_CHECK_FAIL; }
+  assert.deepEqual(unnamedFailure.suspects, []);
+  assert.match(unnamedFailure.lines.join('\n'), /next: hb lane split \(keeps the first half, rounded up/);
+  const unnamed = laneSplit(p.project, []);
+  assert.deepEqual([unnamed.steps.map((s) => s.task), unnamed.left], [['DH-2'], ['DH-1']]);
   laneDrop(p.project);
   untouched(p, before);
+});
+
+
+test('failed single-task lane advice offers valid recovery without suggesting either impossible split', () => {
+  const p = fixture();
+  const before = originMain(p);
+  const prep = lanePrep(p.project, ['DH-1']);
+  process.env.FAKE_CHECK_FAIL = 'src/dh-1/DH-1.txt';
+  let failed;
+  try { failed = laneCheck(p.project); } finally { delete process.env.FAKE_CHECK_FAIL; }
+  assert.equal(failed.ok, false);
+  const status = laneStatus(p.project);
+  assert.deepEqual(status.steps, prep.steps, 'failed advice does not run a split or change selection');
+  for (const advice of [failed.lines.join('\n'), status.next]) {
+    assert.match(advice, /one-task lane cannot be split/);
+    assert.match(advice, /fix the cause and run hb lane check again/);
+    assert.match(advice, /hb lane drop.*hb lane prep DH-1/);
+    assert.doesNotMatch(advice, /hb lane split/);
+  }
+  assert.match(message(() => laneSplit(p.project, [])), /leaves every task/);
+  assert.match(message(() => laneSplit(p.project, ['DH-1'])), /leaves no task/);
+  assert.equal(laneDrop(p.project).ok, true);
+  assert.deepEqual(lanePrep(p.project, ['DH-1']).steps.map((s) => s.task), ['DH-1']);
+  // The shared fixture normally requires both task files; its existing first-task mode checks this singleton.
+  process.env.FAKE_CHECK_PASS = 'first';
+  try { assert.equal(laneCheck(p.project).ok, true, 'the advised drop/rebuild route remains usable'); }
+  finally { delete process.env.FAKE_CHECK_PASS; }
+  laneDrop(p.project);
+  untouched(p, before);
+});
+
+test('hb lane split keeps the merge commits before the first task left out, and a recheck recorded for one still counts', () => {
+  const p = fixture({ file: 'guide.md', third: true });
+  const first = lanePrep(p.project, ['DH-1', 'DH-2', 'DH-3']).steps;
+  // DH-2's merge is a word-by-word one: its recheck is on the ledger before the split.
+  task(p.project, ['record', 'DH-2', 'recheck', '--file', writeJsonFile(tmp(), 'r.json', { subject: 'code', head: first[1].merge, findings: [] })], { as: 'claude:reviewer' });
+  // #1, #3: without DH-3 the first two merges are the same commits and the ledger asks for no recheck; without DH-2 only DH-1's is kept.
+  const kept = laneSplit(p.project, ['DH-3']);
+  assert.deepEqual(kept.steps, first.slice(0, 2));
+  assert.match(kept.lines.join('\n'), /DH-2: conflict merged word by word: guide\.md; merge [0-9a-f]{12} kept from the earlier lane/);
+  const range = task(p.project, ['integration-check', 'DH-2', '--base', kept.steps[1].base, '--head', kept.steps[1].merge, '--json']);
+  assert.deepEqual([range.ok, range.problems], [true, []]);
+  assert.deepEqual(laneStatus(p.project).steps, first.slice(0, 2));
+  const later = laneSplit(p.project, ['DH-2']);
+  assert.deepEqual(later.steps, first.slice(0, 1));
+  lanePrep(p.project, ['DH-3']);
+  laneDrop(p.project);
+  // #1: a task after the one left out is merged again.
+  lanePrep(p.project, ['DH-1', 'DH-2', 'DH-3']);
+  const three = laneStatus(p.project).steps;
+  const rebuilt = laneSplit(p.project, ['DH-2']).steps;
+  assert.deepEqual(rebuilt.map((s) => s.task), ['DH-1', 'DH-3']);
+  assert.equal(rebuilt[0].merge, three[0].merge);
+  assert.notEqual(rebuilt[1].merge, three[2].merge);
+  assert.equal(git(p.project, 'rev-list', '--parents', '-n', '1', rebuilt[1].merge), `${rebuilt[1].merge} ${rebuilt[0].merge} ${three[2].reviewedHead}`);
+});
+
+test('hb lane split merges a task anew when its earlier merge no longer has the lane head as first parent; with no task named the first half is kept', () => {
+  const p = fixture({ third: true });
+  const first = lanePrep(p.project, ['DH-1', 'DH-2', 'DH-3']).steps;
+  // #4: no task named, the first half (two of three) keeps its merges.
+  const half = laneSplit(p.project, []);
+  assert.deepEqual([half.steps, half.left], [first.slice(0, 2), ['DH-3']]);
+  laneDrop(p.project);
+  // #2: origin's branch moved before the split, so the lane starts elsewhere and DH-1's earlier merge is not reused.
+  const before = lanePrep(p.project, ['DH-1', 'DH-2']).steps;
+  fs.writeFileSync(path.join(p.project, 'moved.txt'), 'moved\n');
+  git(p.project, 'add', 'moved.txt');
+  git(p.project, 'commit', '-qm', 'main moves');
+  git(p.project, 'push', '-q', 'origin', 'main');
+  assert.deepEqual(laneStatus(p.project).steps, before);
+  const after = laneSplit(p.project, ['DH-2']);
+  assert.deepEqual(after.steps.map((s) => s.task), ['DH-1']);
+  assert.equal(after.steps[0].base, originMain(p));
+  assert.notEqual(after.steps[0].merge, before[0].merge);
 });
 
 test('a land whose process died between the push and its record continues from origin; a land after the recording only cleans up', () => {

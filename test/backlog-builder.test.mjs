@@ -93,7 +93,7 @@ test('a built release ships harness-adjudicate with its gates', async () => {
 test('built harness-groom and harness-task pass each gate call its round number, and the drafter is told not to run the scripts', async () => {
   const b = builder({ skills: skillsComponent(fs.mkdtempSync(path.join(TEST_TMP, 'skills-'))), workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'harness-groom', 'harness-task'] } });
   const m = JSON.parse(fs.readFileSync(path.join(b, 'harness.json'), 'utf8'));
-  m.archon.workflowSkills = ['ds-blueprint', 'ds-principles', 'ds-blast-radius', 'ponytail', 'hb-testing'];
+  m.archon.workflowSkills = ['hb-engineering', 'ponytail', 'hb-testing'];
   m.testBudget = { fileSeconds: 60 };
   writeJson(path.join(b, 'harness.json'), m);
   const built = await buildRelease(b, { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) });

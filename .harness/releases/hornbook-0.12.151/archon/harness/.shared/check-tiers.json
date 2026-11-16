@@ -1,0 +1,14 @@
+{
+  "quick": {
+    "test": "npm run test:quick"
+  },
+  "full": {
+    "test": "npm test"
+  },
+  "singleTest": [
+    "npm",
+    "test",
+    "--",
+    "{test}"
+  ]
+}

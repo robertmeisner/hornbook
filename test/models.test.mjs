@@ -205,7 +205,7 @@ test('the mix set maps half of the AI nodes to Codex', () => {
 test('the README, the guide and docs/workflows.md describe the mapping file, bindings and the new problems', () => {
   const repo = path.resolve(import.meta.dirname, '..');
   const text = (f) => read(path.join(repo, f)).replace(/\s+/g, ' ');
-  for (const f of ['README.md', 'docs/guide.md']) {
+  for (const f of ['docs/readme-reference.md', 'docs/guide.md']) {
     for (const phrase of [/workflow-models\.yaml/, /`default` is required/, /exact key wins over a wildcard/, /nearest/, /`hb tools` registers/, /bindings/, /the release maps it to/, /new (release )?content hash/, /full file access/]) assert.match(text(f), phrase, `${f}: ${phrase}`);
   }
   const guide = text('docs/guide.md');

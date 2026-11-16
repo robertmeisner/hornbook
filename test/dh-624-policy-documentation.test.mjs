@@ -19,7 +19,7 @@ test('documentation duty remains project-neutral in the release', async () => {
   const component = (name, kind) => ({ kind, source: { type: 'local', path: path.join(root, 'components', name) } });
   writeJson(path.join(project, 'harness.json'), {
     name: 'fixture', version: '1.0.0', agents: ['claude', 'codex'],
-    archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: ['ds-blast-radius', 'ds-principles', 'hb-testing', 'ponytail'] },
+    archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: ['hb-testing', 'hb-engineering', 'ponytail'] },
     components: {
       skills: skillsComponent(path.join(tmp, 'skills')),
       core: component('core', 'plugin'), policy: component('policy', 'policy'),
@@ -41,10 +41,10 @@ test('documentation duty remains project-neutral in the release', async () => {
     for (const prompt of prompts) { assert.ok(prompt.includes(bullet)); assert.ok(!prompt.includes(old)); }
   }
   assert.match(read(path.join(root, 'AGENTS.md')), /A change people can see updates `docs\/guide\.md` and the README in the same change/);
-  for (const file of ['README.md', 'docs/guide.md', path.join(release.dir, 'skills/hb-guide/guide.md')]) {
+  for (const file of ['docs/readme-reference.md', 'docs/guide.md', path.join(release.dir, 'skills/hb-guide/guide.md')]) {
     const text = read(path.resolve(root, file));
     assert.match(text, /shipped documentation duty is project-neutral; the Hornbook builder repository's own rule to update `docs\/guide\.md` and the README is in its `AGENTS\.md`/);
-    if (file !== 'README.md') {
+    if (file !== 'docs/readme-reference.md') {
       assert.match(text, /In the Hornbook builder repository, any change people can see, such as a command, a behaviour or a default, updates this guide and the README in the same change/);
       assert.doesNotMatch(text, /^Any change people can see.*updates this guide and the README/m);
     }

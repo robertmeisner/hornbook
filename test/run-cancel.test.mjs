@@ -18,7 +18,7 @@ import { importHost } from '../src/host.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
 import { endRecordedPid } from './started-pid.mjs';
 import { ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
-import { standInSource } from './archon-stand-in.mjs';
+import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
 import { git, makeReady, setup, task } from './backlog-helpers.mjs';
 
@@ -66,7 +66,7 @@ Object.assign(process.env, env);
 after(() => { for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
 
 const flag = (...names) => { for (const n of names) fs.writeFileSync(path.join(STATE, n), ''); };
-const state = (runs) => fs.writeFileSync(path.join(STATE, 'state.json'), JSON.stringify({ runs }));
+const state = (runs) => publishStandInState(fs, STATE, { runs });
 const calls = (sub) => {
   const f = path.join(STATE, 'argv.jsonl');
   const all = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
@@ -176,8 +176,7 @@ function start(t, queryTimeout = 30000) {
 }
 
 beforeEach(() => {
-  fs.rmSync(STATE, { recursive: true, force: true });
-  fs.mkdirSync(STATE);
+  resetStandInDirectory(fs, STATE);
   fs.rmSync(path.join(p, '.harness/runs.jsonl'), { force: true });
   state([]);
 });
@@ -416,7 +415,7 @@ test('an already failed backend remains failed when cancellation is requested', 
   await s.peer('run');
   const current = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
   current.runs[0].status = 'failed';
-  fs.writeFileSync(path.join(STATE, 'state.json'), JSON.stringify(current));
+  publishStandInState(fs, STATE, current);
   s.signals.emit('SIGINT');
   const result = await s.done();
   assert.equal(result.status, 'failed');

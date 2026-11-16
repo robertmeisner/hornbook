@@ -307,7 +307,7 @@ test('the policy, the hb-testing skill, the workflow reference, the guide, the R
   assert.match(guide, /do not read the shared project list when they decide a run's verdict/);
   assert.match(guide, /it is not a recovery step for a run/);
   assert.match(guide, /`archon projects unavailable: <reason>`/);
-  assert.match(text('README.md'), /`hb run` never treats another job's project registration as this run's/);
-  assert.match(text('README.md'), /`hb doctor` also lists the Archon projects whose folder is missing or lies in a temporary folder/);
+  assert.match(text('docs/readme-reference.md'), /`hb run` never treats another job's project registration as this run's/);
+  assert.match(text('docs/readme-reference.md'), /`hb doctor` also lists the Archon projects whose folder is missing or lies in a temporary folder/);
   assert.match(text('docs/testing.md'), /sets `ARCHON_HOME` to `archon-home` inside `TEST_TMP`/);
 });

@@ -10,11 +10,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
-import { standInSource } from './archon-stand-in.mjs';
+import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
 import { checkRun, lineWait, waitRun, withRecordLock } from '../src/archon.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
+import { treeHash, walk } from '../src/util.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -23,7 +24,7 @@ const root = fs.mkdtempSync(path.join(TEST_TMP, 'run-wait-'));
 const home = path.join(root, 'home');
 const p = path.join(root, 'project');
 const STATE = path.join(root, 'state');
-const bin = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
+const bin = path.join(home, '.dev-harness/tools/archon/0.14.0', path.basename(process.execPath));
 const plat = `${process.platform}-${process.arch}`;
 const RECORD_REFS = () => spawnSync('git', ['for-each-ref', '--format=%(refname)', 'refs/hb/record'], { cwd: p, encoding: 'utf8', windowsHide: true }).stdout.trim();
 
@@ -32,10 +33,10 @@ fs.copyFileSync(process.execPath, bin);
 fs.mkdirSync(path.join(p, '.harness/releases/test'), { recursive: true });
 fs.mkdirSync(STATE, { recursive: true });
 spawnSync('git', ['init', '-q', '-b', 'main', p], { windowsHide: true });
-const gates = { 'harness-selftest': ['x'], 'harness-adjudicate': ['x'] };
+const gates = { 'harness-selftest': ['x'], 'harness-adjudicate': ['x'], 'harness-groom': ['x'] };
 writeWorkflows(path.join(p, '.harness/releases/test'), gates);
 installWorkflows(p, path.join(p, '.harness/releases/test'));
-const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
+const tools = { archon: { version: '0.14.0', bin: { [plat]: path.basename(process.execPath) } } };
 const lockFingerprint = writeLock(path.join(p, '.harness/releases/test'), tools);
 const content = releaseContent(path.join(p, '.harness/releases/test'));
 const builder = builderIdentity();
@@ -58,7 +59,7 @@ after(() => { for (const [k, v] of Object.entries(previous)) if (v === undefined
 
 const flag = (...names) => { for (const n of names) fs.writeFileSync(path.join(STATE, n), ''); };
 const unflag = (n) => fs.rmSync(path.join(STATE, n), { force: true });
-const runs = (list) => fs.writeFileSync(path.join(STATE, 'state.json'), JSON.stringify({ runs: list.map((r) => ({ transcript_path: path.join(root, 'logs', `${UUID}.jsonl`), checkout_baseline: { commit: baseline }, ...r })) }));
+const runs = (list) => publishStandInState(fs, STATE, { runs: list.map((r) => ({ transcript_path: path.join(root, 'logs', `${UUID}.jsonl`), checkout_baseline: { commit: baseline }, ...r })) });
 const run = (status, extra = {}) => ({ id: UUID, workflow_name: 'harness-selftest', status, metadata: {}, ...extra });
 const calls = (sub) => {
   const f = path.join(STATE, 'argv.jsonl');
@@ -86,14 +87,70 @@ const progress = () => {
 };
 
 beforeEach(() => {
-  fs.rmSync(STATE, { recursive: true, force: true });
-  fs.mkdirSync(STATE, { recursive: true });
+  resetStandInDirectory(fs, STATE);
   runs([run('running')]);
   fs.rmSync(path.join(p, '.harness/runs.jsonl'), { force: true });
   for (const ref of RECORD_REFS().split('\n').filter(Boolean)) spawnSync('git', ['update-ref', '-d', ref], { cwd: p, windowsHide: true });
 });
 
 describe('hb run --wait reports progress and ends when the run pauses or ends', () => {
+  test('finished groom checks and waits use the recorded release after activation', () => {
+    const oldHost = path.join(root, 'old-host');
+    for (const dir of ['bin', 'src', 'components/backlog/lib']) fs.cpSync(path.join(ROOT, dir), path.join(oldHost, dir), { recursive: true });
+    fs.copyFileSync(path.join(ROOT, 'package.json'), path.join(oldHost, 'package.json'));
+    fs.writeFileSync(path.join(oldHost, 'bin/hb.mjs'), "console.error('old host cannot record after activation'); process.exit(1);\n");
+    const oldBuilder = { hostFingerprint: treeHash(oldHost, walk(oldHost)) };
+    importHost(oldHost, oldBuilder, { HB_HOME: home });
+    fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ ...active, builder: oldBuilder }));
+    spawnSync('git', ['add', '-f', '.harness/active.json'], { cwd: p, windowsHide: true });
+    spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'old host'], { cwd: p, windowsHide: true });
+    const oldBaseline = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: p, encoding: 'utf8', windowsHide: true }).stdout.trim();
+    const newer = path.join(p, '.harness/releases/newer');
+    fs.cpSync(path.join(p, '.harness/releases/test'), newer, { recursive: true });
+    const release = JSON.parse(fs.readFileSync(path.join(newer, 'release.json')));
+    fs.writeFileSync(path.join(newer, 'release.json'), JSON.stringify({ ...release, id: 'newer' }));
+    fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ ...active, release: 'newer' }));
+    const prov = path.join(artifacts, 'provenance.json');
+    fs.writeFileSync(prov, JSON.stringify({ run: UUID, workflow: 'harness-groom', release: 'test', lockFingerprint, builder: oldBuilder, baseline: oldBaseline }));
+    try {
+      for (const command of ['--check', '--wait']) {
+        runs([run('completed', { checkout_baseline: { commit: oldBaseline }, workflow_name: 'harness-groom', working_path: p, nodes: [{ nodeId: 'x', state: 'completed' }] })]);
+        const cli = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', command, UUID, '--as', 'claude:wait', '--project', p], { encoding: 'utf8', windowsHide: true });
+        assert.equal(cli.status, 0, cli.stderr + cli.stdout);
+        const record = JSON.parse(fs.readFileSync(path.join(artifacts, 'run-record.json')));
+        assert.equal(record.verdict, 'passed');
+        assert.equal(record.provenance.release, 'test');
+        assert.equal(record.baseline, oldBaseline);
+      }
+      const releaseFile = path.join(p, '.harness/releases/test/release.json');
+      const originalRelease = fs.readFileSync(releaseFile);
+      fs.rmSync(path.join(artifacts, 'run-record.json'), { force: true });
+      try {
+        fs.writeFileSync(releaseFile, '{');
+        for (const command of ['--check', '--wait']) {
+          const cli = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', command, UUID, '--as', 'claude:wait', '--project', p], { encoding: 'utf8', windowsHide: true });
+          assert.equal(cli.status, 1, cli.stderr + cli.stdout);
+          assert.match(cli.stderr, /release test is altered or unreadable/);
+          assert.match(cli.stderr, /restore the recorded release and its baseline before retrying/);
+          assert.equal(fs.existsSync(path.join(artifacts, 'run-record.json')), false);
+        }
+      } finally {
+        fs.writeFileSync(releaseFile, originalRelease);
+      }
+      runs([run('completed', { checkout_baseline: { commit: oldBaseline }, workflow_name: 'harness-groom', working_path: p, nodes: [{ nodeId: 'x', state: 'failed' }] })]);
+      const failed = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--check', UUID, '--as', 'claude:wait', '--project', p], { encoding: 'utf8', windowsHide: true });
+      assert.equal(failed.status, 1);
+      assert.match(failed.stdout, /gate x is failed/);
+    } finally {
+      spawnSync('git', ['reset', '--soft', baseline], { cwd: p, windowsHide: true });
+      spawnSync('git', ['reset', '-q'], { cwd: p, windowsHide: true });
+      fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify(active));
+      fs.writeFileSync(prov, JSON.stringify({ release: 'test', lockFingerprint, builder, baseline }));
+      fs.rmSync(newer, { recursive: true, force: true });
+      fs.rmSync(path.join(artifacts, 'run-record.json'), { force: true });
+    }
+  });
+
   test('checking a running run as JSON gives one actionable object', () => {
     const cli = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--check', UUID, '--as', 'claude:wait', '--project', p, '--json'], { encoding: 'utf8', windowsHide: true });
     assert.equal(cli.status, 0, cli.stderr);

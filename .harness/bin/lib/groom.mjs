@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { NORMATIVE_SECTIONS, RUN_TEXT_WARN, SECTIONS, openQuestions, taskSize, taskCheckFinding } from './format.mjs';
-import { CLOSED, STAGE, activeClaim, countedReceipts, ended, lastActivity, versionContinues } from './state.mjs';
+import { CLOSED, STAGE, activeClaim, countedReceipts, effectiveRoles, holdsRole, withOwner, ended, lastActivity, versionContinues } from './state.mjs';
 import { SETTINGS_FILES } from './names.mjs';
 
 const ACTIVE = new Set(['REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE']);
@@ -252,8 +252,9 @@ export function claimChecks(model, t, actor, holders, exclusive) {
   // Every overlapping holder is named at once, so releasing one does not just uncover the next refusal.
   if (blocked.length) throw refuse(`${id} paths overlap ${blocked.join('; also ')}`);
   const who = actor?.id ?? 'a pool agent';
-  if (!current && !['pool:any', 'pool:agents'].includes(t.meta.implementer) && !(actor && t.meta.implementer.split(',').map((s) => s.trim()).includes(actor.id))) throw refuse(`${who} does not match implementer ${t.meta.implementer}`);
-  if (!current && t.meta.implementer === 'pool:agents' && actor?.kind === 'human') throw refuse('this task is for agents');
+  const implementer = effectiveRoles(model, t).implementer.holder;
+  if (!current && implementer === 'pool:agents' && actor?.kind === 'human') throw refuse('this task is for agents');
+  if (!current && !holdsRole([...(model.receipts.get('*') ?? []), ...countedReceipts(model, id).valid], 'implementer', actor ?? { id: 'pool:agents', kind: 'agent' }, withOwner(model, t))) throw refuse(who + ' does not match implementer ' + implementer);
   return shared;
 }
 

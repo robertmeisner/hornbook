@@ -17,10 +17,10 @@ test.before(async () => {
   assert.ok(path.relative(repoRoot, dir).startsWith('..'), `${dir} is outside the repository`);
   writeJson(path.join(dir, 'harness.json'), {
     name: 'fixture', version: '1.0.0', extends: 'hb:default',
-    // The skills the removed ponytail and ds components would ship, as local stand-ins, for the rules the workflow inlines.
+    // The skills the removed ponytail component would ship, as local stand-ins, for the rules the workflow inlines.
     components: {
       archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, workflows: { shared: {} },
-      'skill-stand-ins': skillsComponent(fs.mkdtempSync(path.join(TEST_TMP, 'hb-archon-skills-')), ['ponytail', 'ds-principles', 'ds-blueprint', 'ds-blast-radius']),
+      'skill-stand-ins': skillsComponent(fs.mkdtempSync(path.join(TEST_TMP, 'hb-archon-skills-')), ['ponytail']),
     },
   });
   built = await buildRelease(dir, { outDir: path.join(dir, 'out') });
@@ -56,4 +56,26 @@ test('project workflow guidance keeps shipped components and names the duplicate
   assert.match(section, /duplicate-path error; choose another path/);
   assert.match(section, /projects keep the shipped component and propose changes upstream/);
   assert.doesNotMatch(section, /hb component remove workflows|overriding its source|remove or override/);
+});
+
+test('default guidance replaces DS in the release and rendered workflows', () => {
+  const release = readJson(path.join(built.dir, 'release.json'));
+  assert.equal(release.components.ds, undefined);
+  assert.ok(release.skills['hb-engineering']);
+  assert.ok(Object.keys(release.skills).every((name) => !name.startsWith('ds-')));
+  for (const name of ['harness-groom', 'harness-task']) {
+    const text = fs.readFileSync(path.join(built.dir, `archon/harness/${name}/${name}.yaml`), 'utf8');
+    assert.match(text, /Work toward the approved outcome with the smallest complete change/);
+    assert.doesNotMatch(text, /ds-(?:blueprint|principles|blast-radius)|\{\{skill/);
+  }
+});
+
+test('current groom authoring example matches the admitted workflow', () => {
+  const examples = fs.readFileSync(path.join(source, 'examples.md'), 'utf8');
+  const section = examples.split('## hb_rounds with hb_resume\n')[1].split('\n## ')[0];
+  const excerpt = section.match(/```yaml\n([\s\S]*?)\n```/)[1];
+  const groom = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
+  assert.match(section, /current/i);
+  assert.ok(groom.includes(excerpt), 'groom excerpt matches source');
+  assert.match(fs.readFileSync(path.join(source, 'SKILL.md'), 'utf8'), /#hb-claude skills: \[hb-engineering, hb-guide\]/);
 });

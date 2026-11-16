@@ -146,7 +146,7 @@ describe('hb brief: a project with no harness yet', () => {
 });
 
 test('README and docs/guide.md name the same block, route and JSON shape', () => {
-  for (const file of ['README.md', 'docs/guide.md']) {
+  for (const file of ['docs/readme-reference.md', 'docs/guide.md']) {
     const text = fs.readFileSync(path.join(ROOT, file), 'utf8');
     assert.ok(text.includes('no harness yet'), file);
     assert.ok(text.includes('--local-remote'), file);

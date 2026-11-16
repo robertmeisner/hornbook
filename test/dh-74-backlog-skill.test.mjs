@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
+import { install, readActive } from '../src/project.mjs';
+import { upgrade } from '../src/upgrade.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { writeJson } from '../src/util.mjs';
 import { runSync } from '../components/backlog/task.mjs';
@@ -18,7 +20,8 @@ const BACKLOG = 'components/delivery/skills/hb-delivery/backlog.md';
 const BOARD = 'components/delivery/skills/hb-delivery/board.md';
 const PLAYBOOK = 'components/delivery/skills/hb-delivery/coordinator-playbook.md';
 const EXAMPLES = 'components/delivery/skills/hb-delivery/receipt-examples.md';
-const NEW_REFERENCES = [BACKLOG, BOARD];
+const COVERAGE = 'components/delivery/skills/hb-delivery/coverage-map.md';
+const NEW_REFERENCES = [BACKLOG, BOARD, COVERAGE];
 
 // The one complete task file the backlog reference teaches; captured without its closing fence.
 function completeExample() {
@@ -38,7 +41,7 @@ test('AC1: one hb-delivery skill covers delivery and backlog work and links ever
   }
   assert.match(skill, /\[Managing the backlog\]\(backlog\.md\)/);
   assert.match(skill, /\[Viewing the backlog on a scratch board\]\(board\.md\)/);
-  assert.match(skill, /\[coordinator playbook\]\(coordinator-playbook\.md\)/);
+  assert.match(skill, /\]\(coordinator-playbook\.md#foreground-delivery\)/);
   const plugin = JSON.parse(read('components/delivery/.claude-plugin/plugin.json'));
   assert.equal(plugin.name, 'hb-delivery');
   assert.match(plugin.description, /backlog/i);
@@ -64,7 +67,7 @@ test('AC1: both hosts ship hb-delivery with every reference unchanged', async ()
     },
   });
   const built = await buildRelease(dir, { outDir: path.join(dir, 'out') });
-  const names = ['SKILL.md', 'backlog.md', 'board.md', 'coordinator-playbook.md', 'receipt-examples.md'];
+  const names = ['SKILL.md', 'backlog.md', 'board.md', 'coordinator-playbook.md', 'receipt-examples.md', 'coverage-map.md'];
   for (const surface of ['claude/hb-delivery/skills/hb-delivery', 'skills/hb-delivery']) {
     for (const name of names) {
       const shipped = readFileSync(path.join(built.dir, surface, name), 'utf8');
@@ -84,6 +87,116 @@ test('AC1: both hosts ship hb-delivery with every reference unchanged', async ()
       if (entry.isDirectory()) assert.doesNotMatch(entry.name, /backlog|board/i, `${surface} ships one backlog skill`);
     }
   }
+});
+
+
+// Walk actual installed references/fragments; a release-copy check alone misses adoption/upgrade drift.
+function checkDeliveryLinks(root, visited = new Set()) {
+  const entry = path.join(root, 'SKILL.md');
+  const visit = (file) => {
+    if (visited.has(file)) return;
+    visited.add(file);
+    const text = readFileSync(file, 'utf8');
+    for (const [, target] of text.matchAll(/\[[^\]]*\]\(([^)\s]+)\)/g)) {
+      if (/^[a-z]+:\/\//i.test(target)) continue;
+      const [relative, fragment] = target.split('#');
+      const next = relative ? path.resolve(path.dirname(file), relative) : file;
+      assert.ok(next.startsWith(path.resolve(root) + path.sep) || next === entry, target);
+      assert.ok(existsSync(next), file + ' -> ' + target);
+      const body = readFileSync(next, 'utf8');
+      if (fragment) {
+        const headings = [...body.matchAll(/^#{1,6} (.+)$/gm)].map(([, heading]) =>
+          heading.replace(/`/g, '').toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, '').replace(/\s/g, '-'));
+        assert.ok(headings.includes(fragment), file + ' -> missing #' + fragment);
+      }
+      if (next.endsWith('.md')) visit(next);
+    }
+  };
+  visit(entry);
+  assert.ok(Buffer.byteLength(readFileSync(entry, 'utf8')) <= 8000, 'complete installed entry UTF-8 cap');
+  assert.ok(visited.has(path.join(root, 'coverage-map.md')), 'map is actually reachable');
+}
+
+test('router has an eager bounded-assignment guard, complete recovery routes and a full source coverage map', () => {
+  const text = read(SKILL);
+  assert.ok(Buffer.byteLength(text, 'utf8') <= 8000, 'complete entry including front matter is at most 8000 UTF-8 bytes');
+  assert.ok(text.indexOf('**Bounded assignments first.**') < text.indexOf('`hb brief`'));
+  for (const phrase of ['bounded subagent or reviewer', 'does not run coordinator startup',
+    'nested delivery process or review panel', 'Current user scope', 'pauses win',
+    'no spend', 'its own identity', 'exact integrated result', 'blocked or unknown/unavailable ownership']) {
+    assert.ok(text.includes(phrase), phrase);
+  }
+  checkDeliveryLinks(path.join(repo, 'components/delivery/skills/hb-delivery'));
+  const map = read(COVERAGE);
+  assert.ok(map.includes('00b133639907c6143454f158c0ff3b424f030df0'));
+  const spans = [...map.matchAll(/^\| ([\d,-]+) \|/gm)].flatMap(([, span]) => span.split(',').flatMap((part) => {
+    const [start, end = start] = part.split('-').map(Number);
+    return Array.from({ length: end - start + 1 }, (_, i) => start + i);
+  }));
+  for (const line of [8, 21, 23, 27, 29, 31, 35, 39, 43, 45, 49, 51, 55, 56, 57, 58, 59, 70, 71, 72,
+    76, 78, 82, 84, 90, 91, 92, 94, 96, 99, 106, 108, 116, 118, 122, 124, 126, 127, 131, 132, 133,
+    134, 135, 136, 137, 138, 140, 142, 144, 145, 146, 147, 148, 152, 154, 155, 156, 157, 158, 159,
+    161, 163, 165, 169, 170, 171, 172, 173, 174, 175, 176, 177, 181, 185, 186, 187, 188, 190, 192,
+    196, 198, 200, 201, 202, 203, 204, 206, 210, 212]) assert.ok(spans.includes(line), 'source line ' + line);
+  const playbook = read(PLAYBOOK);
+  for (const phrase of ['Untrusted folder', 'Integration lacks active release', 'Missing shell log',
+    'Spend-stopped runs cannot resume/adopt', 'claim receipt/baseline/version', 'host launch proof',
+    'ambiguous', 'the claim is for another version', 'finished work needs no claim',
+    'never invent', 'hb task interpret']) assert.ok(playbook.toLowerCase().includes(phrase.toLowerCase()), phrase);
+});
+
+test('fresh adoption and upgrade install the router and reachable references on both actual surfaces', async () => {
+  const scratch = mkdtempSync(path.join(TEST_TMP, 'hb-router-install-'));
+  try {
+    const source = path.join(scratch, 'source'), project = path.join(scratch, 'project'), fresh = path.join(scratch, 'fresh');
+    mkdirSync(source); mkdirSync(project); mkdirSync(fresh);
+    const legacyDelivery = path.join(scratch, 'legacy-delivery');
+    cpSync(path.join(repo, 'components/delivery'), legacyDelivery, { recursive: true });
+    const legacySkill = path.join(legacyDelivery, 'skills/hb-delivery');
+    writeFileSync(path.join(legacySkill, 'SKILL.md'), '---\nname: hb-delivery\ndescription: Previous delivery layout\n---\n# Previous delivery entry\n');
+    rmSync(path.join(legacySkill, 'coverage-map.md'));
+    writeFileSync(path.join(legacySkill, 'obsolete-layout.md'), 'Previous layout only\n');
+    const manifest = (delivery, version) => ({
+      name: 'router-fixture', version, agents: ['claude', 'codex'],
+      archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: [] },
+      checks: { ok: 'node -e 0' },
+      components: {
+        core: { kind: 'plugin', source: { type: 'local', path: path.join(repo, 'components/core') } },
+        policy: { kind: 'policy', source: { type: 'local', path: path.join(repo, 'components/policy') } },
+        delivery: { kind: 'plugin', source: { type: 'local', path: delivery }, codexSkills: ['hb-delivery'] },
+      },
+    });
+    writeJson(path.join(source, 'harness.json'), manifest(path.join(repo, 'components/delivery'), '1.0.0'));
+    const candidate = await buildRelease(source, { outDir: path.join(scratch, 'candidate') });
+    install(fresh, candidate.dir);
+    writeJson(path.join(project, 'harness.json'), manifest(legacyDelivery, '0.9.0'));
+    const legacy = await buildRelease(project, { outDir: path.join(scratch, 'legacy') });
+    install(project, legacy.dir);
+    for (const surface of ['.agents/skills/hb-delivery', '.claude/skills/hb-delivery/skills/hb-delivery']) {
+      assert.match(readFileSync(path.join(project, surface, 'SKILL.md'), 'utf8'), /Previous delivery entry/);
+    }
+    writeJson(path.join(project, 'harness.json'), manifest(path.join(repo, 'components/delivery'), '0.9.0'));
+    // This packaging fixture has no executable Archon tool. Validate its actual reference graph
+    // through upgrade's validator seam; no workflow/provider qualification is claimed here.
+    const upgraded = await upgrade(project, { bump: 'patch', validate: (releaseDir) => {
+      for (const surface of ['skills/hb-delivery', 'claude/hb-delivery/skills/hb-delivery']) {
+        checkDeliveryLinks(path.join(releaseDir, surface));
+      }
+      return { ok: true, results: [{ name: 'installed guidance references', ok: true }] };
+    } });
+    assert.notEqual(readActive(project).release, legacy.id, JSON.stringify(upgraded));
+    assert.ok(!upgraded.upToDate);
+    for (const installed of [fresh, project]) {
+      for (const surface of ['.agents/skills/hb-delivery', '.claude/skills/hb-delivery/skills/hb-delivery']) {
+        const root = path.join(installed, surface);
+        checkDeliveryLinks(root);
+        for (const name of ['SKILL.md', 'backlog.md', 'board.md', 'coordinator-playbook.md', 'receipt-examples.md', 'coverage-map.md']) {
+          assert.equal(readFileSync(path.join(root, name), 'utf8'), read('components/delivery/skills/hb-delivery/' + name), surface + '/' + name);
+        }
+        assert.ok(!existsSync(path.join(root, 'obsolete-layout.md')), 'obsolete owned guidance removed');
+      }
+    }
+  } finally { rmSync(scratch, { recursive: true, force: true }); }
 });
 
 test('AC2: the documented example parses whole and round-trips byte for byte', () => {
@@ -239,11 +352,11 @@ test('AC4: the playbook and receipt examples are kept intact and their entry poi
 });
 
 test('AC4: README and guide point to the usable scratch board route', () => {
-  const readme = read('README.md');
+  const readme = read('docs/readme-reference.md');
   const guide = read('docs/guide.md');
   const section = guide.match(/### Viewing the backlog on a scratch board\n([\s\S]*?)(?=\n### )/)?.[1];
   assert.ok(section, 'guide includes the scratch board section');
-  for (const [file, text] of [['README.md', readme], ['docs/guide.md', section]]) {
+  for (const [file, text] of [['docs/readme-reference.md', readme], ['docs/guide.md', section]]) {
     assert.match(text, /hb-delivery/, `${file} names the skill`);
     assert.match(text, /Windows Git Bash/, `${file} names the Windows route`);
     for (const command of ['hb task save', 'hb task status', 'hb task show']) assert.ok(text.includes(command), `${file} names ${command}`);

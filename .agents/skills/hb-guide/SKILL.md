@@ -1,15 +1,15 @@
 ---
 name: hb-guide
-description: How to work in a project that uses the dev-harness. Covers a task's route from idea to done, this installation's release, workflows, checks, hb commands and roles, and recovery. Load it before starting work in this project, and again when a command refuses or a run blocks.
+description: How to work in a dev-harness project. Covers task delivery, release, workflows, checks, commands, roles and recovery. Load before work and after a refusal or blocked run.
 ---
 
 # Working in a dev-harness project
 
 ## Working in this project
 
-Load this skill before you start work and when a command refuses or a run blocks. If you are unsure what you know about this project's harness (after an hb update, after a lost context), run `hb start --as <you>`: it shows your role and your next step again.
+Load this skill before you start work and after a command refuses or a run blocks. After an update or lost context, `hb start --as <you>` shows your role and next step.
 
-Words: the *ledger* is the `hb/backlog` branch holding every task and its *receipts*, one record per step; a *gate* is what a stage needs before the next; a *claim* holds one task for its builder; the *PO* (product owner) approves a task as READY, its *owner* accepts the result.
+Words: the *ledger* is `hb/backlog`, holding tasks and their *receipts* (step records); a *gate* is a stage prerequisite; a *claim* holds a task for its builder; the *PO* approves READY; the *owner* accepts the result.
 
 | Role | Decides | Who may hold it |
 | --- | --- | --- |
@@ -72,9 +72,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.143`.
-- Lock fingerprint: `6b246aa3ff084c56da2d28839d097acf78d18a6b96920b9f7ae6f1b3e344838b`.
-- Builder version: `0.12.143`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.158`.
+- Lock fingerprint: `96b28e4592764ea8db2d7d46808b0628c7bd3d64ce1f3e0f7c0c26ecb2e05524`.
+- Builder version: `0.12.158`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
@@ -82,15 +82,14 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `rtk`: tool, version 1.1.0, enabled.
 - `ponytail`: plugin, version 5.3.3, enabled.
 - `egm`: plugin, version 0.1.1, enabled.
-- `ds`: skills, version d4f1ebe72e83, enabled.
 - `shunt`: plugin, version aa252eb21df5, disabled.
 - `core`: plugin, version local-8bd027758cd7, enabled.
 - `read-guard`: plugin, version local-672e9871c072, enabled.
 - `shell-guard`: plugin, version local-48ccaefb3070, disabled.
 - `policy`: policy, version local-70ef92123f39, enabled.
-- `backlog`: backlog, version local-efea240f4344, enabled.
-- `delivery`: plugin, version local-9e4fdeff2ddc, enabled.
-- `workflows`: workflows, version local-5420c94a2dad, enabled.
+- `backlog`: backlog, version local-8889fc702699, enabled.
+- `delivery`: plugin, version local-d081b9d532cd, enabled.
+- `workflows`: workflows, version local-92acbdaa72ba, enabled.
 
 ### Workflows
 

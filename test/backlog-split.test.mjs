@@ -211,3 +211,70 @@ test('split refuses an ineligible run, changed evidence, a moved parent and an u
   assert.equal(ledgerTip(p.remote), before);
   assert.equal(run(p.project, ['show', 'DH-2', '--json']).status !== 0, true);
 });
+
+
+test('split uses authorized new-task defaults after a parent-only handover without extending it or claiming new-role review', () => {
+  const p = setup(1);
+  const old = 'claude:old', current = 'codex:new';
+  refine(p.project, 'DH-1', PO, { po: old, owner: old, coordinator: old });
+  const auth = writeJsonFile(tmp(), 'handover.json', { owner: PO, delegate: current, roles: ['po', 'owner', 'coordinator'],
+    tasks: ['DH-1'], words: 'Appoint the agent for this parent only.', source: 'fixture owner instruction' });
+  task(p.project, ['handover', 'DH-1', '--authorization', auth], { as: current });
+  task(p.project, ['role-default', 'po=codex:new', 'owner=codex:new', 'coordinator=codex:new'], { as: PO });
+  const parent = task(p.project, ['show', 'DH-1', '--json']);
+  assert.deepEqual([parent.meta.po, parent.meta.owner, parent.meta.coordinator], [old, old, old]);
+  assert.deepEqual(['po', 'owner', 'coordinator'].map((role) => parent.roles[role].holder), [current, current, current]);
+  const evidence = writeRun(p.project, 'DH-1');
+  task(p.project, ['split', 'DH-1', '--run', evidence.run], { as: current });
+  for (const id of ['DH-2', 'DH-3']) {
+    const child = task(p.project, ['show', id, '--json']);
+    assert.deepEqual([child.meta.po, child.meta.owner, child.meta.coordinator], [current, current, current]);
+    assert.equal(child.meta.implementer, 'pool:agents');
+    assert.equal(child.derived.stage, 'REFINING');
+    const history = task(p.project, ['history', '--task', id, '--json']).history;
+    assert.deepEqual(history.map((r) => r.type).sort(), ['draft', 'grill', 'grill']);
+    for (const row of history) {
+      const receipt = receiptOf(p.project, row.receipt);
+      assert.notEqual(receipt.taskVersion, child.version, 'original reviewer never inspected changed role fields');
+      assert.ok(receipt.actor.id.startsWith('archon:' + evidence.run + ':'));
+    }
+    assert.ok(task(p.project, ['status', id, '--json']).gates.find((g) => g.into === 'READY').reasons.length);
+  }
+});
+
+test('split refuses atomically when only a frozen parent handover would authorize changed roles', () => {
+  const p = setup(1);
+  const old = 'claude:old', current = 'codex:new';
+  refine(p.project, 'DH-1', PO, { po: old, owner: old, coordinator: old });
+  const auth = writeJsonFile(tmp(), 'handover.json', { owner: PO, delegate: current, roles: ['po', 'owner', 'coordinator'],
+    tasks: ['DH-1'], words: 'Appoint the agent for this parent only.', source: 'fixture owner instruction' });
+  task(p.project, ['handover', 'DH-1', '--authorization', auth], { as: current });
+  const evidence = writeRun(p.project, 'DH-1');
+  const before = ledgerTip(p.remote);
+  const result = run(p.project, ['split', 'DH-1', '--run', evidence.run], { as: current });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /default|authoriz/i);
+  assert.equal(ledgerTip(p.remote), before);
+  assert.match(task(p.project, ['show', 'DH-2', '--json'], { fail: true }), /no task DH-2/);
+});
+
+
+test('split rejects retired defaults and unrelated draft owners without a partial child write', () => {
+  for (const scenario of ['retired default', 'unrelated human draft']) {
+    const p = setup(1);
+    const old = 'claude:old', current = 'codex:new';
+    refine(p.project, 'DH-1', PO, { po: old, owner: old, coordinator: old });
+    const auth = writeJsonFile(tmp(), 'handover.json', { owner: PO, delegate: current, roles: ['po', 'owner', 'coordinator'],
+      tasks: ['DH-1'], words: 'Appoint the agent for this parent only.', source: 'fixture owner instruction' });
+    task(p.project, ['handover', 'DH-1', '--authorization', auth], { as: current });
+    const d = scenario === 'retired default' ? old : current;
+    task(p.project, ['role-default', 'po=' + d, 'owner=' + d, 'coordinator=' + d], { as: PO });
+    const evidence = writeRun(p.project, 'DH-1', scenario === 'unrelated human draft' ? { owner: 'human:someone-else' } : {});
+    const before = ledgerTip(p.remote);
+    const result = run(p.project, ['split', 'DH-1', '--run', evidence.run], { as: current });
+    assert.notEqual(result.status, 0, scenario);
+    assert.match(result.stderr, /default|authoriz/i);
+    assert.equal(ledgerTip(p.remote), before, scenario);
+    assert.match(task(p.project, ['show', 'DH-2', '--json'], { fail: true }), /no task DH-2/);
+  }
+});

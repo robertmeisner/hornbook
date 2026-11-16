@@ -342,7 +342,7 @@ describe('the docs define the fields and say where text goes', () => {
   const root = path.join(import.meta.dirname, '..');
   const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
   const guide = read('docs/guide.md');
-  const readme = read('README.md');
+  const readme = read('docs/readme-reference.md');
   const skill = read('components/delivery/skills/hb-delivery/SKILL.md');
   const FIELDS = ['title', 'labels', 'dependencies', 'po', 'owner', 'coordinator', 'implementer', 'baseline', 'integration', 'environment', 'paths', 'permissions'];
   // One bullet per field, with its definition and one example in code.
@@ -358,7 +358,10 @@ describe('the docs define the fields and say where text goes', () => {
 
   test('the guide and the hb-delivery backlog section define each field with one example, and say which fields READY requires', () => {
     const fieldsPart = guide.slice(guide.search(/^### The fields of a task$/m), guide.search(/^### A task from idea to done$/m));
-    const backlog = skill.slice(skill.indexOf('## The backlog'), skill.indexOf('## Stages and what moves a task'));
+    assert.ok(skill.includes('(coordinator-playbook.md#backlog-records)'), 'entry directly routes task fields before editing');
+    const reference = read('components/delivery/skills/hb-delivery/coordinator-playbook.md');
+    const backlog = reference.split('## Backlog records\n')[1]?.split('\n## ')[0];
+    assert.ok(backlog, 'routed backlog section is present');
     for (const f of FIELDS) {
       assert.ok(defined(fieldsPart, f), `guide defines ${f} with an example`);
       assert.ok(defined(backlog, f), `hb-delivery defines ${f} with an example`);

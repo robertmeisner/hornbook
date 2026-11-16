@@ -963,11 +963,6 @@ async function checks(outDir, step = null, flag) {
     const post = step === 'post-fix' ? null : latestPostFix(outDir, list, { key, head, tree, execution, root });
     if (post) return reuse(post, 'post-fix');
   }
-  let baseline = null;
-  if (tiers) {
-    const releaseStop = stoppable();
-    try { baseline = await baselineEvidence(root, tiers, release, seconds, process.env, checkSetup); } finally { releaseStop(); }
-  }
   console.log(`checks key ${key ?? 'none'}`);
   // Time budgets only report; they never change an exit code or the key. test-budget.json is not in the key.
   console.log(`check limit ${seconds} s`);
@@ -977,7 +972,6 @@ async function checks(outDir, step = null, flag) {
   const env = { ...process.env, ...(timed && { NODE_OPTIONS: [process.env.NODE_OPTIONS, flags].filter(Boolean).join(' ') }) };
   const results = [];
   const stopHandlers = stoppable();
-  if (baseline?.reason) console.log(`baseline evidence unavailable: ${baseline.reason}`);
   if (checkSetup) {
     const t = performance.now();
     const res = await runCheck('check-setup', checkSetup, process.env, seconds);
@@ -1041,7 +1035,11 @@ async function checks(outDir, step = null, flag) {
     // The remaining checks would meet the same cause, and a rerun to classify the failure would too.
     if (stop) { blockedBy = { step, check: name, ...stop, head, tree, log }; break; }
   }
-  if (tiers && step !== 'implement' && !blockedBy && results.some((r) => r.exitCode !== 0)) await classify(root, tiers, baseline, results, seconds, env);
+  if (tiers && step !== 'implement' && !blockedBy && results.some((r) => r.exitCode !== 0)) {
+    const baseline = await baselineEvidence(root, tiers, release, seconds, process.env, checkSetup);
+    if (baseline.reason) console.log(`baseline evidence unavailable: ${baseline.reason}`);
+    await classify(root, tiers, baseline, results, seconds, env);
+  }
   stopHandlers();
   fs.writeFileSync(file, JSON.stringify(results, null, 2));
   if (blockedBy) {
@@ -1656,7 +1654,7 @@ async function loadTask(outDir, args) {
   const task = JSON.parse(res.stdout);
   // A proposal must keep the task's po, so a task without one can never settle: stop before any model step. The owner
   // may still be unnamed (acceptance waits for it, not the groom); the proposal keeps the field as it is.
-  if (!task.meta?.po) die(`${id} has no product owner yet, and a groom proposal must keep the one it has; hb task next-step ${id} names who fills its role fields, then run again`);
+  if (!task.meta?.po) die(`${id} has no product owner yet, and a groom proposal must keep the one it has. No model step started. Its product owner (by default the agent that set the harness up) sets po in this task's file and saves it under its own name: hb task save ${id} --as <the product owner>. If the product owner is a person, they save it as themselves; an agent uses its own assigned role and actor. If authority is missing, ask the authorized role holder or the person who must supply it; never appoint yourself or act as that person. This per-task repair needs no change to role defaults. An unnamed owner does not block grooming; acceptance still needs an owner in force through the existing onboarding rules. hb task next-step ${id} shows the existing role recovery. Then run again`);
   console.log(`${id} version ${task.version.slice(0, 12)} at ledger ${task.ledger.slice(0, 12)}`);
   carryOpenFindings(outDir, task);
 }

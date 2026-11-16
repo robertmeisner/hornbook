@@ -117,12 +117,21 @@ describe('hb run delivers a passing harness-task run to its task branch', () => 
     const base = origin();
     // #1, #2: fast-forward from the batch baseline.
     const one = runCase();
+    const dropped = [
+      { receipt: 'receipts/DH-2/missing.json', finding: 'A' },
+      { receipt: 'receipts/DH-2/other.json', finding: 'B' },
+    ];
+    const reviewFile = path.join(one.art, 'reviews/1.json');
+    const review = JSON.parse(fs.readFileSync(reviewFile, 'utf8'));
+    review.coverage = dropped.map((entry) => ({ ...entry, result: 'resolved' }));
+    fs.writeFileSync(reviewFile, JSON.stringify(review));
     const launch1 = hb('harness-task', '--task', 'DH-1', '--as', 'codex:w1');
     assert.equal(launch1.status, 0, launch1.stderr);
     assert.equal(launch1.out.run, one.run);
     const r1 = hb('--check', one.run, '--as', 'codex:w1');
     assert.equal(r1.status, 0, r1.stderr);
     assert.equal(r1.out.verdict, 'passed');
+    assert.deepEqual(r1.out.recorded.droppedCoverage, dropped);
     assert.equal(origin(), one.head);
     const delivered = { branch: 'hb/task/DH-1', from: base, to: one.head, outcome: 'pushed' };
     assert.deepEqual(r1.out.recorded.delivery, delivered);
@@ -138,6 +147,7 @@ describe('hb run delivers a passing harness-task run to its task branch', () => 
     assert.equal(launch2.out.run, two.run);
     const r2 = hb('--check', two.run, '--as', 'codex:w1');
     assert.equal(r2.status, 0, r2.stderr);
+    assert.equal(r2.out.recorded.droppedCoverage, undefined);
     assert.deepEqual(r2.out.recorded.delivery, { branch: 'hb/task/DH-1', from: one.head, to: one.head, outcome: 'unchanged' });
     assert.equal(receipts(two.run).find((r) => r.type === 'run').delivery.outcome, 'unchanged');
     const originalReceipt = receipts(two.run).find((r) => r.type === 'run');

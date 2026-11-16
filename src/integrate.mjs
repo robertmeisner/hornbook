@@ -173,12 +173,12 @@ const freshRead = (project, args, fail) => {
 const throwRefusal = (code, message) => { throw new Refusal(code, message); };
 
 export const checksOf = (project, release) => readJson(path.join(releasePath(project, release), 'archon/harness/.shared/checks.json'), {});
-const setupOf = (project, release) => {
+export const setupOf = (project, release) => {
   const file = path.join(releasePath(project, release), 'archon/harness/.shared/check-setup.json');
   if (!fs.existsSync(file)) return null;
   try { return JSON.parse(fs.readFileSync(file, 'utf8')) ?? false; } catch { return false; }
 };
-const validSetup = (v) => v === null || (Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'string' && x.trim()));
+export const validSetup = (v) => v === null || (Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'string' && x.trim()));
 
 // The run message Archon records for a launch; gate.mjs parses the same shape. The optional suffix is percent-encoded,
 // so the field stays one token. The launch actor is in it, so the run itself says who launched it, whatever the
@@ -391,12 +391,14 @@ export function checkExecution(project, release) {
 export const hostCheckRecord = (fields) => ({
   name: fields.name, command: fields.command, candidate: fields.candidate, exitCode: fields.exitCode,
   durationMs: fields.durationMs, loadAverage: fields.loadAverage, outputSha256: fields.outputSha256,
-  output: fields.output, execution: fields.execution,
+  output: fields.output, execution: fields.execution, ...(fields.setup && { setup: fields.setup }),
 });
 
 function sourceChecks(project, j, candidate) {
   if (!j.fastLaneDigest) return null;
   try {
+    // Source-run records have no retained host setup proof; run fresh when one is required.
+    if (j.checkSetup) return null;
     const release = releasePath(project, j.release);
     const shared = path.join(release, 'archon/harness/.shared');
     const tiersFile = path.join(shared, 'check-tiers.json');
@@ -465,15 +467,42 @@ export function runHostCheck(command, { cwd, project, run, env = process.env }) 
   return { exitCode: status, durationMs, loadAverage, outputSha256: sha256(bytes), output: bytes.toString('utf8'), outputBytes: bytes };
 }
 
+// The existing bounded setup supervisor, also used by lane checks. Raw output travels with the check records.
+export function keptHostSetup(project, run, { command, cwd, candidate, execution }) {
+  const t = performance.now(), folder = path.join(dir(project), 'host-checks', run);
+  fs.mkdirSync(folder, { recursive: true });
+  const id = randomBytes(16).toString('hex'), resultFile = path.join(path.dirname(cwd), `setup-${id}.json`);
+  const ms = Math.max(1, Math.min(0x7fffffff, Math.ceil(execution.limitSeconds * 1000)));
+  const res = runTimed(process.execPath, [path.join(import.meta.dirname, 'setup-supervisor.mjs'), resultFile, String(ms), ...command], { cwd, encoding: 'utf8', maxBuffer: 1 << 28 });
+  const result = readJson(resultFile, null), output = `.harness/integration/host-checks/${run}/${id}.log`;
+  const bytes = Buffer.from(`${res.stdout ?? ''}${res.stderr ?? ''}`);
+  fs.writeFileSync(path.join(project, output), bytes, { flag: 'wx' });
+  const setup = { command, candidate, execution, exitCode: res.error ? 1 : result?.status ?? 1, timedOut: result?.timedOut === true, cleanupConfirmed: result?.cleanupConfirmed === true, durationMs: Math.round(performance.now() - t), output, outputSha256: sha256(bytes) };
+  fs.writeFileSync(path.join(folder, `${id}.json`), `${JSON.stringify(setup, null, 2)}\n`, { flag: 'wx' });
+  if (setup.cleanupConfirmed) fs.rmSync(resultFile, { force: true });
+  return setup;
+}
+
+// The supervisor decides command timeout; outer duration includes startup and evidence I/O.
+export function keptSetup(project, run, setup, { command, candidate, execution }) {
+  if (command === null) return !setup;
+  if (!validSetup(command) || !setup || JSON.stringify(setup.command) !== JSON.stringify(command)
+    || setup.candidate !== candidate || JSON.stringify(setup.execution) !== JSON.stringify(execution)
+    || setup.exitCode !== 0 || setup.timedOut || setup.cleanupConfirmed !== true
+    || !Number.isFinite(setup.durationMs) || setup.durationMs < 0
+    || typeof setup.output !== 'string' || !new RegExp(`^\\.harness/integration/host-checks/${run}/[0-9a-f]{32}\\.log$`).test(setup.output)) return false;
+  try { return sha256(fs.readFileSync(path.join(project, setup.output))) === setup.outputSha256; } catch { return false; }
+}
+
 // One host check run in `cwd` and kept: its raw output and its record are written under host-checks/<run>.
-export function keptHostCheck(project, run, { name, command, cwd, candidate, execution }) {
+export function keptHostCheck(project, run, { name, command, cwd, candidate, execution, setup }) {
   const { exitCode, durationMs, loadAverage, outputSha256, outputBytes } = runHostCheck(command, { cwd, project, run });
   const folder = path.join(dir(project), 'host-checks', run);
   fs.mkdirSync(folder, { recursive: true });
   const id = randomBytes(16).toString('hex');
   const output = `.harness/integration/host-checks/${run}/${id}.log`;
   fs.writeFileSync(path.join(project, output), outputBytes, { flag: 'wx' });
-  const record = hostCheckRecord({ name, command, candidate, execution, exitCode, durationMs, loadAverage, outputSha256, output });
+  const record = hostCheckRecord({ name, command, candidate, execution, exitCode, durationMs, loadAverage, outputSha256, output, setup });
   fs.writeFileSync(path.join(folder, `${id}.json`), `${JSON.stringify(record, null, 2)}\n`, { flag: 'wx' });
   return record;
 }
@@ -486,7 +515,10 @@ export function keptPass(project, run, records, { checks, candidate, release, ex
   const list = Object.entries(checks ?? {});
   if (!list.length || !execution || !Array.isArray(records) || records.length !== list.length) return false;
   if (JSON.stringify(checksOf(project, release)) !== JSON.stringify(checks)) return false;
+  const command = setupOf(project, release);
+  if (!validSetup(command)) return false;
   return records.every((c, i) => {
+    if (!keptSetup(project, run, c?.setup, { command, candidate, execution })) return false;
     if (c?.name !== list[i][0] || c.command !== list[i][1] || c.candidate !== candidate || c.exitCode !== 0 || JSON.stringify(c.execution) !== JSON.stringify(execution)) return false;
     if (typeof c.output !== 'string' || !new RegExp(`^\\.harness/integration/host-checks/${run}/[0-9a-f]{32}\\.log$`).test(c.output)) return false;
     try { return sha256(fs.readFileSync(path.join(project, c.output))) === c.outputSha256; } catch { return false; }
@@ -506,22 +538,13 @@ function hostChecks(project, at, candidate) {
   let cleanupConfirmed = true;
   try {
     if (j.checkSetup) {
-      const t = performance.now();
-      const shared = path.join(releasePath(project, j.release), 'archon/harness/.shared');
-      const limit = readJson(path.join(shared, 'check-limit.json'), null)?.seconds ?? checkLimitSeconds({ testBudget: readJson(path.join(shared, 'test-budget.json'), {}) });
-      if (!(typeof limit === 'number' && Number.isFinite(limit) && limit > 0)) refuse('no-checks', `release ${j.release} has an invalid check limit`, at);
-      const resultFile = path.join(path.dirname(wt), 'setup-result.json');
-      // shortcut: limits above the timer maximum are capped, upgrade if longer setups are needed.
-      const ms = Math.max(1, Math.min(0x7fffffff, Math.ceil(limit * 1000)));
       cleanupConfirmed = false;
-      const res = runTimed(process.execPath, [path.join(import.meta.dirname, 'setup-supervisor.mjs'), resultFile, String(ms), ...j.checkSetup], { cwd: wt, encoding: 'utf8', maxBuffer: 1 << 28 });
-      const result = readJson(resultFile, null);
-      cleanupConfirmed = result?.cleanupConfirmed === true;
-      j.hostSetup = { command: j.checkSetup, exitCode: res.error ? 1 : result?.status ?? 1, durationMs: Math.round(performance.now() - t), outputSha256: sha256(`${res.stdout ?? ''}${res.stderr ?? ''}`), ...(result?.timedOut && { timedOut: true }) };
+      j.hostSetup = keptHostSetup(project, j.run, { command: j.checkSetup, cwd: wt, candidate, execution });
+      cleanupConfirmed = j.hostSetup.cleanupConfirmed;
       save(at.file, j);
-      if (!cleanupConfirmed || j.hostSetup.exitCode !== 0) refuse('check-failed', `setup ${j.checkSetup.join(' ')} exited ${j.hostSetup.exitCode}${j.hostSetup.timedOut ? ` (timed out after ${limit} s)` : ''}${cleanupConfirmed ? '' : `; process cleanup unconfirmed, worktree retained at ${wt}`}`, at);
+      if (!cleanupConfirmed || j.hostSetup.exitCode !== 0 || j.hostSetup.timedOut) refuse('check-failed', `setup ${j.checkSetup.join(' ')} exited ${j.hostSetup.exitCode}${j.hostSetup.timedOut ? ' (timed out)' : ''}${cleanupConfirmed ? '' : `; process cleanup unconfirmed, worktree retained at ${wt}`}`, at);
     }
-    return Object.entries(j.checks).map(([name, command]) => keptHostCheck(project, j.run, { name, command, cwd: wt, candidate, execution }));
+    return Object.entries(j.checks).map(([name, command]) => keptHostCheck(project, j.run, { name, command, cwd: wt, candidate, execution, setup: j.hostSetup }));
   } finally {
     if (cleanupConfirmed) {
       git(project, 'worktree', 'remove', '--force', wt);

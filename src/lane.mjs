@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { actorOf, fetchBranch, taskScript } from './archon.mjs';
-import { checkExecution, checksOf, keptHostCheck, keptPass, lockDir, mergeSuffix, openIntegration, permission, push, targetLock, withLock } from './integrate.mjs';
+import { checkExecution, checksOf, setupOf, validSetup, keptHostSetup, keptHostCheck, keptPass, lockDir, mergeSuffix, openIntegration, permission, push, targetLock, withLock } from './integrate.mjs';
 import { readActive } from './project.mjs';
 import { exists, git, readJson, writeJsonAtomic } from './util.mjs';
 import { composedLines, wordMergeFile } from './wordmerge.mjs';
@@ -295,6 +295,8 @@ export function laneCheck(project) {
       const checks = checksOf(project, release);
       const list = Object.entries(checks);
       if (!list.length || list.some(([, c]) => typeof c !== 'string' || !c.trim())) throw new Error(`release ${release} configures no checks, or an empty one; the lane has nothing to run`);
+      const checkSetup = setupOf(project, release);
+      if (!validSetup(checkSetup)) throw new Error(`release ${release} has malformed checkSetup`);
       const execution = checkExecution(project, release);
       if (!execution) throw new Error(`release ${release} has no valid check limit`);
       const candidate = steps.at(-1).merge;
@@ -308,12 +310,19 @@ export function laneCheck(project) {
       }
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-lane-check-')), wt = path.join(dir, 'wt');
       const records = [];
-      let failure = null, added = false;
+      let failure = null, added = false, setup = null, cleanupConfirmed = true;
       try {
         out(project, 'worktree', 'add', '-q', '--detach', wt, candidate);
         added = true;
-        for (const [name, command] of list) {
-          const r = keptHostCheck(project, lane.id, { name, command, cwd: wt, candidate, execution });
+        if (checkSetup) {
+          cleanupConfirmed = false;
+          setup = keptHostSetup(project, lane.id, { command: checkSetup, cwd: wt, candidate, execution });
+          cleanupConfirmed = setup.cleanupConfirmed;
+          lines.push(`setup: exit ${setup.exitCode} in ${Math.round(setup.durationMs / 1000)} s; output ${setup.output}${setup.timedOut ? ' (timed out)' : ''}`);
+          if (setup.exitCode !== 0 || setup.timedOut || !cleanupConfirmed) failure = fs.readFileSync(path.join(project, setup.output), 'utf8');
+        }
+        for (const [name, command] of failure === null ? list : []) {
+          const r = keptHostCheck(project, lane.id, { name, command, cwd: wt, candidate, execution, setup });
           records.push(r);
           lines.push(`${name}: exit ${r.exitCode} in ${Math.round(r.durationMs / 1000)} s; output ${r.output}`);
           if (r.exitCode !== 0) {
@@ -323,12 +332,13 @@ export function laneCheck(project) {
           }
         }
       } finally {
-        const removed = added ? git(project, 'worktree', 'remove', '--force', wt) : { ok: true };
-        fs.rmSync(dir, { recursive: true, force: true });
-        if (!removed.ok) lines.push(`the check worktree ${wt} could not be removed (${removed.stderr.trim()}); git worktree prune clears its record`);
+        const removed = added && cleanupConfirmed ? git(project, 'worktree', 'remove', '--force', wt) : { ok: !added };
+        if (removed.ok) fs.rmSync(dir, { recursive: true, force: true });
+        if (!cleanupConfirmed) lines.push(`setup process cleanup unconfirmed; worktree retained at ${wt}`);
+        else if (!removed.ok) lines.push(`the check worktree ${wt} could not be removed (${removed.stderr.trim()}); git worktree prune clears its record`);
       }
       // onOrigin: the checked commit is on origin, so a failure there cannot be split away (laneStatus reads it without a fetch).
-      lane.result = { head: candidate, release, checks, records, at: now(), onOrigin: k > 0 };
+      lane.result = { head: candidate, release, checks, checkSetup, setup, records, at: now(), onOrigin: k > 0 };
       save(project, lane);
       const ok = records.length === list.length && records.every((r) => r.exitCode === 0);
       // The suspects: tasks whose own merged patch touches a file the failing output names.

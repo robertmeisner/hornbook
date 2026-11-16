@@ -104,14 +104,15 @@ test('the built groom prompts read split-state.json and bind its fixed value', a
 });
 
 test('the rules, the handoff and the documents carry the fixed exception and the no-handoff rule', () => {
+  assert.match(fs.readFileSync(path.join(repoRoot, 'components/delivery/skills/hb-delivery/SKILL.md'), 'utf8'), /coordinator-playbook\.md#refine-and-ready/);
   const read = (f) => fs.readFileSync(path.join(repoRoot, f), 'utf8').replace(/\s+/g, ' ');
-  for (const f of ['AGENTS.md', 'docs/readme-reference.md', 'docs/guide.md', 'docs/workflows.md', 'components/workflows/.shared/task-fields.md', 'components/delivery/skills/hb-delivery/SKILL.md', 'components/delivery/skills/hb-delivery/backlog.md']) {
+  for (const f of ['AGENTS.md', 'docs/readme-reference.md', 'docs/guide.md', 'docs/workflows.md', 'components/workflows/.shared/task-fields.md', 'components/delivery/skills/hb-delivery/coordinator-playbook.md', 'components/delivery/skills/hb-delivery/backlog.md']) {
     const text = read(f);
     assert.match(text, /fixed/, f);
     assert.match(text, /never split/, f);
     assert.match(text, /never turned into children/, f);
   }
-  for (const f of ['AGENTS.md', 'docs/readme-reference.md', 'docs/guide.md', 'docs/workflows.md', 'components/delivery/skills/hb-delivery/SKILL.md', 'components/delivery/skills/hb-delivery/backlog.md']) {
+  for (const f of ['AGENTS.md', 'docs/readme-reference.md', 'docs/guide.md', 'docs/workflows.md', 'components/delivery/skills/hb-delivery/coordinator-playbook.md', 'components/delivery/skills/hb-delivery/backlog.md']) {
     assert.match(read(f), /SPLIT-FIXED/, f);
   }
 });

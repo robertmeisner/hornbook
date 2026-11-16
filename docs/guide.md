@@ -837,6 +837,8 @@ If the recheck workflow is broken, record that in the task and fix the workflow 
 
 ### Which workflow for which job
 
+The installed `hb-delivery` entry is a router capped at 8,000 UTF-8 bytes. Before acting, read its linked section for roles, task maintenance, delivery, independent review, acceptance, safety or refusal/blocked/stale recovery. Complete rules remain in installed references; `coverage-map.md` accounts for the former entry. Bounded nodes/subagents do their assignment once, without coordinator startup or nested delivery. Codex uses `.agents/skills/hb-delivery/coordinator-playbook.md`; Claude uses `.claude/skills/hb-delivery/skills/hb-delivery/coordinator-playbook.md`. Fresh adoption and upgrade install the same references on both surfaces. Byte reduction is not performance evidence.
+
 Work goes through hb and the installed workflows. A step is done by hand only in an emergency, when the harness cannot do it: a named refusal the task itself must fix, a missing workflow, or a provider or tool outage. Before hand work, record the block with `hb task lesson <text> --task <id>`.
 
 Outside a workflow node, do project work with the installed workflow that fits it. Each folder in `.archon/workflows/harness/` is one, except `.shared`.

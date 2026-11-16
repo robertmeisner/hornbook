@@ -75,8 +75,10 @@ test('the policy, hb-delivery and the agent guide point at the skill once and do
   assert.equal(read('components/policy/policy.md').split('\n').filter((l) => l === line).length, 1);
   const delivery = read('components/delivery/skills/hb-delivery/SKILL.md');
   // Once in "Start of a session", once in the role table's list of required skills.
-  assert.equal(delivery.split('hb-coordinator').length - 1, 2);
-  const start = delivery.split('## Start of a session')[1].split('\n## ')[0];
+  assert.equal(delivery.split('hb-coordinator').length - 1, 1);
+  assert.ok(delivery.includes('(coordinator-playbook.md#coordinator-session)'));
+  const playbook = read('components/delivery/skills/hb-delivery/coordinator-playbook.md');
+  const start = playbook.split('## Coordinator session')[1].split('\n## ')[0];
   assert.match(start, /A coordinating session also loads the `hb-coordinator` skill/);
   assert.match(read('docs/agent-guide.md'), /`hb-coordinator` for the coordinator's duties/);
   for (const f of ['docs/guide.md', 'docs/readme-reference.md']) assert.match(read(f), /`hb-coordinator` skill/, f);

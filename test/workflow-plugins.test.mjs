@@ -153,20 +153,30 @@ test('a listed id that is unknown or not a plugin component fails the build and 
   await assert.rejects(build(project({ list: 'read-guard' })), /workflowPlugins must be an array/);
 });
 
+// lockProject resolves every component, so the remote ones are removed and the skills they supply come from a local fixture.
+const make = (own = {}, drop = {}) => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-wp-default-'));
+  writeJson(path.join(dir, 'harness.json'), {
+    name: 'wp-default', version: '1.0.0', extends: 'hb:default', ...own,
+    components: { archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, workflows: { shared: {} }, 'fixture-skills': SKILLS, ...drop },
+  });
+  return dir;
+};
+
 test('the shipped default profile lists read-guard, and a project can opt out', async () => {
-  // lockProject resolves every component, so the remote ones are removed and the skills they supply come from a local fixture.
-  const make = (own = {}) => {
-    const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-wp-default-'));
-    writeJson(path.join(dir, 'harness.json'), {
-      name: 'wp-default', version: '1.0.0', extends: 'hb:default', ...own,
-      components: { archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, workflows: { shared: {} }, 'fixture-skills': SKILLS },
-    });
-    return dir;
-  };
   const rel = await build(make());
   assert.deepEqual(released(rel).archon.workflowPlugins, ['read-guard']);
   assert.ok(released(rel).plugins.some((p) => p.id === 'read-guard'), 'read-guard is built and listed by default');
   assert.deepEqual(released(await build(make({ archon: { workflowPlugins: [] } }))).archon.workflowPlugins, []);
+});
+
+test('an inherited default list never breaks a project that removed read-guard; its own list stays strict', async () => {
+  // The inherited id is dropped, as if the default had listed nothing.
+  const rel = await build(make({}, { 'read-guard': null }));
+  assert.deepEqual(released(rel).archon.workflowPlugins, []);
+  assert.ok(!released(rel).plugins.some((p) => p.id === 'read-guard'));
+  // A list the project writes itself is still checked, so a typo or a removed plugin is named.
+  await assert.rejects(build(make({ archon: { workflowPlugins: ['read-guard'] } }, { 'read-guard': null })), /"read-guard" is not a component of kind plugin/);
 });
 
 // --- hb doctor ---

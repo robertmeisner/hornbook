@@ -33,7 +33,7 @@ function fixture({ list = ['read-guard'], provider = 'claude' } = {}) {
     '#!' + process.execPath,
     "import fs from 'node:fs';",
     'const args = process.argv.slice(2);',
-    'fs.appendFileSync(process.env.PLUGIN_CALLS, JSON.stringify({args,cwd:process.cwd(),config:process.env.CLAUDE_CONFIG_DIR,routing:process.env.ANTHROPIC_BASE_URL}) + "\\n");',
+    'fs.appendFileSync(process.env.PLUGIN_CALLS, JSON.stringify({args,cwd:process.cwd(),config:process.env.CLAUDE_CONFIG_DIR,hasConfig:"CLAUDE_CONFIG_DIR" in process.env,routing:process.env.ANTHROPIC_BASE_URL}) + "\\n");',
     "process.stdout.write(args[0] === 'auth' ? '{\"loggedIn\":true}' : fs.readFileSync(process.env.PLUGIN_RESPONSE, 'utf8'));",
   ].join('\n'));
   if (process.platform === 'win32') writeFile(path.join(bin, 'claude.cmd'), '@"' + process.execPath + '" "' + script + '" %*\r\n');
@@ -82,6 +82,27 @@ test('missing and disabled plugins refuse with one useful coded message in the a
     assert.equal(call.config, f.config);
     assert.equal(call.routing, undefined);
   }
+});
+
+test('the default and an ambient Claude folder leave the run environment as it is; only a named folder is added and printed', () => {
+  const f = fixture();
+  f.push();
+  writeJson(f.response, []);
+  const ambient = path.join(f.root, 'ambient');
+  fs.mkdirSync(ambient);
+  const base = { ...f.env };
+  delete base.HB_CLAUDE_CONFIG_DIR;
+  delete base.CLAUDE_CONFIG_DIR;
+  const message = (env) => { try { preflightRun(f.project, 'demo', '', { env }); } catch (err) { assert.equal(err.refusal, 'workflow-plugins'); return err.message; } throw new Error('no refusal'); };
+  const fix = message(base);
+  // Default folder: the list command gets the run's environment unchanged, so it carries no CLAUDE_CONFIG_DIR and the Anthropic routing stays.
+  assert.ok(fix.includes('read-guard@skills-dir') && fix.includes('Commit') && fix.includes('archon.workflowPlugins'));
+  assert.ok(!fix.includes('CLAUDE_CONFIG_DIR'), fix);
+  // An ambient folder is the person's own: kept as they set it, and named in the fix.
+  assert.ok(message({ ...base, CLAUDE_CONFIG_DIR: ambient }).includes('CLAUDE_CONFIG_DIR=' + ambient));
+  const [first, second] = f.readCalls();
+  assert.deepEqual([first.hasConfig, first.config, first.routing], [false, undefined, 'https://invalid.test']);
+  assert.deepEqual([second.hasConfig, second.config, second.routing], [true, ambient, 'https://invalid.test']);
 });
 
 test('uncommitted and unpushed folders refuse against the actual base; pushed files pass', () => {

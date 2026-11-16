@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { claudeConfig, claudeEnv, shellFolder } from './claude-config.mjs';
+import { claudeConfig, claudeEnv, namedFolder, shellFolder } from './claude-config.mjs';
 import { git, run } from './util.mjs';
 
 const listPlugins = (cwd, env) => run('claude', ['plugin', 'list', '--json'], { cwd, env, allowFail: true });
@@ -10,13 +10,15 @@ export function workflowPluginsProblem(project, release, steps, { base, noWorktr
   const ids = release.archon?.workflowPlugins;
   if (!Array.isArray(ids) || !ids.length || !steps.some((step) => step.provider === 'claude')) return null;
   const config = claudeConfig(release.archon, env);
+  // The environment the run gets, unchanged: claudeEnv sets CLAUDE_CONFIG_DIR only for a folder hb chose, and an ambient or default folder stays as it is.
   const chosen = claudeEnv(config, env).env;
+  const named = namedFolder(config);
   const common = git(project, 'rev-parse', '--path-format=absolute', '--git-common-dir');
   const checkout = common.ok ? path.dirname(common.stdout.trim()) : project;
   const problems = [];
   let rows;
   try {
-    const result = list(checkout, { ...chosen, ...(config && { CLAUDE_CONFIG_DIR: config.dir }) });
+    const result = list(checkout, chosen);
     if (!result.ok) throw new Error(result.error?.message || result.stderr?.trim() || 'command exited ' + result.status);
     try { rows = JSON.parse(result.stdout); } catch { throw new Error('output is not JSON'); }
     if (!Array.isArray(rows)) throw new Error('output is not an array');
@@ -40,7 +42,7 @@ export function workflowPluginsProblem(project, release, steps, { base, noWorktr
   const folders = ids.map((id) => release.plugins?.find((entry) => entry.id === id)?.dir).filter(Boolean);
   return 'Workflow plugins are not ready: ' + problems.join('; ') + '. Claude config folder: ' + (config?.dir ?? 'default') + '. '
     + 'Accept Claude Code workspace trust once in the main checkout ' + JSON.stringify(checkout) + ' under this folder: start '
-    + (config ? 'CLAUDE_CONFIG_DIR=' + shellFolder(config.dir) + ' ' : '') + 'claude there and accept its trust dialog. '
+    + (named ? 'CLAUDE_CONFIG_DIR=' + shellFolder(named) + ' ' : '') + 'claude there and accept its trust dialog. '
     + 'Commit and push ' + folders.map((dir) => '.claude/skills/' + dir + '/').join(', ') + ' to the run base branch ' + JSON.stringify(base || '(none; choose a branch)') + '. '
     + 'Or opt out with archon.workflowPlugins: []. Nothing launched.';
 }

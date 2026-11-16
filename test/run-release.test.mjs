@@ -1,3 +1,6 @@
+import { GROOM_SURFACE_PROOF_COMMAND } from '../src/groom-proof-command.mjs';
+import { builderIdentity, builderRoot } from '../src/identity.mjs';
+import { hostPath, importHost } from '../src/host.mjs';
 // A run is checked against the release it started on (its provenance.json), not the active one.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -23,7 +26,7 @@ function makeRelease(id, { gates, rule, checks, model }) {
   const files = {
     'claude/hb-x/SKILL.md': 'hb-x\n',
     'archon/harness/flow.yaml': 'flow\n',
-    'archon/harness/harness-groom/harness-groom.yaml': '  - id: final-gate\n    bash: |\n      node .archon/workflows/harness/.shared/gate.mjs groom-surface-proof \"$ARTIFACTS_DIR\" \"$WORKFLOW_ID\" test digest\n',
+    'archon/harness/harness-groom/harness-groom.yaml': `  - id: final-gate\n    bash: |\n      ${GROOM_SURFACE_PROOF_COMMAND}\n`,
     'archon/harness/.shared/checks.json': JSON.stringify({ commands: [checks] }),
     'bin/task.mjs': 'task\n',
     'rules/r/rule.md': rule,
@@ -33,7 +36,7 @@ function makeRelease(id, { gates, rule, checks, model }) {
   for (const [f, text] of Object.entries(files)) writeFile(path.join(dir, f), text);
   const skill = { surfaces: ['agents'], reuse: true };
   writeJson(path.join(dir, 'release.json'), {
-    id, content: treeHash(dir), agents: ['claude'], tools: { archon: tool }, skills: { shared: skill, copied: skill },
+    id, builder: builderIdentity(), content: treeHash(dir), agents: ['claude'], tools: { archon: tool }, skills: { shared: skill, copied: skill },
     gates: { gated: gates, 'harness-groom': ['done', 'final-gate'] }, archon: { models: { gated: { done: model } } },
   });
   return dir;
@@ -49,6 +52,7 @@ function userSkills(copied = 'my copied\n') {
 
 before(() => {
   process.env.HB_HOME = path.join(TEST_TMP, 'home');
+  importHost(builderRoot, builderIdentity());
   const srcA = makeRelease(A, { gates: ['done'], rule: 'rule a\n', checks: 'npm test', model: { provider: 'claude', model: 'opus' } });
   const srcB = makeRelease(B, { gates: ['done', 'other'], rule: 'rule b\n', checks: 'npm run all', model: { provider: 'codex', model: 'x' } });
   userSkills();
@@ -98,7 +102,7 @@ function world({ provenance = { release: A } } = {}) {
     }
   };
   const lastRun = () => JSON.parse(fs.readFileSync(path.join(p, '.harness/runs.jsonl'), 'utf8').trim().split('\n').at(-1));
-  return { p, wt, artifacts, verify, lastRun, runId };
+  return { root, p, wt, artifacts, verify, lastRun, runId };
 }
 
 const bound = (provider, model) => ({ nodeId: 'done', state: 'completed', execution: { binding: { provider, model: { requested: model } } } });
@@ -208,6 +212,22 @@ test('a run with no provenance.json is checked against the active release', () =
 
 const digest = (s) => createHash('sha256').update(s).digest('hex');
 
+function groomArchive(w) {
+  const root = path.join(w.root, 'workflow-source/runs', w.runId);
+  const rel = 'project/.archon/workflows/harness/harness-groom/harness-groom.yaml';
+  const yaml = fs.readFileSync(path.join(releasePath(w.p, A), 'archon/harness/harness-groom/harness-groom.yaml'));
+  writeFile(path.join(root, rel), yaml);
+  const meta = { version: 1, root, origin: w.p, captured_at: 'now', digest: digest(rel + '\0' + digest(yaml) + '\n'),
+    file_count: 1, byte_count: yaml.length, source_config: { load_default_workflows: true, load_default_commands: true } };
+  writeJson(path.join(root, 'manifest.json'), { ...meta, engine_version: '0.14.0', workflow_name: 'harness-groom' });
+  return { workflow_source: meta, dispatch: { source: 'project', pack: 'harness' } };
+}
+function groomNode(w, output) {
+  return { nodeId: 'final-gate', state: 'completed', outputPreview: output, execution: { runId: w.runId,
+    path: 'final-gate', invocation: { checkoutStart: { kind: 'git', commit: baseline,
+      tree: sh(w.p, 'rev-parse', `${baseline}^{tree}`), worktree: { status: 'clean' } } } } };
+}
+
 function missingGroom() {
   const w = world();
   const provenance = { run: w.runId, workflow: 'harness-groom', release: A, baseline };
@@ -219,8 +239,9 @@ function missingGroom() {
     ledgerSha256: digest(JSON.stringify(ledger)), provenanceSha256: digest(fs.readFileSync(provenancePath)) };
   const file = path.join(w.artifacts, 'groom-surface-proof.json');
   writeJson(file, proof);
-  const node = () => ({ nodeId: 'final-gate', state: 'completed', outputPreview: `groom surface proof ${digest(fs.readFileSync(file))}` });
-  const check = (overrides = {}) => w.verify({ id: w.runId, workflow_name: 'harness-groom', ...overrides, nodes: overrides.nodes ?? [done, node()] }, 'harness-groom');
+  const metadata = groomArchive(w);
+  const node = () => groomNode(w, `groom surface proof ${digest(fs.readFileSync(file))}`);
+  const check = (overrides = {}) => w.verify({ id: w.runId, workflow_name: 'harness-groom', metadata, ...overrides, nodes: overrides.nodes ?? [done, node()] }, 'harness-groom');
   sh(w.p, 'worktree', 'remove', w.wt);
   return { ...w, proof, file, node, check };
 }
@@ -254,23 +275,71 @@ test('missing groom checkout fails closed for tampered or untrusted surface proo
   }
 });
 
+test('missing groom refuses altered native workflow capture and execution identity', () => {
+  for (const defect of ['archive-bytes', 'launch-graph', 'missing-source', 'wrong-run', 'wrong-tree', 'dirty-sample']) {
+    const w = missingGroom();
+    const metadata = groomArchive(w);
+    const archive = path.join(metadata.workflow_source.root, 'project/.archon/workflows/harness/harness-groom/harness-groom.yaml');
+    const node = w.node();
+    if (defect === 'archive-bytes' || defect === 'launch-graph') {
+      fs.appendFileSync(archive, '# modified before launch\n');
+      if (defect === 'launch-graph') {
+        const bytes = fs.readFileSync(archive);
+        const rel = 'project/.archon/workflows/harness/harness-groom/harness-groom.yaml';
+        metadata.workflow_source.digest = digest(rel + '\0' + digest(bytes) + '\n');
+        metadata.workflow_source.byte_count = bytes.length;
+        const manifest = path.join(metadata.workflow_source.root, 'manifest.json');
+        writeJson(manifest, { ...readJson(manifest), digest: metadata.workflow_source.digest, byte_count: bytes.length });
+      }
+    }
+    if (defect === 'wrong-run') node.execution.runId = 'another-run';
+    if (defect === 'wrong-tree') node.execution.invocation.checkoutStart.tree = '0'.repeat(40);
+    if (defect === 'dirty-sample') node.execution.invocation.checkoutStart.worktree.status = 'dirty';
+    assert.equal(w.check({ metadata: defect === 'missing-source' ? {} : metadata, nodes: [done, node] }).verdict, 'blocked', defect);
+  }
+});
+
+test('trusted producer detects tracked managed-byte changes hidden from Git status', () => {
+  const w = world();
+  const rel = '.harness/rules/r/rule.md';
+  sh(w.wt, 'update-index', '--assume-unchanged', rel);
+  fs.appendFileSync(path.join(w.wt, rel), 'hidden drift');
+  assert.equal(sh(w.wt, 'status', '--porcelain'), '');
+  const capture = captureGroom(w);
+  assert.notEqual(capture.status, 0);
+  assert.match(capture.stderr, /harness surfaces drifted/);
+  assert.equal(fs.existsSync(path.join(w.artifacts, 'groom-surface-proof.json')), false);
+});
+
 // Exercise the real producer and recorder together; the missing checkout is removed only after the node proof is written.
-function captureGroom(w) {
+function captureGroom(w, overrides = {}) {
   const provenance = { run: w.runId, workflow: 'harness-groom', release: A, baseline };
   writeJson(path.join(w.artifacts, 'provenance.json'), provenance);
-  const roots = ['.harness/bin', '.harness/rules', '.archon/workflows/harness/.shared'];
-  const plugins = path.join(w.wt, '.claude/skills');
-  if (fs.existsSync(plugins)) for (const e of fs.readdirSync(plugins, { withFileTypes: true })) {
-    if (e.isDirectory() && e.name.startsWith('hb-') && e.name !== 'hb-guide') roots.push(`.claude/skills/${e.name}`);
-  }
-  const files = roots.flatMap((r) => walk(path.join(w.wt, r)).filter((f) => !(r.endsWith('/.shared') && f === 'jev.json')).map((f) => `${r}/${f}`)).sort();
-  const core = digest(files.map((f) => `${f}\0${hashFile(path.join(w.wt, f))}\n`).join(''));
-  const gate = path.resolve('components/workflows/.shared/gate.mjs');
-  return spawnSync(process.execPath, [gate, 'groom-surface-proof', w.artifacts, w.runId, A, core], {
+  return spawnSync('sh', ['-c', GROOM_SURFACE_PROOF_COMMAND], {
     cwd: w.wt, encoding: 'utf8', windowsHide: true,
-    env: { ...process.env, WORKFLOW_ID: w.runId, ARCHON_NODE_EXECUTION: JSON.stringify({ runId: w.runId, path: 'final-gate' }) },
+    env: { ...process.env, ARTIFACTS_DIR: w.artifacts, HB_CLI: path.join(hostPath(builderIdentity()), 'bin/hb.mjs'),
+      WORKFLOW_ID: w.runId, ARCHON_NODE_EXECUTION: JSON.stringify({ runId: w.runId, path: 'final-gate' }), ...overrides },
   });
 }
+
+test('bootstrap refuses a redirected CLI and changed host bytes before loading producer code', () => {
+  const wrong = world();
+  const redirect = captureGroom(wrong, { HB_CLI: process.execPath });
+  assert.notEqual(redirect.status, 0);
+  assert.match(redirect.stderr, /HB_CLI differs/);
+  const w = world();
+  const file = path.join(hostPath(builderIdentity()), 'src/groom-surface-proof.mjs');
+  const bytes = fs.readFileSync(file), mode = fs.statSync(file).mode;
+  try {
+    fs.chmodSync(file, 0o644);
+    fs.appendFileSync(file, '\nthrow Error("must not execute");\n');
+    const capture = captureGroom(w);
+    assert.notEqual(capture.status, 0);
+    assert.match(capture.stderr, /host fingerprint mismatch/);
+    assert.doesNotMatch(capture.stderr, /must not execute/);
+    assert.equal(fs.existsSync(path.join(w.artifacts, 'groom-surface-proof.json')), false);
+  } finally { fs.writeFileSync(file, bytes); fs.chmodSync(file, mode); }
+});
 
 test('real final gate captures surfaces and the missing-worktree groom recorder verifies its proof', () => {
   const w = world();
@@ -278,8 +347,7 @@ test('real final gate captures surfaces and the missing-worktree groom recorder 
   assert.equal(capture.status, 0, capture.stderr);
   assert.match(capture.stdout, /^groom surface proof [0-9a-f]{64}\n$/);
   sh(w.p, 'worktree', 'remove', w.wt);
-  const r = w.verify({ id: w.runId, workflow_name: 'harness-groom', nodes: [done,
-    { nodeId: 'final-gate', state: 'completed', outputPreview: capture.stdout.trim() }] }, 'harness-groom');
+  const r = w.verify({ id: w.runId, workflow_name: 'harness-groom', metadata: groomArchive(w), nodes: [done, groomNode(w, capture.stdout.trim())] }, 'harness-groom');
   assert.equal(r.verdict, 'passed', r.problems.join('\n'));
 });
 
@@ -290,7 +358,7 @@ test('surface capture refuses a modified or extra managed surface before writing
     else writeFile(path.join(w.wt, '.claude/skills/hb-extra/SKILL.md'), 'unexpected');
     const capture = captureGroom(w);
     assert.notEqual(capture.status, 0, defect);
-    assert.match(capture.stderr, /harness surfaces drifted/, defect);
+    assert.match(capture.stderr, /harness surfaces drifted|checkout is not clean/, defect);
     assert.equal(fs.existsSync(path.join(w.artifacts, 'groom-surface-proof.json')), false);
   }
 });

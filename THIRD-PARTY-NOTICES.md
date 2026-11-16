@@ -15,7 +15,6 @@ Their files are copied into every release that enables them, each with its upstr
 
 - **ponytail** 5.3.3 (7801d061243d7b753bad0e0b3c057cd250b11755), licence MIT, source https://github.com/DietrichGebert/ponytail
 - **egm** 0.1.1 (dea7761de06ce5b51c177ebb9bba0469f24af5a4), licence Apache-2.0, source https://github.com/google/elephant-goldfish-model
-- **ds** d4f1ebe72e8314c3a0c6135bb82f623c650f7218, licence MIT, source https://github.com/aicodeking/deepseek-stack
 
 ## Components in the profile but not enabled
 

@@ -369,8 +369,9 @@ const hook = (point, cwd) => {
 };
 
 // A host-verified source run can supply checks only for the reviewed tree and the same execution contract.
-export function integrationReuse(record, { tree, head, release, checks, execution, readable = (file) => { try { fs.accessSync(file, fs.constants.R_OK); return fs.statSync(file).isFile(); } catch { return false; } } }) {
-  const list = Object.entries(checks ?? {}), key = checksKey(tree, checks, release);
+export function integrationReuse(record, { tree, head, release, checks, tiers = null, execution, readable = (file) => { try { fs.accessSync(file, fs.constants.R_OK); return fs.statSync(file).isFile(); } catch { return false; } } }) {
+  if (tiers && JSON.stringify(tiers.full) !== JSON.stringify(checks)) return null;
+  const list = Object.entries(checks ?? {}), key = checksKey(tree, tiers ? { tier: 'full', contract: tiers } : checks, release);
   if (record?.verdict !== 'passed' || record.provenance?.release !== release || record.nodes?.['final-gate'] !== 'completed' || !String(record.outputs?.['final-gate'] ?? '').split(/\r?\n/).some((line) => line.startsWith(`checks key ${key} reused from `)) || !list.length || !Array.isArray(record.checks) || record.checks.length !== list.length) return null;
   if (!record.checks.every((c, i) => c.name === list[i][0] && JSON.stringify(c.command) === JSON.stringify(list[i][1]) && c.exitCode === 0 && c.reused === true && !c.timedOut && c.head === head && c.tree === tree && c.key === key && ['node', 'platform', 'arch', 'limitSeconds'].every((k) => c.execution?.[k] === execution[k]) && readable(c.log))) return null;
   return record.checks.map((c) => ({ name: c.name, command: c.command, exitCode: 0, reused: true, sourceRun: record.run, sourceHead: head, tree, key }));
@@ -398,7 +399,9 @@ function sourceChecks(project, j, candidate) {
   try {
     const release = releasePath(project, j.release);
     const shared = path.join(release, 'archon/harness/.shared');
-    if (exists(path.join(shared, 'check-tiers.json'))) return null;
+    const tiersFile = path.join(shared, 'check-tiers.json');
+    const tiers = exists(tiersFile) ? readJson(tiersFile) : null;
+    if (exists(tiersFile) && (!tiers || !tiers.full)) return null;
     const tree = git(project, 'rev-parse', `${candidate}^{tree}`).stdout.trim();
     if (!tree || tree !== git(project, 'rev-parse', `${j.reviewedHead}^{tree}`).stdout.trim()) return null;
     const history = taskScript(project, ['history', '--task', j.task, '--json'], { env: { ...process.env, HB_FETCH_WINDOW: '0' } });
@@ -413,7 +416,7 @@ function sourceChecks(project, j, candidate) {
       if (!wtHead?.ok || wtHead.stdout.trim() !== j.reviewedHead) continue;
       const execution = checkExecution(project, j.release);
       if (!execution) return null;
-      return integrationReuse(record, { tree, head: j.reviewedHead, release: j.release, checks: j.checks, execution });
+      return integrationReuse(record, { tree, head: j.reviewedHead, release: j.release, checks: j.checks, tiers, execution });
     }
   } catch { /* No trusted matching evidence: run the candidate checks. */ }
   return null;

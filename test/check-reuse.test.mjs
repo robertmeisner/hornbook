@@ -38,7 +38,9 @@ function mkRepo() {
   setConfig(config);
   write(`${SHARED}/identity.json`, { release: 'r1' });
   write(`.harness/releases/r1/${SHARED.replace('.archon/workflows/', 'archon/')}/checks.json`, config);
-  const env = { ...process.env };
+  // This fixture is its own run, even when the suite runs inside an outer harness node.
+  const env = { ...process.env, WORKFLOW_ID: 'run' };
+  delete env.ARCHON_NODE_EXECUTION;
   const gate = (...a) => spawnSync(process.execPath, [GATE, 'checks', out, ...a], { cwd: repo, encoding: 'utf8', env, windowsHide: true });
   const marks = () => (fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8').length : 0);
   const entries = () => JSON.parse(fs.readFileSync(path.join(out, 'checks.json'), 'utf8'));

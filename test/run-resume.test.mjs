@@ -18,7 +18,7 @@ import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { endRecordedPid } from './started-pid.mjs';
 import { ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
-import { standInAdoptedId, standInSource } from './archon-stand-in.mjs';
+import { clearStandInFlags, publishStandInState, resetStandInDirectory, standInAdoptedId, standInSource } from './archon-stand-in.mjs';
 import { git, makeReady, setup, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -66,9 +66,9 @@ after(() => { for (const [k, v] of Object.entries(previous)) if (v === undefined
 const journalFile = path.join(p, '.harness/runs.jsonl');
 const FAST = { confirmMs: 60000, pollMs: 20, heartbeatMs: 1000, spendMs: 3000, readMs: 30000 };
 const flag = (...names) => { for (const n of names) fs.writeFileSync(path.join(STATE, n), ''); };
-const unflag = () => { for (const n of fs.readdirSync(STATE)) if (!['state.json', 'argv.jsonl'].includes(n)) fs.rmSync(path.join(STATE, n)); };
+const unflag = () => clearStandInFlags(fs, STATE);
 const state = () => JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
-const writeState = (runs) => fs.writeFileSync(path.join(STATE, 'state.json'), JSON.stringify({ runs }));
+const writeState = (runs) => publishStandInState(fs, STATE, { runs });
 const calls = (sub) => {
   const f = path.join(STATE, 'argv.jsonl');
   const all = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
@@ -80,8 +80,7 @@ const attempts = (run) => journalLines(p).filter((r) => r.run === run && r.recov
 
 // Every test starts from an empty Archon state and run journal; the project, claim and release stay as they are.
 function fresh() {
-  fs.rmSync(STATE, { recursive: true, force: true });
-  fs.mkdirSync(STATE);
+  resetStandInDirectory(fs, STATE);
   fs.rmSync(journalFile, { force: true });
   writeState([]);
 }
@@ -166,6 +165,7 @@ describe('continuing a stopped task run', () => {
     try { result = await recover('adopt', r.run); } finally { delete process.env.HB_RESUME_ATTEMPT; }
     assert.equal(fs.readFileSync(path.join(STATE, 'adopt.attempt'), 'utf8'), '(none)');
     assert.deepEqual([result.started.run, result.started.mode, result.started.attempt, result.started.sourceRun], [ADOPTED, 'adopt', 1, r.run]);
+    await within(() => state().runs.find((x) => x.id === ADOPTED)?.status === 'completed', 'the adopted run to finish publishing');
     const adopted = state().runs.find((x) => x.id === ADOPTED);
     assert.deepEqual([adopted.working_path, adopted.user_message, adopted.adopted_from_run_id], [r.wt, r.text, r.run]);
     assert.deepEqual(calls('run').at(-1).slice(0, 4), ['run', 'harness-task', r.text, '--adopt']);
@@ -314,6 +314,7 @@ describe('attempts, dedupe and the shared run lock', () => {
     flag('adopt.completes');
     const adopted = await recover('adopt', r.run);
     assert.deepEqual([adopted.started.run, adopted.started.mode, adopted.started.attempt], [ADOPTED, 'adopt', 2]);
+    await within(() => state().runs.find((x) => x.id === ADOPTED)?.status === 'completed', 'the adopted run to finish publishing');
     assert.deepEqual(attempts(r.run).map((x) => [x.attempt, x.state]), [[1, 'starting'], [1, 'started'], [2, 'starting'], [2, 'started']]);
     assert.equal(attempts(r.run).at(-1).continuedBy, ADOPTED);
     assert.equal(fs.existsSync(path.join(r.wt, 'uncommitted.txt')), true, 'the adoption kept the worktree and its uncommitted file');

@@ -323,6 +323,55 @@ function baselineTemp(prefix, root) {
   return fs.mkdtempSync(path.join(os.tmpdir(), /^[A-Za-z0-9._-]+$/.test(id) ? `${prefix}${id}-` : prefix));
 }
 
+// Keep record envelopes and admission policy at the callers; share only execution and owned log writing.
+async function runRecorded(name, command, env, seconds, log, { exclusive = false, stopAware = false, started = performance.now(), ...options } = {}) {
+  const res = await runCheck(name, command, env, seconds, options);
+  if (stopAware && stopped) return null;
+  const durationMs = Math.round(performance.now() - started);
+  if (options.slot) await releaseHeavyCheck(options.slot);
+  const text = (res.stdout ?? '') + (res.stderr ?? '');
+  if (exclusive) {
+    // Never replace earlier output, including a directory occupying the original log path.
+    try { fs.writeFileSync(log, text, { flag: 'wx' }); }
+    catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      log += '.' + randomUUID();
+      fs.writeFileSync(log, text, { flag: 'wx' });
+    }
+  } else fs.writeFileSync(log, text);
+  return { res, durationMs, log, text };
+}
+
+function baselineCheckout(prefix, root) {
+  const temp = baselineTemp(prefix, root), worktree = path.join(temp, 'checkout');
+  let added = false;
+  return {
+    worktree,
+    add(baseline) {
+      if (git('worktree', 'add', '--detach', worktree, baseline).status !== 0) throw new Error('cannot create baseline worktree');
+      added = true;
+      baselineWorktree = { worktree, temp };
+    },
+    remove(failed) {
+      if (added) {
+        if (git('worktree', 'remove', '--force', worktree).status !== 0) failed();
+        else baselineWorktree = null;
+      }
+      if (!fs.existsSync(worktree)) fs.rmSync(temp, { recursive: true, force: true });
+    },
+  };
+}
+
+function adoptGroomEvidence(result, source, run, dir, sourceLog) {
+  result.checks = result.checks.map((x) => ({ ...x, origin: { source, run } }));
+  for (const entry of result.checks) fs.copyFileSync(sourceLog(entry.log), path.join(dir, entry.log));
+  if (result.setup) fs.copyFileSync(sourceLog('setup.log'), path.join(dir, 'setup.log'));
+  if (result.checkSetup) fs.copyFileSync(sourceLog('check-setup.log'), path.join(dir, 'check-setup.log'));
+  return result;
+}
+
+const shellCannotStart = (status) => status === 126 || status === 127;
+
 async function admitHeavyCheck(root) {
   const holder = await acquireHeavyCheck({ project: process.cwd(), run: runIdOf(root), env: process.env });
   heavySlot = holder;
@@ -684,41 +733,36 @@ async function groomBaseline(outDir) {
   if (reused) {
     result = {
       ...reused.result,
-      checks: reused.result.checks.map((x) => ({ ...x, origin: { source: 'groom', run: reused.candidate } })),
+      checks: reused.result.checks,
       reusedFrom: reused.candidate, reusedSource: 'groom',
     };
-    for (const entry of reused.result.checks) fs.copyFileSync(path.join(reused.runDir, 'groom-baseline', entry.log), path.join(dir, entry.log));
-    if (result.setup) fs.copyFileSync(path.join(reused.runDir, 'groom-baseline/setup.log'), path.join(dir, 'setup.log'));
-    if (result.checkSetup) fs.copyFileSync(path.join(reused.runDir, 'groom-baseline/check-setup.log'), path.join(dir, 'check-setup.log'));
+    adoptGroomEvidence(result, 'groom', reused.candidate, dir, (log) => path.join(reused.runDir, 'groom-baseline', log));
   } else if (integration || lane) {
     const [source, host] = integration ? ['integration', integration] : ['lane', lane];
     result = {
       contract: hostContract,
-      checks: host.checks.map(({ logFile, ...x }) => ({ ...x, origin: { source, run: host.run } })),
+      checks: host.checks.map(({ logFile, ...x }) => x),
       setup: null, checkSetup: host.checkSetup ? (({ logFile, ...proof }) => proof)(host.checkSetup) : null, reusedFrom: host.run, reusedSource: source,
     };
-    for (const entry of host.checks) fs.copyFileSync(entry.logFile, path.join(dir, entry.log));
-    if (host.checkSetup) fs.copyFileSync(host.checkSetup.logFile, path.join(dir, 'check-setup.log'));
+    const logs = new Map(host.checks.map((x) => [x.log, x.logFile]));
+    if (host.checkSetup) logs.set('check-setup.log', host.checkSetup.logFile);
+    adoptGroomEvidence(result, source, host.run, dir, (log) => logs.get(log));
   } else if (handoff.sibling) {
     const { result: shared, dir: from } = handoff.sibling;
     result = {
       contract,
-      checks: shared.checks.map((x) => ({ ...x, origin: { source: 'sibling', run: shared.run } })),
+      checks: shared.checks,
       setup: shared.setup, checkSetup: shared.checkSetup, reusedFrom: shared.run, reusedSource: 'sibling',
     };
-    for (const entry of shared.checks) fs.copyFileSync(path.join(from, entry.log), path.join(dir, entry.log));
-    if (result.setup) fs.copyFileSync(path.join(from, 'setup.log'), path.join(dir, 'setup.log'));
-    if (result.checkSetup) fs.copyFileSync(path.join(from, 'check-setup.log'), path.join(dir, 'check-setup.log'));
+    adoptGroomEvidence(result, 'sibling', shared.run, dir, (log) => path.join(from, log));
   } else {
     result = { contract, checks: [], setup: null, checkSetup: null };
-    const temp = baselineTemp('hb-groom-baseline-', root);
-    const worktree = path.join(temp, 'checkout');
-    let added = false;
+    const checkout = baselineCheckout('hb-groom-baseline-', root);
+    const { worktree } = checkout;
     const releaseStop = stoppable();
     try {
       if (!provenance.release || !/^[a-f0-9]{40,64}$/.test(baseline)) throw new Error('baseline or release unavailable');
-      if (git('worktree', 'add', '--detach', worktree, baseline).status !== 0) throw new Error('cannot create baseline worktree');
-      added = true; baselineWorktree = { worktree, temp };
+      checkout.add(baseline);
       if (checkSetup) {
         const t = performance.now();
         const setup = await runCheck('groom-check-setup', checkSetup, process.env, seconds, { cwd: worktree });
@@ -744,21 +788,16 @@ async function groomBaseline(outDir) {
           : (process.env.PATH ?? '').split(path.delimiter).some((p) => executableFile(path.resolve(worktree, p, executable))));
         const slot = available && !tiers ? await admitHeavyCheck(root) : null; // the quick tier takes no heavy slot
         const load = slot ? loadAverage() : null;
-        const t = performance.now();
-        const check = available ? await runCheck(`groom-${log}`, command, process.env, seconds, { cwd: worktree, slot }) : { status: null, timedOut: false, stdout: '', stderr: `cannot start ${executable}` };
-        const durationMs = Math.round(performance.now() - t);
-        if (slot) await releaseHeavyCheck(slot);
-        if (check.status === 126 || check.status === 127) check.status = null;
-        fs.writeFileSync(path.join(dir, log), `${check.stdout}${check.stderr}`);
+        const recorded = available ? await runRecorded('groom-' + log, command, process.env, seconds, path.join(dir, log), { cwd: worktree, slot }) : null;
+        const check = recorded ? recorded.res : { status: null, timedOut: false, stdout: '', stderr: 'cannot start ' + executable };
+        const durationMs = recorded?.durationMs;
+        if (shellCannotStart(check.status)) check.status = null;
+        if (!available) fs.writeFileSync(path.join(dir, log), check.stdout + check.stderr);
         result.checks.push({ name, exitCode: check.status, timedOut: check.timedOut, log, sha256: hash(path.join(dir, log)), ...(available && { durationMs, loadAverage: load }) });
       }
     } catch (e) { result.error = e.message; }
     finally {
-      if (added) {
-        if (git('worktree', 'remove', '--force', worktree).status !== 0) result.error = 'cannot remove baseline worktree';
-        else baselineWorktree = null;
-      }
-      if (!fs.existsSync(worktree)) fs.rmSync(temp, { recursive: true, force: true });
+      checkout.remove(() => { result.error = 'cannot remove baseline worktree'; });
       releaseStop();
       if (handoff.lock) {
         // Only a complete passing result is shared; the lock goes in every case.
@@ -815,15 +854,11 @@ async function baselineEvidence(root, tiers, release, seconds, env, checkSetup) 
     if (saved.key === key && saved.complete && (!checkSetup || (saved.checkSetup?.exitCode === 0 && fs.existsSync(saved.checkSetup.log))) && (!tiers.baselineSetup || (saved.setup?.exitCode === 0 && fs.existsSync(saved.setup.log))) && saved.checks.length === Object.keys(tiers.full).length && saved.checks.every((x) => fs.existsSync(x.log) && testResults(x.results))) return saved;
   } catch {}
   const record = { key, baseline, complete: false, checks: [], reason: 'baseline unavailable' };
-  const temp = baselineTemp('hb-baseline-', root);
-  const worktree = path.join(temp, 'checkout');
-  let added = false;
+  const checkout = baselineCheckout('hb-baseline-', root);
+  const { worktree } = checkout;
   try {
     if (typeof baseline !== 'string' || !/^[0-9a-f]{40}$/.test(baseline) || !release) throw new Error('missing baseline or release');
-    const add = git('worktree', 'add', '--detach', worktree, baseline);
-    if (add.status !== 0) throw new Error('cannot create baseline worktree');
-    added = true;
-    baselineWorktree = { worktree, temp };
+    checkout.add(baseline);
     if (checkSetup) {
       const setup = await runCheck('check-setup', checkSetup, env, seconds, { cwd: worktree });
       record.checkSetup = { command: checkSetup, exitCode: setup.status, timedOut: setup.timedOut, log: path.join(dir, 'check-setup.log') };
@@ -842,23 +877,14 @@ async function baselineEvidence(root, tiers, release, seconds, env, checkSetup) 
       fs.rmSync(results, { force: true });
       const slot = await admitHeavyCheck(root);
       const load = loadAverage();
-      const t = performance.now();
-      const res = await runCheck(`baseline-${stem}`, command, { ...env, HB_TEST_RESULTS: results }, seconds, { cwd: worktree, slot });
-      const durationMs = Math.round(performance.now() - t);
-      await releaseHeavyCheck(slot);
-      fs.writeFileSync(log, `${res.stdout}${res.stderr}`);
+      const { res, durationMs } = await runRecorded('baseline-' + stem, command, { ...env, HB_TEST_RESULTS: results }, seconds, log, { cwd: worktree, slot });
       record.checks.push({ name, exitCode: res.status, timedOut: res.timedOut, results, log, durationMs, loadAverage: load });
     }
     record.complete = record.checks.every((x) => !x.timedOut && x.exitCode !== null && testResults(x.results));
     record.reason = record.complete && record.checks.every((x) => x.exitCode === 0) ? null : 'baseline suite failed or evidence unavailable';
   } catch (e) { record.reason = e.message; }
   finally {
-    if (added) {
-      const removed = git('worktree', 'remove', '--force', worktree);
-      if (removed.status !== 0) { record.complete = false; record.reason = 'cannot remove baseline worktree'; }
-      else baselineWorktree = null;
-    }
-    if (!fs.existsSync(worktree)) fs.rmSync(temp, { recursive: true, force: true });
+    checkout.remove(() => { record.complete = false; record.reason = 'cannot remove baseline worktree'; });
     fs.writeFileSync(file, JSON.stringify(record, null, 2));
   }
   return record;
@@ -930,7 +956,7 @@ function cannotStart(res, text, env, passedBefore) {
   const own = /^hb-cannot-start:(.*)$/m.exec(text);
   if (own) return { declared: true, cause: `the project's check says so: ${plain(own[1].trim(), env) ? own[1].trim() : 'read its log for the reason'}` };
   if (res.spawnError) return { declared: false, cause: `the check process did not start (${res.spawnError})` };
-  if (!passedBefore && (res.status === 126 || res.status === 127 || (process.platform === 'win32' && res.status === 9009))) return { declared: false, cause: `a command of the check is missing or cannot be run (exit code ${res.status})` };
+  if (!passedBefore && (shellCannotStart(res.status) || (process.platform === 'win32' && res.status === 9009))) return { declared: false, cause: `a command of the check is missing or cannot be run (exit code ${res.status})` };
   return null;
 }
 // The check commands that have exited 0 in this run, kept in the run's artifacts.
@@ -1025,20 +1051,9 @@ async function checks(outDir, step = null, flag) {
     const t = performance.now();
     const testFile = tiers && step !== 'implement' ? path.resolve(outDir, `test-results-${sha256(name).slice(0, 16)}.json`) : null;
     if (testFile) fs.rmSync(testFile, { force: true });
-    const res = await runCheck(name, command, testFile ? { ...env, HB_TEST_RESULTS: testFile } : env, seconds, { slot });
-    if (stopped) return;
-    const durationMs = Math.round(performance.now() - t);
-    if (slot) await releaseHeavyCheck(slot);
-    const baseLog = path.join(outDir, `check-${name}.log`);
-    const text = `${res.stdout ?? ''}${res.stderr ?? ''}`;
-    // Never replace earlier output, including a directory occupying the original log path.
-    let log = baseLog;
-    try { fs.writeFileSync(log, text, { flag: 'wx' }); }
-    catch (e) {
-      if (e.code !== 'EEXIST') throw e;
-      log = `${baseLog}.${randomUUID()}`;
-      fs.writeFileSync(log, text, { flag: 'wx' });
-    }
+    const recorded = await runRecorded(name, command, testFile ? { ...env, HB_TEST_RESULTS: testFile } : env, seconds, path.join(outDir, 'check-' + name + '.log'), { slot, started: t, exclusive: true, stopAware: true });
+    if (!recorded) return;
+    const { res, durationMs, log, text } = recorded;
     // Read only the lines of the reporter the gate added; the last line for a path is the gate's own.
     const fileMs = {};
     if (timed) for (const m of text.matchAll(/^# hb-test-file (\d+) (.+)$/gm)) fileMs[m[2]] = Number(m[1]);

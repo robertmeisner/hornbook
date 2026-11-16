@@ -300,7 +300,7 @@ export function versionsOf(project, me = thisHb()) {
   return {
     hb: hbId(me), built: hbId(active.builder), activatedBy: active.activatedBy ? hbId(active.activatedBy) : null, release: active.release, differs: order !== 'same', order, limit: ORDER_LIMIT,
     note: { same: null,
-      newer: "the project's release is older than this hb, so hb refuses new runs, hb lane, hb deliver, hb pump and the other task commands that write until the project is updated (the reads of hb task and its ledger decisions accept, reject, ready, close, reopen, lesson, goal-fit, claim, release, heartbeat, interpret, delegate, role-default, set, save and new still run, and the update can run beside runs in progress): its coordinator runs hb upgrade --bump patch",
+      newer: "the project's release is older than this hb, so hb refuses new runs, hb lane commands other than land, hb deliver, hb pump and the other task commands that write until the project is updated (the reads of hb task and its ledger decisions accept, reject, ready, close, reopen, lesson, goal-fit, claim, release, heartbeat, interpret, delegate, role-default, set, save and new still run, and the update can run beside runs in progress): its coordinator runs hb upgrade --bump patch",
       older: 'this hb is older than the hb that built the release, so hb refuses every command but the way out until hb itself is updated',
       unknown: active.builder?.version ? `hb cannot tell which of the two is newer (${me.version ? unknownWhy(me, active.builder) : 'this hb has no readable version'}); nothing is refused` : 'the release does not record which hb built it; nothing is refused, and hb upgrade --bump patch records it' }[order],
   };

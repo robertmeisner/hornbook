@@ -58,7 +58,7 @@ test('AC 4: an existing harness.json is not probed and stays byte for byte the s
   assert.deepEqual(fs.readFileSync(file), before);
 });
 
-test('DoD 2: a release built from an init-written Claude-only harness.json reports modelSource set:sonnet-only', async () => {
+test('DoD 2: a release built from an init-written Claude-only hornbook.json reports modelSource set:sonnet-only', async () => {
   const { dir } = initWith({ claude: true, codex: false });
   const manifest = manifestOf(dir);
   assert.equal(manifest.modelSet, 'sonnet-only');

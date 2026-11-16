@@ -70,13 +70,14 @@ test('a non-empty backlog/ folder is refused before anything is written, then ap
   assert.match(ledgerOnOrigin(origin), /refs\/heads\/hb\/backlog/);
 });
 
-test('without harness.json the folder is refused before hb init writes one', async () => {
+test('without a manifest the folder is refused before hb init writes one', async () => {
   const { dir, origin } = fixture('no-manifest');
   fs.rmSync(path.join(dir, 'harness.json'));
   board(dir);
   const before = everything(dir);
   await assert.rejects(apply(dir), /exists and is not the ledger checkout; move it aside/);
   assert.equal(exists(path.join(dir, 'harness.json')), false);
+  assert.equal(exists(path.join(dir, 'hornbook.json')), false);
   assert.equal(everything(dir), before);
   assert.equal(ledgerOnOrigin(origin), '');
 });

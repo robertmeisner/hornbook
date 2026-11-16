@@ -5,7 +5,7 @@ import { gone, installTools as installPinnedTools } from './archon.mjs';
 import { buildRelease, releaseId } from './build.mjs';
 import { assertCheckoutFree } from '../components/backlog/lib/ledger.mjs';
 import { doctor as inspect } from './doctor.mjs';
-import { initProject } from './edit.mjs';
+import { initProject, newProjectLimitsLine } from './edit.mjs';
 import { readRuns } from './evidence.mjs';
 import { loadManifest } from './manifest.mjs';
 import { lockName, manifestName, manifestPath } from './names.mjs';
@@ -180,7 +180,9 @@ export async function applyProject(project, { force, actor, ignoreUnreadableRuns
     foreignBacklog();
     if (unnamed && createsLedger(project)) throw noName();
   }
-  if (!exists(manifestPath(project))) initProject(project, { platform });
+  if (!exists(manifestPath(project)) && initProject(project, { platform }).manifest === 'created') {
+    console.error(newProjectLimitsLine(project));
+  }
   const workTree = git(project, 'rev-parse', '--is-inside-work-tree');
   if (!workTree.ok || workTree.stdout.trim() !== 'true') throw new Error('not a git work tree; run git init, then hb init --local-remote');
   if (!git(project, 'remote', 'get-url', 'origin').ok) throw new Error('no origin remote; run hb init --local-remote or git remote add origin');

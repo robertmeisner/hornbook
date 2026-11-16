@@ -107,9 +107,54 @@ test('pushState: origin holds only the integration branch', () => {
 test('pushState: origin/HEAD is unset, so the branch this checkout tracks is read', () => {
   const dir = checkout(originWith(['dev', 'feature']));
   git(dir, 'fetch', '-q', 'origin');
-  assert.match(pushState(dir, 'r1'), /^not pushed: origin has several branches \(origin\/dev, origin\/feature\) and no default; run git remote set-head origin -a$/);
+  assert.match(pushState(dir, 'r1'), /integration branch is unavailable;.*inspect the ledger/);
+  git(dir, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/missing');
+  assert.match(pushState(dir, 'r1'), /integration branch is unavailable/);
+  git(dir, 'checkout', '--orphan', 'hb/backlog');
+  writeJson(path.join(dir, 'hb.json'), { integration: 'feature' });
+  git(dir, 'add', 'hb.json');
+  git(dir, ...GIT_ID, 'commit', '-q', '-m', 'backlog');
+  git(dir, 'update-ref', 'refs/remotes/origin/hb/backlog', 'refs/heads/hb/backlog');
+  git(dir, 'checkout', '-q', '--orphan', 'local');
+  git(dir, 'update-ref', '-d', 'refs/heads/hb/backlog');
+  assert.match(pushState(dir, 'r1'), /integration branch.*feature.*git remote set-head origin feature/);
+  git(dir, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/missing');
+  assert.match(pushState(dir, 'r1'), /integration branch.*feature.*git remote set-head origin feature/);
+  git(dir, 'checkout', '-q', '-b', 'hb/backlog', 'origin/hb/backlog');
+  writeJson(path.join(dir, 'hb.json'), { integration: 'other' });
+  git(dir, 'add', 'hb.json');
+  git(dir, ...GIT_ID, 'commit', '-q', '-m', 'change integration');
+  git(dir, 'checkout', '-q', '--orphan', 'local');
+  assert.match(pushState(dir, 'r1'), /integration branch.*feature.*git remote set-head origin feature/);
+  git(dir, 'update-ref', 'refs/remotes/origin/hb/backlog', 'refs/heads/hb/backlog');
+  assert.match(pushState(dir, 'r1'), /git fetch origin 'refs\/heads\/other:refs\/remotes\/origin\/other' and git remote set-head origin other/);
+  git(dir, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/dev');
+  assert.equal(pushState(dir, 'r1'), 'pushed to origin/dev');
+  git(dir, 'symbolic-ref', '--delete', 'refs/remotes/origin/HEAD');
   git(dir, 'checkout', '-q', '-b', 'tracking', 'origin/dev');
   assert.equal(pushState(dir, 'r1'), 'pushed to origin/dev');
+});
+
+test('pushState quotes an integration branch with an apostrophe for both Bash and PowerShell', () => {
+  const branch = "feat'oops";
+  const dir = checkout(originWith(['dev', 'feature', branch]));
+  git(dir, 'fetch', '-q', 'origin');
+  git(dir, 'update-ref', '-d', `refs/remotes/origin/${branch}`);
+  git(dir, 'checkout', '--orphan', 'hb/backlog');
+  writeJson(path.join(dir, 'hb.json'), { integration: branch });
+  git(dir, 'add', 'hb.json');
+  git(dir, ...GIT_ID, 'commit', '-q', '-m', 'backlog');
+  git(dir, 'update-ref', 'refs/remotes/origin/hb/backlog', 'refs/heads/hb/backlog');
+  const result = pushState(dir, 'r1');
+  const commands = result.match(/Bash: (.+); PowerShell: (.+)$/);
+  assert.ok(commands, result);
+  assert.ok(commands[2].includes("'feat''oops'"), commands[2]);
+  assert.ok(commands[2].includes("'refs/heads/feat''oops:refs/remotes/origin/feat''oops'"), commands[2]);
+  if (process.platform !== 'win32') {
+    const bash = spawnSync('sh', ['-c', commands[1]], { cwd: dir, encoding: 'utf8', windowsHide: true });
+    assert.equal(bash.status, 0, bash.stderr);
+    assert.equal(git(dir, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD'), `origin/${branch}`);
+  }
 });
 
 test('pushState: origin is configured but nothing is fetched', () => {

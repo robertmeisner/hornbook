@@ -17,7 +17,7 @@ const project = () => {
 };
 const manifest = (dir) => manifestPath(dir);
 
-test('AC 1: a new harness.json holds the small limits and resolveLimits accepts them', () => {
+test('AC 1: a new hornbook.json holds the small limits and resolveLimits accepts them', () => {
   const dir = project();
   initProject(dir);
   const { limits } = JSON.parse(fs.readFileSync(manifest(dir), 'utf8'));
@@ -25,7 +25,7 @@ test('AC 1: a new harness.json holds the small limits and resolveLimits accepts 
   assert.deepEqual(resolveLimits(limits), { ...DEFAULT_LIMITS, runUsd: 10, stepUsd: 5, dayUsd: 25 });
 });
 
-test('AC 2: an existing harness.json is left byte for byte unchanged', () => {
+test('AC 2: an existing hornbook.json is left byte for byte unchanged', () => {
   const dir = project();
   const own = '{"name":"mine","version":"2.0.0",\n  "extends":"hb:default"}';
   fs.writeFileSync(manifest(dir), own);
@@ -45,4 +45,16 @@ test('AC 3: hb init prints one stderr line with the limits and how to raise them
 
 test('AC 4: the defaults are unchanged', () => {
   assert.deepEqual(DEFAULT_LIMITS, { runUsd: 30, runTokens: 400000000, stepUsd: 10, dayUsd: 1000, dayTokens: 4000000000 });
+});
+
+test('apply announces limits only when it creates the manifest', () => {
+  const dir = project();
+  const apply = () => spawnSync(process.execPath, [CLI, 'apply', '--project', dir, '--as', 'human:test'], { encoding: 'utf8', windowsHide: true });
+  const lines = (r) => r.stderr.split('\n').filter((l) => l.startsWith('spend limits:'));
+  const initDir = project();
+  const init = spawnSync(process.execPath, [CLI, 'init', '--project', initDir], { encoding: 'utf8', windowsHide: true });
+  const expected = lines(init).map((line) => line.replace(manifestName(initDir), manifestName(dir)));
+  assert.equal(expected.length, 1);
+  assert.deepEqual(lines(apply()), expected);
+  assert.deepEqual(lines(apply()), []);
 });

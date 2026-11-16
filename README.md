@@ -1,6 +1,6 @@
 # Hornbook
 
-Hornbook builds and installs a versioned AI coding harness for a software project. It is for people and coding agents who want a shared way to define tasks, run checks, review changes and record decisions.
+Hornbook builds and installs a versioned AI coding harness for a software project. It is for people and coding agents who want a shared way to define tasks, run checks, review changes and record decisions. For fast-lane integration, a trusted reviewed full-tier check can be reused when the candidate tree, release and check and execution contracts match. Quick-only or invalid evidence and changed trees run host checks, as do non-fast-lane tasks.
 
 Archon runs the individual workflow steps; Hornbook supplies the project-specific releases, task records and gates around those runs. A review plugin can inspect a change; Hornbook also coordinates the work before and after review. See the [glossary](#glossary).
 
@@ -27,6 +27,12 @@ node ../hornbook/bin/hb.mjs start --as codex:builder
 node ../hornbook/bin/hb.mjs doctor
 ```
 
+`hb init` creates `hornbook.json` with $10 per run, $5 per step and $25 per day USD limits; it leaves an existing manifest unchanged. Existing projects retain their configured limits; this repository uses `harness.json` with `runUsd` $50 and `dayTokens` 4,000,000,000, and defaults for other keys. See [spend limits](docs/guide.md#spend-limits) for what these limits cover.
+
+`hb doctor` shows the last recorded Archon and Jev probes, and DeepSeek too unless a nonempty model mapping excludes it. With no mapping, DeepSeek remains visible; its reminder appears when no successful observation is recorded or the last one is over seven days old. Doctor makes no service call. See [Behaviour probes](docs/guide.md#behaviour-probes).
+
+If doctor cannot choose among fetched branches, it names the ledger integration branch and the command to set the local origin default; if the ledger is unavailable, inspect it before choosing a branch.
+
 Use `--local-remote` only if the project has no remote. Follow the setup commands printed by apply to save the release, then configure your real remote and push. For existing projects, installation choices, trust, accounts and next steps, see [Start here](docs/readme-reference.md#start-here) and the [guide](docs/guide.md).
 
 ![Tasks move through grooming, implementation, review and acceptance](docs/assets/readme-workflow.svg)
@@ -41,6 +47,12 @@ Use `--local-remote` only if the project has no remote. Follow the setup command
 - **Workflow:** an ordered set of steps run to perform a task.
 - **Release:** a versioned build of the harness installed in a project.
 
+When a reader closes a pipe early, hb exits quietly with the command’s existing status. Other stdout write errors are reported in one line and exit nonzero.
+
 ## More documentation
 
 The [reference](docs/readme-reference.md) preserves the full earlier README, including [requirements](docs/readme-reference.md#requirements), [setup](docs/readme-reference.md#add-it-to-a-project), [extensions](docs/readme-reference.md#extend-it), [everyday commands](docs/readme-reference.md#everyday-commands), [backlog](docs/readme-reference.md#backlog), [workflows](docs/readme-reference.md#run-workflows), and [shared prerequisites](docs/readme-reference.md#shared-prerequisites). See also the [guide](docs/guide.md), [choosing a workflow](docs/guide.md#which-workflow-for-which-job), [workflow reference](docs/workflows.md), [capabilities](docs/capabilities.md), and [testing guide](docs/testing.md).
+
+Repeating `hb deliver <id> --as <claimant>` for an authorized, unpaused DONE task returns `complete` and identifies it as already complete; no admission or new delivery work is needed.
+
+When recording a run drops invalid review coverage, `hb run --check` reports each receipt and finding in `recorded.droppedCoverage`; `hb deliver` reports them in `source.recorded.droppedCoverage`, including on resume. These entries do not themselves block recording.

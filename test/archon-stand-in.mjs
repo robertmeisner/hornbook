@@ -12,6 +12,41 @@ const HELPER_URL = pathToFileURL(path.join(import.meta.dirname, 'started-pid.mjs
 // The new run id the stand-in gives an adopted run: the fixture run id with its last digit changed, so a test knows it.
 export const standInAdoptedId = (UUID) => `${UUID.slice(0, -1)}${UUID.endsWith('9') ? '8' : '9'}`;
 
+// This function is also embedded in the generated stand-in so tests exercise its actual publisher.
+export function publishStandInState(fs, stateDir, s) {
+  const file = path.join(stateDir, 'state.json');
+  const temp = path.join(stateDir, '.state-' + process.pid + '-' + crypto.randomUUID() + '.tmp');
+  let fd;
+  let owned = false;
+  try {
+    fd = fs.openSync(temp, 'wx');
+    owned = true;
+    fs.writeFileSync(fd, JSON.stringify(s));
+    fs.closeSync(fd);
+    fd = undefined;
+    fs.renameSync(temp, file);
+    owned = false;
+  } finally {
+    try { if (fd !== undefined) fs.closeSync(fd); }
+    finally { if (owned) fs.rmSync(temp, { force: true }); }
+  }
+}
+
+// Remove flags without disturbing another publisher's temporary file.
+export function clearStandInFlags(fs, stateDir) {
+  for (const n of fs.readdirSync(stateDir)) {
+    if (!['state.json', 'argv.jsonl'].includes(n) && !n.startsWith('.state-')) fs.rmSync(path.join(stateDir, n));
+  }
+}
+
+// Reset the fixture without unlinking temporary files owned by a publisher already in progress.
+export function resetStandInDirectory(fs, stateDir) {
+  fs.mkdirSync(stateDir, { recursive: true });
+  for (const n of fs.readdirSync(stateDir)) {
+    if (!n.startsWith('.state-')) fs.rmSync(path.join(stateDir, n), { recursive: true, force: true });
+  }
+}
+
 export function standInSource({ STATE, PIPE, UUID, HELLO_GRANDCHILD, HELPER = HELPER_URL }) {
   const ADOPTED = standInAdoptedId(UUID);
   return `const stateDir = ${JSON.stringify(STATE)};
@@ -23,7 +58,7 @@ if (process.argv.includes('--supervise')) {
   const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
   const hang = () => { process.on('SIGTERM', () => {}); sleep(60000); process.exit(0); };
   const state = () => JSON.parse(fs.readFileSync(f('state.json'), 'utf8'));
-  const save = (s) => fs.writeFileSync(f('state.json'), JSON.stringify(s));
+  const save = (s) => (${publishStandInState.toString()})(fs, stateDir, s);
   const set = (id, status) => { const s = state(); const r = s.runs.find((x) => x.id === id); if (r) r.status = status; save(s); };
   const out = (o) => fs.writeSync(1, JSON.stringify(o));
   const [sub, id] = process.argv.slice(2);

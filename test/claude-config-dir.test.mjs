@@ -20,7 +20,7 @@ import { launchDetached, recoverRun } from '../src/detach.mjs';
 import { importHost } from '../src/host.mjs';
 import { endRecordedPid } from './started-pid.mjs';
 import { ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
-import { standInSource } from './archon-stand-in.mjs';
+import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
 import { git, makeReady, setup, task } from './backlog-helpers.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -170,11 +170,45 @@ const calls = (sub) => {
 };
 function fresh() {
   restore();
-  fs.rmSync(STATE, { recursive: true, force: true });
-  fs.mkdirSync(STATE);
+  resetStandInDirectory(fs, STATE);
   fs.rmSync(journalFile, { force: true });
-  fs.writeFileSync(path.join(STATE, 'state.json'), JSON.stringify({ runs: [] }));
+  publishStandInState(fs, STATE, { runs: [] });
 }
+test('fixture reset preserves an active state publisher', () => {
+  fresh();
+  let called = false;
+  const controlledFs = { ...fs, renameSync(from, to) {
+    called = true;
+    assert.ok(fs.existsSync(from));
+    fresh();
+    assert.ok(fs.existsSync(from), 'fixture reset must not remove another writer temporary file');
+    fs.renameSync(from, to);
+  } };
+  publishStandInState(controlledFs, STATE, { runs: ['published'] });
+  assert.equal(called, true);
+  assert.deepEqual(state(), { runs: ['published'] });
+});
+
+// Detached launch can return before the stand-in publishes completion. Watch the state directory and check once
+// immediately, so reset does not race that last publication.
+const waitForCompletion = () => new Promise((resolve, reject) => {
+  let done = false;
+  const finish = (error) => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    watcher.close();
+    if (error) reject(error); else resolve();
+  };
+  const check = () => {
+    try { if (state().runs.find((run) => run.id === UUID)?.status === 'completed') finish(); }
+    catch (error) { finish(error); }
+  };
+  const watcher = fs.watch(STATE, check);
+  const timer = setTimeout(() => finish(new Error('timed out waiting for stand-in completion')), 60000);
+  watcher.on('error', finish);
+  check();
+});
 const withEnv = (env, fn) => { Object.assign(process.env, env); try { return fn(); } finally { restore(); } };
 const stderrOf = (fn) => {
   const lines = [];
@@ -251,6 +285,7 @@ describe('the launch', () => {
       const r = await withEnv(env, () => launchDetached(p, 'harness-selftest', 'x', { noWorktree: true, actor: 'claude:test', timing: FAST }));
       assert.ok(r.started, JSON.stringify(r));
       assert.deepEqual(journalLines(p).find((l) => l.launch === r.started.launch).claudeConfig, expected);
+      await waitForCompletion();
     });
   }
 });
@@ -264,6 +299,7 @@ describe('a run found from the run list', () => {
     assert.ok(r.started, JSON.stringify(r));
     assert.equal(r.started.run, UUID);
     assert.deepEqual(journalLines(p).find((l) => l.launch === r.started.launch).claudeConfig, { dir: WORK, source: HB });
+    await waitForCompletion();
   });
 
   test('a signal before Archon names the run still records the folder on the run it cancels', async () => {

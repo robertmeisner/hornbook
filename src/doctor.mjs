@@ -244,7 +244,24 @@ export function pushState(project, id) {
   const head = git(project, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD').stdout.trim();
   const upstream = git(project, 'rev-parse', '--abbrev-ref', '@{upstream}').stdout.trim();
   const base = [head, 'origin/main', upstream].find((r) => refs.includes(r)) ?? (refs.length === 1 ? refs[0] : '');
-  if (!base) return refs.length ? `not pushed: origin has several branches (${refs.join(', ')}) and no default; run git remote set-head origin -a` : 'not pushed: origin is configured but none of its branches is fetched; run git fetch origin';
+  if (!base) {
+    if (!refs.length) return 'not pushed: origin is configured but none of its branches is fetched; run git fetch origin';
+    const ledger = git(project, 'show', 'refs/remotes/origin/hb/backlog:hb.json');
+    let branch;
+    try { branch = ledger.ok ? JSON.parse(ledger.stdout).integration : null; } catch { /* unreadable ledger */ }
+    if (typeof branch !== 'string' || branch.startsWith('-') || !git(project, 'check-ref-format', `refs/heads/${branch}`).ok) {
+      return `not pushed: origin has several branches (${refs.join(', ')}) and no valid default; ledger integration branch is unavailable; inspect the ledger and determine the integration branch before setting the origin default`;
+    }
+    const bashQuote = (value) => /^[A-Za-z0-9_./-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+    const powershellQuote = (value) => /^[A-Za-z0-9_./-]+$/.test(value) ? value : `'${value.replaceAll("'", "''")}'`;
+    const ref = `refs/heads/${branch}:refs/remotes/origin/${branch}`;
+    const command = (quote, separator) => (refs.includes(`origin/${branch}`) ? '' : `git fetch origin ${quote(ref)}${separator}`) + `git remote set-head origin ${quote(branch)}`;
+    const bash = command(bashQuote, ' and ');
+    const powershell = command(powershellQuote, ' and ');
+    const fix = bash === powershell ? `run ${bash}`
+      : `Bash: ${command(bashQuote, '; ')}; PowerShell: ${command(powershellQuote, '; ')}`;
+    return `not pushed: origin has several branches (${refs.join(', ')}) and no valid default; ledger integration branch is ${branch}; ${fix}`;
+  }
   const shown = git(project, 'show', `${base}:.harness/ledger.json`);
   if (!shown.ok) return `not pushed: ${base} has no ledger`;
   return JSON.parse(shown.stdout).release === id ? `pushed to ${base}` : `not pushed: ${base} has ${JSON.parse(shown.stdout).release}`;

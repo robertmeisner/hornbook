@@ -1549,17 +1549,40 @@ const commands = {
       const ordinals = [...model.tasks.values()].map((x) => x.meta.ordinal).filter(Number.isFinite);
       const firstOrdinal = Math.max(0, ...ordinals) + 1;
       const ids = names.map((_, i) => `${prefix}-${first + i}`);
-      const children = drafts.map((raw, i) => ({ id: ids[i], ...childTask(raw, { id: ids[i], parent: id, ordinal: firstOrdinal + i, ids }) }));
-      // A child takes its owner from its draft, which the groom gate keeps equal to the parent's: nothing new is named.
-      for (const child of children) ownerWrite(actor, child.id, ownerOf(model, t), ownerOf(model, parseTask(child.text)));
+      const rolesNow = effectiveRoles(model, t);
+      const parentInForce = withOwner(model, t);
+      const defaults = model.defaults ?? {};
+      const children = drafts.map((raw, i) => {
+        const child = { id: ids[i], ...childTask(raw, { id: ids[i], parent: id, ordinal: firstOrdinal + i, ids }) };
+        child.reviewedVersion = child.version;
+        for (const role of ['po', 'owner', 'coordinator']) {
+          const original = parentInForce.meta[role] ?? '';
+          const current = rolesNow[role].holder;
+          if (current === original) continue;
+          const draft = parseTask(child.text).meta[role] ?? '';
+          const replacement = defaults[role] ?? '';
+          // A handover is frozen to the parent, so neither it nor the retired literal grants a child a role.
+          // Only the independently authorized new-task default is safe; do not guess an unrelated draft role.
+          if (!replacement || replacement === original || (draft !== (t.meta[role] ?? '') && draft !== replacement)) {
+            throw refuse(`cannot split ${id}: no independently authorized new-task default for ${role}; nothing written`);
+          }
+          if (draft !== replacement) child.text = setField(child.text, role, replacement);
+        }
+        child.version = taskVersion(parseTask(child.text));
+        return child;
+      });
+      for (const child of children) {
+        const before = rolesNow.owner.holder === (parentInForce.meta.owner ?? '') ? ownerOf(model, t) : defaults.owner;
+        ownerWrite(actor, child.id, before, ownerOf(model, parseTask(child.text)));
+      }
       const changes = [[t.file, rewritePlaceholders(t.raw, id, ids)]];
       for (const child of children) {
         changes.push([`tasks/${child.file}`, child.text]);
-        for (const r of childReceipts(record, n, child.version, grills)) changes.push(newReceipt(r.type, child.id, r.fields, r.actor, r.role));
+        for (const r of childReceipts(record, n, child.reviewedVersion, grills)) changes.push(newReceipt(r.type, child.id, r.fields, r.actor, r.role));
       }
       return { message: `Split ${id} from run ${run.slice(0, 8)} into ${ids.join(', ')}`, result: ids, changes };
     });
-    print(opts, { id, run, children: res.result, ledger: res.commit }, `created ${res.result.join(', ')} as children of ${id}; each is REFINING with the run's draft and both grills; the PO decides READY`);
+    print(opts, { id, run, children: res.result, ledger: res.commit }, `created ${res.result.join(', ')} as children of ${id}; each is REFINING; inspect its draft and grill versions before READY`);
   },
 
   // An improvement idea filed by the retrospective, at most one open per cause or title.

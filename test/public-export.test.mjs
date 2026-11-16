@@ -204,3 +204,19 @@ test('records the same exclusion policy when the protected path is absent from t
   assert.deepEqual(result.exclusions, [{ path: 'docs/costs.md', reason: 'protected development cost report', present: false }]);
   assert.equal(verifyCandidate(dir, result.manifestSha256).verified, true);
 });
+
+test('refuses a committed empty subtree before creating the candidate', linuxModes, () => {
+  const repo = freshRepo();
+  const input = (args, body) => execFileSync('git', args, {
+    cwd: repo, input: body, encoding: 'utf8', windowsHide: true,
+  }).trim();
+  const empty = input(['mktree'], '');
+  const tree = input(['mktree'], git(repo, 'ls-tree', commit) + '040000 tree ' + empty + '\tempty\n');
+  const source = input([
+    '-c', 'user.name=Export fixture', '-c', 'user.email=export@example.invalid',
+    'commit-tree', tree, '-p', commit, '-m', 'Fixture empty subtree',
+  ], '');
+  const dir = destination();
+  assert.throws(() => exportCandidate(repo, source, dir), /unsupported.*empty/);
+  assert.equal(fs.existsSync(dir), false);
+});

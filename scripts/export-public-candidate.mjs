@@ -68,7 +68,7 @@ function resolvedLink(entry, byPath, directories) {
   return directories.has(target) || target === '' ? 'dir' : 'file';
 }
 function sourceEntries(repo, sourceCommit) {
-  const raw = git(repo, ['ls-tree', '-r', '-z', '--full-tree', sourceCommit]);
+  const raw = git(repo, ['ls-tree', '-r', '-t', '-z', '--full-tree', sourceCommit]);
   const entries = utf8(raw).split('\0').filter(Boolean).map((line) => {
     const match = /^(\d+) (\w+) ([0-9a-f]+)\t([\s\S]+)$/.exec(line);
     if (!match) throw new Error('unsupported committed tree entry');
@@ -76,8 +76,12 @@ function sourceEntries(repo, sourceCommit) {
     safePath(name);
     return { path: name, mode, type, oid };
   });
+  const directoriesWithChildren = parents(entries);
+  if (entries.some((entry) => entry.type === 'tree' && (entry.mode !== '040000' || !directoriesWithChildren.has(entry.path)))) {
+    throw new Error('unsupported empty or invalid committed subtree');
+  }
   const present = entries.some((entry) => entry.path === PROTECTED);
-  const included = entries.filter((entry) => entry.path !== PROTECTED).sort((a, b) => Buffer.compare(Buffer.from(a.path), Buffer.from(b.path)));
+  const included = entries.filter((entry) => entry.type !== 'tree' && entry.path !== PROTECTED).sort((a, b) => Buffer.compare(Buffer.from(a.path), Buffer.from(b.path)));
   if (included.some((entry) => entry.type !== 'blob' || !['100644', '100755', '120000'].includes(entry.mode))) {
     throw new Error('unsupported committed tree entry mode');
   }

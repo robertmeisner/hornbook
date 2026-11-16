@@ -400,7 +400,8 @@ test('without an owner the work goes up to acceptance; the owner named later acc
 
 test('the role table, what stays apart, the naming and the recording rule are one text, word for word in every copy', () => {
   const read = (f) => fs.readFileSync(path.join(REPO, f), 'utf8');
-  for (const f of ['components/delivery/skills/hb-delivery/SKILL.md', 'docs/agent-guide.md']) {
+  assert.ok(read('components/delivery/skills/hb-delivery/SKILL.md').includes('(coordinator-playbook.md#authority-and-identity)'), 'entry directly routes roles before actor writes');
+  for (const f of ['components/delivery/skills/hb-delivery/coordinator-playbook.md', 'docs/agent-guide.md']) {
     for (const s of [roleTableMarkdown(), DEFAULT, COMBINE, APART, NAMES, RECORDING]) assert.ok(read(f).includes(s), `${f}: ${s.slice(0, 50)}`);
   }
   const readme = read('docs/readme-reference.md').split('## Start here\n')[1].split('\n## ')[0];

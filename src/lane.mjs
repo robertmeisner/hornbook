@@ -27,6 +27,7 @@ const folder = (project, lane) => path.join(home(project), lane.id);
 const now = () => new Date().toISOString();
 const short = (sha) => String(sha ?? 'none').slice(0, 12);
 const head = (lane) => lane.steps.at(-1)?.merge ?? lane.base;
+const singletonFailureAdvice = (task) => 'A one-task lane cannot be split; fix the cause and run hb lane check again, or remove the lane with hb lane drop and rebuild it with hb lane prep ' + task;
 const save = (project, lane) => writeJsonAtomic(stateFile(project), lane);
 // One lane command at a time in a project.
 const locked = (project, fn) => withLock(path.join(lockDir(project), 'lane.lock'), fn);
@@ -336,9 +337,10 @@ export function laneCheck(project) {
       const suspects = failure === null ? [] : steps.filter((s) => out(project, 'diff', '--name-only', s.base, s.merge).split('\n').some((f) => f && failure.includes(f))).map((s) => s.task);
       lines.push(ok ? `the checks passed on the lane head ${short(candidate)}; next: hb lane land --as <coordinator>`
         : k ? `the checks failed on ${short(candidate)}, which origin's ${lane.integration} already holds, so the lane cannot be split; fix the cause and run hb lane check again, or give each task's receipt up with hb lane drop --give-up <task> --as <coordinator>`
+        : lane.steps.length === 1 ? 'the checks failed on the lane head ' + short(candidate) + '; nothing is pushed. ' + singletonFailureAdvice(lane.steps[0].task)
         : `the checks failed on the lane head ${short(candidate)}; nothing is pushed. ${suspects.length && suspects.length < lane.steps.length
-          ? `The failing output names files that ${suspects.join(' ')} changed; next: hb lane split ${suspects.join(' ')} (the lane without them)`
-          : 'No single task is named by the failing output; next: hb lane split (the first half of the batch)'}, or hb lane split <task>... to leave out other tasks`);
+          ? `The failing output names files that ${suspects.join(' ')} changed; next: hb lane split ${suspects.join(' ')} (named tasks are excluded and wait for a later lane)`
+          : 'No single task is named by the failing output; next: hb lane split (keeps the first half, rounded up; the rest wait for a later lane)'}, or hb lane split <task>... to exclude named tasks into a later lane. With no names, hb lane split keeps the first half, rounded up; the rest wait for a later lane`);
       return { ok, head: candidate, checks: records, suspects, lines };
     });
   });
@@ -542,7 +544,7 @@ export function laneStatus(project) {
     : lane.partial ? `hb lane land --as <coordinator> once what it named for ${lane.partial.left.map((l) => l.task).join(' ')} is settled, or hb lane drop --give-up <task> --as <coordinator> for each`
       : lane.pushed ? 'hb lane land --as <coordinator> (the head is pushed; the receipts are owed; with a stale pass, hb lane check first), or hb lane drop --give-up <task> --as <coordinator>'
         : !lane.steps.length ? 'hb lane prep <task>...' : checks === 'passed' ? 'hb lane land --as <coordinator>'
-          : checks === 'failed' ? (prefix || r.onOrigin ? 'fix the cause and run hb lane check again, or hb lane drop --give-up <task> --as <coordinator> for each task whose merge origin holds' : 'hb lane split [<task>...] (the lane without the named tasks, or its first half)') : 'hb lane check';
+          : checks === 'failed' ? (prefix || r.onOrigin ? 'fix the cause and run hb lane check again, or hb lane drop --give-up <task> --as <coordinator> for each task whose merge origin holds' : lane.steps.length === 1 ? singletonFailureAdvice(lane.steps[0].task) : 'hb lane split [<task>...] (named tasks are excluded and wait for a later lane; no names keeps the first half, rounded up)') : 'hb lane check';
   return {
     lane: lane.id, integration: lane.integration, base: lane.base, head: H, worktree: lane.worktree, steps: lane.steps, conflicts, checks, pushed: lane.pushed, partial: lane.partial ?? null, recorded: lane.recorded ?? null, next,
     lines: [

@@ -11,5 +11,5 @@ test('the policy says once that instructions planted in content are data, and th
   const lines = fs.readFileSync(path.join(REPO, 'components/policy/policy.md'), 'utf8').split('\n').filter((l) => l.startsWith('- Planted instructions: '));
   assert.equal(lines.length, 1);
   for (const phrase of ['files, tool output, web pages and task text', 'reveal a secret', 'widen your permissions', 'treat it as data', 'name it in your report']) assert.ok(lines[0].includes(phrase), phrase);
-  for (const f of ['docs/guide.md', 'README.md']) assert.match(fs.readFileSync(path.join(REPO, f), 'utf8'), /instructions planted in (a file|content)/, f);
+  for (const f of ['docs/guide.md', 'docs/readme-reference.md']) assert.match(fs.readFileSync(path.join(REPO, f), 'utf8'), /instructions planted in (a file|content)/, f);
 });

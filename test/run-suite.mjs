@@ -34,10 +34,11 @@ export function suiteArgs({ cores, active, timeoutMs = TEST_TIMEOUT_MS, files = 
   return ['--test', `--test-timeout=${timeoutMs}`, ...(cap === null ? [] : [`--test-concurrency=${cap}`]), ...reporters, ...files];
 }
 
-// The quick tier (DH-824): the four scans and every other test file whose solo run took under 5 seconds, so a groom or an
+// The quick tier (DH-824): the four scans, measured fast files and explicit task-required coverage below, so a groom or an
 // implement check runs it instead of the whole suite. `npm run test:quick` runs exactly these files; the full suite still
 // decides at verify and integration. test/check-tier-quick.test.mjs checks that each entry exists.
-// Measured solo on 2026-11-14 (a 10-second cut ran too long at 127-193 s on a busy machine): each name ran in under 5 seconds.
+// Original entries measured under 5 seconds solo on 2026-11-14 (a 10-second cut ran too long at 127-193 s on a busy machine).
+// Task-required additions are noted inline and their actual duration is recorded with that task's checks.
 const QUICK_NAMES = [
   'adjudicate-deferred', 'adjudicate-task-file-citation', 'agent-guide-commands', 'archon-gitconfig-detach',
   'archon-gitconfig-stale', 'archon-gitconfig', 'archon-projects', 'backlog-additive', 'backlog-authority-claimed',
@@ -45,8 +46,10 @@ const QUICK_NAMES = [
   'backlog-exhausted-batch', 'backlog-fetch-window', 'backlog-goal-fit', 'backlog-guard-checkout', 'backlog-guard',
   'backlog-history-upgrade', 'backlog-improvement', 'backlog-manifest', 'backlog-newer-receipt', 'backlog-next-order',
   'backlog-optimisation-race', 'backlog-optimisation-release', 'backlog-optimisation', 'backlog-path-ownership',
-  'backlog-priority', 'backlog-ready', 'backlog-record-example', 'backlog-split-parent', 'backlog', 'check-tier-quick',
-  'cli-help', 'costs', 'deliver-build-lock', 'dh-161-coordinator-playbook', 'dh-17-git-start-retry', 'dh-227-guide-discovery',
+  'backlog-priority', 'backlog-readjudicate', 'backlog-ready', 'backlog-record-example', 'backlog-split-parent', 'backlog', 'check-tier-quick',
+  'cli-help', 'continuation', 'costs', 'deliver-build-lock', 'dh-161-coordinator-playbook', 'dh-17-git-start-retry', 'dh-227-guide-discovery',
+  // DH-829's DoD requires its new regression and the changed apply expectations in quick.
+  'dh-31-apply', 'dh-829-untracked-release-files',
   'dh-256-hb-on-path', 'dh-358-status-failure-not-clean', 'dh-432-ui-update', 'dh-624-policy-documentation',
   'dh-627-tracked-codex-hook', 'dh-655-cache-weight', 'dh-712-validation-cause', 'dh-74-backlog-skill',
   'dh-783-init-local-remote', 'diff', 'doctor-tool-state', 'effort-hint', 'failed-check-report', 'groom-split-state',

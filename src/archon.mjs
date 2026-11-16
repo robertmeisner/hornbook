@@ -1,3 +1,4 @@
+import { GROOM_SURFACE_PROOF_COMMAND } from './groom-proof-command.mjs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
@@ -14,7 +15,7 @@ import { accounting, checkRunList, renderCosts } from './costs.mjs';
 import { readRuns } from './evidence.mjs';
 import { HB_VAR, claudeConfig, claudeConfigLine, claudeConfigMismatch, claudeEnv, claudeLoginCommand, namedFolder } from './claude-config.mjs';
 import { DEEPSEEK, deepseekRelease, onDeepseek, parseNodes } from './models.mjs';
-import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, readRelease, releaseJev, releasePath, surfaceFiles, verifyReused, claudeSkillsRoot } from './project.mjs';
+import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, readRelease, releaseJev, releasePath, surfaceDrift, verifyReused, claudeSkillsRoot } from './project.mjs';
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
 import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, settleLaunch } from './integrate.mjs';
@@ -360,12 +361,88 @@ function passedBefore(artifacts, wt) {
   return before?.verdict === 'passed' && typeof wt === 'string' && before.workingPath === wt;
 }
 
+// Archon 0.14 records the launch workflow-source digest separately from its archived files.
+function trustedGroomSource(detail, runId, releaseYaml) {
+  const meta = detail.metadata?.workflow_source;
+  if (meta?.version !== 1 || detail.metadata?.dispatch?.source !== 'project' ||
+      detail.metadata?.dispatch?.pack !== 'harness' || !/^[0-9a-f]{64}$/.test(meta.digest ?? '') ||
+      typeof meta.root !== 'string' || path.basename(meta.root) !== runId) return false;
+  const root = meta.root;
+  if (!fs.lstatSync(root).isDirectory() || fs.realpathSync(root) !== path.resolve(root)) return false;
+  const manifestFile = path.join(root, 'manifest.json');
+  if (!fs.lstatSync(manifestFile).isFile()) return false;
+  const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+  if (manifest.version !== 1 || manifest.engine_version !== '0.14.0' || manifest.workflow_name !== 'harness-groom') return false;
+  for (const key of ['origin', 'captured_at', 'digest', 'file_count', 'byte_count']) if (manifest[key] !== meta[key]) return false;
+  if (JSON.stringify(manifest.source_config) !== JSON.stringify(meta.source_config)) return false;
+  const files = [];
+  const visit = (relative) => {
+    for (const e of fs.readdirSync(path.join(root, relative), { withFileTypes: true })) {
+      const rel = relative ? relative + '/' + e.name : e.name;
+      if (rel === 'manifest.json') continue;
+      if (e.isDirectory()) visit(rel);
+      else if (e.isFile() && fs.lstatSync(path.join(root, rel)).isFile()) files.push(rel);
+      else throw new Error('non-regular workflow source');
+    }
+  };
+  visit('');
+  files.sort();
+  let size = 0;
+  const hash = createHash('sha256');
+  for (const file of files) {
+    const bytes = fs.readFileSync(path.join(root, file)); size += bytes.length;
+    hash.update(file + '\0' + createHash('sha256').update(bytes).digest('hex') + '\n');
+  }
+  if (files.length !== meta.file_count || size !== meta.byte_count || hash.digest('hex') !== meta.digest) return false;
+  const workflow = 'project/.archon/workflows/harness/harness-groom/harness-groom.yaml';
+  return files.includes(workflow) && fs.readFileSync(path.join(root, workflow)).equals(releaseYaml);
+}
+
+// Only a completed groom's own trusted final gate can attest a missing checkout. The proof is tied to the
+// pinned release, run, baseline ledger, provenance bytes and Git tree; old or incomplete runs remain blocked.
+function groomSurfaceProof(project, runId, detail, artifacts, provenance, started) {
+  try {
+    if (detail.id !== runId || detail.workflow_name !== 'harness-groom' || detail.status !== 'completed' ||
+        provenance?.run !== runId || provenance.workflow !== 'harness-groom' || provenance.release !== started.id ||
+        !/^[0-9a-f]{40}$/.test(provenance.baseline ?? '') || provenance.baseline !== detail.checkout_baseline?.commit) return false;
+    const workflowFile = path.join(releasePath(project, started.id), 'archon/harness/harness-groom/harness-groom.yaml');
+    const parsed = parseNodes(fs.readFileSync(workflowFile, 'utf8'));
+    const gate = parsed.nodes.find((n) => n.id === 'final-gate' && n.indent === 2);
+    const commands = parsed.lines.filter((line, i) => parsed.owner[i] === gate && line.trim() && !line.trim().startsWith('#'));
+    if (!gate || commands.at(-1)?.trim() !== GROOM_SURFACE_PROOF_COMMAND) return false;
+    if (!trustedGroomSource(detail, runId, fs.readFileSync(workflowFile))) return false;
+    const nodes = (detail.nodes ?? []).filter((n) => n.nodeId === 'final-gate');
+    if (nodes.length !== 1 || nodes[0].state !== 'completed') return false;
+    const line = String(nodes[0].outputPreview ?? '').split(/\r?\n/)[0];
+    const match = /^groom surface proof ([0-9a-f]{64})$/.exec(line);
+    if (!match) return false;
+    const file = path.join(artifacts, 'groom-surface-proof.json');
+    if (!fs.lstatSync(file).isFile()) return false;
+    const bytes = fs.readFileSync(file);
+    if (createHash('sha256').update(bytes).digest('hex') !== match[1]) return false;
+    const proof = JSON.parse(bytes);
+    const tree = git(project, 'rev-parse', `${provenance.baseline}^{tree}`);
+    const baselineLedger = git(project, 'show', `${provenance.baseline}:.harness/ledger.json`);
+    const execution = nodes[0].execution, sample = execution?.invocation?.checkoutStart;
+    if (execution?.runId !== runId || execution.path !== 'final-gate' || sample?.kind !== 'git' ||
+        sample.commit !== provenance.baseline || !tree.ok || sample.tree !== tree.stdout.trim() ||
+        sample.worktree?.status !== 'clean' || !baselineLedger.ok) return false;
+    const provenanceBytes = fs.readFileSync(path.join(artifacts, 'provenance.json'));
+    return Object.keys(proof).sort().join(',') === 'baseline,head,ledgerSha256,provenanceSha256,release,run,schema,tree,workflow' &&
+      proof.schema === 1 && proof.run === runId && proof.workflow === 'harness-groom' &&
+      proof.release === started.id && proof.baseline === provenance.baseline && proof.head === provenance.baseline &&
+      tree.ok && proof.tree === tree.stdout.trim() &&
+      proof.ledgerSha256 === createHash('sha256').update(JSON.stringify(JSON.parse(baselineLedger.stdout))).digest('hex') &&
+      proof.provenanceSha256 === createHash('sha256').update(provenanceBytes).digest('hex');
+  } catch { return false; }
+}
+
 export function verifyRun(project, runId, workflow, { surfaces = true, actor, recovery } = {}) {
   const query = recovery ? (_project, args, timeout) => recovery.read(args, timeout) : archonJson;
   const detail = query(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS);
   const artifacts = runArtifacts(detail, runId);
   const provenance = readJson(path.join(artifacts, 'provenance.json'), null);
-  if (recovery && (detail.id !== runId || detail.workflow_name !== workflow || detail.status !== 'failed' || provenance?.run !== runId || provenance?.baseline !== detail.checkout_baseline?.commit)) throw new Error('historical run evidence changed before recording');
+  if (recovery && (detail.id !== runId || detail.workflow_name !== workflow || detail.status !== (recovery.status ?? 'failed') || provenance?.run !== runId || provenance?.baseline !== detail.checkout_baseline?.commit)) throw new Error('historical run evidence changed before recording');
   const started = runRelease(project, provenance, detail.checkout_baseline?.commit ?? null);
   if (recovery && started.problems.length) throw new Error(`historical release evidence cannot be verified: ${started.problems.join('; ')}`);
   const { release, ledger } = started;
@@ -389,12 +466,8 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
   if (release) {
     if (!required.length) problems.push('workflow has no declared gates');
     if (!surfaces) { /* checked by the caller from git */ } else if (wt && exists(wt)) {
-      for (const [f, h] of Object.entries({ ...ledger.files, ...ledger.preexisting })) {
-        const file = path.join(wt, f);
-        if (!exists(file) || hashFile(file) !== h) problems.push(`surface changed in run: ${f}`);
-      }
-      for (const f of surfaceFiles(wt, ledger)) if (!ledger.files[f] && !ledger.preexisting?.[f]) problems.push(`surface changed in run: ${f}`);
-    } else if (!passedBefore(artifacts, wt)) problems.push(`worktree ${wt} is gone; surfaces not verified`);
+      for (const { rel } of surfaceDrift(wt, ledger)) problems.push(`surface changed in run: ${rel}`);
+    } else if (!passedBefore(artifacts, wt) && !(workflow === 'harness-groom' && groomSurfaceProof(project, runId, detail, artifacts, provenance, started))) problems.push(`worktree ${wt} is gone; surfaces not verified`);
     // The reused skills are those of the folder the run recorded, not of this shell's environment.
     const recorded = claudeConfigOf(project, runId);
     problems.push(...verifyReused(ledger, recorded && recorded.source !== 'default' ? path.join(recorded.dir, 'skills') : claudeSkillsRoot(release.archon, { HB_HOME: process.env.HB_HOME })));
@@ -1036,18 +1109,17 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     message += `\n\nClaim baseline: ${status.claim.baseline ?? 'unavailable'}`;
     base = `hb/task/${task}`;
   } else if (task && workflow === 'harness-groom') {
-    // A groom proposal must keep the task's roles, so a task with an empty po or owner (the owner in force: the field, else
-    // the project default) can never settle: refuse before any model step, in the preflight form too, and say how to fix it.
+    // A groom must keep its PO; its owner may still be unnamed until acceptance.
+    // Match load-task before any model step and give per-task recovery without changing default roles.
     const shown = taskScript(project, ['show', task, '--json']);
     // A closed task takes no groom until its PO reopens it.
     if (shown.derived?.stage === 'CLOSED') throw refused(`${task} is closed; nothing to groom. Its PO reopens it with hb task reopen ${task} --channel "<words>" --as <po>`, 'task-closed');
-    const emptyRoles = [['po', 'product owner', shown.meta?.po], ['owner', 'owner', shown.owner ?? shown.meta?.owner]].filter(([, , who]) => !who);
-    if (emptyRoles.length) throw refused(`${task} has no ${emptyRoles.map((r) => r[1]).join(' and no ')} yet, and a groom proposal must keep the roles it has. Nothing launched. Set the defaults new tasks get with hb task role-default ${emptyRoles.map((r) => `${r[0]}=<name>`).join(' ')} --channel "<their words and where>" --as <you> (hb task who lists them), then set this task's roles: write ${emptyRoles.map((r) => `${r[0]}: '<name>'`).join(' and ')} in its task file and run hb task save ${task} --as <you>; hb task next-step ${task} names who fills each role. Then run again`, 'roles-missing');
+    if (!shown.meta?.po) throw refused(`${task} has no product owner yet, and a groom proposal must keep the one it has. Nothing launched. Its product owner (by default the agent that set the harness up) sets po in this task's file and saves it under its own name: hb task save ${task} --as <the product owner>. If the product owner is a person, they save it as themselves; an agent uses its own assigned role and actor. If authority is missing, ask the authorized role holder or the person who must supply it; never appoint yourself or act as that person. This per-task repair needs no change to role defaults. An unnamed owner does not block grooming; acceptance still needs an owner in force through the existing onboarding rules. hb task next-step ${task} shows the existing role recovery. Then run again`, 'roles-missing');
     // A groom changes the task version a claim was made for, so a claimed task is groomed only on the explicit word of
     // its coordinator or PO; the result is then applied and noted on the task. Refused here, before any model step.
     const claimant = shown.derived?.claim?.actor?.id;
     if (claimant && !claimed) throw refused(`${task} is claimed by ${claimant}, and a groom changes the task version that claim was made for. Release the claim first (hb task release ${task} --reason "<why>" --as <coordinator>), or have the task's coordinator or PO groom it as it is with --claimed: the result is applied and noted on the task`, 'task-claimed');
-    if (claimant && ![shown.meta?.coordinator, shown.meta?.po, ...(shown.coordinators ?? [])].filter(Boolean).includes(actor)) throw refused(`--claimed is for ${task}'s coordinator (${shown.meta?.coordinator || 'none'}) or PO (${shown.meta?.po || 'none'}); ${actor} is neither, and ${task} is claimed by ${claimant}`, 'claimed-authority');
+    if (claimant && !(shown.roles ? [...shown.roles.coordinator.actors, ...shown.roles.po.actors] : [shown.meta?.coordinator, shown.meta?.po, ...(shown.coordinators ?? [])]).filter(Boolean).includes(actor)) throw refused(`--claimed is for ${task}'s coordinator (${shown.meta?.coordinator || 'none'}) or PO (${shown.meta?.po || 'none'}); ${actor} is neither, and ${task} is claimed by ${claimant}`, 'claimed-authority');
     // The admission travels in the run message, which hb alone writes for a --task run; recording checks it again.
     // The groom's task is later claimed on its integration branch, so a missing one is refused before any paid step.
     const groomBranch = shown.meta?.integration || 'main';
@@ -1169,7 +1241,7 @@ export function launchEstimateLines(project, release, workflow, { task, deepseek
 
 // `hb run --preflight`: read what the run would need, print it, and stop before any Archon process, run record or
 // model call. Launch refusals are reported as unmet requirements. Returns { ok, lines }; the caller prints and exits.
-export function preflightReport(project, workflow, { task, actor, subject, branch, claimed, message = '', noWorktree = false, env = process.env, auth = () => ({}) } = {}) {
+export function preflightReport(project, workflow, { task, actor, subject, head, branch, claimed, message = '', noWorktree = false, env = process.env, auth = () => ({}) } = {}) {
   const release = activeRelease(project);
   const steps = workflowSteps(project, workflow);
   // The login is judged with the environment a run gets, so the folder a run uses is the one asked; an unusable
@@ -1190,7 +1262,8 @@ export function preflightReport(project, workflow, { task, actor, subject, branc
   }
   if (!steps.length) lines.push('steps: none; this workflow has no AI step that needs a sign-in or key');
   const deepseek = steps.some(onDeepseek);
-  if (refusal && needs.has('claude')) lines.push(`unmet: ${refusal}`);
+  // Every launch of an applying release refuses an unusable folder, whatever the workflow's steps, so the preflight does too.
+  if (refusal) lines.push(`unmet: ${refusal}`);
   for (const need of needs.values()) if (!need.present && !(refusal && need.id === 'claude')) lines.push(`unmet: ${need.label} is missing; ${need.how}`);
   lines.push(...estimateText(release.estimate, { workflow, sizeClass: taskSizeClass(project, task), deepseek }));
   lines.push(noWorktree
@@ -1198,7 +1271,11 @@ export function preflightReport(project, workflow, { task, actor, subject, branc
     : 'worktree: the run uses its own git worktree; the current checkout is left unchanged');
   let launchOk = true;
   try {
-    if (subject !== undefined && workflow !== ADJUDICATE) throw new Error(`--subject is only for ${ADJUDICATE}`);
+    validateRunTargetOptions(workflow, { task, subject, head });
+    if (workflow === RECHECK) {
+      selectRecheckTarget(project, task, subject, head);
+      lines.push('recheck target: checked against local refs; launch fetches current refs');
+    }
     if (workflow === ADJUDICATE && !task) throw new Error(`${ADJUDICATE} needs --task`);
     if (workflow === ADJUDICATE) {
       const sel = taskScript(project, ['findings', task, ...(subject !== undefined ? ['--subject', subject] : []), '--json']);
@@ -1216,7 +1293,7 @@ export function preflightReport(project, workflow, { task, actor, subject, branc
     launchOk = false;
     lines.push(`unmet: ${err.message}`);
   }
-  return { ok: launchOk && [...needs.values()].every((n) => n.present), lines };
+  return { ok: launchOk && !refusal && [...needs.values()].every((n) => n.present), lines };
 }
 
 // The task's size class, when the ledger records one; a preflight without --task has none.
@@ -1266,18 +1343,29 @@ export function taskRunLimitCheck(config, list) {
   return diagnostic && `hb: warning: ${diagnostic}`;
 }
 
-export function prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout = 180000 } = {}) {
+function validateRunTargetOptions(workflow, { task, subject, head }) {
   if (subject !== undefined && workflow !== ADJUDICATE && workflow !== RECHECK) throw new Error(`--subject is only for ${ADJUDICATE} or ${RECHECK}`);
   if (head !== undefined && workflow !== RECHECK) throw new Error(`--head is only for ${RECHECK}`);
   if (workflow === RECHECK) {
     if (!task) throw new Error(`${RECHECK} needs --task`);
     if (!['task', 'code'].includes(subject ?? '')) throw new Error(`${RECHECK} needs --subject task or code`);
     if (subject === 'task' && head !== undefined) throw new Error('--head is only for --subject code');
+  }
+}
+
+function selectRecheckTarget(project, task, subject, head) {
+  const sel = taskScript(project, ['recheck-target', task, '--subject', subject, ...(head !== undefined ? ['--head', head] : []), '--no-fetch', '--json']);
+  if (sel.condition === 'PAUSED') throw new Error(`${task} is paused; nothing to recheck`);
+  return sel;
+}
+
+export function prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout = 180000 } = {}) {
+  validateRunTargetOptions(workflow, { task, subject, head });
+  if (workflow === RECHECK) {
     // Capture the task version or the task branch head at launch: fetch both before the selection reads them.
     const fetched = git(project, 'fetch', '-q', 'origin', '+refs/heads/hb/*:refs/remotes/origin/hb/*');
     if (!fetched.ok) throw new Error(`cannot fetch the ledger and task branches before the recheck: ${fetched.stderr.trim() || `git exited ${fetched.status}`}`);
-    const sel = taskScript(project, ['recheck-target', task, '--subject', subject, ...(head !== undefined ? ['--head', head] : []), '--no-fetch', '--json']);
-    if (sel.condition === 'PAUSED') throw new Error(`${task} is paused; nothing to recheck`);
+    const sel = selectRecheckTarget(project, task, subject, head);
     if (!sel.work) return { noWork: { status: 'no-work', verdict: 'no-work', problems: [], recorded: null, message: `${task} has no selected ${sel.subject} finding and no uncovered ${sel.subject} target; nothing to recheck (${sel.reason})` } };
     message = `${task} ${sel.subject} ${sel.target}`;
   }
@@ -1886,7 +1974,7 @@ export async function checkRun(project, runId, actor, { digest, reconcile, close
   recovery?.verify();
   const settled = await withRecordLock(project, runId, async () => {
     const detail = query(project, ['workflow', 'get', runId], STATUS_READ_MS);
-    if (recovery && (detail.id !== runId || detail.workflow_name !== 'harness-task' || detail.status !== 'failed')) throw new Error('historical run changed before recording');
+    if (recovery && (detail.id !== runId || detail.workflow_name !== (recovery.workflow ?? 'harness-task') || detail.status !== (recovery.status ?? 'failed'))) throw new Error('historical run changed before recording');
     if (reconcile && detail.workflow_name !== INTEGRATE) throw new Error(`--reconcile applies only to ${INTEGRATE} runs; ${runId} is ${detail.workflow_name}`);
     if (close && detail.workflow_name !== INTEGRATE) throw new Error(`--close applies only to ${INTEGRATE} runs; ${runId} is ${detail.workflow_name}`);
     if (close && reconcile) throw new Error('--close and --reconcile are different recoveries; give one');
@@ -2918,7 +3006,7 @@ function recordRun(project, record, actor, trustedId, message, recovery) {
   writeJsonAtomic(file, batch);
   recovery?.verify();
   const written = taskScript(project, ['record-batch', '--file', file, '--as', actor, '--json']);
-  return { task: id, receipts: batch.receipts.length, proposalApplied: !!batch.proposal, ...(questions.length && { questions: questions.map(questionLine) }), status: taskScript(project, ['status', id, '--json']).stage, delivery, deferred, unchanged: !!written.unchanged, ...(checkpoint && { checkpoint }), ...(written.groomedWhileClaimed && { groomedWhileClaimed: written.groomedWhileClaimed }) };
+  return { task: id, receipts: batch.receipts.length, proposalApplied: !!batch.proposal, ...(written.droppedCoverage?.length && { droppedCoverage: written.droppedCoverage }), ...(questions.length && { questions: questions.map(questionLine) }), status: taskScript(project, ['status', id, '--json']).stage, delivery, deferred, unchanged: !!written.unchanged, ...(checkpoint && { checkpoint }), ...(written.groomedWhileClaimed && { groomedWhileClaimed: written.groomedWhileClaimed }) };
 }
 
 const COSTS_BEGIN = /^<!-- hb:costs:begin -->\r?\n/m;

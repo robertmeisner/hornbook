@@ -160,6 +160,6 @@ test('README, the guide and the workflows page name the reused copy and say to r
   assert.equal(line, copyLine('.agents/skills/doc-skill'));
   const text = (file) => fs.readFileSync(path.join(import.meta.dirname, '..', file), 'utf8');
   const docLine = line.replace('.agents/skills/doc-skill', '<folder>');
-  for (const file of ['README.md', 'docs/guide.md', 'docs/workflows.md']) assert.ok(text(file).includes(docLine), file);
+  for (const file of ['docs/readme-reference.md', 'docs/guide.md', 'docs/workflows.md']) assert.ok(text(file).includes(docLine), file);
   assert.match(text('docs/workflows.md'), /^\| Blocked: reused copy \|.*Run hb apply, commit what it writes and run again\. \|$/m);
 });

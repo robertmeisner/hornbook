@@ -2,6 +2,7 @@
 // hb task: backlog management on the hb/backlog ledger branch. Zero dependencies; shipped inside the pinned release.
 // Run it as a program, or call runSync() or run() to run one command in the calling process.
 import { documents } from './lib/documents.mjs';
+import { authorizationProblems, authorizationStatement, freezeSelection, handoverRequest } from './lib/handover.mjs';
 import { fastLaneSettings, fastLaneDiff } from './lib/fast-lane.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
@@ -13,15 +14,16 @@ import { BRANCH, RECOVERY, assertCheckoutFree, casWrite, checkLastSeen, checkout
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { GRILLS, childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
-import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, STAGE, activeClaim, approves, asker, buildModel, countedReceipts, delegated, deriveTask, directGaps, ended, guardInput, makeActor, matchesResponsibility, ownerOf, ownerWide, rejectsAll, roleDefaults, snapshotFile, stageGuard, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
+import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, STAGE, activeClaim, approves, asker, buildModel, countedReceipts, delegated, delegationHolds, effectiveRoles, handoverAuthority, holdsRole, roleHolder, deriveTask, directGaps, ended, guardInput, makeActor, matchesResponsibility, ownerOf, ownerWide, rejectsAll, roleDefaults, snapshotFile, stageGuard, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines } from './lib/next-step.mjs';
-import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
+import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from './lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from './lib/recheck.mjs';
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, acceptanceSources, callJev, codePassages, improvementAnswers, improvementRequest, judgeCause, oneLine, receiptCite, requestSize, scrub, timeoutFrom } from './lib/jev.mjs';
 import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
 import { listLine, plan as decisionPlan, readDecisions } from './lib/decisions.mjs';
 import { DEFAULT_HALF_LIFE_DAYS, LOG_FILE, LOG_STATUSES, flagged, isDay, nextId, optionKey, replay, utcDay, validHalfLife, weight } from './lib/optimisation.mjs';
 import { lockName, manifestName } from './lib/names.mjs';
+import { stoppedContinuation } from './lib/continuation.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
 const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run', 'verify']);
@@ -191,8 +193,9 @@ const task = (model, id) => {
 };
 
 const roleReceipts = (model, t) => [...(model.receipts.get('*') ?? []), ...countedReceipts(model, t.id).valid];
-const appointedFor = (model, t, id) => !!id && delegated(roleReceipts(model, t).filter((r) => r.type === 'appointment' || (r.type === 'delegation' && r.role === 'owner')), 'coordinator', { id }, withOwner(model, t));
-const coordinatorFor = (model, t, id) => !!id && (t.meta.coordinator === id || delegated(roleReceipts(model, t), 'coordinator', { id }, withOwner(model, t)));
+const appointedFor = (model, t, id) => !!id && delegated(roleReceipts(model, t).filter((r) => r.type === 'handover' || r.type === 'appointment' || (r.type === 'delegation' && r.role === 'owner')), 'coordinator', { id }, withOwner(model, t));
+const roleFor = (model, t, role, id) => !!id && holdsRole(roleReceipts(model, t), role, { id, kind: id.startsWith('human:') ? 'human' : 'agent' }, withOwner(model, t));
+const coordinatorFor = (model, t, id) => roleFor(model, t, 'coordinator', id);
 
 // --- writing ---
 
@@ -753,7 +756,7 @@ function nextAction(model, t, d) {
     return d.claim ? `run: hb run harness-task --task ${id} --as ${d.claim.actor.id}` : `claim: hb task claim ${id} --as <you> (finished work kept)`;
   }
   if (d.stage === 'REVIEW') {
-    if (d.open.code.length) return `adjudicate: hb run harness-adjudicate --task ${id} --subject code --as <coordinator>`;
+    if (d.open.code.length || d.open.owed.length) return `adjudicate: hb run harness-adjudicate --task ${id} --subject code --as <coordinator>`;
     return `review: ${d.gates.find((g) => g.into === 'VERIFY')?.reasons[0] ?? 'review the task branch'}`;
   }
   if (d.stage === 'VERIFY') return `verify: integrate into ${t.meta.integration || 'main'} and record verify`;
@@ -784,7 +787,7 @@ function actionableTask(model, d) {
   const gate = d.gates.find((g) => !g.ok);
   const next_action = d.condition === 'PAUSED' ? `The PO, owner or delegated human must resume ${d.id} with hb task resume ${d.id} --channel "<channel>" --as <actor>; inspect hb task history --task ${d.id}.${d.children.length ? ` Follow the status of children ${d.children.map((c) => c.id).join(', ')}.` : ''}`
     : d.children.length ? `Follow the status of children ${d.children.map((c) => c.id).join(', ')} with hb task status <id> --json.`
-      : ended(d.stage) ? null : gate ? `For the ${gate.into} gate, inspect hb task status ${d.id} and hb task history --task ${d.id}; supply the missing evidence.` : null;
+      : ended(d.stage) ? null : gate ? `For the ${gate.into} gate, inspect hb task status ${d.id} and hb task history --task ${d.id}; supply the missing evidence.${d.open.owed?.length ? ` For an accepted finding whose repair is not code, run hb run harness-adjudicate --task ${d.id} --subject code --as <coordinator>.` : ''}` : null;
   const references = [...new Map(blockers.flatMap((b) => b.references).map((r) => [r.value, r])).values()];
   return { blockers, next_action, references };
 }
@@ -911,15 +914,16 @@ function stepView(model, id, actor) {
   // A role by the task's own field (the owner: the field, else the project's owner default), or by a delegation that
   // counts (made by the role's human holder, as delegated() checks).
   const tw = withOwner(model, t);
-  const via = new Set(actor ? ['po', 'owner', 'coordinator'].filter((role) => tw.meta[role] !== actor.id && delegated(all, role, actor, tw)) : []);
-  const roles = new Set(actor ? ['po', 'owner', 'coordinator'].filter((role) => tw.meta[role] === actor.id || via.has(role)) : []);
+  const projection = effectiveRoles(model, t);
+  const via = new Set(actor ? ['po', 'owner', 'coordinator'].filter((role) => projection[role].holder !== actor.id && holdsRole(all, role, actor, tw)) : []);
+  const roles = new Set(actor ? ['po', 'owner', 'coordinator'].filter((role) => holdsRole(all, role, actor, tw)) : []);
   if (actor && d.claim?.actor.id === actor.id) roles.add('claimant');
-  if (actor && matchesResponsibility(actor, t.meta.implementer)) roles.add('implementer');
-  // hb deliver, hb lane land and harness-integrate accept only the task's own coordinator and po fields.
-  const lead = !!actor && (coordinatorFor(model, t, actor.id) || t.meta.po === actor.id);
+  if (actor && holdsRole(all, 'implementer', actor, tw)) roles.add('implementer');
+  // Delivery and integration use the same effective coordinator and PO authority.
+  const lead = !!actor && (coordinatorFor(model, t, actor.id) || roleFor(model, t, 'po', actor.id));
   // A resume counts only from a person: the PO, the owner or a human delegate of the PO (state.mjs).
-  const owner = ownerOf(model, t);
-  const canResume = !!actor && actor.kind === 'human' && (t.meta.po === actor.id || owner === actor.id || delegated(all, 'po', actor, t));
+  const owner = projection.owner.holder;
+  const canResume = !!actor && actor.kind === 'human' && (roleFor(model, t, 'po', actor.id) || owner === actor.id || delegated(all, 'po', actor, t));
   const gate = (into) => d.gates.find((g) => g.into === into);
   // The evidence accept takes: the last verify receipt or direct record (hb task direct).
   const verify = valid.filter((r) => r.type === 'verify' || r.type === 'direct').at(-1);
@@ -927,18 +931,20 @@ function stepView(model, id, actor) {
   // The other VERIFY tasks one lane can land with this one: same target, and the actor is coordinator or PO of each, as hb lane land requires.
   const peers = d.stage === 'VERIFY' && lead
     ? openTasks(model).filter((o) => o.id !== id && !model.children.has(o.id) && (o.meta.integration || 'main') === integration
-      && (coordinatorFor(model, o, actor.id) || o.meta.po === actor.id) && model.derived(o.id).stage === 'VERIFY').map((o) => o.id) : [];
+      && (coordinatorFor(model, o, actor.id) || roleFor(model, o, 'po', actor.id)) && model.derived(o.id).stage === 'VERIFY').map((o) => o.id) : [];
   let nextReady = null;
   if (d.stage === 'DONE') try { nextReady = proposeSet(model, null, 1, parallelSettings(model.hb)).tasks[0]?.id ?? null; } catch { /* the proposal is advice only */ }
   return {
     id, stage: d.stage, paused: d.condition === 'PAUSED', children: model.children.get(id) ?? [], actor: actor?.id ?? null, roles, via, lead, canResume,
-    po: t.meta.po, owner, coordinator: t.meta.coordinator, appointmentOwner: actor && appointedFor(model, t, actor.id) ? owner : null, implementer: t.meta.implementer, claimant: d.claim?.actor.id ?? null,
+    po: projection.po.holder, owner, coordinator: projection.coordinator.holder, appointmentOwner: actor && appointedFor(model, t, actor.id) ? owner : null, implementer: projection.implementer.holder, claimant: d.claim?.actor.id ?? null,
     // No role default and no task naming a po, owner or coordinator: the first setup has not happened (role-default's test).
     unroled: model.unroled ??= !Object.keys(model.defaults ?? {}).length && ![...model.tasks.values()].some((x) => x.meta.po || x.meta.owner || x.meta.coordinator),
     waits: gate('IMPLEMENTING')?.reasons.find((r) => r.startsWith('dependency')) ?? null, openTask: d.open.task.length > 0, advice: d.advice?.length ?? 0, openCode: d.open.code.length > 0,
     onlyPo: gate('READY')?.reasons.length === 1 && gate('READY').reasons[0] === 'no PO approval for the current version',
     goalFit: hasGoalFit(model, id), reviewNeed: gate('VERIFY')?.reasons[0] ?? null, integration, version: d.version,
     verify: verify?.file ?? null, integrated: verify?.integrated ?? null, peers, nextReady, file: t.file ? `backlog/${t.file}` : null,
+    continuation: ['IMPLEMENTING', 'REVIEW'].includes(d.stage) && d.claim
+      ? stoppedContinuation(call.project, { id, version: t.version, claim: d.claim, decisions: valid.filter((r) => r.type === 'interpretation') }) : null,
   };
 }
 
@@ -1213,7 +1219,7 @@ const RECORD_EXAMPLES = {
 };
 const RECORD_EXAMPLE_TYPES = Object.keys(RECORD_EXAMPLES).join(', ');
 // A resume carries the owner in force (ownerInForce), which only hb task resume may write.
-const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'interpretation', 'close', 'reopen', 'direct', 'goal-fit', 'resume', 'answer'];
+const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'interpretation', 'close', 'reopen', 'direct', 'goal-fit', 'resume', 'answer', 'handover'];
 
 // --- refreshing a task branch after a release ---
 
@@ -1260,7 +1266,7 @@ function projectBranch() {
 function assertOriginBranch(branch, source) {
   // ls-remote only: a write's fetches are counted (backlog-fetch-race, backlog-fetch-window), and this one needs no ref.
   if (git(call.project, ['ls-remote', '--exit-code', 'origin', `refs/heads/${branch}`], { allowFail: true }).status === 2) throw new Error(source
-    ? `origin has no ${branch}. It is the integration of source task ${source}. If ${branch} exists locally, push it: git push origin ${branch}. If ${source}'s integration names the wrong branch, correct it: hb task scope-change ${source} --reason <reason> --regrill`
+    ? `origin has no ${branch}. It is the integration of source task ${source}. If the local branch ${JSON.stringify(branch)} exists, push that exact branch to origin under your existing authority. Or create the new task without --source-task to use the ledger defaults; leave source task ${source} unchanged.`
     : `origin has no ${branch}. If ${branch} exists locally, push it: git push origin ${branch}. If the ledger default names the wrong branch, set the right one: hb task set integration <branch>`);
 }
 
@@ -1466,7 +1472,7 @@ const commands = {
       const t = task(model, id);
       // The same authority as hb task ready and hb task paths: the parent's PO, coordinator or a recorded delegate.
       const roles = [...(model.receipts.get('*') ?? []), ...countedReceipts(model, id).valid];
-      if (actor.id !== t.meta.coordinator && !coordinatorFor(model, t, actor.id) && actor.id !== t.meta.po && !delegated(roles, 'po', actor, t)) {
+      if (!coordinatorFor(model, t, actor.id) && !roleFor(model, t, 'po', actor.id)) {
         throw refuse(`${actor.id} may not split ${id}; only the PO (${t.meta.po || 'unset'}), the coordinator (${t.meta.coordinator || 'unset'}) or a delegate they recorded may`);
       }
       const kids = model.children.get(id);
@@ -1546,17 +1552,40 @@ const commands = {
       const ordinals = [...model.tasks.values()].map((x) => x.meta.ordinal).filter(Number.isFinite);
       const firstOrdinal = Math.max(0, ...ordinals) + 1;
       const ids = names.map((_, i) => `${prefix}-${first + i}`);
-      const children = drafts.map((raw, i) => ({ id: ids[i], ...childTask(raw, { id: ids[i], parent: id, ordinal: firstOrdinal + i, ids }) }));
-      // A child takes its owner from its draft, which the groom gate keeps equal to the parent's: nothing new is named.
-      for (const child of children) ownerWrite(actor, child.id, ownerOf(model, t), ownerOf(model, parseTask(child.text)));
+      const rolesNow = effectiveRoles(model, t);
+      const parentInForce = withOwner(model, t);
+      const defaults = model.defaults ?? {};
+      const children = drafts.map((raw, i) => {
+        const child = { id: ids[i], ...childTask(raw, { id: ids[i], parent: id, ordinal: firstOrdinal + i, ids }) };
+        child.reviewedVersion = child.version;
+        for (const role of ['po', 'owner', 'coordinator']) {
+          const original = parentInForce.meta[role] ?? '';
+          const current = rolesNow[role].holder;
+          if (current === original) continue;
+          const draft = parseTask(child.text).meta[role] ?? '';
+          const replacement = defaults[role] ?? '';
+          // A handover is frozen to the parent, so neither it nor the retired literal grants a child a role.
+          // Only the independently authorized new-task default is safe; do not guess an unrelated draft role.
+          if (!replacement || replacement === original || (draft !== (t.meta[role] ?? '') && draft !== replacement)) {
+            throw refuse(`cannot split ${id}: no independently authorized new-task default for ${role}; nothing written`);
+          }
+          if (draft !== replacement) child.text = setField(child.text, role, replacement);
+        }
+        child.version = taskVersion(parseTask(child.text));
+        return child;
+      });
+      for (const child of children) {
+        const before = rolesNow.owner.holder === (parentInForce.meta.owner ?? '') ? ownerOf(model, t) : defaults.owner;
+        ownerWrite(actor, child.id, before, ownerOf(model, parseTask(child.text)));
+      }
       const changes = [[t.file, rewritePlaceholders(t.raw, id, ids)]];
       for (const child of children) {
         changes.push([`tasks/${child.file}`, child.text]);
-        for (const r of childReceipts(record, n, child.version, grills)) changes.push(newReceipt(r.type, child.id, r.fields, r.actor, r.role));
+        for (const r of childReceipts(record, n, child.reviewedVersion, grills)) changes.push(newReceipt(r.type, child.id, r.fields, r.actor, r.role));
       }
       return { message: `Split ${id} from run ${run.slice(0, 8)} into ${ids.join(', ')}`, result: ids, changes };
     });
-    print(opts, { id, run, children: res.result, ledger: res.commit }, `created ${res.result.join(', ')} as children of ${id}; each is REFINING with the run's draft and both grills; the PO decides READY`);
+    print(opts, { id, run, children: res.result, ledger: res.commit }, `created ${res.result.join(', ')} as children of ${id}; each is REFINING; inspect its draft and grill versions before READY`);
   },
 
   // An improvement idea filed by the retrospective, at most one open per cause or title.
@@ -1637,7 +1666,7 @@ const commands = {
       if (!opts.answers) return { message: `Lesson for ${id}`, result: t.version, changes: [[t.file, appendNote(t.raw, `- ${date}: ${text}`)]] };
       const d = model.derived(id);
       const valid = countedReceipts(model, id).valid;
-      if (actor.id !== t.meta.po && !delegated([...(model.receipts.get('*') ?? []), ...valid], 'po', actor, t)) throw refuse(`only the PO (${t.meta.po}) or a delegate recorded for that role may answer a finding`);
+      if (!roleFor(model, t, 'po', actor.id)) throw refuse(`only the PO (${t.meta.po}) or a delegate recorded for that role may answer a finding`);
       if (d.stage === CLOSED) throw refuse(`${id} is closed; an answer counts only after hb task reopen ${id} --channel "<words>" --as <po>`);
       if (d.condition === 'PAUSED') throw refuse(`${id} is paused; an answer counts only after its PO resumes it`);
       // A ref is "<receipt file>#<id>" or, for a run's receipt, "run:<run>:<node>#<id>"; only an open task finding can be answered.
@@ -1665,7 +1694,7 @@ const commands = {
       if (d.stage === CLOSED) throw refuse(`${id} is closed; a goal fit counts only after hb task reopen ${id} --channel "<words>" --as <po>`);
       if (d.condition === 'PAUSED') throw refuse(`${id} is paused; a goal fit counts only after its PO resumes it with hb task resume ${id} --channel "<words>" --as <po>`);
       // A task that names no coordinator yet, such as a new idea, takes the line from any writer.
-      if (t.meta.coordinator && actor.id !== t.meta.coordinator && !coordinatorFor(model, t, actor.id)) throw refuse(`${actor.id} may not assess ${id}; only its coordinator (${t.meta.coordinator}) or a delegate recorded for that role may`);
+      if (t.meta.coordinator && !coordinatorFor(model, t, actor.id)) throw refuse(`${actor.id} may not assess ${id}; only its coordinator (${t.meta.coordinator}) or a delegate recorded for that role may`);
       // The receipt is what ready and the goalFit field count; the line is what a reader of the task sees.
       return { message: `Goal fit for ${id}`, result: t.version, changes: [[t.file, appendNote(t.raw, `- ${date}: Goal fit (coordinator): ${verdict}, ${reason}`)],
         newReceipt('goal-fit', id, { taskVersion: t.version, verdict, reason }, actor, 'coordinator')] };
@@ -1711,7 +1740,7 @@ const commands = {
       // recorded may change it, so the claimant cannot lift the refusal that restrains it.
       if (current && JSON.stringify(expectedChildren(parsed)) !== JSON.stringify(expectedChildren(current)) && STAGE[model.derived(id).stage] >= STAGE.READY) {
         const roles = [...(model.receipts.get('*') ?? []), ...countedReceipts(model, id).valid];
-        if (![current.meta.coordinator, current.meta.po].includes(actor.id) && !coordinatorFor(model, current, actor.id) && !delegated(roles, 'po', actor, current)) {
+        if (!coordinatorFor(model, current, actor.id) && !roleFor(model, current, 'po', actor.id)) {
           throw refuse(`${actor.id} may not change expected_children of ${id} at ${model.derived(id).stage}; only the coordinator (${current.meta.coordinator || 'unset'}), the PO (${current.meta.po || 'unset'}) or a delegate they recorded may`);
         }
       }
@@ -1834,7 +1863,7 @@ const commands = {
           // versions and the run.
           const claimant = model.derived(t.id).claim?.actor.id;
           const by = batch.proposal.claimedBy;
-          if (claimant && !(by && (coordinatorFor(model, t, by) || t.meta.po === by))) {
+          if (claimant && !(by && (coordinatorFor(model, t, by) || roleFor(model, t, 'po', by)))) {
             throw new Error(`${t.id} is claimed by ${claimant}, and run ${batch.proposal.run ?? 'unknown'} was not started with --claimed by its coordinator (${t.meta.coordinator || 'none'}) or PO (${t.meta.po || 'none'})${by ? `; ${by} passed it` : ''}; proposal refused, nothing recorded. Release the claim and record the run again, or groom the task again with --claimed`);
           }
           if (claimant) groomedWhileClaimed = `${t.id} was groomed while claimed by ${claimant}, on --claimed from ${by}: task version ${t.version.slice(0, 12)} to ${final.slice(0, 12)}, run ${batch.proposal.run ?? 'unknown'}`;
@@ -1883,7 +1912,7 @@ const commands = {
     const t = task(model, opts._[0]);
     const d = model.derived(t.id);
     const subject = selectSubject(d.stage, opts.subject);
-    const findings = d.open[subject].map(({ deferred, ...f }) => f);
+    const findings = selectionOf(d, subject).map(({ deferred, ...f }) => f);
     const advice = subject === 'code' ? countedReceipts(model, t.id).valid.flatMap((r) => (r.advice ?? []).map((f) => ({ receipt: r.file, id: f.id, text: f.text }))) : (d.advice ?? []).map(({ severity, ...f }) => f);
     // Observations are listed with the task findings as information: they are not findings and need no disposition.
     const observations = subject === 'task' ? taskObservations(model, t.id) : [];
@@ -1910,7 +1939,7 @@ const commands = {
     if (mode === 'adjudication') {
       const d = model.derived(id);
       const subject = selectSubject(d.stage, opts.subject);
-      const open = d.open[subject];
+      const open = selectionOf(d, subject);
       if (!open.length) throw new Error(`${id} has no open material ${subject} findings`);
       const task = { ref: `${ledger}:${t.file}`, text: t.raw };
       const passages = subject === 'code' ? codePassages(call.project, open) : [];
@@ -2013,10 +2042,10 @@ const commands = {
       if (d.condition === 'PAUSED') throw new Error(`${id} is paused; nothing recorded`);
       const dispositions = first.proposal.findings.map((f) => ({ receipt: f.receipt, finding: f.finding, severity: f.severity, disposition: f.disposition, reason: f.reason, evidence: f.evidence }));
       // Under pumpConfirm alone, the PO or a PO delegate the PO recorded may confirm a task proposal that rejects every finding (hb pump).
-      const coordinator = actor.id === t.meta.coordinator || coordinatorFor(model, t, actor.id);
-      const po = !coordinator && model.hb.pumpConfirm === true && subject === 'task' && rejectsAll({ dispositions }) && (actor.id === t.meta.po || delegated([...globals, ...valid], 'po', actor, t));
+      const coordinator = coordinatorFor(model, t, actor.id);
+      const po = !coordinator && model.hb.pumpConfirm === true && subject === 'task' && rejectsAll({ dispositions }) && (roleFor(model, t, 'po', actor.id));
       if (!coordinator && !po) throw new Error(`${actor.id} is not the coordinator (${t.meta.coordinator}) or a delegate; the PO may confirm only a task proposal that rejects every finding, under the setting pumpConfirm`);
-      const { problems } = checkProposal(bytes, { run, task: id, subject, taskVersion: t.version, selection: d.open[subject] });
+      const { problems } = checkProposal(bytes, { run, task: id, subject, taskVersion: t.version, selection: selectionOf(d, subject) });
       if (problems.length) throw new Error(`stale or invalid proposal, nothing recorded: ${problems.join('; ')}`);
       const receipt = newReceipt('adjudication', id, { ...bound, run, dispositions }, actor, po ? 'po' : 'coordinator');
       return { message: `Adjudicate ${id} (${subject}) from run ${run.slice(0, 8)}`, changes: [receipt], result: receipt[0] };
@@ -2034,7 +2063,7 @@ const commands = {
       const settings = fastLaneSettings(model.hb);
       if (!settings.enabled && !opts.full) throw refuse(settings.reason);
       const valid = [...(model.receipts.get('*') ?? []), ...countedReceipts(model, id).valid];
-      if (![t.meta.coordinator, t.meta.po].includes(actor.id) && !coordinatorFor(model, t, actor.id) && !delegated(valid, 'po', actor, t)) throw refuse('only the coordinator or PO may select the fast lane');
+      if (!coordinatorFor(model, t, actor.id) && !roleFor(model, t, 'po', actor.id)) throw refuse('only the coordinator or PO may select the fast lane');
       const status = model.derived(id);
       selectedStage = status.stage;
       if (status.condition === 'PAUSED') throw refuse(`${id} is paused`);
@@ -2077,7 +2106,7 @@ const commands = {
     const res = write(opts, actor, (model) => {
       const { t, valid, selection, d, result } = inspect(model);
       const roles = [...(model.receipts.get('*') ?? []), ...valid];
-      if (![t.meta.coordinator, t.meta.po].includes(actor.id) && !coordinatorFor(model, t, actor.id) && !delegated(roles, 'po', actor, t)) throw refuse('only the coordinator or PO may attest the diff');
+      if (!coordinatorFor(model, t, actor.id) && !roleFor(model, t, 'po', actor.id)) throw refuse('only the coordinator or PO may attest the diff');
       if (opts.attest !== 'eligible' || opts.digest !== result.digest) throw refuse('attestation must be eligible and match the inspected diff digest');
       return { message: `Attest fast lane diff for ${id}`, changes: [newReceipt('fast-lane-diff', id, { taskVersion: t.version, selection: selection.file, base: d.batchBaseline, head: d.reviewedHead, digest: result.digest, attestation: 'eligible' }, actor, 'coordinator')] };
     });
@@ -2090,7 +2119,7 @@ const commands = {
     if (!opts.run || !opts.question?.trim() || !(opts.done === undefined ? opts.widenScope === 'no' && opts.answer?.trim() && /^[1-9][0-9]*$/.test(opts.criterion ?? '') : opts.done?.trim() && opts.criterion === undefined && opts.answer === undefined && (opts.widenScope === undefined || opts.widenScope === 'no'))) throw new Error('usage: interpret <id> --run R --question Q (--criterion N --answer A --widen-scope no | --done D) --as <po>');
     const res = write(opts, actor, (model) => {
       const t = task(model, id), valid = countedReceipts(model, id).valid;
-      if (actor.id !== t.meta.po && !delegated([...(model.receipts.get('*') ?? []), ...valid], 'po', actor, t)) throw refuse('only the PO or its recorded delegate may interpret a criterion');
+      if (!roleFor(model, t, 'po', actor.id)) throw refuse('only the PO or its recorded delegate may interpret a criterion');
       if (model.derived(id).condition === 'PAUSED') throw refuse(`${id} is paused`);
       const criterion = Number(opts.criterion);
       if (opts.done === undefined && !t.sections.acceptance?.[criterion - 1]) throw refuse('criterion does not exist on the current task version');
@@ -2176,7 +2205,7 @@ const commands = {
       }
       const d = model.derived(id);
       if (d.condition === 'PAUSED') throw new Error(`${id} is paused; nothing recorded`);
-      if (actor.id !== t.meta.coordinator && !coordinatorFor(model, t, actor.id)) throw new Error(`${actor.id} is not the coordinator (${t.meta.coordinator}) or a delegate`);
+      if (!coordinatorFor(model, t, actor.id)) throw new Error(`${actor.id} is not the coordinator (${t.meta.coordinator}) or a delegate`);
       // A code commit does not change; resolving it again refuses only a commit that is gone.
       if (subject === 'code') resolveCommit(call.project, target);
       const current = recheckTarget(model, t, subject, { head: subject === 'code' ? target : undefined, expectVersion: subject === 'task' ? target : undefined, repo: call.project });
@@ -2207,7 +2236,7 @@ const commands = {
       const expected = expectedChildren(t);
       if (expected && !opts.decline) throw refuse(`${id} is a split parent that expects the children ${expected.join(', ')}; create and decide those instead, or empty expected_children when the task is delivered whole`);
       const globals = model.receipts.get('*') ?? [];
-      if (actor.id !== t.meta.po && !delegated([...globals, ...countedReceipts(model, id).valid], 'po', actor, t)) {
+      if (!roleFor(model, t, 'po', actor.id)) {
         throw refuse(t.meta.po
           ? `${actor.id} may not decide ${id}; only the PO (${t.meta.po}) or a delegate it recorded may`
           : `${actor.id} may not decide ${id}; the PO field is empty: ${EMPTY_PO(id)}; the task also still needs:${emptyLines(model, id)}`);
@@ -2397,7 +2426,7 @@ const commands = {
       const { valid, legacy } = countedReceipts(model, id);
       const c = activeClaim(valid, legacy).claim;
       if (!c) throw new Error(`${id} has no active claim`);
-      if (![c.actor.id, t.meta.po].includes(actor.id) && !coordinatorFor(model, t, actor.id)) throw new Error(`${actor.id} may not release ${id}`);
+      if (actor.id !== c.actor.id && !roleFor(model, t, 'po', actor.id) && !coordinatorFor(model, t, actor.id)) throw new Error(`${actor.id} may not release ${id}`);
       const receipt = newReceipt('release', id, { reason: opts.reason, released: c.actor.id }, actor, actor.id === c.actor.id ? 'implementer' : 'coordinator');
       return { message: `Release ${id}`, changes: [receipt], result: receipt[0] };
     });
@@ -2440,7 +2469,7 @@ const commands = {
     if (branchRelease === active) return reply('no-op', { release: active, head }, `${id} needs no refresh: ${branch} already names the active harness ${active}; nothing was merged or pushed.`);
 
     // Who may push this branch: its claimant, its coordinator or its PO, and no one else.
-    const allowed = [d.claim?.actor.id, t.meta.coordinator, t.meta.po].filter(Boolean);
+    const allowed = [d.claim?.actor.id, ...effectiveRoles(model, t).po.actors, ...effectiveRoles(model, t).coordinator.actors].filter(Boolean);
     const mayPush = allowed.includes(actor.id) || coordinatorFor(model, t, actor.id);
     const who = allowed.length ? `only ${allowed.join(', ')} may` : 'no claimant, coordinator or PO is recorded, so no one may';
     if (!opts.noPush && !mayPush) throw refuse(`${actor.id} may not push ${branch}: ${who}. Run hb task refresh ${id} --no-push to inspect the merge without pushing it; nothing was merged.`);
@@ -2578,7 +2607,7 @@ const commands = {
         const { valid } = countedReceipts(model, id);
         const all = [...(model.receipts.get('*') ?? []), ...valid];
         const owned = withOwner(model, t);
-        const role = actor.id === t.meta.po || delegated(all, 'po', actor, t) ? 'po' : actor.id === owned.meta.owner || delegated(all, 'owner', actor, owned) ? 'owner' : null;
+        const role = roleFor(model, t, 'po', actor.id) ? 'po' : roleFor(model, owned, 'owner', actor.id) ? 'owner' : null;
         if (!role) no(`${actor.id} may not record it; only its PO (${t.meta.po || 'none'}), its owner (${owned.meta.owner || 'none'}) or a delegate either recorded may`);
         const d = model.derived(id);
         if (d.stage === CLOSED) no('it is CLOSED');
@@ -2642,7 +2671,7 @@ const commands = {
       task(model, id);
       // The owner field, or the project's owner default while the field is empty (lib/state.mjs, ownerOf).
       const t = withOwner(model, model.tasks.get(id));
-      if (!t.meta.owner) throw new Error(`${id} has no owner yet: ${NO_OWNER}`);
+      if (!effectiveRoles(model, t).owner.holder) throw new Error(`${id} has no owner yet: ${NO_OWNER}`);
       const globals = model.receipts.get('*') ?? [];
       const { valid } = countedReceipts(model, id);
       // A direct record (hb task direct) is accepted the way a verify receipt is.
@@ -2652,8 +2681,8 @@ const commands = {
       // Who recorded a direct delivery accepts it only as the owner or the owner's ledger-wide delegate, and says so.
       same = null;
       if (verify.type === 'direct' && verify.actor.id === actor.id) {
-        if (actor.id !== t.meta.owner && !ownerWide(globals, actor, t)) throw new Error(`${actor.id} recorded ${id} as delivered directly and may not also accept it; the owner (${t.meta.owner}) or a delegate holding the owner's delegation for every task accepts it`);
-        same = `the direct record ${verify.file} and this acceptance are by the same ${actor.id === t.meta.owner ? 'owner' : "ledger-wide delegate of the owner"}, ${actor.id}`;
+        if (actor.id !== roleHolder([...globals, ...valid], 'owner', t) && !ownerWide(globals, actor, t)) throw new Error(`${actor.id} recorded ${id} as delivered directly and may not also accept it; the owner (${t.meta.owner}) or a delegate holding the owner's delegation for every task accepts it`);
+        same = `the direct record ${verify.file} and this acceptance are by the same ${actor.id === roleHolder([...globals, ...valid], 'owner', t) ? 'owner' : "ledger-wide delegate of the owner"}, ${actor.id}`;
       }
       // A bound decision names the task version and verify it assessed. Every check reads the base of this write
       // attempt, so a retry after another clone advanced the ledger refuses instead of deciding on unseen evidence.
@@ -2663,7 +2692,7 @@ const commands = {
         const matches = /^[0-9a-f]{40}$/.test(expected.verify) ? valid.filter((r) => evidence(r) && r.integrated === expected.verify) : valid.filter((r) => evidence(r) && r.file === expected.verify);
         if (matches.length !== 1 || matches[0].file !== verify.file) throw new Error(`the verify to accept is ${verify.file}, not the expected ${expected.verify}; read the current evidence and decide again`);
         if (expected.integrated !== undefined && verify.integrated !== expected.integrated) throw new Error(`the integrated result is ${verify.integrated}, not the expected ${expected.integrated}; read the current evidence and decide again`);
-        if (actor.id !== t.meta.owner && !delegated([...globals, ...valid], 'owner', actor, t)) throw new Error(`${actor.id} may not decide ${id}; only the owner (${t.meta.owner}) or a delegate it recorded may`);
+        if (!roleFor(model, t, 'owner', actor.id)) throw new Error(`${actor.id} may not decide ${id}; only the owner (${t.meta.owner}) or a delegate it recorded may`);
         const scope = opts.scope ?? 'as reviewed';
         const residuals = opts.residuals ?? 'none';
         // A retry of the same decision after its own write finds it and writes nothing twice.
@@ -2712,6 +2741,47 @@ const commands = {
   },
 
   'scope-change'(opts) { control(opts, 'scope-change', { reason: opts.reason, regrill: !!opts.regrill, channel: opts.channel }); },
+  handover(opts) {
+    const actor = makeActor(opts, call.env);
+    const authorization = JSON.parse(readText(opts.authorization, 'authorization'));
+    const problems = authorizationProblems(authorization);
+    if (problems.length) throw refuse(problems.join('; '));
+    if (actor.kind !== 'agent' || actor.id !== authorization.delegate) throw refuse('only the appointed agent records its own handover');
+    // The first prepare fixes both the IDs and their source revision for every CAS retry.
+    let selection = null;
+    const request = handoverRequest(authorization, opts._);
+    const res = write(opts, actor, (model) => {
+      // Retrying an already committed request is a no-op, including after another task was created.
+      const recorded = [...model.receipts.values()].flat().find((r) => r.type === 'handover'
+        && !validateReceipt(r).length && authorizationStatement(r.authorization) === authorizationStatement(authorization)
+        && countedReceipts(model, r.task).valid.some((v) => v.file === r.file));
+      if (recorded) {
+        if (recorded.request !== request) throw refuse('this owner statement already has a frozen selection and roles; use the original request or new explicit owner words and source');
+        const frozen = canonical(recorded.selection);
+        const missing = recorded.selection.tasks.filter((id) => !model.tasks.has(id) || !countedReceipts(model, id).valid.some((r) =>
+          r.type === 'handover' && r.request === request && canonical(r.selection) === frozen));
+        if (missing.length) throw refuse('handover has missing or ineffective evidence for ' + missing.join(', ') + '; nothing recorded; inspect the frozen batch without recreating historical appointments');
+        selection = recorded.selection; return null;
+      }
+      selection ??= freezeSelection(model, opts._);
+      for (const id of selection.tasks) {
+        const t = withOwner(model, task(model, id));
+        if (!authorization.tasks.includes('*') && !authorization.tasks.includes(id)) throw refuse('owner authorization does not cover ' + id + '; nothing recorded');
+        if (!handoverAuthority(roleReceipts(model, t), t, authorization)) throw refuse('owner authorization for ' + id + ' does not name its human owner; nothing recorded');
+      }
+      const changes = selection.tasks.map((id) => newReceipt('handover', id, { scope: id, authorization, selection, request }, actor, 'appointee'));
+      return { message: 'Owner-authorized handover of ' + selection.tasks.join(', ') + ' to ' + actor.id, changes, check: (after) => {
+        for (const [file, text] of changes) {
+          const id = JSON.parse(text).task;
+          if (!countedReceipts(after, id).valid.some((r) => r.file === file)) throw refuse('handover of ' + id + ' did not count; nothing recorded');
+          const beforeState = model.derived(id), afterState = after.derived(id);
+          const changed = ['stage', 'condition', 'version'].filter((key) => beforeState[key] !== afterState[key]);
+          if (changed.length) throw refuse('handover of ' + id + ' would change ' + changed.join(', ') + '; nothing recorded');
+        }
+      } };
+    });
+    print(opts, { ledger: res.commit, selection, delegate: actor.id, roles: authorization.roles, unchanged: res.unchanged }, (res.unchanged ? 'handover already recorded for ' : 'recorded task-bound handover for ') + selection.tasks.join(', ') + ' to ' + actor.id);
+  },
   'appoint-coordinator'(opts) {
     const scope = opts._[0], actor = makeActor(opts, call.env);
     if (!scope || !/^[a-z]+:\S+$/.test(opts.delegate ?? '') || typeof opts.channel !== 'string' || !opts.channel.trim()) throw refuse('appoint-coordinator needs scope, --delegate and --channel');
@@ -2732,7 +2802,13 @@ const commands = {
     write(opts, actor, (model) => {
       if (scope !== '*') task(model, scope);
       receipt = newReceipt('delegation', scope === '*' ? '*' : scope, { role, delegate: opts.delegate, scope, channel: opts.channel }, actor, role);
-      return { message: `delegation ${scope}`, changes: [receipt], check: (after) => { const r = JSON.parse(receipt[1]); tasks = [...after.tasks.values()].filter((t) => (scope === '*' || t.id === scope) && delegated([r], role, { id: opts.delegate }, withOwner(after, t))).map((t) => t.id).sort(idOrder); } };
+      return { message: `delegation ${scope}`, changes: [receipt], check: (after) => {
+        tasks = [...after.tasks.values()].filter((t) => {
+          if (scope !== '*' && t.id !== scope) return false;
+          const authority = roleReceipts(after, t), recorded = authority.find((r) => r.file === receipt[0]);
+          return recorded && delegationHolds(authority, recorded, role, { id: opts.delegate }, withOwner(after, t));
+        }).map((t) => t.id).sort(idOrder);
+      } };
     });
     const effective = tasks.length > 0;
     const route = `a delegation counts only from the person who holds the role, as a human (hb task delegate ${scope === '*' ? "'*'" : scope} --role ${role} --delegate ${opts.delegate} --channel "<words>" --as human:<holder>)${role === 'coordinator' ? ' or from an owner-backed appointment (hb task appoint-coordinator)' : ''}`;
@@ -2856,8 +2932,9 @@ const commands = {
     const t = task(model, opts._[0]);
     const d = model.derived(t.id);
     const size = sizeOf(t, model.hb);
-    // owner: the owner in force (the field, else the project's owner default), beside the raw field in meta.
-    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, owner: ownerOf(model, t) || null, coordinators: [...new Set(roleReceipts(model, t).filter((r) => r.type === 'appointment' || (r.type === 'delegation' && r.role === 'coordinator')).map((r) => r.delegate).filter((id) => id && delegated(roleReceipts(model, t), 'coordinator', { id }, withOwner(model, t))))], sections: t.sections, derived: d, size, raw: t.raw, ...((decisions) => decisions.length ? { interpretations: decisions } : {})(countedReceipts(model, t.id).valid.filter((r) => r.type === 'interpretation' && r.taskVersion === t.version)) }, () => `${t.raw}\n${t.id} ${d.stage}\n${linkText(d)}${gateText(d)}`);
+    const roles = effectiveRoles(model, t);
+    // Keep the original contract beside the current, receipt-derived authority.
+    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, owner: roles.owner.holder || null, roles, coordinators: roles.coordinator.actors.filter((id) => id !== t.meta.coordinator || roles.coordinator.via[id]), sections: t.sections, derived: d, size, raw: t.raw, ...((decisions) => decisions.length ? { interpretations: decisions } : {})(countedReceipts(model, t.id).valid.filter((r) => r.type === 'interpretation' && r.taskVersion === t.version)) }, () => `${t.raw}\n${t.id} ${d.stage}\n${linkText(d)}${gateText(d)}`);
   },
 
   // Prepare an object only; the host pushes it together with the integration ref under leases.
@@ -2946,7 +3023,7 @@ const commands = {
       if (!d.claim && d.stage !== 'READY' && d.stage !== 'REFINING') throw refuse(`${id} is ${d.stage} without an active claim; paths change only on a groomed, READY or claimed task`);
       const globals = model.receipts.get('*') ?? [];
       const roles = [...globals, ...valid];
-      if (actor.id !== t.meta.coordinator && !coordinatorFor(model, t, actor.id) && actor.id !== t.meta.po && !delegated(roles, 'po', actor, t)) {
+      if (!coordinatorFor(model, t, actor.id) && !roleFor(model, t, 'po', actor.id)) {
         throw refuse(`${actor.id} may not change the paths of ${id}; only the coordinator (${t.meta.coordinator || 'unset'}), the PO (${t.meta.po || 'unset'}) or a delegate they recorded may`);
       }
       // A path correction must not move the task out from under work in progress: an active claim's new paths are checked
@@ -2973,7 +3050,7 @@ const commands = {
       const snap = versionSnapshot(model, t.version);
       if (snap.present && !snap.values) throw refuse(`${id} version ${t.version.slice(0, 12)} has a version snapshot that does not verify; its history cannot be bridged, so the paths cannot be changed this way`);
       const stage = d.stage;
-      const receipt = newReceipt('path-change', id, { from: t.version, to, paths, attestation: 'paths-only' }, actor, actor.id === t.meta.po ? 'po' : 'coordinator');
+      const receipt = newReceipt('path-change', id, { from: t.version, to, paths, attestation: 'paths-only' }, actor, roleFor(model, t, 'po', actor.id) ? 'po' : 'coordinator');
       const changes = [[t.file, text]];
       // A version from before snapshots were kept has none; the current task is what it held, so record it with the change.
       if (!snap.present) changes.push(snapshotFile(t));
@@ -3012,7 +3089,7 @@ const commands = {
     const open = openTasks(model).filter((t) => !model.children.has(t.id));
     let defaults = {};
     try { defaults = roleDefaults(model.files); } catch { /* an invalid setting names nobody */ }
-    const roles = Object.fromEntries(['po', 'owner', 'coordinator', 'implementer'].map((role) => [role, { tasks: [...new Set(open.map((t) => t.meta[role]).filter(Boolean))], default: defaults[role] ?? null }]));
+    const roles = Object.fromEntries(['po', 'owner', 'coordinator', 'implementer'].map((role) => [role, { tasks: [...new Set(open.map((t) => effectiveRoles(model, t)[role].holder).filter(Boolean))], default: defaults[role] ?? null }]));
     const roleLines = Object.entries(roles).map(([role, r]) => `  ${role.padEnd(12)} on open tasks: ${r.tasks.join(', ') || 'none'}; default for new tasks: ${r.default ?? 'none'}`);
     print(opts, { ledger: model.commit, now: model.now, claims, roles }, (x) => [x.claims.map((c) => `${c.task.padEnd(8)} ${c.actor.id.padEnd(24)} since ${c.since}${c.expired ? ' EXPIRED' : ''} last ${c.lastActivity ?? '-'} ${c.branch ?? ''}`).join('\n') || 'no active claims',
       'roles', ...roleLines, ...(Object.values(roles).every((r) => !r.tasks.length && !r.default) ? [`  nobody holds a role yet. ${DEFAULT} hb start --as <host>:<name> prints the command that records it`] : [])].join('\n'));
@@ -3224,7 +3301,7 @@ function poDecides(model, id, actor, verb) {
   const t = task(model, id);
   const kids = model.children.get(id);
   if (kids) throw refuse(`${id} is a parent task; ${verb} its children instead: ${kids.join(', ')}`);
-  if (actor.id !== t.meta.po && !delegated([...(model.receipts.get('*') ?? []), ...countedReceipts(model, id).valid], 'po', actor, t)) {
+  if (!roleFor(model, t, 'po', actor.id)) {
     throw refuse(t.meta.po
       ? `${actor.id} may not ${verb} ${id}; only the PO (${t.meta.po}) or a delegate it recorded may`
       : `${actor.id} may not ${verb} ${id}; the PO field is empty: ${EMPTY_PO(id)}`);
@@ -3445,6 +3522,7 @@ const HELP = `usage: task.mjs <command> [args]
   backfill-acceptance --as <actor>     set every task's ticks and Final Summary record from its owner decision, in one commit
   interpret <id> --run R --question Q (--criterion N --answer A --widen-scope no | --done D) --as <po>
   pause <id> --reason R | resume <id> --channel C | scope-change <id> --reason R [--regrill]
+  handover <task...|*> --authorization FILE --as <appointed-agent>  record explicit human words/source for existing tasks atomically
   appoint-coordinator <task|*> --delegate <actor> --channel <appointment>  record a human owner's appointment
   delegate <task|*> --role po|owner|coordinator --delegate <actor> --channel C | override <id> --dependency D --reason R
   migrate <file.md> --stage ID=STATUS ... [--claim ID=actor,branch,baseline] --po A --coordinator A [--owner A] [--integration B]
@@ -3577,6 +3655,8 @@ export async function run(args, options) {
 
 const main = () => { try { return pathToFileURL(fs.realpathSync(process.argv[1])).href === import.meta.url; } catch { return false; } };
 if (main()) {
+  // A reader that closes early (hb task list | head) ends the script quietly, not with a stack trace.
+  process.stdout.on('error', (e) => { if (e.code === 'EPIPE') process.exit(0); throw e; });
   const res = await run(process.argv.slice(2), {
     project: process.env.HB_PROJECT ?? path.resolve(HERE, '../..'), env: process.env, cwd: process.cwd(),
     stdout: (s) => process.stdout.write(s), stderr: (s) => process.stderr.write(s),

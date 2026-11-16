@@ -19,7 +19,7 @@ import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
 import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine } from '../src/build.mjs';
 import { platformLine } from '../src/tools.mjs';
-import { addComponent, initProject, setComponent } from '../src/edit.mjs';
+import { addComponent, initProject, newProjectLimitsLine, setComponent } from '../src/edit.mjs';
 import { stopNext, stopNotice } from '../src/limits.mjs';
 import { cleanPlan, cleanRemove, formatClean, retireRun } from '../src/clean.mjs';
 import { CODEX_QUESTION, agentAuth, doctor, hbOrigin, nextSteps, originLine, printDoctor, printNextSteps } from '../src/doctor.mjs';
@@ -38,6 +38,12 @@ import { manifestName, oldNamesNotice } from '../src/names.mjs';
 import { exists, run } from '../src/util.mjs';
 import { formatUpgrade, updateReport, upgrade } from '../src/upgrade.mjs';
 import { validateRelease } from '../src/validate.mjs';
+
+process.stdout.on('error', (e) => {
+  if (e.code === 'EPIPE') process.exit(process.exitCode || 0);
+  console.error(`hb: stdout: ${e.message.replace(/[\r\n]+/g, ' ')}`);
+  process.exit(process.exitCode || 1);
+});
 
 const USAGE = `hb <command> [--project dir] [--help]
 
@@ -177,6 +183,7 @@ function orientationGate(projectDir, name, rest, flags, called = process.argv.sl
   const check = orientation({ project: projectDir, release: active.release, activated: activatedAt(active), hb: hbId(me), reads: readsOnly(name, rest, flags), session });
   for (const line of check.lines) console.error(line);
   if (check.refuse) process.exit(1);
+  return { state: gate.state, active: JSON.stringify(active) };
 }
 
 // A project that still uses the old file names gets one notice line on stderr (stdout and --json are untouched); a project
@@ -415,7 +422,7 @@ function afterActivation(write) {
   if (n > 0) write(finishingLine(n, readActive(project).release));
 }
 
-orientationGate(project, cmd, args, opts, process.argv.slice(2), !cmd || opts.version || noHarnessProject(project));
+const invocationGate = orientationGate(project, cmd, args, opts, process.argv.slice(2), !cmd || opts.version || noHarnessProject(project));
 
 // The written parts must be the parsed ones, so a rolled-over date (Feb 30) is refused.
 const ISO = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})?)?$/;
@@ -556,6 +563,10 @@ const commands = {
     show({ ...result, nextSteps: items, nextStepsNote: note });
     if (typeof result.checksNote === 'string') toStderr(result.checksNote);
     toStderr(platformLine(result.platforms));
+    if (result.models) toStderr(`models: ${result.models.set ? `modelSet "${result.models.set}"` : 'the default Codex gpt-6.1-terra'} (${result.models.reason}); to change it, edit "modelSet" in ${manifestName(project)}, then run hb build --bump patch and hb apply`);
+    if (result.manifest === 'created') {
+      toStderr(newProjectLimitsLine(project));
+    }
     printNextSteps(items, note, toStderr);
     // After the JSON, so a clipped screen still shows them.
     toStderr(`next: check the checks hb init wrote into ${manifestName(project)}: the commands that test this project`);
@@ -717,16 +728,17 @@ const commands = {
     }
   },
   // A batch of reviewed tasks: merged in order, checked once, landed together (src/lane.mjs).
-  async lane() {
+  async lane(host = null) {
     const [sub, ...tasks] = args;
     if (!['prep', 'check', 'land', 'status', 'drop', 'split'].includes(sub) || (!['prep', 'split'].includes(sub) && tasks.length) || (opts['give-up'] !== undefined && sub !== 'drop')) throw Object.assign(new Error(`usage: ${HELP.lane}`), { exitCode: 2 });
     if (sub !== 'status') {
-      await recoverRelease(project);
-      const drift = verify(project).filter((p) => /\.harness\/(bin|rules)\//.test(p));
+      await (host ? host.recoverRelease : recoverRelease)(project);
+      const drift = (host ? host.verify : verify)(project).filter((p) => /\.harness\/(bin|rules)\//.test(p));
       if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
     }
+    if (host) await host.revalidate();
     const r = sub === 'prep' ? lanePrep(project, tasks) : sub === 'check' ? laneCheck(project) : sub === 'status' ? laneStatus(project) : sub === 'drop' ? laneDrop(project, { giveUp: opts['give-up'] ?? null, actor: opts.as ?? process.env.HB_ACTOR })
-      : sub === 'split' ? laneSplit(project, tasks) : laneLand(project, { actor: opts.as ?? process.env.HB_ACTOR });
+      : sub === 'split' ? laneSplit(project, tasks) : (host ? host.laneLand : laneLand)(project, { actor: opts.as ?? process.env.HB_ACTOR });
     if (opts.json) { const { lines, ...data } = r; show(data); } else for (const line of r.lines) console.log(line);
     if (r.ok === false) process.exitCode = 1;
   },
@@ -799,7 +811,7 @@ const commands = {
       if (!args.length) throw Object.assign(new Error('usage: hb run <workflow> --preflight [--task ID --as host:name]'), { exitCode: 2 });
       await recoverRelease(project);
       const report = preflightReport(project, args[0], {
-        task: opts.task, actor, subject: opts.subject, branch: opts.branch, message: fileMessage ?? args.slice(1).join(' '), noWorktree: opts['no-worktree'], claimed: opts.claimed, env: process.env, auth: agentAuth,
+        task: opts.task, actor, subject: opts.subject, head: opts.head, branch: opts.branch, message: fileMessage ?? args.slice(1).join(' '), noWorktree: opts['no-worktree'], claimed: opts.claimed, env: process.env, auth: agentAuth,
       });
       for (const line of report.lines) console.log(line);
       if (!report.ok) process.exitCode = 1;
@@ -813,7 +825,7 @@ const commands = {
       const { supervisorPid, ...started } = d.started;
       return show(started);
     }
-    const r = opts.wait !== undefined ? await waitRun(project, opts.wait, actor)
+    const r = opts.wait !== undefined ? (recovery ? await checkRun(project, opts.wait, actor, { recovery }) : await waitRun(project, opts.wait, actor))
       : await checkRun(project, opts.check, actor, { digest: opts.digest, reconcile: opts.reconcile, close: opts.close, reverify: opts.reverify, recovery });
     const recoveryCosts = recovery && r.tokens ? updateCostRecord(project, () => recovery.read(['workflow', 'runs', '--limit', '10000']), undefined, recovery.verify) : null;
     if (opts.check && opts.json && opts.close) return show({ ...r, actionable: { blockers: [], next_action: null, references: r.run ? [{ kind: 'run', value: r.run }] : [] } });
@@ -987,18 +999,32 @@ const commands = {
 
 // `hb --version` prints one line before any command dispatch; `hb version` keeps its JSON. A help request comes first.
 // `hb help <command>` asks the same as `hb <command> --help`; `hb help task <command>` asks the task script.
+// The command within edit distance 2 of a mistyped one (a transposition counts as one edit; a prefix of a command counts as one), or none.
+function nearest(word, names) {
+  const dist = (a, b) => {
+    const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+    for (let j = 1; j <= b.length; j++) d[0][j] = j;
+    for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) {
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+    }
+    return b.startsWith(a) ? Math.min(1, d[a.length][b.length]) : d[a.length][b.length];
+  };
+  const [best] = names.map((n) => [n, dist(word, n)]).sort((x, y) => x[1] - y[1] || x[0].length - y[0].length);
+  return best && best[1] <= 2 && best[1] < word.length ? best[0] : null;
+}
 const asked = opts.help || cmd === 'help';
 const helpFor = cmd === 'help' ? args[0] : cmd;
 // --version keeps its one line on stdout; where this hb comes from goes to stderr.
 // The version line on stdout; on stderr the same version with where hb comes from, so a shell or wrapper that keeps only
 // one of the two streams still shows the version.
-const handler = asked ? undefined : opts.version ? () => { const line = versionLine(builderIdentity()); console.log(line); toStderr(`${line} ${originLine(hbOrigin(project)).replace(/^hb /, '')}`); } : commands[cmd];
+const handler = asked ? undefined : opts.version ? () => { const line = versionLine(builderIdentity()); console.log(line); toStderr(`${line} ${originLine(hbOrigin(project)).replace(/^hb /, '')}`); } : Object.hasOwn(commands, cmd) ? commands[cmd] : undefined;
 if (asked) {
   const script = path.join(project, '.harness/bin/task.mjs');
   if (!helpFor) { console.log(USAGE); process.exitCode = 0; }
   else if (helpFor === 'task' && cmd === 'help' && args[1] && exists(script)) {
     process.exitCode = spawnSync(process.execPath, [script, 'help', args[1]], { stdio: 'inherit', cwd: project, env: { ...process.env, HB_PROJECT: project }, windowsHide: true }).status ?? 1;
-  } else if (HELP[helpFor]) {
+  } else if (Object.hasOwn(HELP, helpFor)) {
     // The command's own lines of USAGE follow: each form, what it does and who may run it (harness-integrate, --close ...).
     const lines = USAGE.split('\n');
     const own = lines.flatMap((l, i) => {
@@ -1011,9 +1037,12 @@ if (asked) {
     process.exitCode = 0;
   }
   else { console.error(`hb: unknown command '${helpFor}'; run: hb --help`); process.exitCode = 2; }
+} else if (!handler && cmd) {
+  const near = nearest(cmd, Object.keys(HELP));
+  console.error(`hb: unknown command '${cmd}'${near ? `; did you mean ${near}?` : ''}; run: hb --help`);
+  process.exitCode = 2;
 } else if (!handler) {
   console.log(USAGE);
-  process.exitCode = cmd ? 2 : 0;
 } else {
   try {
     if (opts.admission !== undefined && cmd !== 'deliver') throw new Error('--admission applies only to hb deliver');
@@ -1026,16 +1055,31 @@ if (asked) {
       // and deliver handlers did before selecting a host; the rebuild is accepted only at the recorded content hash.
       await recoverRelease(project);
       let snapshot;
-      if (cmd === 'run' && opts.check) {
-        const selected = hostForRun(opts.check);
+      if (cmd === 'run' && (opts.check || opts.wait)) {
+        const runId = opts.check ?? opts.wait;
+        const selected = hostForRun(runId);
         snapshot = await verifiedHost(selected.bound);
-        // Only the ordinary check of a terminal failed harness-task run uses the current reader. Every other older
-        // run, including a correctly completed one and another workflow, keeps its historical route: the host recorded
-        // for its own release, below. A different or unqualified active engine, a special check mode or mismatched
-        // evidence refuses here, before any recording.
+        // Finished historical grooms and ordinary failed-task checks use the verified reader. Other older runs keep
+        // their recorded host; unqualified engine or inconsistent historical evidence refuses before recording.
         const ordinary = !args.length && !['wait', 'digest', 'reconcile', 'close', 'reverify', 'detach', 'preflight', 'task', 'branch', 'no-worktree', 'subject', 'head'].some((k) => opts[k] !== undefined);
         const failedTask = selected.detail.id === opts.check && selected.detail.workflow_name === 'harness-task' && selected.detail.status === 'failed' && selected.provenance.run === opts.check && selected.provenance.workflow === 'harness-task';
-        if (failedTask && selected.bound.release.id !== readActive(project).release) {
+        if (selected.bound.release.id !== readActive(project).release && selected.detail.workflow_name === 'harness-groom' && (selected.detail.id !== runId || selected.provenance.run !== runId || selected.provenance.workflow !== 'harness-groom')) throw new Error(`run ${runId} has inconsistent provenance; restore its recorded artifacts and retry`);
+        const finishedGroom = selected.detail.id === runId && selected.detail.workflow_name === 'harness-groom' && ['completed', 'failed'].includes(selected.detail.status) && selected.provenance.run === runId && selected.provenance.workflow === 'harness-groom';
+        if (finishedGroom && selected.bound.release.id !== readActive(project).release) {
+          const active = readActive(project);
+          const found = readRelease(project, active.release);
+          if (found.missing || found.mismatch || found.release.id !== active.release || found.release.content !== active.content || found.release.lockFingerprint !== active.lockFingerprint) throw new Error('active query engine release is missing or changed');
+          const binding = recoveryBinding(project, selected.query, found, selected.bound);
+          const file = path.join(runArtifacts(selected.detail, runId), 'provenance.json');
+          const expected = fs.readFileSync(file, 'utf8');
+          const verify = () => {
+            binding.verify();
+            try {
+              if (fs.readFileSync(file, 'utf8') !== expected) throw new Error('changed');
+            } catch { throw Object.assign(new Error('historical run provenance changed or is unavailable; stop recording and inspect any completed writes'), { recoveryBinding: true }); }
+          };
+          recovery = { ...boundReader({ ...binding, verify }), workflow: 'harness-groom', status: selected.detail.status };
+        } else if (failedTask && selected.bound.release.id !== readActive(project).release) {
           if (!ordinary) throw new Error('historical recovery supports only ordinary --check and --as');
           const active = readActive(project);
           const found = readRelease(project, active.release);
@@ -1055,10 +1099,27 @@ if (asked) {
           if (!opts.as && !process.env.HB_ACTOR) throw new Error('historical recovery needs --as host:name');
           const fullMessage = workflowText.includes('gate.mjs run-message') ? recordedFullMessage(runArtifacts(detail, opts.check), message) : message;
           if (!task || selected.provenance.task !== message || !proof || proof.task !== task || proof.branch !== selected.provenance.branch || proof.release !== selected.provenance.release || proof.baseline !== selected.provenance.baseline || proof.claimBaseline !== selected.provenance.claimBaseline || !/^[a-f0-9]{64}$/.test(proof.version ?? '') || selected.provenance.criteriaSnapshot?.id !== task || selected.provenance.criteriaSnapshot?.version !== proof.version.slice(0, 12) || !proof.actor || !fullMessage || proof.messageHash !== createHash('sha256').update(fullMessage).digest('hex')) throw new Error('historical recovery requires matching original task and project launch evidence');
-          recovery = reader;
+          recovery = { ...reader, workflow: 'harness-task', status: 'failed' };
         }
       } else snapshot = await selectedHost(opts.wait ?? opts.check);
       if (recovery) await handler();
+      else if (invocationGate?.state === 'landing' && cmd === 'lane' && args[0] === 'land') {
+        // The caller has passed its own orientation gate. Invoke only the verified active host's landing API;
+        // entering its CLI would ask the same session for an incompatible second hb identity.
+        const revalidate = async () => {
+          if (JSON.stringify(readActive(project)) !== invocationGate.active) throw new Error('active release changed since orientation; retry');
+          const bound = hostRelease(project);
+          if (fs.realpathSync(hostPath(bound.builder)) !== fs.realpathSync(snapshot)) throw new Error('active host changed since selection; retry');
+          verifyHost(snapshot, bound.builder);
+          releaseFacts(bound.release, bound.dir, await hostParser(snapshot, bound.release.id));
+        };
+        await revalidate();
+        const lane = await import(pathToFileURL(path.join(snapshot, 'src/lane.mjs')).href);
+        const build = await import(pathToFileURL(path.join(snapshot, 'src/build.mjs')).href);
+        const installed = await import(pathToFileURL(path.join(snapshot, 'src/project.mjs')).href);
+        if (typeof lane.laneLand !== 'function' || typeof build.recoverRelease !== 'function' || typeof installed.verify !== 'function') throw new Error('the active release host does not support verified lane landing');
+        await handler({ laneLand: lane.laneLand, recoverRelease: build.recoverRelease, verify: installed.verify, revalidate });
+      }
       else if (fs.realpathSync(builderRoot) !== fs.realpathSync(snapshot)) {
         // A release built before hb lane existed has a host without it; that host would only print the usage text.
         if (cmd === 'lane' && !exists(path.join(snapshot, 'src/lane.mjs'))) throw new Error('the active release was built by a builder without hb lane; build and activate a release with a current builder (hb upgrade), then run hb lane again');

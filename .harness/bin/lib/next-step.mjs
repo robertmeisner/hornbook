@@ -99,6 +99,14 @@ function stepFor(v) {
     return v.canResume ? mine(`hb task resume ${id} --channel "<your words and where you said them>" --as ${as}`)
       : wait(`${id} is paused; only a person resumes it: its PO (${v.po || 'none'}), its owner (${v.owner || 'none'}) or a human delegate of the PO`);
   }
+  if (['IMPLEMENTING', 'REVIEW'].includes(v.stage) && v.continuation && !v.openTask && !v.openCode) {
+    const c = v.continuation;
+    const line = `${c.run ? `run ${c.run}` : id}: ${c.reason}`;
+    if (c.action === 'resume') return has('claimant')
+      ? mine(line, `hb run --resume ${c.run} --as ${as}`, `hb run --wait ${c.run} --as ${as}`)
+      : wait(line, `its claimant (${v.claimant}) continues it: hb run --resume ${c.run} --as ${v.claimant}`);
+    return c.action === 'fresh' && has('claimant') ? mine(line, c.nextAction) : wait(line, c.nextAction);
+  }
   switch (v.stage) {
     case 'IDEA':
     case 'REFINING':

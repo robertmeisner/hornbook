@@ -16,7 +16,7 @@ const probe = {
 
 let n = 0;
 // A project whose active release was built from `modelSource` with `builtChecks`, and whose harness.json says `manifest`.
-function world({ modelSource, builtChecks = { lint: 'x' }, manifest = {} }) {
+function world({ modelSource, builtChecks = { lint: 'x' }, manifest = {}, override = false }) {
   const dir = path.join(TEST_TMP, `dh785-${++n}`);
   const id = 'fixture-1.0.0';
   const archon = { provider: 'claude', providers: ['claude'], models: { 'harness-task': { implement: { provider: 'claude', model: 'opus', effort: 'high' } } }, ...(modelSource && { modelSource }) };
@@ -24,6 +24,7 @@ function world({ modelSource, builtChecks = { lint: 'x' }, manifest = {} }) {
   writeJson(path.join(dir, `.harness/releases/${id}/release.json`), { id, components: {}, plugins: [], skills: {}, tools: {}, agents: ['claude'], archon });
   writeJson(path.join(dir, `.harness/releases/${id}/archon/harness/.shared/checks.json`), builtChecks);
   writeJson(path.join(dir, 'harness.json'), { name: 'fixture', version: '1.0.0', archon: { provider: 'claude' }, checks: { lint: 'x' }, ...manifest });
+  if (override) fs.writeFileSync(path.join(dir, MODELS_FILE), 'default: claude/opus high');
   return dir;
 }
 const report = (dir) => doctor(dir, { probe, env: ENV, external: EXTERNAL });
@@ -55,12 +56,19 @@ test('the default profile is named when the release has no model source', () => 
 });
 
 test('AC 3: modelSet is not stale against a release built from workflow-models.yaml, but checks still are', () => {
-  assert.equal(staleWarning(report(world({ modelSource: MODELS_FILE, manifest: { modelSet: 'sonnet-only' } }))), undefined);
-  const w = staleWarning(report(world({ modelSource: MODELS_FILE, manifest: { modelSet: 'sonnet-only', checks: { lint: 'y' } } })));
+  assert.equal(staleWarning(report(world({ modelSource: MODELS_FILE, manifest: { modelSet: 'sonnet-only' }, override: true }))), undefined);
+  const w = staleWarning(report(world({ modelSource: MODELS_FILE, manifest: { modelSet: 'sonnet-only', checks: { lint: 'y' } }, override: true })));
   assert.match(w, /\(checks\)/);
 });
 
 test('AC 4: a modelSet edit against a release built from a set still warns', () => {
   assert.match(staleWarning(report(world({ modelSource: 'set:sonnet-only', manifest: { modelSet: 'claude-only' } }))), /\(modelSet\)/);
   assert.equal(staleWarning(report(world({ modelSource: 'set:sonnet-only', manifest: { modelSet: 'sonnet-only' } }))), undefined);
+});
+
+test('a removed workflow-models.yaml exposes the configured modelSet drift', () => {
+  const dir = world({ modelSource: MODELS_FILE, manifest: { modelSet: 'sonnet-only' }, override: true });
+  assert.equal(staleWarning(report(dir)), undefined);
+  fs.rmSync(path.join(dir, MODELS_FILE));
+  assert.match(staleWarning(report(dir)), /\(modelSet\)/);
 });

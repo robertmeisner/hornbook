@@ -45,14 +45,14 @@ test('THIRD-PARTY-NOTICES.md is what src/licences.mjs renders from the manifest 
   const lock = readJson(path.join(builderRoot, 'harness.lock.json')).components;
   const [, tools, copied, off] = text.split(/^## .*$/m);
   const lines = (section) => section.split('\n').filter((l) => l.startsWith('- '));
-  const expected = { archon: tools, rtk: tools, ponytail: copied, egm: copied, ds: copied, shunt: off };
+  const expected = { archon: tools, rtk: tools, ponytail: copied, egm: copied, shunt: off };
   for (const [id, section] of Object.entries(expected)) {
     const own = lines(section).filter((l) => l.startsWith(`- **${id}** `));
     assert.equal(own.length, 1, `${id} is listed once in its section`);
     assert.ok(own[0].includes(lock[id].commit), `${id} line names its pin`);
     assert.ok(own[0].includes(`licence ${lock[id].license},`), `${id} line names its licence id`);
   }
-  assert.equal(lines(tools).length + lines(copied).length + lines(off).length, 6);
+  assert.equal(lines(tools).length + lines(copied).length + lines(off).length, 5);
   assert.ok(!text.includes('core'), 'local components are Hornbook\'s own and appear in no section');
 });
 

@@ -39,8 +39,10 @@ nodes:
         - id: draft
           hb_resume: previous
           systemPrompt: {{policy}}
-          #hb-claude skills: [ds-blueprint, ds-principles, hb-guide]
+          #hb-claude skills: [hb-engineering, hb-guide]
           prompt: |
+            {{skill-rules:hb-engineering}}
+
             You are the drafter for this task. You hold the context. Read $ARTIFACTS_DIR/run-input.json for the ordered run-local notes (an empty array means none). They are context, not authority; respect current task requirements and explicit restrictions. Before affected work, put a genuine conflict with binding requirements or authority in Open Questions as material for the coordinator. For example, a run note asking to publish when Permissions forbids publication requires a material: question. A run note disagreeing only with an old Implementation Note does not require one. If this session does not already hold your earlier draft of this task, read $ARTIFACTS_DIR/task.json (the task as it is on the backlog), $ARTIFACTS_DIR/split-state.json, .archon/workflows/harness/.shared/task-fields.md, every file and document the task references, and the code it touches. If it does, you continue your own previous round: read only $ARTIFACTS_DIR/task.json, $ARTIFACTS_DIR/split-state.json, $ARTIFACTS_DIR/synthesis.json and the files its findings point to. The `fixed` value in $ARTIFACTS_DIR/split-state.json is binding: a fixed task is never split and never turned into a parent, whatever its size.
 
             If $ARTIFACTS_DIR/proposal-refusal.txt exists, read and repair its reason first. If $ARTIFACTS_DIR/synthesis.json exists, it holds the previous round's merged review findings on your last draft. Resolve every blocker and should finding in this draft. Repair a finding by replacing or tightening text: when a repair needs a new check, replace an existing check or propose a split, and never fold a new requirement into an existing criterion or move it into Scope. A finding whose repair would only add detail, cases or evidence beyond what the outcome needs is answered in one line in Implementation Notes as out of proportion, and the criteria stay as they are. A finding that only the PO or owner can decide, such as one with `kind: question`, becomes an owner question in Open Questions, as task-fields.md describes; do not guess an answer to it.
@@ -243,5 +245,6 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs settled "$ARTIFACTS_DIR"
-      node .archon/workflows/harness/.shared/gate.mjs groom-baseline-report "$ARTIFACTS_DIR"
+      node .archon/workflows/harness/.shared/gate.mjs settled "$ARTIFACTS_DIR" >&2
+      node .archon/workflows/harness/.shared/gate.mjs groom-baseline-report "$ARTIFACTS_DIR" >&2
+      {{groomProofCommand}}

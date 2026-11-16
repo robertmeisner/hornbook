@@ -13,6 +13,7 @@ import { preflightReport } from '../src/archon.mjs';
 import { agentAuth, claudeRtk, doctor, doctorProbe, nextSteps, skillWarnings } from '../src/doctor.mjs';
 import { transcriptFolder, workflowEvidence } from '../src/evidence.mjs';
 import { claudeSkillsRoot, install, verifyReused } from '../src/project.mjs';
+import { claudeLoginCommand, shellFolder } from '../src/claude-config.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { treeHash, writeFile, writeJson } from '../src/util.mjs';
 
@@ -203,6 +204,58 @@ test('AC 3: the preflight prints an unusable HB_CLAUDE_CONFIG_DIR as an unmet li
   assert.deepEqual(calls(), []);
 });
 
+test('AC 3: an unusable HB_CLAUDE_CONFIG_DIR is unmet and not ok for a workflow with no Claude step, as the launch refuses it', () => {
+  const dir = preflightWorld();
+  writeFile(path.join(dir, '.archon/workflows/harness/codexonly/codexonly.yaml'), 'name: codexonly\nnodes:\n  - id: plan\n    provider: codex\n    model: gpt-5\n    prompt: plan\n');
+  writeFile(path.join(dir, '.archon/workflows/harness/noai/noai.yaml'), 'name: noai\nnodes:\n  - id: go\n    bash: echo hi\n');
+  for (const workflow of ['codexonly', 'noai']) {
+    fs.rmSync(LOG, { force: true });
+    const bad = preflightReport(dir, workflow, { env: env({ [HB]: 'relative/folder' }), auth: agentAuth });
+    const unmet = bad.lines.filter((l) => l.startsWith('unmet: HB_CLAUDE_CONFIG_DIR'));
+    assert.equal(bad.ok, false, `${workflow}: ${bad.lines.join('\n')}`);
+    assert.equal(unmet.length, 1, bad.lines.join('\n'));
+    assert.match(unmet[0], /^unmet: HB_CLAUDE_CONFIG_DIR is relative\/folder, which is not an absolute path/);
+    assert.deepEqual(calls(), []);
+    assert.equal(preflightReport(dir, workflow, { env: env({ [HB]: WORK }), auth: agentAuth }).lines.some((l) => l.startsWith('unmet: HB_CLAUDE')), false);
+  }
+});
+
+test('the login command quotes a folder for the shell', () => {
+  const odd = path.join(ROOT, "odd $HOME `x` 'q'");
+  fs.mkdirSync(odd, { recursive: true });
+  if (process.platform !== 'win32') {
+    // The quoted word reaches the shell as the folder itself: no expansion of $ or backticks.
+    const echoed = execFileSync('sh', ['-c', `printf %s ${shellFolder(odd)}`], { encoding: 'utf8', windowsHide: true });
+    assert.equal(echoed, odd);
+    assert.equal(claudeLoginCommand('/home/me/$work', 'linux'), "CLAUDE_CONFIG_DIR='/home/me/$work' claude auth login");
+    assert.equal(claudeLoginCommand('/home/me/work', 'linux'), 'CLAUDE_CONFIG_DIR=/home/me/work claude auth login');
+  }
+  assert.equal(claudeLoginCommand('C:\\Users\\me\\my work', 'win32'), String.raw`CLAUDE_CONFIG_DIR='C:\Users\me\my work' claude auth login`);
+});
+
+test('Windows login folder is a literal shell word in Git Bash', () => {
+  const dollar = 'C:/hb/$DH795_QUOTE';
+  assert.equal(shellFolder(dollar, 'win32'), "'C:/hb/$DH795_QUOTE'");
+  assert.equal(claudeLoginCommand(dollar, 'win32'), "CLAUDE_CONFIG_DIR='C:/hb/$DH795_QUOTE' claude auth login");
+  if (process.platform !== 'win32') {
+    // Git Bash follows Bash quoting. Exercise win32 output in a POSIX shell without claiming a native Windows run.
+    for (const folder of [dollar, String.raw`C:\Users\me\my work`, "C:/hb/it's $DH795_QUOTE `printf wrong`"]) {
+      const actual = execFileSync('sh', ['-c', `printf %s ${shellFolder(folder, 'win32')}`], {
+        encoding: 'utf8', windowsHide: true, env: { ...process.env, DH795_QUOTE: 'expanded' },
+      });
+      assert.equal(actual, folder);
+    }
+  }
+});
+
+test('the doctor RTK row says the folder is unusable, not that the hook is missing', () => {
+  const dir = project();
+  const e = env({ [HB]: path.join(ROOT, 'missing-folder') });
+  const row = doctor(dir, { probe: probeFor(dir, e), env: e, home: HOME, external: { spend: () => ({}), projects: () => [] } }).components.find((c) => c.id === 'rtk');
+  assert.match(row.active, /^claude: hook not read, the Claude config folder is unusable/);
+  assert.equal(row.active.includes('claude: no hook'), false);
+});
+
 const skill = (root, name, text) => writeFile(path.join(root, name, 'SKILL.md'), text);
 
 test('AC 4: the personal-skill check and the reuse read the skills of the effective folder', () => {
@@ -287,16 +340,16 @@ test('AC 5: transcript evidence reads the folder the record names, and the defau
   assert.equal(evidence({})?.boundary, 'known');
 });
 
-test('AC 2: a folder whose path holds a space is quoted as one word in every command the fix texts print', () => {
+test('AC 2: a folder whose path holds a space is quoted as one word in every command the fix texts print, and the settings path is shown plain', () => {
   const dir = project();
   const SPACED = path.join(ROOT, 'my claude');
   fs.mkdirSync(SPACED, { recursive: true });
-  const quoted = JSON.stringify(SPACED);
+  const quoted = shellFolder(SPACED);
   setFolder(SPACED, bare);
   const items = byId(steps(dir, env({ [HB]: SPACED })));
   assert.equal(items['claude-login'].step, `CLAUDE_CONFIG_DIR=${quoted} claude auth login`);
   assert.ok(items['claude-login'].check.includes(`CLAUDE_CONFIG_DIR=${quoted},`));
   assert.ok(items['claude-trust'].step.includes(`CLAUDE_CONFIG_DIR=${quoted} and`));
   assert.ok(items['claude-rtk-hook'].step.includes(`CLAUDE_CONFIG_DIR=${quoted} `));
-  assert.ok(items['claude-rtk-hook'].step.includes(`holds the hook`) && items['claude-rtk-hook'].step.includes(JSON.stringify(path.join(SPACED, 'settings.json'))));
+  assert.ok(items['claude-rtk-hook'].step.includes(`holds the hook`) && items['claude-rtk-hook'].step.includes(`check that ${path.join(SPACED, 'settings.json')} holds`));
 });

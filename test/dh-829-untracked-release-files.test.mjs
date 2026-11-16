@@ -9,6 +9,8 @@ import { preflightReport, preflightRun } from '../src/archon.mjs';
 import { doctor } from '../src/doctor.mjs';
 import { formatUpgrade, upgrade } from '../src/upgrade.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
+import { missingFromTree } from '../src/project.mjs';
+import { git as taskGit, makeReady, setup as taskProject, task as taskCommand } from './backlog-helpers.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true });
@@ -123,4 +125,40 @@ test('an upgrade of a folder that is not a Git work tree adds no setup', async (
   assert.equal(done.activated, true);
   assert.equal('setup' in done, false);
   assert.ok(!formatUpgrade(done).includes('Setup files to save'));
+});
+
+
+test('task worktree preflight checks the fetched task tree even when HEAD has saved every release file', () => {
+  const p = taskProject(1), actor = 'codex:worker', id = 'DH-1';
+  // The task branch must start on the active release, as a real claimed branch does.
+  writeJson(path.join(p.project, '.harness/ledger.json'), { release: 'fixture', files: {} });
+  writeJson(path.join(p.project, '.harness/active.json'), { release: 'fixture' });
+  writeJson(path.join(p.project, '.harness/releases/fixture/release.json'), { id: 'fixture', skills: {}, plugins: [], gates: {} });
+  taskGit(p.project, 'add', '-f', '.harness/ledger.json', '.harness/active.json');
+  taskGit(p.project, 'commit', '-qm', 'fixture active release before claim');
+  taskGit(p.project, 'push', '-q', 'origin', 'main');
+  makeReady(p.project, id); taskCommand(p.project, ['claim', id], { as: actor });
+  const rel = '.harness/bin/lib/tree-required.mjs';
+  writeFile(path.join(p.project, rel), 'export const required = true;\n');
+  const file = path.join(p.project, '.harness/ledger.json');
+  const ledger = JSON.parse(fs.readFileSync(file, 'utf8')); ledger.files[rel] = 'fixture';
+  writeJson(file, ledger);
+  taskGit(p.project, 'add', '-f', rel, '.harness/ledger.json');
+  taskGit(p.project, 'commit', '-qm', 'fixture saves required release file on main');
+  taskGit(p.project, 'push', '-q', 'origin', 'main');
+  assert.deepEqual(missingFromTree(p.project, 'HEAD'), []);
+  assert.deepEqual(missingFromTree(p.project, 'origin/hb/task/' + id), [rel]);
+  assert.throws(() => preflightRun(p.project, 'harness-task', '', { task: id, actor }), e => {
+    assert.equal(e.refusal, 'release-files-unsaved');
+    assert.ok(e.message.includes('hb/task/' + id) && e.message.includes(rel), e.message);
+    return true;
+  });
+  assert.doesNotThrow(() => preflightRun(p.project, 'harness-task', '', { task: id, actor, noWorktree: true }));
+  taskGit(p.project, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/task/' + id);
+  taskGit(p.project, 'fetch', '-q', 'origin');
+  assert.doesNotThrow(() => preflightRun(p.project, 'harness-task', '', { task: id, actor }));
+});
+
+test('an unreadable source ref supplies no missing-tree evidence', () => {
+  assert.deepEqual(missingFromTree(dir, 'refs/heads/no-such-fixture-ref'), []);
 });

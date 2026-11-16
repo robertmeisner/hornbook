@@ -564,6 +564,20 @@ export function surfaceFiles(project, ledger = readLedger(project)) {
   return [...new Set(['.archon/workflows/harness', '.harness/bin', ...rules, ...skills, ...owned])].flatMap((r) => walk(path.join(project, r), new Set()).map((f) => `${r}/${f}`));
 }
 
+// The complete managed-surface set, shared by live recording and the trusted groom proof producer.
+export function surfaceDrift(project, ledger = readLedger(project)) {
+  const problems = [];
+  for (const [rel, hash] of Object.entries({ ...ledger.files, ...ledger.preexisting })) {
+    const file = path.join(project, rel);
+    if (!exists(file)) problems.push({ rel, kind: 'missing' });
+    else if (hashFile(file) !== hash) problems.push({ rel, kind: 'modified' });
+  }
+  for (const rel of surfaceFiles(project, ledger)) {
+    if (!ledger.files[rel] && !ledger.preexisting?.[rel]) problems.push({ rel, kind: 'unowned' });
+  }
+  return problems;
+}
+
 // One line per reused copy that changed or went missing; hb apply writes the release's own copy into the project.
 export function verifyReused(ledger, claudeSkills = claudeSkillsRoot(undefined)) {
   return Object.entries(ledger.reused).flatMap(([key, hash]) => {
@@ -575,13 +589,7 @@ export function verifyReused(ledger, claudeSkills = claudeSkillsRoot(undefined))
 
 export function verify(project) {
   const ledger = readLedger(project);
-  const problems = [];
-  for (const [rel, hash] of Object.entries({ ...ledger.files, ...ledger.preexisting })) {
-    const file = path.join(project, rel);
-    if (!exists(file)) problems.push(`missing: ${rel}`);
-    else if (hashFile(file) !== hash) problems.push(`modified: ${rel}`);
-  }
-  for (const rel of surfaceFiles(project)) if (!ledger.files[rel] && !ledger.preexisting?.[rel]) problems.push(`unowned: ${rel}`);
+  const problems = surfaceDrift(project, ledger).map(({ rel, kind }) => `${kind}: ${rel}`);
   problems.push(...verifyReused(ledger, claudeSkillsRoot(Object.keys(ledger.reused ?? {}).length ? activeArchon(project) : undefined)));
   if (exists(pendingFile(project))) problems.push(`interrupted activation: ${readJson(pendingFile(project)).target}`);
   return problems;

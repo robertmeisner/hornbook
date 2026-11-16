@@ -171,9 +171,9 @@ test('switching from an equal file to a set changes the content hash', async () 
 test('the guide, README and docs/workflows.md describe the model sets', () => {
   const text = (f) => read(path.join(REPO, f)).replace(/\s+/g, ' ');
   const guide = text('docs/guide.md');
-  const readme = text('README.md');
+  const readme = text('docs/readme-reference.md');
   assert.doesNotMatch(guide, /ships no mapping/);
-  for (const [f, t] of [['docs/guide.md', guide], ['README.md', readme]]) {
+  for (const [f, t] of [['docs/guide.md', guide], ['docs/readme-reference.md', readme]]) {
     for (const phrase of [/`modelSet`|"modelSet"/, /`claude-only` \(?(runs )?every AI step on `claude\/opus`/, /`openai-only` \(?(runs )?every AI step on `codex\/gpt-6\.1-sol`/,
       /`mix`/, /workflow-models\.yaml wins over `modelSet`/, /`hb build` reports/, /`modelSource`/, /`mix` names the default workflows/, /without an effort uses `archon\.effort`/]) {
       assert.match(t, phrase, `${f}: ${phrase}`);

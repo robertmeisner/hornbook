@@ -17,7 +17,7 @@ let tmp;
 let n = 0;
 let base; // the default project and its build, made once; tests that install or recover copy it
 let groom; // the project with harness-groom and its build, made on first use and shared by the tests that read it
-const groomRelease = () => (groom ??= buildRelease(guideProject({ include: ['.shared', 'harness-selftest', 'harness-groom'] })));
+const groomRelease = () => (groom ??= buildRelease(guideProject({ include: ['.shared', 'harness-selftest', 'harness-groom'], extra: { skills: skillsComponent(path.join(tmp, `groom-skills-${++n}`)) } })));
 const savedTmp = { TMPDIR: process.env.TMPDIR, TMP: process.env.TMP, TEMP: process.env.TEMP };
 
 before(async () => {
@@ -44,7 +44,7 @@ function guideProject({ include = ['.shared', 'harness-selftest'], workflowsPath
   writeFile(path.join(dir, 'mine/my-skill/SKILL.md'), '---\nname: my-skill\ndescription: x\n---\nmine\n');
   writeJson(path.join(dir, 'harness.json'), {
     name: 'fixture', version: '1.0.0', agents: ['claude', 'codex'],
-    archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: ['ds-blueprint', 'ds-principles', 'ds-blast-radius', 'ponytail', 'hb-testing'] },
+    archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing'] },
     checks,
     components: {
       mine: { kind: 'skills', source: { type: 'local', path: 'mine' } },
@@ -109,7 +109,7 @@ test('AC2: SKILL.md has front matter naming the skill, a load-when description, 
   assert.ok(close > 1, 'front matter closes with ---');
   assert.ok(lines.slice(1, close).includes('name: hb-guide'));
   assert.match(lines.slice(1, close).join('\n'), /^description: .*\b(load|Load)\b/m);
-  assert.ok(Buffer.byteLength(skill) <= 20500, `SKILL.md is ${Buffer.byteLength(skill)} bytes`);
+  assert.ok(Buffer.byteLength(skill) <= 20000, `SKILL.md is ${Buffer.byteLength(skill)} bytes`);
   assert.match(skill, /guide\.md/);
   assert.match(skill, /full user guide/);
   assert.match(skill, /source document/);
@@ -122,7 +122,7 @@ test('AC2: the map with every shipped workflow stays under the size limit', asyn
   const ds = { ds: skillsComponent(path.join(tmp, `skills-${++n}`)) };
   const release = await buildRelease(guideProject({ include: ['.shared', 'harness-adjudicate', 'harness-groom', 'harness-selftest', 'harness-task'], extra: ds }));
   const bytes = Buffer.byteLength(skillOf(release));
-  assert.ok(bytes <= 20500, `SKILL.md is ${bytes} bytes with every shipped workflow`);
+  assert.ok(bytes <= 20000, `SKILL.md is ${bytes} bytes with every shipped workflow`);
   assert.equal(Object.keys(releaseOf(release).gates).length, 4);
 });
 
@@ -454,7 +454,7 @@ test('AC12: a damaged stored release is named with the step that rebuilds it, an
 });
 
 test('AC13: README and docs/guide.md name the generated hb-guide skill and hb guide', () => {
-  for (const file of ['README.md', 'docs/guide.md']) {
+  for (const file of ['docs/readme-reference.md', 'docs/guide.md']) {
     const text = fs.readFileSync(path.join(repoRoot, file), 'utf8');
     assert.ok(text.includes('hb-guide'), `${file} names hb-guide`);
     assert.ok(text.includes('hb guide'), `${file} names hb guide`);

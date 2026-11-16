@@ -89,8 +89,11 @@ test('selects a release and host from the recorded run baseline', () => {
   fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ ...active, builder: {} }));
   assert.throws(() => hostRelease(project), /active release differs/);
   assert.deepEqual(hostRelease(project, { baseline, provenance }).builder, active.builder);
+  fs.renameSync(path.join(rel, 'release.json'), path.join(project, 'saved-release.json'));
+  assert.throws(() => hostRelease(project, { baseline, provenance }), /release test is missing/);
+  fs.renameSync(path.join(project, 'saved-release.json'), path.join(rel, 'release.json'));
   fs.writeFileSync(path.join(rel, 'extra'), 'tampering');
-  assert.throws(() => hostRelease(project, { baseline, provenance }), /missing or changed/);
+  assert.throws(() => hostRelease(project, { baseline, provenance }), /release test is altered/);
 });
 
 
@@ -250,10 +253,10 @@ test('unsupported checks refuse and waits use the historical host, preserving pr
   assert.equal(completed.status, 0, completed.stderr);
   assert.match(completed.stdout, /host old/);
   assert.equal(fs.existsSync(path.join(doneArtifacts, 'run-record.json')), false);
-  // Neither is a failed run of another workflow, even though it is older and failed.
+  // A finished historical groom needs a verified recording engine before its gates can be checked.
   const otherWorkflow = hb('run', '--check', groomId, '--as', 'test:me');
-  assert.equal(otherWorkflow.status, 0, otherWorkflow.stderr);
-  assert.match(otherWorkflow.stdout, /host old/);
+  assert.equal(otherWorkflow.status, 1);
+  assert.match(otherWorkflow.stderr, /recovery requires the verified Archon 0\.14\.0 record contract/);
   assert.equal(fs.existsSync(path.join(groomArtifacts, 'run-record.json')), false);
   const waited = hb('run', '--wait', id, '--as', 'test:me');
   assert.equal(waited.status, 0, waited.stderr);
@@ -290,7 +293,7 @@ test('unsupported checks refuse and waits use the historical host, preserving pr
   fs.writeFileSync(path.join(project, '.harness/releases/old/tampered'), 'changed');
   const releaseRefused = hb('run', '--wait', id, '--as', 'test:me');
   assert.equal(releaseRefused.status, 1);
-  assert.match(releaseRefused.stderr, /release old is missing or changed/);
+  assert.match(releaseRefused.stderr, /release old is altered/);
   fs.rmSync(path.join(project, '.harness/releases/old/tampered'));
   // release.json is outside the content hash, so its fields are refused when the release's own files do not prove them.
   const releaseFile = path.join(project, '.harness/releases/old/release.json');

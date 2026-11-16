@@ -9,7 +9,7 @@ import path from 'node:path';
 import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { checkTaskBranch, taskRunLimitCheck, preflightRun, prepareRun, readRunInput, releaseSourceWarnings, runChildEnv, runWorkflow } from '../src/archon.mjs';
-import { snapshot } from './backlog-helpers.mjs';
+import { fixtures, snapshot } from './backlog-helpers.mjs';
 
 // An id no real task uses, because the merge route's temporary folder is named after it. The pid and the random part
 // keep two runs of this file apart, so their folders never meet even if the redirect below were removed.
@@ -353,9 +353,11 @@ test('the branch check runs only for harness-task worktree runs with --task; the
   assert.match(refusal(() => preflightRun(unclaimed, 'harness-task', '', { task: ID, actor: ACTOR, noWorktree: true })), new RegExp(`${ID} must be claimed by ${ACTOR} before a run \\(claim: none\\)`));
 });
 
-test('a groom of a task with no po or owner is refused before any model step', () => {
+test('a groom of a task with no PO is refused before any model step with per-task recovery', () => {
   const { project } = setup({ claim: null, roles: false });
-  assert.match(refusal(() => preflightRun(project, 'harness-groom', '', { task: ID, actor: ACTOR })), new RegExp(`^${ID} has no product owner and no owner yet, and a groom proposal must keep the roles it has\\. Nothing launched\\..*hb task role-default po=<name> owner=<name>.*hb task save ${ID}`));
+  const advice = refusal(() => preflightRun(project, 'harness-groom', '', { task: ID, actor: ACTOR }));
+  assert.match(advice, new RegExp('^' + ID + ' has no product owner yet.*Nothing launched.*hb task save ' + ID + ' --as <the product owner>'));
+  assert.doesNotMatch(advice, /hb task role-default|has no owner/);
 });
 
 test('a --task run needs a well-formed actor, except harness-adjudicate', () => {
@@ -622,4 +624,24 @@ test('both launch routes refuse an invalid task run limit before starting Archon
     assert.throws(() => prepareRun(project, 'harness-task', '', { noWorktree: true }), /positive integer/);
     await assert.rejects(runWorkflow(project, 'harness-task', '', { noWorktree: true }), /positive integer/);
   } finally { capture.restore(); }
+});
+
+
+test('launch rejects the same invalid recheck target options before starting a provider', () => {
+  const { project } = fixtures.claimed();
+  const cases = [
+    [{ subject: 'task' }, /needs --task/],
+    [{ task: 'DH-1' }, /needs --subject task or code/],
+    [{ task: 'DH-1', subject: 'wrong' }, /needs --subject task or code/],
+    [{ task: 'DH-1', subject: 'task', head: '0'.repeat(40) }, /--head is only for --subject code/],
+    [{ task: 'DH-1', subject: 'code', head: 'bad' }, /--head must be a full commit id/],
+    [{ task: 'DH-1', subject: 'code', head: '0'.repeat(40) }, /is not a commit/],
+  ];
+  for (const [opts, expected] of cases) {
+    assert.throws(() => prepareRun(project, 'harness-recheck', '', opts), expected);
+  }
+  assert.throws(() => prepareRun(project, 'demo', '', { subject: 'code' }), /--subject is only for/);
+  assert.throws(() => prepareRun(project, 'demo', '', { head: '0'.repeat(40) }), /--head is only for/);
+  assert.throws(() => prepareRun(project, 'harness-adjudicate', '', { task: 'DH-1', head: '0'.repeat(40) }), /--head is only for/);
+  assert.equal(fs.existsSync(path.join(project, '.harness/runs.jsonl')), false);
 });

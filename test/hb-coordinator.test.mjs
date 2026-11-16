@@ -75,13 +75,15 @@ test('the policy, hb-delivery and the agent guide point at the skill once and do
   assert.equal(read('components/policy/policy.md').split('\n').filter((l) => l === line).length, 1);
   const delivery = read('components/delivery/skills/hb-delivery/SKILL.md');
   // Once in "Start of a session", once in the role table's list of required skills.
-  assert.equal(delivery.split('hb-coordinator').length - 1, 2);
-  const start = delivery.split('## Start of a session')[1].split('\n## ')[0];
+  assert.equal(delivery.split('hb-coordinator').length - 1, 1);
+  assert.ok(delivery.includes('(coordinator-playbook.md#coordinator-session)'));
+  const playbook = read('components/delivery/skills/hb-delivery/coordinator-playbook.md');
+  const start = playbook.split('## Coordinator session')[1].split('\n## ')[0];
   assert.match(start, /A coordinating session also loads the `hb-coordinator` skill/);
   assert.match(read('docs/agent-guide.md'), /`hb-coordinator` for the coordinator's duties/);
-  for (const f of ['docs/guide.md', 'README.md']) assert.match(read(f), /`hb-coordinator` skill/, f);
+  for (const f of ['docs/guide.md', 'docs/readme-reference.md']) assert.match(read(f), /`hb-coordinator` skill/, f);
   // The pointer lines and the two paragraphs about the skill name no command; other text of these files may.
   const about = [start.split('\n').find((l) => l.includes('hb-coordinator')), read('docs/agent-guide.md').split('\n').find((l) => l.includes('hb-coordinator')),
-    read('docs/guide.md').split("### The coordinator's duties")[1].split('\n### ')[0], read('README.md').split('\n').find((l) => l.includes('`hb-coordinator` skill'))];
+    read('docs/guide.md').split("### The coordinator's duties")[1].split('\n### ')[0], read('docs/readme-reference.md').split('\n').find((l) => l.includes('`hb-coordinator` skill'))];
   for (const text of [line, ...about]) assert.doesNotMatch(text, /`hb /, text.slice(0, 60));
 });

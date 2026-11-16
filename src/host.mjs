@@ -221,8 +221,10 @@ export function hostRelease(project, { baseline = 'HEAD', provenance, query = fa
   } else if (provenance) {
     if (provenance.release !== active.release || provenance.lockFingerprint !== active.lockFingerprint || JSON.stringify(provenance.builder) !== JSON.stringify(active.builder)) refuse('run provenance differs from its baseline activation');
   }
-  const found = readRelease(project, active.release);
-  if (found.missing || found.mismatch || found.release.id !== active.release || found.release.content !== active.content || found.release.lockFingerprint !== active.lockFingerprint) refuse(`release ${active.release} is missing or changed`);
+  let found;
+  try { found = readRelease(project, active.release); } catch { refuse(`release ${active.release} is altered or unreadable`); }
+  if (found.missing) refuse(`release ${active.release} is missing`);
+  if (found.mismatch || found.release.id !== active.release || found.release.content !== active.content || found.release.lockFingerprint !== active.lockFingerprint) refuse(`release ${active.release} is altered`);
   const problems = ledgerProblems(found.release, found.dir, ledger);
   if (problems.length) refuse(`release ${active.release} differs from the baseline ledger: ${problems.join(', ')}`);
   if (!fullHash(active.builder) && !revision(active.builder)) refuse(`release ${active.release} has no complete host identity`);

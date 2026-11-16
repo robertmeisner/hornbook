@@ -9,7 +9,7 @@ test('coordinator references describe supported delivery and recovery', () => {
   const examples = read('components/delivery/skills/hb-delivery/receipt-examples.md');
   for (const text of ['hb deliver APP-1 --as', 'acceptance-required', 'ancestor', 'harness-integrate', 'hb run --cancel', 'scope-change', 'independent']) assert.ok(playbook.includes(text), text);
   for (const text of ['## Grill', '## Review', '## Code recheck', '## Task recheck', '## Verify', '## Adjudication confirmation', '--digest']) assert.ok(examples.includes(text), text);
-  for (const file of ['components/delivery/skills/hb-delivery/SKILL.md', 'docs/guide.md', 'README.md']) assert.match(read(file), /coordinator-playbook\.md/);
+  for (const file of ['components/delivery/skills/hb-delivery/SKILL.md', 'docs/guide.md', 'docs/readme-reference.md']) assert.match(read(file), /coordinator-playbook\.md/);
 });
 
 // The fallback payloads must pass the same validator `hb task record` uses, or a coordinator following them cannot record.
@@ -67,9 +67,9 @@ test('offline release packages both references on both surfaces', async () => {
     assert.match(text, /open `hb-delivery` and follow its coordinator playbook link/i);
     for (const surface of ['claude/hb-delivery/skills/hb-delivery', 'skills/hb-delivery']) {
       const skill = path.join(built.dir, surface, 'SKILL.md');
-      const link = read(skill).match(/\[coordinator playbook\]\(([^)]+)\)/);
+      const link = read(skill).match(/\[[^\]]+\]\((coordinator-playbook\.md(?:#[^)]*)?)\)/);
       assert.ok(link, `${surface} links the playbook`);
-      assert.equal(read(path.resolve(path.dirname(skill), link[1])), read('components/delivery/skills/hb-delivery/coordinator-playbook.md'));
+      assert.equal(read(path.resolve(path.dirname(skill), link[1].split('#')[0])), read('components/delivery/skills/hb-delivery/coordinator-playbook.md'));
     }
   }
 });

@@ -68,7 +68,7 @@ export function claudeConfigMismatch(recorded, config) {
 // readers keep their own default path then, so they behave as before; any other folder is read instead of it.
 export const namedFolder = (config) => (config && config.source !== 'default' ? config.dir : null);
 
+// A folder as one shell word in the supported POSIX shells, including Git Bash on Windows.
+export const shellFolder = (dir) => /^[\w@%+=:,./-]+$/.test(dir) ? dir : `'${dir.replaceAll("'", "'\\''")}'`;
 // The sign-in command for a folder that is not the default.
-// A folder as one shell word: a path with a space or a shell character is double-quoted.
-export const shellFolder = (dir) => (/[\s"'`$;&|()<>*?]/.test(dir) ? JSON.stringify(dir) : dir);
-export const claudeLoginCommand = (dir) => `CLAUDE_CONFIG_DIR=${shellFolder(dir)} claude auth login`;
+export const claudeLoginCommand = (dir, platform) => `CLAUDE_CONFIG_DIR=${shellFolder(dir, platform)} claude auth login`;

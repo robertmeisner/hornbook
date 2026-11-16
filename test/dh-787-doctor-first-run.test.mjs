@@ -135,6 +135,28 @@ test('pushState: origin/HEAD is unset, so the branch this checkout tracks is rea
   assert.equal(pushState(dir, 'r1'), 'pushed to origin/dev');
 });
 
+test('pushState quotes an integration branch with an apostrophe for both Bash and PowerShell', () => {
+  const branch = "feat'oops";
+  const dir = checkout(originWith(['dev', 'feature', branch]));
+  git(dir, 'fetch', '-q', 'origin');
+  git(dir, 'update-ref', '-d', `refs/remotes/origin/${branch}`);
+  git(dir, 'checkout', '--orphan', 'hb/backlog');
+  writeJson(path.join(dir, 'hb.json'), { integration: branch });
+  git(dir, 'add', 'hb.json');
+  git(dir, ...GIT_ID, 'commit', '-q', '-m', 'backlog');
+  git(dir, 'update-ref', 'refs/remotes/origin/hb/backlog', 'refs/heads/hb/backlog');
+  const result = pushState(dir, 'r1');
+  const commands = result.match(/Bash: (.+); PowerShell: (.+)$/);
+  assert.ok(commands, result);
+  assert.ok(commands[2].includes("'feat''oops'"), commands[2]);
+  assert.ok(commands[2].includes("'refs/heads/feat''oops:refs/remotes/origin/feat''oops'"), commands[2]);
+  if (process.platform !== 'win32') {
+    const bash = spawnSync('sh', ['-c', commands[1]], { cwd: dir, encoding: 'utf8' });
+    assert.equal(bash.status, 0, bash.stderr);
+    assert.equal(git(dir, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD'), `origin/${branch}`);
+  }
+});
+
 test('pushState: origin is configured but nothing is fetched', () => {
   const dir = checkout(originWith(['main']));
   assert.match(pushState(dir, 'r1'), /^not pushed: origin is configured but none of its branches is fetched; run git fetch origin$/);

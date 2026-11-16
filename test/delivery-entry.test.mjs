@@ -1,5 +1,5 @@
 import { test } from 'node:test';
-import { fork, spawnSync } from 'node:child_process';
+import { fork, spawn, spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -676,6 +676,13 @@ const safeAdvice = (result) => {
   assert.match(result.nextAction, /inspect .*hb task status .*preserve .*coordinator.*retry/);
   assert.doesNotMatch(`${result.reason} ${result.nextAction}`, /end it yourself|remove .*by hand|\brm\s|\bkill\s/i);
 };
+// A matching live identity is a delivery that is really running: wait for it or inspect it, never escalate.
+const waitAdvice = (result, task = 'DH-9', as = 'codex:worker') => {
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, new RegExp(`inspect it with hb task status ${task} --json$`));
+  assert.equal(result.nextAction, `wait for that delivery to finish, or inspect it with hb task status ${task} --json; then run hb deliver DH-1 --as ${as} again`);
+  assert.doesNotMatch(`${result.reason} ${result.nextAction}`, /coordinator|escalat|end it yourself|remove .*by hand|\brm\s|\bkill\s/i);
+};
 
 for (const kind of ['project', 'task']) {
   test(`${kind} lock recovers a proven occupied PID replacement without signalling it`, async () => {
@@ -685,6 +692,46 @@ for (const kind of ['project', 'task']) {
     assert.equal(result.outcome, 'admission-required');
     assert.deepEqual(f.calls, ['harness-task']);
     assert.equal(fs.existsSync(file), false);
+  });
+  // Another user's or a not dumpable process hides its own namespace link; the reader's /proc identity still proves it.
+  test(`${kind} lock recovers a replaced PID whose own namespace link cannot be read`, async () => {
+    for (const hidden of [null, undefined]) {
+      const f = fixture();
+      const { file } = lockAt(f, provenHolder(), kind);
+      const result = await deliver(f.project, 'DH-1', 'codex:worker', {
+        ...f.deps, readLockProcess: (pid) => pid === process.pid ? ownProof() : ownProof({ pidNamespace: hidden }),
+      });
+      assert.equal(result.outcome, 'admission-required');
+      assert.equal(fs.existsSync(file), false);
+      assert.deepEqual(f.calls, ['harness-task']);
+    }
+  });
+  test(`${kind} lock recovers a replaced PID of a real process through the real reader even when its namespace link is denied`, { skip: process.platform !== 'linux' }, async () => {
+    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' }); // owned, bounded, never signalled by delivery
+    const real = fs.readlinkSync;
+    try {
+      const f = fixture();
+      const [, boot] = processStart(process.pid).split(':');
+      const { file } = lockAt(f, provenHolder({ pid: child.pid, identity: `linux:${boot}:1`, pidNamespace: real('/proc/self/ns/pid') }), kind);
+      fs.readlinkSync = (target, ...rest) => {
+        if (String(target) === `/proc/${child.pid}/ns/pid`) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+        return real.call(fs, target, ...rest);
+      };
+      const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+      assert.equal(result.outcome, 'admission-required');
+      assert.equal(fs.existsSync(file), false);
+      assert.deepEqual(f.calls, ['harness-task']);
+      assert.equal(child.exitCode, null, 'the replacement process was not signalled');
+      assert.doesNotThrow(() => process.kill(child.pid, 0));
+    } finally { fs.readlinkSync = real; child.kill(); }
+  });
+  test(`${kind} lock names the running delivery and advises waiting when the identity matches`, async () => {
+    const f = fixture();
+    const { file, text } = lockAt(f, provenHolder({ pid: process.pid, identity: ownProof().identity }), kind);
+    const result = await deliver(f.project, 'DH-1', 'codex:worker', { ...f.deps, readLockProcess: () => ownProof() });
+    waitAdvice(result);
+    assert.equal(fs.readFileSync(file, 'utf8'), text);
+    assert.deepEqual(f.calls, []);
   });
   test(`${kind} lock recovers validated new and legacy ESRCH holders`, async () => {
     for (const prior of [provenHolder(), holder()]) {
@@ -700,7 +747,6 @@ for (const kind of ['project', 'task']) {
   });
   test(`${kind} lock preserves matching, partial, foreign and inconclusive proof`, async () => {
     const cases = [
-      [provenHolder({ pid: process.pid, identity: ownProof().identity }), ownProof()],
       [provenHolder({ identity: null }), ownProof({ state: 'dead' })],
       [provenHolder({ identity: `linux:${BOOT}:0100` }), ownProof({ state: 'dead' })],
       [provenHolder({ pidNamespace: null }), ownProof({ state: 'dead' })],
@@ -711,8 +757,8 @@ for (const kind of ['project', 'task']) {
       [provenHolder({ host: 'another-host' }), ownProof({ state: 'dead' })],
       [provenHolder(), ownProof({ state: 'unknown' })],
       [provenHolder(), ownProof({ identity: null })],
-      [provenHolder(), ownProof({ pidNamespace: null })],
-      [provenHolder(), ownProof({ pidNamespace: 'pid:[999]' })],
+      [provenHolder(), ownProof({ identity: 'not-kernel-proof' })],
+      [provenHolder(), ownProof({ platform: 'win32' })],
       [provenHolder(), ownProof({ identity: 'linux:22222222-2222-2222-2222-222222222222:200' })],
     ];
     for (const [held, live] of cases) {
@@ -962,6 +1008,7 @@ test('two deliveries racing for a dead lock take over once', async () => {
   const second = await deliver(f.project, 'DH-1', 'codex:worker', deps);
   assert.equal(second.outcome, 'blocked');
   assert.match(second.reason, new RegExp(`held by process ${process.pid} on .* for task DH-1`));
+  if (process.platform === 'linux') waitAdvice(second, 'DH-1'); // the winner's new record matches its own live identity
   assert.equal(lines.length, 1, 'only the winning process names the takeover');
   proceed();
   assert.equal((await first).outcome, 'admission-required');
@@ -1195,6 +1242,16 @@ test('a CLI lock refusal exits nonzero and its last line names the stop and the 
   assert.equal(JSON.parse(result.stdout).outcome, 'blocked');
   assert.match(lastLine(result.stderr), /^hb: blocked: the delivery lock .* belongs to host another-host .*; next: inspect /);
   assert.doesNotMatch(lastLine(result.stderr), /end it yourself|remove .*by hand|\brm\s|\bkill\s/i);
+});
+
+test('a CLI refusal for a running delivery exits nonzero and its last line says to wait or inspect', { skip: process.platform !== 'linux' }, () => {
+  const f = cliDeliveryProject();
+  // This test process is the live, owned holder whose recorded identity the CLI child reads back from /proc.
+  lockAt(f, provenHolder({ pid: process.pid, identity: processStart(process.pid), pidNamespace: fs.readlinkSync('/proc/self/ns/pid') }));
+  const result = runCli(f, ['deliver', 'DH-1', '--as', 'codex:worker']);
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(JSON.parse(result.stdout).outcome, 'blocked');
+  assert.equal(lastLine(result.stderr), `hb: blocked: delivery lock held by process ${process.pid} on ${os.hostname()} for task DH-9; inspect it with hb task status DH-9 --json; next: wait for that delivery to finish, or inspect it with hb task status DH-9 --json; then run hb deliver DH-1 --as codex:worker again`);
 });
 
 test('a CLI task-state refusal exits nonzero and its last line names the stop and the next command', () => {

@@ -32,15 +32,20 @@ const liveness = (pid) => {
 
 const linuxIdentity = (value) => typeof value === 'string' && /^linux:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:(?:0|[1-9]\d*)$/.test(value);
 const pidNamespace = (value) => typeof value === 'string' && /^pid:\[[1-9]\d*\]$/.test(value);
+const bootOf = (identity) => identity.split(':')[1];
 // Namespace inode labels can be reused after a reboot; both the boot and namespace must match.
-const sameNamespace = (a, b) => a.pidNamespace === b.pidNamespace && a.identity.split(':')[1] === b.identity.split(':')[1];
+const sameNamespace = (a, b) => a.pidNamespace === b.pidNamespace && bootOf(a.identity) === bootOf(b.identity);
 const namespaceOf = (pid) => { try { return fs.readlinkSync(`/proc/${pid}/ns/pid`); } catch { return null; } };
 const lockProcess = (pid) => {
   const info = { platform: process.platform, state: liveness(pid) };
   if (process.platform !== 'linux') return info;
-  const identity = processStart(pid), namespace = namespaceOf(pid);
+  const identity = processStart(pid);
+  // Another process's own namespace link needs ptrace access (another user, not dumpable), so it is never required: once
+  // the record and this reader share boot and namespace, this reader's /proc view of that PID is proof enough.
+  if (pid !== process.pid) return { ...info, identity };
+  const namespace = namespaceOf(pid);
   // A foreign /proc mount must not turn this process's namespace-local PID into another process's identity.
-  if (pid === process.pid && (identity !== processStart('self') || namespace !== namespaceOf('self'))) return { ...info, identity: null, pidNamespace: null };
+  if (identity !== processStart('self') || namespace !== namespaceOf('self')) return { ...info, identity: null, pidNamespace: null };
   return { ...info, identity, pidNamespace: namespace };
 };
 const inspectLock = (lock, id, actor, why, marker = null) => ({
@@ -71,13 +76,17 @@ function acquireDeliveryLock(lock, id, actor, body, { current, readProcess, befo
     if (!Number.isInteger(held.pid) || held.pid <= 0) return { blocked: manual(`the delivery lock ${lock} records no readable process id`) };
     const legacy = !['identityVersion', 'identity', 'pidNamespace'].some((key) => Object.hasOwn(held, key));
     if (!legacy && (current.platform !== 'linux' || held.identityVersion !== 1 || !linuxIdentity(held.identity) || !pidNamespace(held.pidNamespace))) return { blocked: manual(`the delivery lock ${lock} has missing or invalid Linux identity or PID namespace proof`) };
-    if (!legacy && !sameNamespace(held, current)) return { blocked: manual(`the delivery lock ${lock} belongs to another or unknown PID namespace`) };
+    if (!legacy && !sameNamespace(held, current)) return { blocked: manual(`the delivery lock ${lock} was written in another boot or PID namespace (a reboot, WSL shutdown, container restart or another container), which this process cannot check`) };
     let live;
     try { live = readProcess(held.pid); } catch { live = null; }
     if (!live || !['live', 'dead'].includes(live.state)) return { blocked: manual(`cannot determine whether delivery process ${held.pid} on ${held.host} still exists`) };
     if (live.state === 'live') {
-      if (!legacy && (live.platform !== 'linux' || !linuxIdentity(live.identity) || !pidNamespace(live.pidNamespace) || !sameNamespace(live, current))) return { blocked: manual(`cannot verify the Linux identity and PID namespace of delivery process ${held.pid}`) };
-      if (legacy || live.identity === held.identity) return { blocked: manual(`delivery lock held by process ${held.pid} on ${held.host} for task ${held.task ?? 'unknown'}; inspect it with hb task status ${/^[A-Za-z][A-Za-z0-9]*-\d+(?:\.\d+)*$/.test(held.task ?? '') ? held.task : id} --json`) };
+      if (!legacy && (live.platform !== 'linux' || !linuxIdentity(live.identity) || bootOf(live.identity) !== bootOf(current.identity))) return { blocked: manual(`cannot verify the Linux identity of delivery process ${held.pid}`) };
+      const status = `hb task status ${/^[A-Za-z][A-Za-z0-9]*-\d+(?:\.\d+)*$/.test(held.task ?? '') ? held.task : id} --json`;
+      const reason = `delivery lock held by process ${held.pid} on ${held.host} for task ${held.task ?? 'unknown'}; inspect it with ${status}`;
+      if (legacy) return { blocked: manual(reason) };
+      // A matching identity is the delivery itself, still running: wait for it rather than escalate.
+      if (live.identity === held.identity) return { blocked: { outcome: 'blocked', task: id, reason, nextAction: `wait for that delivery to finish, or inspect it with ${status}; then run hb deliver ${id} --as ${actor} again` } };
     }
     // The holder is gone, but another delivery may finish its own takeover before this process renames it. The claim lets
     // only one taker rename this holder, and the re-read below guards the bytes that are actually renamed.

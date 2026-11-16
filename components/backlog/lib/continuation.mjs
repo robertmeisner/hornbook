@@ -46,7 +46,7 @@ export function stoppedContinuation(project, { id, version, claim, decisions = [
   } catch { return blocked('the source stop evidence is unavailable', run); }
   if (!stop && diagnostic?.blocked !== true) return null;
   if (!stop || !Array.isArray(stop.remaining) || stop.remaining.some((item) => typeof item !== 'string' || !/^\s*(coordinator|run|verify):\s*\S/i.test(item))) return blocked('the saved coordinator stop is unavailable or malformed; restore its artifacts before continuing', run);
-  const questions = stop?.coordinatorItems ?? diagnostic.coordinatorItems;
+  const questions = stop?.coordinatorItems ?? diagnostic?.coordinatorItems;
   if (!Array.isArray(questions) || !questions.length || questions.some((q) => typeof q !== 'string' || !q.trim())) return blocked('the exact coordinator items are unavailable', run);
   const otherStops = sources.slice(0, -1).filter((s) => s.proof.version === version && s.proof.claimReceipt === claim?.receipt && s.record?.status === 'failed'
     && fs.existsSync(path.join(s.artifacts, 'implement-stop.json')));

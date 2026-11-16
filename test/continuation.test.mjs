@@ -79,6 +79,7 @@ test('ambiguous, stale, missing and ineligible evidence names recovery and never
     (f) => { f.write('.harness/active.json', { release: 'new' }); },
     (f) => { f.write('.harness/active.json', null); },
     (f) => { f.write('artifacts/provenance.json', null); },
+    (f) => { f.write('artifacts/implement-diagnostic.json', null); f.write('artifacts/implement-stop.json', { remaining: questions }); },
     (f) => { f.provenance.baseline = 'wrong'; f.write('artifacts/provenance.json', f.provenance); },
     (f) => { f.record.workingPath = path.join(root, 'gone'); f.write('artifacts/run-record.json', f.record); },
     (f) => { f.record.status = 'cancelled'; f.write('artifacts/run-record.json', f.record); },

@@ -46,3 +46,15 @@ test('AC 3: hb init prints one stderr line with the limits and how to raise them
 test('AC 4: the defaults are unchanged', () => {
   assert.deepEqual(DEFAULT_LIMITS, { runUsd: 30, runTokens: 400000000, stepUsd: 10, dayUsd: 1000, dayTokens: 4000000000 });
 });
+
+test('apply announces limits only when it creates the manifest', () => {
+  const dir = project();
+  const apply = () => spawnSync(process.execPath, [CLI, 'apply', '--project', dir, '--as', 'human:test'], { encoding: 'utf8', windowsHide: true });
+  const lines = (r) => r.stderr.split('\n').filter((l) => l.startsWith('spend limits:'));
+  const initDir = project();
+  const init = spawnSync(process.execPath, [CLI, 'init', '--project', initDir], { encoding: 'utf8', windowsHide: true });
+  const expected = lines(init).map((line) => line.replace(manifestName(initDir), manifestName(dir)));
+  assert.equal(expected.length, 1);
+  assert.deepEqual(lines(apply()), expected);
+  assert.deepEqual(lines(apply()), []);
+});

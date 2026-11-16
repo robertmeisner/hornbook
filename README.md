@@ -95,3 +95,5 @@ A finished groom can be recorded with `hb run --wait` or `hb run --check` after 
 For workflow authoring, follow the `hb-archon` skill and its examples; use the installed `hb-guide` for the release and recovery route.
 
 Backlog Git diagnostics use the C locale so retry classification is independent of the caller's language. If a ledger write exhausts five attempts (exit 75), inspect current state with `hb brief` and rerun the original command after contention clears; the failure is not success and does not call for a larger limit or an automatic retry loop.
+
+A failed detached run's retained log names a structured failure artifact when available, or explicitly says the evidence is unavailable, and gives the command to check and record the run. This diagnostic does not copy provider content or record a verdict. See [detached runs](docs/guide.md#starting-a-run-in-the-background-and-waiting-for-it).

@@ -992,6 +992,8 @@ Set `"taskRunLimit": { "limit": 3, "mode": "warn" }` in `harness.json` and rebui
 
 A command an assistant runs may end before a long run does. `hb run <workflow> ...` starts the run under a supervisor process, waits until Archon has named the run and confirmed it, and prints a JSON summary with the run id, its status, the log path and the `hb run --wait` command, then exits 0. The run and its supervisor go on without the command. The supervisor appends one launch line to `.harness/runs.jsonl` once Archon names the run, writes a heartbeat to the launch's log every 30 seconds, and enforces the spend limits, so a detached run that reaches a limit stops after the command has returned, with the reason in `runs.jsonl`.
 
+When Archon's process ends normally and its final status is `failed`, the supervisor appends a diagnostic to that retained log. It names an existing structured failure artifact when available (`failure-source.json`, `checks-blocked.json`, `implement-diagnostic.json` or `checks.json`), otherwise says the evidence is unavailable. The pointer is a JSON-quoted path, not a shell command. The supervisor copies no artifact contents, node previews or provider errors into this message. If the final status cannot be read, it says the status and evidence are unavailable. Each diagnostic gives `hb run --check <run-id> --as <you>` to verify and record the result; the diagnostic and heartbeats themselves are not verdicts. Success and spend-stop messages keep their existing meaning.
+
 ```bash
 hb run harness-task --task APP-1 --as codex:worker-1
 hb run --wait <run-id> --as claude:me

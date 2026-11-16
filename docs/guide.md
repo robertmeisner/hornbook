@@ -1803,3 +1803,22 @@ After `hb rollback`, inspect `git status` and `git diff` before deciding what to
 When a command yields, retain its complete result and command, session or cell handle. Use the host continuation facility until a terminal result or reported interruption or failure. Pending alone is not failure or a reason to duplicate work; actual timeouts and refusals still apply.
 
 For example, in Codex, retain the whole `exec_command` result, including its output and `session_id`. If it reports a session, pass that `session_id` to `write_stdin` and retain each result until it exits. If an outer exec cell yields a cell ID, use that ID with its documented `wait` operation instead. These are host-specific facilities; other hosts can name them differently.
+
+## Preparing a local review candidate
+
+Run from a Linux Hornbook source checkout with Node.js 22 or newer and Git:
+
+```sh
+node scripts/export-public-candidate.mjs export <commit> ../hornbook-candidate
+node scripts/export-public-candidate.mjs verify ../hornbook-candidate <manifest-sha256>
+```
+
+The export command resolves the explicitly named commit once and reads its Git objects, ignoring working-tree edits, untracked files, Git replacement objects and `export-ignore` attributes. Its destination must not exist, and its parent must already exist. It creates `tree/` for the committed contents and `manifest.json` beside it, avoiding collisions with tracked names. An I/O failure can leave an incomplete owned destination; verification must pass before that copy is used.
+
+Every tracked entry is exported except the exact path `docs/costs.md`, the protected development cost report. The manifest inventories that exclusion and whether the path was present without reading its blob. The export does not access or change the working cost report. Git metadata and the separate backlog ledger are outside the committed-tree input. Tracked `tasks/`, `.harness/` and other files remain included; this helper performs no privacy scan or cleanup.
+
+The manifest contains the resolved source commit and each exported path, Git mode and SHA-256 content hash in a deterministic order, with no timestamp or destination path. Repeated exports of the same commit have identical contents and manifests. Preserve the printed `manifestSha256` separately: verification requires that original digest, checks the manifest and exact file and directory inventory, hashes regular-file bytes and link targets, and checks executable Git modes. It does not follow candidate symlinks.
+
+Relative symlinks must resolve within the exported tree to an included file or directory. Absolute links, escapes, cycles, excessive chains and missing or excluded targets are refused before the destination is created. Gitlinks/submodules and unsupported modes or pathname encodings are refused rather than fetched or silently omitted. Supported paths are UTF-8 relative paths without backslashes, colons or Git metadata components. No new external data is fetched.
+
+A verified export is still a local review candidate. Privacy cleanup, independent review of the exact final manifest-bound candidate, and the owner's publication authorization remain pending. Export success does not establish that this source repository or its candidate is publication-clean.

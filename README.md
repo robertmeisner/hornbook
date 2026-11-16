@@ -49,6 +49,19 @@ Use `--local-remote` only if the project has no remote. Follow the setup command
 
 When a reader closes a pipe early, hb exits quietly with the command’s existing status. Other stdout write errors are reported in one line and exit nonzero.
 
+## Preparing a local review candidate
+
+In a Linux checkout with Node.js 22 or newer and Git, export one explicit commit into a new directory whose parent already exists:
+
+```sh
+node scripts/export-public-candidate.mjs export <commit> ../hornbook-candidate
+node scripts/export-public-candidate.mjs verify ../hornbook-candidate <manifest-sha256>
+```
+
+Keep the printed `manifestSha256` outside the candidate and use it for verification. The directory contains `tree/` and `manifest.json`; the deterministic manifest records the source commit, paths, Git modes, SHA-256 content hashes and the sole exclusion, `docs/costs.md`. Git metadata and the separate backlog ledger are outside the input; other tracked files remain included.
+
+This is an export for local review. Privacy cleanup, independent review of the exact final candidate and publication authorization remain pending. See the [export and verification details](docs/guide.md#preparing-a-local-review-candidate).
+
 ## More documentation
 
 The [reference](docs/readme-reference.md) preserves the full earlier README, including [requirements](docs/readme-reference.md#requirements), [setup](docs/readme-reference.md#add-it-to-a-project), [extensions](docs/readme-reference.md#extend-it), [everyday commands](docs/readme-reference.md#everyday-commands), [backlog](docs/readme-reference.md#backlog), [workflows](docs/readme-reference.md#run-workflows), and [shared prerequisites](docs/readme-reference.md#shared-prerequisites). See also the [guide](docs/guide.md), [choosing a workflow](docs/guide.md#which-workflow-for-which-job), [workflow reference](docs/workflows.md), [capabilities](docs/capabilities.md), and [testing guide](docs/testing.md).

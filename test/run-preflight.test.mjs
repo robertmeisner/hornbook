@@ -182,15 +182,25 @@ test('when origin/<integration> does not hold the active release, neither route 
 });
 
 test('a task whose integration branch origin lacks is refused before start, in both run modes', () => {
-  const fix = `origin has no release. If release exists locally, push it: git push origin release. If ${ID}'s integration names the wrong branch, correct it: hb task scope-change ${ID} --reason <reason> --regrill`;
+  const fix = 'origin has no release.';
   for (const noWorktree of [false, true]) {
     const { project } = setup({ integration: 'release' });
     const opts = { task: ID, actor: ACTOR, ...(noWorktree && { noWorktree: true }) };
     const advice = refusal(() => preflightRun(project, 'harness-task', '', opts));
     assert.ok(advice.startsWith(fix), advice);
+    assert.ok(advice.includes('Branch (literal JSON data): "release"'), advice);
+    assert.ok(advice.includes('Fetch refspec (literal JSON data): "refs/heads/release:refs/remotes/origin/release"'), advice);
     assert.ok(advice.endsWith(`\n${POINTER}`), advice);
     for (const part of [`hb task save ${ID}`, `hb run harness-groom --task ${ID}`, '--claimed', 'Scope-change clears the counted claim', `hb task ready ${ID}`, `hb task claim ${ID} --as <original-claimant>`, 'own commits', 'original baseline', 'fully contained', 'new baseline', 'Do not release']) assert.ok(advice.includes(part), `${part} missing: ${advice}`);
   }
+});
+
+test('preflight preserves a shell-sensitive missing integration as literal data rather than a push command', () => {
+  const branch = 'topic$HOME', { project } = setup({ integration: branch });
+  const advice = refusal(() => preflightRun(project, 'harness-task', '', { task: ID, actor: ACTOR, noWorktree: true }));
+  assert.ok(advice.includes(`Branch (literal JSON data): ${JSON.stringify(branch)}`), advice);
+  assert.ok(advice.includes(`Fetch refspec (literal JSON data): ${JSON.stringify(`refs/heads/${branch}:refs/remotes/origin/${branch}`)}`), advice);
+  assert.doesNotMatch(advice, /git (?:fetch|push) origin/);
 });
 
 test('matching releases pass with the task message, the task branch as base and the integration branch', () => {

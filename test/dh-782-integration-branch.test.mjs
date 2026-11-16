@@ -76,10 +76,11 @@ test('a missing integration is refused by new, new --batch and the groom preflig
   const unmet = report.lines.filter((l) => l.startsWith('unmet:'));
   assert.equal(report.ok, false);
   assert.equal(unmet.length, 1);
-  hasFixes(unmet[0], 'release', TASK_FIX('DH-1'));
+  assert.ok(unmet[0].includes('origin has no release.'), unmet[0]);
+  assert.ok(unmet[0].includes('Branch (literal JSON data): "release"'), unmet[0]);
   hasTaskRecovery(unmet[0], 'DH-1');
   assert.ok(!unmet[0].includes('hb task set integration'), 'a task that exists is not told to change the ledger default');
-  assert.ok(unmet[0].startsWith('unmet:') && unmet[0].includes('origin has no release. If release exists locally, push it: git push origin release.'));
+  assert.ok(unmet[0].startsWith('unmet:') && unmet[0].includes('origin has no release.'));
 
   // A new task copied from a source whose integration is gone is told about the source, not the ledger default.
   const sourced = task(project, ['new', 'Copied', '--source-task', 'DH-1'], { ...as, fail: true });

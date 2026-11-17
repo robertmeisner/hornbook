@@ -1,12 +1,12 @@
 // DH-906: a test case that is still running after its limit leaves a dump of what the test holds open and waits on.
 // Limits here are shortened to a few hundred milliseconds; the real limit is 120 s (QUIET_MS).
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { stallDumpDir } from './run-suite.mjs';
@@ -34,6 +34,15 @@ function blockUntil(dir, count) {
   }
 }
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// A node process run to its end without blocking this thread: { status, out } with its stdout and stderr together; a start error is the output.
+const exec = (args, options) => new Promise((resolve) => {
+  const child = spawn(process.execPath, args, { ...options, windowsHide: true });
+  let out = '';
+  child.stdout.on('data', (d) => { out += d; });
+  child.stderr.on('data', (d) => { out += d; });
+  child.once('error', (e) => resolve({ status: null, out: `${out}${e.message}` }));
+  child.once('close', (status) => resolve({ status, out }));
+});
 async function until(dir, count) {
   for (const end = performance.now() + DEADLINE_MS; dumps(dir).length < count;) {
     if (performance.now() > end) throw new Error(lacking(dir, count));
@@ -73,28 +82,6 @@ test('#1 a case still running at its limit leaves one dump, with the test main t
   if (HAS_SS) assert.ok(part(text, 'unix sockets').split('\n').some((l) => l.includes('LISTEN') && l.includes(socket)), 'a listening unix socket in the ss output');
 });
 
-test('#2 a case that keeps running gets another dump after each limit, three at most, each saying which it is; a case that ends first leaves none', async (t) => {
-  assert.equal(QUIET_MS, 120000);
-  const dir = sandbox('three');
-  const out = path.join(dir, 'dumps');
-  const quickOut = path.join(dir, 'quick-dumps');
-  const limit = 150;
-  // No maxDumps: the default is three.
-  const watch = stallWatch({ file: import.meta.filename, dir: out, folders: [dir], quietMs: limit });
-  const quick = stallWatch({ file: import.meta.filename, dir: quickOut, folders: [dir], quietMs: limit });
-  t.after(() => { watch.stop(); quick.stop(); });
-  quick.start('a case that ends at once');
-  quick.end();
-  watch.start('the long case');
-  await until(out, 3);
-  await pause(2 * limit + 100);
-  const files = dumps(out);
-  assert.deepEqual(files.map((f) => f.replace(/^.*-(\d+)\.txt$/, '$1')), ['1', '2', '3'], 'three dumps, and no fourth after two more limits');
-  files.forEach((f, i) => assert.match(read(out, f), new RegExp(`^stall dump ${i + 1} of 3$`, 'm')));
-  assert.deepEqual(dumps(quickOut), [], 'the case that ended first left none');
-  assert.deepEqual(fs.readdirSync(out).filter((f) => !f.endsWith('.txt')), [], 'no half-written file is left behind');
-});
-
 // A generated test file per case, run together by node --test: a stall in a body, in a t.after hook of a case whose body
 // ended, and after the last case while the process stays alive (an open handle), then two cases that end at once.
 const HELPER = pathToFileURL(path.join(here, 'stall-dump.mjs')).href;
@@ -114,20 +101,79 @@ const FILES = {
   'quick.test': "test('first', () => {});\ntest('second', () => {});",
 };
 
-test('#3 in a real node --test run, a case that outlives the limit leaves a dump naming it, in its body, its own after hook and after the last case, and a case that ends at once leaves none', () => {
-  const dir = sandbox('real');
-  const out = path.join(dir, 'dumps');
-  const names = Object.keys(FILES).map((base) => path.join(dir, `${base}.mjs`));
-  Object.entries(FILES).forEach(([base, body], i) => fs.writeFileSync(names[i], generated(base, body)));
-  const r = spawnSync(process.execPath, ['--test', ...names], { cwd: dir, encoding: 'utf8', timeout: 120000, windowsHide: true, env: cleanEnv({ HB_TEST_STALL_DIR: out }) });
-  assert.equal(r.status, 0, r.stdout + r.stderr);
-  const files = dumps(out);
-  const of = (base) => files.filter((f) => f.startsWith(`${base}-`)).map((f) => read(out, f));
-  assert.match(of('body.test').join('\n'), /^case: stalls in its body$/m);
-  assert.match(of('cleanup.test').join('\n'), /^case: stalls in its cleanup$/m);
-  assert.match(of('tail.test').join('\n'), /^case: the last case$/m);
-  assert.doesNotMatch(of('body.test').join('\n'), /^case: ends at once$/m, 'the case that ended at once left no dump');
-  assert.deepEqual(of('quick.test'), [], 'a file whose cases end at once leaves no dump');
+
+// The cases that wait for a limit share nothing, so they run together: their waits are on worker timers and child processes, not on this thread.
+describe('cases that wait for a stall limit', { concurrency: true }, () => {
+  test('#2 a case that keeps running gets another dump after each limit, three at most, each saying which it is; a case that ends first leaves none', async (t) => {
+    assert.equal(QUIET_MS, 120000);
+    const dir = sandbox('three');
+    const out = path.join(dir, 'dumps');
+    const quickOut = path.join(dir, 'quick-dumps');
+    const limit = 150;
+    // No maxDumps: the default is three.
+    const watch = stallWatch({ file: import.meta.filename, dir: out, folders: [dir], quietMs: limit });
+    const quick = stallWatch({ file: import.meta.filename, dir: quickOut, folders: [dir], quietMs: limit });
+    t.after(() => { watch.stop(); quick.stop(); });
+    quick.start('a case that ends at once');
+    quick.end();
+    watch.start('the long case');
+    await until(out, 3);
+    await pause(2 * limit + 100);
+    const files = dumps(out);
+    assert.deepEqual(files.map((f) => f.replace(/^.*-(\d+)\.txt$/, '$1')), ['1', '2', '3'], 'three dumps, and no fourth after two more limits');
+    files.forEach((f, i) => assert.match(read(out, f), new RegExp(`^stall dump ${i + 1} of 3$`, 'm')));
+    assert.deepEqual(dumps(quickOut), [], 'the case that ended first left none');
+    assert.deepEqual(fs.readdirSync(out).filter((f) => !f.endsWith('.txt')), [], 'no half-written file is left behind');
+  });
+
+  test('#2 two stalled cases in one watcher each leave their own dumps: a later case never replaces an earlier one', async (t) => {
+    const dir = sandbox('twocases');
+    const out = path.join(dir, 'dumps');
+    const watch = stallWatch({ file: import.meta.filename, dir: out, folders: [dir], quietMs: 100, maxDumps: 2 });
+    t.after(() => watch.stop());
+    watch.start('case A');
+    await until(out, 2);
+    watch.start('case B');
+    // Waits for the text, not a count: a helper that replaces files never reaches four, and this should fail at once, not at the deadline.
+    for (const end = performance.now() + DEADLINE_MS; !dumps(out).some((f) => /^case: case B$/m.test(read(out, f)) && /^stall dump 2 of 2$/m.test(read(out, f)));) {
+      if (performance.now() > end) throw new Error(lacking(out, 4));
+      await pause(20);
+    }
+    const files = dumps(out);
+    assert.equal(files.length, 4, `four dumps, none replaced: ${files.join(', ')}`);
+    // The files are numbered through the process, and each says which of its own case's dumps it is.
+    assert.deepEqual(files.map((f) => f.replace(/^.*-(\d+)\.txt$/, '$1')), ['1', '2', '3', '4']);
+    const says = files.map((f) => `${read(out, f).match(/^stall dump \d+ of \d+$/m)[0]} | ${read(out, f).match(/^case: .*$/m)[0]}`);
+    assert.deepEqual(says, [
+      'stall dump 1 of 2 | case: case A', 'stall dump 2 of 2 | case: case A',
+      'stall dump 1 of 2 | case: case B', 'stall dump 2 of 2 | case: case B',
+    ]);
+  });
+
+  test('#3 in a real node --test run, a case that outlives the limit leaves a dump naming it, in its body, its own after hook and after the last case, and a case that ends at once leaves none', async () => {
+    const dir = sandbox('real');
+    const out = path.join(dir, 'dumps');
+    const names = Object.keys(FILES).map((base) => path.join(dir, `${base}.mjs`));
+    Object.entries(FILES).forEach(([base, body], i) => fs.writeFileSync(names[i], generated(base, body)));
+    const r = await exec(['--test', ...names], { cwd: dir, timeout: 120000, env: cleanEnv({ HB_TEST_STALL_DIR: out }) });
+    assert.equal(r.status, 0, r.out);
+    const files = dumps(out);
+    const of = (base) => files.filter((f) => f.startsWith(`${base}-`)).map((f) => read(out, f));
+    assert.match(of('body.test').join('\n'), /^case: stalls in its body$/m);
+    assert.match(of('cleanup.test').join('\n'), /^case: stalls in its cleanup$/m);
+    assert.match(of('tail.test').join('\n'), /^case: the last case$/m);
+    assert.doesNotMatch(of('body.test').join('\n'), /^case: ends at once$/m, 'the case that ended at once left no dump');
+    assert.deepEqual(of('quick.test'), [], 'a file whose cases end at once leaves no dump');
+  });
+
+  test('#4 a wrapper run with HB_TEST_RESULTS gives its test processes the stall-dumps folder beside it', async () => {
+    const dir = sandbox('wrapper');
+    fs.mkdirSync(path.join(dir, 'test'));
+    fs.writeFileSync(path.join(dir, 'test/seen.test.mjs'), "import test from 'node:test';\nimport fs from 'node:fs';\ntest('records', () => fs.writeFileSync('seen.txt', String(process.env.HB_TEST_STALL_DIR)));\n");
+    const r = await exec([path.join(here, 'run-suite.mjs')], { cwd: dir, env: cleanEnv({ HB_TEST_TMP: path.join(dir, 'root'), HB_TEST_RESULTS: path.join(dir, 'results.json') }) });
+    assert.equal(r.status, 0, r.out);
+    assert.equal(fs.readFileSync(path.join(dir, 'seen.txt'), 'utf8'), path.join(dir, 'stall-dumps'));
+  });
 });
 
 test('the dump folder: HB_TEST_STALL_DIR, else stall-dumps under the test root', () => {
@@ -141,16 +187,6 @@ test('#4 stallDumpDir answers HB_TEST_STALL_DIR, else stall-dumps beside HB_TEST
   assert.equal(stallDumpDir({ HB_TEST_RESULTS: path.resolve('/y/results.json') }), path.join(path.resolve('/y'), 'stall-dumps'));
   assert.equal(stallDumpDir({}), undefined);
   assert.equal(stallDumpDir({ HB_TEST_STALL_DIR: '' }), undefined);
-});
-
-test('#4 a wrapper run with HB_TEST_RESULTS gives its test processes the stall-dumps folder beside it', () => {
-  const dir = sandbox('wrapper');
-  fs.mkdirSync(path.join(dir, 'test'));
-  fs.writeFileSync(path.join(dir, 'test/seen.test.mjs'), "import test from 'node:test';\nimport fs from 'node:fs';\ntest('records', () => fs.writeFileSync('seen.txt', String(process.env.HB_TEST_STALL_DIR)));\n");
-  const r = spawnSync(process.execPath, [path.join(here, 'run-suite.mjs')], { cwd: dir, encoding: 'utf8', windowsHide: true,
-    env: cleanEnv({ HB_TEST_TMP: path.join(dir, 'root'), HB_TEST_RESULTS: path.join(dir, 'results.json') }) });
-  assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.equal(fs.readFileSync(path.join(dir, 'seen.txt'), 'utf8'), path.join(dir, 'stall-dumps'));
 });
 
 test('the listing holds size, time and path, nothing below .git, and stops at its limit', () => {

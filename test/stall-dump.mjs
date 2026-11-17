@@ -115,10 +115,11 @@ export function dumpText({ file, name, k, max, quietMs, folders }) {
   ].join('\n');
 }
 
-// Written through a temporary name and a rename, so a reader never sees half a file.
+// Written through a temporary name and a rename, so a reader never sees half a file. The file number n counts the dumps of the
+// process and never starts again, so a later case never replaces the dumps of an earlier one; k is only "dump k of max" in the text.
 function writeDump(opts) {
   fs.mkdirSync(opts.dir, { recursive: true });
-  const target = path.join(opts.dir, `${path.basename(opts.file).replace(/\.[^.]+$/, '')}-${process.pid}-${opts.k}.txt`);
+  const target = path.join(opts.dir, `${path.basename(opts.file).replace(/\.[^.]+$/, '')}-${process.pid}-${opts.n}.txt`);
   fs.writeFileSync(`${target}.tmp`, dumpText(opts));
   fs.renameSync(`${target}.tmp`, target);
 }
@@ -128,11 +129,13 @@ if (!isMainThread && workerData?.stallDump) {
   let timer = null;
   let name = '';
   let k = 0;
+  let n = 0;
   const fire = () => {
     k++;
+    n++;
     // The next one is due one limit after this firing began, however long the dump takes.
     if (k < opts.max) timer = setTimeout(fire, opts.quietMs);
-    try { writeDump({ ...opts, name, k }); } catch (e) { process.stderr.write(`stall dump not written: ${e.message}\n`); }
+    try { writeDump({ ...opts, name, k, n }); } catch (e) { process.stderr.write(`stall dump not written: ${e.message}\n`); }
   };
   parentPort.on('message', (m) => {
     clearTimeout(timer);

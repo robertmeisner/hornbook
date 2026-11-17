@@ -168,8 +168,9 @@ export async function deliver(project, id, actor, {
   try { acquired = acquireDeliveryLock(lock, id, actor, lockBody, { current, readProcess: readLockProcess, beforeTakeover }); } finally { if (!acquired || acquired.blocked) release(taskLock); }
   if (acquired.blocked) return acquired.blocked;
   const tookOver = (prior) => sayLock(`hb: took over the delivery lock from process ${prior.pid} on host ${prior.host} for task ${prior.task ?? 'unknown'} (started ${prior.started ?? 'unknown'}); continuing delivery`);
-  // A build runs without the project-wide lock, which a new build's launch gives back when Archon names its run (onNamed). Under admission auto the call goes on from the build into the integration, so
-  // relock() takes the lock again for it (and for the admission before it); otherwise the call ends by asking for an admission.
+  // A build runs without the project-wide lock, which a new build's launch gives back when Archon names its run (onNamed).
+  // Under admission auto the call goes on from the build into the integration, so relock() takes the lock again for it
+  // (and for the admission before it); otherwise the call ends by asking for an admission.
   let unlocked = false;
   const building = () => { unlocked = true; release(lock); };
   const relock = () => {

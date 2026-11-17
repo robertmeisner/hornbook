@@ -511,6 +511,28 @@ describe('harness-recheck confirmation', () => {
     assert.doesNotMatch(gate(p, 'DH-1', 'VERIFY').reasons.join('\n'), /accepted findings need independent repair evidence/);
   });
 
+  test('a code confirmation closes a dropped lane candidate\'s accepted finding at a descendant of the reviewed head (DH-883)', () => {
+    const { project: p } = fixtures.ready();
+    codeAt(p);
+    // A lane candidate: a merge of the lane base and the reviewed head, never pushed and left only in the object store.
+    const wt = path.join(tmp(), 'lane');
+    git(p, 'fetch', '-q', 'origin');
+    git(p, 'worktree', 'add', '-q', '--detach', wt, 'origin/main');
+    git(wt, 'merge', '-q', '--no-ff', '-m', 'lane candidate', 'origin/hb/task/DH-1');
+    const merge = git(wt, 'rev-parse', 'HEAD');
+    git(p, 'worktree', 'remove', '--force', wt);
+    task(p, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(tmp(), 'm.json', { subject: 'code', head: merge, findings: [{ id: 'F1', severity: 'should', text: 'the merge composed a wrong line' }] })], { as: 'claude:reviewer' });
+    const source = rechecks(p).at(-1).receipt;
+    adjudicate(p, 'code', source, 'F1');
+    const repaired = commitOnTaskBranch(p, 'DH-1', 'src/y.txt');
+    const prop = propose(p, 'code', 'run-dropped', () => ({ unresolved: false, note: 'fixed' }));
+    assert.equal(prop.res.status, 0, prop.res.stderr);
+    assert.deepEqual(prop.selection.findings.map((f) => [f.receipt, f.finding]), [[source, 'F1']]);
+    const out = confirm(p, prop, 'claude:coord', { subject: 'code' });
+    assert.deepEqual(receiptOf(p, out.receipt).coverage, [{ receipt: source, finding: 'F1', result: 'resolved', sourceHead: merge, head: repaired, branch: true }]);
+    assert.deepEqual(status(p).open.owed, []);
+  });
+
   test('a code confirmation records an unresolved finding as unresolved coverage and leaves it open', () => {
     const { project: p } = fixtures.ready();
     const first = codeAt(p, [{ id: 'F2', severity: 'should', text: 'still loose' }]);

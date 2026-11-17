@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DETACHED, endTree, runTimed, whenReady } from './process-tree.mjs';
+import { statePath } from './names.mjs';
 
 export const ALIAS = 'jev-latest';
 // An estimate, not a token count. Jev documents a limit of 32,000 tokens for the shared state plus the longest
@@ -531,7 +532,7 @@ export function improvementRequest({ idea, open }) {
 // { verdict: harness|task, task: <id>|null, status, probability }; task is null when the question was not asked or none won.
 // With the request's questions, null unless every asked question has a selected answer among its own choices,
 // so a missing, unsettled or unknown answer never counts as a judgement.
-// One improvement cause is judged by two write-once files in .harness/retrospective, so no writer replaces another's record.
+// One improvement cause is judged by two write-once files in the state folder's retrospective folder, so no writer replaces another's record.
 // The lease, leasePath, is published before Jev is asked: { pending, pid, at, until }. It is in flight while its pid is alive
 // and now is before until, the deadline its owner set from its own Jev timeout plus LEASE_MARGIN_MS. A reader's timeout never
 // enters the test, so every reader judges the same lease. The outcome, judgementPath, is published once after the answer: { verdict, task } when
@@ -539,8 +540,8 @@ export function improvementRequest({ idea, open }) {
 // twice for one cause. Whoever publishes the outcome first decides it; a later writer, even one that asked Jev, reads that
 // outcome and changes nothing.
 const judgementName = (cause) => `judgement-${createHash('sha256').update(cause).digest('hex').slice(0, 16)}`;
-export const judgementPath = (project, cause) => path.join(project, '.harness/retrospective', `${judgementName(cause)}.json`);
-export const leasePath = (project, cause) => path.join(project, '.harness/retrospective', `${judgementName(cause)}.lease.json`);
+export const judgementPath = (project, cause) => statePath(project, 'retrospective', `${judgementName(cause)}.json`);
+export const leasePath = (project, cause) => statePath(project, 'retrospective', `${judgementName(cause)}.lease.json`);
 
 // A record in a file, or null when the file is missing or does not read as an object.
 function readRecord(file) {

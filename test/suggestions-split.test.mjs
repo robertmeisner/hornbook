@@ -8,6 +8,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { checkPublic, projectNames } from '../src/public-text.mjs';
 import { appendFriction, fileImprovements } from '../src/retrospect.mjs';
 import { fileSuggestions, queueFile, readQueue } from '../src/suggestions.mjs';
+import { statePath } from '../src/names.mjs';
 
 const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const HOME = path.join(TEST_TMP, 'home');
@@ -153,7 +154,7 @@ test('split writes no upstream draft and still files the repeated cause on the b
     const calls = [];
     const finding = { cause: 'final-gate-failed', title: 'The final gate failed', summary: 'A run failed.', repro: 'Run it.' };
     const res = fileImprovements(p, { findings: [finding], config: { retrospective: 'always', file_to: fileTo }, runTask: (a) => { calls.push(a); return { filed: true, task: 'DH-5' }; } });
-    return { res, calls, drafts: fs.existsSync(path.join(p, '.harness/upstream')) };
+    return { res, calls, drafts: fs.existsSync(statePath(p, 'upstream')) };
   };
   const split = run('split');
   assert.deepEqual([split.drafts, split.res.filed.length, split.calls.length], [false, 1, 1]);

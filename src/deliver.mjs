@@ -11,6 +11,7 @@ import { journals, recoverLaunch, REFUSALS } from './integrate.mjs';
 import { readActive } from './project.mjs';
 import { processStart } from './retrospect.mjs';
 import { git } from './util.mjs';
+import { stateRel } from './names.mjs';
 
 const taskRole = (show, role, actor) => show.roles
   ? show.roles[role]?.actors?.includes(actor) === true
@@ -32,21 +33,31 @@ const liveness = (pid) => {
 
 const linuxIdentity = (value) => typeof value === 'string' && /^linux:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:(?:0|[1-9]\d*)$/.test(value);
 const pidNamespace = (value) => typeof value === 'string' && /^pid:\[[1-9]\d*\]$/.test(value);
+// Start ticks are counted in the reader's time namespace, so they only compare within one. A kernel without time
+// namespaces has no boot-time offset to compare and records `none`.
+const timeNamespace = (value) => typeof value === 'string' && /^(?:time:\[[1-9]\d*\]|none)$/.test(value);
 const bootOf = (identity) => identity.split(':')[1];
-// Namespace inode labels can be reused after a reboot; both the boot and namespace must match.
-const sameNamespace = (a, b) => a.pidNamespace === b.pidNamespace && bootOf(a.identity) === bootOf(b.identity);
-const namespaceOf = (pid) => { try { return fs.readlinkSync(`/proc/${pid}/ns/pid`); } catch { return null; } };
+// Namespace inode labels can be reused after a reboot; the boot and every namespace must match.
+const sameNamespace = (a, b) => a.pidNamespace === b.pidNamespace && a.timeNamespace === b.timeNamespace && bootOf(a.identity) === bootOf(b.identity);
+const ownLink = (name) => { try { return fs.readlinkSync(`/proc/self/ns/${name}`); } catch (e) { return name === 'time' && e.code === 'ENOENT' ? 'none' : null; } };
+// A /proc mounted from an outer PID namespace lists this process once per namespace and numbers every other process in that
+// outer namespace, so a PID from this namespace could name another process. Exactly this process's own PID proves /proc is
+// this namespace's own view, even when an outer namespace gives it the same number.
+const ownView = () => {
+  try {
+    const ids = fs.readFileSync('/proc/self/status', 'utf8').match(/^NStgid:[ \t]*(.*)$/m)?.[1].trim().split(/\s+/);
+    return ids?.length === 1 && ids[0] === String(process.pid);
+  } catch { return false; }
+};
 const lockProcess = (pid) => {
   const info = { platform: process.platform, state: liveness(pid) };
   if (process.platform !== 'linux') return info;
   const identity = processStart(pid);
-  // Another process's own namespace link needs ptrace access (another user, not dumpable), so it is never required: once
-  // the record and this reader share boot and namespace, this reader's /proc view of that PID is proof enough.
+  // Another process's own namespace links need ptrace access (another user, not dumpable), so they are never required:
+  // once the record and this reader share boot and namespaces, this reader's /proc view of that PID is proof enough.
   if (pid !== process.pid) return { ...info, identity };
-  const namespace = namespaceOf(pid);
-  // A foreign /proc mount must not turn this process's namespace-local PID into another process's identity.
-  if (identity !== processStart('self') || namespace !== namespaceOf('self')) return { ...info, identity: null, pidNamespace: null };
-  return { ...info, identity, pidNamespace: namespace };
+  if (!ownView()) return { ...info, identity: null, pidNamespace: null, timeNamespace: null };
+  return { ...info, identity, pidNamespace: ownLink('pid'), timeNamespace: ownLink('time') };
 };
 const inspectLock = (lock, id, actor, why, marker = null) => ({
   outcome: 'blocked', task: id,
@@ -74,9 +85,9 @@ function acquireDeliveryLock(lock, id, actor, body, { current, readProcess, befo
       ? `the delivery lock ${lock} belongs to host ${held.host} (process ${held.pid ?? 'unknown'}, task ${held.task ?? 'unknown'}), which this process cannot check`
       : `the delivery lock ${lock} records no host name (the older format), so this process cannot check its holder`) };
     if (!Number.isInteger(held.pid) || held.pid <= 0) return { blocked: manual(`the delivery lock ${lock} records no readable process id`) };
-    const legacy = !['identityVersion', 'identity', 'pidNamespace'].some((key) => Object.hasOwn(held, key));
-    if (!legacy && (current.platform !== 'linux' || held.identityVersion !== 1 || !linuxIdentity(held.identity) || !pidNamespace(held.pidNamespace))) return { blocked: manual(`the delivery lock ${lock} has missing or invalid Linux identity or PID namespace proof`) };
-    if (!legacy && !sameNamespace(held, current)) return { blocked: manual(`the delivery lock ${lock} was written in another boot or PID namespace (a reboot, WSL shutdown, container restart or another container), which this process cannot check`) };
+    const legacy = !['identityVersion', 'identity', 'pidNamespace', 'timeNamespace'].some((key) => Object.hasOwn(held, key));
+    if (!legacy && (current.platform !== 'linux' || held.identityVersion !== 1 || !linuxIdentity(held.identity) || !pidNamespace(held.pidNamespace) || !timeNamespace(held.timeNamespace))) return { blocked: manual(`the delivery lock ${lock} has missing or invalid Linux identity, PID namespace or time namespace proof`) };
+    if (!legacy && !sameNamespace(held, current)) return { blocked: manual(`the delivery lock ${lock} was written in another boot, PID namespace or time namespace (a reboot, WSL shutdown, container restart, another container or a process started with its own time namespace), which this process cannot check`) };
     let live;
     try { live = readProcess(held.pid); } catch { live = null; }
     if (!live || !['live', 'dead'].includes(live.state)) return { blocked: manual(`cannot determine whether delivery process ${held.pid} on ${held.host} still exists`) };
@@ -134,9 +145,9 @@ export async function deliver(project, id, actor, {
   fs.mkdirSync(path.dirname(lock), { recursive: true });
   let current;
   try { current = readLockProcess(process.pid); } catch { current = null; }
-  if (!current || typeof current.platform !== 'string' || current.state !== 'live' || current.platform === 'linux' && (!linuxIdentity(current.identity) || !pidNamespace(current.pidNamespace))) return inspectLock(lock, id, actor, 'this delivery cannot establish its own process identity and PID namespace');
+  if (!current || typeof current.platform !== 'string' || current.state !== 'live' || current.platform === 'linux' && (!linuxIdentity(current.identity) || !pidNamespace(current.pidNamespace) || !timeNamespace(current.timeNamespace))) return inspectLock(lock, id, actor, 'this delivery cannot establish its own process identity and namespaces');
   const lockBody = JSON.stringify({ host: os.hostname(), pid: process.pid, started: new Date(Date.now() - process.uptime() * 1000).toISOString(), task: id,
-    ...(current.platform === 'linux' ? { identityVersion: 1, identity: current.identity, pidNamespace: current.pidNamespace } : {}) });
+    ...(current.platform === 'linux' ? { identityVersion: 1, identity: current.identity, pidNamespace: current.pidNamespace, timeNamespace: current.timeNamespace } : {}) });
   // Release only the lock this process wrote; a lock another delivery installed meanwhile is left alone.
   const release = (file) => {
     try {
@@ -155,12 +166,20 @@ export async function deliver(project, id, actor, {
   // The task's lock is given back whenever the project-wide lock is not taken, also when taking it throws.
   try { acquired = acquireDeliveryLock(lock, id, actor, lockBody, { current, readProcess: readLockProcess, beforeTakeover }); } finally { if (!acquired || acquired.blocked) release(taskLock); }
   if (acquired.blocked) return acquired.blocked;
-  // Nothing after a build in the same call needs the project-wide lock: the call ends by asking for the next admission.
-  const building = () => release(lock);
-  if (acquired.tookOver) {
-    const prior = acquired.tookOver;
-    sayLock(`hb: took over the delivery lock from process ${prior.pid} on host ${prior.host} for task ${prior.task ?? 'unknown'} (started ${prior.started ?? 'unknown'}); continuing delivery`);
-  }
+  const tookOver = (prior) => sayLock(`hb: took over the delivery lock from process ${prior.pid} on host ${prior.host} for task ${prior.task ?? 'unknown'} (started ${prior.started ?? 'unknown'}); continuing delivery`);
+  // A build runs without the project-wide lock. Under admission auto the call goes on from the build into the integration, so
+  // relock() takes the lock again for it (and for the admission before it); otherwise the call ends by asking for an admission.
+  let unlocked = false;
+  const building = () => { unlocked = true; release(lock); };
+  const relock = () => {
+    if (!unlocked) return null;
+    const again = acquireDeliveryLock(lock, id, actor, lockBody, { current, readProcess: readLockProcess, beforeTakeover });
+    if (again.blocked) return again.blocked;
+    unlocked = false;
+    if (again.tookOver) tookOver(again.tookOver);
+    return null;
+  };
+  if (acquired.tookOver) tookOver(acquired.tookOver);
   try {
     const read = () => {
       const show = task(project, ['show', id, '--json']);
@@ -246,7 +265,7 @@ export async function deliver(project, id, actor, {
     };
     // An attempt delivery cannot attribute is never followed by a new run: the existing evidence decides the recovery.
     const attemptRefusal = (attempt) => {
-      if (attempt?.unknown) return stop(`unresolved source attempt ${attempt.unknown.join(', ')}; inspect .harness/runs.jsonl, .harness/last-run-*.log and hb ui for the actual run. If an actual run ID is found, run hb run --check <actual-run-id> --as ${actor}; mismatched or missing evidence remains blocked. If no run ID can be established, keep the task paused and ask the coordinator to inspect the original host and Archon records before any retry`, state, { runs: attempt.unknown });
+      if (attempt?.unknown) return stop(`unresolved source attempt ${attempt.unknown.join(', ')}; inspect ${stateRel(project, 'runs.jsonl')}, ${stateRel(project, 'last-run-*.log')} and hb ui for the actual run. If an actual run ID is found, run hb run --check <actual-run-id> --as ${actor}; mismatched or missing evidence remains blocked. If no run ID can be established, keep the task paused and ask the coordinator to inspect the original host and Archon records before any retry`, state, { runs: attempt.unknown });
       if (attempt?.ambiguous) return stop(`more than one source run could belong to ${id}: ${attempt.ambiguous.join(', ')}; finish each with hb run --check <run-id> --as ${actor}, then run hb deliver ${id} again`, state, { runs: attempt.ambiguous });
       return null;
     };
@@ -264,17 +283,32 @@ export async function deliver(project, id, actor, {
     // The worktrees and run branches that ended runs left behind, shown before a new run is admitted: a project may
     // limit them, and hb clean removes what is safe. A count that cannot be read is left out and blocks nothing.
     const left = () => { try { const n = countLeftovers(project); return n && { leftovers: n }; } catch { return null; } };
+    // The ledger setting `admission` (hb task set admission auto), carried by status --json with the limit it compares against.
+    const auto = (state) => state.status.admission === 'auto';
+    // One typed admission covers one launch: the first new launch of the call. The integration that follows a build
+    // under auto is admitted by the count, never by the build's typed text.
+    let typed = typeof admission === 'string' ? admission.trim() : '';
     const admit = (workflow, state) => {
       let activeRuns;
       try { activeRuns = currentActive(); } catch (e) { return stop(e.message, state); }
-      if (typeof admission !== 'string' || !admission.trim()) return stop(`new ${workflow} launch needs --admission with the applicable instruction and coordinator's capacity decision; inspect activeRuns and confirm the instruction before retrying`, state, { activeRuns, ...left() });
-      const entry = { admission: { task: id, actor, workflow, basis: admission.trim(), activeRuns, ...left(), at: now() } };
+      let basis = typed;
+      let limit = '';
+      if (!basis && auto(state)) {
+        const max = state.status.parallelMax;
+        if (Number.isInteger(max) && activeRuns.length < max) basis = `automatic (admission auto): active runs ${activeRuns.length}, fewer than parallel.max ${max}`;
+        else limit = `; admission auto does not admit it: ${activeRuns.length} runs are active and parallel.max is ${max ?? 'unreadable'}`;
+      }
+      if (!basis) return stop(`new ${workflow} launch needs --admission with the applicable instruction and coordinator's capacity decision; inspect activeRuns and confirm the instruction before retrying${limit}`, state, { activeRuns, ...left() });
+      const entry = { admission: { task: id, actor, workflow, basis, activeRuns, ...left(), at: now() } };
       sayAdmission(entry.admission);
       recordAdmission(project, entry);
+      typed = '';
       return null;
     };
 
     let state = read();
+    // The source run of this call, once it reached VERIFY: under admission auto the call goes on into the integration.
+    let source = null;
     if (state.status.condition === 'PAUSED') return stop('task is paused', state);
     if (state.status.children?.length) return stop('parent task: deliver its children separately', state);
     if (state.status.claim?.actor?.id !== actor) return stop('actor does not hold the task claim', state);
@@ -300,13 +334,12 @@ export async function deliver(project, id, actor, {
         } catch (e) {
           return stop(`source run ${continued.run} cannot continue: ${e.message}`, state, { nextAction: `hb run --check ${continued.run} --as ${actor}` });
         }
-        const source = await resumeRun(continued.run, 'source run');
+        source = await resumeRun(continued.run, 'source run');
         state = read();
         if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) && state.status.stage === 'VERIFY') {
-          return { outcome: 'admission-required', task: id, source, status: state.status,
+          if (!auto(state)) return { outcome: 'admission-required', task: id, source, status: state.status,
             nextAction: `Assess current capacity, then continue with hb deliver ${id} --as ${actor} --admission "<instruction and current capacity decision>"` };
-        }
-        return stop(`continued source run ${continued.run} ${source.verdict === 'running' ? `is still ${source.status}` : `did not reach VERIFY${source.message ? `: ${source.message}` : ''}`}; inspect its existing evidence before retrying`, state,
+        } else return stop(`continued source run ${continued.run} ${source.verdict === 'running' ? `is still ${source.status}` : `did not reach VERIFY${source.message ? `: ${source.message}` : ''}`}; inspect its existing evidence before retrying`, state,
           { source, nextAction: `hb run --${source.verdict === 'running' ? 'wait' : 'check'} ${continued.run} --as ${actor}` });
       }
     }
@@ -322,7 +355,7 @@ export async function deliver(project, id, actor, {
         early = openIntegrations();
         attempt = sourceAttempt(true);
       } catch (e) {
-        return stop(`cannot establish the review recovery for ${id}: ${e.message}; inspect .harness/runs.jsonl, .harness/integration/ and hb ui before another run`, state);
+        return stop(`cannot establish the review recovery for ${id}: ${e.message}; inspect ${stateRel(project, 'runs.jsonl')}, ${stateRel(project, 'integration')}/ and hb ui before another run`, state);
       }
       const unfinished = integrationRefusal(early);
       if (unfinished) return unfinished;
@@ -335,15 +368,16 @@ export async function deliver(project, id, actor, {
       if (attempt) {
         building();
         const before = { stage: state.status.stage, version: state.show.version };
-        const source = await resumeRun(attempt.run, 'source run');
+        source = await resumeRun(attempt.run, 'source run');
         state = read();
         if (source.verdict !== 'running' && state.status.stage === before.stage && state.show.version === before.version)
           return startOver(`resumed source run ${source.run} changed nothing${source.message ? ` (${source.message})` : ''}`, state);
         if (source.verdict === 'running') return stop(`source run ${source.run} is still ${source.status}; finish it with hb run --wait ${source.run} --as ${actor}, then run hb deliver ${id} --as ${actor} again`, state, { source });
-        if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome)) return stop(`source run ${source.run} is recorded; run hb deliver ${id} --as ${actor} again to continue`, state, { source });
-        return stop(`resumed source run ${source.run} did not produce a reviewed task ready for integration${source.message ? ` (${source.message})` : ''}; read its evidence, fix the cause, then run hb deliver ${id} again`, state, { source });
+        if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome)) {
+          if (!(auto(state) && state.status.stage === 'VERIFY')) return stop(`source run ${source.run} is recorded; run hb deliver ${id} --as ${actor} again to continue`, state, { source });
+        } else return stop(`resumed source run ${source.run} did not produce a reviewed task ready for integration${source.message ? ` (${source.message})` : ''}; read its evidence, fix the cause, then run hb deliver ${id} again`, state, { source });
       }
-      return stop(`the batch from ${state.status.batchBaseline ?? 'its baseline'} has no independent review; run ${command} to review the committed work through the workflow`, state, { nextAction: command });
+      if (!attempt) return stop(`the batch from ${state.status.batchBaseline ?? 'its baseline'} has no independent review; run ${command} to review the committed work through the workflow`, state, { nextAction: command });
     }
     if (!['IMPLEMENTING', 'VERIFY', 'ACCEPTANCE'].includes(state.status.stage)) return stop('task needs a different action before delivery', state);
     // An integration journal belongs to the batch the reviewed head came from; until it is finished or refused for good,
@@ -351,7 +385,6 @@ export async function deliver(project, id, actor, {
     const early = state.status.stage === 'IMPLEMENTING' ? openIntegrations() : [];
     const unfinished = integrationRefusal(early);
     if (unfinished) return unfinished;
-    let source = null;
     if (state.status.stage === 'IMPLEMENTING') {
       const attempt = sourceAttempt();
       const refused = attemptRefusal(attempt);
@@ -381,22 +414,32 @@ export async function deliver(project, id, actor, {
     if (state.status.condition === 'PAUSED') return stop('task is paused', state, { source });
     if (state.status.claim?.actor?.id !== actor || !(taskRole(state.show, 'coordinator', actor) || taskRole(state.show, 'po', actor))) return stop('claim or integration authority changed', state, { source });
     if ((state.status.open?.task?.length ?? 0) || (state.status.open?.code?.length ?? 0)) return stop('material findings need coordinator adjudication', state, { source });
+    // An accepted finding of a dropped lane candidate is owed repair evidence the VERIFY gate does not see; integrating
+    // now would land the reviewed head without it, so name the repair run and launch nothing (DH-883).
+    if (state.status.stage === 'VERIFY' && state.status.open?.owed?.length) {
+      const command = `hb run harness-task --task ${id} --as ${actor}`;
+      return stop(`accepted findings need independent repair evidence: ${state.status.open.owed.map((e) => `${e.receipt}#${e.finding}`).join(', ')}; repair them and get an independent review with ${command}; if the repair is not code, run hb run harness-adjudicate --task ${id} --subject code --as ${actor}`, state, { source, nextAction: command });
+    }
     if (state.status.stage === 'VERIFY' && state.status.fastLane && !state.status.fastLane.eligible) {
       const reason = state.status.fastLane.reason ?? 'diff attestation missing or stale';
       if (reason === 'diff attestation missing or stale') return { outcome: 'attestation-required', task: id, source, status: state.status, reason,
         nextAction: `Inspect the diff and follow the attestation instructions from hb task fast-lane-diff ${id}; then run hb deliver ${id} --as ${actor} again. If ineligible or uncertain, use hb task fast-lane ${id} --full --as <coordinator-or-po>, then hb deliver ${id} --as ${actor} for the full route.` };
       return stop(`${reason}; use hb task fast-lane ${id} --full --as <coordinator-or-po>, then hb deliver ${id} --as ${actor} for the full route`, state, { source });
     }
-    if (source) {
+    if (source && !auto(state)) {
       let activeRuns;
       try { activeRuns = currentActive(); } catch (e) { return stop(e.message, state, { source }); }
       return { outcome: 'admission-required', task: id, source, status: state.status, activeRuns, ...left(),
         nextAction: `Assess the current active runs, applicable instruction and capacity yourself, then continue with hb deliver ${id} --as ${actor} --admission "<instruction and current capacity decision>". Use existing authority; ask the owner only if authority is missing.` };
     }
+    // Admission auto: the integration follows the build in this call, under the project-wide lock taken again; a held lock
+    // launches nothing, and the rerun finds the task at VERIFY.
+    const held = relock();
+    if (held) return { ...held, source };
     let integration = null;
     if (state.status.stage !== 'ACCEPTANCE') {
     const open = openIntegrations();
-    if (open.length > 1) return stop(`more than one unfinished integration for ${id}: ${open.map(({ j }) => j.run ?? j.launch).join(', ')}; read each journal under .harness/integration/ and finish one with hb run --check <run-id> --as ${actor}`, state, { source });
+    if (open.length > 1) return stop(`more than one unfinished integration for ${id}: ${open.map(({ j }) => j.run ?? j.launch).join(', ')}; read each journal under ${stateRel(project, 'integration')}/ and finish one with hb run --check <run-id> --as ${actor}`, state, { source });
     if (open.length === 1) {
       let { j } = open[0];
       if (!j.run) {
@@ -404,7 +447,7 @@ export async function deliver(project, id, actor, {
         try {
           recovered = recover(project, j.launch, actor, () => ({ runs: listing() }));
         } catch (e) {
-          return stop(`cannot bind the launch of ${id}: ${e.message}; inspect .harness/integration/${j.launch}.json, then run hb run --recover-launch ${j.launch} --as ${actor}`, state, { source });
+          return stop(`cannot bind the launch of ${id}: ${e.message}; inspect ${stateRel(project, `integration/${j.launch}.json`)}, then run hb run --recover-launch ${j.launch} --as ${actor}`, state, { source });
         }
         j = { ...j, run: recovered.run };
       }
@@ -413,7 +456,7 @@ export async function deliver(project, id, actor, {
       if (integration.verdict !== 'passed' || integration.recorded?.status !== 'ACCEPTANCE' || state.status.stage !== 'ACCEPTANCE') {
         const why = integration.verdict === 'running'
           ? `integration ${j.run} is still ${integration.status}; finish it with hb run --wait ${j.run} --as ${actor}`
-          : `integration ${j.run} did not reach acceptance${integration.message ? `: ${integration.message}` : ''}; read its journal and evidence under .harness/integration/ and use the recovery it names`;
+          : `integration ${j.run} did not reach acceptance${integration.message ? `: ${integration.message}` : ''}; read its journal and evidence under ${stateRel(project, 'integration')}/ and use the recovery it names`;
         return stop(why, state, { source, integration });
       }
     } else {

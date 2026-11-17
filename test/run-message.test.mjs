@@ -4,7 +4,7 @@
 // disposable git projects, as the existing host run verification test does.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -307,7 +307,7 @@ test('#2 a detached run keeps the file until Archon exits, and flushes it on sta
   const dir = fs.mkdtempSync(path.join(OS_TMP, 'hb-run-message-'));
   fs.writeFileSync(path.join(dir, 'message.md'), 'hello');
   const spec = {
-    launch: 'L1', token: 'a'.repeat(24), host: os.hostname(), project: p, bin: path.join(ROOT, 'no-such-archon'),
+    launch: 'L1', token: randomBytes(12).toString('hex'), host: os.hostname(), project: p, bin: path.join(ROOT, 'no-such-archon'),
     workflow: 'w', args: ['--no-worktree', 'hi'], limits: {}, dayBefore: 0, ledgerBefore: null,
     log: path.join(ROOT, 'supervisor.log'), timing: FAST, messageDir: dir,
   };

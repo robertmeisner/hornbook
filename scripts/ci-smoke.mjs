@@ -31,7 +31,7 @@ const steps = [
   ['hb apply', ...hb('apply', '--as', 'ci:smoke')],
   // A run starts from the release as pushed to origin, so the files apply wrote (the release folder is git-ignored) are saved first.
   ['git add setup files', ...git('add', '-A')],
-  ['git add release', ...git('add', '-f', '--', '.harness/releases')],
+  ['git add release', ...git('add', '-f', '--', '.hornbook/releases')],
   ['git commit setup', ...git('commit', '-q', '-m', 'hb apply')],
   ['git push', ...git('push', '-q', 'origin', 'main')],
   ['hb doctor', ...hb('doctor')],

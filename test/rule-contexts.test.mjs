@@ -1,0 +1,271 @@
+// DH-780: which rules act in which session. ruleContexts is pure, so most cases pass it synthetic facts and workflow text;
+// the doctor cases run doctor() on a scratch project with an injected probe. Offline: no claude, codex or Archon call.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { TEST_TMP } from './temp-root.mjs';
+import { doctor, printDoctor } from '../src/doctor.mjs';
+import { CODEX_SYSTEM_PROMPT_OBSERVED, CONTEXTS, RULES, STATES, codexPolicyText, ruleContexts } from '../src/rule-contexts.mjs';
+import { writeFile, writeJson } from '../src/util.mjs';
+
+const GUARD = 'plugins: ["read-guard@skills-dir"]';
+const POLICY = 'systemPrompt: "# Effective harness policy"';
+// A workflow file: the top-level provider, then the nodes. `node` is an AI node with a prompt; `loop` has its prompt under loop:.
+const file = (nodes, provider = 'claude') => `name: demo\nprovider: ${provider}\nnodes:\n${nodes.join('')}`;
+const node = (id, keys = [], prompt = 'do it') => `  - id: ${id}\n${keys.map((k) => `    ${k}\n`).join('')}    prompt: ${prompt}\n`;
+const loop = (id, keys = [], prompt = 'do it') => `  - id: ${id}\n${keys.map((k) => `    ${k}\n`).join('')}    loop:\n      max_iterations: 3\n      prompt: |\n        ${prompt}\n`;
+const bash = (id) => `  - id: ${id}\n    bash: |\n      true\n`;
+
+const plugin = (name, over = {}) => ({ id: `${name}@skills-dir`, enabled: true, ...over });
+const ALL_PLUGINS = ['hb-core', 'read-guard', 'ponytail', 'shell-guard'].map((n) => plugin(n));
+const release = (over = {}) => ({ agents: ['claude', 'codex'], skills: {}, tools: { archon: { version: CODEX_SYSTEM_PROMPT_OBSERVED } }, ...over });
+// Facts where every session cell is measured and enforcing; a case overrides what it tests.
+const facts = (over = {}) => ({
+  release: release(), workflows: { demo: file([node('a', [GUARD, POLICY])]) }, plugins: ALL_PLUGINS, claudeRtk: { exe: 'rtk' },
+  codexEntries: [{ kind: 'toml-block' }], codexTrusted: true, codexHook: 'project hook (trusted)', blockSkips: [], rtkExercised: { value: 'yes' }, ...over,
+});
+const row = (rule, over) => ruleContexts(facts(over)).find((r) => r.rule === rule);
+
+test('AC 1: five rows in order, each with the four contexts, a known state and a one-line reason', () => {
+  const rows = ruleContexts(facts());
+  assert.deepEqual(rows.map((r) => r.rule), ['policy', 'read-guard', 'ponytail', 'shell-guard', 'rtk']);
+  assert.deepEqual(RULES, rows.map((r) => r.rule));
+  for (const r of rows) {
+    assert.deepEqual(Object.keys(r), ['rule', ...Object.keys(CONTEXTS)]);
+    for (const key of Object.keys(CONTEXTS)) {
+      assert.ok(STATES.includes(r[key].state), `${r.rule} ${key}: ${r[key].state}`);
+      assert.match(r[key].reason, /^[^\n]+$/, `${r.rule} ${key}`);
+      assert.equal('without' in r[key], r[key].state === 'partial');
+    }
+  }
+});
+
+test('AC 2: read guard is partial and names exactly the loop node and the node without a plugins: line', () => {
+  const workflows = { demo: file([node('a', [GUARD]), node('b', [GUARD]), loop('c'), node('d')]) };
+  const cell = row('read-guard', { workflows }).claudeStep;
+  assert.equal(cell.state, 'partial');
+  assert.deepEqual(cell.without, ['demo.c', 'demo.d']);
+  // Archon ignores plugins: on a loop node, and a plugin never follows a resumed session.
+  const ignored = row('read-guard', { workflows: { demo: file([node('a', [GUARD]), loop('c', [GUARD]), node('e', ['context: { resume: a }'])]) } }).claudeStep;
+  assert.deepEqual([ignored.state, ignored.without], ['partial', ['demo.c', 'demo.e']]);
+  // Every node names it: enforced; none does: absent.
+  assert.equal(row('read-guard', { workflows: { demo: file([node('a', [GUARD]), node('b', [GUARD])]) } }).claudeStep.state, 'enforced');
+  assert.equal(row('read-guard', { workflows: { demo: file([node('a'), node('b')]) } }).claudeStep.state, 'absent');
+  // Bash nodes are not AI nodes, and the node's own provider line wins over the file's.
+  const mixed = { demo: file([bash('gate'), node('a', [GUARD]), node('x', ['provider: codex'])]) };
+  assert.equal(row('read-guard', { workflows: mixed }).claudeStep.state, 'enforced');
+});
+
+test('AC 2: in a fixture shaped like harness-task the policy cell is advisory although the fix nodes carry no systemPrompt', () => {
+  const task = file([
+    bash('provenance'),
+    loop('implement', [], 'read and follow .archon/workflows/harness/.shared/policy.md'),
+    node('review-r1', ['context: fresh', POLICY, GUARD]),
+    node('fix-r1', ['context: { resume: implement }', GUARD]),
+    node('fix-r2', ['context: { resume: fix-r1 }', GUARD]),
+  ]);
+  const cell = row('policy', { workflows: { 'harness-task': task } }).claudeStep;
+  assert.equal(cell.state, 'advisory');
+  // A node that is fresh and names nothing is the gap; a resume cycle ends instead of looping.
+  const gap = row('policy', { workflows: { 'harness-task': file([node('a', [POLICY]), node('b', ['context: fresh']), node('c', ['context: { resume: d }']), node('d', ['context: { resume: c }'])]) } }).claudeStep;
+  assert.deepEqual([gap.state, gap.without], ['partial', ['harness-task.b', 'harness-task.c', 'harness-task.d']]);
+});
+
+test('Ponytail in steps: the rules in a prompt count, a mention inside systemPrompt does not, and a resumed node holds them', () => {
+  const task = file([
+    loop('implement', [], 'Use the ponytail skill'),
+    node('review-r1', ['context: fresh', 'systemPrompt: "Lean code: Ponytail is the single source"']),
+    node('fix-r1', ['context: { resume: implement }']),
+  ]);
+  const cell = row('ponytail', { workflows: { 'harness-task': task } }).claudeStep;
+  assert.deepEqual([cell.state, cell.without], ['partial', ['harness-task.review-r1']]);
+  assert.match(cell.reason, /hooks are not checked in steps/);
+  assert.equal(row('ponytail', { workflows: { demo: file([node('a', [], 'Ponytail rules'), node('b', ['context: { resume: a }'])]) } }).claudeStep.state, 'advisory');
+  assert.equal(row('ponytail', { workflows: { demo: file([node('a')]) } }).claudeStep.state, 'absent');
+});
+
+test('step cells: no AI node of the provider is absent, then the version gate, then the node rule', () => {
+  const claudeOnly = { demo: file([node('a', [GUARD, POLICY])]) };
+  for (const r of ruleContexts(facts({ workflows: claudeOnly, release: release({ tools: { archon: { version: '0.14.0' } } }) }))) {
+    assert.equal(r.codexStep.state, 'absent', r.rule);
+    assert.match(r.codexStep.reason, /no Codex AI node/, r.rule);
+  }
+  assert.match(row('rtk', { workflows: { demo: file([bash('a')]) } }).claudeStep.reason, /no Claude AI node/);
+  // Nothing was read from the installed folder: not measured, not absent.
+  for (const r of ruleContexts(facts({ workflows: null }))) assert.equal(r.claudeStep.state, 'unmeasured', r.rule);
+});
+
+test('AC 5: the Codex-step policy cell is advisory on the observed Archon version and unmeasured on any other', () => {
+  const workflows = { demo: file([node('a', [POLICY]), node('b', [POLICY])], 'codex') };
+  const at = (version) => row('policy', { workflows, release: release({ tools: { archon: { version } } }) }).codexStep;
+  assert.equal(CODEX_SYSTEM_PROMPT_OBSERVED, '0.13.2');
+  assert.equal(at('0.13.2').state, 'advisory');
+  assert.equal(at('0.14.0').state, 'unmeasured');
+  assert.match(at('0.14.0').reason, /0\.13\.2.*0\.14\.0/);
+  assert.equal(row('policy', { workflows, release: release({ tools: {} }) }).codexStep.state, 'unmeasured');
+  // At the observed version the node rule decides: none, or some, of the Codex nodes carry the prompt.
+  assert.equal(row('policy', { workflows: { demo: file([node('a'), node('b')], 'codex') } }).codexStep.state, 'absent');
+  const some = row('policy', { workflows: { demo: file([node('a', [POLICY]), node('b')], 'codex') } }).codexStep;
+  assert.deepEqual([some.state, some.without], ['partial', ['demo.b']]);
+  // The guards are Claude Code plugins even where a Codex node exists.
+  assert.deepEqual(['read-guard', 'shell-guard'].map((r) => row(r, { workflows }).codexStep.state), ['absent', 'absent']);
+  assert.match(row('rtk', { workflows }).codexStep.reason, /per-hash trust/);
+});
+
+test('RTK in a Claude step: enforced only when a passed run shows a rewrite, and the reason names the inherited PATH', () => {
+  assert.equal(row('rtk').claudeStep.state, 'enforced');
+  const none = row('rtk', { rtkExercised: { value: 'no', reason: 'no rewrite' } }).claudeStep;
+  assert.equal(none.state, 'unmeasured');
+  assert.match(none.reason, /no rewrite.*PATH the run inherits.*hb puts only hb on a step's PATH/);
+});
+
+test('AC 3: Claude-session cells follow the plugin list: loaded, unlisted, disabled, errored, unreadable', () => {
+  const cells = (plugins, over) => Object.fromEntries(['policy', 'read-guard', 'ponytail', 'shell-guard'].map((r) => [r, row(r, { plugins, ...over }).claudeSession]));
+  const loaded = cells(ALL_PLUGINS);
+  assert.deepEqual(Object.values(loaded).map((c) => c.state), ['advisory', 'enforced', 'advisory', 'enforced']);
+  const names = { policy: 'hb-core', 'read-guard': 'read-guard', ponytail: 'ponytail', 'shell-guard': 'shell-guard' };
+  for (const [rule, name] of Object.entries(names)) {
+    const without = ALL_PLUGINS.filter((p) => p.id !== `${name}@skills-dir`);
+    assert.deepEqual([cells(without)[rule].state, cells(without)[rule].reason], ['absent', `${name}: not loaded`]);
+    const disabled = ALL_PLUGINS.map((p) => (p.id === `${name}@skills-dir` ? { ...p, enabled: false } : p));
+    assert.deepEqual([cells(disabled)[rule].state, cells(disabled)[rule].reason], ['absent', `${name}: disabled`]);
+    const errored = ALL_PLUGINS.map((p) => (p.id === `${name}@skills-dir` ? { ...p, errors: ['bad manifest'] } : p));
+    assert.deepEqual([cells(errored)[rule].state, cells(errored)[rule].reason], ['absent', `${name}: error: bad manifest`]);
+  }
+  for (const c of Object.values(cells(null))) assert.equal(c.state, 'unmeasured');
+  // An unusable Claude config folder leaves the list and the settings unread, the RTK cell included.
+  const broken = { claudeError: 'CLAUDE_CONFIG_DIR is not a folder', plugins: null, claudeRtk: null };
+  for (const r of ruleContexts(facts(broken))) assert.equal(r.claudeSession.state, 'unmeasured', r.rule);
+  assert.match(row('rtk', broken).claudeSession.reason, /Claude config folder is unusable/);
+});
+
+test('Claude-session RTK: the hook is enforced, no hook is absent, unreadable settings are unmeasured', () => {
+  const state = (claudeRtk) => row('rtk', { claudeRtk }).claudeSession.state;
+  assert.deepEqual([{ exe: 'rtk' }, null, { unreadable: true }].map(state), ['enforced', 'absent', 'unmeasured']);
+});
+
+test('AC 4: the Codex-session policy cell and the policy row text agree, trusted or not', () => {
+  const skip = '.codex/config.toml already sets developer_instructions; policy not added';
+  const cases = [
+    [{}, 'advisory', 'config block'],
+    [{ codexTrusted: false }, 'absent', 'project not trusted'],
+    [{ codexEntries: [], codexTrusted: true }, 'absent', 'no config block recorded'],
+    [{ codexEntries: [], codexTrusted: false, release: release({ agents: ['claude'] }) }, 'absent', 'no config block recorded'],
+    [{ codexEntries: [], blockSkips: [skip] }, 'absent', `block skipped (${skip})`],
+    [{ codexEntries: [], blockSkips: [skip], codexTrusted: false }, 'absent', `block skipped (${skip})`],
+  ];
+  for (const [over, state, text] of cases) {
+    const cell = row('policy', over).codexSession;
+    assert.equal(cell.state, state, text);
+    assert.equal(codexPolicyText(facts(over)), text);
+    if (state === 'absent') assert.equal(cell.reason, text);
+  }
+});
+
+test('Codex session: the guards are absent, Ponytail follows the release, RTK follows the hook state', () => {
+  assert.deepEqual(['read-guard', 'shell-guard'].map((r) => row(r).codexSession.state), ['absent', 'absent']);
+  const skills = (surfaces) => ({ ponytail: { component: 'ponytail', surfaces } });
+  assert.equal(row('ponytail', { release: release({ skills: skills(['codex']) }) }).codexSession.state, 'advisory');
+  assert.equal(row('ponytail', { release: release({ skills: skills(['claude']) }) }).codexSession.state, 'absent');
+  assert.equal(row('ponytail', { release: release() }).codexSession.state, 'absent');
+  const hook = (codexHook) => row('rtk', { codexHook }).codexSession;
+  assert.equal(hook('project hook (trusted)').state, 'enforced');
+  assert.deepEqual([hook('project hook (needs /hooks trust)').state, hook('project hook (needs /hooks trust)').reason], ['absent', 'project hook (needs /hooks trust)']);
+  assert.equal(hook('no hook').state, 'absent');
+  assert.equal(hook('project hook (trust state unknown)').state, 'unmeasured');
+  assert.equal(hook('hook state unknown').state, 'unmeasured');
+});
+
+// --- doctor ---------------------------------------------------------------------------------------------------------
+
+const DIR = path.join(TEST_TMP, 'rule-contexts');
+fs.mkdirSync(DIR, { recursive: true });
+let n = 0;
+const pick = (provider) => ({ provider, model: 'm', effort: 'high' });
+const doctorRelease = () => ({
+  id: 'fixture-1.0.0', components: { policy: { kind: 'policy', enabled: true, version: '1' } }, plugins: [], skills: {}, tools: {}, agents: ['claude', 'codex'],
+  archon: { provider: 'claude', providers: ['claude', 'codex'], models: { 'harness-task': { implement: pick('codex') } } },
+});
+function scratch() {
+  const dir = path.join(DIR, `project-${++n}`);
+  const rel = doctorRelease();
+  writeJson(path.join(dir, '.harness/active.json'), { release: rel.id });
+  writeJson(path.join(dir, `.harness/releases/${rel.id}/release.json`), rel);
+  writeFile(path.join(dir, '.archon/workflows/harness/harness-task/harness-task.yaml'), file([loop('implement', ['provider: codex'], 'follow .shared/policy.md'), node('review-r1', ['provider: claude', POLICY, GUARD])]));
+  return dir;
+}
+const probe = (over = {}) => ({
+  onPath: () => true, cli: () => ({ state: 'same' }), auth: () => ({ claude: true, codex: true }),
+  plugins: () => ALL_PLUGINS, codexTrusted: () => true, claudeHook: () => ({ exe: 'rtk', bare: true, version: '1.1.0' }),
+  local: () => ({ entries: [{ kind: 'toml-block', file: '.codex/config.toml' }], skipped: [] }), toolInstalled: () => true, jevLauncher: () => null, ...over,
+});
+const report = (dir, over) => doctor(dir, { probe: probe(over), external: { spend: () => ({ usd: 0, tokens: 0, runs: 0, dayUsd: 0, dayTokens: 0 }), projects: () => [] } });
+const printed = (r) => {
+  const out = [];
+  const log = console.log;
+  console.log = (...a) => out.push(a.join(' '));
+  try { printDoctor(r); } finally { console.log = log; }
+  return out.join('\n');
+};
+const policyRow = (r) => r.components.find((c) => c.id === 'policy').active;
+
+test('AC 1: doctor carries the five rows in order, survives JSON, and prints the rules by context block after the component rows', () => {
+  const r = report(scratch());
+  assert.deepEqual(r.contexts.map((x) => x.rule), ['policy', 'read-guard', 'ponytail', 'shell-guard', 'rtk']);
+  for (const x of r.contexts) assert.deepEqual(Object.keys(x), ['rule', 'claudeSession', 'codexSession', 'claudeStep', 'codexStep']);
+  assert.deepEqual(JSON.parse(JSON.stringify(r)).contexts, r.contexts);
+  // Read from the installed files: the Claude review node names read-guard, the Codex loop node has no policy version to judge.
+  const guard = r.contexts.find((x) => x.rule === 'read-guard');
+  assert.deepEqual([guard.claudeSession.state, guard.claudeStep.state, guard.codexStep.state], ['enforced', 'enforced', 'absent']);
+  assert.equal(r.contexts[0].codexStep.state, 'unmeasured');
+  const out = printed(r);
+  assert.match(out, /^rules by context/m);
+  assert.match(out, /^ {2}read-guard +claude step +enforced: /m);
+  assert.ok(out.search(/^policy +\S+ +enabled=/m) < out.search(/^rules by context/m), 'the component rows come first');
+});
+
+test('doctor returns before reading a release when none is active: no contexts, no block', () => {
+  const dir = path.join(DIR, `empty-${++n}`);
+  fs.mkdirSync(dir, { recursive: true });
+  const r = report(dir);
+  assert.equal('contexts' in r, false);
+  assert.doesNotMatch(printed(r), /rules by context/);
+});
+
+test('AC 4: the policy row says what the Codex-session cell says: config block, not trusted, none recorded, skipped', () => {
+  const dev = '.codex/config.toml already sets developer_instructions; policy not added';
+  const tracked = '.codex/config.toml is tracked; policy not added';
+  const cases = [
+    [{}, 'advisory', 'codex: config block'],
+    [{ codexTrusted: () => false }, 'absent', 'codex: project not trusted'],
+    [{ local: () => ({ entries: [], skipped: [] }) }, 'absent', 'codex: no config block recorded'],
+  ];
+  for (const [over, state, text] of cases) {
+    const r = report(scratch(), over);
+    assert.equal(r.contexts[0].codexSession.state, state, text);
+    assert.ok(policyRow(r).endsWith(text), `${text}: ${policyRow(r)}`);
+  }
+  // An existing developer_instructions: the skip holds while the file still sets it.
+  const own = scratch();
+  writeFile(path.join(own, '.codex/config.toml'), 'developer_instructions = "mine"\n');
+  for (const trusted of [true, false]) {
+    const r = report(own, { codexTrusted: () => trusted, local: () => ({ entries: [], skipped: [dev] }) });
+    assert.equal(r.contexts[0].codexSession.state, 'absent');
+    assert.ok(policyRow(r).endsWith(`codex: block skipped (${dev})`), policyRow(r));
+  }
+  // A tracked .codex/config.toml: the skip holds while git tracks the file.
+  const repo = scratch();
+  writeFile(path.join(repo, '.codex/config.toml'), 'model = "x"\n');
+  for (const args of [['init', '-q'], ['add', '.codex/config.toml']]) assert.equal(spawnSync('git', args, { cwd: repo, encoding: 'utf8', windowsHide: true }).status, 0);
+  const r = report(repo, { local: () => ({ entries: [], skipped: [tracked] }) });
+  assert.equal(r.contexts[0].codexSession.state, 'absent');
+  assert.ok(policyRow(r).endsWith(`codex: block skipped (${tracked})`), policyRow(r));
+});
+
+test('a project with no Codex provider keeps its policy row and gets no codex: text', () => {
+  const dir = scratch();
+  writeJson(path.join(dir, '.harness/releases/fixture-1.0.0/release.json'), { ...doctorRelease(), archon: { provider: 'claude', providers: ['claude'], models: {} } });
+  assert.equal(policyRow(report(dir)), 'claude: session hook');
+});

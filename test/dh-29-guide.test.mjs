@@ -9,6 +9,7 @@ import { GUIDE_DIR, guideBody, readGuideSources, renderGuide } from '../src/guid
 import { install, ledgerProblems, readLedger, readRelease, verify } from '../src/project.mjs';
 import { readJson, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
+import { statePath } from '../src/names.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
@@ -71,7 +72,7 @@ const entryOf = (skill, name) => {
 };
 const workflowYaml = (name) => fs.readFileSync(path.join(components('workflows'), name, `${name}.yaml`), 'utf8');
 const yamlDescription = (name) => workflowYaml(name).match(/^description: (.*)$/m)[1];
-const projectArchive = (dir) => path.join(dir, '.harness/releases');
+const projectArchive = (dir) => statePath(dir, 'releases');
 // A copy of a project folder, so a test that installs or recovers its release does not build it again.
 const copyOf = (dir) => {
   const to = path.join(tmp, `copy-${++n}`);
@@ -79,7 +80,7 @@ const copyOf = (dir) => {
   return to;
 };
 // The release the default project built, in the copy of it made by copyOf.
-const buildOf = (dir) => ({ dir: path.join(dir, '.harness/build', path.basename(base.release.dir)) });
+const buildOf = (dir) => ({ dir: statePath(dir, 'build', path.basename(base.release.dir)) });
 
 // The release's own skill folder, not the builder's documents, is what hb guide prints.
 const hb = (dir, ...args) => spawnSync(process.execPath, [hbBin, ...args, '--project', dir], { encoding: 'utf8', windowsHide: true });
@@ -437,7 +438,7 @@ test('AC12: a damaged stored release is named with the step that rebuilds it, an
   const damaged = hb(dir, 'guide');
   assert.equal(damaged.status, 1);
   assert.match(damaged.stderr, /fails its content hash/);
-  assert.match(damaged.stderr, /Move that folder out of \.harness\/releases/);
+  assert.match(damaged.stderr, /Move that folder out of \.hornbook\/releases/);
   assert.match(damaged.stderr, /then run hb sync/);
   assert.ok(fs.existsSync(path.join(stored, 'policy.md')), 'the damaged folder stays until someone moves it');
 

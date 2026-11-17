@@ -92,6 +92,10 @@ In this repository only files named `*.test.mjs` under `test/` run as tests; `np
 
 For every project blocker, consider the harness, its instructions, policies and orchestration as possible root causes. Check command, session or run evidence before repeating unchanged work or changing criteria. Record the supported cause or uncertainty in the existing task, preserve work, and fix the responsible layer without weakening quality or authority gates.
 
+## A healthy balance, not a perfect process
+
+A perfect process is not possible, because the language models that do the work make mistakes; the project keeps a healthy balance between checks and speed instead of closing every gap with another gate. A gate, check or rule is added only where its measured value is worth its cost in time and runs. Some defects are accepted: they are found in review, at acceptance or in a later task, and fixed there. This does not weaken the existing quality, authority or publication gates, which stay as they are. It records the owner's words of 2026-11-17, in Polish: "wpisz w zasady projektu ze zrobienie diealnego procesu nie ejst mozliwe z pwoodu bledow popelnianych przez llmy - potrzebuejmy zdrowego balansu" (put in the project rules that making an ideal process is not possible because of the mistakes LLMs make; we need a healthy balance). Tracked by DH-922.
+
 ## Integration migration in progress (DH-185)
 
 `main` is the neutral integration target and the baseline for new work. Tasks that already have approvals, claims or runs targeting `hb/task/DH-2` finish on their approved target. Their mismatch warnings are expected; do not rewrite their fields, versions, approvals, claims or history merely to normalize the branch name. New tasks, IDEA tasks, run-filed ideas and split children use baseline and integration `main` before first grooming. When filing a new IDEA from an approved source task, preserve the original source's target, approvals and history unchanged; set only the new IDEA's baseline and integration to `main` in the normal preapproval save before its first groom, without inheriting the source's approval or scope-changing the source.

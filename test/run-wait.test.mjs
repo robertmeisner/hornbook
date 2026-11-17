@@ -1,18 +1,18 @@
 // hb run --wait and --check on a run that is still going: progress with bounded reads, pause and resume, stale and
 // unsupervised reports, interruption that cancels nothing, a waited adjudication's proposal, and one record lock per run,
 // reclaimed only from a dead local holder. Tests wait on events the code emits, never on elapsed time.
-import { after, beforeEach, describe, test } from 'node:test';
+import { after, afterEach, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
-import { checkRun, lineWait, waitRun, withRecordLock } from '../src/archon.mjs';
+import { checkRun, lineWait, untilStarted, waitRun, withRecordLock } from '../src/archon.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { treeHash, walk } from '../src/util.mjs';
@@ -294,6 +294,128 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
     // Only the verification line is written; no receipt is recorded for an adjudication, and the lock is released.
     assert.equal(runsLines().filter((l) => l.run === UUID).length, 1);
     assert.equal(RECORD_REFS(), '');
+  });
+});
+
+// DH-882: a run Archon reports active may not have written provenance.json yet; the wait says so and polls, within a limit.
+describe('hb run --wait on a run that has not written its provenance.json yet', () => {
+  const starting = (file = path.join(root, 'nowhere/provenance.json')) => Object.assign(new Error(`run ${UUID} has no readable provenance; restore its recorded artifacts and retry`), { starting: file });
+  // A fake clock: sleeping moves it, so ten minutes of waiting take no time.
+  const fake = (readable = () => false) => {
+    const c = { t: 0, sleeps: [], said: [], options: null };
+    c.options = { runId: UUID, actor: 'claude:wait', readable, now: () => c.t, sleep: async (ms) => { c.sleeps.push(ms); c.t += ms; }, say: (m) => c.said.push(m) };
+    return c;
+  };
+
+  test('a run still active at the 10-minute limit ends the wait: it names the limit, says the run keeps going and nothing was recorded, and gives the command to wait again', async () => {
+    const c = fake();
+    let reads = 0;
+    await assert.rejects(untilStarted(async () => { reads++; throw starting(); }, c.options), (e) => {
+      assert.equal(e.message, `run ${UUID} still has no readable provenance.json after 10 minutes; it keeps going and nothing was recorded; wait again with: hb run --wait ${UUID} --as claude:wait`);
+      return true;
+    });
+    assert.equal(c.t, 600000);
+    assert.deepEqual(c.said, [`hb: run ${UUID} is still starting: its provenance.json is not written yet; waiting up to 10 minutes for it`]);
+    // The file is looked at every 2 seconds, the full verified read only about every 25 seconds.
+    assert.deepEqual([...new Set(c.sleeps)], [2000]);
+    assert.ok(reads > 2 && reads <= 26, `${reads} full reads in ten minutes`);
+  });
+
+  test('when the file turns readable the full read is repeated at once and the wait carries on', async () => {
+    const file = path.join(root, 'fake/provenance.json');
+    const looked = [];
+    const c = fake((f) => { looked.push(f); return c.t >= 6000; });
+    let reads = 0;
+    const result = await untilStarted(async () => { reads++; if (c.t < 6000) throw starting(file); return 'host'; }, c.options);
+    assert.equal(result, 'host');
+    assert.equal(c.t, 6000);
+    assert.equal(reads, 2);
+    assert.deepEqual([...new Set(looked)], [file]);
+    assert.equal(c.said.length, 1, 'the still-starting line comes once');
+  });
+
+  test('a refusal that is not a starting run goes out at once, with no line and no polling', async () => {
+    const c = fake();
+    const refusal = new Error(`run ${UUID} has no readable provenance; restore its recorded artifacts and retry`);
+    await assert.rejects(untilStarted(async () => { throw refusal; }, c.options), (e) => e === refusal);
+    assert.deepEqual([c.said, c.sleeps], [[], []]);
+  });
+
+  test('a run that ends while the wait polls is refused at its next full read, not at the limit', async () => {
+    const c = fake();
+    const refusal = new Error(`run ${UUID} has no readable provenance; restore its recorded artifacts and retry`);
+    let reads = 0;
+    await assert.rejects(untilStarted(async () => { if (++reads === 1) throw starting(); throw refusal; }, c.options), (e) => e === refusal);
+    assert.equal(reads, 2);
+    assert.ok(c.t > 0 && c.t < 60000, `ended at ${c.t} ms`);
+    assert.equal(c.said.length, 1);
+  });
+
+  test('a run whose provenance is readable at once is read once, with nothing said', async () => {
+    const c = fake();
+    assert.equal(await untilStarted(async () => 'host', c.options), 'host');
+    assert.deepEqual([c.said, c.sleeps], [[], []]);
+  });
+
+  describe('through the CLI', () => {
+    const HB = path.join(ROOT, 'bin/hb.mjs');
+    const file = path.join(artifacts, 'provenance.json');
+    const written = fs.readFileSync(file);
+    const noActor = (() => { const env = { ...process.env }; delete env.HB_ACTOR; return env; })();
+    const cli = (args, env = process.env) => spawnSync(process.execPath, [HB, 'run', ...args, '--project', p], { encoding: 'utf8', windowsHide: true, env });
+    const refusal = `hb: run ${UUID} has no readable provenance; restore its recorded artifacts and retry`;
+    beforeEach(() => fs.rmSync(file, { force: true }));
+    afterEach(() => fs.writeFileSync(file, written));
+
+    test('a running run without provenance.json is waited for with one still-starting line, then recorded once the file is readable', async () => {
+      const proposal = Buffer.from('{"dispositions":[]}\n');
+      fs.writeFileSync(path.join(artifacts, 'proposal.json'), proposal);
+      const child = spawn(process.execPath, [HB, 'run', '--wait', UUID, '--as', 'claude:wait', '--project', p], { windowsHide: true });
+      let out = '';
+      let err = '';
+      const seen = new EventEmitter();
+      child.stdout.on('data', (b) => { out += b; });
+      child.stderr.on('data', (b) => { err += b; seen.emit('data'); });
+      const exit = new Promise((resolve, reject) => { child.once('error', reject); child.once('close', resolve); });
+      const line = new Promise((resolve) => { const check = () => { if (/still starting/.test(err)) { seen.off('data', check); resolve('line'); } }; seen.on('data', check); });
+      try {
+        assert.equal(await Promise.race([line, exit.then((code) => `exit ${code}: ${err}`)]), 'line');
+        // The run ends and its first record appears: the end is set first so a read in between finds a finished run.
+        runs([{ id: UUID, workflow_name: 'harness-adjudicate', status: 'completed', metadata: {}, user_message: 'DH-1 task', working_path: p, transcript_path: path.join(root, 'logs', `${UUID}.jsonl`), nodes: [{ nodeId: 'x', state: 'completed' }] }]);
+        fs.writeFileSync(file, written);
+        assert.equal(await exit, 0, err);
+        assert.equal(out, proposal.toString());
+        assert.deepEqual(err.split('\n').filter((l) => /still starting/.test(l)), [`hb: run ${UUID} is still starting: its provenance.json is not written yet; waiting up to 10 minutes for it`]);
+      } finally {
+        child.kill();
+      }
+    });
+
+    test('a run Archon reports ended or paused with no readable provenance.json is refused at once, with nothing recorded', () => {
+      for (const status of ['completed', 'paused']) {
+        runs([run(status, { working_path: p, nodes: [] })]);
+        fs.rmSync(path.join(artifacts, 'run-record.json'), { force: true });
+        const r = cli(['--wait', UUID, '--as', 'claude:wait']);
+        assert.equal(r.status, 1, `${status}: ${r.stderr}`);
+        assert.equal(r.stderr.trim(), refusal);
+        assert.ok(!fs.existsSync(path.join(artifacts, 'run-record.json')));
+        assert.equal(runsLines().filter((l) => l.run === UUID).length, 0);
+      }
+    });
+
+    test('a --wait that is refused for its usage does not poll for a starting run', () => {
+      for (const args of [['--wait', UUID], ['--wait', UUID, '--as', 'claude:wait', '--task', 'DH-1']]) {
+        const r = cli(args, noActor);
+        assert.equal(r.status, 1, r.stderr);
+        assert.doesNotMatch(r.stderr, /still starting/);
+      }
+    });
+
+    test('--check on a running run without provenance.json keeps refusing at once', () => {
+      const r = cli(['--check', UUID, '--as', 'claude:wait']);
+      assert.equal(r.status, 1, r.stderr);
+      assert.equal(r.stderr.trim(), refusal);
+    });
   });
 });
 

@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { setupSandbox, cleanupSandbox } from './trial-sandbox.mjs';
+import { STATE_DIRS } from './names.mjs';
 
 export function parseOptions(args, data) {
   const names = ['candidate', 'source', 'scenarios', 'arms', 'output', 'max-usd', 'max-turns'];
@@ -471,7 +472,7 @@ export async function runSandboxedOfflineTrial(options, data, fixtures) {
   let usd = options.maxUsd, turns = options.maxTurns, stopped = false;
   const fixture = fileURLToPath(new URL('../fixtures/shop-api', import.meta.url));
   const buildDir = path.dirname(path.resolve(options.candidate));
-  const parent = path.basename(buildDir) === 'build' && path.basename(path.dirname(buildDir)) === '.harness' ? path.dirname(path.dirname(buildDir)) : path.resolve(options.source);
+  const parent = path.basename(buildDir) === 'build' && STATE_DIRS.includes(path.basename(path.dirname(buildDir))) ? path.dirname(path.dirname(buildDir)) : path.resolve(options.source);
   for (const scenario of options.scenarios) for (const arm of options.arms) {
     const index = handoff.rows.length, prefix = `row-${index}`;
     if (stopped) {

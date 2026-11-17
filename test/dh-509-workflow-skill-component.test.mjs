@@ -8,6 +8,7 @@ import { buildRelease } from '../src/build.mjs';
 import { install, readActive, verify } from '../src/project.mjs';
 import { upgrade } from '../src/upgrade.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
+import { statePath } from '../src/names.mjs';
 
 const repo = path.resolve(import.meta.dirname, '..');
 const cli = path.join(repo, 'bin/hb.mjs');
@@ -191,7 +192,7 @@ test('a failed apply leaves the candidate that the disable refusal reads', () =>
   const applied = hb(dir, 'apply');
   assert.equal(applied.status, 1, 'the apply should be refused by the collision');
   assert.match(applied.stderr, /collision: \.agents\/skills\/ponytail\/SKILL\.md exists and is not owned by the harness/);
-  assert.ok(fs.existsSync(path.join(dir, '.harness/build/failed-apply-0.1.0/release.json')));
+  assert.ok(fs.existsSync(statePath(dir, 'build/failed-apply-0.1.0/release.json')));
   assert.equal(readActive(dir).release, null);
   const before = fs.readFileSync(harnessFile(dir));
   const r = hb(dir, 'component', 'disable', 'ponytail');
@@ -213,7 +214,7 @@ test('the documented route adopts the kept copy and hb upgrade keeps the edit', 
   hbOk(dir, 'component', 'set', 'ponytail', 'include', '["ponytail"]');
   hbOk(dir, 'build', '--bump', 'patch');
 
-  const built = path.join(dir, '.harness/build/route-0.1.1');
+  const built = statePath(dir, 'build/route-0.1.1');
   assert.equal(fs.readFileSync(path.join(built, 'skills/ponytail/SKILL.md'), 'utf8'), projectText);
   assert.match(fs.readFileSync(path.join(built, 'archon/harness/mini/mini.yaml'), 'utf8'), /Our project keeps its own ponytail rules\./);
 
@@ -222,7 +223,7 @@ test('the documented route adopts the kept copy and hb upgrade keeps the edit', 
   const kept = path.join(dir, '.agents/skills/ponytail/SKILL.md');
   assert.equal(fs.readFileSync(kept, 'utf8'), projectText);
   assert.equal(fs.readFileSync(path.join(dir, '.claude/skills/ponytail/SKILL.md'), 'utf8'), projectText);
-  assert.ok(readJson(path.join(dir, '.harness/ledger.json')).preexisting['.agents/skills/ponytail/SKILL.md']);
+  assert.ok(readJson(statePath(dir, 'ledger.json')).preexisting['.agents/skills/ponytail/SKILL.md']);
   assert.deepEqual(verify(dir), []);
 
   const edited = `${projectText}One more rule.\n`;

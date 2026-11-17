@@ -12,6 +12,7 @@ import { hbId, releaseOrder } from './changes.mjs';
 import { unknownWhy } from './identity.mjs';
 import { GUIDE_DIR, guideBody } from './guide.mjs';
 import { git, sha256, userHome, writeJsonAtomic } from './util.mjs';
+import { showState, stateRel } from './names.mjs';
 
 // HB_PROC_ROOT and HB_PROC_START point the process walk at a fake tree; they count only under the test runner.
 const testRun = (env) => !!env.NODE_TEST_CONTEXT;
@@ -97,7 +98,7 @@ export function upstreamReleases(project, branch) {
   if (!branch) return [];
   const out = [];
   for (const [ref, name, fetched] of [[`refs/heads/${branch}`, branch, false], [`refs/remotes/origin/${branch}`, `origin/${branch}`, true]]) {
-    const shown = git(project, 'show', `${ref}:.harness/active.json`);
+    const shown = showState((spec) => git(project, 'show', spec), ref, 'active.json');
     let a = null;
     try { a = shown.ok ? JSON.parse(shown.stdout) : null; } catch { a = null; }
     if (!a?.release) continue;
@@ -127,7 +128,7 @@ export function coordinatorOf(project) {
 // A blocked command cannot use hb guide. Read the active installation's copy directly, without updating it.
 function localGuideAdvice(project, release) {
   const candidates = ['.claude/skills/hb-guide/SKILL.md', '.agents/skills/hb-guide/SKILL.md'];
-  if (/^[\w+-][\w.+-]*$/.test(release)) candidates.unshift(`.harness/releases/${release}/${GUIDE_DIR}SKILL.md`);
+  if (/^[\w+-][\w.+-]*$/.test(release)) candidates.unshift(stateRel(project, `releases/${release}/${GUIDE_DIR}SKILL.md`));
   for (const rel of candidates) {
     try {
       const file = path.join(project, rel);

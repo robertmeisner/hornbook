@@ -4,7 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { NORMATIVE_SECTIONS, RUN_TEXT_WARN, SECTIONS, openQuestions, taskSize, taskCheckFinding } from './format.mjs';
 import { CLOSED, STAGE, activeClaim, countedReceipts, effectiveRoles, holdsRole, withOwner, ended, lastActivity, versionContinues } from './state.mjs';
-import { SETTINGS_FILES } from './names.mjs';
+import { SETTINGS_FILES, statePath } from './names.mjs';
 
 const ACTIVE = new Set(['REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE']);
 const days = (a, b) => (Date.parse(b) - Date.parse(a)) / 86400000;
@@ -332,7 +332,7 @@ function lastHeartbeat(launch) {
   } catch { return null; }
 }
 
-// What hb's own run records in <project>/.harness/runs.jsonl say about the runs of tasks: the task a launch was given
+// What hb's own run records in the state folder's runs.jsonl say about the runs of tasks: the task a launch was given
 // (never a run's message text) and the lines that end a run. null means not known, and the caller then counts every
 // claim: there are no records here, or a run in progress has no recorded task. Otherwise { running, lastSeen }.
 // running: the tasks with a run that has no recorded end, whatever its age; a supervisor that died or a foreground run
@@ -342,7 +342,7 @@ function lastHeartbeat(launch) {
 // latest supervised launch; null when there is none.
 export function runningTasks(project) {
   let text;
-  try { text = fs.readFileSync(path.join(project, '.harness/runs.jsonl'), 'utf8'); } catch { return null; }
+  try { text = fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8'); } catch { return null; }
   const runs = new Map();
   const intents = new Map();
   text.split('\n').forEach((line, index) => {
@@ -475,7 +475,7 @@ export function leaseOf(list, valid, legacy, hb, now) {
 
 // Project rules installed by backlog-rules components, loaded in sorted order.
 export async function loadRules(project) {
-  const root = path.join(project, '.harness/rules');
+  const root = statePath(project, 'rules');
   const rules = [...BUILTIN];
   if (!fs.existsSync(root)) return rules;
   const files = [];

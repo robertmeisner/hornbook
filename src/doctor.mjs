@@ -19,14 +19,15 @@ import { loadManifest } from './manifest.mjs';
 import { probeReminder, probeStatus } from './probe.mjs';
 import { PROVIDER_CLI } from './provider-cli.mjs';
 import { MODELS_FILE, deepseekRelease, modelSets, onDeepseek, readModelSet, readModels } from './models.mjs';
-import { JEV_MARKER, RTK_SKIP, liveSkips, missingFromTree, missingText, readActive, readLedger, readLocal, releasePath, trackedCodexHook, verify } from './project.mjs';
+import { JEV_MARKER, RTK_SKIP, isConfigBlockSkip, liveSkips, missingFromTree, missingText, readActive, readLedger, readLocal, releasePath, trackedCodexHook, verify } from './project.mjs';
+import { codexPolicyText, contextLines, ruleContexts } from './rule-contexts.mjs';
 import { builderTools, hostPlatform, platformRefusal, supportedPlatforms, toolInstalled, toolPath } from './tools.mjs';
 import { exists, git, hashFile, readJson, run, treeHash, userHome } from './util.mjs';
 import { gitVersion } from './git-version.mjs';
-import { manifestName, manifestPath } from './names.mjs';
+import { manifestName, manifestPath, showState, statePath, stateRel } from './names.mjs';
 
 function backlogReport(project) {
-  const script = path.resolve(project, '.harness/bin/task.mjs');
+  const script = statePath(project, 'bin/task.mjs');
   if (!exists(script)) return { state: 'not installed' };
   const calls = [['list', '--json', '--no-fetch'], ['who', '--json', '--no-fetch'], ['verify', '--ref', 'origin/hb/backlog', '--json']];
   const results = [];
@@ -79,7 +80,7 @@ function claimReleases(project, backlog, active) {
   if (!active) return { state: 'unavailable', reason: 'active release unavailable', guidance: claimGuidance, claims: [] };
   const claims = backlog.claims.filter((c) => !c.expired).map(({ task, actor }) => {
     const branch = `hb/task/${task}`;
-    const shown = /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(task) && git(project, 'show', `refs/remotes/origin/${branch}:.harness/ledger.json`);
+    const shown = /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(task) && showState((spec) => git(project, 'show', spec), `refs/remotes/origin/${branch}`, 'ledger.json');
     let release;
     try { release = shown?.ok && JSON.parse(shown.stdout).release; } catch { /* unreadable ledger */ }
     if (typeof release !== 'string' || !release) return { task, actor, branch, state: 'unavailable', reason: 'cached branch or release unreadable', activeRelease: active };
@@ -298,7 +299,7 @@ export function pushState(project, id) {
       : `Bash: ${command(bashQuote, '; ')}; PowerShell: ${command(powershellQuote, '; ')}`;
     return `not pushed: origin has several branches (${refs.join(', ')}) and no valid default; ledger integration branch is ${branch}; ${fix}`;
   }
-  const shown = git(project, 'show', `${base}:.harness/ledger.json`);
+  const shown = showState((spec) => git(project, 'show', spec), base, 'ledger.json');
   if (!shown.ok) return `not pushed: ${base} has no ledger`;
   return JSON.parse(shown.stdout).release === id ? `pushed to ${base}` : `not pushed: ${base} has ${JSON.parse(shown.stdout).release}`;
 }
@@ -412,6 +413,15 @@ function archonFacts(project) {
     const manifest = loadManifest(project);
     const entries = (readModels(project) ?? (manifest.modelSet ? readModelSet(manifest.modelSet) : null))?.entries ?? [];
     return { provider: manifest.archon?.provider, ...(entries.length && { models: { all: Object.fromEntries(entries.map((e, i) => [i, e])) } }) };
+  } catch { return null; }
+}
+
+// The installed workflow files as { name: text }, or null when none can be read: the steps' side of the rules by context.
+function installedWorkflows(project) {
+  const root = path.join(project, '.archon/workflows/harness');
+  try {
+    const files = fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => [d.name, path.join(root, d.name, `${d.name}.yaml`)]).filter(([, file]) => exists(file));
+    return files.length ? Object.fromEntries(files.map(([name, file]) => [name, fs.readFileSync(file, 'utf8')])) : null;
   } catch { return null; }
 }
 
@@ -541,7 +551,7 @@ function releaseSteps(release, { tools, agents, plugins, jev, probe, env, codex 
     else if (!tracked.present) items.push(nextStep('codex-rtk-hook', 'the Codex project hook for RTK is missing', 'the release pins RTK and expects Codex commands to run through it; the project tracks its own .codex/hooks.json, which hb sync never changes', 'agent', `add ${CODEX_HOOK_ENTRY} to the hooks.PreToolUse list of the project's .codex/hooks.json and commit it (rtk must be on PATH)`, 'hb doctor no longer lists codex-rtk-hook'));
   }
   if (codex && agents.includes('codex') && probe.onPath('codex') && !probe.codexTrusted()) {
-    items.push(nextStep('codex-trust', 'the project is not trusted by Codex', 'without trust Codex does not load the project policy or run its hooks', 'person', 'accept the Codex trust prompt and approve the hooks with /hooks', 'the policy row says "codex: config block"'));
+    items.push(nextStep('codex-trust', 'the project is not trusted by Codex', 'without trust Codex does not load the project policy or run its hooks', 'person', 'accept the Codex trust prompt and approve the hooks with /hooks', 'hb doctor no longer lists codex-trust'));
   }
   return items;
 }
@@ -624,7 +634,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const mapped = Object.values(archonFacts(project)?.models ?? {}).flatMap((w) => Object.values(w));
   if (mapped.length && !mapped.some(onDeepseek)) { delete report.probes.deepseek; report.probeReminder = null; }
   // Files the project had before the harness (adopted, not owned): --force does not replace them, so drift says another way.
-  report.preexisting = Object.keys(readJson(path.join(project, '.harness/ledger.json'), {}).preexisting ?? {});
+  report.preexisting = Object.keys(readJson(statePath(project, 'ledger.json'), {}).preexisting ?? {});
   // Where the running hb comes from, and whether it is the kind the project chose.
   report.hb = hbOrigin(project);
   if (report.hb.warning) report.warnings.push(report.hb.warning);
@@ -700,7 +710,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const authState = probe.auth();
   const pluginList = probe.plugins();
   const exercised = new Set();
-  const { lines, malformed } = readRuns(path.join(project, '.harness/runs.jsonl'));
+  const { lines, malformed } = readRuns(statePath(project, 'runs.jsonl'));
   const passed = lines.filter((r) => r.release === release.id && r.verdict === 'passed');
   if (passed.length) ['archon', 'workflows', 'policy'].forEach((c) => exercised.add(c));
   if (passed.some((r) => r.workflow === 'harness-task')) ['ds', 'ponytail', 'egm'].forEach((c) => exercised.add(c));
@@ -711,6 +721,16 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
     report.warnings.push(...(e.steps ?? []).flatMap((s) => s.warnings.map((w) => `${e.workflow} ${s.node}: ${w}`)));
   }
   const rtk = rtkExercised(report.evidence);
+  // The same probes and values the rows below use; the rules by context add no claude or codex call.
+  const skips = liveSkips(project, release, local);
+  let hookState;
+  const codexHook = () => (hookState ??= codexHookStatus(project, local.entries, env, home));
+  const facts = {
+    release, workflows: installedWorkflows(project), plugins: pluginList, claudeError: claude.error,
+    claudeRtk: claude.error ? null : probe.claudeHook?.() ?? null, codexEntries: local.entries, codexTrusted: probe.codexTrusted?.() ?? false,
+    codexHook: codexHook(), blockSkips: skips.filter(isConfigBlockSkip), rtkExercised: rtk,
+  };
+  report.contexts = ruleContexts(facts);
 
   for (const [id, c] of Object.entries(release.components)) {
     const row = { id, kind: c.kind, version: c.version, enabled: c.enabled, installed: 'n/a', authenticated: 'n/a', active: 'n/a', exercised: exercised.has(id) && ['plugin', 'skills'].includes(c.kind) ? 'workflow (codex)' : exercised.has(id) };
@@ -722,7 +742,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
         report.warnings.push(...hook.warnings);
         row.exercised = rtk.reason ? `${rtk.value} (${rtk.reason})` : rtk.value;
         if (claude.named) row.active += `, claude folder ${claude.named}`;
-        row.active += `, codex: ${codexHookStatus(project, local.entries, env, home)}`;
+        row.active += `, codex: ${codexHook()}`;
       }
       if (id === 'archon') row.authenticated = `codex ${authState.codex}, claude ${claude.error ? `unknown (${claude.error})` : authState.claude}${claude.named ? ` (${claude.named})` : ''}`;
     } else if (c.kind === 'plugin' && c.enabled) {
@@ -751,7 +771,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
       row.installed = exists(path.join(project, '.archon/workflows/harness/harness-task/harness-task.yaml'));
       row.active = pushState(project, release.id);
     } else if (c.kind === 'policy') {
-      row.active = `claude: ${pluginList?.some((p) => p.id === 'hb-core@skills-dir') ? 'session hook' : 'not loaded'}${releaseProviders(release.archon).includes('codex') ? `, codex: ${probe.codexTrusted() ? 'config block' : 'project not trusted'}` : ''}`;
+      row.active = `claude: ${pluginList?.some((p) => p.id === 'hb-core@skills-dir') ? 'session hook' : 'not loaded'}${releaseProviders(release.archon).includes('codex') ? `, codex: ${codexPolicyText(facts)}` : ''}`;
     }
     if (c.kind === 'backlog' && report.backlog.state === 'ok') row.active = `ledger ${report.backlog.ledger.slice(0, 12)}`;
     report.components.push(row);
@@ -761,7 +781,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   }
   // A recorded skip is shown only while its cause is still true: an old receipt must not outlive what it reported.
   // On a platform with no download the recorded RTK skip names `hb tools`, which cannot help there.
-  report.warnings.push(...liveSkips(project, release, local).filter((w) => !(refusal && w === RTK_SKIP)));
+  report.warnings.push(...skips.filter((w) => !(refusal && w === RTK_SKIP)));
   return report;
 }
 
@@ -789,6 +809,7 @@ export function printDoctor(r) {
   for (const c of r.components) {
     console.log(`${c.id.padEnd(11)} ${String(c.version).padEnd(20)} enabled=${c.enabled} installed=${c.installed} auth=${c.authenticated} active=${c.active} exercised=${c.exercised}`);
   }
+  if (r.contexts) for (const line of contextLines(r.contexts)) console.log(line);
   for (const e of r.evidence ?? []) {
     if (e.problem) console.log(`${e.workflow}: ${e.problem}; no step lines`);
     else {
@@ -861,7 +882,7 @@ export function doctorNext(r) {
   const theirs = new Set(r.preexisting ?? []);
   const replace = [...drifted('modified').filter((p) => !theirs.has(p)), ...drifted('missing')];
   const kept = drifted('modified').filter((p) => theirs.has(p));
-  if (replace.length) out.push(`hb apply --force puts the release's copies of ${replace.join(', ')} back, keeping your versions under .harness/replaced/ (or git checkout -- <path> restores a committed copy); then hb doctor again`);
+  if (replace.length) out.push(`hb apply --force puts the release's copies of ${replace.join(', ')} back, keeping your versions under ${stateRel(r.project, 'replaced')}/ (or git checkout -- <path> restores a committed copy); then hb doctor again`);
   if (kept.length) out.push(`${kept.join(', ')} existed before the harness and changed since: hb apply --force does not replace ${kept.length > 1 ? 'them' : 'it'} (not the harness's file); keep your version by making its folder the component's source, the route hb apply --force names in its collision line (docs/guide.md, "your project already keeps"), or take the adopted version back with git checkout -- <path>; then hb doctor again`);
   if (drifted('unowned').length) out.push(`move ${drifted('unowned').join(', ')} out of the harness folders (a skill or workflow of your own goes in with hb component add); then hb doctor again`);
   if ((r.drift ?? []).some((d) => d.startsWith('reused skill '))) out.push('hb apply');

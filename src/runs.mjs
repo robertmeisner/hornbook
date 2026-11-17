@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readJson } from './util.mjs';
+import { statePath, stateRel } from './names.mjs';
 
 export function calculateReport(content, records, { days = '7', end, now = new Date() } = {}) {
   end ??= now.toISOString().slice(0, 10);
@@ -75,7 +76,7 @@ export function calculateReport(content, records, { days = '7', end, now = new D
 const ALL_STEPS = '(all steps)';
 
 export function report(project, options = {}) {
-  const file = path.join(project, '.harness/runs.jsonl');
+  const file = statePath(project, 'runs.jsonl');
   let content;
   try { content = fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; content = null; }
   const latest = new Map();
@@ -86,12 +87,12 @@ export function report(project, options = {}) {
   for (const entry of latest.values()) {
     try { records.set(entry.run, typeof entry.artifacts === 'string' ? readJson(path.resolve(project, entry.artifacts, 'run-record.json'), null) : null); } catch { records.set(entry.run, null); }
   }
-  return calculateReport(content, records, options);
+  return { ...calculateReport(content, records, options), file: stateRel(project, 'runs.jsonl') };
 }
 
 export function formatReport(r) {
   const cell = (v, runs) => v.value === null ? '–' : `${v.value}${v.count < runs ? ` (${v.count} of ${runs} runs)` : ''}`;
-  const lines = [`Runs ${r.first} to ${r.last} UTC; ${r.notReported} not reported; ${r.unreadableLines} unreadable lines${r.missing ? '; .harness/runs.jsonl missing' : ''}`, 'Day | Workflow | Runs | Passed | Passed first time | Median wall ms | Median rounds | USD | Input (all) | Cached | Non-cached | Output'];
+  const lines = [`Runs ${r.first} to ${r.last} UTC; ${r.notReported} not reported; ${r.unreadableLines} unreadable lines${r.missing ? `; ${r.file ?? 'runs.jsonl'} missing` : ''}`, 'Day | Workflow | Runs | Passed | Passed first time | Median wall ms | Median rounds | USD | Input (all) | Cached | Non-cached | Output'];
   for (const x of r.rows) lines.push([x.day, x.workflow, x.runs, x.passed, x.passedFirstTime, ...['wallMs', 'rounds', 'usd', 'input', 'cached', 'nonCached', 'output'].map(k => cell(x[k], x.runs))].join(' | '));
   lines.push('', 'Day | Workflow | Step | Provider | Requested model | Effort | Runs');
   for (const x of r.steps) lines.push([x.day, x.workflow, x.step, x.provider ?? '–', x.model ?? '–', x.effort ?? '–', x.runs].join(' | '));

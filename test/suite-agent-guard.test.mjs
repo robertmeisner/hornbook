@@ -28,10 +28,21 @@ test('an agent\'s own run that names more than 12 files is refused like the whol
   assert.equal(agentOwnRun({ env: {}, cwd: '/home/u/project', ancestors: own, files: names(13) }), false);
 });
 
-test('a gate, a host check, another folder, a missing marker, the override and unreadable ancestors all run', () => {
+test('an agent\'s own run in a checkout of its own, outside any run worktree, is refused too (DH-902)', () => {
+  const direct = ['timeout 1500 node test/run-suite.mjs', '/bin/bash -c timeout 1500 node test/run-suite.mjs', 'claude'];
+  assert.equal(agentOwnRun({ env: agent, cwd: '/tmp/hb-recheck-x/wt-head', ancestors: direct }), true);
+  assert.equal(agentOwnRun({ env: agent, cwd: '/tmp/hb-integrate-x/wt', ancestors: own }), true);
+  assert.equal(agentOwnRun({ env: agent, cwd: '/tmp/hb-recheck-x/wt-head', ancestors: own, files: ['test/a.test.mjs'] }), false);
+});
+
+test('a wrapper a test starts inside the suite carries HB_TEST_IN_SUITE and runs, in any folder (DH-902)', () => {
+  assert.equal(agentOwnRun({ env: { ...agent, HB_TEST_IN_SUITE: '1' }, cwd: '/tmp/hb-test-x/fixture', ancestors: own }), false);
+  assert.equal(agentOwnRun({ env: { ...agent, HB_TEST_IN_SUITE: '1' }, cwd: worktree, ancestors: own }), false);
+});
+
+test('a gate, a host check, a missing marker, the override and unreadable ancestors all run', () => {
   assert.equal(agentOwnRun({ env: agent, cwd: worktree, ancestors: ['npm test', 'sh -c npm test', 'node /w/.archon/workflows/harness/.shared/gate.mjs check-supervisor "npm test"'] }), false);
   assert.equal(agentOwnRun({ env: agent, cwd: worktree, ancestors: ['npm test', 'node /h/components/backlog/lib/heavy-check-run.mjs /l/slot-1.lock'] }), false);
-  assert.equal(agentOwnRun({ env: agent, cwd: '/tmp/hb-integrate-x/wt', ancestors: own }), false);
   assert.equal(agentOwnRun({ env: { CLAUDECODE: '1' }, cwd: worktree, ancestors: own }), false);
   assert.equal(agentOwnRun({ env: { ARCHON_NODE_EXECUTION: '1' }, cwd: worktree, ancestors: own }), false);
   assert.equal(agentOwnRun({ env: { ...agent, HB_ALLOW_FULL_SUITE: '1' }, cwd: worktree, ancestors: own }), false);

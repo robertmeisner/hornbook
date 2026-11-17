@@ -4,7 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkLimitSeconds, loadManifest, readProjectManifest, writeProjectManifest } from './manifest.mjs';
-import { RELEASE_LOCK, lockName, lockPath, manifestName } from './names.mjs';
+import { DIGEST_STATE, lockName, lockPath, manifestName, RELEASE_LOCK, statePath, stateRel } from './names.mjs';
 import { componentContent, diffLocks, lockFingerprint, resolveComponent, sourceKey } from './resolve.mjs';
 import { LIMITS_FILE, resolveLimits } from './limits.mjs';
 import { MODELS_FILE, applyModels, parseNodes, readModelSet, readModels, resolveModels, writeEffortHints } from './models.mjs';
@@ -193,7 +193,7 @@ export const releaseId = (manifest) => `${manifest.name}-${manifest.version}`;
 function coreDigest(releaseDir) {
   const entries = [];
   for (const f of walk(path.join(releaseDir, 'claude'))) entries.push([`.claude/skills/${f}`, path.join(releaseDir, 'claude', f)]);
-  for (const root of ['bin', 'rules']) for (const f of walk(path.join(releaseDir, root))) entries.push([`.harness/${root}/${f}`, path.join(releaseDir, root, f)]);
+  for (const root of ['bin', 'rules']) for (const f of walk(path.join(releaseDir, root))) entries.push([`${DIGEST_STATE}/${root}/${f}`, path.join(releaseDir, root, f)]);
   const shared = path.join(releaseDir, 'archon/harness/.shared');
   // jev.json only marks the setting for hb task jev-check; leaving it out keeps groom and task identical
   // between a release with Jev on and one with it off, and it grants nothing a run can use.
@@ -634,7 +634,7 @@ function resolveWorkflowPlugins(manifest, plugins) {
 // guideSources is the test seam for renderGuide: when given, the skill and guide.md are built from its texts, not the builder's documents.
 export async function buildRelease(dir, options = {}) {
   const own = !options.recovery && fs.realpathSync(dir) === fs.realpathSync(builderRoot) && readProjectManifest(dir).name === 'hornbook';
-  const files = [manifestName(dir), lockName(dir), '.harness/.gitignore', ...(own ? ['package.json', 'package-lock.json'] : [])];
+  const files = [manifestName(dir), lockName(dir), stateRel(dir, '.gitignore'), ...(own ? ['package.json', 'package-lock.json'] : [])];
   const saved = Object.fromEntries(files.map((f) => [f, exists(path.join(dir, f)) ? fs.readFileSync(path.join(dir, f)) : null]));
   try {
     if (options.bump) { loadManifest(dir); bumpVersion(dir, options.bump); }
@@ -660,11 +660,13 @@ export async function buildRelease(dir, options = {}) {
   }
 }
 
-async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = false, guideSources } = {}) {
+// Recovery-only layouts (recoverRelease's tries, never a new release): `noCore` is the current layout without claude/hb-core/policy-core.md,
+// as releases built from the settings-file change (2026-11-06) until DH-777 hold it; `legacy` is the older one, which has no core either.
+async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = false, noCore = false, guideSources } = {}) {
   const { manifest, lock, diff } = await lockProject(dir, { write: !recovery });
   const limits = resolveLimits(manifest.limits, manifestName(dir));
   const id = releaseId(manifest);
-  const out = path.resolve(outDir ?? path.join(dir, '.harness/build'), id);
+  const out = path.resolve(outDir ?? statePath(dir, 'build'), id);
   const tmp = `${out}.tmp`;
   fs.rmSync(tmp, { recursive: true, force: true });
 
@@ -732,12 +734,15 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
     appended.forEach((line, i) => checkPolicyText(line, `${manifestName(dir)} policy.append line ${i + 1}`));
   }
   writeFile(path.join(tmp, 'policy.md'), policy);
-  const core = policyCore(componentPolicy, appended);
   const node = nodeCore(componentPolicy, appended);
   if (agents.includes('claude') && exists(path.join(tmp, 'claude/hb-core'))) {
     writeFile(path.join(tmp, 'claude/hb-core/policy.md'), policy);
-    writeFile(path.join(tmp, 'claude/hb-core/policy-core.md'), core.text);
-    if (!recovery) checkPolicyCore(core);
+    // Before the content hash and the core digest, so a recovery layout hashes as the release did without the file.
+    if (!(legacy || noCore)) {
+      const core = policyCore(componentPolicy, appended);
+      writeFile(path.join(tmp, 'claude/hb-core/policy-core.md'), core.text);
+      if (!recovery) checkPolicyCore(core);
+    }
   }
 
   // The half-life the task script reads (hb task optimise list); written before the hash, so changing it makes a new release.
@@ -749,11 +754,11 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   // In every release, before the hashes, so changing any limit changes the release.
   writeJson(path.join(tmp, LIMITS_FILE), limits);
   // The Jev switch is the configured one, in release.json and in the settings file. The marker, which jev-check reads, is written
-  // for every Jev release; the legacy layout (recoverRelease's second try) writes it only with a workflows component, as releases
+  // for every Jev release; the legacy layout (recoverRelease's third try) writes it only with a workflows component, as releases
   // built before this did, so their content hashes the same.
   const jev = manifest.jev === true;
   // The settings file hashes the retrospective setting and the Jev switch, Jev off included, so release.json cannot change either
-  // unseen. The legacy layout (recoverRelease's second try) writes it only when the manifest sets an improvement, as before.
+  // unseen. The legacy layout (recoverRelease's third try) writes it only when the manifest sets an improvement, as before.
   if (!legacy || manifest.improvement !== undefined) writeJson(path.join(tmp, SETTINGS_FILE), { improvement: manifest.improvement ?? null, jev });
   if (jev && (workflows || !legacy)) writeJson(path.join(tmp, JEV_MARKER), { enabled: true });
   // Only with pins: a base that moves changes this file, so it changes the release, even when no installed file does.
@@ -850,7 +855,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
     if (existing.content !== content) throw new Error(`${id} already exists with different content; bump the version`);
     return { id, dir: out, diff, unchanged: true, guideDiffers, sessionFallbacks: existing.sessionFallbacks ?? {}, ...source };
   }
-  if (!recovery) writeFile(path.join(dir, '.harness/.gitignore'), HARNESS_GITIGNORE);
+  if (!recovery) writeFile(statePath(dir, '.gitignore'), HARNESS_GITIGNORE);
   fs.renameSync(tmp, out);
   return { id, dir: out, diff, unchanged: false, sessionFallbacks, ...source };
 }
@@ -871,25 +876,27 @@ async function checkRuleIds(releaseDir) {
 }
 
 export async function recoverRelease(project) {
-  const active = readJson(path.join(project, '.harness/active.json'), {});
-  if (!active.release || exists(path.join(project, '.harness/releases', active.release))) return false;
+  const active = readJson(statePath(project, 'active.json'), {});
+  if (!active.release || exists(statePath(project, 'releases', active.release))) return false;
   if (!active.content) throw new Error('active release has no content hash; reinstall it');
   const saved = readJson(lockPath(project));
   const temps = [];
   // A rebuild in its own temp folder: its result when its content and lock are the recorded ones, otherwise null.
-  const rebuild = async (legacy) => {
+  const rebuild = async (layout) => {
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-recovery-'));
     temps.push(temp);
-    const result = await buildRelease(project, { outDir: temp, recovery: true, legacy });
+    const result = await buildRelease(project, { outDir: temp, recovery: true, ...layout });
     const release = readJson(path.join(result.dir, 'release.json'));
     const rebuiltLock = readJson(path.join(result.dir, RELEASE_LOCK));
     return result.id === active.release && release.content === active.content && JSON.stringify(saved) === JSON.stringify(rebuiltLock) ? result : null;
   };
   try {
-    // The current layout first; then the legacy one, for a release built before the marker was written for every Jev project.
-    const result = (await rebuild(false)) ?? (await rebuild(true));
+    // The current layout first; then the one without the policy core, for a release built from 2026-11-06 until DH-777; then the legacy
+    // one (no core, and no settings file or marker for every Jev project). A layout helps only a release whose builder output differs
+    // from today's by those files alone: builder-owned files such as docs/model-guidance.json are hashed too.
+    const result = (await rebuild({})) ?? (await rebuild({ noCore: true })) ?? (await rebuild({ legacy: true }));
     if (!result) throw new Error('rebuilt release content or lock mismatch');
-    const dest = path.join(project, '.harness/releases', active.release);
+    const dest = statePath(project, 'releases', active.release);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     const staging = fs.mkdtempSync(path.join(path.dirname(dest), '.rebuild-'));
     try {

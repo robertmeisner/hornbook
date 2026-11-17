@@ -1,5 +1,5 @@
 // hb run --detach: starts a run under a supervisor process that outlives the command, confirms the run and prints its id.
-// The supervisor runs `archon workflow run`, appends one launch line to .harness/runs.jsonl once Archon names the run,
+// The supervisor runs `archon workflow run`, appends one launch line to the state folder's runs.jsonl once Archon names the run,
 // writes a heartbeat and a spend-check line to its log while the run goes, and enforces the spend limits. Nothing here
 // records receipts: a later hb run --wait or --check does that.
 import { spawn } from 'node:child_process';
@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { ACTIVE, RUN_ID, appendRunsLine, archonEnv, archonTry, cancelRun, checkSpend, cleanupResult, lastAttemptOf, launchLine, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, restoreMessageFile, runArtifacts, runMessageRoute, unconfirmedCleanup, withRecordLock } from './archon.mjs';
 import { settleLaunch } from './integrate.mjs';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
+import { statePath } from './names.mjs';
 
 const HERE = fileURLToPath(import.meta.url);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -25,7 +26,7 @@ const proof = (token, challenge, status) => createHmac('sha256', token).update(`
 // a later recovery has more than one launch line; the latest is the supervisor that is watching it now.
 export async function cancelDetached(project, run) {
   let lines;
-  try { lines = fs.readFileSync(path.join(project, '.harness', 'runs.jsonl'), 'utf8').split('\n').map((line) => { try { return JSON.parse(line); } catch { return null; } }).filter((line) => line?.launch && line.run === run); }
+  try { lines = fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8').split('\n').map((line) => { try { return JSON.parse(line); } catch { return null; } }).filter((line) => line?.launch && line.run === run); }
   catch { throw new Error('no launch journal for this run'); }
   const line = lines.at(-1);
   if (!line || line.host !== os.hostname() || !/^[a-f0-9]{24}$/.test(line.token)) throw new Error('supervisor ownership is missing, ambiguous or remote');
@@ -84,7 +85,7 @@ export async function launchDetached(project, workflow, message, opts = {}) {
   if (prep.noWork) return { noWork: prep.noWork };
   const launch = `${Date.now()}-${process.pid}-${randomBytes(4).toString('hex')}`;
   const token = randomBytes(12).toString('hex');
-  const log = path.join(project, '.harness', `last-run-${launch}.log`);
+  const log = statePath(project, `last-run-${launch}.log`);
   const spec = {
     // The task the launch was given goes into the run's launch line, so hb's records say which task a run works on.
     launch, token, host: os.hostname(), project, bin: prep.bin, workflow, task: opts.task, args: [...prep.where, prep.message],
@@ -186,7 +187,7 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
   const adopt = prep.mode === 'adopt';
   const launch = `${Date.now()}-${process.pid}-${randomBytes(4).toString('hex')}`;
   const token = randomBytes(12).toString('hex');
-  const log = path.join(project, '.harness', `last-run-${launch}.log`);
+  const log = statePath(project, `last-run-${launch}.log`);
   const continuation = { mode: prep.mode, attempt, actor: prep.actor, originalActor: prep.originalActor, ...(adopt && { sourceRun: prep.runId }) };
   // A file-route continuation needs its message file while the new Archon process goes: --adopt gets a fresh pointer to
   // the rebuilt full message, --resume reads the pointer the source run recorded. The supervisor removes the folder when

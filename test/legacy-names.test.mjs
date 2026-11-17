@@ -182,7 +182,7 @@ test('baseline release remains installed, activates, rolls back and verifies run
   git(project, 'add', '-A');
   git(project, 'commit', '-qm', 'legacy baseline');
   const commit = git(project, 'rev-parse', 'HEAD');
-  assert.equal(JSON.parse(git(project, 'show', `${commit}:.harness/ledger.json`)).release, legacy);
+  assert.equal(JSON.parse(git(project, 'show', `${commit}:.hornbook/ledger.json`)).release, legacy);
   install(project, newDir);
   assert.deepEqual(verify(project), []);
   assert.equal(readActive(project).previous, legacy);

@@ -99,9 +99,9 @@ function world() {
 
 // Commits a copy of the baseline ledger, edited by `edit`, and returns the new commit.
 function ledgerAt(p, edit) {
-  const ledger = JSON.parse(sh(p, 'show', `${baseline}:.harness/ledger.json`));
+  const ledger = JSON.parse(sh(p, 'show', `${baseline}:.hornbook/ledger.json`));
   edit(ledger);
-  writeJson(path.join(p, '.harness/ledger.json'), ledger);
+  writeJson(path.join(p, '.hornbook/ledger.json'), ledger);
   sh(p, 'add', '-A');
   sh(p, 'commit', '-qm', 'baseline');
   return sh(p, 'rev-parse', 'HEAD');
@@ -111,7 +111,7 @@ const copyLine = (folder) => `reused skill ${folder}: your own copy changed or i
 
 test('reused copies that still match pass the run check, on codex alone and on claude and codex', () => {
   const w = world();
-  const ledger = JSON.parse(sh(w.p, 'show', `${baseline}:.harness/ledger.json`));
+  const ledger = JSON.parse(sh(w.p, 'show', `${baseline}:.hornbook/ledger.json`));
   assert.deepEqual(Object.keys(ledger.reused).sort(), ['claude:shared', 'codex:my-skill', 'codex:shared']);
   const r = w.run();
   assert.deepEqual(r.problems, []);
@@ -148,9 +148,9 @@ test('a reused key the release no longer allows blocks the run with the baseline
 
 test('a project file changed in the run is still reported as a surface change', () => {
   const w = world();
-  writeFile(path.join(w.wt, '.harness/rules/r/rule.md'), 'tampered\n');
+  writeFile(path.join(w.wt, '.hornbook/rules/r/rule.md'), 'tampered\n');
   const r = w.run();
-  assert.deepEqual(r.problems, ['surface changed in run: .harness/rules/r/rule.md']);
+  assert.deepEqual(r.problems, ['surface changed in run: .hornbook/rules/r/rule.md']);
   assert.equal(r.verdict, 'blocked');
 });
 

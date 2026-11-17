@@ -5,7 +5,7 @@ import path from 'node:path';
 import { archonBin, archonEnv, runArtifacts, settledRunLine } from './archon.mjs';
 import { readActive, releasePath, verify } from './project.mjs';
 import { parseNodes } from './models.mjs';
-import { manifestName, manifestPath } from './names.mjs';
+import { manifestName, manifestPath, showState, STATE_DIRS, statePath, stateRel } from './names.mjs';
 import { exists, git, readJson, run, writeJsonAtomic } from './util.mjs';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { DEFAULT, NAMES, RECORDING } from '../components/backlog/lib/next-step.mjs';
@@ -21,7 +21,7 @@ const part = (read) => {
 
 // None of the files an installation writes exists, so there is nothing to read and no script to run.
 export const noHarnessProject = (project) => !exists(manifestPath(project))
-  && !exists(path.join(project, '.harness/active.json')) && !exists(path.join(project, '.harness/bin/task.mjs'));
+  && !exists(statePath(project, 'active.json')) && !exists(statePath(project, 'bin/task.mjs'));
 
 // The install question comes first, where an agent meets hb in a project that has none: the person decides.
 const SETUP = 'first ask the person whether this project uses the hb shared on this machine (one update moves every project to a new hb) or keeps its own (npm install --save-dev <the hornbook folder>, run as npx hb; it changes only when this project updates it), and install nothing before the answer; then run hb init (--local-remote if there is no origin), then hb apply --as <host>:<name>';
@@ -35,7 +35,7 @@ export const NO_HARNESS_LINE = `hb: this project has no harness yet; ${SETUP}; $
 // --- backlog ---
 
 function backlogScript(project) {
-  const script = path.join(project, '.harness/bin/task.mjs');
+  const script = statePath(project, 'bin/task.mjs');
   if (!exists(script)) throw new Error('no backlog in this project');
   return script;
 }
@@ -66,13 +66,13 @@ const tasksOf = (project) => taskJson(project, ['list', '--json', '--no-fetch'])
 function releaseOf(project) {
   const id = readActive(project).release;
   if (!id) throw new Error('no active harness in this project');
-  const status = git(project, 'status', '--porcelain', '--', '.harness/active.json');
+  const status = git(project, 'status', '--porcelain', '--', stateRel(project, 'active.json'));
   const committed = status.ok && status.stdout.trim() === '';
   const upstream = git(project, 'rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}');
   let pushed = 'no upstream';
   if (upstream.ok && upstream.stdout.trim()) {
     const up = upstream.stdout.trim();
-    const last = git(project, 'log', '-1', '--format=%H', 'HEAD', '--', '.harness/active.json');
+    const last = git(project, 'log', '-1', '--format=%H', 'HEAD', '--', ...STATE_DIRS.map((d) => `${d}/active.json`));
     const sha = last.ok ? last.stdout.trim() : '';
     pushed = sha && git(project, 'merge-base', '--is-ancestor', sha, up).status === 0 ? 'pushed' : 'not pushed';
   }
@@ -144,10 +144,10 @@ const runMapOf = (listing) => Object.fromEntries(listing.map((r) => [r.id, {
   status: r.status, startedAt: r.started_at ?? null, completedAt: r.completed_at ?? null,
 }]));
 
-// The .harness/runs.jsonl entries that settle their run: a verdict, and not a paused one, with a time, or a complete
+// The runs.jsonl entries that settle their run: a verdict, and not a paused one, with a time, or a complete
 // retirement. Map run -> the last such line, as settledRunLine reads it.
 function checkedRuns(project) {
-  const file = path.join(project, '.harness/runs.jsonl');
+  const file = statePath(project, 'runs.jsonl');
   const done = new Map();
   if (!exists(file)) return done;
   for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
@@ -230,7 +230,7 @@ function staleOf(project, backlog, active) {
       out.push({ task: claim.task, branch, release: null, active: active ?? null, note: 'hb run harness-task prints the fix' });
       continue;
     }
-    const shown = git(project, 'show', `${ref}:.harness/ledger.json`);
+    const shown = showState((spec) => git(project, 'show', spec), ref, 'ledger.json');
     let release = null;
     if (shown.ok) {
       try { release = JSON.parse(shown.stdout)?.release ?? null; } catch { /* unreadable ledger */ }

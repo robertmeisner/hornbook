@@ -8,6 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { doctor, printDoctor } from '../src/doctor.mjs';
+import { statePath } from '../src/names.mjs';
 import {
   PROBES, appendHistory, createContext, probeAfterUpgrade, probeReminder, readHistory, runProbes,
 } from '../src/probe.mjs';
@@ -149,7 +150,7 @@ test('hb doctor reports each service\'s last attempt and a weekly DeepSeek remin
   appendHistory(dir, line({ probe: 'archon-cancel', service: 'archon', version: '0.13.2', result: 'changed' }));
   appendHistory(dir, line({ probe: 'jev-adjudication', service: 'jev', version: 'jev-1.14.0', result: 'refused' }));
   appendHistory(dir, line({ probe: 'deepseek-review', service: 'deepseek', version: 'deepseek-flash', time: '2026-11-01T00:00:00.000Z' }));
-  const before = fs.readFileSync(path.join(dir, '.harness/probe-history.jsonl'), 'utf8');
+  const before = fs.readFileSync(statePath(dir, 'probe-history.jsonl'), 'utf8');
   const report = doctor(dir, { now: () => new Date('2026-11-09T00:00:00.000Z') });
   assert.deepEqual(report.probes, {
     archon: { time: '2026-11-01T00:00:00.000Z', version: '0.13.2', result: 'changed' },
@@ -157,7 +158,7 @@ test('hb doctor reports each service\'s last attempt and a weekly DeepSeek remin
     deepseek: { time: '2026-11-01T00:00:00.000Z', version: 'deepseek-flash', result: 'unchanged' },
   });
   assert.match(report.probeReminder, /^probe due: the last successful DeepSeek observation was 2026-11-01/);
-  assert.equal(fs.readFileSync(path.join(dir, '.harness/probe-history.jsonl'), 'utf8'), before, 'doctor writes no history');
+  assert.equal(fs.readFileSync(statePath(dir, 'probe-history.jsonl'), 'utf8'), before, 'doctor writes no history');
   const lines = [];
   const log = console.log;
   console.log = (l = '') => lines.push(String(l));

@@ -1,4 +1,4 @@
-import { GROOM_SURFACE_PROOF_COMMAND, GROOM_SURFACE_PROOF_BOOTSTRAP } from '../src/groom-proof-command.mjs';
+import { GROOM_SURFACE_PROOF_COMMAND, GROOM_SURFACE_PROOF_BOOTSTRAP, GROOM_SURFACE_PROOF_COMMANDS, GROOM_SURFACE_PROOF_PREVIOUS_COMMAND } from '../src/groom-proof-command.mjs';
 import { builderIdentity, builderRoot } from '../src/identity.mjs';
 import { hostPath, importHost } from '../src/host.mjs';
 // A run is checked against the release it started on (its provenance.json), not the active one.
@@ -17,16 +17,20 @@ const A = 'rel-a-1.0.0';
 const B = 'rel-b-1.0.0';
 const tool = { version: 'test', bin: { [`${process.platform}-${process.arch}`]: path.basename(process.execPath) } };
 const sh = (cwd, ...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
+const optionsA = { gates: ['done'], rule: 'rule a\n', checks: 'npm test', model: { provider: 'claude', model: 'opus' } };
+const OTHER_COMMAND = `echo "groom surface proof ${'0'.repeat(64)}"`;
 let base;
 let baseline;
+let previous; // a baseline whose active release ends its groom final gate with the previous proof command (same content as A otherwise)
+let other; // the same with a command the recorder does not trust
 let n = 0;
 
-function makeRelease(id, { gates, rule, checks, model }) {
+function makeRelease(id, { gates, rule, checks, model, groomCommand = GROOM_SURFACE_PROOF_COMMAND }) {
   const dir = path.join(TEST_TMP, 'src', id);
   const files = {
     'claude/hb-x/SKILL.md': 'hb-x\n',
     'archon/harness/flow.yaml': 'flow\n',
-    'archon/harness/harness-groom/harness-groom.yaml': `  - id: final-gate\n    bash: |\n      ${GROOM_SURFACE_PROOF_COMMAND}\n`,
+    'archon/harness/harness-groom/harness-groom.yaml': `  - id: final-gate\n    bash: |\n      ${groomCommand}\n`,
     'archon/harness/.shared/checks.json': JSON.stringify({ commands: [checks] }),
     'bin/task.mjs': 'task\n',
     'rules/r/rule.md': rule,
@@ -53,7 +57,7 @@ function userSkills(copied = 'my copied\n') {
 before(() => {
   process.env.HB_HOME = path.join(TEST_TMP, 'home');
   importHost(builderRoot, builderIdentity());
-  const srcA = makeRelease(A, { gates: ['done'], rule: 'rule a\n', checks: 'npm test', model: { provider: 'claude', model: 'opus' } });
+  const srcA = makeRelease(A, optionsA);
   const srcB = makeRelease(B, { gates: ['done', 'other'], rule: 'rule b\n', checks: 'npm run all', model: { provider: 'codex', model: 'x' } });
   userSkills();
   base = path.join(TEST_TMP, 'base');
@@ -67,6 +71,21 @@ before(() => {
   sh(base, 'commit', '-qm', 'activate A');
   baseline = sh(base, 'rev-parse', 'HEAD');
   activate(base, B);
+  // Each variant is a copy of base with a release of its own installed, activated and committed as its baseline: the
+  // recorder reaches its command check only when the run's baseline ledger holds the release the run started on.
+  const variant = (id, groomCommand) => {
+    const dir = path.join(TEST_TMP, `base-${id}`);
+    fs.cpSync(base, dir, { recursive: true });
+    install(dir, makeRelease(id, { ...optionsA, groomCommand }), { activateNow: false });
+    activate(dir, id);
+    sh(dir, 'add', '-A');
+    sh(dir, 'commit', '-qm', `activate ${id}`);
+    const commit = sh(dir, 'rev-parse', 'HEAD');
+    activate(dir, B);
+    return { base: dir, baseline: commit, release: id };
+  };
+  previous = variant('rel-previous-1.0.0', GROOM_SURFACE_PROOF_PREVIOUS_COMMAND);
+  other = variant('rel-other-1.0.0', OTHER_COMMAND);
   // The stand-in Archon comes after the fixture's activations: it answers no run list, and an activation beside an
   // installed Archon asks it for the runs in progress (DH-663).
   const bin = path.join(process.env.HB_HOME, '.dev-harness/tools/archon/test', path.basename(process.execPath));
@@ -75,13 +94,14 @@ before(() => {
 });
 
 // A copy of the base project (A committed as the baseline, B active), a run worktree at the baseline and a fake Archon.
-function world({ provenance = { release: A } } = {}) {
+// `on` is a variant (see before) whose release is the committed baseline instead of A.
+function world({ on = { base, baseline, release: A }, provenance = { release: on.release } } = {}) {
   const root = path.join(TEST_TMP, `w${++n}`);
   const p = path.join(root, 'project');
-  fs.cpSync(base, p, { recursive: true });
+  fs.cpSync(on.base, p, { recursive: true });
   userSkills();
   const wt = path.join(root, 'wt');
-  sh(p, 'worktree', 'add', '-q', '--detach', wt, baseline);
+  sh(p, 'worktree', 'add', '-q', '--detach', wt, on.baseline);
   const runId = `run-${n}`;
   const artifacts = path.join(root, 'artifacts/runs', runId);
   fs.mkdirSync(artifacts, { recursive: true });
@@ -90,7 +110,7 @@ function world({ provenance = { release: A } } = {}) {
   const shim = path.join(root, 'archon.cjs');
   writeFile(shim, `if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } process.stdout.write(require('fs').readFileSync(${JSON.stringify(detailFile)}, 'utf8')); process.exit(0);`);
   const detail = {
-    working_path: wt, transcript_path: path.join(root, 'logs/run.jsonl'), checkout_baseline: { commit: baseline },
+    working_path: wt, transcript_path: path.join(root, 'logs/run.jsonl'), checkout_baseline: { commit: on.baseline },
     status: 'completed', completed_at: 'now', nodes: [done],
   };
   const verify = (change = {}, workflow = 'gated') => {
@@ -102,7 +122,7 @@ function world({ provenance = { release: A } } = {}) {
     }
   };
   const lastRun = () => JSON.parse(fs.readFileSync(path.join(p, '.harness/runs.jsonl'), 'utf8').trim().split('\n').at(-1));
-  return { root, p, wt, artifacts, verify, lastRun, runId };
+  return { root, p, wt, artifacts, verify, lastRun, runId, baseline: on.baseline, release: on.release };
 }
 
 const bound = (provider, model) => ({ nodeId: 'done', state: 'completed', execution: { binding: { provider, model: { requested: model } } } });
@@ -215,7 +235,7 @@ const digest = (s) => createHash('sha256').update(s).digest('hex');
 function groomArchive(w) {
   const root = path.join(w.root, 'workflow-source/runs', w.runId);
   const rel = 'project/.archon/workflows/harness/harness-groom/harness-groom.yaml';
-  const yaml = fs.readFileSync(path.join(releasePath(w.p, A), 'archon/harness/harness-groom/harness-groom.yaml'));
+  const yaml = fs.readFileSync(path.join(releasePath(w.p, w.release), 'archon/harness/harness-groom/harness-groom.yaml'));
   writeFile(path.join(root, rel), yaml);
   const meta = { version: 1, root, origin: w.p, captured_at: 'now', digest: digest(rel + '\0' + digest(yaml) + '\n'),
     file_count: 1, byte_count: yaml.length, source_config: { load_default_workflows: true, load_default_commands: true } };
@@ -224,17 +244,18 @@ function groomArchive(w) {
 }
 function groomNode(w, output) {
   return { nodeId: 'final-gate', state: 'completed', outputPreview: output, execution: { runId: w.runId,
-    path: 'final-gate', invocation: { checkoutStart: { kind: 'git', commit: baseline,
-      tree: sh(w.p, 'rev-parse', `${baseline}^{tree}`), worktree: { status: 'clean' } } } } };
+    path: 'final-gate', invocation: { checkoutStart: { kind: 'git', commit: w.baseline,
+      tree: sh(w.p, 'rev-parse', `${w.baseline}^{tree}`), worktree: { status: 'clean' } } } } };
 }
 
-function missingGroom() {
-  const w = world();
-  const provenance = { run: w.runId, workflow: 'harness-groom', release: A, baseline };
+function missingGroom(on) {
+  const w = world({ on });
+  const { baseline, release } = w;
+  const provenance = { run: w.runId, workflow: 'harness-groom', release, baseline };
   const provenancePath = path.join(w.artifacts, 'provenance.json');
   writeJson(provenancePath, provenance);
   const ledger = JSON.parse(sh(w.p, 'show', `${baseline}:.harness/ledger.json`));
-  const proof = { schema: 1, run: w.runId, workflow: 'harness-groom', release: A,
+  const proof = { schema: 1, run: w.runId, workflow: 'harness-groom', release,
     baseline, head: baseline, tree: sh(w.p, 'rev-parse', `${baseline}^{tree}`),
     ledgerSha256: digest(JSON.stringify(ledger)), provenanceSha256: digest(fs.readFileSync(provenancePath)) };
   const file = path.join(w.artifacts, 'groom-surface-proof.json');
@@ -252,9 +273,24 @@ test('a completed groom with a bound clean surface proof can be recorded after i
   assert.equal(r.verdict, 'passed', r.problems.join('\n'));
 });
 
+// The release hornbook-0.12.163 ended its groom final gate with this command: pinned here, because the recorder must go on
+// trusting that text however the bootstrap is built later (a change of STATE_DIRS changes the built text, not this hash).
+test('the recorder trusts the current proof command and the previous one of hornbook-0.12.163, in that order', () => {
+  assert.equal(digest(GROOM_SURFACE_PROOF_PREVIOUS_COMMAND), 'd8ecda9f186bceedd6f708616b146917c335247c16f2effeef6c17d94954ac05');
+  assert.notEqual(GROOM_SURFACE_PROOF_COMMAND, GROOM_SURFACE_PROOF_PREVIOUS_COMMAND);
+  assert.deepEqual(GROOM_SURFACE_PROOF_COMMANDS, [GROOM_SURFACE_PROOF_COMMAND, GROOM_SURFACE_PROOF_PREVIOUS_COMMAND]);
+});
+
+test('a groom started on the release with the previous proof command is recorded after its checkout disappears', () => {
+  const w = missingGroom(previous);
+  const r = w.check();
+  assert.equal(r.verdict, 'passed', r.problems.join('\n'));
+  assert.equal(w.lastRun().release, previous.release);
+});
+
 test('missing groom checkout fails closed for tampered or untrusted surface proof', () => {
-  for (const defect of ['tampered', 'wrong-run', 'wrong-tree', 'wrong-ledger', 'wrong-baseline', 'partial-path', 'wrong-provenance', 'missing-proof', 'missing-node', 'failed-node', 'bad-release']) {
-    const w = missingGroom();
+  for (const defect of ['tampered', 'wrong-run', 'wrong-tree', 'wrong-ledger', 'wrong-baseline', 'partial-path', 'wrong-provenance', 'missing-proof', 'missing-node', 'failed-node', 'bad-release', 'other-command']) {
+    const w = missingGroom(defect === 'other-command' ? other : undefined);
     const original = w.node();
     if (defect === 'tampered') fs.appendFileSync(w.file, ' ');
     if (['wrong-run', 'wrong-tree', 'wrong-ledger', 'wrong-baseline', 'partial-path'].includes(defect)) {
@@ -266,7 +302,7 @@ test('missing groom checkout fails closed for tampered or untrusted surface proo
       if (defect === 'partial-path') data.files = [];
       writeJson(w.file, data);
     }
-    if (defect === 'bad-release') fs.appendFileSync(path.join(releasePath(w.p, A), 'rules/r/rule.md'), 'tampered');
+    if (defect === 'bad-release') fs.appendFileSync(path.join(releasePath(w.p, w.release), 'rules/r/rule.md'), 'tampered');
     if (defect === 'wrong-provenance') fs.appendFileSync(path.join(w.artifacts, 'provenance.json'), ' ');
     if (defect === 'missing-proof') fs.rmSync(w.file);
     const nodes = defect === 'missing-node' ? [done] : [done, defect === 'failed-node' ? { ...w.node(), state: 'failed' } : ['tampered', 'missing-proof'].includes(defect) ? original : w.node()];
@@ -345,10 +381,18 @@ test('real final gate captures surfaces and the missing-worktree groom recorder 
   const w = world();
   const capture = captureGroom(w);
   assert.equal(capture.status, 0, capture.stderr);
+  assert.equal(capture.stderr, '');
   assert.match(capture.stdout, /^groom surface proof [0-9a-f]{64}\n$/);
   sh(w.p, 'worktree', 'remove', w.wt);
   const r = w.verify({ id: w.runId, workflow_name: 'harness-groom', metadata: groomArchive(w), nodes: [done, groomNode(w, capture.stdout.trim())] }, 'harness-groom');
   assert.equal(r.verdict, 'passed', r.problems.join('\n'));
+});
+
+test("a git failure in the bootstrap, now that its stderr is piped, still stops it with git's own message", () => {
+  const w = world();
+  const capture = captureGroom(w, { GIT_DIR: path.join(w.root, 'no-git-dir') });
+  assert.notEqual(capture.status, 0);
+  assert.match(capture.stderr, /not a git repository/);
 });
 
 test('surface capture refuses a modified or extra managed surface before writing evidence', () => {

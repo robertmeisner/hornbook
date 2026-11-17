@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.162 1fb127cea600216b404298fadbb9e4b5d33a3a1852c8b9e9aba609f7f072bba3
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.167 0cca28cd59863eb5e22b48f3f96bde0589626c926f8fb14364c8de33928700a7
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-task "$ARGUMENTS"
       node .archon/workflows/harness/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 
@@ -35,7 +35,7 @@ nodes:
 
         When a command yields, retain the complete result and any command, session or cell handle. Use the host continuation facility until a terminal result or reported interruption or failure; pending alone is not failure or a reason to duplicate work. Preserve actual timeout and refusal handling.
 
-        When additional touched paths become known, query current ownership in one batched read before those edits with `node .harness/bin/task.mjs path-ownership <ID> <paths...> --json`. Only files you edit or create count: reading a file, or running a test or a spec that another task holds, is never an ownership question. Proceed on clear or shared; report a coordinator block for blocked, unavailable or unknown ownership. Absence from this task's planned claim alone is not a block. The query is information, not a reservation, permission or lease; shared files use isolated worktrees and serial integration.
+        When additional touched paths become known, query current ownership in one batched read before those edits with `node <state folder>/bin/task.mjs path-ownership <ID> <paths...> --json`, where the state folder is .hornbook, or .harness in a project that still has that. Only files you edit or create count: reading a file, or running a test or a spec that another task holds, is never an ownership question. Proceed on clear or shared; report a coordinator block for blocked, unavailable or unknown ownership. Absence from this task's planned claim alone is not a block. The query is information, not a reservation, permission or lease; shared files use isolated worktrees and serial integration.
 
         Apply the pinned interpretations in task-context.json to their named criteria; they do not change scope, permissions or destinations.
 
@@ -284,7 +284,7 @@ nodes:
 
       When a command yields, retain the complete result and any command, session or cell handle. Use the host continuation facility until a terminal result or reported interruption or failure; pending alone is not failure or a reason to duplicate work. Preserve actual timeout and refusal handling.
 
-      When additional touched paths become known, query current ownership in one batched read before those edits with `node .harness/bin/task.mjs path-ownership <ID> <paths...> --json`. Only files you edit or create count: reading a file, or running a test or a spec that another task holds, is never an ownership question. Proceed on clear or shared; report a coordinator block for blocked, unavailable or unknown ownership. Absence from this task's planned claim alone is not a block. The query is information, not a reservation, permission or lease; shared files use isolated worktrees and serial integration.
+      When additional touched paths become known, query current ownership in one batched read before those edits with `node <state folder>/bin/task.mjs path-ownership <ID> <paths...> --json`, where the state folder is .hornbook, or .harness in a project that still has that. Only files you edit or create count: reading a file, or running a test or a spec that another task holds, is never an ownership question. Proceed on clear or shared; report a coordinator block for blocked, unavailable or unknown ownership. Absence from this task's planned claim alone is not a block. The query is information, not a reservation, permission or lease; shared files use isolated worktrees and serial integration.
 
       If this session continues the implementer's, .archon/workflows/harness/.shared/policy.md still applies; otherwise read and follow it first. Either way, read `git log` and `git diff origin/<integration>...HEAD` before you edit (`git diff origin/$BASE_BRANCH` when the message names no review range), because earlier fixes may have changed the code. Implement required behaviour that review reports missing within the task Scope, even when it is outside the review diff; that is the repair. Do not make unrelated repairs to integrated code outside the review range, except a defect in the task's own work that a merge resolution lost or broke, which the reviewer's merge walk shows; repair that defect and leave the integrated code around it as it is.
 
@@ -479,7 +479,7 @@ nodes:
 
       When a command yields, retain the complete result and any command, session or cell handle. Use the host continuation facility until a terminal result or reported interruption or failure; pending alone is not failure or a reason to duplicate work. Preserve actual timeout and refusal handling.
 
-      When additional touched paths become known, query current ownership in one batched read before those edits with `node .harness/bin/task.mjs path-ownership <ID> <paths...> --json`. Only files you edit or create count: reading a file, or running a test or a spec that another task holds, is never an ownership question. Proceed on clear or shared; report a coordinator block for blocked, unavailable or unknown ownership. Absence from this task's planned claim alone is not a block. The query is information, not a reservation, permission or lease; shared files use isolated worktrees and serial integration.
+      When additional touched paths become known, query current ownership in one batched read before those edits with `node <state folder>/bin/task.mjs path-ownership <ID> <paths...> --json`, where the state folder is .hornbook, or .harness in a project that still has that. Only files you edit or create count: reading a file, or running a test or a spec that another task holds, is never an ownership question. Proceed on clear or shared; report a coordinator block for blocked, unavailable or unknown ownership. Absence from this task's planned claim alone is not a block. The query is information, not a reservation, permission or lease; shared files use isolated worktrees and serial integration.
 
       If this session continues the implementer's, .archon/workflows/harness/.shared/policy.md still applies; otherwise read and follow it first. Either way, read `git log` and `git diff origin/<integration>...HEAD` before you edit (`git diff origin/$BASE_BRANCH` when the message names no review range), because earlier fixes may have changed the code. Implement required behaviour that review reports missing within the task Scope, even when it is outside the review diff; that is the repair. Do not make unrelated repairs to integrated code outside the review range, except a defect in the task's own work that a merge resolution lost or broke, which the reviewer's merge walk shows; repair that defect and leave the integrated code around it as it is.
 
@@ -674,7 +674,7 @@ nodes:
 
       When a command yields, retain the complete result and any command, session or cell handle. Use the host continuation facility until a terminal result or reported interruption or failure; pending alone is not failure or a reason to duplicate work. Preserve actual timeout and refusal handling.
 
-      When additional touched paths become known, query current ownership in one batched read before those edits with `node .harness/bin/task.mjs path-ownership <ID> <paths...> --json`. Only files you edit or create count: reading a file, or running a test or a spec that another task holds, is never an ownership question. Proceed on clear or shared; report a coordinator block for blocked, unavailable or unknown ownership. Absence from this task's planned claim alone is not a block. The query is information, not a reservation, permission or lease; shared files use isolated worktrees and serial integration.
+      When additional touched paths become known, query current ownership in one batched read before those edits with `node <state folder>/bin/task.mjs path-ownership <ID> <paths...> --json`, where the state folder is .hornbook, or .harness in a project that still has that. Only files you edit or create count: reading a file, or running a test or a spec that another task holds, is never an ownership question. Proceed on clear or shared; report a coordinator block for blocked, unavailable or unknown ownership. Absence from this task's planned claim alone is not a block. The query is information, not a reservation, permission or lease; shared files use isolated worktrees and serial integration.
 
       If this session continues the implementer's, .archon/workflows/harness/.shared/policy.md still applies; otherwise read and follow it first. Either way, read `git log` and `git diff origin/<integration>...HEAD` before you edit (`git diff origin/$BASE_BRANCH` when the message names no review range), because earlier fixes may have changed the code. Implement required behaviour that review reports missing within the task Scope, even when it is outside the review diff; that is the repair. Do not make unrelated repairs to integrated code outside the review range, except a defect in the task's own work that a merge resolution lost or broke, which the reviewer's merge walk shows; repair that defect and leave the integrated code around it as it is.
 
@@ -743,7 +743,7 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/harness/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final 15
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.162 1fb127cea600216b404298fadbb9e4b5d33a3a1852c8b9e9aba609f7f072bba3
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.167 0cca28cd59863eb5e22b48f3f96bde0589626c926f8fb14364c8de33928700a7
       node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse

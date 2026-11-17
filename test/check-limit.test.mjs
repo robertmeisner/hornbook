@@ -7,7 +7,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { checkLimitSeconds, loadManifest } from '../src/manifest.mjs';
 import { acquireHeavyCheck, groupGone, heavyCheckSettings, identityGone, loadAverage, lockDirectory, processStart, slotName, WAIT_LIMIT_MS } from '../components/workflows/.shared/heavy-checks.mjs';
@@ -409,7 +409,9 @@ test('SIGTERM ends the running check, releases the slot after its tree stopped, 
   const marker = path.join(p.repo, 'check.log');
   p.write('checks.json', { stop: stoppableScript(p.repo, marker) });
   const lockFile = path.join(lockDir(home), slotName(1));
-  const gate = startGate(p.repo, p.out, heavyEnv(home, 'run-a'));
+  // The release keeps the slot when it cannot confirm the stopped tree within 5 s, which a busy machine can exceed; the
+  // test lets it wait longer, so the slot is released whenever the tree does stop.
+  const gate = startGate(p.repo, p.out, heavyEnv(home, 'run-a', { HB_TEST_HEAVY_CHECK_STOP_WAIT_MS: '60000' }));
   try {
     await waitFor(() => fs.existsSync(marker) && /^started \d+$/m.test(fs.readFileSync(marker, 'utf8')), 'the check to start');
     await waitFor(() => { try { return JSON.parse(fs.readFileSync(lockFile, 'utf8')).supervisor?.pid > 0; } catch { return false; } }, 'the supervisor to be recorded');
@@ -419,6 +421,59 @@ test('SIGTERM ends the running check, releases the slot after its tree stopped, 
     assert.ok(marks(marker).stopped, fs.readFileSync(marker, 'utf8'));
     assert.deepEqual(fs.readdirSync(lockDir(home)), []);
   } finally { stop(gate.child); }
+});
+
+// The release waits in its own process without reaping, so each holder is a helper process, and the supervisor it records
+// is a child of this test, which ends and reaps it. The wait is then decided by the variable: the 5000 ms default gives
+// neither a 100 ms release that returns within 2500 ms nor a release that outlasts it and still removes the slot.
+test('HB_TEST_HEAVY_CHECK_STOP_WAIT_MS decides how long a release waits for the check tree to stop', async () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-heavy-stop-wait-'));
+  const helper = path.join(dir, 'holder.mjs');
+  fs.writeFileSync(helper, [
+    `import fs from 'node:fs';`,
+    `import { acquireHeavyCheckSync, processIdentity } from ${JSON.stringify(pathToFileURL(path.join(root, 'components/workflows/.shared/heavy-checks.mjs')).href)};`,
+    `const [pid, began] = process.argv.slice(2);`,
+    `const holder = acquireHeavyCheckSync({ project: '/work/stop-wait', run: 'stop-wait', env: process.env, log: () => {} });`,
+    `const supervised = holder.supervise(processIdentity(Number(pid)));`,
+    `const t0 = performance.now();`,
+    `fs.writeFileSync(began, '');`,
+    `const released = holder.releaseSync();`,
+    `console.log(JSON.stringify({ slot: holder.slot, supervised, released, ms: performance.now() - t0 }));`,
+  ].join('\n'));
+  const holders = [];
+  const start = (name, stopWaitMs) => {
+    const home = heavyHome(`stop-wait-${name}`);
+    const supervisor = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
+    const began = path.join(dir, `${name}-began`);
+    const env = heavyEnv(home, `run-${name}`, { HB_TEST_HEAVY_CHECK_STOP_WAIT_MS: String(stopWaitMs) });
+    const child = spawn(process.execPath, [helper, String(supervisor.pid), began], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (d) => { stdout += d; });
+    child.stderr.on('data', (d) => { stderr += d; });
+    const done = new Promise((resolve) => child.on('close', (status) => resolve({ status, stderr, ...(status === 0 && JSON.parse(stdout)) })));
+    const held = { home, supervisor, began, child, done };
+    holders.push(held);
+    return held;
+  };
+  try {
+    // 100 ms: the supervisor runs throughout, so the release gives up quickly and keeps the slot.
+    const short = start('short', 100);
+    const kept = await short.done;
+    assert.deepEqual([kept.status, kept.slot, kept.supervised, kept.released], [0, 1, true, false], kept.stderr);
+    assert.ok(kept.ms < 2500, `a release given 100 ms took ${kept.ms} ms`);
+    assert.equal(alive(short.supervisor.pid), true);
+    assert.deepEqual(fs.readdirSync(lockDir(short.home)), [slotName(1)]);
+    // 20000 ms: the supervisor ends 6 s after the release began, so the release outlasts the 5000 ms default and succeeds.
+    const long = start('long', 20000);
+    await waitFor(() => fs.existsSync(long.began), 'the long release to begin');
+    await new Promise((resolve) => setTimeout(resolve, 6000));
+    long.supervisor.kill('SIGKILL');
+    const freed = await long.done;
+    assert.deepEqual([freed.status, freed.slot, freed.supervised, freed.released], [0, 1, true, true], freed.stderr);
+    assert.ok(freed.ms > 5000, `a release given 20000 ms took ${freed.ms} ms`);
+    assert.deepEqual(fs.readdirSync(lockDir(long.home)), []);
+  } finally { for (const h of holders) { stop(h.supervisor); stop(h.child); } }
 });
 
 test("the heavy-check wait is outside the check's own time limit", async () => {

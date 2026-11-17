@@ -1,6 +1,6 @@
 {
   "name": "hornbook",
-  "version": "0.12.162",
+  "version": "0.12.167",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -35,6 +35,11 @@
     "retrospective": "always",
     "file_to": "project",
     "suggestions": "keep"
+  },
+  "components": {
+    "authoring": {
+      "enabled": true
+    }
   },
   "modelSet": "terra-haiku",
   "jev": true,

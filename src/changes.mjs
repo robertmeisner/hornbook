@@ -6,15 +6,15 @@ import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { builderIdentity, compareHb, hbId, unknownWhy } from './identity.mjs';
 import { readActive } from './project.mjs';
 import { git, readJson, sha256, userHome, writeJsonAtomic } from './util.mjs';
-import { lockPath } from './names.mjs';
+import { lockPath, showState, STATE_DIRS, statePath, stateRel } from './names.mjs';
 
 export { compareHb, compareVersions, hbId } from './identity.mjs';
 
 // --- what a release changed ---
 
-// A release's content as the project holds it: the install ledger (.harness/ledger.json, committed with the project)
+// A release's content as the project holds it: the install ledger (ledger.json in the state folder, committed with the project)
 // names every file the release installed and its hash, so what changed is read from the project and its history, not
-// from .harness/releases/, which is ignored in some projects and absent in worktrees and fresh clones.
+// from the state folder's releases/, which is ignored in some projects and absent in worktrees and fresh clones.
 
 // The generated hb-guide names its release in three header lines; they are left out, so a new release id alone is no change.
 const HEADER = /^- (Release|Lock fingerprint|Builder version): .*$/gm;
@@ -47,12 +47,12 @@ function snapshotOf(files, read) {
   return { skills, rules, prose: prose.join('\n'), policyPath, files, read };
 }
 
-// The install ledger of `release` and the commit that holds it, from the project's history of .harness/ledger.json:
+// The install ledger of `release` and the commit that holds it, from the project's history of the state folder's ledger.json:
 // one search for the commits that added or removed the release's id there (newest first), then at most a few reads.
 function ledgerAt(project, release) {
-  const log = git(project, 'log', '--format=%H', '-S', JSON.stringify(release), '--', '.harness/ledger.json');
+  const log = git(project, 'log', '--format=%H', '-S', JSON.stringify(release), '--', ...STATE_DIRS.map((d) => `${d}/ledger.json`));
   for (const commit of log.ok ? log.stdout.split('\n').filter(Boolean).slice(0, 6) : []) {
-    const shown = git(project, 'show', `${commit}:.harness/ledger.json`);
+    const shown = showState((spec) => git(project, 'show', spec), commit, 'ledger.json');
     try { const l = JSON.parse(shown.stdout); if (shown.ok && l.release === release) return { commit, files: { ...l.files, ...l.preexisting } }; } catch { /* not a ledger */ }
   }
   return null;
@@ -69,8 +69,8 @@ const diff = (a, b, same) => ({
 function compare(project, from) {
   const active = readActive(project);
   if (!active.release) throw new Error('no active release in this project; run hb apply first');
-  const ledger = readJson(path.join(project, '.harness/ledger.json'), null);
-  if (!ledger || ledger.release !== active.release) throw new Error(`the install ledger (.harness/ledger.json) does not record ${active.release}; run hb doctor`);
+  const ledger = readJson(statePath(project, 'ledger.json'), null);
+  if (!ledger || ledger.release !== active.release) throw new Error(`the install ledger (${stateRel(project, 'ledger.json')}) does not record ${active.release}; run hb doctor`);
   const now = snapshotOf({ ...ledger.files, ...ledger.preexisting }, (rel) => { try { return fs.readFileSync(path.join(project, rel), 'utf8'); } catch { return null; } });
   const before = from ? ledgerAt(project, from) : null;
   const then = before ? snapshotOf(before.files, (rel) => { const s = git(project, 'show', `${before.commit}:${rel}`); return s.ok ? s.stdout : null; }) : { skills: new Map(), rules: new Map(), prose: '', files: {}, read: () => null };
@@ -172,7 +172,7 @@ export function startChanges(project, { since = null } = {}) {
     units.push({ kind: 'workflow', path: rel, lines, summary: true, listable: b.size > 0 });
   }
   // Task commands: the usage lines the task script's help text gained or changed.
-  const TASK = '.harness/bin/task.mjs';
+  const TASK = stateRel(project, 'bin/task.mjs');
   const u = diff(usageOf(textOf(then, TASK)), usageOf(textOf(now, TASK)), (x, y) => x.join('\n') === y.join('\n'));
   if (u.added.length + u.changed.length + u.removed.length) {
     n += u.added.length + u.changed.length + u.removed.length;
@@ -309,20 +309,21 @@ export function versionsOf(project, me = thisHb()) {
 // What the active release installed into the project, part by part, and whether each part is current with this hb:
 // 'current' (built by this hb, unchanged since), 'older' (built by an older hb), 'newer than this hb', 'unknown', or
 // 'changed after activation' when a file of the part differs from what the release installed.
+const inState = (f, rel) => STATE_DIRS.some((d) => f.startsWith(`${d}/${rel}`));
 const PARTS = [
   ['hooks', (f) => /^\.claude\/skills\/[^/]+\/hooks\//.test(f)],
   ['policy', (f) => /^\.claude\/skills\/[^/]+\/policy\.md$|^\.archon\/workflows\/harness\/\.shared\/policy\.md$/.test(f)],
   ['skills and plugins for Claude Code', (f) => f.startsWith('.claude/skills/')],
   ['skills for Codex', (f) => f.startsWith('.agents/skills/')],
   ['workflows', (f) => f.startsWith('.archon/workflows/harness/')],
-  ['task script', (f) => f.startsWith('.harness/bin/')],
-  ['rules', (f) => f.startsWith('.harness/rules/')],
+  ['task script', (f) => inState(f, 'bin/')],
+  ['rules', (f) => inState(f, 'rules/')],
 ];
 export function partsOf(project, { me = thisHb(), drift = [] } = {}) {
   const active = readActive(project);
   if (!active?.release) return [];
   const base = { same: 'current', newer: 'older', older: 'newer than this hb', unknown: 'unknown' }[releaseOrder(me, active)];
-  const owned = Object.keys(readJson(path.join(project, '.harness/ledger.json'), { files: {} }).files ?? {});
+  const owned = Object.keys(readJson(statePath(project, 'ledger.json'), { files: {} }).files ?? {});
   const changed = new Set(drift.map((p) => p.replace(/^[a-z ]+: /, '')));
   const rows = PARTS.map(([part]) => ({ part, files: [] }));
   for (const f of owned) rows[PARTS.findIndex(([, has]) => has(f))]?.files.push(f);

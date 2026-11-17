@@ -670,8 +670,11 @@ const holder = (overrides = {}) => ({ host: os.hostname(), pid: DEAD_PID, starte
 
 const BOOT = '11111111-1111-1111-1111-111111111111';
 const NS = 'pid:[4026531836]';
-const ownProof = (over = {}) => ({ platform: 'linux', state: 'live', identity: `linux:${BOOT}:200`, pidNamespace: NS, ...over });
-const provenHolder = (over = {}) => holder({ identityVersion: 1, identity: `linux:${BOOT}:100`, pidNamespace: NS, ...over });
+const TIME_NS = 'time:[4026531834]';
+const ownProof = (over = {}) => ({ platform: 'linux', state: 'live', identity: `linux:${BOOT}:200`, pidNamespace: NS, timeNamespace: TIME_NS, ...over });
+const provenHolder = (over = {}) => holder({ identityVersion: 1, identity: `linux:${BOOT}:100`, pidNamespace: NS, timeNamespace: TIME_NS, ...over });
+// This process's real namespace labels, as the real reader records them; a kernel without time namespaces has no link.
+const realLink = (name) => { try { return fs.readlinkSync(`/proc/self/ns/${name}`); } catch { return name === 'time' ? 'none' : null; } };
 const safeAdvice = (result) => {
   assert.match(result.nextAction, /inspect .*hb task status .*preserve .*coordinator.*retry/);
   assert.doesNotMatch(`${result.reason} ${result.nextAction}`, /end it yourself|remove .*by hand|\brm\s|\bkill\s/i);
@@ -712,7 +715,7 @@ for (const kind of ['project', 'task']) {
     try {
       const f = fixture();
       const [, boot] = processStart(process.pid).split(':');
-      const { file } = lockAt(f, provenHolder({ pid: child.pid, identity: `linux:${boot}:1`, pidNamespace: real('/proc/self/ns/pid') }), kind);
+      const { file } = lockAt(f, provenHolder({ pid: child.pid, identity: `linux:${boot}:1`, pidNamespace: real('/proc/self/ns/pid'), timeNamespace: realLink('time') }), kind);
       fs.readlinkSync = (target, ...rest) => {
         if (String(target) === `/proc/${child.pid}/ns/pid`) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
         return real.call(fs, target, ...rest);
@@ -750,6 +753,27 @@ for (const kind of ['project', 'task']) {
       assert.deepEqual(f.calls, ['harness-task']);
     }
   });
+  // The kernel has no time namespaces on both sides: there is no boot-time offset, so the rest of the proof decides.
+  test(`${kind} lock recovers when neither side has a time namespace`, async () => {
+    for (const live of [ownProof({ timeNamespace: 'none', state: 'dead' }), ownProof({ timeNamespace: 'none' })]) {
+      const f = fixture();
+      const { file } = lockAt(f, provenHolder({ timeNamespace: 'none' }), kind);
+      const result = await deliver(f.project, 'DH-1', 'codex:worker', { ...f.deps, readLockProcess: (pid) => pid === process.pid ? ownProof({ timeNamespace: 'none' }) : live });
+      assert.equal(result.outcome, 'admission-required');
+      assert.equal(fs.existsSync(file), false);
+      assert.deepEqual(f.calls, ['harness-task']);
+    }
+  });
+  test(`${kind} lock keeps a live legacy holder, which cannot be told from a reused PID`, async () => {
+    const f = fixture();
+    const { file, text } = lockAt(f, holder({ pid: process.pid }), kind);
+    const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+    assert.equal(result.outcome, 'blocked');
+    assert.match(result.reason, new RegExp(`held by process ${process.pid} on .* for task DH-9; inspect it with hb task status DH-9 --json`));
+    safeAdvice(result);
+    assert.equal(fs.readFileSync(file, 'utf8'), text);
+    assert.deepEqual(f.calls, []);
+  });
   test(`${kind} lock preserves matching, partial, foreign and inconclusive proof`, async () => {
     const cases = [
       [provenHolder({ identity: null }), ownProof({ state: 'dead' })],
@@ -758,6 +782,14 @@ for (const kind of ['project', 'task']) {
       [provenHolder({ identityVersion: 2 }), ownProof({ state: 'dead' })],
       [provenHolder({ identityVersion: undefined }), ownProof({ state: 'dead' })],
       [provenHolder({ pidNamespace: 'pid:[999]' }), ownProof({ state: 'dead' })],
+      // The time namespace is part of the proof: missing, malformed or different never recovers, dead or alive.
+      [provenHolder({ timeNamespace: undefined }), ownProof({ state: 'dead' })],
+      [provenHolder({ timeNamespace: null }), ownProof({ state: 'dead' })],
+      [provenHolder({ timeNamespace: 'time:[0]' }), ownProof({ state: 'dead' })],
+      [provenHolder({ timeNamespace: 'time:[4026532374]' }), ownProof({ state: 'dead' })],
+      [provenHolder({ timeNamespace: 'none' }), ownProof({ state: 'dead' })],
+      [provenHolder({ timeNamespace: 'time:[4026532374]' }), ownProof()],
+      [provenHolder({ timeNamespace: undefined }), ownProof()],
       [provenHolder({ identity: 'linux:22222222-2222-2222-2222-222222222222:100' }), ownProof({ state: 'dead' })],
       [provenHolder({ host: 'another-host' }), ownProof({ state: 'dead' })],
       [provenHolder(), ownProof({ state: 'unknown' })],
@@ -836,12 +868,13 @@ test('new delivery records keep kernel proof separate from the informational tim
       assert.equal(record.identityVersion, 1);
       assert.equal(record.identity, processStart(process.pid));
       assert.equal(record.pidNamespace, fs.readlinkSync('/proc/self/ns/pid'));
+      assert.equal(record.timeNamespace, realLink('time'));
       assert.notEqual(record.started, record.identity);
     } else assert.equal(record.identityVersion, undefined);
   }
 });
 test('unreadable own Linux proof refuses before publishing either lock', async () => {
-  for (const proof of [ownProof({ identity: null }), ownProof({ pidNamespace: null }), ownProof({ identity: 'not-kernel-proof' }), ownProof({ pidNamespace: 'pid:[0]' }), ownProof({ state: 'unknown' })]) {
+  for (const proof of [ownProof({ identity: null }), ownProof({ pidNamespace: null }), ownProof({ identity: 'not-kernel-proof' }), ownProof({ pidNamespace: 'pid:[0]' }), ownProof({ timeNamespace: null }), ownProof({ timeNamespace: undefined }), ownProof({ timeNamespace: 'time:[0]' }), ownProof({ state: 'unknown' })]) {
     const f = fixture();
     const result = await deliver(f.project, 'DH-1', 'codex:worker', { ...f.deps, readLockProcess: () => proof });
     assert.equal(result.outcome, 'blocked');
@@ -849,6 +882,56 @@ test('unreadable own Linux proof refuses before publishing either lock', async (
     assert.equal(fs.existsSync(path.join(f.project, '.git/hb/delivery.lock')), false);
     assert.equal(fs.existsSync(path.join(f.project, '.git/hb/delivery-DH-1.lock')), false);
     assert.deepEqual(f.calls, []);
+  }
+});
+// Another PID namespace's /proc numbers processes differently from this process's kill(): a PID read there could name a
+// process that is not the holder, so a reader whose /proc is not its own namespace's view proves nothing.
+test('a reader whose /proc is not its own PID namespace view refuses before publishing either lock', { skip: process.platform !== 'linux' }, async () => {
+  const real = fs.readFileSync;
+  try {
+    for (const status of [`NStgid:\t${process.pid}\t${process.pid}\n`, `NStgid:\t4242\t${process.pid}\n`, `NStgid:\t${process.pid + 1}\n`, 'NStgid:\n', 'Name:\tnode\n']) {
+      fs.readFileSync = (target, ...rest) => String(target) === '/proc/self/status' ? status : real.call(fs, target, ...rest);
+      const f = fixture();
+      const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+      assert.equal(result.outcome, 'blocked', status);
+      assert.match(result.reason, /cannot establish its own process identity and namespaces/);
+      safeAdvice(result);
+      assert.equal(fs.existsSync(path.join(f.project, '.git/hb/delivery.lock')), false);
+      assert.equal(fs.existsSync(path.join(f.project, '.git/hb/delivery-DH-1.lock')), false);
+      assert.deepEqual(f.calls, []);
+    }
+  } finally { fs.readFileSync = real; }
+});
+
+// A holder in its own time namespace counts start ticks with a boot-time offset, so from outside its identity reads
+// differently and a delivery that is still running looks like a replaced process (reproduced with unshare -T --boottime).
+const timeNamespaces = process.platform === 'linux' && spawnSync('unshare', ['-Urf', '-T', 'true'], { stdio: 'ignore', timeout: 10_000, windowsHide: true }).status === 0;
+test('both locks keep a live delivery that runs in another time namespace', { skip: !timeNamespaces }, async () => {
+  const script = `import fs from 'node:fs';
+import { processStart } from ${JSON.stringify(new URL('../src/retrospect.mjs', import.meta.url).href)};
+console.log(JSON.stringify({ pid: process.pid, identity: processStart(process.pid), time: fs.readlinkSync('/proc/self/ns/time') }));
+process.stdin.resume().on('end', () => process.exit());
+setTimeout(() => process.exit(), 30000);`; // owned and bounded: ends when its stdin closes or after 30 seconds
+  const child = spawn('unshare', ['-Urf', '-T', '--boottime', '1000000', process.execPath, '--input-type=module', '-e', script], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+  const exited = new Promise((resolve) => child.once('exit', resolve));
+  try {
+    const held = JSON.parse(await new Promise((resolve) => child.stdout.once('data', resolve)));
+    assert.notEqual(held.time, realLink('time'));
+    assert.notEqual(processStart(held.pid), held.identity, 'from outside the same process reads another identity');
+    for (const kind of ['project', 'task']) {
+      const f = fixture();
+      const { file, text } = lockAt(f, provenHolder({ pid: held.pid, identity: held.identity, pidNamespace: realLink('pid'), timeNamespace: held.time }), kind);
+      const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+      assert.equal(result.outcome, 'blocked');
+      assert.match(result.reason, /another boot, PID namespace or time namespace/);
+      safeAdvice(result);
+      assert.equal(fs.readFileSync(file, 'utf8'), text);
+      assert.deepEqual(f.calls, []);
+    }
+    assert.doesNotThrow(() => process.kill(held.pid, 0), 'the delivery was not signalled');
+  } finally {
+    child.stdin.end();
+    await exited;
   }
 });
 
@@ -1164,6 +1247,25 @@ test('a known source attempt resumes without a new admission', async () => {
   assert.deepEqual(f.calls, []);
 });
 
+test('an accepted finding owed repair evidence stops delivery at VERIFY before any admission or integration (DH-883)', async () => {
+  const owed = ['F1', 'F2'].map((finding) => ({ receipt: 'receipts/DH-1/20261117T000000000Z-recheck-abcd1234.json', finding, accepted: true }));
+  const command = 'hb run harness-task --task DH-1 --as codex:worker';
+  const f = fixture({ stage: 'VERIFY', status: { open: { task: [], code: [], owed } } });
+  const admissions = [];
+  f.deps.recordAdmission = (_project, entry) => admissions.push(entry);
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  for (const e of owed) assert.ok(result.reason.includes(`${e.receipt}#${e.finding}`), result.reason);
+  assert.ok(result.reason.includes(command));
+  assert.ok(result.reason.includes('hb run harness-adjudicate --task DH-1 --subject code --as codex:worker'));
+  assert.equal(result.nextAction, command);
+  assert.deepEqual([f.calls, admissions], [[], []]);
+  // The same task with nothing owed is admitted and integrated, so the stop above is the finding's doing.
+  const clear = fixture({ stage: 'VERIFY', status: { open: { task: [], code: [], owed: [] } } });
+  assert.equal((await deliver(clear.project, 'DH-1', 'codex:worker', clear.deps)).outcome, 'acceptance-required');
+  assert.deepEqual(clear.calls, ['harness-integrate']);
+});
+
 test('a new integration also requires admission', async () => {
   const f = fixture({ stage: 'VERIFY', admission: null });
   const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
@@ -1252,7 +1354,7 @@ test('a CLI lock refusal exits nonzero and its last line names the stop and the 
 test('a CLI refusal for a running delivery exits nonzero and its last line says to wait or inspect', { skip: process.platform !== 'linux' }, () => {
   const f = cliDeliveryProject();
   // This test process is the live, owned holder whose recorded identity the CLI child reads back from /proc.
-  lockAt(f, provenHolder({ pid: process.pid, identity: processStart(process.pid), pidNamespace: fs.readlinkSync('/proc/self/ns/pid') }));
+  lockAt(f, provenHolder({ pid: process.pid, identity: processStart(process.pid), pidNamespace: fs.readlinkSync('/proc/self/ns/pid'), timeNamespace: realLink('time') }));
   const result = runCli(f, ['deliver', 'DH-1', '--as', 'codex:worker']);
   assert.equal(result.status, 1, result.stderr);
   assert.equal(JSON.parse(result.stdout).outcome, 'blocked');
@@ -1511,4 +1613,124 @@ test('acceptance packet uses the reviewed run interpretations, not a later decis
   });
   const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.deepEqual(result.packet.interpretations, pinned);
+});
+
+// DH-892: the ledger setting `admission` auto. status --json carries the setting and the limit parallel.max; the default
+// path (absent or declared) is covered by the tests above, whose expectations stay as they were.
+const AUTO = { admission: 'auto', parallelMax: 3 };
+const entriesOf = (f) => { const entries = []; f.deps.recordAdmission = (_project, entry) => entries.push(entry.admission); return entries; };
+
+test('under admission auto, one call admits the build itself, goes on to the integration and hands over the packet', async () => {
+  const f = fixture({ admission: null, status: AUTO, active: [{ id: 'other-run', status: 'running', workflow_name: 'other' }] });
+  const entries = entriesOf(f);
+  const said = [];
+  f.deps.sayAdmission = (entry) => said.push(entry);
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'acceptance-required', JSON.stringify(result));
+  assert.deepEqual(f.calls, ['harness-task', 'harness-integrate']);
+  assert.deepEqual(entries.map((e) => e.workflow), ['harness-task', 'harness-integrate']);
+  for (const e of entries) {
+    assert.match(e.basis, /^automatic/);
+    assert.match(e.basis, /active runs 1\b.*parallel\.max 3\b/);
+    assert.equal(e.activeRuns[0].id, 'other-run');
+  }
+  assert.deepEqual(said, entries, 'the line shown is the line recorded');
+  assert.equal(result.source.verdict, 'passed');
+  assert.equal(result.integration.verdict, 'passed');
+});
+
+test('under admission auto, a typed --admission wins for the first new launch only; the integration after a build is admitted by the count', async () => {
+  const f = fixture({ admission: 'typed instruction and capacity', status: AUTO, active: [{ id: 'other-run', status: 'running', workflow_name: 'other' }] });
+  const entries = entriesOf(f);
+  assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'acceptance-required');
+  assert.deepEqual(entries.map((e) => [e.workflow, e.basis.startsWith('automatic')]), [['harness-task', false], ['harness-integrate', true]]);
+  assert.equal(entries[0].basis, 'typed instruction and capacity');
+  assert.match(entries[1].basis, /active runs 1\b.*parallel\.max 3\b/);
+});
+
+test('under admission auto, the build\'s typed text does not admit an integration that finds the limit reached', async () => {
+  const f = fixture({ admission: '0 active of 1, room for the build', status: { admission: 'auto', parallelMax: 1 } });
+  const entries = entriesOf(f);
+  f.deps.runs = () => { const runs = f.calls.length ? [{ id: 'started-meanwhile', status: 'running', workflow_name: 'other' }] : []; return { runs, total: runs.length }; };
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /1 runs are active and parallel\.max is 1/);
+  assert.deepEqual(result.activeRuns.map((r) => r.id), ['started-meanwhile']);
+  assert.equal(result.source.verdict, 'passed');
+  assert.deepEqual([f.calls, entries.map((e) => e.workflow)], [['harness-task'], ['harness-task']]);
+});
+
+test('under admission auto, a typed --admission admits the integration when a resumed source used none', async () => {
+  const f = fixture({ admission: 'typed for the integration', status: AUTO,
+    deliveryRuns: [{ run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }],
+    resume: { run: 'run-8', verdict: 'passed', recorded: { delivery: { outcome: 'pushed' } } } });
+  const entries = entriesOf(f);
+  assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'acceptance-required');
+  assert.deepEqual(entries.map((e) => [e.workflow, e.basis]), [['harness-integrate', 'typed for the integration']]);
+});
+
+test('under admission auto, a source that was resumed or continued is followed by the integration too', async () => {
+  const run = { run: 'run-8', verdict: 'passed', recorded: { delivery: { outcome: 'pushed' } } };
+  const proof = [{ run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }];
+  const resumed = fixture({ admission: null, status: AUTO, deliveryRuns: proof, resume: run });
+  assert.equal((await deliver(resumed.project, 'DH-1', 'codex:worker', resumed.deps)).outcome, 'acceptance-required');
+  assert.deepEqual([resumed.resumed, resumed.calls], [['run-8'], ['harness-integrate']]);
+
+  const continued = fixture({ stage: 'REVIEW', admission: null, status: AUTO, deliveryRuns: proof, resume: run });
+  continued.deps.continuation = () => ({ action: 'resume', run: 'run-8', reason: 'all exact items answered' });
+  continued.deps.continueRun = async (_project, opts) => ({ started: { run: opts.runId } });
+  const result = await deliver(continued.project, 'DH-1', 'codex:worker', continued.deps);
+  assert.equal(result.outcome, 'acceptance-required', JSON.stringify(result));
+  assert.deepEqual([continued.resumed, continued.calls], [['run-8'], ['harness-integrate']]);
+
+  const review = fixture({ stage: 'REVIEW', admission: null, status: { ...reviewStatus(), ...AUTO }, deliveryRuns: proof, resume: run });
+  const reviewed = await deliver(review.project, 'DH-1', 'codex:worker', review.deps);
+  assert.equal(reviewed.outcome, 'acceptance-required', JSON.stringify(reviewed));
+  assert.deepEqual([review.resumed, review.calls], [['run-8'], ['harness-integrate']]);
+});
+
+test('under admission auto, a source that did not reach VERIFY or is still running is still a stop', async () => {
+  const failed = fixture({ admission: null, status: AUTO, sourceVerdict: 'failed' });
+  assert.equal((await deliver(failed.project, 'DH-1', 'codex:worker', failed.deps)).outcome, 'blocked');
+  assert.deepEqual(failed.calls, ['harness-task']);
+  const waiting = fixture({ admission: null, status: AUTO, deliveryRuns: [{ run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }],
+    resume: { run: 'run-8', verdict: 'running', status: 'running' } });
+  assert.equal((await deliver(waiting.project, 'DH-1', 'codex:worker', waiting.deps)).outcome, 'blocked');
+  assert.deepEqual(waiting.calls, []);
+});
+
+test('under admission auto, as many active runs as parallel.max launch nothing and name the runs and the limit', async () => {
+  const active = [{ id: 'run-a', status: 'running', workflow_name: 'other' }, { id: 'run-b', status: 'paused', workflow_name: 'other' }];
+  for (const stage of ['IMPLEMENTING', 'VERIFY']) for (const parallelMax of [2, 1]) {
+    const f = fixture({ stage, admission: null, active, status: { admission: 'auto', parallelMax } });
+    const entries = entriesOf(f);
+    const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+    assert.equal(result.outcome, 'blocked', `${stage} ${parallelMax}`);
+    assert.match(result.reason, /needs --admission/);
+    assert.match(result.reason, new RegExp(`2 runs are active and parallel\\.max is ${parallelMax}`));
+    assert.deepEqual(result.activeRuns.map((r) => r.id), ['run-a', 'run-b']);
+    assert.deepEqual([f.calls, entries], [[], []]);
+  }
+});
+
+test('under admission auto, the integration is refused when the build filled the limit, and the rerun resumes at VERIFY', async () => {
+  const f = fixture({ admission: null, status: { admission: 'auto', parallelMax: 1 } });
+  f.deps.runs = () => { const runs = f.calls.length ? [{ id: 'manual', status: 'running', workflow_name: 'other' }] : []; return { runs, total: runs.length }; };
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /1 runs are active and parallel\.max is 1/);
+  assert.equal(result.source.verdict, 'passed');
+  assert.deepEqual(f.calls, ['harness-task']);
+  f.deps.runs = () => ({ runs: [], total: 0 });
+  assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'acceptance-required');
+  assert.deepEqual(f.calls, ['harness-task', 'harness-integrate']);
+});
+
+test('an absent, declared or unreadable admission setting keeps the second launch behind a typed admission', async () => {
+  for (const status of [{}, { admission: 'declared', parallelMax: 3 }, { admission: 'automatic', parallelMax: 3 }]) {
+    const f = fixture({ status });
+    const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+    assert.equal(result.outcome, 'admission-required', JSON.stringify(status));
+    assert.deepEqual(f.calls, ['harness-task']);
+  }
 });

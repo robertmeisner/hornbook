@@ -11,6 +11,7 @@ import { verifyRun } from '../src/archon.mjs';
 import { activate, install, readActive, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
 import { latestStable, resolveComponent } from '../src/resolve.mjs';
 import { hashFile, readJson, writeFile, writeJson } from '../src/util.mjs';
+import { statePath } from '../src/names.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
@@ -187,15 +188,18 @@ test('install preserves user content, is idempotent, and uninstall removes only 
   assert.ok(toml.indexOf('developer_instructions') < toml.indexOf('[profiles.a]'));
   assert.deepEqual(verify(p), []);
 
-  const ledger = fs.readFileSync(path.join(p, '.harness/ledger.json'), 'utf8');
+  const ledger = fs.readFileSync(statePath(p, 'ledger.json'), 'utf8');
   assert.equal(install(p, rel).noop, true);
-  assert.equal(fs.readFileSync(path.join(p, '.harness/ledger.json'), 'utf8'), ledger);
+  assert.equal(fs.readFileSync(statePath(p, 'ledger.json'), 'utf8'), ledger);
 
   const res = uninstall(p);
   assert.deepEqual(res.kept, []);
   assert.deepEqual(snapshot(p, USER_FILES), original);
   assert.equal(fs.readFileSync(path.join(p, '.codex/config.toml'), 'utf8'), 'model = "x"\n\n[profiles.a]\nb = 1\n');
-  assert.equal(fs.existsSync(path.join(p, '.harness')), false);
+  assert.equal(fs.existsSync(statePath(p, 'ledger.json')), false);
+  assert.equal(fs.existsSync(statePath(p, 'active.json')), false);
+  assert.ok(fs.existsSync(statePath(p, 'releases')), 'the saved releases stay');
+  assert.ok(fs.existsSync(statePath(p, '.gitignore')), 'git ignores what stays');
   assert.equal(fs.existsSync(path.join(p, '.archon')), false);
   assert.equal(fs.existsSync(path.join(p, '.agents')), false);
 });
@@ -381,9 +385,9 @@ test('installed harness ignores retained task context snapshots', async () => {
   const p = userProject();
   install(p, rel);
   sh(p, 'init', '-q');
-  const file = path.join(p, '.harness/task-context/packet.json');
+  const file = statePath(p, 'task-context/packet.json');
   writeFile(file, '{"retained":true}\n');
-  assert.equal(sh(p, 'check-ignore', '.harness/task-context/packet.json').trim(), '.harness/task-context/packet.json');
+  assert.equal(sh(p, 'check-ignore', '.hornbook/task-context/packet.json').trim(), '.hornbook/task-context/packet.json');
   assert.equal(fs.readFileSync(file, 'utf8'), '{"retained":true}\n');
 });
 
@@ -394,21 +398,21 @@ test('clone sync preserves tracked state and local ownership', async () => {
     fs.rmSync(path.join(p, '.codex/config.toml'));
     install(p, rel);
     if (mode === 'legacy-ignore') {
-      const ignore = path.join(p, '.harness/.gitignore');
+      const ignore = statePath(p, '.gitignore');
       fs.writeFileSync(ignore, fs.readFileSync(ignore, 'utf8').replace('local.json\n', ''));
     }
     const config = path.join(p, '.codex/config.toml');
     if (mode === 'absent') fs.rmSync(config);
     if (mode === 'conflict') writeFile(config, 'model = "other"\n');
-    if (mode !== 'becomes-tracked') fs.rmSync(path.join(p, '.harness/local.json'));
+    if (mode !== 'becomes-tracked') fs.rmSync(statePath(p, 'local.json'));
     sh(p, 'init', '-q');
     sh(p, 'config', 'user.email', 't@t');
     sh(p, 'config', 'user.name', 't');
     sh(p, 'add', '-A');
     sh(p, 'commit', '-qm', 'fixture');
     const tracked = mode === 'absent' ? null : fs.readFileSync(config, 'utf8');
-    const state = snapshot(p, ['.harness/ledger.json', '.harness/active.json', '.harness/.gitignore']);
-    assert.equal(readJson(path.join(p, '.harness/ledger.json')).entries, undefined);
+    const state = snapshot(p, ['.hornbook/ledger.json', '.hornbook/active.json', '.hornbook/.gitignore']);
+    assert.equal(readJson(statePath(p, 'ledger.json')).entries, undefined);
     for (let i = 0; i < 2; i++) {
       const result = syncLocal(p);
       if (mode === 'conflict') assert.match(result.skipped.join(), /tracked/);
@@ -428,9 +432,9 @@ test('activation and uninstall tolerate missing local state', async () => {
   const { dir: rel } = await buildRelease(builderProject());
   const p = userProject();
   const { id } = install(p, rel);
-  fs.rmSync(path.join(p, '.harness/local.json'));
+  fs.rmSync(statePath(p, 'local.json'));
   activate(p, id);
-  fs.rmSync(path.join(p, '.harness/local.json'));
+  fs.rmSync(statePath(p, 'local.json'));
   assert.doesNotThrow(() => uninstall(p));
 });
 
@@ -455,13 +459,13 @@ test('regression: changed source constraint is resolved again', async () => {
 
 test('regression: activation rejects modified release', async () => {
   const b = builderProject(); const rel = await buildRelease(b); const p = userProject(); install(p, rel.dir, { activateNow: false });
-  writeFile(path.join(p, '.harness/releases', rel.id, 'policy.md'), 'tampered');
+  writeFile(statePath(p, 'releases', rel.id, 'policy.md'), 'tampered');
   assert.throws(() => activate(p, rel.id), /content/);
 });
 
 test('missing release is rebuilt only when its content matches active state', async () => {
   const b = builderProject(); const rel = await buildRelease(b); install(b, rel.dir);
-  const dest = path.join(b, '.harness/releases', rel.id);
+  const dest = statePath(b, 'releases', rel.id);
   fs.rmSync(dest, { recursive: true });
   assert.equal(await recoverRelease(b), true);
   assert.equal(readJson(path.join(dest, 'release.json')).content, readActive(b).content);
@@ -511,7 +515,7 @@ test('tool source constraint changes resolve a new pin', async () => {
 
 test('each CLI entry recovers a missing release and doctor reports failure', async () => {
   const b = builderProject(); const rel = await buildRelease(b); install(b, rel.dir);
-  const dest = path.join(b, '.harness/releases', rel.id);
+  const dest = statePath(b, 'releases', rel.id);
   const cli = path.join(repoRoot, 'bin/hb.mjs');
   for (const cmd of ['sync', 'tools', 'doctor', 'run']) {
     fs.rmSync(dest, { recursive: true, force: true });
@@ -539,9 +543,9 @@ test('host run verification blocks undeclared gates and nested stray files', () 
   const wt = path.join(tmp, `worktree-${++n}`);
   fs.mkdirSync(wt, { recursive: true });
   const release = { id: 'test', gates: { gated: ['done'] }, tools: { archon: { version: 'test', bin: { [`${process.platform}-${process.arch}`]: path.basename(process.execPath) } } } };
-  writeJson(path.join(p, '.harness/active.json'), { release: 'test' });
-  writeJson(path.join(p, '.harness/releases/test/release.json'), release);
-  writeJson(path.join(p, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
+  writeJson(statePath(p, 'active.json'), { release: 'test' });
+  writeJson(statePath(p, 'releases/test/release.json'), release);
+  writeJson(statePath(p, 'ledger.json'), { files: {}, preexisting: {}, reused: {} });
   const tool = path.join(process.env.HB_HOME, '.dev-harness/tools/archon/test', path.basename(process.execPath));
   fs.mkdirSync(path.dirname(tool), { recursive: true });
   fs.copyFileSync(process.execPath, tool);
@@ -557,7 +561,7 @@ test('host run verification blocks undeclared gates and nested stray files', () 
     const stray = verifyRun(p, 'two', 'gated');
     assert.equal(stray.verdict, 'blocked');
     assert.match(stray.problems.join('\n'), /node_modules\/stray/);
-    const ledgerPath = path.join(p, '.harness/ledger.json');
+    const ledgerPath = statePath(p, 'ledger.json');
     const ledger = readJson(ledgerPath);
     ledger.reused['agents:missing-skill'] = 'expected';
     writeJson(ledgerPath, ledger);
@@ -571,18 +575,18 @@ test('host run verification blocks undeclared gates and nested stray files', () 
 
 test('workflow gate detects unledgered nested files and tolerates absent Claude skills', () => {
   const p = path.join(tmp, `codex-gate-${++n}`);
-  writeJson(path.join(p, '.harness/ledger.json'), { release: 'test', files: {}, preexisting: {} });
+  writeJson(statePath(p, 'ledger.json'), { release: 'test', files: {}, preexisting: {} });
   const gate = components('workflows/.shared/gate.mjs');
   const emptyDigest = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
   const invoke = () => spawnSync(process.execPath, [gate, 'verify', 'test', emptyDigest], { cwd: p, encoding: 'utf8', windowsHide: true });
   assert.equal(invoke().status, 0);
   const skill = '.agents/skills/owned/SKILL.md';
   writeFile(path.join(p, skill), 'owned');
-  writeJson(path.join(p, '.harness/ledger.json'), { release: 'test', files: { [skill]: hashFile(path.join(p, skill)) }, preexisting: {} });
+  writeJson(statePath(p, 'ledger.json'), { release: 'test', files: { [skill]: hashFile(path.join(p, skill)) }, preexisting: {} });
   writeFile(path.join(p, '.agents/skills/owned/nested/stray'), 'stray');
   assert.match(invoke().stderr, /owned\/nested\/stray/);
   fs.rmSync(path.join(p, '.agents/skills/owned'), { recursive: true });
-  writeJson(path.join(p, '.harness/ledger.json'), { release: 'test', files: {}, preexisting: {} });
+  writeJson(statePath(p, 'ledger.json'), { release: 'test', files: {}, preexisting: {} });
   writeFile(path.join(p, '.archon/workflows/harness/node_modules/stray'), 'stray');
   const result = invoke();
   assert.notEqual(result.status, 0);
@@ -601,9 +605,9 @@ test('codex-only doctor handles absent Claude skills and reports workflow exerci
   const p = path.join(tmp, `codex-doctor-${++n}`);
   fs.mkdirSync(p, { recursive: true });
   const release = { id: 'test', components: { ds: { kind: 'plugin', enabled: true, version: '1' }, ponytail: { kind: 'skills', enabled: true, version: '1' } }, plugins: [], skills: {}, tools: {} };
-  writeJson(path.join(p, '.harness/active.json'), { release: 'test' });
-  writeJson(path.join(p, '.harness/releases/test/release.json'), release);
-  writeFile(path.join(p, '.harness/runs.jsonl'), JSON.stringify({ release: 'test', verdict: 'passed', workflow: 'harness-task' }) + '\n');
+  writeJson(statePath(p, 'active.json'), { release: 'test' });
+  writeJson(statePath(p, 'releases/test/release.json'), release);
+  writeFile(statePath(p, 'runs.jsonl'), JSON.stringify({ release: 'test', verdict: 'passed', workflow: 'harness-task' }) + '\n');
   const report = doctor(p);
   assert.ok(report.warnings.includes('set checks in hornbook.json'));
   assert.equal(report.components.find((c) => c.id === 'ds').exercised, 'workflow (codex)');
@@ -616,7 +620,7 @@ test('preexisting matching files remain unowned and survive uninstall', async ()
   const name = '.claude/skills/hb-core/hooks/hooks.json';
   writeFile(path.join(p, name), fs.readFileSync(path.join(rel, 'claude/hb-core/hooks/hooks.json')));
   install(p, rel);
-  assert.ok(readJson(path.join(p, '.harness/ledger.json')).preexisting[name]);
+  assert.ok(readJson(statePath(p, 'ledger.json')).preexisting[name]);
   activate(p, id);
   uninstall(p);
   assert.ok(fs.existsSync(path.join(p, name)));
@@ -634,7 +638,7 @@ test('pending writes survive repeated interrupted retries and uninstall', async 
       assert.throws(() => activate(p, id), /interrupted/);
     }
   } finally { fs.copyFileSync = copy; }
-  const pending = readJson(path.join(p, '.harness/pending.json'));
+  const pending = readJson(statePath(p, 'pending.json'));
   const names = Object.keys(pending.files).filter((name) => fs.existsSync(path.join(p, name)));
   assert.ok(names.length >= 2);
   uninstall(p);
@@ -656,11 +660,11 @@ test('exclude ownership survives missing local state', async () => {
   const exclude = path.join(p, '.git/info/exclude');
   fs.appendFileSync(exclude, '\n.codex/config.toml\n');
   install(p, rel);
-  fs.rmSync(path.join(p, '.harness/local.json'));
+  fs.rmSync(statePath(p, 'local.json'));
   uninstall(p);
   const text = fs.readFileSync(exclude, 'utf8');
   assert.match(text, /^\.codex\/config\.toml$/m);
-  assert.doesNotMatch(text, /\*\*\/\.harness\/local\.json/);
+  assert.doesNotMatch(text, /\*\*\/\.hornbook\/local\.json/);
 });
 
 test('activation preserves malformed hooks and reports the skip', async () => {
@@ -700,13 +704,14 @@ test('uninstall finishes and keeps a wrong-shape hooks file with a recorded hook
   for (const content of ['null', '{"hooks":{"PreToolUse":{}}}']) {
     const p = userProject();
     install(p, dir);
-    const local = path.join(p, '.harness/local.json');
+    const local = statePath(p, 'local.json');
     const recorded = readJson(local);
     recorded.entries.push({ file: '.codex/hooks.json', kind: 'codex-hook', command: 'old', created: false });
     writeJson(local, recorded);
     writeFile(path.join(p, '.codex/hooks.json'), content);
     assert.deepEqual(uninstall(p).kept, ['.codex/hooks.json']);
-    assert.equal(fs.existsSync(path.join(p, '.harness')), false);
+    assert.equal(fs.existsSync(statePath(p, 'local.json')), false);
+    assert.ok(fs.existsSync(statePath(p, 'releases')), 'the saved releases stay');
     assert.equal(fs.readFileSync(path.join(p, '.codex/hooks.json'), 'utf8'), content);
   }
 });
@@ -727,7 +732,7 @@ test('a recorded hook survives a malformed hooks file until it can be removed', 
   const p = userProject();
   install(p, dir);
   const file = path.join(p, '.codex/hooks.json');
-  const local = path.join(p, '.harness/local.json');
+  const local = statePath(p, 'local.json');
   const recorded = readJson(local);
   recorded.entries.push({ file: '.codex/hooks.json', kind: 'codex-hook', command: 'old', created: false });
   writeJson(local, recorded);
@@ -747,7 +752,7 @@ test('malformed hook entries are skipped with an existing recorded hook', async 
     const { id } = install(p, dir);
     const file = path.join(p, '.codex/hooks.json');
     writeFile(file, content);
-    const local = path.join(p, '.harness/local.json');
+    const local = statePath(p, 'local.json');
     const recorded = readJson(local);
     recorded.entries.push({ file: '.codex/hooks.json', kind: 'codex-hook', command: 'old', created: false });
     writeJson(local, recorded);
@@ -763,7 +768,7 @@ test('uninstall counts pending-only files', () => {
   const file = '.agents/skills/a/SKILL.md';
   writeFile(path.join(p, file), 'pending');
   const hash = hashFile(path.join(p, file));
-  writeJson(path.join(p, '.harness/pending.json'), { files: { [file]: [hash] } });
+  writeJson(statePath(p, 'pending.json'), { files: { [file]: [hash] } });
   assert.equal(uninstall(p).removed, 1);
 });
 
@@ -829,7 +834,7 @@ test('own release prepares one version and remains current after its inputs are 
   assert.equal(failed.release, 'hornbook-1.2.4');
   assert.equal(readActive(own).release, 'hornbook-1.2.3');
   assert.deepEqual(snapshot(own, Object.keys(before)), before);
-  const candidate = readJson(path.join(own, '.harness/build/hornbook-1.2.4/release.json'));
+  const candidate = readJson(statePath(own, 'build/hornbook-1.2.4/release.json'));
   assert.equal(candidate.builder.version, '1.2.4');
   const updated = await upgrade(own, { locked: true, bump: 'patch', validate: () => ({ ok: true, results: [] }) });
   assert.equal(updated.activated, true);

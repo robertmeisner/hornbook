@@ -64,7 +64,7 @@ test('the drafting guidance asks no implementer push and states the publish rule
 
 // Each document covers the start-commit count, the start-commit binding, the claimed-task publish rule, the no-task rule
 // and the retry; none says the commits check counts since origin's task branch.
-const DOCS = ['docs/readme-reference.md', 'docs/guide.md', 'docs/workflows.md', 'docs/capabilities.md', 'components/delivery/skills/hb-archon/examples.md'];
+const DOCS = ['docs/readme-reference.md', 'docs/guide.md', 'docs/workflows.md', 'docs/capabilities.md', 'components/authoring/hb-archon/examples.md'];
 const REQUIRED = [
   ['the start-commit count', 'since the run started'],
   ['the start commit in provenance.json', 'provenance.json'],

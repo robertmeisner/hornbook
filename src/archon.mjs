@@ -1478,7 +1478,7 @@ export function settleFailedLaunch(project, launch, workflow, error) {
   } catch { /* preserve the original error */ }
 }
 
-export async function runWorkflow(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, signals = process, queryTimeout = 180000, pollMs = 15000, lock } = {}) {
+export async function runWorkflow(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, signals = process, queryTimeout = 180000, pollMs = 15000, lock, onNamed } = {}) {
   const prep = prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout });
   if (prep.noWork) return prep.noWork;
   const { bin, plain, env, gitConfig, limits, dayBefore, where, before, ledgerBefore, launch } = prep;
@@ -1494,6 +1494,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   const log = statePath(project, `last-run-${process.pid}.log`);
   let runId = null;
   let bindingError = null;
+  let namedError = null;
   let stop = null;
   let limited = null;
   let poller;
@@ -1509,6 +1510,9 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     else if (task && !launch) writeDeliveryLine(project, { run: id, workflow, task, ...folder });
     else if (folder) writeDeliveryLine(project, { run: id, workflow, ...folder });
   };
+  // Called once, with the run's id, when the run is named (by the output, else by the run list after the process ended). An
+  // error it throws is kept like bindingError and rethrown when the run ends, never raised inside the stream handler.
+  const named = (id) => { try { onNamed?.(id); } catch (e) { namedError ??= e; } };
   try {
     code = await new Promise((resolve, reject) => {
       const child = spawn(bin, ['workflow', 'run', workflow, ...where, prep.message], { cwd: project, env: { ...env, GIT_CONFIG_GLOBAL: gitConfig }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: DETACHED });
@@ -1523,6 +1527,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
           if (launch) { try { bindLaunch(project, launch, runId); } catch (e) { bindingError = e; } }
           // The folder is recorded at launch, on the line that names the run; a run that gets no other line gets its own.
           writeFoundRunLine(runId);
+          named(runId);
           console.error(`hb: run ${runId} started`);
         }
         for (const line of d.toString().split('\n')) if (/^\[[\w-]+\] (Started|Completed|Failed|Skipped)/.test(line)) console.log(line);
@@ -1590,7 +1595,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     clearInterval(poller);
     for (const s of STOP_SIGNALS) if (handlers[s]) signals.off(s, handlers[s]);
   }
-  if (bindingError) throw bindingError;
+  if (bindingError ?? namedError) throw bindingError ?? namedError;
   if (stop) {
     const { signal } = stop;
     if (launch) cancelLaunch(project, launch, stop.id);
@@ -1598,8 +1603,9 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   }
   const candidates = archonJson(project, ['workflow', 'runs']).runs.filter((r) => !before.has(r.id) && r.workflow_name === workflow && (!(launch || prep.deliveryLaunch) || String(r.user_message ?? '').trim() === message));
   const id = runId ?? (candidates.length === 1 ? candidates[0].id : null);
-  if (!runId && id) writeFoundRunLine(id);
+  if (!runId && id) { writeFoundRunLine(id); named(id); }
   if (launch) settleLaunch(project, launch, id, candidates.length);
+  if (namedError) throw namedError;
   if (!id) throw new Error(`cannot tell which run this was (${candidates.length} new runs); see ${log}`);
   await settle(project, id);
   if (launch) {

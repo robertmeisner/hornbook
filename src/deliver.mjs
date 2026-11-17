@@ -158,7 +158,8 @@ export async function deliver(project, id, actor, {
   };
   // Two locks (DH-693). The task's own lock is held for the whole delivery, so one task is never delivered twice at
   // once. The project-wide lock is held only for the steps that cannot run side by side (reading the state, admission,
-  // integration into the shared target) and is released while the task's build runs in its own worktree.
+  // integration into the shared target) and, for a new build, until Archon has named its run; it is released while the
+  // build runs in its own worktree.
   const taskLock = path.join(common, 'hb', `delivery-${id.replace(/[^\w.-]/g, '_')}.lock`);
   const own = acquireDeliveryLock(taskLock, id, actor, lockBody, { current, readProcess: readLockProcess });
   if (own.blocked) return own.blocked;
@@ -395,8 +396,8 @@ export async function deliver(project, id, actor, {
       } else {
         const denied = admit('harness-task', state);
         if (denied) return denied;
-        building();
-        source = await launch(project, 'harness-task', '', { task: id, actor });
+        // The lock stays held through the launch until Archon names the run, so another delivery's count sees it.
+        source = await launch(project, 'harness-task', '', { task: id, actor, onNamed: building });
       }
       state = read();
       if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) && state.status.open?.code?.length) return stop(`findings need coordinator adjudication; run hb run harness-adjudicate --task ${id} --subject code --as ${actor}`, state, { source });

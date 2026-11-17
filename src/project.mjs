@@ -7,7 +7,7 @@ import { LICENCE_MANIFEST, isLicenceFile } from './licences.mjs';
 import { toolInstalled, toolPath } from './tools.mjs';
 import { HARNESS_GITIGNORE, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson } from './util.mjs';
 import { builderIdentity, builderRoot, compareHb, hbId } from './identity.mjs';
-import { RELEASE_LOCK, STATE_DIRS, stateName, statePath, stateRel } from './names.mjs';
+import { RELEASE_LOCK, stateName, statePath, stateRel } from './names.mjs';
 
 // The hb that activates: version, code fingerprint, commit and source; null when it cannot be told (a copy without
 // package.json).
@@ -30,13 +30,14 @@ export const releasePath = (p, id) => path.join(releasesDir(p), id);
 const SHELL_SAFE = /^[A-Za-z0-9_./@+=,:-]+$/;
 export const shellArg = (arg) => (SHELL_SAFE.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`);
 
-// The ledger-named files under the state folder and .archon/ that a Git tree (a commit, or the index as ':0') lacks, sorted.
-// A run executes these, so a worktree cut from a tree without one fails late (DH-829). An unreadable ref lacks nothing.
+// The files the active ledger names, wherever the release put them (state folder, .archon/, .claude/skills/, .agents/skills/),
+// that a Git tree (a commit, or the index as ':0') lacks, sorted. The workflow gate checks every ledger file, and a run executes
+// these, so a worktree cut from a tree without one fails late (DH-829, DH-898). Presence only; an unreadable ref lacks nothing.
 export function missingFromTree(project, ref) {
   const tree = git(project, 'ls-tree', '-r', '--name-only', '-z', ref);
   if (!tree.ok) return [];
   const have = new Set(tree.stdout.split('\0'));
-  return Object.keys(readLedger(project).files ?? {}).filter((rel) => [...STATE_DIRS, '.archon'].some((d) => rel.startsWith(`${d}/`)) && !have.has(rel)).sort();
+  return Object.keys(readLedger(project).files ?? {}).filter((rel) => !have.has(rel)).sort();
 }
 
 // The names the person sees (ten at most, then the count) and the one command that stages them all, forced because a

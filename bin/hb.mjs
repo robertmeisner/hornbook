@@ -61,7 +61,7 @@ const USAGE = `hb <command> [--project dir] [--help]
   --ignore-unreadable-runs              activating commands: go on when Archon cannot list runs
   uninstall [--remove-records]          remove harness-owned content; the run records stay
     removes the files hb installed and its state files (ledger, active, pending, local, ui and providers .json)
-    and keeps every other file under .harness/ (or .hornbook/): runs.jsonl, last-run*.log, releases/, build/,
+    and keeps every other file under ${STATE_DIRS[0]}/ (${STATE_DIRS[1]}/ in a project on the old name): runs.jsonl, last-run*.log, releases/, build/,
     replaced/ and the rest. hb itself deletes no run log or Archon artifact, apart from a saved release no run
     used, which hb apply rebuilds. --remove-records removes the kept records too; refused inside a workflow run
   doctor [--json]                       report components, drift and blockers

@@ -207,6 +207,12 @@ function newReceipt(type, taskId, fields, actor, role, at = new Date().toISOStri
   return [`receipts/${taskId === '*' ? '_global' : taskId}/${stamp(at)}-${type}-${sha256(text).slice(0, 8)}.json`, text];
 }
 
+// Whether origin's task branch or its integration branch holds `head`; a lane candidate dropped before it landed is held by neither.
+function originHolds(model, id, head) {
+  const integration = task(model, id).meta.integration || model.hb?.integration || 'main';
+  return [`hb/task/${id}`, integration].some((b) => { const tip = model.refs.get(`refs/remotes/origin/${b}`); return tip && git(call.project, ['merge-base', '--is-ancestor', head, tip], { allowFail: true }).ok; });
+}
+
 // Whether `head` proves a repair of a finding raised at `source`: a strict descendant of it. A lane candidate that never
 // reached origin (a merge of the lane base and the task's reviewed head, left only in the local object store by `hb lane drop`)
 // has no descendant, so its finding is repaired by a proper descendant of the merge's second parent, the reviewed head that
@@ -216,8 +222,7 @@ function repairsFrom(model, id, source, head) {
   if (ancestor(source, head)) return true;
   const parents = git(call.project, ['log', '-1', '--format=%P', source], { allowFail: true }).out.split(' ').filter(Boolean);
   const origin = (branch) => model.refs.get(`refs/remotes/origin/${branch}`);
-  const integration = task(model, id).meta.integration || model.hb?.integration || 'main';
-  if (parents.length !== 2 || [`hb/task/${id}`, integration].some((b) => origin(b) && ancestor(source, origin(b)))) return false;
+  if (parents.length !== 2 || originHolds(model, id, source)) return false;
   const reviewed = parents[1];
   return head !== reviewed && !!origin(`hb/task/${id}`) && ancestor(reviewed, origin(`hb/task/${id}`)) && ancestor(reviewed, head);
 }
@@ -263,7 +268,8 @@ function attestCoverage(model, id, fields, actor, earlier = [], type, dropped) {
     // At the finding's own head only record evidence proves a repair (DH-884); any other head needs a proven descendant.
     const sameHead = source.head === head;
     const accepted = sameHead && valid.filter((r) => r.type === 'adjudication' && r.subject === 'code').flatMap((a) => (a.dispositions ?? []).filter((d) => d.receipt === source.file && d.finding === c.finding).map((d) => ({ ...d, order: a.order }))).at(-1);
-    const missing = sameHead && (type === 'recheck' ? recordEvidenceProblem(valid, c.evidence, accepted?.disposition === 'accepted' ? accepted.order : undefined) : 'only a code recheck may record it');
+    const lane = sameHead && source.type === 'recheck' && !originHolds(model, id, head);
+    const missing = sameHead && (type !== 'recheck' ? 'only a code recheck may record it' : lane ? 'its head is a dropped lane candidate, repaired only by a descendant of its reviewed head' : recordEvidenceProblem(valid, c.evidence, accepted?.disposition === 'accepted' ? accepted.order : undefined));
     if (!full(source.head) || !full(head) || (sameHead ? missing : !repairsFrom(model, id, source.head, head))) throw new Error(`cannot prove newer descendant head for ${source.file}#${c.finding}${missing ? `; coverage at its own head needs a code recheck naming record evidence: ${missing}` : ''}`);
     const branchHead = model.refs.get(`refs/remotes/origin/hb/task/${id}`);
     const branch = branchHead && git(call.project, ['merge-base', '--is-ancestor', head, branchHead], { allowFail: true }).ok;

@@ -723,17 +723,18 @@ export function recordEvidenceProblem(valid, evidence, after, before = Infinity)
 }
 
 // Coverage is already validated when recorded; retain exact identity and the latest applicable result. `accepted` is
-// the order of the finding's accepting adjudication and `held` the counted receipts, which a same-head entry needs.
-function coverageResult(source, finding, evidence, implementers, accepted, held = []) {
-  return evidence.flatMap((r) => r.order > source.order && !implementers.has(r.actor.id) ? (r.coverage ?? []).filter((c) => c.receipt === source.file && c.finding === finding && c.sourceHead === source.head && c.head === r.head && (c.head !== c.sourceHead || (r.type === 'recheck' && !recordEvidenceProblem(held, c.evidence, accepted, r.order)))).map((c) => ({ receipt: r, result: c.result, branch: !!c.branch })) : []).at(-1);
+// the order of the finding's accepting adjudication and `held` the counted receipts, which a same-head entry needs;
+// `lane` holds the sources that origin does not hold (a dropped lane candidate), whose repair is only a descendant (DH-883).
+function coverageResult(source, finding, evidence, implementers, accepted, { held = [], lane } = {}) {
+  return evidence.flatMap((r) => r.order > source.order && !implementers.has(r.actor.id) ? (r.coverage ?? []).filter((c) => c.receipt === source.file && c.finding === finding && c.sourceHead === source.head && c.head === r.head && (c.head !== c.sourceHead || (r.type === 'recheck' && !lane?.has(source) && !recordEvidenceProblem(held, c.evidence, accepted, r.order)))).map((c) => ({ receipt: r, result: c.result, branch: !!c.branch })) : []).at(-1);
 }
 
 // Accepted code findings remain obligations until an independent later receipt attests a repair.
-function codeRepairs(sources, adjudications, evidence, implementers, held) {
+function codeRepairs(sources, adjudications, evidence, implementers, same) {
   const dispositions = new Map();
   for (const a of adjudications) for (const d of a.dispositions) dispositions.set(`${d.receipt}#${d.finding}`, { disposition: d.disposition, rule: a.repairEvidenceRule, order: a.order });
   return sources.flatMap((source) => (source.findings ?? []).filter((f) => MATERIAL.has(f.severity) && dispositions.get(`${source.file}#${f.id}`)?.disposition === 'accepted' && dispositions.get(`${source.file}#${f.id}`)?.rule === 1).map((f) => {
-    const result = coverageResult(source, f.id, evidence, implementers, dispositions.get(`${source.file}#${f.id}`).order, held);
+    const result = coverageResult(source, f.id, evidence, implementers, dispositions.get(`${source.file}#${f.id}`).order, same);
     const repair = result?.result === 'resolved' ? result.receipt : null;
     return { receipt: source.file, hash: source.hash, finding: f.id, severity: f.severity, text: f.text ?? '', head: source.head, taskVersion: source.taskVersion ?? null, repair: repair ? { receipt: repair.file, head: repair.head, order: repair.order, branch: result.branch } : null };
   }));
@@ -760,7 +761,7 @@ export function directGaps(task, valid, implementers = new Set()) {
   const open = sources.flatMap((r) => materialUnresolved([r], taskSource(r) ? taskDecisions : adjudications));
   if (open.length) gaps.push(`unadjudicated material findings ${openText(open)}; adjudicate them (hb run harness-adjudicate --task ${task.id} --as <coordinator>) or repair them first`);
   const code = valid.filter((r) => r.type === 'review' || (r.type === 'recheck' && r.subject === 'code')).sort((a, b) => a.order - b.order);
-  const owed = codeRepairs(code, valid.filter((r) => r.type === 'adjudication' && r.subject === 'code'), code, implementers, valid).filter((r) => !r.repair);
+  const owed = codeRepairs(code, valid.filter((r) => r.type === 'adjudication' && r.subject === 'code'), code, implementers, { held: valid }).filter((r) => !r.repair);
   if (owed.length) gaps.push(`accepted findings need independent repair evidence: ${openText(owed)}${REPAIR_ROUTE(task.id)}`);
   return gaps;
 }
@@ -1100,7 +1101,6 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const reviewedHead = last([...reviews, ...branchRechecks].sort((a, b) => a.order - b.order))?.head ?? null;
   const codeAdjudications = of('adjudication', (r) => r.subject === 'code');
   const independentRechecks = codeRechecks.filter((r) => !implementers.has(r.actor.id));
-  const allRepairs = codeRepairs([...reviews, ...independentRechecks], codeAdjudications, [...reviews, ...independentRechecks].sort((a, b) => a.order - b.order), implementers, valid);
   const branchSources = [...reviews, ...branchRechecks.filter((r) => !implementers.has(r.actor.id))];
   const branchEvidence = branchSources.filter((r) => onBranch(r.head) || (ledgerOnly && branchRechecks.includes(r))).sort((a, b) => a.order - b.order);
   // A branch-raised accepted finding may be repaired after its task was integrated: an independent recheck on the task's
@@ -1113,14 +1113,18 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     : !!repo && !!integrationTip && ask().isAncestor(h, integrationTip));
   const integrationRepairEvidence = independentRechecks.filter((r) => !branchRechecks.includes(r) && onIntegration(r.head))
     .map((r) => ({ ...r, coverage: (r.coverage ?? []).filter((c) => c.result === 'resolved') })).filter((r) => r.coverage.length);
-  const branchRepairs = codeRepairs(branchSources, codeAdjudications, [...branchSources, ...integrationRepairEvidence].sort((a, b) => a.order - b.order), implementers, valid);
+  // An independent code recheck that neither the task branch nor origin's integration branch holds is a lane candidate
+  // left by `hb lane drop`: no later head descends from it, so only a descendant of its reviewed head repairs its findings
+  // and record evidence at its own head never does (DH-883, DH-884).
+  const laneRechecks = new Set(independentRechecks.filter((r) => !branchRechecks.includes(r) && !onIntegration(r.head)));
+  const same = { held: valid, lane: laneRechecks };
+  const allRepairs = codeRepairs([...reviews, ...independentRechecks], codeAdjudications, [...reviews, ...independentRechecks].sort((a, b) => a.order - b.order), implementers, same);
+  const branchRepairs = codeRepairs(branchSources, codeAdjudications, [...branchSources, ...integrationRepairEvidence].sort((a, b) => a.order - b.order), implementers, same);
   const repairs = allRepairs;
-  // An independent code recheck that origin's integration branch does not hold (a lane candidate left by `hb lane drop`)
-  // and has an accepted finding still owed repair evidence keeps that finding applicable to every integration check
-  // until the evidence exists, since no later head descends from it (DH-883). Only its owed findings: its unadjudicated
-  // ones still do not block once a verify exists.
-  const owedOffIntegration = independentRechecks.filter((r) => allRepairs.some((x) => x.receipt === r.file && !x.repair)
-    && !branchRechecks.includes(r) && !onIntegration(r.head));
+  // A lane candidate with an accepted finding still owed repair evidence keeps that finding applicable to every
+  // integration check until the evidence exists (DH-883). Only its owed findings: its unadjudicated ones still do not
+  // block once a verify exists.
+  const owedOffIntegration = [...laneRechecks].filter((r) => allRepairs.some((x) => x.receipt === r.file && !x.repair));
   // Offer every finding still owed by either gate; off-branch coverage may resolve allRepairs but not branchRepairs.
   const owed = [...allRepairs, ...branchRepairs].filter((r) => !r.repair);
   open.owed = [...new Map(owed.map(({ repair, ...e }) => [`${e.receipt}#${e.finding}`, { ...e, accepted: true }])).values()];

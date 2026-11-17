@@ -572,7 +572,7 @@ flowchart TD
 
 ### What it reads
 
-The captured task version or code commit, the task file, and the source receipts of the selected findings. For `--subject task` the source receipts are the task's Grills and task rechecks; for `--subject code` they are reviews and code rechecks. A finding is selected when its severity is blocker (or, for a code subject, should), its latest adjudication is `accepted`, and that adjudication is newer than the latest recheck of the subject. The same finding id in two receipts counts as two findings.
+The captured task version or code commit, the task file, and the source receipts of the selected findings. For `--subject task` the source receipts are the task's Grills and task rechecks; for `--subject code` they are reviews and code rechecks. A finding is selected when its severity is blocker (or, for a code subject, should), its latest adjudication is `accepted`, and it has not been consumed since: for `--subject task` that adjudication is newer than the latest task recheck, and for `--subject code` no code recheck recorded after it holds a `coverage` entry for the finding, resolved or unresolved, so a recheck that records no coverage leaves it selected ([Weighing findings](guide.md#weighing-findings)). The same finding id in two receipts counts as two findings.
 
 ### What it records, and when
 

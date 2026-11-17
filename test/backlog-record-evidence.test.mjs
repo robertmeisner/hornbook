@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildModel, deriveTask } from '../components/backlog/lib/state.mjs';
-import { commitOnTaskBranch, fixtures, git, ledgerTip, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { commitOnTaskBranch, dropLane, fixtures, git, laneCandidate, ledgerTip, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const history = (p) => task(p, ['history', '--task', 'DH-1', '--json']).history;
 const lastReceipt = (p, type) => history(p).filter((r) => r.type === type).at(-1).receipt;
@@ -94,4 +94,37 @@ test('an independent recheck at the finding\'s own head repairs it from record e
   assert.equal(repairOf(rewrite((c) => { c.evidence = { ...evidence, sha256: '1'.repeat(64) }; }), 'F1'), null);
   assert.equal(repairOf(rewrite((c) => { c.evidence = evidenceOf(p, source); }), 'F1'), null);
   assert.equal(repairOf(rewrite((c) => { delete c.evidence; }), 'F1'), null);
+});
+
+// DH-883 leaves the repair proof of a dropped lane candidate to a descendant of its reviewed head: record evidence at the
+// candidate's own head, which no task branch or integration branch holds, does not stand in for it.
+test('record evidence at a dropped lane candidate\'s own head repairs nothing (DH-884, DH-883)', () => {
+  const { project: p, remote } = fixtures.at('VERIFY');
+  const t = tmp();
+  const record = (type, as, data) => task(p, ['record', 'DH-1', type, '--file', writeJsonFile(t, `${type}.json`, data)], { as });
+  const lane = laneCandidate(p, 'lane candidate');
+  dropLane(p, lane);
+  record('recheck', 'claude:reviewer', { subject: 'code', head: lane.head, findings: [{ id: 'F1', severity: 'should', text: 'the merge composed a wrong line' }, { id: 'F2', severity: 'should', text: 'a second point' }] });
+  const source = lastReceipt(p, 'recheck');
+  for (const finding of ['F1', 'F2']) record('adjudication', 'claude:coord', { subject: 'code', dispositions: [{ receipt: source, finding, disposition: 'accepted' }] });
+  // Any receipt of the task recorded after the adjudication, here the last one, is exact record evidence.
+  const covered = { receipt: source, finding: 'F1', result: 'resolved', evidence: evidenceOf(p, lastReceipt(p, 'adjudication')) };
+  const owed = (state) => { assert.equal(repairOf(state, 'F1'), null); assert.deepEqual(state.open.owed.map((f) => f.finding), ['F1', 'F2']); };
+
+  const tip = ledgerTip(remote);
+  assert.match(recheckAt(p, lane.head, [covered], 'claude:reviewer', true), /cannot prove newer descendant head.*dropped lane candidate/);
+  assert.equal(ledgerTip(remote), tip, 'nothing is recorded');
+  recheckAt(p, lane.head, []);
+  for (const state of bothStates(p)) owed(state);
+
+  // A receipt that holds the entry anyway, written by hand or by an earlier release, repairs nothing from the receipts alone.
+  owed(ledgerStateOf(p, (files) => {
+    const file = lastReceipt(p, 'recheck');
+    files.set(file, JSON.stringify({ ...JSON.parse(files.get(file)), coverage: [{ ...covered, sourceHead: lane.head, head: lane.head }] }));
+  }));
+
+  // The repair is a descendant of the reviewed head, as before.
+  const repaired = commitOnTaskBranch(p, 'DH-1');
+  recheckAt(p, repaired, [{ receipt: source, finding: 'F1', result: 'resolved' }]);
+  for (const state of bothStates(p)) assert.equal(repairOf(state, 'F1').head, repaired);
 });

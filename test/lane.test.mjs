@@ -626,7 +626,7 @@ test('DH-869 lane setup failure and timeout retain output and prevent checks and
     const p = fixture(), before = originMain(p);
     lanePrep(p.project, ['DH-1', 'DH-2']);
     const shared = path.join(p.project, '.harness/releases/test/archon/harness/.shared');
-    fs.writeFileSync(path.join(shared, 'check-limit.json'), JSON.stringify({ seconds: 0.2 }));
+    fs.writeFileSync(path.join(shared, 'check-limit.json'), JSON.stringify({ seconds: timedOut ? 0.2 : 120 }));
     fs.writeFileSync(path.join(shared, 'check-setup.json'), JSON.stringify([process.execPath, '-e', code]));
     const result = laneCheck(p.project);
     assert.equal(result.ok, false, tag);

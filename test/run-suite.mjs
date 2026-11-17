@@ -125,6 +125,14 @@ export function ancestorCommands(start = process.ppid, max = 32) {
   return pid === 0 ? null : out;
 }
 
+// Where the test processes write their stall dumps (DH-906): HB_TEST_STALL_DIR when set, else stall-dumps beside HB_TEST_RESULTS,
+// which the gate places in the run's artifacts, else nothing and each test process takes stall-dumps under the test root.
+// No import of test/stall-dump.mjs: the copies of this file that tests run have only test-root.mjs and process-leaks.mjs beside them.
+export function stallDumpDir(env) {
+  if (env.HB_TEST_STALL_DIR) return path.resolve(env.HB_TEST_STALL_DIR);
+  return env.HB_TEST_RESULTS ? path.join(path.dirname(path.resolve(env.HB_TEST_RESULTS)), 'stall-dumps') : undefined;
+}
+
 // A suite killed by a signal, or one that cannot start, fails the run.
 export const exitCodeOf = (result) => (result.error || result.status === null ? 1 : result.status);
 
@@ -224,6 +232,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const env = isolatedEnv(process.env, runDir);
   // The results file is the reporter's destination; the tests, and the nested runs they start, must not write it too.
   const reporters = resultsReporters(env);
+  const stallDir = stallDumpDir(env);
+  if (stallDir) env.HB_TEST_STALL_DIR = stallDir;
   delete env.HB_TEST_RESULTS;
   env.HB_TEST_PROCESS_REGISTRY = registry;
   delete env.HB_TEST_PROCESS_OWNER;

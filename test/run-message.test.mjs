@@ -10,12 +10,16 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
+import { armStallDump } from './stall-dump.mjs';
 import { COMMAND_LINE_LIMIT, RUN_MESSAGE_LIMIT, buildBatch, checkRunMessage, messagePointer, preflightRun, prepareMessage, prepareRecovery, prepareRun, recordedFullMessage, recoverSourceIntent, removeMessageFile, restoreMessageFile, runMessageRoute, runWorkflow, verifyRun } from '../src/archon.mjs';
 import { launchDetached } from '../src/detach.mjs';
 import { runMessage as taskRunMessage } from '../components/backlog/lib/format.mjs';
 import { buildRelease, builderIdentity } from '../src/build.mjs';
 import { install } from '../src/project.mjs';
 import { skillsComponent, FIXTURE_SKILLS } from './skill-fixtures.mjs';
+
+// DH-906: a case still running after 120 s leaves a dump of what the test holds open (docs/testing.md, "Stalled supervisor tests").
+armStallDump(import.meta.url, { folders: [TEST_TMP] });
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);

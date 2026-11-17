@@ -15,6 +15,7 @@ import { finishingLine, runsInProgress } from '../src/activation.mjs';
 import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
 import { recoverLaunch } from '../src/integrate.mjs';
 import { laneCheck, laneDrop, laneLand, lanePrep, laneSplit, laneStatus } from '../src/lane.mjs';
+import { promote } from '../src/promote.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
 import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine } from '../src/build.mjs';
@@ -82,6 +83,10 @@ const USAGE = `hb <command> [--project dir] [--help]
   component set <id> <key> <json>
   host import [--path source] [--check run-id]  retain the recorded local host
   deliver <task> --as host:name [--admission text]  resume or start delivery
+  promote <task>... --to <branch>       print the pull request that carries accepted tasks from their integration branch
+    to <branch>: its title and body, the gh command that opens it and the hb task landed line to record it once
+    merged. It reads origin and the ledger and changes nothing; a task must be DONE and its commit on origin's
+    integration branch and not on <branch>. docs/guide.md, "Landing on a protected branch"
   pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K]  keep build and groom places full
   run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach]
     starts in the background and prints its run id (--detach is optional)
@@ -265,6 +270,7 @@ const HELP = {
   component: 'hb component add|remove|enable|disable|set ...',
   deliver: 'hb deliver <task> --as host:name [--admission text]',
   lane: 'hb lane prep <task>... | hb lane check | hb lane land --as host:name | hb lane status [--json] | hb lane drop [--give-up <task> --as host:name] | hb lane split [<task>...]',
+  promote: 'hb promote <task>... --to <branch>',
   pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K]',
   run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name | hb run --wait <run-id> --as host:name | hb run --check <run-id> --as host:name [--digest sha256 | --reverify] | hb run --cancel <run-id> | hb run --retire <run-id> --as host:name --reason "<why>"',
   guide: 'hb guide',
@@ -304,6 +310,7 @@ const EXAMPLE = {
   component: 'hb component add my-flows workflows --local components/my-flows',
   deliver: 'hb deliver APP-3 --as claude:coordinator --admission "<the instruction you follow and your capacity decision>"',
   lane: 'hb lane prep APP-3 APP-4, then hb lane check, then hb lane land --as claude:coordinator',
+  promote: 'hb promote APP-3 APP-4 --to main',
   pump: 'hb pump --as claude:coordinator --builds 3 --grooms 1',
   run: 'hb run harness-task --task APP-3 --as codex:worker-1, then hb run --wait <the run id it printed> --as codex:worker-1',
   guide: 'hb guide',
@@ -768,6 +775,13 @@ const commands = {
       : sub === 'split' ? laneSplit(project, tasks) : (host ? host.laneLand : laneLand)(project, { actor: opts.as ?? process.env.HB_ACTOR });
     if (opts.json) { const { lines, ...data } = r; show(data); } else for (const line of r.lines) console.log(line);
     if (r.ok === false) process.exitCode = 1;
+  },
+  // The pull request that carries accepted tasks from their integration branch to another branch; prints, opens nothing.
+  promote() {
+    if (!args.length || !opts.to) throw Object.assign(new Error(`usage: ${HELP.promote}`), { exitCode: 2 });
+    const r = promote(project, { tasks: args, to: opts.to });
+    if (!r.ok) throw new Error(`cannot promote ${args.join(' ')} to ${opts.to}; nothing to run:\n${r.causes.map((c) => `  ${c}`).join('\n')}`);
+    for (const line of r.lines) console.log(line);
   },
   // Keeps the places full between a coordinator's decisions; it starts runs through hb run and decides nothing itself.
   async pump() {

@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { localRemotePath } from './edit.mjs';
-import { uninstall, uninstallCounts } from './project.mjs';
+import { shellArg, uninstall, uninstallCounts } from './project.mjs';
 import { exists, git, walk } from './util.mjs';
 
 const key = (p) => { const r = path.resolve(p); return process.platform === 'win32' ? r.toLowerCase() : r; };
@@ -55,9 +55,9 @@ export function format(p) {
       ...(p.branches.length ? p.branches.map((b) => `  ${b.name} ${b.sha.slice(0, 8)} ${b.held ? 'this project holds the commit' : 'this project lacks the commit'}`) : ['  no hb/ branch']));
     if (!p.own) {
       lines.push(`${p.reason}; hb deletes nothing there${p.branches.length ? ', and these commands delete its hb/ branches:' : ''}`,
-        ...p.branches.map((b) => `  git push origin --delete ${b.name}`));
-    } else if (p.stay) lines.push(`the local remote's folder${p.folder ? ` ${p.folder}` : ''} and the project's origin setting stay: ${p.stay}`);
-    else lines.push(p.folder ? `the local remote's folder ${p.folder} (${p.size}) and the project's origin setting are removed` : "the local remote's folder is already gone; the project's origin setting is removed");
+        ...p.branches.map((b) => `  git push origin --delete ${shellArg(b.name)}`));
+    } else if (p.stay) lines.push(`${p.branches.length ? '--yes deletes these branches, but ' : ''}the local remote's folder and the project's origin setting stay: ${p.stay}`);
+    else lines.push(`--yes deletes ${p.branches.length ? 'these branches, then ' : ''}${p.folder ? `the local remote's folder ${p.folder} (${p.size}), then ` : ''}the project's origin setting`);
   }
   lines.push('stays: the backlog/ worktree and its local hb/backlog branch');
   return lines.join('\n');

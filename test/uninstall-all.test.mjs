@@ -113,7 +113,7 @@ test('plan lists the project count, each hb/ branch with its short commit and wh
     const sha = git(bare, 'rev-parse', `refs/heads/${b}`);
     assert.match(out, new RegExp(`^  ${b} ${sha.slice(0, 8)} this project ${b === 'hb/task/DH-9' ? 'lacks' : 'holds'} the commit$`, 'm'), b);
   }
-  assert.match(out, new RegExp(`the local remote's folder ${bare.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')} \\(\\d+ KB\\) and the project's origin setting are removed`));
+  assert.match(out, new RegExp(`^--yes deletes these branches, then the local remote's folder ${bare.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')} \\(\\d+ KB\\), then the project's origin setting$`, 'm'));
   assert.match(out, /^stays: the backlog\/ worktree and its local hb\/backlog branch$/m);
 });
 
@@ -122,10 +122,8 @@ for (const [kind, why] of [['own', null], ['clone', /^origin .* is not .*, the f
   test(`hb uninstall --all changes nothing and lists the plan for ${kind} origin`, () => {
     const { p, bare, url } = fixture(kind);
     const before = [snap(p), snap(bare), snap(path.join(storeDir(), 'remotes'))];
-    const r = hb(p, ['uninstall', '--all']);
-    assert.equal(r.status, 0, r.stderr);
+    const out = format(plan(p));
     assert.deepEqual([snap(p), snap(bare), snap(path.join(storeDir(), 'remotes'))], before);
-    const out = clean(r.stdout);
     assert.match(out, /^project: 1 files and 3 records /m);
     assert.match(out, new RegExp(`^origin: ${url.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}`, 'm'));
     for (const b of HB_BRANCHES) assert.match(out, new RegExp(`^  ${b} [0-9a-f]{8} this project holds the commit$`, 'm'));
@@ -134,11 +132,20 @@ for (const [kind, why] of [['own', null], ['clone', /^origin .* is not .*, the f
       assert.match(out, why);
       assert.equal(lines(out).filter((l) => /^  git push origin --delete hb\//.test(l)).length, 4);
     } else {
-      assert.match(out, /the local remote's folder .* and the project's origin setting are removed/);
+      assert.match(out, /^--yes deletes these branches, then the local remote's folder .* \(\d+ KB\), then the project's origin setting$/m);
       assert.doesNotMatch(out, /git push origin --delete/);
     }
   });
 }
+
+test('the command prints that plan and changes nothing', () => {
+  const { p, bare } = fixture('own');
+  const before = [snap(p), snap(bare), snap(path.join(storeDir(), 'remotes'))];
+  const r = hb(p, ['uninstall', '--all']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(clean(r.stdout).trimEnd(), format(plan(p)));
+  assert.deepEqual([snap(p), snap(bare), snap(path.join(storeDir(), 'remotes'))], before);
+});
 
 // Criterion 2: the local remote made by hb init --local-remote goes with its branches, and so do the origin setting and the project's records.
 test('--yes on the local remote hb made removes its branches, its folder, the origin setting and the records, and keeps the project', () => {
@@ -170,9 +177,17 @@ for (const kind of ['clone', 'elsewhere', 'url']) {
     const remoteBefore = snap(bare);
     const storeBefore = snap(path.join(storeDir(), 'remotes'));
     const heads0 = heads(bare);
-    const r = hb(p, ['uninstall', '--all', '--yes']);
-    assert.equal(r.status, 0, r.stderr);
-    const out = lines(r.stdout);
+    // One case runs the command itself; the others run the same plan and steps in this process.
+    let out;
+    if (kind === 'url') {
+      const r = hb(p, ['uninstall', '--all', '--yes']);
+      assert.equal(r.status, 0, r.stderr);
+      out = lines(r.stdout);
+    } else {
+      const first = plan(p);
+      out = format(first).split('\n');
+      assert.equal(apply(p, first, { print: (l) => out.push(l) }).failed, null);
+    }
     const commands = out.filter((l) => /^  git push origin --delete /.test(l));
     assert.deepEqual(commands.sort(), [...HB_BRANCHES, 'hb/task/DH-9'].sort().map((b) => `  git push origin --delete ${b}`));
     assert.deepEqual(heads(bare), heads0);
@@ -191,7 +206,7 @@ test('a branch outside hb/ whose commit the project lacks keeps the remote folde
   const r = hb(p, ['uninstall', '--all', '--yes']);
   assert.equal(r.status, 0, r.stderr);
   const out = clean(r.stdout);
-  assert.match(out, /the local remote's folder .* and the project's origin setting stay: the remote holds feature\/x outside hb\/, and this project's repository lacks that commit/);
+  assert.match(out, /^--yes deletes these branches, but the local remote's folder and the project's origin setting stay: the remote holds feature\/x outside hb\/, and this project's repository lacks that commit$/m);
   assert.match(out, /^skipped delete the local remote's folder: the remote holds feature\/x/m);
   assert.match(out, /^skipped remove the project's origin setting: the remote holds feature\/x/m);
   assert.deepEqual(heads(bare), ['feature/x', 'main']);
@@ -207,6 +222,13 @@ test('a branch outside hb/ whose commit the project holds does not keep the fold
   assert.equal(plan(p).stay, null);
   assert.equal(apply(p, plan(p)).failed, null);
   assert.equal(fs.existsSync(bare), false);
+});
+
+// A branch name is the remote's to choose; the line a person copies into a shell must not run it.
+test('a printed delete command quotes a branch name the shell would read as more than a name', () => {
+  const out = format({ counts: { files: 0, records: 0 }, url: 'https://example.com/x.git', own: false, reason: 'origin is a URL', branches: [{ name: "hb/it's;rm", sha: 'a'.repeat(40), held: true }, { name: 'hb/task/DH-1', sha: 'b'.repeat(40), held: false }] });
+  assert.match(out, /^  git push origin --delete 'hb\/it'\\''s;rm'$/m);
+  assert.match(out, /^  git push origin --delete hb\/task\/DH-1$/m);
 });
 
 // Criterion 5.

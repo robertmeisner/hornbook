@@ -5,8 +5,12 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
+// Claude Code passes on at most 10,000 characters of additionalContext; a longer one is saved to a file and the session sees only
+// a 2,000-character preview. So the hook prints the short core the build writes (policy-core.md) and never falls back to the whole
+// policy; the rules are never cut, and the backlog summary below is trimmed to what is left.
+const LIMIT = 10000;
 let additionalContext = '';
-try { additionalContext = readFileSync(join(root, 'policy.md'), 'utf8'); } catch { /* a hook never blocks a session */ }
+try { additionalContext = readFileSync(join(root, 'policy-core.md'), 'utf8'); } catch { /* a hook never blocks a session */ }
 
 // A summarised or cleared context forgets what hb start put into it. Claude Code runs this hook with --forget for those
 // two sources only (hooks.json, matcher "compact|clear"), so nothing is read from stdin and a session start never waits.
@@ -40,6 +44,7 @@ if (process.argv.includes('--forget')) {
 }
 
 // The compact backlog summary: one line per part, offline and time-bounded. A workflow node skips it, as the policy says.
+// It is { lines, tail }: the closing line always stays, whole lines are dropped from the end to fit the limit (bytes are never fewer than characters).
 function summary() {
   const project = process.env.CLAUDE_PROJECT_DIR || process.cwd();
   const script = join(project, '.harness/bin/task.mjs');
@@ -47,17 +52,22 @@ function summary() {
   const res = spawnSync(process.execPath, [script, 'brief', '--no-fetch', '--short'], { cwd: project, encoding: 'utf8', timeout: 8000, windowsHide: true });
   if (res.status === 0) {
     const lines = String(res.stdout ?? '').replace(/\r?\n$/, '').split('\n').slice(0, 25);
-    return [...lines, 'Backlog summary only; run hb brief for runs, releases and changes, and hb start --as <host>:<name> for your role and your next command.'].join('\n');
+    return { lines, tail: 'Backlog summary only; run hb brief for runs, releases and changes, and hb start --as <host>:<name> for your role and your next command.' };
   }
   const reason = String(res.stderr ?? '').split('\n').find((line) => line.trim())?.trim() ?? res.error?.message ?? 'the script failed';
-  return `hb brief: summary unavailable (${reason}); run hb brief`;
+  return { lines: [], tail: `hb brief: summary unavailable (${reason}); run hb brief` };
+}
+
+function withSummary(rules, { lines, tail }) {
+  const compose = (kept) => `${rules}${rules && !rules.endsWith('\n') ? '\n' : ''}${[...kept, tail].join('\n')}`;
+  for (let n = lines.length; n >= 0; n--) if (Buffer.byteLength(compose(lines.slice(0, n))) <= LIMIT) return compose(lines.slice(0, n));
+  return rules;
 }
 
 try {
   const text = summary();
-  if (text) additionalContext = `${additionalContext}${additionalContext && !additionalContext.endsWith('\n') ? '\n' : ''}${text}`;
+  if (text) additionalContext = withSummary(additionalContext, text);
 } catch (e) {
-  const line = `hb brief: summary unavailable (${e.message}); run hb brief`;
-  additionalContext = `${additionalContext}${additionalContext && !additionalContext.endsWith('\n') ? '\n' : ''}${line}`;
+  additionalContext = withSummary(additionalContext, { lines: [], tail: `hb brief: summary unavailable (${e.message}); run hb brief` });
 }
 process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext } }));

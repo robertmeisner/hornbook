@@ -62,7 +62,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (!a.startsWith('--')) { opts._.push(a); continue; }
     const key = a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-    if (['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge', 'short', 'help', 'full', 'noPush', 'clear', 'closed', 'all'].includes(key)) { opts[key] = true; continue; }
+    if (['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge', 'short', 'help', 'full', 'noPush', 'clear', 'closed', 'all', 'related'].includes(key)) { opts[key] = true; continue; }
     const value = argv[++i];
     if (value === undefined) throw new Error(`${a} needs a value`);
     if (Array.isArray(opts[key])) opts[key].push(value); else opts[key] = value;
@@ -602,6 +602,32 @@ const openTasks = (model) => byOrdinal(model).filter((t) => {
   const d = model.derived(t.id);
   return !ended(d.stage) && !['PAUSED', 'SUPERSEDED'].includes(d.condition);
 });
+
+// The tasks connected to `t` (hb task show --related, DH-928), once each in ordinal order: named by id in its title or
+// section text, listed in its dependencies, or open with paths that overlap its own. Every id must be on the ledger.
+// An overlap counts when it blocks, or is shared while the other claim holds paths (pathClaim); `paths` are the entries
+// of the other task that overlap. A task saved with no paths has no `paths` relation.
+function relatedTasks(model, t) {
+  const text = [t.meta.title, ...Object.values(t.sections).flatMap((s) => (Array.isArray(s) ? s.map((c) => c.text) : [s]))].join('\n');
+  const named = new Set(text.match(/\b[A-Z][A-Z0-9]*-\d+(?:\.\d+)*\b/g));
+  const deps = new Set([].concat(t.meta.dependencies ?? []));
+  const { exclusive } = parallelSettings(model.hb);
+  return byOrdinal(model).flatMap((o) => {
+    if (o.id === t.id) return [];
+    const d = model.derived(o.id);
+    const why = [named.has(o.id) && 'named', deps.has(o.id) && 'dependency'].filter(Boolean);
+    let grade = {};
+    if (!ended(d.stage) && d.condition !== 'SUPERSEDED') {
+      const held = pathClaim(model, o.id);
+      const over = pathOverlap(held ? held.paths ?? [] : o.meta.paths ?? [], t.meta.paths ?? [], exclusive);
+      if (over.blocking.length) grade = { overlap: 'blocking', paths: [...new Set(over.blocking.map(([x]) => x))] };
+      else if (held && over.shared.length) grade = { overlap: 'shared', paths: [...new Set(over.shared)] };
+      if (grade.overlap) why.push('paths');
+    }
+    return why.length ? [{ id: o.id, title: o.meta.title, stage: d.stage, claim: d.claim?.actor.id ?? null, why, ...grade }] : [];
+  });
+}
+
 // --- optimisation log: the rules are in lib/optimisation.mjs; each write is one ledger commit that appends one line ---
 
 // The half-life the active release installed beside this script, or the default when it has none.
@@ -3030,8 +3056,11 @@ const commands = {
     const accepted = decisionOf(model, t.id)?.verify;
     const landings = countedReceipts(model, t.id).valid.filter((r) => r.type === 'landing' && r.verify === accepted)
       .map((r) => ({ branch: r.branch, commit: r.landed, pr: r.pr ?? null, actor: r.actor.id, at: r.at, receipt: r.file }));
+    // `related` appears only on request (DH-928): without the flag the output is what it was.
+    const related = opts.related ? relatedTasks(model, t) : null;
+    const relatedLines = (related ?? []).map((r) => `related ${r.id} ${r.stage}${r.claim ? ` (claimed by ${r.claim})` : ''}: ${r.title} [${r.why.join(', ')}${r.overlap ? `: ${r.overlap} ${r.paths.join(', ')}` : ''}]`);
     // Keep the original contract beside the current, receipt-derived authority.
-    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, owner: roles.owner.holder || null, roles, coordinators: roles.coordinator.actors.filter((id) => id !== t.meta.coordinator || roles.coordinator.via[id]), sections: t.sections, derived: d, size, raw: t.raw, landings, ...((decisions) => decisions.length ? { interpretations: decisions } : {})(countedReceipts(model, t.id).valid.filter((r) => r.type === 'interpretation' && r.taskVersion === t.version)) }, () => `${t.raw}\n${t.id} ${d.stage}\n${linkText(d)}${gateText(d)}`);
+    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, owner: roles.owner.holder || null, roles, coordinators: roles.coordinator.actors.filter((id) => id !== t.meta.coordinator || roles.coordinator.via[id]), sections: t.sections, derived: d, size, raw: t.raw, landings, ...((decisions) => decisions.length ? { interpretations: decisions } : {})(countedReceipts(model, t.id).valid.filter((r) => r.type === 'interpretation' && r.taskVersion === t.version)), ...(related ? { related } : {}) }, () => `${t.raw}\n${t.id} ${d.stage}\n${linkText(d)}${gateText(d)}${relatedLines.map((l) => `\n${l}`).join('')}`);
   },
 
   // Prepare an object only; the host pushes it together with the integration ref under leases.
@@ -3550,7 +3579,8 @@ const HELP = `usage: task.mjs <command> [args]
                                        (version and stage stay); ready warns about a task without one
   improvement --title T --body FILE --cause C [--run IDS] [--source-task ID] [--judge]
                                        file an improvement IDEA unless one with that cause or title is open
-  list | show <id> | status <id>       read; add --json for deterministic output, --now <iso>, --ref <ref>
+  list | show <id> | status <id>       read; add --json for deterministic output, --now <iso>, --ref <ref>;
+                                       show --related adds the tasks it names, depends on or shares open paths with
   brief [--json] [--short] [--no-fetch] [--now ISO]
                                        read only: current state and the next step of every task
   start [--as ACTOR] [--json] [--no-fetch]

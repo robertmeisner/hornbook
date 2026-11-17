@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { doctor, printDoctor } from '../src/doctor.mjs';
+import { doctor, doctorProbe, printDoctor } from '../src/doctor.mjs';
 import { CODEX_SYSTEM_PROMPT_OBSERVED, CONTEXTS, RULES, STATES, codexPolicyText, ruleContexts } from '../src/rule-contexts.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 
@@ -16,6 +16,8 @@ const POLICY = 'systemPrompt: "# Effective harness policy"';
 const file = (nodes, provider = 'claude') => `name: demo\nprovider: ${provider}\nnodes:\n${nodes.join('')}`;
 const node = (id, keys = [], prompt = 'do it') => `  - id: ${id}\n${keys.map((k) => `    ${k}\n`).join('')}    prompt: ${prompt}\n`;
 const loop = (id, keys = [], prompt = 'do it') => `  - id: ${id}\n${keys.map((k) => `    ${k}\n`).join('')}    loop:\n      max_iterations: 3\n      prompt: |\n        ${prompt}\n`;
+// The heading the build inlines for {{skill-rules:ponytail}}, as a node's block-scalar prompt.
+const PONYTAIL_RULES = '|\n      # Ponytail\n      You are a lazy senior developer.';
 const bash = (id) => `  - id: ${id}\n    bash: |\n      true\n`;
 
 const plugin = (name, over = {}) => ({ id: `${name}@skills-dir`, enabled: true, ...over });
@@ -58,6 +60,30 @@ test('AC 2: read guard is partial and names exactly the loop node and the node w
   assert.equal(row('read-guard', { workflows: mixed }).claudeStep.state, 'enforced');
 });
 
+test('AC 2: a guard counts only as an exact <plugin>@skills-dir entry of the node\'s own plugins: list, never a comment or another id', () => {
+  const state = (rule, ...keys) => row(rule, { workflows: { demo: file([node('a', keys)]) } }).claudeStep.state;
+  for (const plugins of ['plugins: [] # read-guard', 'plugins: ["read-guard@elsewhere"]', 'plugins: ["read-guard"]', 'plugins: ["my-read-guard@skills-dir"]', 'plugins: ["sample9@example.invalid"]', "plugins: ['x # read-guard@skills-dir']"]) {
+    assert.equal(state('read-guard', plugins), 'absent', plugins);
+  }
+  // Inline or block form, bare or quoted entries, comments ignored: the exact entry counts.
+  for (const plugins of ['plugins: [read-guard@skills-dir]', "plugins: ['shell-guard@skills-dir', 'read-guard@skills-dir'] # ok", 'plugins:\n      # the guards\n      - "shell-guard@skills-dir" # one\n      - read-guard@skills-dir']) {
+    assert.equal(state('read-guard', plugins), 'enforced', plugins);
+  }
+});
+
+test('shell guard in steps: enforced when every Claude AI node lists shell-guard@skills-dir, partial when some do not, absent when none does', () => {
+  const SHELL = 'plugins: ["read-guard@skills-dir", "shell-guard@skills-dir"]';
+  const cell = (nodes) => row('shell-guard', { workflows: { demo: file(nodes) } }).claudeStep;
+  const all = cell([node('a', [SHELL]), node('b', [SHELL]), bash('gate'), node('x', ['provider: codex'])]);
+  assert.equal(all.state, 'enforced');
+  assert.match(all.reason, /every Claude AI node \(2\) has shell-guard@skills-dir/);
+  const some = cell([node('a', [SHELL]), node('b', [GUARD])]);
+  assert.deepEqual([some.state, some.without], ['partial', ['demo.b']]);
+  assert.equal(cell([node('a', [GUARD])]).state, 'absent');
+  // The guard is its own rule: a node that lists only shell-guard is not read-guarded.
+  assert.equal(row('read-guard', { workflows: { demo: file([node('a', ['plugins: ["shell-guard@skills-dir"]'])]) } }).claudeStep.state, 'absent');
+});
+
 test('AC 2: in a fixture shaped like harness-task the policy cell is advisory although the fix nodes carry no systemPrompt', () => {
   const task = file([
     bash('provenance'),
@@ -68,22 +94,33 @@ test('AC 2: in a fixture shaped like harness-task the policy cell is advisory al
   ]);
   const cell = row('policy', { workflows: { 'harness-task': task } }).claudeStep;
   assert.equal(cell.state, 'advisory');
+  // Archon ignores systemPrompt on a loop node, so only a prompt that names .shared/policy.md gives a loop the policy.
+  const loopOnly = (...args) => row('policy', { workflows: { demo: file([loop('a', ...args)]) } }).claudeStep;
+  assert.equal(loopOnly([POLICY]).state, 'absent');
+  // Naming the file inside that systemPrompt: does not help: Archon ignores the line, so it is not the node's prompt.
+  assert.equal(loopOnly(['systemPrompt: "follow .archon/workflows/harness/.shared/policy.md"']).state, 'absent');
+  assert.equal(loopOnly([POLICY], 'read and follow .archon/workflows/harness/.shared/policy.md').state, 'advisory');
   // A node that is fresh and names nothing is the gap; a resume cycle ends instead of looping.
   const gap = row('policy', { workflows: { 'harness-task': file([node('a', [POLICY]), node('b', ['context: fresh']), node('c', ['context: { resume: d }']), node('d', ['context: { resume: c }'])]) } }).claudeStep;
   assert.deepEqual([gap.state, gap.without], ['partial', ['harness-task.b', 'harness-task.c', 'harness-task.d']]);
 });
 
-test('Ponytail in steps: the rules in a prompt count, a mention inside systemPrompt does not, and a resumed node holds them', () => {
+test('Ponytail in steps: the inlined rules heading in a prompt counts, a mention or a systemPrompt does not, and a resumed node holds them', () => {
   const task = file([
-    loop('implement', [], 'Use the ponytail skill'),
+    loop('implement', [], '# Ponytail'),
     node('review-r1', ['context: fresh', 'systemPrompt: "Lean code: Ponytail is the single source"']),
     node('fix-r1', ['context: { resume: implement }']),
   ]);
   const cell = row('ponytail', { workflows: { 'harness-task': task } }).claudeStep;
   assert.deepEqual([cell.state, cell.without], ['partial', ['harness-task.review-r1']]);
   assert.match(cell.reason, /hooks are not checked in steps/);
-  assert.equal(row('ponytail', { workflows: { demo: file([node('a', [], 'Ponytail rules'), node('b', ['context: { resume: a }'])]) } }).claudeStep.state, 'advisory');
-  assert.equal(row('ponytail', { workflows: { demo: file([node('a')]) } }).claudeStep.state, 'absent');
+  const state = (...nodes) => row('ponytail', { workflows: { demo: file(nodes) } }).claudeStep.state;
+  assert.equal(state(node('a', [], PONYTAIL_RULES), node('b', ['context: { resume: a }'])), 'advisory');
+  // Naming Ponytail is not carrying its rules, in a prompt, a comment, a skill line or the heading inside systemPrompt.
+  assert.equal(state(node('a')), 'absent');
+  for (const prompt of ['do not use ponytail', 'Use the ponytail skill and follow the Ponytail rules', 'do it\n    # Ponytail']) assert.equal(state(node('a', [], prompt)), 'absent', prompt);
+  assert.equal(state(node('a', ['systemPrompt: |\n      # Ponytail'])), 'absent');
+  assert.equal(state(loop('a', [], 'do not use ponytail')), 'absent');
 });
 
 test('step cells: no AI node of the provider is absent, then the version gate, then the node rule', () => {
@@ -93,8 +130,13 @@ test('step cells: no AI node of the provider is absent, then the version gate, t
     assert.match(r.codexStep.reason, /no Codex AI node/, r.rule);
   }
   assert.match(row('rtk', { workflows: { demo: file([bash('a')]) } }).claudeStep.reason, /no Claude AI node/);
-  // Nothing was read from the installed folder: not measured, not absent.
-  for (const r of ruleContexts(facts({ workflows: null }))) assert.equal(r.claudeStep.state, 'unmeasured', r.rule);
+  // Nothing was read from the installed folder: every Claude-step cell is unmeasured, and so are the Codex-step cells that
+  // depend on the files. The Codex-step guards and RTK are absent whatever the files hold.
+  const unread = ruleContexts(facts({ workflows: null }));
+  for (const r of unread) assert.equal(r.claudeStep.state, 'unmeasured', r.rule);
+  assert.deepEqual(unread.map((r) => r.codexStep.state), ['unmeasured', 'absent', 'unmeasured', 'absent', 'absent']);
+  assert.equal(unread[1].codexStep.reason, 'the guard is a Claude Code plugin');
+  assert.match(unread[4].codexStep.reason, /per-hash trust/);
 });
 
 test('AC 5: the Codex-step policy cell is advisory on the observed Archon version and unmeasured on any other', () => {
@@ -155,13 +197,33 @@ test('AC 4: the Codex-session policy cell and the policy row text agree, trusted
     [{ codexEntries: [], codexTrusted: false, release: release({ agents: ['claude'] }) }, 'absent', 'no config block recorded'],
     [{ codexEntries: [], blockSkips: [skip] }, 'absent', `block skipped (${skip})`],
     [{ codexEntries: [], blockSkips: [skip], codexTrusted: false }, 'absent', `block skipped (${skip})`],
+    // Trust unknown (null: the Codex config file exists but cannot be read) is measured as unknown only where a block is recorded.
+    [{ codexTrusted: null }, 'unmeasured', 'project trust unknown (the Codex config file cannot be read)'],
+    [{ codexEntries: [], codexTrusted: null }, 'absent', 'no config block recorded'],
+    [{ codexTrusted: null, release: release({ agents: ['claude'] }) }, 'absent', 'no config block recorded'],
+    [{ blockSkips: [skip], codexTrusted: null }, 'absent', `block skipped (${skip})`],
   ];
   for (const [over, state, text] of cases) {
     const cell = row('policy', over).codexSession;
     assert.equal(cell.state, state, text);
     assert.equal(codexPolicyText(facts(over)), text);
-    if (state === 'absent') assert.equal(cell.reason, text);
+    if (state !== 'advisory') assert.equal(cell.reason, text);
   }
+});
+
+test('the installed workflow files of this repository give the Claude-step states they gave before the detection was tightened', () => {
+  const root = path.join(import.meta.dirname, '..', '.archon/workflows/harness');
+  const files = fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory() && fs.existsSync(path.join(root, d.name, `${d.name}.yaml`)));
+  const workflows = Object.fromEntries(files.map((d) => [d.name, fs.readFileSync(path.join(root, d.name, `${d.name}.yaml`), 'utf8')]));
+  assert.ok(workflows['harness-task'] && workflows['harness-recheck'], Object.keys(workflows).join(', '));
+  const cells = Object.fromEntries(ruleContexts(facts({ workflows })).map((r) => [r.rule, r.claudeStep]));
+  assert.equal(cells.policy.state, 'advisory');
+  assert.deepEqual([cells['read-guard'].state, cells['read-guard'].without], ['partial', ['harness-recheck.review', 'harness-task.implement']]);
+  // implement carries the inlined rules, and every fix round resumes it; the fresh review rounds do not.
+  assert.equal(cells.ponytail.state, 'partial');
+  assert.ok(!cells.ponytail.without.includes('harness-task.implement') && !cells.ponytail.without.some((id) => id.startsWith('harness-task.fix-')), cells.ponytail.without.join(', '));
+  assert.ok(cells.ponytail.without.includes('harness-task.review-r1'));
+  assert.equal(cells['shell-guard'].state, 'absent');
 });
 
 test('Codex session: the guards are absent, Ponytail follows the release, RTK follows the hook state', () => {
@@ -268,4 +330,65 @@ test('a project with no Codex provider keeps its policy row and gets no codex: t
   const dir = scratch();
   writeJson(path.join(dir, '.harness/releases/fixture-1.0.0/release.json'), { ...doctorRelease(), archon: { provider: 'claude', providers: ['claude'], models: {} } });
   assert.equal(policyRow(report(dir)), 'claude: session hook');
+});
+
+test('AC 1: with the Codex trust unknown, the policy row and cell say so, no codex-trust step is raised, and the step is raised when trust is known to be missing', () => {
+  const unknown = report(scratch(), { codexTrusted: () => null });
+  assert.equal(unknown.contexts[0].codexSession.state, 'unmeasured');
+  assert.ok(policyRow(unknown).endsWith('codex: project trust unknown (the Codex config file cannot be read)'), policyRow(unknown));
+  assert.match(printed(unknown), /^ {2}policy +codex session +unmeasured: project trust unknown/m);
+  assert.deepEqual(unknown.nextSteps.map((i) => i.id).filter((id) => id === 'codex-trust'), []);
+  assert.deepEqual(report(scratch(), { codexTrusted: () => false }).nextSteps.map((i) => i.id).filter((id) => id === 'codex-trust'), ['codex-trust']);
+});
+
+test('AC 1: the real probe gives the Codex trust as true, false or unknown, and doctor completes on an unreadable config, also with no Codex provider', () => {
+  const home = path.join(DIR, `home-${++n}`);
+  const dir = scratch();
+  const trust = () => doctorProbe(dir, { ...process.env, HB_HOME: home }, { home }).codexTrusted();
+  assert.equal(trust(), false, 'no config file');
+  writeFile(path.join(home, '.codex/config.toml'), `[projects.'${dir.toLowerCase()}']\ntrust_level = "trusted"\n`);
+  assert.equal(trust(), true, 'the project is listed');
+  writeFile(path.join(home, '.codex/config.toml'), "[projects.'/elsewhere']\n");
+  assert.equal(trust(), false, 'the project is not listed');
+  // A folder where the file should be is a read error on every platform, also as root, where a mode change blocks nothing.
+  fs.rmSync(path.join(home, '.codex/config.toml'));
+  fs.mkdirSync(path.join(home, '.codex/config.toml'));
+  assert.equal(trust(), null, 'the file exists but cannot be read');
+  const withBlock = report(dir, { codexTrusted: trust });
+  assert.equal(withBlock.contexts[0].codexSession.state, 'unmeasured');
+  assert.equal(withBlock.nextSteps.some((i) => i.id === 'codex-trust'), false);
+  const claudeOnly = scratch();
+  writeJson(path.join(claudeOnly, '.harness/releases/fixture-1.0.0/release.json'), { ...doctorRelease(), agents: ['claude'], archon: { provider: 'claude', providers: ['claude'], models: {} } });
+  const r = report(claudeOnly, { codexTrusted: trust });
+  assert.equal(policyRow(r), 'claude: session hook');
+  assert.equal(r.contexts[0].codexSession.state, 'absent');
+});
+
+// existsSync is false on any stat error, so a path that cannot be searched must not read as "no file".
+const canLink = (() => {
+  const probe = path.join(DIR, `link-${process.pid}`);
+  try { fs.symlinkSync('x', probe); fs.rmSync(probe); return true; } catch { return false; }
+})();
+const canChmod = process.platform !== 'win32' && process.getuid?.() !== 0;
+const trustAt = (home) => doctorProbe(path.join(DIR, 'any-project'), { ...process.env, HB_HOME: home }, { home }).codexTrusted();
+
+test('AC 1: a Codex config whose path cannot be searched is trust unknown, not "no file": a symlink loop, also as root', { skip: !canLink && 'symlinks need a privilege here' }, () => {
+  const home = path.join(DIR, `home-${++n}`);
+  fs.mkdirSync(path.join(home, '.codex'), { recursive: true });
+  fs.symlinkSync('config.toml', path.join(home, '.codex/config.toml'));
+  assert.equal(trustAt(home), null);
+});
+
+test('AC 1: a Codex config under a folder without search permission is trust unknown, not "no file"', { skip: !canChmod && 'a mode change blocks nothing for root or on Windows' }, () => {
+  const home = path.join(DIR, `home-${++n}`);
+  writeFile(path.join(home, '.codex/config.toml'), 'model = "x"\n');
+  fs.chmodSync(path.join(home, '.codex'), 0);
+  try { assert.equal(trustAt(home), null); } finally { fs.chmodSync(path.join(home, '.codex'), 0o755); }
+});
+
+test('a missing Codex folder or a file in its place is plain "not trusted", not unknown', () => {
+  const home = path.join(DIR, `home-${++n}`);
+  assert.equal(trustAt(home), false);
+  writeFile(path.join(home, '.codex'), 'not a folder');
+  assert.equal(trustAt(home), false);
 });

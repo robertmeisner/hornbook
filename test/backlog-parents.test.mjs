@@ -225,7 +225,7 @@ describe('parent commands', () => {
   test('status and show give the parent and child links; a parent is never claimed (AC 1, 6)', () => {
     const { project } = family();
     const p = status(project, 'DH-1');
-    assert.deepEqual(Object.keys(p), ['ledger', 'now', ...PARENT_FIELDS, 'priority', 'lease', 'actionable']);
+    assert.deepEqual(Object.keys(p), ['ledger', 'now', ...PARENT_FIELDS, 'priority', 'lease', 'actionable', 'admission', 'parallelMax']);
     assert.deepEqual([p.stage, p.parent, p.children, p.gates, p.claim, p.superseded, p.inputs, p.open, Array.isArray(p.ignored), 'cycle' in p],
       ['READY', null, [{ id: 'DH-2', stage: 'DONE' }, { id: 'DH-3', stage: 'READY' }], [], null, [], {}, { task: [], code: [], owed: [] }, true, false]);
     const c = status(project, 'DH-3');

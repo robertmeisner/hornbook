@@ -1090,8 +1090,8 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // and has an accepted finding still owed repair evidence keeps that finding applicable to every integration check
   // until the evidence exists, since no later head descends from it (DH-883). Only its owed findings: its unadjudicated
   // ones still do not block once a verify exists.
-  const owedOffIntegration = independentRechecks.filter((r) => !branchRechecks.includes(r) && !onIntegration(r.head)
-    && allRepairs.some((x) => x.receipt === r.file && !x.repair));
+  const owedOffIntegration = independentRechecks.filter((r) => allRepairs.some((x) => x.receipt === r.file && !x.repair)
+    && !branchRechecks.includes(r) && !onIntegration(r.head));
   // Offer every finding still owed by either gate; off-branch coverage may resolve allRepairs but not branchRepairs.
   const owed = [...allRepairs, ...branchRepairs].filter((r) => !r.repair);
   open.owed = [...new Map(owed.map(({ repair, ...e }) => [`${e.receipt}#${e.finding}`, { ...e, accepted: true }])).values()];

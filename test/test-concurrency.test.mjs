@@ -13,8 +13,8 @@ test('testConcurrency: no cap for one run; otherwise the cores shared out, at le
 });
 
 test('suiteArgs: every run gets the timeout; several runs add the cap before the files', () => {
-  assert.deepEqual(suiteArgs({ cores: 20, active: 1 }), ['--test', '--test-timeout=2400000', 'test/**/*.test.mjs']);
-  assert.deepEqual(suiteArgs({ cores: 20, active: 4 }), ['--test', '--test-timeout=2400000', '--test-concurrency=5', 'test/**/*.test.mjs']);
+  assert.deepEqual(suiteArgs({ cores: 20, active: 1 }), ['--test', '--test-timeout=1800000', 'test/**/*.test.mjs']);
+  assert.deepEqual(suiteArgs({ cores: 20, active: 4 }), ['--test', '--test-timeout=1800000', '--test-concurrency=5', 'test/**/*.test.mjs']);
 });
 
 test('exitCodeOf: the suite status; a signal, a missing status or a start error is 1', () => {

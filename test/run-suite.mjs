@@ -11,7 +11,7 @@ import { storeDir } from '../src/util.mjs';
 
 export { testRoot };
 // Every test may run for TEST_TIMEOUT_MS (DH-169): one that does not settle fails, and its file's other tests still run.
-const TEST_TIMEOUT_MS = 2400000;
+const TEST_TIMEOUT_MS = 1800000;
 
 // The line the gate reads from this run's output; test/running-suites.test.mjs and the gate read it too.
 const RECORD = '# hb-test-concurrency ';

@@ -105,11 +105,13 @@ function claudePlugins(project, env = process.env) {
   try { return JSON.parse(res.stdout); } catch { return null; }
 }
 
+// true: the user's Codex config lists the project; false: no file, or the project is not listed; null: the file cannot be
+// read for any reason but its absence, so trust is unknown. Never throws. It reads first: existsSync is false on any stat
+// error (an unsearchable folder in the path), which would call an unreadable file "not trusted".
 function codexTrusted(project, env = process.env) {
-  const file = path.join(userHome(env), '.codex/config.toml');
-  if (!exists(file)) return false;
   const key = project.replaceAll('\\', '\\\\').toLowerCase();
-  const text = fs.readFileSync(file, 'utf8').toLowerCase();
+  let text;
+  try { text = fs.readFileSync(path.join(userHome(env), '.codex/config.toml'), 'utf8').toLowerCase(); } catch (e) { return ['ENOENT', 'ENOTDIR'].includes(e.code) ? false : null; }
   return text.includes(`[projects.'${project.toLowerCase()}']`) || text.includes(`[projects."${key}"]`);
 }
 
@@ -550,7 +552,7 @@ function releaseSteps(release, { tools, agents, plugins, jev, probe, env, codex 
     if (!tracked) items.push(nextStep('codex-rtk-hook', 'the Codex project hook for RTK is missing', 'the release pins RTK and expects Codex commands to run through it', 'agent', 'hb sync', 'the rtk row says "codex: project hook"'));
     else if (!tracked.present) items.push(nextStep('codex-rtk-hook', 'the Codex project hook for RTK is missing', 'the release pins RTK and expects Codex commands to run through it; the project tracks its own .codex/hooks.json, which hb sync never changes', 'agent', `add ${CODEX_HOOK_ENTRY} to the hooks.PreToolUse list of the project's .codex/hooks.json and commit it (rtk must be on PATH)`, 'hb doctor no longer lists codex-rtk-hook'));
   }
-  if (codex && agents.includes('codex') && probe.onPath('codex') && !probe.codexTrusted()) {
+  if (codex && agents.includes('codex') && probe.onPath('codex') && probe.codexTrusted() === false) {
     items.push(nextStep('codex-trust', 'the project is not trusted by Codex', 'without trust Codex does not load the project policy or run its hooks', 'person', 'accept the Codex trust prompt and approve the hooks with /hooks', 'hb doctor no longer lists codex-trust'));
   }
   return items;
@@ -727,7 +729,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const codexHook = () => (hookState ??= codexHookStatus(project, local.entries, env, home));
   const facts = {
     release, workflows: installedWorkflows(project), plugins: pluginList, claudeError: claude.error,
-    claudeRtk: claude.error ? null : probe.claudeHook?.() ?? null, codexEntries: local.entries, codexTrusted: probe.codexTrusted?.() ?? false,
+    claudeRtk: claude.error ? null : probe.claudeHook?.() ?? null, codexEntries: local.entries, codexTrusted: probe.codexTrusted ? probe.codexTrusted() : false,
     codexHook: codexHook(), blockSkips: skips.filter(isConfigBlockSkip), rtkExercised: rtk,
   };
   report.contexts = ruleContexts(facts);

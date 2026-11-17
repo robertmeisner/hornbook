@@ -672,7 +672,7 @@ const BOOT = '11111111-1111-1111-1111-111111111111';
 const NS = 'pid:[4026531836]';
 const TIME_NS = 'time:[4026531834]';
 const ownProof = (over = {}) => ({ platform: 'linux', state: 'live', identity: `linux:${BOOT}:200`, pidNamespace: NS, timeNamespace: TIME_NS, ...over });
-const provenHolder = (over = {}) => holder({ identityVersion: 1, identity: `linux:${BOOT}:100`, pidNamespace: NS, timeNamespace: TIME_NS, ...over });
+const provenHolder = (over = {}) => holder({ identityVersion: 2, identity: `linux:${BOOT}:100`, pidNamespace: NS, timeNamespace: TIME_NS, ...over });
 // This process's real namespace labels, as the real reader records them; a kernel without time namespaces has no link.
 const realLink = (name) => { try { return fs.readlinkSync(`/proc/self/ns/${name}`); } catch { return name === 'time' ? 'none' : null; } };
 const safeAdvice = (result) => {
@@ -779,7 +779,10 @@ for (const kind of ['project', 'task']) {
       [provenHolder({ identity: null }), ownProof({ state: 'dead' })],
       [provenHolder({ identity: `linux:${BOOT}:0100` }), ownProof({ state: 'dead' })],
       [provenHolder({ pidNamespace: null }), ownProof({ state: 'dead' })],
-      [provenHolder({ identityVersion: 2 }), ownProof({ state: 'dead' })],
+      // Only version 2 is proof: version 1 (0.12.162 and 0.12.163 wrote it) and any other value stay blocked, dead holder or not.
+      [provenHolder({ identityVersion: 1 }), ownProof({ state: 'dead' })],
+      [provenHolder({ identityVersion: 3 }), ownProof({ state: 'dead' })],
+      [provenHolder({ identityVersion: '2' }), ownProof({ state: 'dead' })],
       [provenHolder({ identityVersion: undefined }), ownProof({ state: 'dead' })],
       [provenHolder({ pidNamespace: 'pid:[999]' }), ownProof({ state: 'dead' })],
       // The time namespace is part of the proof: missing, malformed or different never recovers, dead or alive.
@@ -865,7 +868,7 @@ test('new delivery records keep kernel proof separate from the informational tim
   for (const record of records) {
     assert.equal(typeof record.started, 'string');
     if (process.platform === 'linux') {
-      assert.equal(record.identityVersion, 1);
+      assert.equal(record.identityVersion, 2);
       assert.equal(record.identity, processStart(process.pid));
       assert.equal(record.pidNamespace, fs.readlinkSync('/proc/self/ns/pid'));
       assert.equal(record.timeNamespace, realLink('time'));
@@ -1025,6 +1028,33 @@ test('a lock left by a dead local process is taken over once with one line namin
   assert.equal(fs.existsSync(`${file}.${process.pid}.stale`), false);
   assert.equal(fs.existsSync(`${file}.${DEAD_PID}.takeover`), false);
   assert.deepEqual(f.calls, ['harness-task']);
+});
+
+// The task's lock is taken first, so its notice carries no "continuing delivery" claim: the project lock may still refuse.
+test('a stale lock of the delivery\'s own task is taken over once with one line naming it', async () => {
+  const f = fixture();
+  const { file } = lockAt(f, holder(), 'task');
+  const lines = [];
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', { ...f.deps, sayLock: (line) => lines.push(line) });
+  assert.equal(result.outcome, 'admission-required');
+  assert.deepEqual(lines, [`hb: took over the delivery lock of task DH-1 from process ${DEAD_PID} on host ${os.hostname()} for task DH-9 (started 2026-01-01T00:00:00.000Z)`]);
+  assert.equal(fs.existsSync(file), false);
+  assert.deepEqual(f.calls, ['harness-task']);
+});
+
+test('the task lock takeover is named once even when the project lock then refuses', async () => {
+  const f = fixture();
+  lockAt(f, holder(), 'task');
+  const { file, text } = lockAt(f, holder({ pid: process.pid }));
+  const lines = [];
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', { ...f.deps, sayLock: (line) => lines.push(line) });
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, new RegExp(`held by process ${process.pid} on .* for task DH-9`));
+  assert.equal(lines.length, 1);
+  assert.doesNotMatch(lines[0], /continuing delivery/);
+  assert.equal(fs.readFileSync(file, 'utf8'), text);
+  assert.equal(fs.existsSync(path.join(f.project, '.git/hb/delivery-DH-1.lock')), false);
+  assert.deepEqual(f.calls, []);
 });
 
 test('a takeover completed between reading a dead lock and renaming is never stolen', async () => {

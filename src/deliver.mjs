@@ -36,6 +36,9 @@ const pidNamespace = (value) => typeof value === 'string' && /^pid:\[[1-9]\d*\]$
 // Start ticks are counted in the reader's time namespace, so they only compare within one. A kernel without time
 // namespaces has no boot-time offset to compare and records `none`.
 const timeNamespace = (value) => typeof value === 'string' && /^(?:time:\[[1-9]\d*\]|none)$/.test(value);
+// Version 2 holds the time namespace in its proof. The builds that check the proof (0.12.162 and 0.12.163) accept only version 1,
+// so they refuse these records; a version 1 record is never proof here, whoever wrote it.
+const LOCK_IDENTITY_VERSION = 2;
 const bootOf = (identity) => identity.split(':')[1];
 // Namespace inode labels can be reused after a reboot; the boot and every namespace must match.
 const sameNamespace = (a, b) => a.pidNamespace === b.pidNamespace && a.timeNamespace === b.timeNamespace && bootOf(a.identity) === bootOf(b.identity);
@@ -86,7 +89,7 @@ function acquireDeliveryLock(lock, id, actor, body, { current, readProcess, befo
       : `the delivery lock ${lock} records no host name (the older format), so this process cannot check its holder`) };
     if (!Number.isInteger(held.pid) || held.pid <= 0) return { blocked: manual(`the delivery lock ${lock} records no readable process id`) };
     const legacy = !['identityVersion', 'identity', 'pidNamespace', 'timeNamespace'].some((key) => Object.hasOwn(held, key));
-    if (!legacy && (current.platform !== 'linux' || held.identityVersion !== 1 || !linuxIdentity(held.identity) || !pidNamespace(held.pidNamespace) || !timeNamespace(held.timeNamespace))) return { blocked: manual(`the delivery lock ${lock} has missing or invalid Linux identity, PID namespace or time namespace proof`) };
+    if (!legacy && (current.platform !== 'linux' || held.identityVersion !== LOCK_IDENTITY_VERSION || !linuxIdentity(held.identity) || !pidNamespace(held.pidNamespace) || !timeNamespace(held.timeNamespace))) return { blocked: manual(`the delivery lock ${lock} has missing or invalid Linux identity, PID namespace or time namespace proof`) };
     if (!legacy && !sameNamespace(held, current)) return { blocked: manual(`the delivery lock ${lock} was written in another boot, PID namespace or time namespace (a reboot, WSL shutdown, container restart, another container or a process started with its own time namespace), which this process cannot check`) };
     let live;
     try { live = readProcess(held.pid); } catch { live = null; }
@@ -147,7 +150,7 @@ export async function deliver(project, id, actor, {
   try { current = readLockProcess(process.pid); } catch { current = null; }
   if (!current || typeof current.platform !== 'string' || current.state !== 'live' || current.platform === 'linux' && (!linuxIdentity(current.identity) || !pidNamespace(current.pidNamespace) || !timeNamespace(current.timeNamespace))) return inspectLock(lock, id, actor, 'this delivery cannot establish its own process identity and namespaces');
   const lockBody = JSON.stringify({ host: os.hostname(), pid: process.pid, started: new Date(Date.now() - process.uptime() * 1000).toISOString(), task: id,
-    ...(current.platform === 'linux' ? { identityVersion: 1, identity: current.identity, pidNamespace: current.pidNamespace, timeNamespace: current.timeNamespace } : {}) });
+    ...(current.platform === 'linux' ? { identityVersion: LOCK_IDENTITY_VERSION, identity: current.identity, pidNamespace: current.pidNamespace, timeNamespace: current.timeNamespace } : {}) });
   // Release only the lock this process wrote; a lock another delivery installed meanwhile is left alone.
   const release = (file) => {
     try {
@@ -162,6 +165,8 @@ export async function deliver(project, id, actor, {
   const taskLock = path.join(common, 'hb', `delivery-${id.replace(/[^\w.-]/g, '_')}.lock`);
   const own = acquireDeliveryLock(taskLock, id, actor, lockBody, { current, readProcess: readLockProcess });
   if (own.blocked) return own.blocked;
+  // Said here and without a "continuing delivery" claim: the project lock below may still refuse.
+  if (own.tookOver) sayLock(`hb: took over the delivery lock of task ${id} from process ${own.tookOver.pid} on host ${own.tookOver.host} for task ${own.tookOver.task ?? 'unknown'} (started ${own.tookOver.started ?? 'unknown'})`);
   let acquired = null;
   // The task's lock is given back whenever the project-wide lock is not taken, also when taking it throws.
   try { acquired = acquireDeliveryLock(lock, id, actor, lockBody, { current, readProcess: readLockProcess, beforeTakeover }); } finally { if (!acquired || acquired.blocked) release(taskLock); }

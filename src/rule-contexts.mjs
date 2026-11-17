@@ -14,8 +14,12 @@ export const STATES = ['enforced', 'advisory', 'absent', 'partial', 'unmeasured'
 
 const cell = (state, reason, without) => ({ state, reason, ...(without && { without }) });
 
+// The entries of a `plugins:` value in inline or block form: quoted or bare scalars, with comments and list dashes dropped.
+const pluginEntries = (text) => [...text.replace(/^\s*plugins:/, '').matchAll(/"([^"\n]*)"|'([^'\n]*)'|(?<!\S)#[^\n]*|(?<!\S)-(?!\S)|([^\s,[\]"']+)/g)].map((m) => m[1] ?? m[2] ?? m[3]).filter((e) => e !== undefined);
+
 // The AI nodes of one installed workflow file, with what the rules need of each: its provider (its own line, else the
-// file's), its `plugins:` text, whether it carries the policy or Ponytail's rules in its text, and the node it resumes.
+// file's), the entries of its own `plugins:` list, whether it carries the policy or Ponytail's rules in its text, and the
+// node it resumes.
 function aiNodes(workflow, text) {
   const { lines, nodes, owner } = parseNodes(text);
   const fileProvider = /^provider:[ \t]*["']?([\w-]+)/m.exec(text)?.[1] ?? null;
@@ -31,21 +35,24 @@ function aiNodes(workflow, text) {
     const own = lines.map((l, i) => ({ l, i })).filter(({ i }) => owner[i] === node);
     const prompt = span(node, 'systemPrompt');
     const read = (name) => { const s = span(node, name); return s ? lines.slice(s.from, s.to).join('\n') : ''; };
+    // The rules heading `{{skill-rules:ponytail}}` inlines, inside the node's own prompt: a block-scalar line under `prompt:` or `loop:`.
+    const rules = ['prompt', 'loop'].some((name) => read(name).split('\n').slice(1).some((l) => l.trim() === '# Ponytail' && l.search(/\S/) > node.keyIndent));
     return {
       workflow, id: node.id, loop: node.loop,
       provider: /provider:[ \t]*["']?([\w-]+)/.exec(read('provider'))?.[1] ?? fileProvider,
       resume: /resume:[ \t]*["']?([\w-]+)/.exec(read('context'))?.[1] ?? null,
-      plugins: read('plugins'),
-      // The implement and fix prompts carry the node core as text, which ends in a closing line holding NODE_CORE_MARK (DH-776).
+      plugins: pluginEntries(read('plugins')),
+      // Archon ignores `systemPrompt` on a loop node, which reads .shared/policy.md instead (docs/evidence.md). The implement and
+      // fix prompts carry the node core as text, which ends in a closing line holding NODE_CORE_MARK (DH-776).
       // shortcut: a base policy without a `## Further rules` line has no closing line, so its whole text inlined in a prompt is not recognised; its build warns, and a base pin with the line fixes it.
-      policy: Boolean(prompt) || own.some(({ l }) => l.includes('.shared/policy.md') || l.includes(NODE_CORE_MARK)),
-      ponytail: own.some(({ l, i }) => !(prompt && i >= prompt.from && i < prompt.to) && /ponytail/i.test(l)),
+      policy: (Boolean(prompt) && !node.loop) || own.some(({ l, i }) => !(prompt && i >= prompt.from && i < prompt.to) && (l.includes('.shared/policy.md') || l.includes(NODE_CORE_MARK))),
+      ponytail: rules,
     };
   });
 }
 
 // Policy text and Ponytail's rules are prompt text, which a resumed session still holds. A plugin acts only on the node
-// whose own `plugins:` line names it (and Archon ignores `plugins:` on a loop node), so the guards never follow a resume.
+// whose own `plugins:` list has its id (and Archon ignores `plugins:` on a loop node), so the guards never follow a resume.
 function holds(node, byId, own) {
   for (const seen = new Set(); node && !seen.has(node); node = byId.get(`${node.workflow}.${node.resume}`)) {
     if (own(node)) return true;
@@ -53,31 +60,34 @@ function holds(node, byId, own) {
   }
   return false;
 }
-const names = (text, plugin) => new RegExp(`(^|[^\\w-])${plugin}(?![\\w-])`).test(text.replace(/^\s*plugins:/, ''));
-const guardNode = (plugin) => (n) => !n.loop && names(n.plugins, plugin);
+const guardNode = (plugin) => (n) => !n.loop && n.plugins.includes(`${plugin}@skills-dir`);
 
 const NODE_RULES = {
-  policy: { state: 'advisory', has: (n, byId) => holds(n, byId, (x) => x.policy), what: 'the policy text (a systemPrompt: line, or the node core in its prompt)' },
-  'read-guard': { state: 'enforced', has: guardNode('read-guard'), what: 'a plugins: line naming read-guard' },
-  'shell-guard': { state: 'enforced', has: guardNode('shell-guard'), what: 'a plugins: line naming shell-guard' },
-  ponytail: { state: 'advisory', has: (n, byId) => holds(n, byId, (x) => x.ponytail), what: "Ponytail's rules in the prompt (its hooks are not checked in steps)" },
+  policy: { state: 'advisory', has: (n, byId) => holds(n, byId, (x) => x.policy), what: 'the policy text (a systemPrompt: line on a node that is not a loop, or a prompt that names .shared/policy.md or holds the node core)' },
+  'read-guard': { state: 'enforced', has: guardNode('read-guard'), what: 'read-guard@skills-dir in its plugins: list' },
+  'shell-guard': { state: 'enforced', has: guardNode('shell-guard'), what: 'shell-guard@skills-dir in its plugins: list' },
+  ponytail: { state: 'advisory', has: (n, byId) => holds(n, byId, (x) => x.ponytail), what: "Ponytail's rules (the # Ponytail heading) in the prompt (its hooks are not checked in steps)" },
 };
 
 const RTK_PATH = "the hook runs the rtk on the PATH the run inherits; hb puts only hb on a step's PATH (src/node-env.mjs)";
+const GUARD_CODEX = 'the guard is a Claude Code plugin';
+
+// The Codex-step cells that no workflow file can change: the guards are Claude Code plugins, and a step cannot get a trusted hook.
+const codexFixed = (rule) => (rule === 'rtk' ? cell('absent', 'Codex hooks need per-hash trust that Archon cannot grant to a step') : rule.endsWith('-guard') ? cell('absent', GUARD_CODEX) : null);
 
 function stepCell(rule, provider, f, nodes) {
   const label = provider === 'claude' ? 'Claude' : 'Codex';
-  if (!nodes) return cell('unmeasured', 'no installed workflow file was read under .archon/workflows/harness');
+  const fixed = provider === 'codex' ? codexFixed(rule) : null;
+  if (!nodes) return fixed ?? cell('unmeasured', 'no installed workflow file was read under .archon/workflows/harness');
   const mine = nodes.filter((n) => n.provider === provider);
   if (!mine.length) return cell('absent', `no ${label} AI node in the installed workflow files`);
+  if (fixed) return fixed;
   if (rule === 'rtk') {
-    if (provider === 'codex') return cell('absent', 'Codex hooks need per-hash trust that Archon cannot grant to a step');
     const seen = f.rtkExercised;
     return seen?.value === 'yes'
       ? cell('enforced', `a passed run's step shows a command the hook rewrote; ${RTK_PATH}`)
       : cell('unmeasured', `no passed run shows a rewrite${seen?.reason ? ` (${seen.reason})` : ''}; ${RTK_PATH}`);
   }
-  if (provider === 'codex' && rule.endsWith('-guard')) return cell('absent', 'the guard is a Claude Code plugin');
   const pinned = f.release?.tools?.archon?.version;
   if (provider === 'codex' && rule === 'policy' && pinned !== CODEX_SYSTEM_PROMPT_OBSERVED) {
     return cell('unmeasured', `Archon's Codex provider was read to prepend systemPrompt in ${CODEX_SYSTEM_PROMPT_OBSERVED}; the release pins ${pinned ?? 'no Archon version'}, which was not re-checked`);
@@ -100,18 +110,20 @@ function claudePlugin(f, plugin, state, reason) {
   return seen.enabled ? cell(state, reason) : cell('absent', `${plugin}: disabled`);
 }
 
+const TRUST_UNKNOWN = 'project trust unknown (the Codex config file cannot be read)';
+
 // What the policy row's `codex:` text and the Codex-session policy cell both say, in one precedence.
 export function codexPolicyText(f) {
   if (f.codexEntries?.some((e) => e.kind === 'toml-block') && f.codexTrusted) return 'config block';
   if (f.blockSkips?.length) return `block skipped (${f.blockSkips[0]})`;
-  return !f.codexEntries?.some((e) => e.kind === 'toml-block') || !f.release?.agents?.includes('codex') ? 'no config block recorded' : 'project not trusted';
+  if (!f.codexEntries?.some((e) => e.kind === 'toml-block') || !f.release?.agents?.includes('codex')) return 'no config block recorded';
+  return f.codexTrusted === null ? TRUST_UNKNOWN : 'project not trusted';
 }
 
 function codexPolicy(f) {
   const text = codexPolicyText(f);
-  return text === 'config block'
-    ? cell('advisory', "the config block puts the policy in the trusted project's developer instructions, which a model may ignore")
-    : cell('absent', text);
+  if (text === 'config block') return cell('advisory', "the config block puts the policy in the trusted project's developer instructions, which a model may ignore");
+  return cell(text === TRUST_UNKNOWN ? 'unmeasured' : 'absent', text);
 }
 
 function rtkClaude(f) {
@@ -126,12 +138,11 @@ function rtkCodex(f) {
   return !status || /unknown/.test(status) ? cell('unmeasured', status ?? 'hook state not read') : cell('absent', status);
 }
 
-const GUARD_CODEX = 'the guard is a Claude Code plugin';
-
 // `facts`: release (release.json: agents, skills, tools.archon.version), workflows ({ name: yaml text } of the installed
 // files, null when none was read), plugins (claude plugin list rows, null when unreadable), claudeError (an unusable Claude
-// config folder), claudeRtk (null, { unreadable: true } or the hook), codexEntries (local.json entries), codexTrusted,
-// codexHook (codexHookStatus), blockSkips (live skips of the config block) and rtkExercised (evidence.mjs).
+// config folder), claudeRtk (null, { unreadable: true } or the hook), codexEntries (local.json entries), codexTrusted (true,
+// false, or null when the Codex config file exists but cannot be read), codexHook (codexHookStatus), blockSkips (live skips
+// of the config block) and rtkExercised (evidence.mjs).
 export function ruleContexts(f) {
   const nodes = f.workflows ? Object.entries(f.workflows).flatMap(([name, text]) => aiNodes(name, text)) : null;
   const step = (rule) => ({ claudeStep: stepCell(rule, 'claude', f, nodes), codexStep: stepCell(rule, 'codex', f, nodes) });

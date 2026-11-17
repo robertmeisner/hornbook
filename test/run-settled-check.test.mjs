@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { groomCheckLine } from '../src/archon.mjs';
 import { recentRuns } from '../src/brief.mjs';
 import { report } from '../src/runs.mjs';
 import { writeJson } from '../src/util.mjs';
@@ -99,6 +100,50 @@ test('after a recorded groom the next: lines name the read-only check and the fi
   const check = hb(s, '--check', RUN);
   assert.equal(check.status, 0, check.stderr);
   assert.match(check.stderr, new RegExp(`next: .*hb run --check ${RUN} --as claude:tester`));
+  assert.match(check.stderr, /next: to see this groom again, a read-only check: hb run --check/);
   assert.ok(check.stderr.includes(`next: its proposal.md and split/ drafts are in ${path.join(s.artifacts, 'rounds', '2')}\n`), check.stderr);
   assert.deepEqual(read(record), before);
+});
+
+// DH-897: the printed summary of a groom Archon failed for a refused proposal that a later round repaired shows what the record
+// says beside its verdict; a record without these keys prints none of them.
+const NOTES = ['outcome', 'archonStatus', 'refusals'];
+const REFUSALS = [{ round: 1, reason: 'GATE FAILED: split/suggestions: drafts are files' }];
+
+test('the summary of --check, --check --json and --wait shows outcome, archonStatus and refusals for a repaired groom, and none of them for an ordinary pass', () => {
+  const { s, detail, record } = retired();
+  detail.workflow_name = 'harness-groom';
+  writeJson(s.detail, detail);
+  const plain = JSON.parse(read(record));
+  writeJson(record, { ...plain, workflow: 'harness-groom' });
+  const keys = (r) => NOTES.filter((k) => k in JSON.parse(r.stdout));
+  for (const args of [['--check', RUN], ['--check', RUN, '--json'], ['--wait', RUN]]) {
+    const r = hb(s, ...args);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(keys(r), [], `${args.join(' ')} of an ordinary pass`);
+  }
+
+  writeJson(record, { ...plain, workflow: 'harness-groom', outcome: 'refusal-repaired', archonStatus: 'failed', refusals: REFUSALS });
+  const before = read(record);
+  for (const args of [['--check', RUN], ['--check', RUN, '--json'], ['--wait', RUN]]) {
+    const r = hb(s, ...args);
+    assert.equal(r.status, 0, r.stderr);
+    const summary = JSON.parse(r.stdout);
+    assert.equal(summary.verdict, 'passed');
+    assert.deepEqual([summary.outcome, summary.archonStatus, summary.refusals], ['refusal-repaired', 'failed', REFUSALS], `${args.join(' ')} of a repaired groom`);
+  }
+  assert.deepEqual(read(record), before);
+});
+
+test('the next: line after a passed groom calls the check read-only only when the worktree is gone', () => {
+  const run = { run: RUN, workingPath: import.meta.dirname };
+  const kept = groomCheckLine(run, 'claude:tester');
+  assert.match(kept, new RegExp(`^next: .*hb run --check ${RUN} --as claude:tester$`));
+  assert.doesNotMatch(kept, /read-only/);
+  assert.match(kept, /verifies the run and records again/);
+  const gone = groomCheckLine({ ...run, workingPath: path.join(import.meta.dirname, 'no-such-worktree') });
+  assert.match(gone, /a read-only check: hb run --check .* --as <you>$/);
+  assert.doesNotMatch(gone, /records again/);
+  // A record that names no worktree is verified again by checkRun, so it is not called read-only either.
+  assert.doesNotMatch(groomCheckLine({ run: RUN }, 'claude:tester'), /read-only/);
 });

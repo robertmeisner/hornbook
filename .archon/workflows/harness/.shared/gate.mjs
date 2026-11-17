@@ -850,6 +850,10 @@ async function groomBaseline(outDir) {
 // The singleTest command of the contract for one test identity (the literal id is the one {test} argument).
 const singleTestCommand = (tiers, id) => tiers.singleTest.map((x) => x === '{test}' ? id : x);
 
+// An identity that is an absolute path or climbs out of the checkout with `..` names a file of the head checkout, not a
+// test of the baseline one, so it is never run at the baseline (DH-926).
+const outsideCheckout = (id) => path.isAbsolute(id) || /^\.\.(?:[\\/]|$)/.test(path.normalize(id));
+
 // Baseline evidence of a failed full check (DH-924): each failing identity runs alone through singleTest in a disposable
 // checkout of the claim baseline, after the setups; the whole suite and the full tier never run there. An identity's
 // status is read only from the results file its own run wrote with an entry for it, so a test file the change adds, a
@@ -919,8 +923,8 @@ async function classify(root, tiers, results, seconds, env, baselineFor) {
     for (const x of ids) failures.push({ check, id: x.id });
   }
   failures.sort((a, b) => a.check.name < b.check.name ? -1 : a.check.name > b.check.name ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-  // Only the identities that get a rerun at the head are run at the baseline, and none when no test is named.
-  const asked = failures.slice(0, 20);
+  // Only the identities that get a rerun at the head are run at the baseline, and none when no test is named or all are paths outside the checkout.
+  const asked = failures.slice(0, 20).filter((x) => !outsideCheckout(x.id));
   const baseline = asked.length ? await baselineFor(asked) : { reason: null, identities: [] };
   if (baseline.reason) console.log(`baseline evidence unavailable: ${baseline.reason}`);
   for (const [i, { check, id }] of failures.entries()) {
@@ -931,6 +935,7 @@ async function classify(root, tiers, results, seconds, env, baselineFor) {
       const res = await runCheck(`isolated-${i}`, singleTestCommand(tiers, id), env, seconds);
       fs.writeFileSync(log, `${res.stdout}${res.stderr}`);
       item.isolated = { exitCode: res.status, timedOut: res.timedOut, log };
+      if (outsideCheckout(id)) item.reason = 'the identity is a path outside the baseline checkout, so it is not run at the baseline';
       if (res.status !== null && !res.timedOut) {
         if (item.baseline === 'failed') item.classification = 'baseline';
         else if (item.baseline === 'passed' && res.status === 0) item.classification = 'suite-only';

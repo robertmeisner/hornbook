@@ -368,6 +368,24 @@ export function touchProject(project, { env = process.env, me = thisHb(), now = 
   } catch (e) { return `cannot record this project in ${file}: ${e.message.split('\n')[0]}`; }
 }
 
+// The list's entries for this project folder, matched by their path field: the identity key (the origin URL) changes once
+// hb uninstall --all has removed origin, so it cannot find them then. Reads only; a missing or unreadable file has none.
+export function listedProjects(project, { env = process.env } = {}) {
+  const list = readJson(projectsFile(env), { projects: [] });
+  const here = path.resolve(project);
+  return (Array.isArray(list.projects) ? list.projects : []).filter((p) => typeof p?.path === 'string' && path.resolve(p.path) === here);
+}
+
+// hb uninstall --all --yes drops this project's entries (DH-887); other projects' entries stay. Returns how many it dropped and
+// throws when the file cannot be written.
+export function forgetProject(project, { env = process.env } = {}) {
+  const gone = listedProjects(project, { env });
+  if (!gone.length) return 0;
+  const list = readJson(projectsFile(env), { projects: [] });
+  writeJsonAtomic(projectsFile(env), { ...list, projects: list.projects.filter((p) => !gone.includes(p)) });
+  return gone.length;
+}
+
 // hb projects: every project the list holds, with its release against this hb: behind when an older hb built it.
 export function projectsList({ env = process.env, me = thisHb() } = {}) {
   const list = readJson(projectsFile(env), { projects: [] });

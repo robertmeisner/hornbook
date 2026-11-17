@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s harness-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.164.
+Applies to builder 0.12.165.
 
 The Hornbook builder repository keeps its [logo](assets/logo.png), [hero](assets/hero.png), [social preview](assets/social-preview.png) and [image prompts](assets/prompts.md) under `docs/assets/`. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -419,6 +419,18 @@ archon      0.14.0               enabled=true installed=true auth=codex true, cl
 - `auth`: the sign-in state that doctor reads from Codex and Claude; `n/a` where no sign-in applies.
 - `active`: what the active release does with it, such as `claude: not loaded` until the trust dialog is accepted. The `workflows` row says where the release is pushed: `pushed to <ref>` or `not pushed: <ref> has <release>` for the ref doctor reads (origin's default branch, `origin/main`, the branch this checkout tracks, else the only fetched branch of origin, so a project whose origin holds only its integration branch is read correctly), a recovery command naming the ledger integration branch when several branches are fetched and no valid default can be selected (fetching that branch first if needed), or an explicit uncertainty when the ledger integration branch is unavailable, `not pushed: origin is configured but none of its branches is fetched; run git fetch origin`, and `no git remote` only when there is no origin at all.
 - `exercised`: whether a passed run of this release used it. The test copies print `exercised=false`, or `exercised=no (no run record)` for `rtk`.
+
+The `active` column of the `policy` row also says what the Codex project holds: `codex: config block` when hb applied its block to `.codex/config.toml` and Codex trusts the project, `codex: block skipped (<skip text>)` when hb left the block out (a tracked `.codex/config.toml`, or one that already sets `developer_instructions`; trusted or not), `codex: no config block recorded` and `codex: project not trusted`.
+
+Below the component rows, `rules by context` says for each rule and each kind of session whether the rule acts there. The five rules are the policy text, the read guard, Ponytail guidance, the shell guard and RTK rewriting; the four contexts are an interactive Claude session, an interactive Codex session, a Claude workflow step and a Codex workflow step. Each cell has one of five states and a one-line reason:
+
+- `enforced`: a hook or refusal acts, such as the read guard's hook or an RTK rewrite.
+- `advisory`: text a model may ignore, such as the policy or Ponytail's guidance.
+- `absent`: nothing carries the rule there, and the reason says why: a plugin that is not loaded, disabled or errored (`disabled`, `error: ...`), a skipped config block, a guard that is a Claude Code plugin where the session is Codex, or no AI node of that provider in the installed workflows.
+- `partial` (step cells only): some AI nodes of that provider carry the rule; the printed line ends with `without` and the others as `<workflow>.<node>`.
+- `unmeasured`: doctor could not read what the cell needs, such as an unreadable plugin list or Claude settings, an unusable Claude config folder, a Codex hook whose trust state cannot be read, no installed workflow file, an RTK rewrite that no passed run shows, or, for the Codex-step policy cell, a pinned Archon version other than 0.13.2, the one whose Codex provider was read (see the sentence on `systemPrompt` below).
+
+Session cells come from the plugin list of the Claude config folder in use (a plugin counts as loaded when it is listed, enabled and free of errors) and from the project's Codex settings. Step cells come from the installed `.archon/workflows/harness/<workflow>/<workflow>.yaml` files, read per AI node: its provider, its `plugins:`, `systemPrompt:` and `context: { resume: <node> }` lines and its text. A node has the policy when it has a `systemPrompt:` line or its prompt names `.shared/policy.md`, and Ponytail's rules when its prompt (outside `systemPrompt:`) names Ponytail; a node that resumes such a node, through the chain, has them too. A node has a plugin guard only when its own `plugins:` line names it, and Archon ignores `plugins:` on a loop node. Doctor reads no new `claude` or `codex` output for the block and checks no hook records in step transcripts, so Ponytail's hooks are not checked in steps. Inside a step, a bare `rtk` is the `rtk` on the PATH the run inherits, not necessarily the pinned one: hb puts only `hb` on a step's PATH. `hb doctor --json` carries the block as `contexts`.
 
 Drift lines: `drift none` when nothing differs from the release. Each drift line below makes `hb doctor` exit 1:
 
@@ -1136,7 +1148,7 @@ Try not to run unsafe commands as a rule in harness. Choose the safest call that
 
 Prefer dedicated read, search and edit tools to shell equivalents. Name exact paths and PIDs, not patterns; keep one risky step per command, since a chain is judged by its riskiest part. Use the host's wait or background facilities instead of sleep chains, and run read-only checks before a write. When a command is refused, use the safer form it names; do not retry or work around it.
 
-Codex application of policy passed through `systemPrompt` to workflow steps is unconfirmed; DH-34 follows up on delivery and testing.
+Policy passed through `systemPrompt` reaches a Codex workflow step because the Archon 0.13.2 Codex provider prepends it to the turn input. That is a static reading of the provider (DH-8, DH-93; docs/evidence.md), not a run, and it has not been re-checked on the pinned 0.14.0, so `hb doctor` reports the Codex-step policy cell as `unmeasured` on any release that pins another Archon version. It is advice a model may ignore either way.
 
 ### Working in parallel
 
@@ -1402,7 +1414,13 @@ A DeepSeek probe prints `1 workflow run; <n> AI steps; high estimate US$0.05` fo
 
 ### Removing it
 
-`hb uninstall` removes exactly the files the harness added. It keeps any you changed, and tells you which.
+`hb uninstall` removes exactly the files the harness added and the state it needs to run, and keeps what you changed and every run record. It tells you which files of yours it kept (`kept` in the result).
+
+Under `.harness/` it removes `ledger.json`, `active.json`, `pending.json`, `local.json`, `ui.json` and `providers.json`, and keeps every other file and folder there: the run log `runs.jsonl` (every workflow run with its cost), the `last-run*.log` files, the saved releases in `releases/` and `build/`, the copies `--force` kept in `replaced/`, and anything else hb wrote while it ran. The result's `records: { kept, removed }` lists the files and folders directly under `.harness/` that stayed (`kept`) or went (`removed`), with forward slashes, without the `.gitignore` hb rewrites; a file of the harness's own that you edited stays as before and is named in `kept` at the top of the result, not repeated in `records`. `hb uninstall` rewrites `.harness/.gitignore` so that git ignores the kept files and that file in this working tree, and writes nothing about them into the repository's exclude file, which every worktree shares: `git status` lists nothing under `.harness/`, and a later `hb install` of the same release finds the run log as it was. A kept release folder keeps its version: a later build or install of different content under the same version is refused (`is installed with different content`), as it is without an uninstall. `.harness/` goes when nothing is left in it.
+
+`hb uninstall --remove-records` removes the kept records too, names them in `records.removed` and removes `.harness/` when nothing is left. It refuses, before it removes anything, inside a workflow run (`HB_READONLY` is set).
+
+hb itself deletes no run log or Archon artifact: `hb clean` and a retired run leave them alone. The one replacement is a saved release no run used: once an uninstall has removed `active.json`, the ledger and `pending.json`, a release id that no line of `runs.jsonl` names counts as never activated, and a later `hb apply` of that id replaces the kept `.harness/releases/<id>` and `.harness/build/<id>` with a rebuild; a release some run used is never replaced. So the records stay until you run `hb uninstall --remove-records` or remove them yourself.
 
 ## Making it yours
 
@@ -1577,7 +1595,7 @@ harness-recheck.review: codex/gpt-6.1-sol high
 
 **What `hb run` checks.** For a release with a mapping, the run record gets `bindings`: for each AI step, the provider and model Archon actually used, the effort, the token counts and the session ids. Codex reports no resolved model and no cost, so those steps record only the requested model. A completed step that ran on another provider or model than the release maps it to blocks the run with `node <id> ran on <provider>/<model>; the release maps it to <provider>/<model>`. A step with no binding in Archon's record blocks it with `node <id> has no provider binding in Archon's record`. Receipts name each review or Grill step's own provider and requested model.
 
-**What guards a Codex step.** Archon starts Codex with full file access, no approval prompts and no hooks. The Claude plugins, such as the policy at session start and the read guard, are Claude Code's: a Claude step loads only the ones `archon.workflowPlugins` lists, and no Codex step loads any. Archon passes `systemPrompt` to every provider, but this harness has not confirmed that its Codex provider applies it. The Codex steps in this project's workflows declare `mutates_checkout: false`. Archon then snapshots the worktree's git status and file contents before and after the step, and fails the step if anything changed. The read-only Claude steps have the same guard. It does not see git-ignored files or files outside the worktree, such as `$ARTIFACTS_DIR`, and a step on either provider can write there. The `untouched` gate and the `hb run` surface check cover only `backlog/` and the harness files.
+**What guards a Codex step.** Archon starts Codex with full file access, no approval prompts and no hooks. The Claude plugins, such as the policy at session start and the read guard, are Claude Code's: a Claude step loads only the ones `archon.workflowPlugins` lists, and no Codex step loads any. Archon passes `systemPrompt` to every provider, and the Archon 0.13.2 Codex provider prepends it to the turn input: a static reading of the provider, not a run, and not re-checked on the pinned 0.14.0 (`hb doctor` calls that cell `unmeasured` there; docs/evidence.md). The Codex steps in this project's workflows declare `mutates_checkout: false`. Archon then snapshots the worktree's git status and file contents before and after the step, and fails the step if anything changed. The read-only Claude steps have the same guard. It does not see git-ignored files or files outside the worktree, such as `$ARTIFACTS_DIR`, and a step on either provider can write there. The `untouched` gate and the `hb run` surface check cover only `backlog/` and the harness files.
 
 ### Jev mode
 

@@ -33,21 +33,31 @@ const liveness = (pid) => {
 
 const linuxIdentity = (value) => typeof value === 'string' && /^linux:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:(?:0|[1-9]\d*)$/.test(value);
 const pidNamespace = (value) => typeof value === 'string' && /^pid:\[[1-9]\d*\]$/.test(value);
+// Start ticks are counted in the reader's time namespace, so they only compare within one. A kernel without time
+// namespaces has no boot-time offset to compare and records `none`.
+const timeNamespace = (value) => typeof value === 'string' && /^(?:time:\[[1-9]\d*\]|none)$/.test(value);
 const bootOf = (identity) => identity.split(':')[1];
-// Namespace inode labels can be reused after a reboot; both the boot and namespace must match.
-const sameNamespace = (a, b) => a.pidNamespace === b.pidNamespace && bootOf(a.identity) === bootOf(b.identity);
-const namespaceOf = (pid) => { try { return fs.readlinkSync(`/proc/${pid}/ns/pid`); } catch { return null; } };
+// Namespace inode labels can be reused after a reboot; the boot and every namespace must match.
+const sameNamespace = (a, b) => a.pidNamespace === b.pidNamespace && a.timeNamespace === b.timeNamespace && bootOf(a.identity) === bootOf(b.identity);
+const ownLink = (name) => { try { return fs.readlinkSync(`/proc/self/ns/${name}`); } catch (e) { return name === 'time' && e.code === 'ENOENT' ? 'none' : null; } };
+// A /proc mounted from an outer PID namespace lists this process once per namespace and numbers every other process in that
+// outer namespace, so a PID from this namespace could name another process. Exactly this process's own PID proves /proc is
+// this namespace's own view, even when an outer namespace gives it the same number.
+const ownView = () => {
+  try {
+    const ids = fs.readFileSync('/proc/self/status', 'utf8').match(/^NStgid:[ \t]*(.*)$/m)?.[1].trim().split(/\s+/);
+    return ids?.length === 1 && ids[0] === String(process.pid);
+  } catch { return false; }
+};
 const lockProcess = (pid) => {
   const info = { platform: process.platform, state: liveness(pid) };
   if (process.platform !== 'linux') return info;
   const identity = processStart(pid);
-  // Another process's own namespace link needs ptrace access (another user, not dumpable), so it is never required: once
-  // the record and this reader share boot and namespace, this reader's /proc view of that PID is proof enough.
+  // Another process's own namespace links need ptrace access (another user, not dumpable), so they are never required:
+  // once the record and this reader share boot and namespaces, this reader's /proc view of that PID is proof enough.
   if (pid !== process.pid) return { ...info, identity };
-  const namespace = namespaceOf(pid);
-  // A foreign /proc mount must not turn this process's namespace-local PID into another process's identity.
-  if (identity !== processStart('self') || namespace !== namespaceOf('self')) return { ...info, identity: null, pidNamespace: null };
-  return { ...info, identity, pidNamespace: namespace };
+  if (!ownView()) return { ...info, identity: null, pidNamespace: null, timeNamespace: null };
+  return { ...info, identity, pidNamespace: ownLink('pid'), timeNamespace: ownLink('time') };
 };
 const inspectLock = (lock, id, actor, why, marker = null) => ({
   outcome: 'blocked', task: id,
@@ -75,9 +85,9 @@ function acquireDeliveryLock(lock, id, actor, body, { current, readProcess, befo
       ? `the delivery lock ${lock} belongs to host ${held.host} (process ${held.pid ?? 'unknown'}, task ${held.task ?? 'unknown'}), which this process cannot check`
       : `the delivery lock ${lock} records no host name (the older format), so this process cannot check its holder`) };
     if (!Number.isInteger(held.pid) || held.pid <= 0) return { blocked: manual(`the delivery lock ${lock} records no readable process id`) };
-    const legacy = !['identityVersion', 'identity', 'pidNamespace'].some((key) => Object.hasOwn(held, key));
-    if (!legacy && (current.platform !== 'linux' || held.identityVersion !== 1 || !linuxIdentity(held.identity) || !pidNamespace(held.pidNamespace))) return { blocked: manual(`the delivery lock ${lock} has missing or invalid Linux identity or PID namespace proof`) };
-    if (!legacy && !sameNamespace(held, current)) return { blocked: manual(`the delivery lock ${lock} was written in another boot or PID namespace (a reboot, WSL shutdown, container restart or another container), which this process cannot check`) };
+    const legacy = !['identityVersion', 'identity', 'pidNamespace', 'timeNamespace'].some((key) => Object.hasOwn(held, key));
+    if (!legacy && (current.platform !== 'linux' || held.identityVersion !== 1 || !linuxIdentity(held.identity) || !pidNamespace(held.pidNamespace) || !timeNamespace(held.timeNamespace))) return { blocked: manual(`the delivery lock ${lock} has missing or invalid Linux identity, PID namespace or time namespace proof`) };
+    if (!legacy && !sameNamespace(held, current)) return { blocked: manual(`the delivery lock ${lock} was written in another boot, PID namespace or time namespace (a reboot, WSL shutdown, container restart, another container or a process started with its own time namespace), which this process cannot check`) };
     let live;
     try { live = readProcess(held.pid); } catch { live = null; }
     if (!live || !['live', 'dead'].includes(live.state)) return { blocked: manual(`cannot determine whether delivery process ${held.pid} on ${held.host} still exists`) };
@@ -135,9 +145,9 @@ export async function deliver(project, id, actor, {
   fs.mkdirSync(path.dirname(lock), { recursive: true });
   let current;
   try { current = readLockProcess(process.pid); } catch { current = null; }
-  if (!current || typeof current.platform !== 'string' || current.state !== 'live' || current.platform === 'linux' && (!linuxIdentity(current.identity) || !pidNamespace(current.pidNamespace))) return inspectLock(lock, id, actor, 'this delivery cannot establish its own process identity and PID namespace');
+  if (!current || typeof current.platform !== 'string' || current.state !== 'live' || current.platform === 'linux' && (!linuxIdentity(current.identity) || !pidNamespace(current.pidNamespace) || !timeNamespace(current.timeNamespace))) return inspectLock(lock, id, actor, 'this delivery cannot establish its own process identity and namespaces');
   const lockBody = JSON.stringify({ host: os.hostname(), pid: process.pid, started: new Date(Date.now() - process.uptime() * 1000).toISOString(), task: id,
-    ...(current.platform === 'linux' ? { identityVersion: 1, identity: current.identity, pidNamespace: current.pidNamespace } : {}) });
+    ...(current.platform === 'linux' ? { identityVersion: 1, identity: current.identity, pidNamespace: current.pidNamespace, timeNamespace: current.timeNamespace } : {}) });
   // Release only the lock this process wrote; a lock another delivery installed meanwhile is left alone.
   const release = (file) => {
     try {

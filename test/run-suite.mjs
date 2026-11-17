@@ -179,6 +179,9 @@ export function isolatedEnv(env, dir) {
     ...IDENTITY,
     // No test may start the background release check; a test of it clears this in its own process (DH-177).
     HB_NO_UPDATE_CHECK: '1',
+    // A workflow gate holds this mark from its own hb and a plain shell does not, so tests that compare hb's stderr passed in one and failed in the other (DH-913).
+    // Every test process gets it; test/hornbook-names.test.mjs and test/hornbook-state-folder.test.mjs remove it from their own env to see the old-names notice.
+    HB_OLD_NAMES_NOTICED: '1',
     HB_TEST_TMP: path.dirname(dir), HB_TEST_REAL_HOME: env.HB_TEST_REAL_HOME || realHome(),
     // Marks a test process, so a wrapper a test starts is not taken for a model step's own run (agentOwnRun).
     HB_TEST_IN_SUITE: '1',

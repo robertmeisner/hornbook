@@ -145,10 +145,10 @@ fs.writeFileSync(shim, standInSource({ STATE, PIPE, UUID, HELLO_GRANDCHILD: '', 
 const sockets = [];
 const server = net.createServer((sock) => { sockets.push(sock); sock.on('error', () => {}); });
 server.listen(PIPE);
-const TOUCHED = ['HB_HOME', 'NODE_OPTIONS', HB, 'CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY'];
+const TOUCHED = ['HB_HOME', 'NODE_OPTIONS', HB, 'CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY'];
 const previous = Object.fromEntries(TOUCHED.map((k) => [k, process.env[k]]));
 Object.assign(process.env, { HB_HOME: home, NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` });
-const restore = () => { for (const k of [HB, 'CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY']) delete process.env[k]; };
+const restore = () => { for (const k of [HB, 'CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY']) delete process.env[k]; };
 restore();
 after(async () => {
   for (const sock of sockets) sock.destroy();
@@ -433,6 +433,32 @@ describe('hb run --check reads the reused skills of the recorded folder', () => 
       copy(path.join(home, '.claude/skills'), 'pinned\n');
       assert.deepEqual(reusedProblems(r), []);
       fs.rmSync(path.join(home, '.claude/skills'), { recursive: true });
+    }
+  });
+});
+
+// DH-933: a release that maps a step to a vendor with a key variable (a pick's `key`) needs the variable at a resume too.
+describe('a key variable a mapped step needs', () => {
+  const piRelease = { provider: 'claude', providers: ['claude', 'pi'], models: { 'harness-task': { implement: { provider: 'pi', model: 'openai/gpt-6.1-terra', effort: 'high', key: 'OPENAI_API_KEY' } } } };
+
+  test('a resume is refused without it before Archon is asked to resume, and continues with it', async () => {
+    fresh();
+    flag('resume.completes');
+    // release.json is outside the release's content hash, so the active release can map a pi step for this test only.
+    const file = path.join(relDir, 'release.json');
+    const original = fs.readFileSync(file, 'utf8');
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(original), archon: piRelease }));
+    try {
+      const r = sourceRun(null);
+      for (const env of [{}, { OPENAI_API_KEY: '' }, { OPENAI_API_KEY: '  ' }]) {
+        await assert.rejects(withEnv(env, () => resume(r.run)), { message: 'OPENAI_API_KEY is not set; this release runs AI steps that need it. Set it in your environment, not in a file' });
+      }
+      assert.deepEqual(calls('resume'), []);
+      const started = await withEnv({ OPENAI_API_KEY: 'made-up-key' }, () => resume(r.run));
+      assert.deepEqual([started.started.mode, started.started.status], ['resume', 'completed']);
+      assert.deepEqual(calls('resume'), [['resume', r.run]]);
+    } finally {
+      fs.writeFileSync(file, original);
     }
   });
 });

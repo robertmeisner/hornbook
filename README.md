@@ -11,7 +11,7 @@ Archon runs the individual workflow steps; Hornbook supplies the project-specifi
 ## Requirements
 
 - Node.js 22 or newer and Git; use Git Bash on Windows. Supported platforms: `win32-x64` (Windows) and `linux-x64` (Linux), tested, and `darwin-arm64` (macOS), unverified. See the [support matrix](docs/capabilities.md#supported-platforms).
-- A coding tool such as Codex or Claude Code, installed, signed in and trusted for this project; the chosen workflow may require a particular provider. Release validation requires Claude Code on PATH.
+- A coding tool such as Codex or Claude Code, installed, signed in and trusted for this project, or Pi, a provider reached with an API key (for example `OPENAI_API_KEY` in your environment, to call OpenAI models directly); the chosen workflow may require a particular provider. Release validation requires Claude Code on PATH.
 - Push rights to a Git remote for shared project work. A local remote can be used to try setup.
 - Model usage can cost money. Expected spend is unknown until measured for your workload; review the default limits and obtain approval before a paid run.
 

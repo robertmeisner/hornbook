@@ -150,6 +150,17 @@ test('AC4: a project holding both folders is refused by hb, the task script, the
   assert.equal(everything(dir), before);
 });
 
+// A workflow node sets HB_READONLY and needs no summary, so the hook has no reason to look at the folders at all.
+test('DH-899 AC5: with HB_READONLY set, the hook in a project holding both folders adds neither the refusal nor a summary line', async () => {
+  const dir = await copyOf('new');
+  fs.mkdirSync(path.join(dir, '.harness'));
+  const hook = spawnSync(process.execPath, [HOOK], { cwd: dir, encoding: 'utf8', windowsHide: true, env: { ...env, HB_READONLY: '1' } });
+  assert.equal(hook.status, 0, hook.stderr);
+  const context = JSON.parse(hook.stdout).hookSpecificOutput.additionalContext;
+  assert.ok(!context.includes(BOTH), context);
+  assert.ok(!context.includes('summary unavailable'), context);
+});
+
 // A project whose main branch and task branch hold the ledger of `release` under `folder`, with the same release active.
 function refFixture(folder, release = 'rel-1') {
   const p = fixtures.claimed();
@@ -188,6 +199,23 @@ test('AC5: the release of a git ref is read from .harness/ledger.json when the r
   assert.equal(pushState(bare, 'rel-1'), 'not pushed: origin/main has no ledger');
   const refresh = node(bare, '.harness/bin/task.mjs', 'refresh', 'DH-1', '--as', 'codex:w1');
   assert.match(refresh.stderr, /has no readable \.harness\/ledger\.json/);
+});
+
+test('DH-899 AC4: a .hornbook project reads a ref that holds only .harness/ledger.json', () => {
+  const dir = refFixture('.harness');
+  // The project moved to .hornbook and committed it locally; nothing is pushed, so origin keeps only .harness.
+  fs.renameSync(path.join(dir, '.harness'), path.join(dir, '.hornbook'));
+  fs.appendFileSync(path.join(dir, '.git/info/exclude'), '.hornbook/active.json\n');
+  gitIn(dir, 'add', '-A');
+  gitIn(dir, 'commit', '-qm', 'move the state folder to .hornbook');
+  for (const ref of ['origin/main', 'origin/hb/task/DH-1']) {
+    const held = git(dir, 'ls-tree', '-r', '--name-only', ref).split('\n');
+    assert.ok(held.includes('.harness/ledger.json') && !held.some((f) => f.startsWith('.hornbook/')), `${ref}: ${held}`);
+  }
+  assert.equal(pushState(dir, 'rel-1'), 'pushed to origin/main');
+  const refresh = node(dir, '.hornbook/bin/task.mjs', 'refresh', 'DH-1', '--as', 'codex:w1', '--json');
+  assert.equal(refresh.status, 0, `${refresh.stdout}${refresh.stderr}`);
+  assert.deepEqual([JSON.parse(refresh.stdout).outcome, JSON.parse(refresh.stdout).release], ['no-op', 'rel-1']);
 });
 
 test('DoD: the literal .harness is in code only in the names.mjs copies and the hook inline lookup', () => {

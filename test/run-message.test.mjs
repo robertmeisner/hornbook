@@ -253,6 +253,22 @@ test('#1 the file route gives Archon two lines and the full message from a file,
   } finally { delete process.env.HB59_RUN_EXIT; }
 });
 
+// DH-925: deliver keeps the project-wide lock until this hook fires, so it fires once and only when the run is named.
+test('onNamed is called once with the run id when Archon names the run, and an error it throws ends the call', async () => {
+  resetState();
+  const p = project('named', { workflow: ['harness-task'], task: true });
+  const names = [];
+  const result = await runWorkflow(p, 'harness-task', 'words', { task: 'DH-59', actor: ACTOR, noWorktree: true, queryTimeout: 20000, pollMs: 50, onNamed: (id) => names.push(id) });
+  assert.equal(result.exitCode, 0);
+  assert.equal(names.length, 1);
+  assert.match(names[0], /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  assert.equal(result.run, names[0], 'the id it was called with is the run that was recorded');
+
+  // A hook that throws is kept like a launch binding error: raised when the run ends, never inside the stream handler.
+  resetState();
+  await assert.rejects(runWorkflow(p, 'harness-task', 'words', { task: 'DH-59', actor: ACTOR, noWorktree: true, queryTimeout: 20000, pollMs: 50, onNamed: () => { throw new Error('the hook failed'); } }), /the hook failed/);
+});
+
 test('#2 a detached run keeps the file until Archon exits, and flushes it on startup failures', async (t) => {
   resetState();
   const p = project('two', { workflow: ['harness-task'], task: true });

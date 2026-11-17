@@ -168,7 +168,7 @@ export function protectedTarget(project, commit, branch, id) {
   try { list = JSON.parse(shown.stdout)?.integration?.protected; } catch { return { ok: true }; }
   if (list === undefined) return { ok: true };
   if (!Array.isArray(list) || list.some((b) => typeof b !== 'string' || !b || /[*?[\]]/.test(b))) {
-    return { ok: false, reason: `integration.protected in ${shown.name} at ${commit.slice(0, 12)} is malformed: expected a list of exact branch names such as ["main"], with no * ? [ or ]` };
+    return { ok: false, reason: `integration.protected in ${shown.name} at origin's ${branch} is malformed: expected a list of exact branch names such as ["main"], with no * ? [ or ]` };
   }
   const plain = (b) => (b.startsWith('refs/heads/') ? b.slice(11) : b);
   if (!list.some((b) => plain(b) === plain(branch))) return { ok: true };

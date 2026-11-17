@@ -67,9 +67,16 @@ function fixture(mode) {
   }
   await new Promise((resolve, reject) => {
     const end = performance.now() + 60000;
-    const poll = () => fs.existsSync(ready) ? resolve() : performance.now() > end ? reject(Error('child not ready')) : setImmediate(poll);
+    const poll = () => {
+      let record = null;
+      try { record = JSON.parse(fs.readFileSync(ready, 'utf8')); } catch { /* not created yet, or created and not yet written */ }
+      record?.pid ? resolve() : performance.now() > end ? reject(Error('child not ready')) : setTimeout(poll, 10);
+    };
     poll();
   });`;
+  // A fixture process creates its record file and only then writes the record, and the guard ends the process right after
+  // this case, so the wait below takes the file only once it holds a whole record (DH-905): a process ended in between
+  // would leave an empty file, and the outer test would find no record to check.
   fs.writeFileSync(path.join(dir, 'test', 'owned.test.mjs'), `import test from 'node:test';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -87,12 +94,13 @@ for (const mode of ['clean', 'direct', 'shell', 'busy', 'shellbusy', 'nonnode'])
     delete env.HB_TEST_PROCESS_REGISTRY;
     delete env.HB_TEST_PROCESS_OWNER;
     let run;
+    let written = null;
     let endedAtReturn = false;
     try {
       run = spawnSync(process.execPath, [wrapper], { cwd: dir, env, encoding: 'utf8', windowsHide: true, timeout: 120000 });
-      const record = mode !== 'clean' ? recordOf(path.join(dir, 'ready')) : null;
-      if (record) {
-        try { process.kill(record.pid, 0); } catch (error) { endedAtReturn = error.code === 'ESRCH'; }
+      written = mode !== 'clean' ? recordOf(path.join(dir, 'ready')) : null;
+      if (written) {
+        try { process.kill(written.pid, 0); } catch (error) { endedAtReturn = error.code === 'ESRCH'; }
       }
     } finally {
       // On a wrapper failure, authenticate and stop any responsive processes from this fixture only.
@@ -110,6 +118,7 @@ for (const mode of ['clean', 'direct', 'shell', 'busy', 'shellbusy', 'nonnode'])
     assert.ifError(run.error);
     assert.equal(run.status, mode === 'clean' ? 0 : 1, run.stdout + run.stderr);
     if (mode !== 'clean') assert.match(run.stdout + run.stderr, /leaked (?:Node |child )process from .*owned\.test\.mjs/);
+    if (mode !== 'clean') assert.ok(written, 'the fixture child left no record of itself, so its end cannot be checked');
     if (mode !== 'clean') assert.equal(endedAtReturn, true, 'guard must end the child before returning, before fixture cleanup');
   });
 }

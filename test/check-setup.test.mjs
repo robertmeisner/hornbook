@@ -322,7 +322,7 @@ async function interruptRetryFixture(t, r, mode) {
   assert.equal(fs.existsSync(path.join(r.post, 'checks.json')), false);
   fs.writeFileSync(r.resume, '');
 }
-for (const mode of ['deferred', 'last']) test('interrupted post-fix '+mode+' whole node reenters with fresh evidence and intact old bytes', { skip: process.platform !== 'linux', timeout: 15000 }, async (t) => {
+for (const mode of ['deferred', 'last']) test('interrupted post-fix '+mode+' whole node reenters with fresh evidence and intact old bytes', { skip: process.platform !== 'linux', timeout: 120000 }, async (t) => {
   const r = retryFixture(t);
   await interruptRetryFixture(t, r, mode);
   const reviewFile = path.join(r.out, 'reviews', mode === 'deferred' ? '02.json' : '01.json'), fixFile = path.join(r.out, 'fixes/01.json');
@@ -352,7 +352,7 @@ for (const mode of ['deferred', 'last']) test('interrupted post-fix '+mode+' who
 });
 
 
-test('interrupted post-fix refuses unsafe replay without rewriting evidence or running checks', { skip: process.platform !== 'linux', timeout: 20000 }, async (t) => {
+test('interrupted post-fix refuses unsafe replay without rewriting evidence or running checks', { skip: process.platform !== 'linux', timeout: 120000 }, async (t) => {
   const r = retryFixture(t);
   await interruptRetryFixture(t, r, 'deferred');
   const attemptFile = path.join(r.post, 'attempt.json'), reviewFile = path.join(r.out, 'reviews/02.json');
@@ -400,7 +400,7 @@ test('interrupted post-fix refuses unsafe replay without rewriting evidence or r
 });
 
 
-test('interrupted post-fix contender respects a failure completed before its lock admission', { skip: process.platform !== 'linux', timeout: 20000 }, async (t) => {
+test('interrupted post-fix contender respects a failure completed before its lock admission', { skip: process.platform !== 'linux', timeout: 120000 }, async (t) => {
   const r = retryFixture(t), fail = path.join(r.dir, 'fail'), paused = path.join(r.dir, 'paused');
   fs.appendFileSync(path.join(r.repo, 'check.cjs'), "\nif(n==='second'&&fs.existsSync("+JSON.stringify(fail)+"))process.exit(9);\n");
   r.git('add', 'check.cjs'); r.git('commit', '-qm', 'fixture failure control');

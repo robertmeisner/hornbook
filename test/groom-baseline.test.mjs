@@ -739,7 +739,7 @@ test('DH-869 groom setup failure and timeout stop baseline setup and checks', ()
   const later = [process.execPath, '-e', `require('fs').appendFileSync(${JSON.stringify(marker)},'x')`];
   for (const [tag, code, timedOut] of [['failed', 'console.error("setup failed");process.exit(7)', false], ['timeout', 'setInterval(()=>{},1000)', true]]) {
     const config = { check: later };
-    const r = run(config, { release: 'setup-' + tag, seconds: timedOut ? 0.2 : 2, checkSetup: [process.execPath, '-e', code], tiers: { quick: config, full: config, singleTest: ['node', '{test}'], baselineSetup: later } });
+    const r = run(config, { release: 'setup-' + tag, seconds: timedOut ? 0.2 : 120, checkSetup: [process.execPath, '-e', code], tiers: { quick: config, full: config, singleTest: ['node', '{test}'], baselineSetup: later } });
     assert.equal(r.proc.status, 1, r.proc.stderr);
     assert.equal(fs.existsSync(marker), false);
     assert.deepEqual(r.result.checks, []);

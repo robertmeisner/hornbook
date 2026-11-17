@@ -48,7 +48,7 @@ test('#1 a case still running at its limit leaves one dump, with the test main t
   fs.mkdirSync(work);
   fs.writeFileSync(path.join(work, 'marker.txt'), 'x');
   const held = fs.openSync(path.join(work, 'held-open.txt'), 'w');
-  const socket = path.join(work, 's');
+  const socket = process.platform === 'win32' ? `\\\\.\\pipe\\${path.basename(dir)}` : path.join(work, 's');
   const server = net.createServer().listen(socket);
   await once(server, 'listening');
   const watch = stallWatch({ file: import.meta.filename, dir: out, folders: [work], quietMs: 200 });

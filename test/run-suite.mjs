@@ -59,7 +59,9 @@ const QUICK_NAMES = [
   'run-builder', 'run-release', 'run-reused-skills', 'run-task-prefix', 'running-suites', 'runs-cache-share', 'runs-report',
   // DH-879's shipped-text regression reads six source files with fs and ran in 146 ms solo on 2026-11-17.
   'sessions', 'shipped-text',
-  'situation-skills', 'skill-text', 'snapshot', 'split-drafts-reach-steps', 'suggestions-split',
+  'situation-skills', 'skill-text', 'snapshot', 'split-drafts-reach-steps',
+  // DH-906's stall-dump test ran in 3.3 s wall (2.9 s in node --test) through npm test, solo, on 2026-11-17.
+  'stall-dump', 'suggestions-split',
   'suite-agent-guard', 'suite-files', 'test-concurrency', 'test-proof', 'test-timeout', 'tools-announce', 'validate',
   'wordmerge', 'workflow-routing',
 ];

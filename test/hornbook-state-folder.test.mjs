@@ -171,7 +171,7 @@ test('AC5: the release of a git ref is read from .harness/ledger.json when the r
     const dir = refFixture(folder);
     // hb: the ledger of origin's main, and the one showState finds under either name.
     assert.equal(pushState(dir, 'rel-1'), 'pushed to origin/main', folder);
-    const show = (spec) => { const res = spawnSync('git', ['show', spec], { cwd: dir, encoding: 'utf8' }); return { status: res.status, stdout: res.stdout }; };
+    const show = (spec) => { const res = spawnSync('git', ['show', spec], { cwd: dir, encoding: 'utf8', windowsHide: true }); return { status: res.status, stdout: res.stdout }; };
     assert.equal(JSON.parse(showState(show, 'origin/main', 'ledger.json').stdout).release, 'rel-1');
     // The task script: hb task refresh reads the release of the task branch, and finds it already on the active release.
     const refresh = node(dir, `${folder}/bin/task.mjs`, 'refresh', 'DH-1', '--as', 'codex:w1', '--json');

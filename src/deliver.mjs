@@ -9,6 +9,7 @@ import { recoverRun } from './detach.mjs';
 import { ON_BRANCH } from './limits.mjs';
 import { journals, recoverLaunch, REFUSALS } from './integrate.mjs';
 import { readActive } from './project.mjs';
+import { processStart } from './retrospect.mjs';
 import { git } from './util.mjs';
 
 const taskRole = (show, role, actor) => show.roles
@@ -29,16 +30,34 @@ const liveness = (pid) => {
   }
 };
 
-// The lock names its holder: host, process id, process start time and task. Only a lock written by this format, on this
-// machine, whose process is gone, is taken over. A taker first claims a marker beside the lock, so only one process may
-// rename a given stale holder, and it re-reads the lock under that claim to rename only the holder it inspected. A rename
-// that finds no file goes back to the normal create, so two processes never both take over.
-function acquireDeliveryLock(lock, id, actor, body, beforeTakeover = null) {
-  const manual = (why) => ({
-    outcome: 'blocked', task: id,
-    reason: `${why}; if no delivery is running, remove ${lock} by hand (rm "${lock}") and run hb deliver ${id} --as ${actor} again`,
-    nextAction: `if no delivery is running, remove ${lock} by hand (rm "${lock}"), then run hb deliver ${id} --as ${actor}`,
-  });
+const linuxIdentity = (value) => typeof value === 'string' && /^linux:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:(?:0|[1-9]\d*)$/.test(value);
+const pidNamespace = (value) => typeof value === 'string' && /^pid:\[[1-9]\d*\]$/.test(value);
+const bootOf = (identity) => identity.split(':')[1];
+// Namespace inode labels can be reused after a reboot; both the boot and namespace must match.
+const sameNamespace = (a, b) => a.pidNamespace === b.pidNamespace && bootOf(a.identity) === bootOf(b.identity);
+const namespaceOf = (pid) => { try { return fs.readlinkSync(`/proc/${pid}/ns/pid`); } catch { return null; } };
+const lockProcess = (pid) => {
+  const info = { platform: process.platform, state: liveness(pid) };
+  if (process.platform !== 'linux') return info;
+  const identity = processStart(pid);
+  // Another process's own namespace link needs ptrace access (another user, not dumpable), so it is never required: once
+  // the record and this reader share boot and namespace, this reader's /proc view of that PID is proof enough.
+  if (pid !== process.pid) return { ...info, identity };
+  const namespace = namespaceOf(pid);
+  // A foreign /proc mount must not turn this process's namespace-local PID into another process's identity.
+  if (identity !== processStart('self') || namespace !== namespaceOf('self')) return { ...info, identity: null, pidNamespace: null };
+  return { ...info, identity, pidNamespace: namespace };
+};
+const inspectLock = (lock, id, actor, why, marker = null) => ({
+  outcome: 'blocked', task: id,
+  reason: `${why}; preserve ${lock} and any takeover marker`,
+  nextAction: `inspect ${marker ? `${marker} and ` : ''}${lock} and hb task status ${id} --json; preserve the lock and any takeover marker; ask the project coordinator to verify ownership and recovery before retrying hb deliver ${id} --as ${actor}`,
+});
+
+// A taker claims a marker and rechecks the exact bytes before renaming. Only proven replacement/absence reaches that
+// existing path; partial new-format proof never falls back to the weaker legacy same-host ESRCH assumption.
+function acquireDeliveryLock(lock, id, actor, body, { current, readProcess, beforeTakeover = null }) {
+  const manual = (why) => inspectLock(lock, id, actor, why);
   let pending = null;
   for (let attempt = 0; attempt < 6; attempt++) {
     try { fs.writeFileSync(lock, body, { flag: 'wx' }); return { tookOver: pending }; } catch (e) { if (e.code !== 'EEXIST') throw e; }
@@ -55,13 +74,20 @@ function acquireDeliveryLock(lock, id, actor, body, beforeTakeover = null) {
       ? `the delivery lock ${lock} belongs to host ${held.host} (process ${held.pid ?? 'unknown'}, task ${held.task ?? 'unknown'}), which this process cannot check`
       : `the delivery lock ${lock} records no host name (the older format), so this process cannot check its holder`) };
     if (!Number.isInteger(held.pid) || held.pid <= 0) return { blocked: manual(`the delivery lock ${lock} records no readable process id`) };
-    const state = liveness(held.pid);
-    if (state === 'live') return { blocked: {
-      outcome: 'blocked', task: id,
-      reason: `delivery lock held by process ${held.pid} on ${held.host} for task ${held.task ?? 'unknown'}; inspect it with hb task status ${held.task ?? id} --json`,
-      nextAction: `wait for that delivery to finish; if process ${held.pid} is stuck, end it yourself, then run hb deliver ${id} --as ${actor} again`,
-    } };
-    if (state === 'unknown') return { blocked: manual(`cannot determine whether delivery process ${held.pid} on ${held.host} still exists`) };
+    const legacy = !['identityVersion', 'identity', 'pidNamespace'].some((key) => Object.hasOwn(held, key));
+    if (!legacy && (current.platform !== 'linux' || held.identityVersion !== 1 || !linuxIdentity(held.identity) || !pidNamespace(held.pidNamespace))) return { blocked: manual(`the delivery lock ${lock} has missing or invalid Linux identity or PID namespace proof`) };
+    if (!legacy && !sameNamespace(held, current)) return { blocked: manual(`the delivery lock ${lock} was written in another boot or PID namespace (a reboot, WSL shutdown, container restart or another container), which this process cannot check`) };
+    let live;
+    try { live = readProcess(held.pid); } catch { live = null; }
+    if (!live || !['live', 'dead'].includes(live.state)) return { blocked: manual(`cannot determine whether delivery process ${held.pid} on ${held.host} still exists`) };
+    if (live.state === 'live') {
+      if (!legacy && (live.platform !== 'linux' || !linuxIdentity(live.identity) || bootOf(live.identity) !== bootOf(current.identity))) return { blocked: manual(`cannot verify the Linux identity of delivery process ${held.pid}`) };
+      const status = `hb task status ${/^[A-Za-z][A-Za-z0-9]*-\d+(?:\.\d+)*$/.test(held.task ?? '') ? held.task : id} --json`;
+      const reason = `delivery lock held by process ${held.pid} on ${held.host} for task ${held.task ?? 'unknown'}; inspect it with ${status}`;
+      if (legacy) return { blocked: manual(reason) };
+      // A matching identity is the delivery itself, still running: wait for it rather than escalate.
+      if (live.identity === held.identity) return { blocked: { outcome: 'blocked', task: id, reason, nextAction: `wait for that delivery to finish, or inspect it with ${status}; then run hb deliver ${id} --as ${actor} again` } };
+    }
     // The holder is gone, but another delivery may finish its own takeover before this process renames it. The claim lets
     // only one taker rename this holder, and the re-read below guards the bytes that are actually renamed.
     beforeTakeover?.();
@@ -70,11 +96,7 @@ function acquireDeliveryLock(lock, id, actor, body, beforeTakeover = null) {
       if (e.code !== 'EEXIST') return { blocked: manual(`a takeover claim for the stale delivery lock ${lock} could not be created (${e.code ?? e.message})`) };
       let claimant = null;
       try { claimant = JSON.parse(fs.readFileSync(claim, 'utf8')); } catch { /* an unreadable claim is named by its path */ }
-      return { blocked: {
-        outcome: 'blocked', task: id,
-        reason: `another delivery${claimant?.pid ? ` (process ${claimant.pid})` : ''} is taking over the stale delivery lock ${lock} for task ${held.task ?? 'unknown'}; wait for it to finish, then run hb deliver ${id} --as ${actor} again`,
-        nextAction: `wait for that delivery, then run hb deliver ${id} --as ${actor}; if its process is gone, remove ${claim} and ${lock} by hand (rm "${claim}"; rm "${lock}"), then run hb deliver ${id} --as ${actor} again`,
-      } };
+      return { blocked: inspectLock(lock, id, actor, `another delivery${claimant?.pid ? ` (process ${claimant.pid})` : ''} is taking over the stale delivery lock ${lock} for task ${held.task ?? 'unknown'}; wait for it to finish`, claim) };
     }
     try {
       let now = null;
@@ -103,14 +125,18 @@ export async function deliver(project, id, actor, {
   resume = waitRun, recover = recoverLaunch, readReceipt = receiptAt, deliveryRuns = deliveryLines, active = readActive,
   continuation = stoppedContinuation, continueRun = recoverRun,
   admission, recordAdmission = writeDeliveryLine, sayAdmission = (entry) => console.error(`hb: admission ${JSON.stringify(entry)}`),
-  sayLock = (line) => console.error(line), now = () => new Date().toISOString(), beforeTakeover = null, countLeftovers = leftovers,
+  sayLock = (line) => console.error(line), now = () => new Date().toISOString(), beforeTakeover = null, countLeftovers = leftovers, readLockProcess = lockProcess,
 } = {}) {
   if (!id || !/^[a-z]+:\S+$/.test(actor ?? '')) throw new Error('deliver needs a task id and --as <host>:<name>');
   const common = commonDir(project);
   if (!common) throw new Error('cannot identify the project Git common directory; nothing launched');
   const lock = path.join(common, 'hb', 'delivery.lock');
   fs.mkdirSync(path.dirname(lock), { recursive: true });
-  const lockBody = JSON.stringify({ host: os.hostname(), pid: process.pid, started: new Date(Date.now() - process.uptime() * 1000).toISOString(), task: id });
+  let current;
+  try { current = readLockProcess(process.pid); } catch { current = null; }
+  if (!current || typeof current.platform !== 'string' || current.state !== 'live' || current.platform === 'linux' && (!linuxIdentity(current.identity) || !pidNamespace(current.pidNamespace))) return inspectLock(lock, id, actor, 'this delivery cannot establish its own process identity and PID namespace');
+  const lockBody = JSON.stringify({ host: os.hostname(), pid: process.pid, started: new Date(Date.now() - process.uptime() * 1000).toISOString(), task: id,
+    ...(current.platform === 'linux' ? { identityVersion: 1, identity: current.identity, pidNamespace: current.pidNamespace } : {}) });
   // Release only the lock this process wrote; a lock another delivery installed meanwhile is left alone.
   const release = (file) => {
     try {
@@ -123,11 +149,11 @@ export async function deliver(project, id, actor, {
   // once. The project-wide lock is held only for the steps that cannot run side by side (reading the state, admission,
   // integration into the shared target) and is released while the task's build runs in its own worktree.
   const taskLock = path.join(common, 'hb', `delivery-${id.replace(/[^\w.-]/g, '_')}.lock`);
-  const own = acquireDeliveryLock(taskLock, id, actor, lockBody);
+  const own = acquireDeliveryLock(taskLock, id, actor, lockBody, { current, readProcess: readLockProcess });
   if (own.blocked) return own.blocked;
   let acquired = null;
   // The task's lock is given back whenever the project-wide lock is not taken, also when taking it throws.
-  try { acquired = acquireDeliveryLock(lock, id, actor, lockBody, beforeTakeover); } finally { if (!acquired || acquired.blocked) release(taskLock); }
+  try { acquired = acquireDeliveryLock(lock, id, actor, lockBody, { current, readProcess: readLockProcess, beforeTakeover }); } finally { if (!acquired || acquired.blocked) release(taskLock); }
   if (acquired.blocked) return acquired.blocked;
   // Nothing after a build in the same call needs the project-wide lock: the call ends by asking for the next admission.
   const building = () => release(lock);

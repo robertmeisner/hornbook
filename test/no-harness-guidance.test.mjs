@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { git, setup } from './backlog-helpers.mjs';
 import { hashFile, walk } from '../src/util.mjs';
+import { statePath, stateRel } from '../src/names.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const hb = (...args) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), ...args], { encoding: 'utf8', windowsHide: true });
@@ -18,7 +19,7 @@ const hb = (...args) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs
 const IMPORT = 'hb task migrate <file> --stage <ID>=<status> ... --po <po> --coordinator <coordinator> --as human:<name>';
 const PART_HEADINGS = ['release', 'runs in progress', 'runs to record', 'task branches on another release', 'backlog', 'changed', 'spend', 'rules'];
 
-// One commit, optionally pushed to a bare origin; no harness.json, .harness/active.json or .harness/bin/task.mjs.
+// One commit, optionally pushed to a bare origin; no harness.json, .hornbook/active.json or .hornbook/bin/task.mjs.
 function freshRepo({ origin = false } = {}) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'hb-no-harness-'));
   const project = path.join(root, 'p');
@@ -42,9 +43,9 @@ function freshRepo({ origin = false } = {}) {
 
 // The forwarder refuses a script that differs from the active release; this ledger makes the copied files its own.
 function writeInstallLedger(project) {
-  const dir = path.join(project, '.harness/bin');
-  const files = Object.fromEntries(walk(dir).map((rel) => [`.harness/bin/${rel}`, hashFile(path.join(dir, rel))]));
-  fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ files, preexisting: {}, reused: {} }));
+  const dir = statePath(project, 'bin');
+  const files = Object.fromEntries(walk(dir).map((rel) => [stateRel(project, `bin/${rel}`), hashFile(path.join(dir, rel))]));
+  fs.writeFileSync(statePath(project, 'ledger.json'), JSON.stringify({ files, preexisting: {}, reused: {} }));
 }
 
 const briefTextOf = (project, ...extra) => {
@@ -175,8 +176,8 @@ describe('hb: projects that have part of a harness keep their old output', () =>
   test('the task script without a manifest or active release keeps its parts and the drift refusal', () => {
     const { project } = setup(0);
     assert.equal(fs.existsSync(path.join(project, 'harness.json')), false);
-    assert.equal(fs.existsSync(path.join(project, '.harness/active.json')), false);
-    assert.equal(fs.existsSync(path.join(project, '.harness/ledger.json')), false);
+    assert.equal(fs.existsSync(statePath(project, 'active.json')), false);
+    assert.equal(fs.existsSync(statePath(project, 'ledger.json')), false);
     const text = briefTextOf(project, '--no-fetch');
     assert.doesNotMatch(text, /no harness yet/);
     assert.match(text, /^release\nunavailable: no active harness in this project$/m);

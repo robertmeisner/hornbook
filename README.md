@@ -98,7 +98,7 @@ Checks run directly on a dirty worktree record `key: null` and cannot be reused;
 
 Optional `checkSetup` runs before checks in fresh groom, lane and integration worktrees. Setup failure or timeout stops checks and landing; matching intact setup evidence allows reuse without rerunning setup or checks. See [project check setup](docs/guide.md#checks).
 
-`hb apply` and an activated `hb upgrade` print setup-saving commands and list new release-owned files as `setup.untracked`. `hb doctor` warns when HEAD lacks required `.harness/` or `.archon/` files; a worktree launch or preflight refuses that incomplete tree. Integration launches and `--no-worktree` remain excluded. See [saving release files](docs/guide.md#adding-it-to-a-project-that-already-has-code).
+`hb apply` and an activated `hb upgrade` print setup-saving commands and list new release-owned files as `setup.untracked`. `hb doctor` warns when HEAD lacks any file the active release owns (every file its ledger names, such as those under `.harness/`, `.archon/`, `.claude/skills/` and `.agents/skills/`); a worktree launch or preflight refuses that incomplete tree. Integration launches and `--no-worktree` remain excluded. See [saving release files](docs/guide.md#adding-it-to-a-project-that-already-has-code).
 
 Repeating `hb deliver <id> --as <claimant>` for an authorized, unpaused DONE task returns `complete` and identifies it as already complete; no admission or new delivery work is needed.
 

@@ -230,9 +230,10 @@ export function validate(m, MANIFEST = 'the manifest') {
     const tiers = m.checkTiers;
     const object = (v) => v && typeof v === 'object' && !Array.isArray(v);
     const argv = (v) => Array.isArray(v) && v.length && v.every((x) => typeof x === 'string' && x.trim());
-    if (!object(tiers) || Object.keys(tiers).some((k) => !['quick', 'full', 'singleTest', 'baselineSetup'].includes(k))) fail('checkTiers must contain quick, full, singleTest and optional baselineSetup');
-    for (const tier of ['quick', 'full']) {
+    if (!object(tiers) || Object.keys(tiers).some((k) => !['quick', 'full', 'singleTest', 'baselineSetup', 'afterFix'].includes(k))) fail('checkTiers must contain quick, full, singleTest and optional baselineSetup and afterFix');
+    for (const tier of ['quick', 'full', 'afterFix']) {
       const checks = tiers[tier];
+      if (tier === 'afterFix' && checks === undefined) continue;
       if (!object(checks) || !Object.keys(checks).length || Object.entries(checks).some(([k, v]) => !k.trim() || typeof v !== 'string' || !v.trim())) fail(`checkTiers.${tier} must be a nonempty map of commands`);
     }
     if (!argv(tiers.singleTest) || tiers.singleTest.filter((x) => x === '{test}').length !== 1 || tiers.singleTest.some((x) => x !== '{test}' && x.includes('{test}'))) fail('checkTiers.singleTest must contain exactly one whole-argument {test}');

@@ -24,7 +24,8 @@
   },
   "scripts": {
     "test": "node test/run-suite.mjs",
-    "test:quick": "node test/run-suite.mjs --quick"
+    "test:quick": "node test/run-suite.mjs --quick",
+    "test:changed": "node test/run-suite.mjs --changed"
   },
   "license": "MIT"
 }

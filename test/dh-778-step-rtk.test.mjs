@@ -68,7 +68,7 @@ function launch({ tools = { archon, rtk }, components } = {}) {
 }
 const names = (dir) => fs.readdirSync(dir).filter((n) => !n.endsWith('.tmp'));
 
-const bash = spawnSync('bash', ['--version'], { encoding: 'utf8' });
+const bash = spawnSync('bash', ['--version'], { encoding: 'utf8', windowsHide: true });
 
 test('a pinned, installed RTK is hb-rtk beside hb, found by a login shell whose profile puts another rtk first', { skip: process.platform === 'win32' || bash.status !== 0 ? 'no bash' : false }, (t) => {
   install();
@@ -83,7 +83,7 @@ test('a pinned, installed RTK is hb-rtk beside hb, found by a login shell whose 
   const login = path.join(root, 'login-home');
   fs.mkdirSync(login);
   fs.writeFileSync(path.join(login, '.bash_profile'), `export PATH='${other}':"$PATH"\n`);
-  const shell = (cmd) => spawnSync('bash', ['-lc', cmd], { env: { ...env, HOME: login }, encoding: 'utf8' });
+  const shell = (cmd) => spawnSync('bash', ['-lc', cmd], { env: { ...env, HOME: login }, encoding: 'utf8', windowsHide: true });
   // A system profile that resets PATH (Debian's /etc/profile) drops the folder whatever hb does: the instruction then says to run commands as written.
   if (!shell('echo "$PATH"').stdout.split(path.delimiter).includes(dir)) return t.skip('the system profile of this machine resets PATH');
   const r = shell('rtk --version; hb-rtk --version');

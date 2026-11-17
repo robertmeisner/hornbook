@@ -55,7 +55,7 @@ The rows below are for Windows with the Windows-side evidence; platform rows are
 | No nested orchestrators in workflows | Enforced at build | `archon.workflowSkills` allowlist | `build rejects a skill` test |
 | Nested orchestration inside a model's own turn | Guided | Policy text | None; models can ignore it |
 | Effective policy in workflow nodes | Guided compliance | Generated `systemPrompt`; Codex application is unconfirmed, and loop nodes read `.shared/policy.md` | PoC token test; run transcripts |
-| Effective policy in interactive Claude | Enforced delivery, Guided compliance | `hb-core` `SessionStart` hook | PoC; hook fired in worktree and main |
+| Effective policy in interactive Claude | Enforced delivery, Guided compliance | `hb-core` `SessionStart` hook delivers the policy core and `policy.append` within Claude Code's 10,000-character limit and names the rest; the build stops over an 8,500-byte budget | PoC; hook fired in worktree and main; `test/dh-777-session-start-size.test.mjs` |
 | Effective policy in interactive Codex | Guided | `.codex/config.toml` block; needs trust | Not exercised |
 | Lean code | Guided | Ponytail skill and hooks; review node | Review findings |
 | Quiet tools | Guided, partly Enforced | Policy; `read-guard` on Claude, in interactive sessions and, for a project that lists it in `archon.workflowPlugins` (the default lists none; this project does), in Claude workflow steps other than the `implement` loop step; gate logs to artifacts | `read-guard` test; `test/workflow-plugins.test.mjs`; DH-81 probe runs `bf4d1541` and `8d059c66` |

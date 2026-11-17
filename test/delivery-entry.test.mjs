@@ -1784,3 +1784,101 @@ test('an absent, declared or unreadable admission setting keeps the second launc
     assert.deepEqual(f.calls, ['harness-task']);
   }
 });
+
+// DH-894: an unclaimed READY task. The claim command is a seam of `task`: it records the call and either refuses with `refusal` or
+// gives the claim to the actor, after which the task reads as IMPLEMENTING under that actor. `order` shows the claim before the launch.
+function unclaimed({ refusal, po, ...config } = {}) {
+  const f = fixture({ stage: 'READY', claim: null, ...config });
+  const claims = [], order = [];
+  let holder = null;
+  const read = f.deps.task, launch = f.deps.launch;
+  f.deps.task = (project, args) => {
+    if (args[0] === 'claim') {
+      claims.push(args);
+      order.push('claim');
+      if (refusal) throw new Error(`task claim: ${refusal}`);
+      holder = args[args.indexOf('--as') + 1];
+      return '';
+    }
+    const res = read(project, args);
+    if (po && args[0] === 'show') res.meta.po = po;
+    if (holder && args[0] === 'status') { res.claim = { actor: { id: holder } }; if (res.stage === 'READY') res.stage = 'IMPLEMENTING'; }
+    return res;
+  };
+  f.deps.launch = (project, workflow, ...rest) => { order.push(`launch ${workflow}`); return launch(project, workflow, ...rest); };
+  return { ...f, claims, order, entries: entriesOf(f) };
+}
+
+test('delivering an unclaimed READY task claims it for its coordinator and builds it in the same call, under one admission', async () => {
+  const f = unclaimed();
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'admission-required', JSON.stringify(result));
+  assert.deepEqual(f.claims, [['claim', 'DH-1', '--as', 'codex:worker']]);
+  assert.deepEqual(f.order, ['claim', 'launch harness-task']);
+  assert.deepEqual(f.entries.map((e) => [e.workflow, e.basis]), [['harness-task', 'coordinator confirmed the project instruction and capacity']]);
+  assert.equal(result.status.claim.actor.id, 'codex:worker');
+});
+
+test('a PO who is not the coordinator claims an unclaimed READY task and builds it in the same call', async () => {
+  const f = unclaimed({ coordinator: 'codex:other', po: 'codex:worker' });
+  assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'admission-required');
+  assert.deepEqual(f.order, ['claim', 'launch harness-task']);
+  assert.equal(f.entries.length, 1);
+});
+
+test('under admission auto, one call claims, builds and integrates an unclaimed READY task, admitting only the build by its own entry', async () => {
+  const f = unclaimed({ admission: null, status: AUTO });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'acceptance-required', JSON.stringify(result));
+  assert.deepEqual(f.order, ['claim', 'launch harness-task', 'launch harness-integrate']);
+  assert.deepEqual(f.entries.map((e) => e.workflow), ['harness-task', 'harness-integrate']);
+});
+
+test('a refused claim blocks with the claim\'s own text and launches and admits nothing', async () => {
+  for (const refusal of ['DH-1: dependency DH-2 is not DONE', 'DH-1 paths overlap DH-3, codex:other: src/a.mjs (DH-1) and src/a.mjs (DH-3)', 'codex:worker does not match implementer human:someone']) {
+    const f = unclaimed({ refusal });
+    const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+    assert.equal(result.outcome, 'blocked');
+    assert.ok(result.reason.includes(refusal), result.reason);
+    assert.match(result.nextAction, /hb task status DH-1 --json.*hb deliver DH-1 --as codex:worker again/);
+    assert.deepEqual(f.order, ['claim']);
+    assert.deepEqual(f.entries, []);
+  }
+});
+
+test('an actor that is neither the coordinator nor the PO claims nothing and gets today\'s refusal', async () => {
+  for (const [actor, config] of [['codex:worker', { coordinator: 'codex:other' }], ['pool:agents', { coordinator: 'pool:agents' }]]) {
+    const f = unclaimed(config);
+    const result = await deliver(f.project, 'DH-1', actor, f.deps);
+    assert.equal(result.outcome, 'blocked');
+    assert.equal(result.reason, 'actor does not hold the task claim');
+    assert.deepEqual(f.order, []);
+    assert.deepEqual(f.entries, []);
+  }
+});
+
+test('a paused, parent or not yet READY task is not claimed by delivery and keeps its refusal', async () => {
+  for (const [config, reason] of [
+    [{ status: { condition: 'PAUSED' } }, 'task is paused'],
+    [{ status: { children: ['DH-2'] } }, 'parent task: deliver its children separately'],
+    [{ stage: 'REFINING' }, 'actor does not hold the task claim'],
+    [{ stage: 'IDEA' }, 'actor does not hold the task claim'],
+  ]) {
+    const f = unclaimed(config);
+    const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+    assert.equal(result.reason, reason);
+    assert.deepEqual(f.order, [], reason);
+  }
+});
+
+test('a claim made by delivery is kept when the admission stops the build, and the rerun builds without claiming again', async () => {
+  const f = unclaimed({ admission: null });
+  const first = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(first.outcome, 'blocked');
+  assert.match(first.reason, /needs --admission/);
+  assert.equal(first.status.claim.actor.id, 'codex:worker');
+  assert.deepEqual(f.order, ['claim']);
+  f.deps.admission = 'typed instruction and capacity';
+  assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'admission-required');
+  assert.deepEqual(f.order, ['claim', 'launch harness-task']);
+});

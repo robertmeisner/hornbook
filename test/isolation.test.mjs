@@ -29,6 +29,7 @@ test('isolatedEnv puts the home, XDG and hb folders and an empty global Git conf
   assert.equal(env.GIT_CONFIG_NOSYSTEM, '1');
   assert.equal(env.HB_TEST_TMP, path.dirname(dir));
   assert.equal(env.HB_TEST_REAL_HOME, 'C:/account', 'a value the environment already sets is kept');
+  assert.equal(env.HB_TEST_IN_SUITE, '1', 'a wrapper a test starts is not taken for a model step\'s own run (DH-902)');
   for (const d of [env.HOME, env.XDG_CONFIG_HOME, env.HB_HOME]) assert.deepEqual(fs.readdirSync(d), []);
   assert.ok(isolatedEnv({}, dir).HB_TEST_REAL_HOME, 'the account profile is used when nothing is set');
 });

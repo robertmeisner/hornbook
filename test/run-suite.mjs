@@ -47,6 +47,8 @@ const QUICK_NAMES = [
   'backlog-history-upgrade', 'backlog-improvement', 'backlog-manifest', 'backlog-newer-receipt', 'backlog-next-order',
   'backlog-optimisation-race', 'backlog-optimisation-release', 'backlog-optimisation', 'backlog-path-ownership',
   'backlog-priority', 'backlog-readjudicate', 'backlog-ready', 'backlog-record-example', 'backlog-split-parent', 'backlog', 'check-tier-quick',
+  // DH-846 requires the CI workflow text test in quick; it reads two files with fs and ran in about 0.1 s solo on 2026-11-17.
+  'ci-workflow',
   'cli-help', 'continuation', 'costs', 'deliver-build-lock', 'dh-161-coordinator-playbook', 'dh-17-git-start-retry', 'dh-227-guide-discovery',
   // DH-829's DoD requires its new regression and the changed apply expectations in quick.
   'dh-31-apply', 'dh-829-untracked-release-files',

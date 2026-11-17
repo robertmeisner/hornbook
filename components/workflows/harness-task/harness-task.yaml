@@ -144,7 +144,7 @@ nodes:
             required: [policy, blockers, advice, coverage]
             additionalProperties: false
           prompt: |
-            You did not write this change. Read .archon/workflows/harness/.shared/egm/implementation_readiness.md for review discipline.
+            You did not write this change.
 
             Task: $ARTIFACTS_DIR/message.md is the task as hb passed it. Read all of it before you act. If one read is refused or cut short, read it in consecutive line ranges until you reach its last line. If a line is shown shortened, read that line in full another way, for example with a shell command. Do not work from part of it.
 
@@ -169,6 +169,10 @@ nodes:
 
             On a first review, or when this session does not already hold the change, review the whole change: `git diff origin/<integration>...HEAD` (three dots), the review range the task message's Review range line names. That is the task branch's own change since its merge base with the integration branch. Content the integration branch already had at the merge base of HEAD and origin/<integration> is outside the review and must not be raised or repaired. Findings may concern the task's own change, including how it uses integrated code, and what a merge resolution changed. The existence of a prior integration merge is not itself a defect. Read each merge the task branch made since the batch baseline named in the message, listed by `git rev-list --merges HEAD --not <batch baseline> origin/<integration>`, with `git show --remerge-diff <merge>`. A resolution that dropped or changed the task's own work shows there: examine it for a defect, such as task work lost where it should stay or a conflict resolved wrongly, and do not treat the change as a defect in itself, because a correct resolution may adapt the task's code to integrated changes. A re-review that continues this session does not repeat the merge walk. If the message names no review range, review the diff against the merge base with $BASE_BRANCH and read no merges. If a range or the merge walk cannot be read (the message names no batch baseline, or git rejects a command), return a blocker that says what could not be read, because the change was not seen. Use {{skill:hb-engineering}}. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Put in blockers only a blocker: a defect that makes the change wrong, breaks an acceptance criterion, weakens a test, or risks data or safety, each citing file:line and how it fails. Put nonblocking suggestions in advice, with an ID and text; they remain visible and do not stop delivery. Pending external, historical and operator-only delivery verification (several full-suite passes, another platform, live provider runs, a release) is never a source defect, and tests, fixtures and docs that cover the change are in scope even when they are not in the task's paths. Do not edit anything.
             {{skill-rules:hb-engineering}}
+
+            Put leanness findings in advice only, never in blockers. Leanness means code that need not exist, a helper the project already has, or a smaller way to the same result. It never adds or removes a blocker: a leanness point that is also a defect under the blocker rule above (wrong or unrequested behaviour, a change the task excludes, a broken acceptance criterion, a weakened test, a risk to data or safety) stays a blocker for that defect. The rules below are the standard the change was written to; their reply-format and session lines do not apply, because your reply is the structured output.
+
+            {{skill-rules:ponytail}}
 
             When the change adds or changes tests, check them against {{skill:hb-testing}} by reading the diff; do not rerun tests against the baseline or time them for this check. A breach the diff shows belongs in advice, or blockers when a test cannot fail or was weakened. Running time is at most advice, and a check or test file that was already slow at the baseline is not a finding. checks.json names any check or test file over its time budget in `slowCheck` and `slowFiles`, timed while other test files ran at the same time. For a test file the change adds that is in `slowFiles`, run it alone with `node --test <file>`: it belongs in advice only when that run's `duration_ms` is also over the file budget. A slow file that existed at the batch baseline is at most advice.
 
@@ -223,6 +227,12 @@ nodes:
             Read `$ARTIFACTS_DIR/findings-ledger.json` when it exists: it lists every finding of this run's review rounds with its state now. Do not undo the repair of a finding it shows resolved in order to satisfy a new one. When a finding asks for the opposite of a repair an earlier round asked for, change no code for it and decline it with that reason, naming both ids, so that the coordinator decides instead of another round.
 
             Time rule: a time or speed finding never justifies removing or weakening an assertion or a case; make the test faster instead, for example by building its fixture once and sharing it across its cases. Before you change a test, read the latest file in `$ARTIFACTS_DIR/reviews/`.
+
+            Repair to the lean-code and engineering rules below: the smallest change that fixes the finding, keeping validation and error handling.
+
+            {{skill-rules:ponytail}}
+
+            {{skill-rules:hb-engineering}}
 
             {{skill-rules:hb-testing}}
 

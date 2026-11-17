@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
-import { ACTIVE, archonJson, deliveryLines, runWorkflow, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
+import { ACTIVE, archonJson, checkRun, deliveryLines, runWorkflow, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
 import { leftovers } from './clean.mjs';
 import { recoverRun } from './detach.mjs';
 import { ON_BRANCH } from './limits.mjs';
@@ -20,6 +20,16 @@ const receiptAt = (project, ledger, file) => {
   const res = git(project, 'show', `${ledger}:${file}`);
   if (!res.ok) throw new Error(`cannot read receipt ${file}`);
   return JSON.parse(res.stdout);
+};
+
+// The proposal of a passed weighing run as hb run --check reads it, with the digest a confirmation must name; null when the
+// run did not pass or its proposal is unreadable.
+const proposalOf = (res) => {
+  if (res?.verdict !== 'passed' || !res.proposal?.bytes) return null;
+  try {
+    const p = JSON.parse(res.proposal.bytes.toString('utf8'));
+    return Array.isArray(p?.findings) ? { ...p, digest: res.proposal.digest } : null;
+  } catch { return null; }
 };
 
 // True only when this process cannot check the holder. A valid pid is live on success or EPERM and gone on ESRCH;
@@ -138,7 +148,7 @@ export async function deliver(project, id, actor, {
   task = taskScript, runs = archonJson, launch = runWorkflow, readJournals = journals,
   resume = waitRun, recover = recoverLaunch, readReceipt = receiptAt, deliveryRuns = deliveryLines, active = readActive,
   continuation = stoppedContinuation, continueRun = recoverRun,
-  admission, recordAdmission = writeDeliveryLine, sayAdmission = (entry) => console.error(`hb: admission ${JSON.stringify(entry)}`),
+  admission, digest, confirm = checkRun, recordAdmission = writeDeliveryLine, sayAdmission = (entry) => console.error(`hb: admission ${JSON.stringify(entry)}`),
   sayLock = (line) => console.error(line), now = () => new Date().toISOString(), beforeTakeover = null, countLeftovers = leftovers, readLockProcess = lockProcess,
 } = {}) {
   if (!id || !/^[a-z]+:\S+$/.test(actor ?? '')) throw new Error('deliver needs a task id and --as <host>:<name>');
@@ -313,6 +323,64 @@ export async function deliver(project, id, actor, {
       return null;
     };
 
+    // The weighing of open findings (DH-893). At the start of a call, the coordinator's findings stop reads the task's weighing
+    // run, or launches one (a call that does this launches nothing else), and returns its proposal with the one command that
+    // confirms it; that writes nothing to the ledger. With a digest it confirms that proposal instead and returns null.
+    const weighNext = `hb deliver ${id} --as ${actor} --admission "<instruction and current capacity decision>"`;
+    const weigh = async (subject) => {
+      const message = `${id} ${subject}`;
+      let mine;
+      try {
+        mine = listing().filter((r) => r.workflow_name === 'harness-adjudicate' && String(r.user_message ?? '').trim() === message)
+          .sort((a, b) => (Date.parse(b.started_at) || 0) - (Date.parse(a.started_at) || 0));
+      } catch (e) { return stop(`cannot read the weighing runs of ${id}: ${e.message}; nothing launched`, state); }
+      const ended = mine.find((r) => r.status === 'completed');
+      if (digest !== undefined) {
+        if (!ended) return stop(`no weighing run of ${id} (${subject}) has ended, so there is nothing to confirm; run hb deliver ${id} --as ${actor} without --digest`, state);
+        try {
+          if (!(await confirm(project, ended.id, actor, { digest }))?.recorded?.receipt) throw new Error(`confirming run ${ended.id} recorded nothing`);
+        } catch (e) { return stop(e.message, state, { run: ended.id }); }
+        return null;
+      }
+      let res = null;
+      const going = mine.find((r) => [...ACTIVE, 'paused'].includes(r.status));
+      if (going) {
+        // Never launched beside a live weighing: wait for it, with the project-wide lock given back as a build does.
+        building();
+        res = await resumeRun(going.id, 'weighing run');
+      } else {
+        if (ended) {
+          // A weighing that passed for this task version and was not confirmed is shown again; a confirmed one (a deferred finding
+          // stays open) or one of an older version is weighed anew. Reading the run records nothing in the ledger.
+          let seen;
+          try {
+            const h = history();
+            const confirmed = new Set(h.history.filter((r) => r.type === 'adjudication').map((r) => receipt(h.ledger, r).run));
+            seen = confirmed.has(ended.id) ? null : await resumeRun(ended.id, 'weighing run');
+          } catch (e) { return stop(`cannot read the weighing of ${id}: ${e.message}; nothing launched`, state); }
+          if (proposalOf(seen)?.taskVersion === state.show.version) res = seen;
+        }
+        if (!res) {
+          const denied = admit('harness-adjudicate', state);
+          if (denied) return denied;
+          res = await launch(project, 'harness-adjudicate', '', { task: id, actor, subject, onNamed: building });
+        }
+      }
+      state = read();
+      const p = proposalOf(res);
+      if (!p) {
+        if (res?.verdict === 'no-work') return stop(res.message, state);
+        const run = res?.run ?? '(not named)';
+        return stop(`weighing run ${run} ${res?.verdict === 'passed' ? 'left no readable proposal' : `did not pass (${res?.verdict ?? 'no verdict'})`}${res?.problems?.length ? `: ${res.problems.join('; ')}` : res?.message ? `: ${res.message}` : ''}; read it, fix the cause, then run hb deliver ${id} --as ${actor} again`,
+          state, res?.run ? { run: res.run, nextAction: `hb run --check ${res.run} --as ${actor}` } : {});
+      }
+      if (p.taskVersion !== state.show.version) return stop(`the proposal of weighing run ${res.run} weighed an older version of ${id}; nothing recorded; run ${weighNext} to weigh the findings again`, state, { run: res.run, nextAction: weighNext });
+      const command = `hb deliver ${id} --as ${actor} --digest ${p.digest}`;
+      return { outcome: 'confirmation-required', task: id, run: res.run, subject: p.subject ?? subject, status: state.status,
+        proposal: { digest: p.digest, findings: p.findings.map((f) => ({ receipt: f.receipt, finding: f.finding, severity: f.severity, disposition: f.disposition, reason: f.reason })) },
+        command, nextAction: `Read each proposed disposition and its reason; if you agree, confirm exactly this proposal with ${command}` };
+    };
+
     let state = read();
     // The source run of this call, once it reached VERIFY: under admission auto the call goes on into the integration.
     let source = null;
@@ -327,7 +395,19 @@ export async function deliver(project, id, actor, {
     }
     if (state.status.claim?.actor?.id !== actor) return stop('actor does not hold the task claim', state);
     if (actor === 'pool:agents' || !(taskRole(state.show, 'coordinator', actor) || taskRole(state.show, 'po', actor))) return stop('actor is not the task coordinator or PO', state);
-    if ((state.status.open?.task?.length ?? 0) || (state.status.open?.code?.length ?? 0)) return stop(`findings need coordinator adjudication; run hb run harness-adjudicate --task ${id} --subject ${state.status.open.code?.length ? 'code' : 'task'} --as ${actor}`, state);
+    const hasOpen = (st) => (st.status.open?.task?.length ?? 0) + (st.status.open?.code?.length ?? 0) > 0;
+    let confirmed = false;
+    if (hasOpen(state)) {
+      const subject = state.status.open.code?.length ? 'code' : 'task';
+      // A stage after VERIFY, or an actor that is not the coordinator or a delegate it recorded, weighs nothing here.
+      if (!['IMPLEMENTING', 'REVIEW', 'VERIFY'].includes(state.status.stage) || !taskRole(state.show, 'coordinator', actor)) return stop(`findings need coordinator adjudication; run hb run harness-adjudicate --task ${id} --subject ${subject} --as ${actor}`, state);
+      const weighing = await weigh(subject);
+      if (weighing) return weighing;
+      state = read();
+      confirmed = true;
+      if (hasOpen(state)) return stop(`the confirmed weighing leaves findings open (a deferred finding stays open); this call weighs nothing again; run ${weighNext} to weigh them again`, state, { nextAction: weighNext });
+    }
+    if (digest !== undefined && !confirmed) return stop(`--digest confirms the weighing of open findings, and ${id} has none open; nothing confirmed; run hb deliver ${id} --as ${actor} without --digest`, state);
     if (state.status.stage === 'DONE') return { outcome: 'complete', task: id, reason: `task ${id} is already complete`, status: state.status };
     if (['IMPLEMENTING', 'REVIEW'].includes(state.status.stage)) {
       const continued = continuation(project, { id, version: state.show.version, claim: state.status.claim, decisions: state.show.interpretations ?? [] });
@@ -413,7 +493,7 @@ export async function deliver(project, id, actor, {
         source = await launch(project, 'harness-task', '', { task: id, actor, onNamed: building });
       }
       state = read();
-      if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) && state.status.open?.code?.length) return stop(`findings need coordinator adjudication; run hb run harness-adjudicate --task ${id} --subject code --as ${actor}`, state, { source });
+      if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) && state.status.open?.code?.length) return stop(`findings need coordinator adjudication; the weighing starts at the start of the next call: ${weighNext}`, state, { source, nextAction: weighNext });
       if (source.verdict !== 'passed' || !['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) || state.status.stage !== 'VERIFY') {
         const why = source.verdict === 'running'
           ? `source run ${source.run} is still ${source.status}; finish it with hb run --wait ${source.run} --as ${actor}`
@@ -427,7 +507,7 @@ export async function deliver(project, id, actor, {
     }
     if (state.status.condition === 'PAUSED') return stop('task is paused', state, { source });
     if (state.status.claim?.actor?.id !== actor || !(taskRole(state.show, 'coordinator', actor) || taskRole(state.show, 'po', actor))) return stop('claim or integration authority changed', state, { source });
-    if ((state.status.open?.task?.length ?? 0) || (state.status.open?.code?.length ?? 0)) return stop('material findings need coordinator adjudication', state, { source });
+    if ((state.status.open?.task?.length ?? 0) || (state.status.open?.code?.length ?? 0)) return stop(`material findings need coordinator adjudication; the weighing starts at the start of the next call: ${weighNext}`, state, { source, nextAction: weighNext });
     // An accepted finding of a dropped lane candidate is owed repair evidence the VERIFY gate does not see; integrating
     // now would land the reviewed head without it, so name the repair run and launch nothing (DH-883).
     if (state.status.stage === 'VERIFY' && state.status.open?.owed?.length) {

@@ -402,11 +402,8 @@ function checkLimit(budget) {
 
 // Tier identity includes the whole contract, so a quick result cannot satisfy a full gate.
 const tierConfig = () => fs.existsSync(`${SHARED}/check-tiers.json`) ? readJson(`${SHARED}/check-tiers.json`) : null;
-// A project's optional afterFix tier replaces the full tier at the post-fix step only (DH-931); its results carry their own tier name in the key.
-const tierOf = (tiers, step) => step === 'implement' ? 'quick' : step === 'post-fix' && tiers.afterFix ? 'afterFix' : 'full';
-const selectedChecks = (tiers, step) => tiers ? tiers[tierOf(tiers, step)] : readJson(`${SHARED}/checks.json`);
-const checkKeyConfig = (tiers, step, config) => tiers ? { tier: tierOf(tiers, step), contract: tiers } : config;
-const checkKey = (tree, keyConfig, release) => sha256(JSON.stringify([tree, keyConfig, release])).slice(0, 32);
+const selectedChecks = (tiers, step) => tiers ? (step === 'implement' ? tiers.quick : tiers.full) : readJson(`${SHARED}/checks.json`);
+const checkKeyConfig = (tiers, step, config) => tiers ? { tier: step === 'implement' ? 'quick' : 'full', contract: tiers } : config;
 
 function testResults(file) {
   try {
@@ -1006,17 +1003,6 @@ function failureDetail(text, env) {
   return found.status === 0 ? `failing test: ${candidate}` : null;
 }
 
-// The head of the run's last whole-suite pass: the full-tier result in the run's root checks.json, when every entry of it passed
-// under the full-tier key of its own tree and release. A rerun full pass keeps the head it ran on. null when it cannot be proven.
-function fullPassHead(root, tiers, release) {
-  try {
-    const entries = readJson(path.join(root, 'checks.json')), list = Object.entries(tiers.full), head = entries[0]?.head;
-    const proven = release && Array.isArray(entries) && entries.length === list.length && commitOf(head) && entries.every((r, i) => r.name === list[i][0] && sameCommand(r.command, list[i][1])
-      && r.exitCode === 0 && !r.timedOut && r.head === head && r.tree && r.key === checkKey(r.tree, { tier: 'full', contract: tiers }, release));
-    return proven ? head : null;
-  } catch { return null; }
-}
-
 async function checks(outDir, step = null, flag) {
   if (step?.startsWith('--')) die('usage: checks <outDir> [<step>] [--reuse]');
   if (step === 'implement' && blocked(outDir)) return console.log('checks passed through: implement needs a coordinator decision');
@@ -1030,7 +1016,7 @@ async function checks(outDir, step = null, flag) {
   const config = selectedChecks(tiers, step);
   const list = Object.entries(config);
   const keyConfig = checkKeyConfig(tiers, step, config);
-  const key = tree && clean && release ? checkKey(tree, keyConfig, release) : null;
+  const key = tree && clean && release ? sha256(JSON.stringify([tree, keyConfig, release])).slice(0, 32) : null;
   const file = path.join(outDir, 'checks.json');
   let prev = null;
   try { prev = readJson(file); } catch {}
@@ -1058,16 +1044,6 @@ async function checks(outDir, step = null, flag) {
     // (DH-55). Anything partial, failed, corrupt or unprovable declines reuse and the checks run below.
     const post = step === 'post-fix' ? null : latestPostFix(outDir, list, { key, head, tree, execution, root });
     if (post) return reuse(post, 'post-fix');
-    // With an afterFix tier the final gate accepts its passing post-fix result for this exact commit in place of the full tier,
-    // and marks the whole suite as owed to the lane check, which runs it on the integrated head before anything lands (DH-931).
-    // The entries are not `reused`, so no full-tier gate and no host reuse can take them for a whole-suite result.
-    const owed = step === 'final-gate' && tiers?.afterFix ? latestPostFix(outDir, Object.entries(tiers.afterFix), { key: checkKey(tree, checkKeyConfig(tiers, 'post-fix'), release), head, tree, execution, root }) : null;
-    if (owed) {
-      fs.writeFileSync(file, JSON.stringify(owed.map((r) => ({ ...r, wholeSuiteOwed: true })), null, 2));
-      console.log(`checks key ${owed[0].key} accepted from post-fix (afterFix tier): the whole suite is owed to the lane check`);
-      for (const r of owed) { console.log(`accepted ${r.name} (${r.command})`); slow(r); }
-      return;
-    }
   }
   console.log(`checks key ${key ?? 'none'}`);
   // Time budgets only report; they never change an exit code or the key. test-budget.json is not in the key.
@@ -1076,12 +1052,6 @@ async function checks(outDir, step = null, flag) {
   const reporter = pathToFileURL(path.join(import.meta.dirname, 'file-times.mjs')).href;
   const flags = `--test-reporter=spec --test-reporter-destination=stdout --test-reporter=${reporter} --test-reporter-destination=stdout`;
   const env = { ...process.env, ...(timed && { NODE_OPTIONS: [process.env.NODE_OPTIONS, flags].filter(Boolean).join(' ') }) };
-  // The afterFix commands learn where the run's last whole-suite pass was, so they run what changed since (DH-931); unset when none can be proven.
-  if (step === 'post-fix') {
-    delete env.HB_FULL_PASS_HEAD;
-    const base = tiers?.afterFix ? fullPassHead(root, tiers, release) : null;
-    if (base) env.HB_FULL_PASS_HEAD = base;
-  }
   const results = [];
   const stopHandlers = stoppable();
   if (checkSetup) {

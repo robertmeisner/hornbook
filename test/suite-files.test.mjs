@@ -47,7 +47,7 @@ function run(dir, ...args) {
 }
 
 test('suiteArgs: named files take the place of the pattern', () => {
-  assert.deepEqual(suiteArgs({ cores: 20, active: 4, files: ['test/a.test.mjs', 'test/b.test.mjs'] }), ['--test', '--test-timeout=2400000', '--test-concurrency=5', 'test/a.test.mjs', 'test/b.test.mjs']);
+  assert.deepEqual(suiteArgs({ cores: 20, active: 4, files: ['test/a.test.mjs', 'test/b.test.mjs'] }), ['--test', '--test-timeout=1800000', '--test-concurrency=5', 'test/a.test.mjs', 'test/b.test.mjs']);
 });
 
 test('a run that names a file runs only that file; with no name it runs them all', () => {

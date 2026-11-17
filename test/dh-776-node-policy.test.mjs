@@ -1,12 +1,13 @@
-// DH-776: the implement loop and every fix step get the node core (the text DH-777 builds for the session hook) as prompt text, every
-// other AI node gets the whole policy as systemPrompt, and the build refuses policy text that Archon would rewrite in a prompt.
+// DH-776: the implement loop and every fix step get the node core (the session core DH-777 builds for the hook plus the Unsafe commands
+// and Yielded commands rules, the PO's reading of criterion 1) as prompt text, every other AI node gets the whole policy as systemPrompt,
+// and the build refuses policy text that Archon would rewrite in a prompt.
 // Offline: the real components and workflows are built into a temporary folder for each provider; no Archon, no network.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { buildRelease, inlinePolicyCore, policyCore } from '../src/build.mjs';
+import { buildRelease, inlinePolicyCore, nodeCore, policyCore } from '../src/build.mjs';
 import { parseNodes } from '../src/models.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 
@@ -34,6 +35,12 @@ writeFile(path.join(skillsDir, 'ponytail/SKILL.md'), `---\nname: ponytail\ndescr
 const components = (name) => path.join(ROOT, 'components', name);
 const local = (dir, kind, extra) => ({ kind, source: { type: 'local', path: dir }, ...extra });
 const APPENDED = '- Sentinel rule: Migrations need a rollback script.';
+// The shipped policy: the session core is what stands above its `## Further rules` line; the node core adds these two lines from below it.
+const POLICY = read(path.join(components('policy'), 'policy.md'));
+const rule = (name) => POLICY.split('\n').find((l) => l.startsWith(`- ${name}:`));
+const UNSAFE = rule('Unsafe commands');
+const YIELDED = rule('Yielded commands');
+const NODE_CORE = nodeCore(POLICY, [APPENDED]).text;
 let count = 0;
 const policyDir = (text) => {
   const dir = path.join(tmp, `policy${count++}`);
@@ -88,21 +95,24 @@ const fixIds = (provider) => stepIds(provider, /^fix-r\d+$/);
 for (const provider of ['claude', 'codex']) {
   test(`criterion 1 (${provider}): the implement prompt and every fix prompt hold the node core exactly once`, () => {
     const { core } = builds[provider];
-    assert.equal(core, policyCore(read(path.join(components('policy'), 'policy.md')), [APPENDED]).text, 'the core is the one DH-777 builds');
-    const text = flat(core.trimEnd().split('\n'));
-    assert.ok(text.includes(APPENDED), 'the core holds the appended rule');
+    assert.ok(UNSAFE && YIELDED, 'the shipped policy holds both named rules');
+    assert.equal(core, policyCore(POLICY, [APPENDED]).text, 'the session-start core is the one DH-777 builds, unchanged');
+    assert.ok(!core.includes(UNSAFE) && !core.includes(YIELDED), 'the session core holds neither further rule');
+    assert.equal(NODE_CORE.replace(`${UNSAFE}\n${YIELDED}\n`, ''), core, 'the node core is the session core and the two rules, nothing else');
+    assert.ok(NODE_CORE.indexOf(UNSAFE) < NODE_CORE.indexOf(YIELDED) && NODE_CORE.indexOf(YIELDED) < NODE_CORE.indexOf(APPENDED), 'the rules come before the appended lines');
+    const text = flat(NODE_CORE.trimEnd().split('\n'));
     const fixes = fixIds(provider);
     assert.equal(fixes.length, stepIds(provider, /^review-r\d+$/).length, 'one fix step for each review round');
     assert.ok(fixes.length > 0);
     for (const id of ['implement', ...fixes]) {
-      assert.equal(times(prompt(provider, id), text), 1, `${id} holds the core once`);
-      assert.equal(times(prompt(provider, id), APPENDED), 1, `${id} holds the appended rule once`);
+      assert.equal(times(prompt(provider, id), text), 1, `${id} holds the node core once`);
+      for (const line of [UNSAFE, YIELDED, APPENDED]) assert.equal(times(prompt(provider, id), line), 1, `${id} holds ${line.slice(0, 24)} once`);
     }
   });
 
   test(`criterion 2 (${provider}): every AI node of every shipped workflow holds the whole policy as systemPrompt or the node core`, () => {
-    const { core, policy, workflows } = builds[provider];
-    const text = flat(core.trimEnd().split('\n'));
+    const { policy, workflows } = builds[provider];
+    const text = flat(NODE_CORE.trimEnd().split('\n'));
     for (const workflow of ['harness-task', 'harness-groom', 'harness-adjudicate', 'harness-recheck']) assert.ok(aiNodes(workflows[workflow]).length > 0, `${workflow} has AI nodes`);
     for (const [workflow, yaml] of Object.entries(workflows)) {
       for (const node of aiNodes(yaml)) {
@@ -121,12 +131,13 @@ for (const provider of ['claude', 'codex']) {
     }
   });
 
-  test(`criterion 5 (${provider}): the implement prompt with the real skill sizes is at most 25,000 characters`, () => {
+  test(`criterion 5 (${provider}): the implement prompt with the real skill sizes is at most 25,000 characters`, (t) => {
     const yaml = builds[provider].workflows['harness-task'];
     const lines = yaml.split('\n');
     const start = lines.findIndex((l) => /^ {6}prompt: \|$/.test(l));
     const end = lines.findIndex((l, i) => i > start && l.trim() && !l.startsWith(' '.repeat(8)));
     const size = lines.slice(start + 1, end).join('\n').length;
+    t.diagnostic(`the implement prompt is ${size} characters of 25,000`);
     assert.ok(size > 10000 && size <= 25000, `the implement prompt is ${size} characters`);
   });
 }
@@ -139,13 +150,48 @@ test('the whole policy file stays in the release and no rendered workflow holds 
   }
 });
 
-test('a policy with no Further rules line is the whole core of the implement and fix prompts', async () => {
-  const text = '# Whole policy\n\n- One: first.\n- Two: second.\n';
+// The nodes of a harness-task built from a fixture policy, and the warnings the build printed.
+const buildFixture = async (t, text) => {
+  const warn = t.mock.method(console, 'error', () => {});
   const release = await buildRelease(projectOf({ policy: policyDir(text), workflows: { include: ['.shared', 'harness-task'] } }));
   const yaml = read(path.join(release.dir, 'archon/harness/harness-task/harness-task.yaml'));
   const nodes = aiNodes(yaml).filter((n) => n.id === 'implement' || /^fix-r\d+$/.test(n.id));
   assert.ok(nodes.length >= 2);
+  return { nodes, warnings: warn.mock.calls.map((c) => c.arguments.join(' ')) };
+};
+
+test('a policy with no Further rules line is the whole core of the implement and fix prompts, with no warning', async (t) => {
+  const text = '# Whole policy\n\n- One: first.\n- Two: second.\n';
+  const { nodes, warnings } = await buildFixture(t, text);
   for (const node of nodes) assert.equal(times(flat(node.lines), flat(text.trimEnd().split('\n'))), 1, node.id);
+  assert.deepEqual(warnings, []);
+});
+
+const HEAD = '# Fixture policy\n\n- One: first.\n\n';
+const BELOW = { unsafe: '- Unsafe commands: do not delete what you did not create.', yielded: '- Yielded commands: wait for the result.', other: '- Two: second.' };
+
+test('the node core adds the Unsafe commands and Yielded commands rules from below the heading, and the session core stays as it was', () => {
+  const policy = `${HEAD}## Further rules\n\n${BELOW.other}\n${BELOW.yielded}\n${BELOW.unsafe}\n`;
+  const session = policyCore(policy, ['- Mine: appended.']);
+  const node = nodeCore(policy, ['- Mine: appended.']);
+  assert.deepEqual(node.missing, []);
+  assert.ok(!session.text.includes(BELOW.unsafe) && !session.text.includes(BELOW.yielded));
+  assert.equal(node.text, session.text.replace('- One: first.\n', `- One: first.\n${BELOW.unsafe}\n${BELOW.yielded}\n`), 'the two rules follow the policy text above the heading, in the order of NODE_RULES, and nothing else changes');
+  assert.ok(!node.text.includes(BELOW.other), 'no other rule from below the heading');
+});
+
+test('a policy with the heading but without a named rule below it gives the session core alone and one warning naming what is missing', async (t) => {
+  for (const [below, named] of [[BELOW.other, ['"Unsafe commands" and "Yielded commands"']], [`${BELOW.unsafe}\n${BELOW.other}`, ['"Yielded commands"']], [`${BELOW.yielded}\n${BELOW.other}`, ['"Unsafe commands"']]]) {
+    const text = `${HEAD}## Further rules\n\n${below}\n`;
+    const node = nodeCore(text);
+    assert.equal(node.text, policyCore(text).text, 'the session core alone');
+    assert.equal(node.missing.length, named[0].split(' and ').length);
+    const { nodes, warnings } = await buildFixture(t, text);
+    for (const n of nodes) assert.equal(times(flat(n.lines), flat(policyCore(text).text.trimEnd().split('\n'))), 1, n.id);
+    assert.equal(warnings.length, 1, warnings.join('\n'));
+    assert.ok(warnings[0].includes(named[0]) && warnings[0].includes('Further rules'), warnings[0]);
+    t.mock.restoreAll();
+  }
 });
 
 test('the marker takes the line indentation, drops no text and must stand alone on its line', () => {

@@ -22,7 +22,7 @@ The harness uses three Archon node types (the 0.13.2 validator also accepts `com
 
 - `prompt`: a model step, for example `plan` in `harness-task.yaml`. `hb build` requires every non-loop prompt node to declare `context: fresh` or `context: { resume: <node> }`, and a read-only node (`mutates_checkout: false`) to start fresh or resume its own previous round (enforced: `checkSessionRules`).
 - `bash`: a fixed script, for example `provenance` and every `# hb:gate` node.
-- `loop`: exactly one, `implement` in `harness-task.yaml`, with a configurable `max_iterations` and an `until_bash` stop check (see examples.md). Loop nodes ignore `systemPrompt`, so the implement prompt (and each fix prompt, where a `systemPrompt` would break the resumed session's cache) holds the node core as text through `{{policy-core}}` (`inlinePolicyCore` in `src/build.mjs`), while the other AI nodes get the whole policy as `systemPrompt`; Archon 0.13.2 ignores `maxBudgetUsd` on them (`capSteps` comment).
+- `loop`: exactly one, `implement` in `harness-task.yaml`, with a configurable `max_iterations` and an `until_bash` stop check (see examples.md). Loop nodes ignore `systemPrompt`, so the implement prompt (and each fix prompt, where a `systemPrompt` would break the resumed session's cache) holds the node core as text through `{{policy-core}}` (`nodeCore` and `inlinePolicyCore` in `src/build.mjs`: the session core plus the policy's Unsafe commands and Yielded commands rules), while the other AI nodes get the whole policy as `systemPrompt`; Archon 0.13.2 ignores `maxBudgetUsd` on them (`capSteps` comment).
 
 `hb_rounds` is not an Archon type. It is a harness block that `expandRounds` unrolls into ordinary nodes, so each round is visible in the graph:
 

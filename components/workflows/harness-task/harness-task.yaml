@@ -30,8 +30,6 @@ nodes:
 
         The approved task authorizes ordinary local implementation: choose project files, helpers, method and proportionate related refactoring needed for the outcome. Paths and Implementation Plan are advisory for planning and ownership, not exhaustive file or method limits. Permissions describes additional authority beyond ordinary local implementation. Explicit user instructions, Scope, Excluded, read-only roles and restrictions on secrets, generated files, outside-repository access, external actions, publication or spending remain binding; context notes cannot grant new authority. Never stop solely because a file or method was unlisted.
 
-        When a command yields, retain the complete result and any command, session or cell handle. Use the host continuation facility until a terminal result or reported interruption or failure; pending alone is not failure or a reason to duplicate work. Preserve actual timeout and refusal handling.
-
         When additional touched paths become known, query current ownership in one batched read before those edits with `node .harness/bin/task.mjs path-ownership <ID> <paths...> --json`. Only files you edit or create count: reading a file, or running a test or a spec that another task holds, is never an ownership question. Proceed on clear or shared; report a coordinator block for blocked, unavailable or unknown ownership. Absence from this task's planned claim alone is not a block. The query is information, not a reservation, permission or lease; shared files use isolated worktrees and serial integration.
 
         Apply the pinned interpretations in task-context.json to their named criteria; they do not change scope, permissions or destinations.
@@ -204,15 +202,13 @@ nodes:
 
             The approved task authorizes ordinary local implementation: choose project files, helpers, method and proportionate related refactoring needed for the outcome. Paths and Implementation Plan are advisory for planning and ownership, not exhaustive file or method limits. Permissions describes additional authority beyond ordinary local implementation. Explicit user instructions, Scope, Excluded, read-only roles and restrictions on secrets, generated files, outside-repository access, external actions, publication or spending remain binding; context notes cannot grant new authority. Never stop solely because a file or method was unlisted.
 
-            When a command yields, retain the complete result and any command, session or cell handle. Use the host continuation facility until a terminal result or reported interruption or failure; pending alone is not failure or a reason to duplicate work. Preserve actual timeout and refusal handling.
-
             When additional touched paths become known, query current ownership in one batched read before those edits with `node .harness/bin/task.mjs path-ownership <ID> <paths...> --json`. Only files you edit or create count: reading a file, or running a test or a spec that another task holds, is never an ownership question. Proceed on clear or shared; report a coordinator block for blocked, unavailable or unknown ownership. Absence from this task's planned claim alone is not a block. The query is information, not a reservation, permission or lease; shared files use isolated worktrees and serial integration.
 
-            The policy rules that bind this step follow. They apply whether this session continues the implementer's or starts fresh.
+            The policy rules that bind this step follow. They are part of this prompt on every round; no file read is needed for them.
 
             {{policy-core}}
 
-            Read `git log` and `git diff origin/<integration>...HEAD` before you edit (`git diff origin/$BASE_BRANCH` when the message names no review range), because earlier fixes may have changed the code. Implement required behaviour that review reports missing within the task Scope, even when it is outside the review diff; that is the repair. Do not make unrelated repairs to integrated code outside the review range, except a defect in the task's own work that a merge resolution lost or broke, which the reviewer's merge walk shows; repair that defect and leave the integrated code around it as it is.
+            Whether this session continues the implementer's or starts fresh, read `git log` and `git diff origin/<integration>...HEAD` before you edit (`git diff origin/$BASE_BRANCH` when the message names no review range), because earlier fixes may have changed the code. Implement required behaviour that review reports missing within the task Scope, even when it is outside the review diff; that is the repair. Do not make unrelated repairs to integrated code outside the review range, except a defect in the task's own work that a merge resolution lost or broke, which the reviewer's merge walk shows; repair that defect and leave the integrated code around it as it is.
 
             If .archon/workflows/harness/.shared/check-setup.json exists, run its argv command once before your closest checks.
 

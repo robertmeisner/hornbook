@@ -33,14 +33,30 @@ const CORE_CLOSING = 'The rest of the policy (unsafe commands, workflow routing,
 
 // The text the Claude session hook delivers: the policy above the `## Further rules` line (all of it when there is none),
 // each policy.append line as policy.md has it, then the closing line that names the rest. Sizes are UTF-8 bytes, never fewer than characters.
-export function policyCore(policy, append = []) {
+// `rules` are whole policy lines that follow the text above the heading (nodeCore passes two; the session hook passes none).
+export function policyCore(policy, append = [], rules = []) {
   const above = policy.split('\n');
   const cut = above.indexOf(FURTHER_RULES_HEADING);
-  const head = cut < 0 ? policy : `${above.slice(0, cut).join('\n').replace(/\n*$/, '')}\n`;
+  const head = (cut < 0 ? policy : `${above.slice(0, cut).join('\n').replace(/\n*$/, '')}\n`) + rules.map((line) => `${line}\n`).join('');
   const lines = append.map((line) => `\n${line}\n`).join('');
   const closing = `\n${CORE_CLOSING}\n`;
   const bytes = (s) => Buffer.byteLength(s);
   return { text: head + lines + closing, headingFound: cut >= 0, head: bytes(head), append: bytes(lines), closing: bytes(closing), total: bytes(head + lines + closing) };
+}
+
+// The two rules of "Further rules" that also bind a workflow node (DH-776 criterion 1, as the PO interpreted it), taken by name at build time.
+export const NODE_RULES = ['Unsafe commands', 'Yielded commands'];
+
+// The node core: what the implement and fix prompts carry as text. It is the session core with the NODE_RULES lines after the policy text
+// above the heading, so the hook's core and policy.md stay as they are. With no heading the whole policy is the core and holds them already;
+// with the heading but without a named rule the node core is the session core alone, and `missing` names the rules it lacks.
+export function nodeCore(policy, append = []) {
+  const lines = policy.split('\n');
+  const cut = lines.indexOf(FURTHER_RULES_HEADING);
+  if (cut < 0) return { text: policyCore(policy, append).text, missing: [] };
+  const found = NODE_RULES.map((name) => lines.slice(cut + 1).find((l) => l.startsWith(`- ${name}:`)));
+  const missing = NODE_RULES.filter((_, i) => !found[i]);
+  return { text: policyCore(policy, append, missing.length ? [] : found).text, missing };
 }
 
 // A policy with the heading that is over budget stops the build: its rules would not arrive whole. One without it, such as a base
@@ -416,7 +432,7 @@ export function inlineSkillRules(text, file, { allowed = [], releaseDir }) {
 }
 
 // {{policy-core}} stands alone on its line and takes that line's indentation, as {{skill-rules:NAME}} does. It puts the node core (the
-// text policyCore builds for the session hook) into a prompt as text: the implement loop cannot take a systemPrompt (Archon ignores
+// session core plus the NODE_RULES, see nodeCore) into a prompt as text: the implement loop cannot take a systemPrompt (Archon ignores
 // it on loop nodes) and a resumed fix step must not (it would replace the preset and break the session's cache).
 export function inlinePolicyCore(text, file, core) {
   const { owner } = parseNodes(text);
@@ -709,6 +725,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   }
   writeFile(path.join(tmp, 'policy.md'), policy);
   const core = policyCore(componentPolicy, appended);
+  const node = nodeCore(componentPolicy, appended);
   if (agents.includes('claude') && exists(path.join(tmp, 'claude/hb-core'))) {
     writeFile(path.join(tmp, 'claude/hb-core/policy.md'), policy);
     writeFile(path.join(tmp, 'claude/hb-core/policy-core.md'), core.text);
@@ -756,8 +773,13 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
       }
     }
     // The whole built policy stays in the workflow folder, where the rules below the core are one file away. No prompt names it: the
-    // implement and fix steps get the core as text ({{policy-core}}) and every other AI step gets the whole policy as systemPrompt.
+    // implement and fix steps get the node core as text ({{policy-core}}) and every other AI step gets the whole policy as systemPrompt.
     writeFile(path.join(tmp, 'archon/harness/.shared/policy.md'), policy);
+    // shortcut: warns whenever workflows are built, even when none holds the marker; narrow it if a project ships its own workflows without one.
+    if (node.missing.length && !recovery) {
+      const names = node.missing.map((n) => `"${n}"`).join(' and ');
+      console.error(`hb: the policy has no ${names} rule below its "${FURTHER_RULES_HEADING}" line, so the implement and fix prompts of harness-task carry the session core alone and not ${node.missing.length > 1 ? 'those rules' : 'that rule'}. Update the base pin to a release whose policy has ${node.missing.length > 1 ? 'them' : 'it'}.`);
+    }
     writeJson(path.join(tmp, 'archon/harness/.shared/checks.json'), manifest.checkTiers?.full ?? manifest.checks ?? {});
     if (manifest.checkSetup !== undefined) writeJson(path.join(tmp, 'archon/harness/.shared/check-setup.json'), manifest.checkSetup);
     if (manifest.checkTiers) writeJson(path.join(tmp, 'archon/harness/.shared/check-tiers.json'), manifest.checkTiers);
@@ -771,7 +793,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
       provider: manifest.archon.provider, model: manifest.archon.model, effort: manifest.archon.effort, groomProofCommand: GROOM_SURFACE_PROOF_COMMAND,
       workflowPlugins: `[${workflowPlugins.map((p) => JSON.stringify(`${p.name}@skills-dir`)).join(', ')}]`,
       implementMaxTries: manifest.implementMaxTries ?? 20, releaseId: id, coreDigest: coreDigest(tmp), policy: JSON.stringify(policy),
-    }, mapping, agents, limits.stepUsd, core.text));
+    }, mapping, agents, limits.stepUsd, node.text));
   }
 
   // The built-in hb-guide skill has no component: nothing enables, disables or versions it. Its files are left out of

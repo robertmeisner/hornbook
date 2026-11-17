@@ -195,3 +195,15 @@ test('criterion 4: a recovery rebuild never refuses the policy an older builder 
   const recovered = await buildRelease(project, { outDir: path.join(tmp, 'recovery'), recovery: true });
   assert.ok(read(path.join(recovered.dir, 'policy.md')).includes('$HOME'));
 });
+
+test('the documentation says how each kind of step receives the policy and the build refusal, and no longer says loop nodes read the policy file', () => {
+  for (const file of ['docs/capabilities.md', 'components/delivery/skills/hb-archon/SKILL.md', 'docs/guide.md']) {
+    const text = read(path.join(ROOT, file));
+    assert.match(text, /node core/, `${file} names the node core`);
+    assert.match(text, /whole policy.*`systemPrompt`/, `${file} says the other AI steps get the whole policy as systemPrompt`);
+    assert.doesNotMatch(text, /loop nodes read|tells the agent to read `\.shared\/policy\.md`/i, `${file} no longer says loop nodes read the policy file`);
+  }
+  for (const file of ['docs/guide.md', 'docs/readme-reference.md']) {
+    assert.match(read(path.join(ROOT, file)), /dollar sign or a double brace[^.]*stops the build/, `${file} says the build stops on $ and a double brace`);
+  }
+});

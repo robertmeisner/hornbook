@@ -16,13 +16,17 @@ const sizeOf = (dir) => {
 
 // Reads origin with git ls-remote and the project's own repository; changes nothing.
 export function plan(project) {
-  const got = git(project, 'remote', 'get-url', 'origin');
-  const url = got.ok ? got.stdout.trim() : null;
+  // git push origin --delete reaches every push target of origin, so every fetch URL and push URL must be the one folder.
+  const urls = (...flags) => { const r = git(project, 'remote', 'get-url', ...flags, 'origin'); return r.ok ? r.stdout.split('\n').map((l) => l.trim()).filter(Boolean) : []; };
+  const fetchUrls = urls('--all');
+  const all = [...new Set([...fetchUrls, ...urls('--push', '--all')])];
+  const url = fetchUrls[0] ?? null;
   // A URL (scheme:// or scp-like host:path) is never a folder; a path, a relative one too, is read against the project.
-  const isPath = url !== null && !/^[a-z][a-z0-9+.-]*:\/\//i.test(url) && !/^[^/\\]{2,}:/.test(url);
-  const folder = isPath ? path.resolve(project, url) : null;
+  const isPath = (u) => !/^[a-z][a-z0-9+.-]*:\/\//i.test(u) && !/^[^/\\]{2,}:/.test(u);
   const derived = localRemotePath(project);
-  const own = isPath && key(folder) === key(derived);
+  const mine = (u) => isPath(u) && key(path.resolve(project, u)) === key(derived);
+  const folder = url !== null && isPath(url) ? path.resolve(project, url) : null;
+  const own = url !== null && all.every(mine);
   const present = own && exists(folder);
   let heads = [];
   // An own remote whose folder is gone (an earlier run stopped after deleting it) has nothing to read.
@@ -38,8 +42,10 @@ export function plan(project) {
     counts: uninstallCounts(project),
     url, own, branches,
     reason: url === null ? 'the project has no origin remote'
-      : !isPath ? `origin ${url} is a URL, not a folder`
-        : own ? null : `origin ${folder} is not ${derived}, the folder hb init --local-remote makes for this project`,
+      : own ? null
+        : mine(url) ? `origin also has ${all.filter((u) => !mine(u)).join(', ')}, not only ${derived}, the folder hb init --local-remote makes for this project`
+          : !isPath(url) ? `origin ${url} is a URL, not a folder`
+            : `origin ${folder} is not ${derived}, the folder hb init --local-remote makes for this project`,
     folder: present ? folder : null,
     size: present ? sizeOf(folder) : null,
     stay: lacking.length ? `the remote holds ${lacking.join(', ')} outside hb/, and this project's repository lacks that commit` : null,

@@ -224,6 +224,29 @@ test('a branch outside hb/ whose commit the project holds does not keep the fold
   assert.equal(fs.existsSync(bare), false);
 });
 
+// git push origin --delete pushes to every URL origin has, so a second fetch or push URL makes it another origin (B1).
+for (const flags of [['--add'], ['--add', '--push']]) {
+  test(`origin with a second URL set by set-url ${flags.join(' ')} is another origin: nothing is deleted on either`, () => {
+    const { p, bare } = fixture('own');
+    const mirror = initBare(path.join(folder('o'), 'mirror.git'));
+    git(p, 'push', '-q', mirror, 'HEAD:refs/heads/hb/backlog');
+    git(p, 'remote', 'set-url', ...flags, 'origin', mirror);
+    const first = plan(p);
+    assert.equal(first.own, false);
+    assert.equal(first.folder, null);
+    const out = [];
+    const heads0 = heads(bare);
+    assert.equal(apply(p, first, { print: (l) => out.push(l) }).failed, null);
+    assert.match(format(first), /^origin also has .*mirror\.git, not only .*, the folder hb init --local-remote makes for this project; hb deletes nothing there/m);
+    assert.match(format(first), /^  git push origin --delete hb\/backlog$/m);
+    assert.deepEqual(heads(mirror), ['hb/backlog']);
+    assert.deepEqual(heads(bare), heads0);
+    assert.equal(fs.existsSync(bare), true);
+    assert.equal(git(p, 'remote', 'get-url', '--all', 'origin').includes(bare), true, 'the origin setting stays');
+    assert.equal(state(p), false, 'the project-folder removal still ran');
+  });
+}
+
 // A branch name is the remote's to choose; the line a person copies into a shell must not run it.
 test('a printed delete command quotes a branch name the shell would read as more than a name', () => {
   const out = format({ counts: { files: 0, records: 0 }, url: 'https://example.com/x.git', own: false, reason: 'origin is a URL', branches: [{ name: "hb/it's;rm", sha: 'a'.repeat(40), held: true }, { name: 'hb/task/DH-1', sha: 'b'.repeat(40), held: false }] });

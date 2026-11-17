@@ -1,0 +1,289 @@
+// DH-886: hb uninstall --all lists what hb keeps outside the project folder, and with --yes removes it: hb's branches on
+// origin, then the local remote hb init --local-remote made and the project's origin setting, then the project's files.
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { initProject, localRemotePath } from '../src/edit.mjs';
+import { statePath } from '../src/names.mjs';
+import { apply, format, plan } from '../src/uninstall-all.mjs';
+import { hashFile, storeDir, walk, writeFile, writeJson } from '../src/util.mjs';
+import { TEST_TMP } from './temp-root.mjs';
+
+// A run of the workflow-run suite has it set; only the refusal cases set it, on purpose.
+delete process.env.HB_READONLY;
+
+const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
+const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
+const hb = (p, args, env = {}) => spawnSync(process.execPath, [HB, ...args, '--project', p], { encoding: 'utf8', env: { ...process.env, ...env }, windowsHide: true });
+const OWNED = '.claude/skills/hb-x/SKILL.md';
+const HB_BRANCHES = ['hb/backlog', 'hb/harness-task-1001', 'hb/task/DH-1'];
+let n = 0;
+const folder = (name) => {
+  const d = path.join(TEST_TMP, `${name}${++n}`);
+  fs.mkdirSync(d, { recursive: true });
+  return d;
+};
+const snap = (dir) => Object.fromEntries(walk(dir, new Set()).map((f) => [f, hashFile(path.join(dir, f))]));
+const heads = (bare) => git(bare, 'for-each-ref', '--format=%(refname:short)', 'refs/heads').split('\n').filter(Boolean).sort();
+const clean = (stdout) => stdout.replace(/\r/g, '');
+
+// An owned file, a ledger naming it and two records: 1 file and 3 records for hb uninstall --remove-records.
+function addHarness(p) {
+  writeFile(path.join(p, OWNED), 'skill\n');
+  writeJson(statePath(p, 'ledger.json'), { files: { [OWNED]: hashFile(path.join(p, OWNED)) }, preexisting: {}, reused: {} });
+  writeFile(statePath(p, 'runs.jsonl'), '{"run":"a"}\n');
+  writeFile(statePath(p, 'last-run-1.log'), 'the last run\n');
+}
+
+const identify = (p) => { git(p, 'config', 'user.name', 'tester'); git(p, 'config', 'user.email', 'tester@example.com'); };
+
+// A project with one commit and that harness, and no origin.
+function bareProject() {
+  const p = path.join(folder('p'), 'proj');
+  fs.mkdirSync(p);
+  git(p, 'init', '-q', '-b', 'main');
+  identify(p);
+  fs.writeFileSync(path.join(p, 'app.txt'), 'v1\n');
+  git(p, 'add', '-A');
+  git(p, 'commit', '-qm', 'app');
+  addHarness(p);
+  return p;
+}
+
+// hb's branches, made in the project so it holds their commits, pushed to origin.
+function pushHbBranches(p, names = HB_BRANCHES) {
+  const tree = git(p, 'rev-parse', 'HEAD^{tree}');
+  for (const name of names) git(p, 'push', '-q', 'origin', `${git(p, 'commit-tree', tree, '-p', 'HEAD', '-m', name)}:refs/heads/${name}`);
+}
+
+// A branch another checkout pushed: the project has not fetched it, so its repository lacks that commit.
+function pushFromElsewhere(url, branch) {
+  const c = path.join(folder('c'), 'clone');
+  git(TEST_TMP, 'clone', '-q', url, c);
+  git(c, '-c', 'user.name=other', '-c', 'user.email=other@example.com', 'commit', '-q', '--allow-empty', '-m', branch);
+  git(c, 'push', '-q', 'origin', `HEAD:refs/heads/${branch}`);
+}
+
+const initBare = (dir) => { git(path.dirname(dir), 'init', '-q', '--bare', '-b', 'main', dir); return dir; };
+
+// The project's origin is: own (the folder hb init --local-remote makes), clone (another project's local remote under
+// remotes/, cloned from it), elsewhere (a bare folder outside the store) or url (a file:// URL of one). Every origin holds
+// hb's branches and main; one of hb's branches (hb/task/DH-9) is a commit the project lacks.
+function fixture(kind = 'own', { outside = false, lacking = true } = {}) {
+  let p;
+  let bare;
+  let url;
+  if (kind === 'own') {
+    p = bareProject();
+    bare = initProject(p, { localRemote: true, probe: () => ({}) }).remote;
+    pushHbBranches(p);
+    url = bare;
+  } else if (kind === 'clone') {
+    bare = fixture('own', { lacking: false }).bare;
+    p = path.join(folder('p'), 'second');
+    git(TEST_TMP, 'clone', '-q', bare, p);
+    identify(p);
+    addHarness(p);
+    url = bare;
+  } else {
+    p = bareProject();
+    bare = initBare(path.join(folder('o'), 'origin.git'));
+    url = kind === 'url' ? pathToFileURL(bare).href : bare;
+    git(p, 'remote', 'add', 'origin', url);
+    git(p, 'push', '-q', 'origin', 'main');
+    pushHbBranches(p);
+  }
+  if (lacking) pushFromElsewhere(url, 'hb/task/DH-9');
+  if (outside) pushFromElsewhere(url, 'feature/x');
+  return { p, bare, url };
+}
+
+const state = (p) => fs.existsSync(statePath(p));
+const lines = (text) => clean(text).split('\n');
+
+test('plan lists the project count, each hb/ branch with its short commit and whether the project holds it, and the folder with its size', () => {
+  const { p, bare } = fixture('own');
+  assert.equal(bare, localRemotePath(p));
+  const out = format(plan(p));
+  assert.match(out, /^project: 1 files and 3 records /m);
+  for (const b of [...HB_BRANCHES, 'hb/task/DH-9']) {
+    const sha = git(bare, 'rev-parse', `refs/heads/${b}`);
+    assert.match(out, new RegExp(`^  ${b} ${sha.slice(0, 8)} this project ${b === 'hb/task/DH-9' ? 'lacks' : 'holds'} the commit$`, 'm'), b);
+  }
+  assert.match(out, new RegExp(`the local remote's folder ${bare.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')} \\(\\d+ KB\\) and the project's origin setting are removed`));
+  assert.match(out, /^stays: the backlog\/ worktree and its local hb\/backlog branch$/m);
+});
+
+// Criterion 1: it changes nothing, whichever origin there is, and says why an origin is not this project's.
+for (const [kind, why] of [['own', null], ['clone', /^origin .* is not .*, the folder hb init --local-remote makes for this project; hb deletes nothing there/m], ['elsewhere', /is not .*, the folder hb init --local-remote makes/], ['url', /^origin file:\/\/.* is a URL, not a folder; hb deletes nothing there/m]]) {
+  test(`hb uninstall --all changes nothing and lists the plan for ${kind} origin`, () => {
+    const { p, bare, url } = fixture(kind);
+    const before = [snap(p), snap(bare), snap(path.join(storeDir(), 'remotes'))];
+    const r = hb(p, ['uninstall', '--all']);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual([snap(p), snap(bare), snap(path.join(storeDir(), 'remotes'))], before);
+    const out = clean(r.stdout);
+    assert.match(out, /^project: 1 files and 3 records /m);
+    assert.match(out, new RegExp(`^origin: ${url.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}`, 'm'));
+    for (const b of HB_BRANCHES) assert.match(out, new RegExp(`^  ${b} [0-9a-f]{8} this project holds the commit$`, 'm'));
+    assert.match(out, /^  hb\/task\/DH-9 [0-9a-f]{8} this project lacks the commit$/m);
+    if (why) {
+      assert.match(out, why);
+      assert.equal(lines(out).filter((l) => /^  git push origin --delete hb\//.test(l)).length, 4);
+    } else {
+      assert.match(out, /the local remote's folder .* and the project's origin setting are removed/);
+      assert.doesNotMatch(out, /git push origin --delete/);
+    }
+  });
+}
+
+// Criterion 2: the local remote made by hb init --local-remote goes with its branches, and so do the origin setting and the project's records.
+test('--yes on the local remote hb made removes its branches, its folder, the origin setting and the records, and keeps the project', () => {
+  const { p, bare } = fixture('own');
+  const branchesBefore = git(p, 'branch', '--format=%(refname:short)');
+  const filesBefore = git(p, 'ls-files');
+  const manifest = fs.readdirSync(p).filter((f) => /^(hornbook|harness)\.json$/.test(f));
+  assert.equal(manifest.length, 1, 'hb init wrote the manifest');
+  const r = hb(p, ['uninstall', '--all', '--yes']);
+  assert.equal(r.status, 0, r.stderr);
+  const out = clean(r.stdout);
+  for (const b of [...HB_BRANCHES, 'hb/task/DH-9']) assert.match(out, new RegExp(`^deleted origin branch ${b}$`, 'm'));
+  assert.match(out, /^deleted .*\.git$/m);
+  assert.equal(fs.existsSync(bare), false, 'the folder is gone');
+  assert.throws(() => git(p, 'remote', 'get-url', 'origin'));
+  assert.equal(git(p, 'remote'), '');
+  assert.equal(state(p), false, 'no records');
+  assert.equal(fs.existsSync(path.join(p, OWNED)), false);
+  assert.equal(git(p, 'branch', '--format=%(refname:short)'), branchesBefore);
+  assert.equal(git(p, 'ls-files'), filesBefore);
+  assert.equal(fs.readFileSync(path.join(p, 'app.txt'), 'utf8'), 'v1\n');
+  assert.equal(fs.existsSync(path.join(p, manifest[0])), true, 'the manifest stays');
+});
+
+// Criterion 3: no other origin is changed; the delete commands are printed and the project's own removal runs.
+for (const kind of ['clone', 'elsewhere', 'url']) {
+  test(`--yes on ${kind} origin deletes nothing on it, prints one delete command per hb/ branch and removes the project's files`, () => {
+    const { p, bare, url } = fixture(kind);
+    const remoteBefore = snap(bare);
+    const storeBefore = snap(path.join(storeDir(), 'remotes'));
+    const heads0 = heads(bare);
+    const r = hb(p, ['uninstall', '--all', '--yes']);
+    assert.equal(r.status, 0, r.stderr);
+    const out = lines(r.stdout);
+    const commands = out.filter((l) => /^  git push origin --delete /.test(l));
+    assert.deepEqual(commands.sort(), [...HB_BRANCHES, 'hb/task/DH-9'].sort().map((b) => `  git push origin --delete ${b}`));
+    assert.deepEqual(heads(bare), heads0);
+    assert.deepEqual(snap(bare), remoteBefore);
+    assert.deepEqual(snap(path.join(storeDir(), 'remotes')), storeBefore);
+    assert.equal(git(p, 'remote', 'get-url', 'origin'), url);
+    assert.equal(state(p), false, 'the project-folder removal ran');
+    assert.equal(fs.existsSync(path.join(p, OWNED)), false);
+    assert.ok(out.some((l) => /^skipped delete the hb\/ branches on origin: origin is not this project's local remote$/.test(l)));
+  });
+}
+
+// Criterion 4: a branch of the person's own that this repository lacks keeps the folder and the origin setting; hb's branches still go.
+test('a branch outside hb/ whose commit the project lacks keeps the remote folder and the origin setting, with the reason', () => {
+  const { p, bare } = fixture('own', { outside: true });
+  const r = hb(p, ['uninstall', '--all', '--yes']);
+  assert.equal(r.status, 0, r.stderr);
+  const out = clean(r.stdout);
+  assert.match(out, /the local remote's folder .* and the project's origin setting stay: the remote holds feature\/x outside hb\/, and this project's repository lacks that commit/);
+  assert.match(out, /^skipped delete the local remote's folder: the remote holds feature\/x/m);
+  assert.match(out, /^skipped remove the project's origin setting: the remote holds feature\/x/m);
+  assert.deepEqual(heads(bare), ['feature/x', 'main']);
+  assert.equal(git(p, 'remote', 'get-url', 'origin'), bare);
+  assert.equal(state(p), false, 'the project files and records still go');
+});
+
+test('a branch outside hb/ whose commit the project holds does not keep the folder', () => {
+  const { p, bare } = fixture('own');
+  git(p, 'checkout', '-q', '-b', 'side');
+  git(p, 'commit', '-q', '--allow-empty', '-m', 'side');
+  git(p, 'push', '-q', 'origin', 'side');
+  assert.equal(plan(p).stay, null);
+  assert.equal(apply(p, plan(p)).failed, null);
+  assert.equal(fs.existsSync(bare), false);
+});
+
+// Criterion 5.
+test('--yes without --all is refused with a message and writes nothing', () => {
+  const { p, bare } = fixture('own');
+  const before = [snap(p), snap(bare)];
+  const r = hb(p, ['uninstall', '--yes']);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /--yes goes with --all/);
+  assert.equal(r.stdout, '');
+  assert.deepEqual([snap(p), snap(bare)], before);
+});
+
+test('--all --yes refuses inside a workflow run before it removes anything', () => {
+  const { p, bare } = fixture('own');
+  const before = [snap(p), snap(bare)];
+  const r = hb(p, ['uninstall', '--all', '--yes'], { HB_READONLY: '1' });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /HB_READONLY/);
+  assert.deepEqual([snap(p), snap(bare)], before);
+  process.env.HB_READONLY = '1';
+  try { assert.throws(() => apply(p, plan(p)), /HB_READONLY/); } finally { delete process.env.HB_READONLY; }
+  assert.deepEqual([snap(p), snap(bare)], before);
+});
+
+// A step that fails stops the run, names itself and leaves the later steps undone; a rerun carries on.
+test('a failing step stops the run with its name, leaves the later steps undone, and a rerun finishes', () => {
+  const { p, bare } = fixture('own');
+  git(bare, 'config', 'receive.denyDeletes', 'true');
+  const out = [];
+  const cli = hb(p, ['uninstall', '--all', '--yes']);
+  assert.equal(cli.status, 1);
+  const first = apply(p, plan(p), { print: (l) => out.push(l) });
+  assert.equal(first.failed.name, 'delete the hb/ branches on origin');
+  assert.deepEqual(first.undone, ["delete the local remote's folder", "remove the project's origin setting", 'remove the project files and records']);
+  assert.match(out.join('\n'), /^failed delete the hb\/ branches on origin: .+\nnot run: delete the local remote's folder; remove the project's origin setting; remove the project files and records$/);
+  assert.match(clean(cli.stdout), /^failed delete the hb\/ branches on origin: /m);
+  assert.equal(fs.existsSync(bare), true);
+  assert.equal(git(p, 'remote', 'get-url', 'origin'), bare);
+  assert.equal(state(p), true, 'the later steps did not run');
+  assert.deepEqual(heads(bare), ['hb/backlog', 'hb/harness-task-1001', 'hb/task/DH-1', 'hb/task/DH-9', 'main']);
+
+  git(bare, 'config', '--unset', 'receive.denyDeletes');
+  const second = apply(p, plan(p));
+  assert.equal(second.failed, null);
+  assert.equal(fs.existsSync(bare), false);
+  assert.equal(state(p), false);
+});
+
+test('a step whose work is already done is skipped, so a second run reaches the records', () => {
+  const { p, bare } = fixture('own');
+  // An earlier run stopped after deleting the folder, before removing the origin setting.
+  fs.rmSync(bare, { recursive: true });
+  const first = plan(p);
+  assert.deepEqual([first.branches, first.folder], [[], null]);
+  const done = [];
+  const r = apply(p, first, { print: (l) => done.push(l) });
+  assert.equal(r.failed, null);
+  assert.deepEqual(r.skipped, ['delete the hb/ branches on origin', "delete the local remote's folder"]);
+  assert.deepEqual(r.done, ["remove the project's origin setting", 'remove the project files and records']);
+  assert.equal(git(p, 'remote'), '');
+  assert.equal(state(p), false);
+
+  // Nothing is left: no origin remote, no branch, no folder. Every origin step is skipped and the records step still runs.
+  const again = apply(p, plan(p));
+  assert.equal(again.failed, null);
+  assert.deepEqual(again.skipped, ['delete the hb/ branches on origin', "delete the local remote's folder", "remove the project's origin setting"]);
+  assert.deepEqual(again.done, ['remove the project files and records']);
+});
+
+test('origin that cannot be read refuses the plan and changes nothing', () => {
+  const p = bareProject();
+  git(p, 'remote', 'add', 'origin', path.join(folder('o'), 'gone.git'));
+  const before = snap(p);
+  assert.throws(() => plan(p), /cannot read origin .*nothing was changed/);
+  const r = hb(p, ['uninstall', '--all', '--yes']);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /cannot read origin/);
+  assert.deepEqual(snap(p), before);
+});

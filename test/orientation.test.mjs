@@ -152,6 +152,11 @@ test('a workflow step is exempt only with the value its run sets; the run forms 
   assert.equal(readsOnly('run', ['harness-task'], {}), false);
   assert.equal(readsOnly('task', ['new', 'x']), false);
   assert.equal(readsOnly('pump', []), false);
+  // DH-886: hb uninstall --all lists and reads; --yes, a plain uninstall and --remove-records write.
+  assert.equal(readsOnly('uninstall', [], { all: true }), true);
+  assert.equal(readsOnly('uninstall', [], { all: true, yes: true }), false);
+  assert.equal(readsOnly('uninstall', [], {}), false);
+  assert.equal(readsOnly('uninstall', [], { 'remove-records': true }), false);
 });
 
 // The fixture project with a release record and a ledger of the task script, as hb apply leaves them.

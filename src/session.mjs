@@ -330,6 +330,7 @@ export function readsOnly(cmd, args, opts = {}) {
   if (cmd === 'run') return !!opts.preflight || opts.wait !== undefined || opts.cancel !== undefined || (opts.check !== undefined && !opts.digest && !opts.reconcile && !opts.close);
   if (cmd === 'lane') return args[0] === 'status';
   if (cmd === 'clean') return !opts.yes;
+  if (cmd === 'uninstall') return !!opts.all && !opts.yes;
   return false;
 }
 

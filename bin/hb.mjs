@@ -27,6 +27,7 @@ import { diffReleases, printDiff } from '../src/diff.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { activate, install, readActive, readRelease, releasePath, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
+import { apply as applyAll, format as formatAll, plan as planAll } from '../src/uninstall-all.mjs';
 import { readGuide } from '../src/guide.mjs';
 import { hostPath, hostRelease, importHost, recoveryBinding, releaseFacts, releaseTools, verifyHost } from '../src/host.mjs';
 import { MODELS_FILE } from '../src/models.mjs';
@@ -64,6 +65,11 @@ const USAGE = `hb <command> [--project dir] [--help]
     and keeps every other file under ${STATE_DIRS[0]}/ (${STATE_DIRS[1]}/ in a project on the old name): runs.jsonl, last-run*.log, releases/, build/,
     replaced/ and the rest. hb itself deletes no run log or Archon artifact, apart from a saved release no run
     used, which hb apply rebuilds. --remove-records removes the kept records too; refused inside a workflow run
+  uninstall --all [--yes]               list what hb keeps outside the project folder; --yes removes it
+    lists the project files and records --remove-records would remove and each hb/ branch on origin; changes nothing.
+    --yes deletes those branches, then the local remote hb init --local-remote made (its folder and the project's
+    origin setting) and does what --remove-records does. On any other origin it only prints the git push --delete
+    commands; the backlog/ worktree and its local hb/backlog branch stay. --yes is refused inside a workflow run
   doctor [--json]                       report components, drift and blockers
   probe [--only <id>[,<id>]] [--paid] [--json] [--list]
     re-check the Jev, DeepSeek and Archon findings; free probes unless --paid or --only
@@ -254,7 +260,7 @@ const HELP = {
   install: 'hb install <release-dir> [--no-activate]',
   activate: 'hb activate <release-id> [--force]',
   rollback: 'hb rollback [--to <release-id>] [--force]',
-  uninstall: 'hb uninstall [--remove-records]',
+  uninstall: 'hb uninstall [--remove-records] | hb uninstall --all [--yes]',
   doctor: 'hb doctor [--json] | hb doctor --pointer',
   probe: 'hb probe [--only <id>[,<id>]] [--paid] [--json] [--list]',
   outdated: 'hb outdated [--json]',
@@ -293,7 +299,7 @@ const EXAMPLE = {
   install: 'hb install {state}/build/<release-id>',
   activate: 'hb activate <release-id>',
   rollback: 'hb rollback',
-  uninstall: 'hb uninstall (keeps the run records; --remove-records removes them)',
+  uninstall: 'hb uninstall (keeps the run records; --remove-records removes them; --all lists what hb keeps outside the project, --all --yes removes it)',
   doctor: 'hb doctor',
   probe: 'hb probe --list',
   outdated: 'hb outdated',
@@ -341,7 +347,7 @@ try {
       preflight: { type: 'boolean' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' },
       builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' },
       'give-up': { type: 'string' },
-      limit: { type: 'string' }, 'remove-records': { type: 'boolean' },
+      limit: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' },
       only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
     },
   }));
@@ -646,6 +652,14 @@ const commands = {
   activate: () => { show(activate(project, args[0], { force: opts.force, ignoreUnreadableRuns: unreadOk })); afterActivation(toStderr); },
   rollback: () => { show(rollback(project, { to: opts.to, force: opts.force, ignoreUnreadableRuns: unreadOk })); toStderr(`Rollback changes active state and release-owned files, including ${stateRel(project, '.gitignore')}; the manifest and the lock remain as they were. Inspect git status and git diff, including your edits, before deciding what to keep.`); afterActivation(toStderr); },
   uninstall() {
+    if (opts.yes && !opts.all) throw new Error('--yes goes with --all: hb uninstall --all lists what it would remove, hb uninstall --all --yes removes it; nothing was changed');
+    if (opts.all) {
+      const p = planAll(project);
+      console.log(formatAll(p));
+      if (!opts.yes) return;
+      if (applyAll(project, p, { print: (s) => console.log(s) }).failed) process.exitCode = 1;
+      return;
+    }
     const res = uninstall(project, { removeRecords: opts['remove-records'] });
     show(res);
     if (res.records.kept.length) toStderr(`Kept in ${stateRel(project)}: ${res.records.kept.join(', ')}. hb uninstall --remove-records removes them (hb uninstall --help says more).`);

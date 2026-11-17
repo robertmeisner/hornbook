@@ -143,7 +143,8 @@ test('a classified failure is printed with whose it is', () => {
   const r = mkRepo('labels');
   r.write('state', 'baseline');
   r.write('suite.cjs', "const fs=require('fs'); const ok=fs.readFileSync('state','utf8')==='baseline'; fs.writeFileSync(process.env.HB_TEST_RESULTS,JSON.stringify([{id:'parses input',status:ok?'passed':'failed'}])); process.exit(ok?0:1);");
-  r.write('one.cjs', 'process.exit(1)');
+  // A single run passes and writes its entry at the claim baseline and fails on the change, whose rerun writes nothing.
+  r.write('one.cjs', "const fs=require('fs'); const ok=fs.readFileSync('state','utf8')==='baseline'; if(ok)fs.writeFileSync(process.env.HB_TEST_RESULTS,JSON.stringify([{id:process.argv[2],status:'passed'}])); process.exit(ok?0:1);");
   r.git('add', 'state', 'suite.cjs', 'one.cjs');
   r.git(...ID, 'commit', '-qm', 'claim baseline');
   const claim = r.git('rev-parse', 'HEAD');

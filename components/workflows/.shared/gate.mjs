@@ -71,10 +71,11 @@ function walk(dir, prefix = '') {
   });
 }
 
-// The built-in hb-guide skill (skills/hb-guide in a release) is generated from the builder's documents, so the build
-// leaves it out of the digest too; it stays in the drift check below.
+// The build's digest covers the release's plugins only (claude/hb-<component>, each holding .claude-plugin/plugin.json). A skill
+// folder of the project's own, such as hb-guide (generated from the builder's documents) or hb-archon, is no plugin and stays
+// out of the digest; it stays in the drift check below.
 function coreDigest() {
-  const plugins = (fs.existsSync('.claude/skills') ? fs.readdirSync('.claude/skills', { withFileTypes: true }) : []).filter((e) => e.isDirectory() && e.name.startsWith('hb-') && e.name !== 'hb-guide');
+  const plugins = (fs.existsSync('.claude/skills') ? fs.readdirSync('.claude/skills', { withFileTypes: true }) : []).filter((e) => e.isDirectory() && e.name.startsWith('hb-') && fs.existsSync(`.claude/skills/${e.name}/.claude-plugin/plugin.json`));
   // Each entry is [the name in the digest, the file]: the digest names the state folder by its fixed name, whatever the project calls it.
   const entries = [
     ...plugins.flatMap((e) => walk(`.claude/skills/${e.name}`).map((f) => [`.claude/skills/${e.name}/${f}`, `.claude/skills/${e.name}/${f}`])),

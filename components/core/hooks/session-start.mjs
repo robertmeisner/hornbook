@@ -54,9 +54,10 @@ function stateFolder(project) {
 // The compact backlog summary: one line per part, offline and time-bounded. A workflow node skips it, as the policy says.
 // It is { lines, tail }: the closing line always stays, whole lines are dropped from the end to fit the limit (bytes are never fewer than characters).
 function summary() {
+  if (process.env.HB_READONLY !== undefined) return null; // before stateFolder: a node needs no summary, so no refusal either
   const project = process.env.CLAUDE_PROJECT_DIR || process.cwd();
   const script = join(project, stateFolder(project), 'bin/task.mjs');
-  if (process.env.HB_READONLY !== undefined || !existsSync(script)) return null;
+  if (!existsSync(script)) return null;
   const res = spawnSync(process.execPath, [script, 'brief', '--no-fetch', '--short'], { cwd: project, encoding: 'utf8', timeout: 8000, windowsHide: true });
   if (res.status === 0) {
     const lines = String(res.stdout ?? '').replace(/\r?\n$/, '').split('\n').slice(0, 25);

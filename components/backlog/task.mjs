@@ -263,8 +263,8 @@ function attestCoverage(model, id, fields, actor, earlier = [], type, dropped) {
     // At the finding's own head only record evidence proves a repair (DH-884); any other head needs a proven descendant.
     const sameHead = source.head === head;
     const accepted = sameHead && valid.filter((r) => r.type === 'adjudication' && r.subject === 'code').flatMap((a) => (a.dispositions ?? []).filter((d) => d.receipt === source.file && d.finding === c.finding).map((d) => ({ ...d, order: a.order }))).at(-1);
-    const missing = sameHead && recordEvidenceProblem(valid, c.evidence, accepted?.disposition === 'accepted' ? accepted.order : undefined);
-    if (!full(source.head) || !full(head) || (sameHead ? missing : !repairsFrom(model, id, source.head, head))) throw new Error(`cannot prove newer descendant head for ${source.file}#${c.finding}${missing ? `; coverage at its own head needs record evidence, and ${missing}` : ''}`);
+    const missing = sameHead && (type === 'recheck' ? recordEvidenceProblem(valid, c.evidence, accepted?.disposition === 'accepted' ? accepted.order : undefined) : 'only a code recheck may record it');
+    if (!full(source.head) || !full(head) || (sameHead ? missing : !repairsFrom(model, id, source.head, head))) throw new Error(`cannot prove newer descendant head for ${source.file}#${c.finding}${missing ? `; coverage at its own head needs a code recheck naming record evidence: ${missing}` : ''}`);
     const branchHead = model.refs.get(`refs/remotes/origin/hb/task/${id}`);
     const branch = branchHead && git(call.project, ['merge-base', '--is-ancestor', head, branchHead], { allowFail: true }).ok;
     return { receipt: source.file, finding: c.finding, result: c.result, sourceHead: source.head, head, ...(sameHead && { evidence: { path: c.evidence.path, sha256: c.evidence.sha256 } }), ...(branch && { branch: true }) };

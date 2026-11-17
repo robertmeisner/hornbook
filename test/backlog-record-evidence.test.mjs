@@ -49,12 +49,16 @@ test('an independent recheck at the finding\'s own head repairs it from record e
     assert.equal(ledgerTip(remote), tip, 'nothing is recorded');
   };
   const { evidence: _none, ...bare } = owed;
-  refuse(bare, /cannot prove newer descendant head.*record evidence.*none is named/);
+  refuse(bare, /cannot prove newer descendant head.*naming record evidence: none is named/);
   refuse({ ...owed, evidence: { ...evidence, sha256: '0'.repeat(64) } }, /differs from the ledger's content/);
   refuse({ ...owed, evidence: { path: 'receipts/DH-1/nope.json', sha256: evidence.sha256 } }, /is not a receipt the ledger holds/);
   refuse({ ...owed, evidence: evidenceOf(p, source) }, /was recorded before the accepting adjudication/);
   refuse({ ...owed, finding: 'F3' }, /no accepting adjudication/);
   refuse(owed, /independent/, 'codex:w1');
+  // Only a code recheck records it, not a review.
+  const tip = ledgerTip(remote);
+  assert.match(task(p, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'again.json', { base, head: first, findings: [], coverage: [owed] })], { as: 'claude:reviewer', fail: true }), /only a code recheck may record it/);
+  assert.equal(ledgerTip(remote), tip, 'nothing is recorded');
   // Record evidence never stands in for a newer descendant at another head.
   assert.match(recheckAt(p, base, [owed], 'claude:reviewer', true), /cannot prove newer descendant head/);
 

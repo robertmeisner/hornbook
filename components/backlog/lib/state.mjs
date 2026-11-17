@@ -725,7 +725,7 @@ export function recordEvidenceProblem(valid, evidence, after, before = Infinity)
 // Coverage is already validated when recorded; retain exact identity and the latest applicable result. `accepted` is
 // the order of the finding's accepting adjudication and `held` the counted receipts, which a same-head entry needs.
 function coverageResult(source, finding, evidence, implementers, accepted, held = []) {
-  return evidence.flatMap((r) => r.order > source.order && !implementers.has(r.actor.id) ? (r.coverage ?? []).filter((c) => c.receipt === source.file && c.finding === finding && c.sourceHead === source.head && c.head === r.head && (c.head !== c.sourceHead || !recordEvidenceProblem(held, c.evidence, accepted, r.order))).map((c) => ({ receipt: r, result: c.result, branch: !!c.branch })) : []).at(-1);
+  return evidence.flatMap((r) => r.order > source.order && !implementers.has(r.actor.id) ? (r.coverage ?? []).filter((c) => c.receipt === source.file && c.finding === finding && c.sourceHead === source.head && c.head === r.head && (c.head !== c.sourceHead || (r.type === 'recheck' && !recordEvidenceProblem(held, c.evidence, accepted, r.order)))).map((c) => ({ receipt: r, result: c.result, branch: !!c.branch })) : []).at(-1);
 }
 
 // Accepted code findings remain obligations until an independent later receipt attests a repair.

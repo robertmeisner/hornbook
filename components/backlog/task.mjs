@@ -207,6 +207,21 @@ function newReceipt(type, taskId, fields, actor, role, at = new Date().toISOStri
   return [`receipts/${taskId === '*' ? '_global' : taskId}/${stamp(at)}-${type}-${sha256(text).slice(0, 8)}.json`, text];
 }
 
+// Whether `head` proves a repair of a finding raised at `source`: a strict descendant of it. A lane candidate that never
+// reached origin (a merge of the lane base and the task's reviewed head, left only in the local object store by `hb lane drop`)
+// has no descendant, so its finding is repaired by a proper descendant of the merge's second parent, the reviewed head that
+// origin's task branch holds (DH-883). The caller has already refused an equal or unstored head.
+function repairsFrom(model, id, source, head) {
+  const ancestor = (a, b) => git(call.project, ['merge-base', '--is-ancestor', a, b], { allowFail: true }).ok;
+  if (ancestor(source, head)) return true;
+  const parents = git(call.project, ['log', '-1', '--format=%P', source], { allowFail: true }).out.split(' ').filter(Boolean);
+  const origin = (branch) => model.refs.get(`refs/remotes/origin/${branch}`);
+  const integration = task(model, id).meta.integration || model.hb?.integration || 'main';
+  if (parents.length !== 2 || [`hb/task/${id}`, integration].some((b) => origin(b) && ancestor(source, origin(b)))) return false;
+  const reviewed = parents[1];
+  return head !== reviewed && !!origin(`hb/task/${id}`) && ancestor(reviewed, origin(`hb/task/${id}`)) && ancestor(reviewed, head);
+}
+
 // Resolve coverage against counted earlier receipts and attest strict ancestry before any ledger write.
 // `dropped` is set only by record-batch: an entry naming no code finding of the task is pushed to it and skipped, not refused.
 function attestCoverage(model, id, fields, actor, earlier = [], type, dropped) {
@@ -245,7 +260,7 @@ function attestCoverage(model, id, fields, actor, earlier = [], type, dropped) {
     const full = (h) => typeof h === 'string' && /^[0-9a-f]{40,64}$/.test(h) && git(call.project, ['rev-parse', '--verify', `${h}^{commit}`], { allowFail: true }).out === h;
     // a finding from this same batch called resolved at the same head was declined, not repaired: nothing to attest
     if (source.head === head && earlier.includes(source)) return null;
-    if (!full(source.head) || !full(head) || source.head === head || !git(call.project, ['merge-base', '--is-ancestor', source.head, head], { allowFail: true }).ok) throw new Error(`cannot prove newer descendant head for ${source.file}#${c.finding}`);
+    if (!full(source.head) || !full(head) || source.head === head || !repairsFrom(model, id, source.head, head)) throw new Error(`cannot prove newer descendant head for ${source.file}#${c.finding}`);
     const branchHead = model.refs.get(`refs/remotes/origin/hb/task/${id}`);
     const branch = branchHead && git(call.project, ['merge-base', '--is-ancestor', head, branchHead], { allowFail: true }).ok;
     return { receipt: source.file, finding: c.finding, result: c.result, sourceHead: source.head, head, ...(branch && { branch: true }) };
@@ -254,14 +269,15 @@ function attestCoverage(model, id, fields, actor, earlier = [], type, dropped) {
 }
 
 // Explicit repair evidence for a code recheck: each selected finding's result at the captured head, when its source
-// head is a proven ancestor, so a resolved result closes the finding and an unresolved one reopens it (DH-194).
-function recheckCoverage(project, findings, selected, head) {
+// head is a proven ancestor (or a dropped lane candidate's reviewed head, see repairsFrom), so a resolved result closes the finding and an unresolved one reopens it (DH-194).
+function recheckCoverage(model, id, findings, selected, head) {
+  const project = call.project;
   const full = (h) => typeof h === 'string' && /^[0-9a-f]{40,64}$/.test(h) && git(project, ['rev-parse', '--verify', `${h}^{commit}`], { allowFail: true }).out === h;
   const byKey = new Map(findings.map((f) => [`${f.receipt}#${f.finding}`, f]));
   return (selected ?? []).flatMap((s) => {
     const source = byKey.get(`${s?.receipt}#${s?.finding}`);
     if (!source?.head || !full(source.head) || source.head === head) return [];
-    if (!git(project, ['merge-base', '--is-ancestor', source.head, head], { allowFail: true }).ok) return [];
+    if (!repairsFrom(model, id, source.head, head)) return [];
     return [{ receipt: source.receipt, finding: source.finding, result: s.unresolved ? 'unresolved' : 'resolved' }];
   });
 }
@@ -2194,7 +2210,7 @@ const commands = {
       const globals = model.receipts.get('*') ?? [];
       const { valid } = countedReceipts(model, id);
       const prior = valid.find((r) => r.type === 'recheck' && r.run === run);
-      const coverage = subject === 'code' ? recheckCoverage(call.project, loaded.findings, first.proposal.selected, target) : [];
+      const coverage = subject === 'code' ? recheckCoverage(model, id, loaded.findings, first.proposal.selected, target) : [];
       const fields = { subject, ...(subject === 'task' ? { taskVersion: target } : { head: target }), findings: receiptFindings(first.proposal), ...(coverage.length ? { coverage } : {}), run, proposalDigest: digest, confirmedBy: actor.id, sources: recheckSources(first.proposal) };
       if (prior) {
         const same = prior.actor.id === reviewer.id && ['subject', 'proposalDigest', 'confirmedBy'].every((k) => prior[k] === fields[k])

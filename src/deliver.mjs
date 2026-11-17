@@ -392,6 +392,12 @@ export async function deliver(project, id, actor, {
     if (state.status.condition === 'PAUSED') return stop('task is paused', state, { source });
     if (state.status.claim?.actor?.id !== actor || !(taskRole(state.show, 'coordinator', actor) || taskRole(state.show, 'po', actor))) return stop('claim or integration authority changed', state, { source });
     if ((state.status.open?.task?.length ?? 0) || (state.status.open?.code?.length ?? 0)) return stop('material findings need coordinator adjudication', state, { source });
+    // An accepted finding of a dropped lane candidate is owed repair evidence the VERIFY gate does not see; integrating
+    // now would land the reviewed head without it, so name the repair run and launch nothing (DH-883).
+    if (state.status.stage === 'VERIFY' && state.status.open?.owed?.length) {
+      const command = `hb run harness-task --task ${id} --as ${actor}`;
+      return stop(`accepted findings need independent repair evidence: ${state.status.open.owed.map((e) => `${e.receipt}#${e.finding}`).join(', ')}; repair them and get an independent review with ${command}; if the repair is not code, run hb run harness-adjudicate --task ${id} --subject code --as ${actor}`, state, { source, nextAction: command });
+    }
     if (state.status.stage === 'VERIFY' && state.status.fastLane && !state.status.fastLane.eligible) {
       const reason = state.status.fastLane.reason ?? 'diff attestation missing or stale';
       if (reason === 'diff attestation missing or stale') return { outcome: 'attestation-required', task: id, source, status: state.status, reason,

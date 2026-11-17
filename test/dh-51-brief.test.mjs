@@ -603,7 +603,7 @@ describe('hb brief: the session start hook and the printed rules', () => {
     const root = tmp();
     fs.mkdirSync(path.join(root, 'hooks'), { recursive: true });
     fs.copyFileSync(path.join(ROOT, 'components/core/hooks/session-start.mjs'), path.join(root, 'hooks/session-start.mjs'));
-    fs.writeFileSync(path.join(root, 'policy.md'), 'POLICY TEXT');
+    fs.writeFileSync(path.join(root, 'policy-core.md'), 'POLICY TEXT');
     return path.join(root, 'hooks/session-start.mjs');
   };
   const runHook = (script, project, env = {}) => {

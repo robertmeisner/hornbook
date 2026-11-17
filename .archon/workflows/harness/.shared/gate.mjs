@@ -847,7 +847,15 @@ async function groomBaseline(outDir) {
   if (!result.checks.length) console.error(`baseline ${baseline}: no configured checks`);
 }
 
-async function baselineEvidence(root, tiers, release, seconds, env, checkSetup) {
+// The singleTest command of the contract for one test identity (the literal id is the one {test} argument).
+const singleTestCommand = (tiers, id) => tiers.singleTest.map((x) => x === '{test}' ? id : x);
+
+// Baseline evidence of a failed full check (DH-924): each failing identity runs alone through singleTest in a disposable
+// checkout of the claim baseline, after the setups; the whole suite and the full tier never run there. An identity's
+// status is read only from the results file its own run wrote with an entry for it, so a test file the change adds, a
+// refused run or a timed-out run has none and stays unavailable. A saved record is reused when its key matches, the setup
+// logs are readable and every requested identity has a readable log of a finished run.
+async function baselineEvidence(root, tiers, release, seconds, env, checkSetup, failures) {
   const dir = path.resolve(root, 'baseline');
   fs.mkdirSync(dir, { recursive: true });
   let baseline;
@@ -856,9 +864,10 @@ async function baselineEvidence(root, tiers, release, seconds, env, checkSetup) 
   const file = path.join(dir, 'results.json');
   try {
     const saved = readJson(file);
-    if (saved.key === key && saved.complete && (!checkSetup || (saved.checkSetup?.exitCode === 0 && fs.existsSync(saved.checkSetup.log))) && (!tiers.baselineSetup || (saved.setup?.exitCode === 0 && fs.existsSync(saved.setup.log))) && saved.checks.length === Object.keys(tiers.full).length && saved.checks.every((x) => fs.existsSync(x.log) && testResults(x.results))) return saved;
+    if (saved.key === key && saved.complete && (!checkSetup || (saved.checkSetup?.exitCode === 0 && fs.existsSync(saved.checkSetup.log))) && (!tiers.baselineSetup || (saved.setup?.exitCode === 0 && fs.existsSync(saved.setup.log))) && failures.every((f) => saved.identities.some((x) => x.check === f.check.name && x.id === f.id && fs.existsSync(x.log)))) return saved;
   } catch {}
-  const record = { key, baseline, complete: false, checks: [], reason: 'baseline unavailable' };
+  const record = { key, baseline, complete: false, identities: [], reason: 'baseline unavailable' };
+  const started = performance.now();
   const checkout = baselineCheckout('hb-baseline-', root);
   const { worktree } = checkout;
   try {
@@ -876,26 +885,29 @@ async function baselineEvidence(root, tiers, release, seconds, env, checkSetup) 
       fs.writeFileSync(record.setup.log, `${setup.stdout}${setup.stderr}`);
       if (setup.status !== 0) throw new Error('baseline setup failed or timed out');
     }
-    for (const [name, command] of Object.entries(tiers.full)) {
-      const stem = sha256(name).slice(0, 16);
-      const results = path.join(dir, `${stem}.json`), log = path.join(dir, `${stem}.log`);
+    // One at a time and outside the heavy-check slots: a single named test is small next to a suite.
+    for (const [i, { check, id }] of failures.entries()) {
+      const results = path.join(dir, `${i}.json`), log = path.join(dir, `${i}.log`);
       fs.rmSync(results, { force: true });
-      const slot = await admitHeavyCheck(root);
       const load = loadAverage();
-      const { res, durationMs } = await runRecorded('baseline-' + stem, command, { ...env, HB_TEST_RESULTS: results }, seconds, log, { cwd: worktree, slot });
-      record.checks.push({ name, exitCode: res.status, timedOut: res.timedOut, results, log, durationMs, loadAverage: load });
+      const { res, durationMs } = await runRecorded(`baseline-${i}`, singleTestCommand(tiers, id), { ...env, HB_TEST_RESULTS: results }, seconds, log, { cwd: worktree });
+      const finished = !res.timedOut && res.status !== null;
+      const status = finished ? testResults(results)?.find((x) => x.id === id)?.status ?? null : null;
+      record.identities.push({ check: check.name, id, status, exitCode: res.status, timedOut: res.timedOut, results, log, durationMs, loadAverage: load });
     }
-    record.complete = record.checks.every((x) => !x.timedOut && x.exitCode !== null && testResults(x.results));
-    record.reason = record.complete && record.checks.every((x) => x.exitCode === 0) ? null : 'baseline suite failed or evidence unavailable';
+    record.complete = record.identities.every((x) => !x.timedOut && x.exitCode !== null);
+    record.reason = null;
   } catch (e) { record.reason = e.message; }
   finally {
     checkout.remove(() => { record.complete = false; record.reason = 'cannot remove baseline worktree'; });
+    record.durationMs = Math.round(performance.now() - started);
     fs.writeFileSync(file, JSON.stringify(record, null, 2));
   }
   return record;
 }
 
-async function classify(root, tiers, baseline, results, seconds, env) {
+// baselineFor(failures) answers the baseline record for the failing identities that get a classification.
+async function classify(root, tiers, results, seconds, env, baselineFor) {
   const dir = path.resolve(root, 'classification');
   fs.mkdirSync(dir, { recursive: true });
   const evidence = [];
@@ -907,14 +919,16 @@ async function classify(root, tiers, baseline, results, seconds, env) {
     for (const x of ids) failures.push({ check, id: x.id });
   }
   failures.sort((a, b) => a.check.name < b.check.name ? -1 : a.check.name > b.check.name ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  // Only the identities that get a rerun at the head are run at the baseline, and none when no test is named.
+  const asked = failures.slice(0, 20);
+  const baseline = asked.length ? await baselineFor(asked) : { reason: null, identities: [] };
+  if (baseline.reason) console.log(`baseline evidence unavailable: ${baseline.reason}`);
   for (const [i, { check, id }] of failures.entries()) {
     const item = { check: check.name, id, classification: 'unknown', baseline: null, isolated: null };
-    const base = baseline.checks.find((x) => x.name === check.name);
-    const baseList = base && !base.timedOut ? testResults(base.results) : null;
-    item.baseline = baseList?.find((x) => x.id === id)?.status ?? null;
+    item.baseline = baseline.identities.find((x) => x.check === check.name && x.id === id)?.status ?? null;
     if (i < 20) {
       const log = path.join(dir, `${i}.log`);
-      const res = await runCheck(`isolated-${i}`, tiers.singleTest.map((x) => x === '{test}' ? id : x), env, seconds);
+      const res = await runCheck(`isolated-${i}`, singleTestCommand(tiers, id), env, seconds);
       fs.writeFileSync(log, `${res.stdout}${res.stderr}`);
       item.isolated = { exitCode: res.status, timedOut: res.timedOut, log };
       if (res.status !== null && !res.timedOut) {
@@ -932,7 +946,7 @@ async function classify(root, tiers, baseline, results, seconds, env) {
     }[item.classification];
     evidence.push(item);
   }
-  const output = { baseline: { reason: baseline.reason, checks: baseline.checks }, evidence, limitReached: failures.length > 20 };
+  const output = { baseline: { reason: baseline.reason, identities: baseline.identities }, evidence, limitReached: failures.length > 20 };
   fs.writeFileSync(path.join(dir, 'results.json'), JSON.stringify(output, null, 2));
   console.log(`failure classifications: ${path.join(dir, 'results.json')}${output.limitReached ? ' (20 rerun limit reached)' : ''}`);
   const LABELS = { regression: 'caused by this change', baseline: 'failed before this change', 'suite-only': 'passes alone: load-sensitive or shared state', unknown: 'cause not established' };
@@ -1088,9 +1102,7 @@ async function checks(outDir, step = null, flag) {
     if (stop) { blockedBy = { step, check: name, ...stop, head, tree, log }; break; }
   }
   if (tiers && step !== 'implement' && !blockedBy && results.some((r) => r.exitCode !== 0)) {
-    const baseline = await baselineEvidence(root, tiers, release, seconds, process.env, checkSetup);
-    if (baseline.reason) console.log(`baseline evidence unavailable: ${baseline.reason}`);
-    await classify(root, tiers, baseline, results, seconds, env);
+    await classify(root, tiers, results, seconds, env, (failures) => baselineEvidence(root, tiers, release, seconds, process.env, checkSetup, failures));
   }
   stopHandlers();
   fs.writeFileSync(file, JSON.stringify(results, null, 2));

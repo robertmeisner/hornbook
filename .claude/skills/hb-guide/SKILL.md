@@ -25,7 +25,7 @@ Every write names you with `--as <host>:<name>`, the name the task's `coordinato
 1. **Look.** A coordinating session, or one a person works with directly, starts with `hb brief --as <you>`: the whole state, your role here and your next step; `hb start --as <you>` puts the goal, your roles and your exact next command on one screen. A bounded step (a workflow step, a subagent, a reviewer) runs neither. `hb task next` proposes work; `hb task show <id>` and `hb task status <id>` give the task, its PO, coordinator, implementer and owner, its stage and what the next gate still needs. With no task yet, the first one: write the project's goal at the head of `docs/goals.md`, `hb task new "<title>" --as <you>`, `hb task goal-fit <id> yes "<the goals it serves>" --as <you>`, then the groom (step 2).
 2. **Refine.** `hb run harness-groom --task <id> --as <you>` drafts the task and has independent reviewers grill and recheck it; it prints a run id, and `hb run --wait <run-id> --as <you>` records the result. `hb task status <id>` then names what READY still lacks. Do not simulate a reviewer or start another provider.
 3. **Approve.** The PO or a recorded PO delegate runs `hb task ready <id> --channel "<their words and where they said them>" --as <you>`, under its own name.
-4. **Build and integrate.** The coordinator or PO runs `hb task claim <id> --as <actor>` as an allowed implementer, then `hb deliver <id> --as <same-actor> --admission "<instruction and capacity decision>"`: the instruction you follow and your judgement that the machine has room for one more run. The ID is positional; the actor needs integration authority. Each call starts at most one workflow, on `hb/task/<id>` in its own worktree, and prints the next action. After a stop, rerun it without `--admission` to resume its one recorded attempt; when it answers `admission-required`, rerun it with a fresh `--admission`. Run one delivery at a time. Respect pauses; never retry a coordinator-blocked task unchanged. Any other claimant runs `hb run harness-task --task <id> --as <you>`, then `hb run --wait <run-id> --as <you>`.
+4. **Build and integrate.** The coordinator or PO runs `hb task claim <id> --as <actor>` as an allowed implementer, then `hb deliver <id> --as <same-actor> --admission "<instruction and capacity decision>"`: the instruction you follow and your judgement that the machine has room for one more run. The ID is positional; the actor needs integration authority. Each call starts at most one workflow (two under the owner's `hb task set admission auto`: no `--admission` below `parallel.max`), on `hb/task/<id>` in its own worktree, and prints the next action. After a stop, rerun without `--admission` to resume its recorded attempt; on `admission-required`, rerun with a fresh one. Run one delivery at a time. Respect pauses; never retry a coordinator-blocked task unchanged. Any other claimant runs `hb run harness-task --task <id> --as <you>`, then `hb run --wait <run-id> --as <you>`.
 5. **Accept.** `acceptance-required` returns an evidence packet for a checked remote integration candidate, not owner acceptance or an updated checkout. Run the checks the task's Acceptance Criteria and Definition of Done name on that exact result. The owner or existing authorized delegate then checks its exact revision and evidence and records `hb task accept <id> --expect-version <version> --expect-verify <receipt> --channel "<decision>" --as <you>` under its own name, refused if either moved. Before operator or release work, fetch the target; fast-forward only a clean checkout on the correct branch whose HEAD is its ancestor, and preserve dirty, diverged or differently checked-out work.
 
 Every command that changes a task ends with `next:` lines, the exact commands that come next with the real ids; `hb task next-step <id> --as <you>` prints them again. A command that refuses names the missing gate. Supply it and retry. Never work around it by editing receipts, writing `backlog/` or `.harness/` by hand, or taking another route to the same stage.
@@ -41,8 +41,6 @@ Every command that changes a task ends with `next:` lines, the exact commands th
 - Skills: load `hb-guide` first, then the required skill of each role you hold: `hb-po`, `hb-owner`, `hb-implementer`, `hb-coordinator` for the coordinator's duties, `hb-review` when you review a change you did not build. By situation: `hb-delivery` for the stages and the backlog, `hb-testing` for tests, `hb-batch` for several tasks at once; a refusal or a stopped run is the section below.
 - `hb-archon` is for people who create or change harness workflows; add it with `hb component enable authoring`, then `hb upgrade`.
 ## Improving the harness
-
-Use local fixes first; send universal fixes upstream.
 
 **Local route.** In a project task, change its components, workflows, skills or `harness.json` policy and record why. `hb upgrade --bump patch` builds, validates and activates; step by step it is `hb build --bump patch`, `hb validate .harness/build/<release-id>`, `hb install .harness/build/<release-id>` and `hb activate <release-id>`. `hb upgrade --locked --bump patch` can report upToDate for a builder-only change; then take the step-by-step route. Activate only with no workflow run in progress, then run `hb doctor` and a short workflow run.
 
@@ -73,9 +71,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.166`.
-- Lock fingerprint: `aed230a4fe2ae4b027b06aad5e75119702968c0ec52f16b4412b326ceab07553`.
-- Builder version: `0.12.166`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.167`.
+- Lock fingerprint: `c6edd0654b5904164d89698edd5a4c985848c06ae5d98d08aeb2c71dec0332a2`.
+- Builder version: `0.12.167`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
@@ -84,13 +82,13 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `ponytail`: plugin, version 5.3.3, enabled.
 - `egm`: plugin, version 0.1.1, enabled.
 - `shunt`: plugin, version aa252eb21df5, disabled.
-- `core`: plugin, version local-5cd4ffada0c4, enabled.
+- `core`: plugin, version local-1513da6ccadf, enabled.
 - `read-guard`: plugin, version local-672e9871c072, enabled.
 - `shell-guard`: plugin, version local-48ccaefb3070, disabled.
 - `policy`: policy, version local-ed9796e76b21, enabled.
-- `backlog`: backlog, version local-77d495c8adab, enabled.
-- `delivery`: plugin, version local-4ab6b459e97d, enabled.
-- `workflows`: workflows, version local-ccf761af9650, enabled.
+- `backlog`: backlog, version local-24e3505ecb7b, enabled.
+- `delivery`: plugin, version local-1d425194d3a6, enabled.
+- `workflows`: workflows, version local-d777cfd11ce3, enabled.
 - `authoring`: skills, version local-ac42cdd846cf, enabled.
 
 ### Workflows

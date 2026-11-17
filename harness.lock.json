@@ -1,7 +1,7 @@
 {
   "lockVersion": 1,
   "name": "hornbook",
-  "fingerprint": "aed230a4fe2ae4b027b06aad5e75119702968c0ec52f16b4412b326ceab07553",
+  "fingerprint": "c6edd0654b5904164d89698edd5a4c985848c06ae5d98d08aeb2c71dec0332a2",
   "components": {
     "archon": {
       "kind": "tool",
@@ -126,9 +126,9 @@
         "type": "local",
         "path": "../../components/core"
       },
-      "version": "local-5cd4ffada0c4",
+      "version": "local-1513da6ccadf",
       "snapshot": "content",
-      "treeSha256": "5cd4ffada0c49cdc46cf03c5a93398587d973392d31f40b52c26f3567579f900",
+      "treeSha256": "1513da6ccadfb2291545d728dcfc79f1ae5c15ec014023ce640cbf9d83015033",
       "license": "project"
     },
     "read-guard": {
@@ -170,9 +170,9 @@
         "type": "local",
         "path": "../../components/backlog"
       },
-      "version": "local-77d495c8adab",
+      "version": "local-24e3505ecb7b",
       "snapshot": "content",
-      "treeSha256": "77d495c8adab0a6e2a88fdfc2d7bfe3abf78f67dbc4d36f054d5f8531ba35f47",
+      "treeSha256": "24e3505ecb7b259b19edd4f7325db0bce3b381e4be9f7240d478034b2d532d31",
       "license": "project"
     },
     "delivery": {
@@ -181,9 +181,9 @@
         "type": "local",
         "path": "../../components/delivery"
       },
-      "version": "local-4ab6b459e97d",
+      "version": "local-1d425194d3a6",
       "snapshot": "content",
-      "treeSha256": "4ab6b459e97d336f484d9f78e2b1175d5b96f5734e569b4c03aaf1d9ccbb7ee4",
+      "treeSha256": "1d425194d3a65afe27955332e967539ddc9f14704792ff3d2c3455531d755656",
       "license": "project"
     },
     "workflows": {
@@ -192,9 +192,9 @@
         "type": "local",
         "path": "../../components/workflows"
       },
-      "version": "local-ccf761af9650",
+      "version": "local-d777cfd11ce3",
       "snapshot": "content",
-      "treeSha256": "ccf761af965006be8ecf6714f32c9fe89b49fe916a1ac9b7d82b5b4216e7c62d",
+      "treeSha256": "d777cfd11ce36b757892cc2b936bd174601424b79b68f15272ecd10e59c16d25",
       "license": "project"
     },
     "authoring": {

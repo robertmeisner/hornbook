@@ -215,18 +215,24 @@ function waitLimitOf(options, env) {
   return Number.isInteger(test) && test >= 0 ? test : WAIT_LIMIT_MS;
 }
 
+// HB_TEST_HEAVY_CHECK_STOP_WAIT_MS sets the release's wait for a stopped check tree in tests; production uses STOP_WAIT_MS.
+function stopWaitOf(env) {
+  const test = env.HB_TEST_HEAVY_CHECK_STOP_WAIT_MS;
+  return /^\d+$/.test(test ?? '') ? Number(test) : STOP_WAIT_MS;
+}
+
 function settingsOf(options) {
   const env = options.env ?? process.env;
   const log = options.log ?? defaultLog;
   const settings = heavyCheckSettings(env);
   for (const note of settings.notes) log(note);
-  return { env, log, settings, waitLimitMs: waitLimitOf(options, env), pollMs: options.pollMs ?? POLL_MS };
+  return { env, log, settings, waitLimitMs: waitLimitOf(options, env), stopWaitMs: stopWaitOf(env), pollMs: options.pollMs ?? POLL_MS };
 }
 
 const identityOf = (meta) => ({ pid: meta.pid, start: meta.start });
 
 // The holder of one slot, or an idle holder when the limit is off, storage is unusable, or the wait bound ran out.
-function holderFor({ slot, file, meta, waitedMs, waitLimitMs, log }) {
+function holderFor({ slot, file, meta, waitedMs, waitLimitMs, stopWaitMs, log }) {
   let own = { ...meta };
   const stillMine = () => {
     if (!file) return null;
@@ -240,6 +246,7 @@ function holderFor({ slot, file, meta, waitedMs, waitLimitMs, log }) {
     file,
     log,
     waitedMs,
+    stopWaitMs,
     fallback: slot === null,
     get pid() { return own.pid; },
     get start() { return own.start; },
@@ -293,7 +300,7 @@ function release(h, stillMine, sleep) {
   }
   const supervisor = current.supervisor ?? null;
   if (supervisor) {
-    const deadline = Date.now() + STOP_WAIT_MS;
+    const deadline = Date.now() + h.stopWaitMs;
     let stopped = treeStopped(supervisor);
     while (!stopped && Date.now() < deadline) {
       sleep(Math.min(POLL_MS, Math.max(deadline - Date.now(), 1)));
@@ -333,7 +340,7 @@ function openDirectory(context) {
 
 export async function acquireHeavyCheck(options = {}) {
   const context = settingsOf(options);
-  const { env, log, settings, waitLimitMs, pollMs } = context;
+  const { env, log, settings, waitLimitMs, stopWaitMs, pollMs } = context;
   if (settings.limit === 0) return idleHolder(0, false, log);
   const { dir, error } = openDirectory(context);
   if (error) return idleHolder(0, true, log);
@@ -351,7 +358,7 @@ export async function acquireHeavyCheck(options = {}) {
     const waited = Math.round(performance.now() - started);
     if (got) {
       if (announced) log(`slot ${got.slot} admitted after ${seconds(waited)} s`);
-      return holderFor({ ...got, meta: me, waitedMs: waited, waitLimitMs, log });
+      return holderFor({ ...got, meta: me, waitedMs: waited, waitLimitMs, stopWaitMs, log });
     }
     if (!announced) {
       log(`waiting for a slot; ${holdersText(dir, settings.limit)}; without one after ${span(waitLimitMs)}`);
@@ -367,7 +374,7 @@ export async function acquireHeavyCheck(options = {}) {
 
 export function acquireHeavyCheckSync(options = {}) {
   const context = settingsOf(options);
-  const { log, settings, waitLimitMs, pollMs } = context;
+  const { log, settings, waitLimitMs, stopWaitMs, pollMs } = context;
   if (settings.limit === 0) return idleHolder(0, false, log);
   const { dir, error } = openDirectory(context);
   if (error) return idleHolder(0, true, log);
@@ -385,7 +392,7 @@ export function acquireHeavyCheckSync(options = {}) {
     const waited = Math.round(performance.now() - started);
     if (got) {
       if (announced) log(`slot ${got.slot} admitted after ${seconds(waited)} s`);
-      return holderFor({ ...got, meta: me, waitedMs: waited, waitLimitMs, log });
+      return holderFor({ ...got, meta: me, waitedMs: waited, waitLimitMs, stopWaitMs, log });
     }
     if (!announced) {
       log(`waiting for a slot; ${holdersText(dir, settings.limit)}; without one after ${span(waitLimitMs)}`);

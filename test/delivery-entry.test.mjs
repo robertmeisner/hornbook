@@ -723,7 +723,12 @@ for (const kind of ['project', 'task']) {
       assert.deepEqual(f.calls, ['harness-task']);
       assert.equal(child.exitCode, null, 'the replacement process was not signalled');
       assert.doesNotThrow(() => process.kill(child.pid, 0));
-    } finally { fs.readlinkSync = real; child.kill(); }
+    } finally {
+      fs.readlinkSync = real;
+      // The exit event only arrives when the event loop turns; wait for it so the process-leak guard sees the child gone.
+      const exited = new Promise((resolve) => child.once('exit', resolve));
+      if (child.kill()) await exited;
+    }
   });
   test(`${kind} lock names the running delivery and advises waiting when the identity matches`, async () => {
     const f = fixture();

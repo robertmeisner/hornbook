@@ -166,12 +166,20 @@ export async function deliver(project, id, actor, {
   // The task's lock is given back whenever the project-wide lock is not taken, also when taking it throws.
   try { acquired = acquireDeliveryLock(lock, id, actor, lockBody, { current, readProcess: readLockProcess, beforeTakeover }); } finally { if (!acquired || acquired.blocked) release(taskLock); }
   if (acquired.blocked) return acquired.blocked;
-  // Nothing after a build in the same call needs the project-wide lock: the call ends by asking for the next admission.
-  const building = () => release(lock);
-  if (acquired.tookOver) {
-    const prior = acquired.tookOver;
-    sayLock(`hb: took over the delivery lock from process ${prior.pid} on host ${prior.host} for task ${prior.task ?? 'unknown'} (started ${prior.started ?? 'unknown'}); continuing delivery`);
-  }
+  const tookOver = (prior) => sayLock(`hb: took over the delivery lock from process ${prior.pid} on host ${prior.host} for task ${prior.task ?? 'unknown'} (started ${prior.started ?? 'unknown'}); continuing delivery`);
+  // A build runs without the project-wide lock. Under admission auto the call goes on from the build into the integration, so
+  // relock() takes the lock again for it (and for the admission before it); otherwise the call ends by asking for an admission.
+  let unlocked = false;
+  const building = () => { unlocked = true; release(lock); };
+  const relock = () => {
+    if (!unlocked) return null;
+    const again = acquireDeliveryLock(lock, id, actor, lockBody, { current, readProcess: readLockProcess, beforeTakeover });
+    if (again.blocked) return again.blocked;
+    unlocked = false;
+    if (again.tookOver) tookOver(again.tookOver);
+    return null;
+  };
+  if (acquired.tookOver) tookOver(acquired.tookOver);
   try {
     const read = () => {
       const show = task(project, ['show', id, '--json']);
@@ -275,17 +283,28 @@ export async function deliver(project, id, actor, {
     // The worktrees and run branches that ended runs left behind, shown before a new run is admitted: a project may
     // limit them, and hb clean removes what is safe. A count that cannot be read is left out and blocks nothing.
     const left = () => { try { const n = countLeftovers(project); return n && { leftovers: n }; } catch { return null; } };
+    // The ledger setting `admission` (hb task set admission auto), carried by status --json with the limit it compares against.
+    const auto = (state) => state.status.admission === 'auto';
     const admit = (workflow, state) => {
       let activeRuns;
       try { activeRuns = currentActive(); } catch (e) { return stop(e.message, state); }
-      if (typeof admission !== 'string' || !admission.trim()) return stop(`new ${workflow} launch needs --admission with the applicable instruction and coordinator's capacity decision; inspect activeRuns and confirm the instruction before retrying`, state, { activeRuns, ...left() });
-      const entry = { admission: { task: id, actor, workflow, basis: admission.trim(), activeRuns, ...left(), at: now() } };
+      let basis = typeof admission === 'string' ? admission.trim() : '';
+      let limit = '';
+      if (!basis && auto(state)) {
+        const max = state.status.parallelMax;
+        if (Number.isInteger(max) && activeRuns.length < max) basis = `automatic (admission auto): active runs ${activeRuns.length}, fewer than parallel.max ${max}`;
+        else limit = `; admission auto does not admit it: ${activeRuns.length} runs are active and parallel.max is ${max ?? 'unreadable'}`;
+      }
+      if (!basis) return stop(`new ${workflow} launch needs --admission with the applicable instruction and coordinator's capacity decision; inspect activeRuns and confirm the instruction before retrying${limit}`, state, { activeRuns, ...left() });
+      const entry = { admission: { task: id, actor, workflow, basis, activeRuns, ...left(), at: now() } };
       sayAdmission(entry.admission);
       recordAdmission(project, entry);
       return null;
     };
 
     let state = read();
+    // The source run of this call, once it reached VERIFY: under admission auto the call goes on into the integration.
+    let source = null;
     if (state.status.condition === 'PAUSED') return stop('task is paused', state);
     if (state.status.children?.length) return stop('parent task: deliver its children separately', state);
     if (state.status.claim?.actor?.id !== actor) return stop('actor does not hold the task claim', state);
@@ -311,13 +330,12 @@ export async function deliver(project, id, actor, {
         } catch (e) {
           return stop(`source run ${continued.run} cannot continue: ${e.message}`, state, { nextAction: `hb run --check ${continued.run} --as ${actor}` });
         }
-        const source = await resumeRun(continued.run, 'source run');
+        source = await resumeRun(continued.run, 'source run');
         state = read();
         if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) && state.status.stage === 'VERIFY') {
-          return { outcome: 'admission-required', task: id, source, status: state.status,
+          if (!auto(state)) return { outcome: 'admission-required', task: id, source, status: state.status,
             nextAction: `Assess current capacity, then continue with hb deliver ${id} --as ${actor} --admission "<instruction and current capacity decision>"` };
-        }
-        return stop(`continued source run ${continued.run} ${source.verdict === 'running' ? `is still ${source.status}` : `did not reach VERIFY${source.message ? `: ${source.message}` : ''}`}; inspect its existing evidence before retrying`, state,
+        } else return stop(`continued source run ${continued.run} ${source.verdict === 'running' ? `is still ${source.status}` : `did not reach VERIFY${source.message ? `: ${source.message}` : ''}`}; inspect its existing evidence before retrying`, state,
           { source, nextAction: `hb run --${source.verdict === 'running' ? 'wait' : 'check'} ${continued.run} --as ${actor}` });
       }
     }
@@ -346,15 +364,16 @@ export async function deliver(project, id, actor, {
       if (attempt) {
         building();
         const before = { stage: state.status.stage, version: state.show.version };
-        const source = await resumeRun(attempt.run, 'source run');
+        source = await resumeRun(attempt.run, 'source run');
         state = read();
         if (source.verdict !== 'running' && state.status.stage === before.stage && state.show.version === before.version)
           return startOver(`resumed source run ${source.run} changed nothing${source.message ? ` (${source.message})` : ''}`, state);
         if (source.verdict === 'running') return stop(`source run ${source.run} is still ${source.status}; finish it with hb run --wait ${source.run} --as ${actor}, then run hb deliver ${id} --as ${actor} again`, state, { source });
-        if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome)) return stop(`source run ${source.run} is recorded; run hb deliver ${id} --as ${actor} again to continue`, state, { source });
-        return stop(`resumed source run ${source.run} did not produce a reviewed task ready for integration${source.message ? ` (${source.message})` : ''}; read its evidence, fix the cause, then run hb deliver ${id} again`, state, { source });
+        if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome)) {
+          if (!(auto(state) && state.status.stage === 'VERIFY')) return stop(`source run ${source.run} is recorded; run hb deliver ${id} --as ${actor} again to continue`, state, { source });
+        } else return stop(`resumed source run ${source.run} did not produce a reviewed task ready for integration${source.message ? ` (${source.message})` : ''}; read its evidence, fix the cause, then run hb deliver ${id} again`, state, { source });
       }
-      return stop(`the batch from ${state.status.batchBaseline ?? 'its baseline'} has no independent review; run ${command} to review the committed work through the workflow`, state, { nextAction: command });
+      if (!attempt) return stop(`the batch from ${state.status.batchBaseline ?? 'its baseline'} has no independent review; run ${command} to review the committed work through the workflow`, state, { nextAction: command });
     }
     if (!['IMPLEMENTING', 'VERIFY', 'ACCEPTANCE'].includes(state.status.stage)) return stop('task needs a different action before delivery', state);
     // An integration journal belongs to the batch the reviewed head came from; until it is finished or refused for good,
@@ -362,7 +381,6 @@ export async function deliver(project, id, actor, {
     const early = state.status.stage === 'IMPLEMENTING' ? openIntegrations() : [];
     const unfinished = integrationRefusal(early);
     if (unfinished) return unfinished;
-    let source = null;
     if (state.status.stage === 'IMPLEMENTING') {
       const attempt = sourceAttempt();
       const refused = attemptRefusal(attempt);
@@ -398,12 +416,16 @@ export async function deliver(project, id, actor, {
         nextAction: `Inspect the diff and follow the attestation instructions from hb task fast-lane-diff ${id}; then run hb deliver ${id} --as ${actor} again. If ineligible or uncertain, use hb task fast-lane ${id} --full --as <coordinator-or-po>, then hb deliver ${id} --as ${actor} for the full route.` };
       return stop(`${reason}; use hb task fast-lane ${id} --full --as <coordinator-or-po>, then hb deliver ${id} --as ${actor} for the full route`, state, { source });
     }
-    if (source) {
+    if (source && !auto(state)) {
       let activeRuns;
       try { activeRuns = currentActive(); } catch (e) { return stop(e.message, state, { source }); }
       return { outcome: 'admission-required', task: id, source, status: state.status, activeRuns, ...left(),
         nextAction: `Assess the current active runs, applicable instruction and capacity yourself, then continue with hb deliver ${id} --as ${actor} --admission "<instruction and current capacity decision>". Use existing authority; ask the owner only if authority is missing.` };
     }
+    // Admission auto: the integration follows the build in this call, under the project-wide lock taken again; a held lock
+    // launches nothing, and the rerun finds the task at VERIFY.
+    const held = relock();
+    if (held) return { ...held, source };
     let integration = null;
     if (state.status.stage !== 'ACCEPTANCE') {
     const open = openIntegrations();

@@ -2349,10 +2349,11 @@ const commands = {
     if (raw === undefined) throw new Error('usage: set <key> <value> [--channel "<why>"] --as <actor> (who may change which key: hb task help set)');
     const actor = makeActor(opts, call.env);
     let value;
-    if (['integration', 'legacyIntegration', 'goalFit'].includes(key) && !raw.startsWith('"')) value = raw;
+    if (['integration', 'legacyIntegration', 'goalFit', 'admission'].includes(key) && !raw.startsWith('"')) value = raw;
     else try { value = JSON.parse(raw); } catch { throw new Error(`${key} needs a JSON value, not ${raw}`); }
     if (['integration', 'legacyIntegration'].includes(key) && (typeof value !== 'string' || !value || value.startsWith('-') || !git(call.project, ['check-ref-format', '--branch', value], { allowFail: true }).ok || !git(call.project, ['check-ref-format', `refs/heads/${value}`], { allowFail: true }).ok)) throw new Error(`${key} needs a valid nonempty Git branch name`);
     if (key === 'goalFit' && !['warn', 'required'].includes(value)) throw new Error('goalFit must be warn or required');
+    if (key === 'admission' && !['declared', 'auto'].includes(value)) throw new Error('admission must be declared or auto');
     if (key === 'maxRunChars' && (!Number.isInteger(value) || value <= 0)) throw new Error('maxRunChars needs a positive integer');
     const sub = key.split('.')[1];
     const res = write(opts, actor, (model) => {
@@ -2382,7 +2383,7 @@ const commands = {
         const targetHead = heads.get(`refs/heads/${value}`), legacyHead = heads.get(`refs/heads/${legacy}`);
         if (targetHead !== legacyHead) throw refuse(`integration heads differ: ${value} ${targetHead.slice(0, 12)}; ${legacy} ${legacyHead.slice(0, 12)}; make origin's heads equal before changing integration`);
       }
-      if (['integration', 'legacyIntegration', 'goalFit'].includes(key)) {
+      if (['integration', 'legacyIntegration', 'goalFit', 'admission'].includes(key)) {
         if (model.hb[key] === value) return null;
         return { message: `Set ${key}${note}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, [key]: value }, null, 2)}\n`]] };
       }
@@ -3095,7 +3096,10 @@ const commands = {
     const model = load(opts);
     const d = model.derived(opts._[0]);
     const priority = priorityOf(task(model, d.id));
-    print(opts, { ledger: model.commit, now: model.now, ...d, priority, lease: model.lease(d.id), actionable: actionableTask(model, d) }, () => `${d.id} ${d.stage}${d.condition ? ` (${d.condition})` : ''}\npriority: ${priority ?? 'none'}\n${linkText(d)}${gateText(d)}${d.advice?.length ? `\n  advice, does not block: ${d.advice.map((f) => `${f.receipt}#${f.id}`).join(', ')}` : ''}`);
+    // What hb deliver reads to admit its own launches: the setting, and the limit it compares the active runs with.
+    let parallelMax = null;
+    try { parallelMax = parallelSettings(model.hb).max; } catch { /* an invalid parallel setting leaves no limit, so auto admits nothing */ }
+    print(opts, { ledger: model.commit, now: model.now, ...d, priority, lease: model.lease(d.id), actionable: actionableTask(model, d), admission: model.hb.admission === 'auto' ? 'auto' : 'declared', parallelMax }, () => `${d.id} ${d.stage}${d.condition ? ` (${d.condition})` : ''}\npriority: ${priority ?? 'none'}\n${linkText(d)}${gateText(d)}${d.advice?.length ? `\n  advice, does not block: ${d.advice.map((f) => `${f.receipt}#${f.id}`).join(', ')}` : ''}`);
   },
 
   who(opts) {
@@ -3334,7 +3338,7 @@ function control(opts, type, fields, receiptTask, check) {
   print(opts, { id, type }, `recorded ${type} for ${id}`);
 }
 
-const SETTINGS = ['parallel.max', 'parallel.exclusive', 'parallel.additive', 'integration', 'legacyIntegration', 'fastLane', 'goalFit', 'maxRunChars', 'pumpConfirm'];
+const SETTINGS = ['parallel.max', 'parallel.exclusive', 'parallel.additive', 'integration', 'legacyIntegration', 'fastLane', 'goalFit', 'maxRunChars', 'pumpConfirm', 'admission'];
 
 // One stderr note per other task a successful claim shares exact files with.
 function sharedNotes(id, shared) {
@@ -3532,6 +3536,9 @@ const HELP = `usage: task.mjs <command> [args]
                                        who may: as parallel.additive
   set pumpConfirm true|false           off by default; on, hb pump run by a task's PO confirms an adjudication that
                                        rejects every finding and records READY (as the first line, or a ledger-wide PO delegate)
+  set admission declared|auto          declared (the default): every new launch by hb deliver needs a typed --admission; auto: hb
+                                       deliver admits a launch itself while fewer runs are active than parallel.max, and follows a
+                                       build that reached VERIFY with the integration in the same call; who may: as parallel.max
   role-default <role>=<value> --channel  the owner agent (or a ledger-wide owner delegate) changes and clears po, coordinator and implementer
   accept <id> --channel C [--expect-version V --expect-verify FILE|SHA [--expect-integrated SHA]]
     --expect-verify takes the current receipt path or its full integrated commit; use the path if the commit is ambiguous.
@@ -3561,6 +3568,7 @@ const EXAMPLES = {
   'next-step': 'hb task next-step APP-3 --as codex:worker-1',
   'role-default': 'hb task role-default po human:pat --channel "chat 2026-11-11: I am the product owner" --as human:pat',
   who: 'hb task who',
+  set: 'hb task set admission auto --channel "chat 2026-11-17: one delivery call builds and integrates" --as human:pat',
   new: 'hb task new "Rate-limit the export endpoint" --as claude:coordinator',
   save: 'hb task save APP-3 --as claude:coordinator',
   'goal-fit': 'hb task goal-fit APP-3 yes "G1: it removes a wait every build has" --as claude:coordinator',

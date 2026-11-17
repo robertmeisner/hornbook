@@ -176,6 +176,15 @@ export function capStop(nodes) {
 
 export const spendLine = (day, limits) => `spend today ${usd(day.usd)} of ${usd(limits.dayUsd)}, ${tokens(day.tokens)} of ${tokens(limits.dayTokens)} tokens, ${day.runs} runs`;
 
+// The `spend:` line of `hb run --preflight` (DH-786): the AI steps (from renderedSteps) with no dollar cap inside the step,
+// each named once without its -r<n> round suffix, or null when every step is capped. The wording is fixed. There is no
+// dollar figure for the worst case: only max_iterations bounds a loop's tries, not their cost.
+export function spendGapLine(steps, limits) {
+  const names = new Set(steps.filter((s) => !s.capped).map((s) => `${s.node.replace(/-r\d+$/, '')} (${s.loop ? 'loop on ' : ''}${s.provider})`));
+  if (!names.size) return null;
+  return `spend: no dollar cap inside step ${[...names].join(', ')}; hb reads a step's spend only when it ends, so one such step can take a run past its limits of ${usd(limits.runUsd)} and ${tokens(limits.runTokens)} tokens by its whole cost (Codex steps count in tokens only); worst case: no ceiling`;
+}
+
 // DH-741: what the next build run does with a task branch that already holds commits, as the implement step and the
 // workflow order really run: implement first (it continues from the commits and adds only what the criteria still lack),
 // then the checks and the independent review on those commits.

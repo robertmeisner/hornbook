@@ -1,18 +1,96 @@
-// hb uninstall --all (DH-886): what hb keeps outside the project folder, listed first by plan() and removed by apply()
-// only on --yes. Origin is deleted from only when it is exactly the folder hb init --local-remote derives for this project.
+// hb uninstall --all (DH-886, DH-887): what hb keeps outside the project folder, listed first by plan() and removed by apply()
+// only on --yes: the project's run worktrees, its local hb/ branches and its Archon workspace folder, then (after the
+// origin steps) its hb branches on origin, the local remote and the project's files and records. Origin is deleted from
+// only when it is exactly the folder hb init --local-remote derives for this project.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { runsHolding } from './activation.mjs';
+import { archonProjects } from './archon.mjs';
+import { forgetProject, listedProjects, projectsFile } from './changes.mjs';
+import { dirty, worktrees } from './clean.mjs';
 import { localRemotePath } from './edit.mjs';
 import { shellArg, uninstall, uninstallCounts } from './project.mjs';
-import { exists, git, walk } from './util.mjs';
+import { exists, git, storeDir, walk } from './util.mjs';
 
 const key = (p) => { const r = path.resolve(p); return process.platform === 'win32' ? r.toLowerCase() : r; };
+const real = (p) => { try { return key(fs.realpathSync(p)); } catch { return key(p); } };
 const tail = (r) => (r.stderr || r.stdout).trim().split('\n').pop() || `exited ${r.status}`;
+// git's refusal is its first line; the lines after it advise --force, which hb never uses.
+const refusal = (r) => ((r.stderr || r.stdout).trim().split('\n')[0] || `exited ${r.status}`).replace(/^fatal: /, '').replace(/;$/, '');
 const holds = (project, sha) => git(project, 'cat-file', '-e', `${sha}^{commit}`).ok;
 const sizeOf = (dir) => {
-  const bytes = walk(dir, new Set()).reduce((n, f) => n + fs.lstatSync(path.join(dir, f)).size, 0);
-  return bytes < 2 ** 20 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 2 ** 20).toFixed(1)} MB`;
+  try {
+    const bytes = walk(dir, new Set()).reduce((n, f) => n + fs.lstatSync(path.join(dir, f)).size, 0);
+    return bytes < 2 ** 20 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : bytes < 2 ** 30 ? `${(bytes / 2 ** 20).toFixed(1)} MB` : `${(bytes / 2 ** 30).toFixed(1)} GB`;
+  } catch (e) { return `size unknown (${e.code ?? e.message})`; }
 };
+
+// The folders Archon makes for a run (as src/archon-gitconfig.mjs reads them; git prints paths with forward slashes).
+const RUN_WORKTREE = /\/workspaces\/[^/]+\/[^/]+\/worktrees\//;
+// The store folders every project on this machine shares: hb names them and their size, and never removes them.
+const SHARED = ['tools', 'hosts', 'cache', 'run-bin', 'git', 'sessions', 'locks'];
+const archonHome = () => process.env.ARCHON_HOME || path.join(os.homedir(), '.archon');
+const commits = (n) => (n === null ? 'commits no other branch holds: unknown' : `${n} commit${n === 1 ? '' : 's'} no other branch holds`);
+// Commits sha holds that no other local or remote-tracking branch holds; the branch itself is not "other", and null is no answer.
+const unique = (project, sha, branch) => {
+  const r = sha ? git(project, 'rev-list', '--count', sha, '--not', ...(branch ? [`--exclude=${branch}`] : []), '--branches', '--remotes') : { ok: false };
+  return r.ok ? Number(r.stdout) : null;
+};
+
+// The workspaces/<owner>/<repo> folders of the Archon home whose source link resolves to this project's folder.
+function workspaceFolders(project) {
+  const root = path.join(archonHome(), 'workspaces');
+  const subdirs = (dir) => { try { return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => path.join(dir, e.name)).sort(); } catch { return []; } };
+  const here = real(project);
+  return subdirs(root).flatMap(subdirs).filter((dir) => real(path.join(dir, 'source')) === here);
+}
+
+// The first entry under dir that keeps a workspace folder from being removed: a listed worktree that is still there, or
+// anything this repository does not list. Empty folders, and folders holding only them, do not count. gone: the keys of the
+// worktrees that are about to be removed, so a plan can look past them.
+function leftOver(dir, listed, gone = new Set()) {
+  let entries;
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1)); } catch { return null; }
+  for (const e of entries) {
+    const p = path.join(dir, e.name);
+    const k = real(p);
+    if (gone.has(k)) continue;
+    if (listed.has(k)) return { path: p, listed: true };
+    if ([...listed].some((w) => w.startsWith(k + path.sep))) { const inner = leftOver(p, listed, gone); if (inner) return inner; continue; }
+    if (!e.isDirectory() || walk(p, new Set()).length) return { path: p, listed: false };
+  }
+  return null;
+}
+const stays = (left) => (left.listed ? `the worktree ${left.path} is kept` : `${left.path} is not a worktree this repository lists`);
+
+// The project's run worktrees, its local hb/ branches and its Archon workspace folder, as plan() lists them. Reads git and
+// the Archon home only.
+function localPlan(project) {
+  const all = worktrees(project);
+  const here = real(project);
+  const mine = all.slice(1).filter((w) => RUN_WORKTREE.test(w.path));
+  const items = mine.map((w) => {
+    const present = exists(w.path);
+    const changes = present ? dirty(w.path) : null;
+    return { path: w.path, branch: w.branch, size: present ? sizeOf(w.path) : 'its folder is gone', changes: Boolean(changes), unique: unique(project, w.sha, w.branch),
+      keep: real(w.path) === here ? 'it is the project folder' : changes };
+  });
+  const removed = new Set(items.filter((w) => !w.keep).map((w) => w.path));
+  const held = new Map(all.filter((w) => w.branch && !removed.has(w.path)).map((w) => [w.branch, w.path]));
+  const heads = git(project, 'for-each-ref', '--format=%(refname:strip=2)%09%(objectname)', 'refs/heads/hb');
+  if (!heads.ok) throw new Error(`cannot read the local hb/ branches: ${tail(heads)}; nothing was changed`);
+  const branches = heads.stdout.split('\n').filter(Boolean).map((l) => l.split('\t')).map(([name, sha]) => ({ name, sha, unique: unique(project, sha, name), keep: keepBranch(name, held) }));
+  const listed = new Set(all.slice(1).map((w) => real(w.path)));
+  const gone = new Set(items.filter((w) => !w.keep).map((w) => real(w.path)));
+  const workspaces = workspaceFolders(project).map((dir) => {
+    const left = leftOver(path.join(dir, 'worktrees'), listed, gone);
+    return { dir, size: sizeOf(dir), stays: left ? stays(left) : null };
+  });
+  return { worktrees: items, localBranches: branches, workspaces, listed: listedProjects(project).length };
+}
+// Why a local hb/ branch stays, or null: a worktree that stays has it checked out, or it is the backlog's ledger branch.
+const keepBranch = (name, held) => (held.has(name) ? `checked out in ${held.get(name)}` : name === 'hb/backlog' ? 'it holds the task ledger the backlog/ worktree uses' : null);
 
 // Reads origin with git ls-remote and the project's own repository; changes nothing.
 export function plan(project) {
@@ -39,6 +117,7 @@ export function plan(project) {
   // The only content deleting the remote's folder could lose: a branch of the person's own that this repository lacks.
   const lacking = own ? heads.filter((h) => !h.name.startsWith('hb/') && !holds(project, h.sha)).map((h) => h.name) : [];
   return {
+    ...localPlan(project),
     counts: uninstallCounts(project),
     url, own, branches,
     reason: url === null ? 'the project has no origin remote'
@@ -52,9 +131,24 @@ export function plan(project) {
   };
 }
 
+// The local part of the plan: what --yes removes first, before it reaches origin.
+function formatLocal({ worktrees: wts = [], localBranches = [], workspaces = [], listed = 0 }) {
+  const kept = (i) => (i.keep ? `; kept: ${i.keep}` : '');
+  return [
+    ...(wts.length ? [`run worktrees of this repository under Archon's workspaces folder (git worktree remove, never forced):`,
+      ...wts.map((w) => `  ${w.path} on ${w.branch ?? 'no branch'}, ${w.size}, ${w.changes ? 'uncommitted changes' : 'no uncommitted changes'}, ${commits(w.unique)}${kept(w)}`)] : ['run worktrees of this repository under Archon\'s workspaces folder: none']),
+    ...(localBranches.length ? ['local hb/ branches:', ...localBranches.map((b) => `  ${b.name} ${b.sha.slice(0, 8)}, ${commits(b.unique)}${kept(b)}`)] : ['local hb/ branches: none']),
+    ...(workspaces.length ? workspaces.map((w) => `Archon workspace folder: ${w.dir}, ${w.size}; ${w.stays ? `--yes keeps it: ${w.stays}` : '--yes removes it with its artifacts, logs and state'}`)
+      : [`Archon workspace folder: none; no folder under ${path.join(archonHome(), 'workspaces')} links to this project, so no folder is removed`]),
+    ...(listed ? [`hb's list of projects ${projectsFile()} holds this project; --yes drops its entry last`] : []),
+    '--yes first checks that no run of this project is running or paused, and refuses before it removes anything while one is',
+  ];
+}
+
 export function format(p) {
   const lines = ['hb uninstall --all lists what it would remove; nothing is removed without --yes',
-    `project: ${p.counts.files} files and ${p.counts.records} records (what hb uninstall --remove-records removes)`];
+    `project: ${p.counts.files} files and ${p.counts.records} records (what hb uninstall --remove-records removes)`,
+    ...formatLocal(p)];
   if (p.url === null) lines.push(`origin: ${p.reason}`);
   else {
     lines.push(`origin: ${p.url}${p.own ? ', the local remote hb init --local-remote made for this project' : ''}`,
@@ -69,13 +163,85 @@ export function format(p) {
   return lines.join('\n');
 }
 
+// The registration Archon keeps of this project (its id and folder), read before the records step removes .harness/active.json,
+// which is how hb finds the active release's Archon. Archon 0.14.0 has no command to remove it.
+function registration(project) {
+  try {
+    const here = real(project);
+    return { found: archonProjects(project).filter((a) => typeof a?.default_cwd === 'string' && real(a.default_cwd) === here) };
+  } catch (e) { return { unavailable: e.message.split('\n')[0].trim() }; }
+}
+
+// What hb leaves, printed after a complete --yes: the registration, the folders other projects share, the person's own hooks.
+function remainder(project, reg) {
+  const web = 'open the Archon Web UI, find the project there and delete it (Archon 0.14.0 has no command to remove a project)';
+  const shared = SHARED.map((name) => path.join(storeDir(), name)).filter((dir) => exists(dir));
+  return ['hb left in place:',
+    ...(reg.unavailable ? [`  Archon's registration of this project: Archon cannot be run from here (${reg.unavailable}), so its list of projects was not read; if the Archon Web UI lists this project, ${web}`]
+      : reg.found.length ? reg.found.map((a) => `  Archon's registration of this project: id ${a.id}, folder ${a.default_cwd}; to remove it, ${web}`)
+        : [`  Archon's registration of this project: Archon lists no project with the folder ${path.resolve(project)}; if the Archon Web UI lists it under another folder, delete it there`]),
+    ...shared.map((dir) => `  ${dir}, ${sizeOf(dir)}: other projects on this machine use it, so hb does not remove it`),
+    '  your own hooks, such as the RTK hook in your Claude settings: hb never wrote them, so it does not touch them'];
+}
+
+// The refusal of --yes while runs hold this project: nothing has been removed.
+function refuseRuns({ ids, unreadable }) {
+  const why = [ids.length ? `run${ids.length === 1 ? '' : 's'} ${ids.join(', ')} ${ids.length === 1 ? 'is' : 'are'} running or paused` : null,
+    unreadable ? `the runs in progress could not be read (${unreadable}), so it is not known whether a run works in this project` : null].filter(Boolean).join('; ');
+  return new Error(`hb uninstall --all --yes refused, nothing was removed: ${why}. ${ids.length ? 'Wait for each to end (hb run --wait <run-id> --as <you>) or cancel it (hb run --cancel <run-id>), then run this command again' : 'Run this command again; hb doctor shows whether Archon answers'}`);
+}
+
 // Runs the steps in order; one that fails stops the run and names itself, and the later ones are left undone. A step whose
-// work is already done has a skip reason and is not run.
-export function apply(project, p, { print = () => {} } = {}) {
+// work is already done has a skip reason (a function, when what it finds depends on the steps before it) and is not run.
+// The local steps and the dropping of the project's entry in hb's list of projects are steps only when the plan found something for them.
+export function apply(project, p, { print = () => {}, list } = {}) {
   if (process.env.HB_READONLY) throw new Error('hb uninstall --all --yes cannot run inside a workflow run (HB_READONLY is set)');
+  // Before anything is removed: a run holds its worktree and branches, and the origin steps below would take its branches and remote.
+  const running = runsHolding(project, { list });
+  if (running.ids.length || running.unreadable) throw refuseRuns(running);
+  const reg = registration(project);
   const origin = p.url === null ? 'the project has no origin remote' : p.own ? null : "origin is not this project's local remote";
-  // DH-887 puts its own checks and steps ahead of the first.
+  const { worktrees: wts = [], localBranches = [], workspaces = [], listed = 0 } = p;
+  const local = [];
+  if (wts.length) {
+    local.push({ name: 'remove the run worktrees', skip: wts.some((w) => !w.keep) ? null : 'every listed worktree is kept',
+      run() {
+        // git refuses a worktree with changes, a locked one and one it cannot delete; each is kept with git's reason.
+        return wts.map((w) => {
+          if (w.keep) return `kept worktree ${w.path}: ${w.keep}`;
+          const r = git(project, 'worktree', 'remove', w.path);
+          return r.ok ? `removed worktree ${w.path}` : `kept worktree ${w.path}: ${refusal(r)}`;
+        });
+      } });
+  }
+  if (localBranches.length) {
+    // The worktrees may have changed, so a branch is checked again against the list as it is when this step runs.
+    const now = () => localBranches.map((b) => ({ ...b, keep: keepBranch(b.name, new Map(worktrees(project).filter((w) => w.branch).map((w) => [w.branch, w.path]))) }));
+    local.push({ name: 'delete the local hb/ branches', skip: () => (now().some((b) => !b.keep) ? null : 'every listed branch is kept'),
+      run() {
+        return now().map((b) => {
+          if (b.keep) return `kept branch ${b.name}: ${b.keep}`;
+          const r = git(project, 'update-ref', '-d', `refs/heads/${b.name}`, b.sha);
+          return r.ok ? `deleted local branch ${b.name}` : `kept branch ${b.name}: ${tail(r)}`;
+        });
+      } });
+  }
+  if (workspaces.length) {
+    // What is left under worktrees/ is read when this step runs, after the worktrees are gone; a workspace is removed only
+    // while its source link still resolves to this project.
+    const found = () => workspaceFolders(project).map((dir) => ({ dir, left: leftOver(path.join(dir, 'worktrees'), new Set(worktrees(project).slice(1).map((w) => real(w.path)))) }));
+    local.push({ name: "remove the project's Archon workspace folder", skip: () => { const f = found(); return f.some((w) => !w.left) ? null : f.length ? `${stays(f[0].left)}, so the workspace folder stays` : 'no workspace folder links to this project'; },
+      run() {
+        return found().map(({ dir, left }) => {
+          if (left) return `kept ${dir}: ${stays(left)}`;
+          fs.rmSync(dir, { recursive: true, force: true });
+          if (exists(dir)) throw new Error(`${dir} is still present after removal`);
+          return `deleted ${dir}`;
+        });
+      } });
+  }
   const steps = [
+    ...local,
     { name: 'delete the hb/ branches on origin', skip: origin ?? (p.branches.length ? null : 'no hb/ branch is left on origin'),
       run() {
         const r = git(project, 'push', 'origin', '--delete', ...p.branches.map((b) => b.name));
@@ -99,10 +265,14 @@ export function apply(project, p, { print = () => {} } = {}) {
         const res = uninstall(project, { removeRecords: true });
         return [`removed ${res.removed} files and the records ${res.records.removed.join(', ') || 'none'}${res.kept.length ? `; kept the edited ${res.kept.join(', ')}` : ''}`];
       } },
+    // Last, matched by the path field: the entry's identity is the origin URL, which the steps above may have removed.
+    ...(listed ? [{ name: "drop the project from hb's list of projects", skip: null,
+      run() { const n = forgetProject(project); return [`dropped ${n} entr${n === 1 ? 'y' : 'ies'} for ${path.resolve(project)} from ${projectsFile()}`]; } }] : []),
   ];
   const result = { done: [], skipped: [], failed: null, undone: [] };
   for (const [i, step] of steps.entries()) {
-    if (step.skip) { result.skipped.push(step.name); print(`skipped ${step.name}: ${step.skip}`); continue; }
+    const skip = typeof step.skip === 'function' ? step.skip() : step.skip;
+    if (skip) { result.skipped.push(step.name); print(`skipped ${step.name}: ${skip}`); continue; }
     try {
       for (const line of step.run()) print(line);
       result.done.push(step.name);
@@ -114,5 +284,6 @@ export function apply(project, p, { print = () => {} } = {}) {
       break;
     }
   }
+  if (!result.failed) for (const line of remainder(project, reg)) print(line);
   return result;
 }

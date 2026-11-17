@@ -67,10 +67,17 @@ const USAGE = `hb <command> [--project dir] [--help]
     replaced/ and the rest. hb itself deletes no run log or Archon artifact, apart from a saved release no run
     used, which hb apply rebuilds. --remove-records removes the kept records too; refused inside a workflow run
   uninstall --all [--yes]               list what hb keeps outside the project folder; --yes removes it
-    lists the project files and records --remove-records would remove and each hb/ branch on origin; changes nothing.
-    --yes deletes those branches, then the local remote hb init --local-remote made (its folder and the project's
-    origin setting) and does what --remove-records does. On any other origin it only prints the git push --delete
-    commands; the backlog/ worktree and its local hb/backlog branch stay. --yes is refused inside a workflow run
+    lists the project's run worktrees (under Archon's workspaces folder) and local hb/ branches, each with its size,
+    uncommitted changes and the commits no other branch holds; Archon's workspace folder for the project; the project
+    files and records --remove-records would remove; and each hb/ branch on origin. It changes nothing.
+    --yes is refused while a run of the project is running or paused, and removes nothing then. Otherwise it removes,
+    in this order: the clean run worktrees (git worktree remove, never forced), the local hb/ branches that are
+    checked out nowhere (not hb/backlog), the workspace folder when only empty folders are left in its worktrees/,
+    the hb/ branches on origin, the local remote hb init --local-remote made (its folder and the project's origin
+    setting), what --remove-records removes, and the project's entry in hb's list of projects. On any other origin
+    it only prints the git push --delete commands. It then prints what stays: Archon's registration of the project
+    (delete it in the Archon Web UI), the shared folders under the store, your own hooks, the backlog/ worktree and
+    its local hb/backlog branch. --yes is refused inside a workflow run
   doctor [--json]                       report components, drift and blockers
   probe [--only <id>[,<id>]] [--paid] [--json] [--list]
     re-check the Jev, DeepSeek and Archon findings; free probes unless --paid or --only

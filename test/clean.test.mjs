@@ -108,7 +108,8 @@ function branchesFixture() {
 }
 
 // Scope 9b: one worktree per run; W0 belongs to no run. The fourth field is the verdict hb recorded, if any: a
-// passed run is finished, a blocked failed run is what hb clean may retire. The fifth is Archon's execution owner.
+// passed run is finished, a blocked failed run is what hb clean may retire, and 'repaired' is a groom recorded passed
+// with outcome refusal-repaired while Archon still reports it failed (DH-801). The fifth is Archon's execution owner.
 const RUNS = [
   ['W1', 1, 'completed', 'passed'], ['W2', 2, 'completed'], ['W3', 3, 'paused'], ['W4', 4, 'failed'], ['W5', 5, 'running'],
   ['W6', 6, 'completed', 'passed'], ['W7', 7, 'completed', 'passed'], ['W8', 8, 'completed', 'passed'], ['W8', 18, 'failed', 'blocked'],
@@ -119,7 +120,8 @@ const deadPid = spawnSync(process.execPath, ['-e', '0'], { windowsHide: true }).
 // As Archon writes working paths on win32: backslashes and a lower-case drive letter.
 const archonPath = (p) => (process.platform === 'win32' ? p.replace(/^[A-Z]:/, (d) => d.toLowerCase()) : p);
 function writeRuns(f, runs) {
-  fs.writeFileSync(path.join(f.project, '.harness/runs.jsonl'), runs.filter((r) => r[3]).map((r) => `${JSON.stringify({ run: runId(r[1]), verdict: r[3] })}\n`).join(''));
+  const line = (r) => (r[3] === 'repaired' ? { verdict: 'passed', outcome: 'refusal-repaired' } : { verdict: r[3] });
+  fs.writeFileSync(path.join(f.project, '.harness/runs.jsonl'), runs.filter((r) => r[3]).map((r) => `${JSON.stringify({ run: runId(r[1]), ...line(r) })}\n`).join(''));
   fs.writeFileSync(path.join(f.root, 'runs.json'), JSON.stringify({ runs: runs.map(([w, n, status, , owner]) => ({
     id: runId(n), status, working_path: archonPath(f.wt(w)), ...(owner && { metadata: { execution_owner: owner } }),
   })), total: runs.length, scopeFallback: false }));
@@ -515,6 +517,19 @@ describe('hb clean retires failed runs and finished integrations', () => {
     assert.ok(!branchNames(p).has('hb/harness-task-2008'));
     assert.deepEqual(records(f), rec);
     assert.deepEqual(calls(f), [['complete', 'hb/harness-task-2001'], ['workflow', 'abandon', runId(4), '--json'], ['workflow', 'abandon', runId(18), '--json']]);
+  });
+
+  test('(w2) a failed groom recorded passed after a repaired refusal retires like a blocked one; a plain pass on a failed run does not', () => {
+    const f = worktreesFixture();
+    const base = RUNS.filter((r) => r[1] !== 18);
+    writeRuns(f, [...base, ['W8', 18, 'failed', 'passed']]);
+    assert.match(byPath(plan(f).keep, f, 'W8').reason, new RegExp(`^run ${runId(18)} is failed and hb has not recorded a blocked verdict; run hb run --check ${runId(18)}$`));
+    writeRuns(f, [...base, ['W8', 18, 'failed', 'repaired']]);
+    assert.equal(byPath(plan(f).remove, f, 'W8').branch, 'hb/harness-task-2008');
+    const r = hb(f, ['--yes', '--json']);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(!fs.existsSync(f.wt('W8')) && !branchNames(f.project).has('hb/harness-task-2008'));
+    assert.deepEqual(calls(f), [['complete', 'hb/harness-task-2001'], ['workflow', 'abandon', runId(18), '--json']]);
   });
 
   test('(x) a refused or unconfirmed abandon is reported failed and keeps the worktree and its branch', () => {

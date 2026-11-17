@@ -13,6 +13,7 @@ import { DETACHED, STOP_SIGNALS, endTree } from '../components/backlog/lib/proce
 import { capStop, dayRefusal, daySpend, releaseLimits, runSpend, spendStop, weighedRunTokens } from './limits.mjs';
 import { accounting, checkRunList, renderCosts } from './costs.mjs';
 import { readRuns } from './evidence.mjs';
+import { workflowPluginsProblem } from './workflow-plugins.mjs';
 import { HB_VAR, claudeConfig, claudeConfigLine, claudeConfigMismatch, claudeEnv, claudeLoginCommand, namedFolder } from './claude-config.mjs';
 import { DEEPSEEK, deepseekRelease, onDeepseek, parseNodes } from './models.mjs';
 import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, readRelease, releaseJev, releasePath, surfaceDrift, verifyReused, claudeSkillsRoot } from './project.mjs';
@@ -507,7 +508,10 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
   if (workflow === 'harness-groom' && required.includes('baseline-check') && states['baseline-check'] === 'completed' && !baselineEvidence) problems.push('groom baseline evidence does not match the completed node output');
   const failedBaseline = workflow === 'harness-groom' && states['baseline-check'] === 'failed' ? groomBaselineEvidence(detail.nodes ?? [], artifacts, 'failed') : null;
   if (failedBaseline) for (const failure of failedBaseline.failures) problems.push(`groom baseline FAIL ${failure.name} at ${failure.baseline}: ${failure.log}`);
-  if (workflow === 'harness-groom') problems.push(...roundProblems(detail.nodes ?? [], artifacts, detail.status).map((p) => `round mismatch: round ${p.round}: ${p.problem}`));
+  // A groom run Archon failed only for refused proposals a later round repaired has settled; its rounds are checked as a settled run's.
+  const pinned = workflow === 'harness-groom' && release ? releasedGroomWorkflow(project, started.id) : null;
+  const refused = pinned ? refusedRounds(detail.nodes ?? [], artifacts, { status: detail.status, cycle: pinned.cycle }) : null;
+  if (workflow === 'harness-groom') problems.push(...roundProblems(detail.nodes ?? [], artifacts, refused ? 'completed' : detail.status).map((p) => `round mismatch: round ${p.round}: ${p.problem}`));
   // The start commit a harness-task run builds on is checked against Archon's record; a paused run is blocked as well.
   const start = workflow === 'harness-task' ? startProblems(provenance, detail.checkout_baseline) : [];
   problems.push(...start);
@@ -558,7 +562,6 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
   let outcome = null;
   let limit = null;
   if (workflow === 'harness-groom' && release) {
-    const pinned = releasedGroomWorkflow(project, started.id);
     const candidate = pinned && limitOutcome(detail.nodes ?? [], artifacts, {
       run: runId, status: detail.status, cycle: pinned.cycle, limit: pinned.limit, expected: pinned.nodes,
     });
@@ -623,14 +626,17 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
   // A continuation is identified by its durable attempt; a legacy run has none and is attempt zero. A run whose latest
   // attempt failed still records under that attempt, so the failure and a later success never merge.
   const continuation = workflow === 'harness-task' ? latestAttemptOf(project, runId) : null;
+  // Every problem is gathered by now: a refused run with none is the settled run its rounds show, whatever Archon reports.
+  const repaired = refused && !problems.length;
   const record = {
-    run: runId, workflow, status: detail.status,
+    run: runId, workflow, status: repaired ? 'completed' : detail.status,
     ...(continuation && { attempt: continuation.attempt, continuation: {
       mode: continuation.recovery, actor: continuation.actor ?? null,
       originalActor: continuation.originalActor ?? null, sourceRun: continuation.sourceRun ?? null,
     } }),
-    verdict: stopped || start.length ? 'blocked' : detail.status === 'paused' ? 'paused' : problems.length || detail.status !== 'completed' ? 'blocked' : 'passed',
+    verdict: stopped || start.length ? 'blocked' : detail.status === 'paused' ? 'paused' : problems.length || (detail.status !== 'completed' && !repaired) ? 'blocked' : 'passed',
     ...(outcome && { outcome, limit }),
+    ...(repaired && { outcome: 'refusal-repaired', archonStatus: detail.status, refusals: refused }),
     artifacts: exists(artifacts) ? artifacts : null,
     problems, failedChecks: failedCheckDetails(workflow, detail.nodes ?? [], artifacts), gates: Object.fromEntries(required.map((g) => [g, states[g] ?? 'absent'])), nodes: states,
     outputs: Object.fromEntries((detail.nodes ?? []).map((n) => [n.nodeId, n.outputPreview ?? null])),
@@ -659,7 +665,7 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
   recovery?.verify();
   if (exists(artifacts)) writeJsonAtomic(path.join(artifacts, 'run-record.json'), record);
   recovery?.verify();
-  appendRunsLine(project, { run: runId, workflow, verdict: record.verdict, release: started.id, ...(claudeConfig && { claudeConfig }), ...(continuation && { attempt: continuation.attempt }), ...(modelSource && { modelSource }), artifacts: record.artifacts, at: detail.completed_at, usd: spend.usd, tokens: spend.tokens, stopped: record.stopped });
+  appendRunsLine(project, { run: runId, workflow, verdict: record.verdict, ...(repaired && { outcome: record.outcome }), release: started.id, ...(claudeConfig && { claudeConfig }), ...(continuation && { attempt: continuation.attempt }), ...(modelSource && { modelSource }), artifacts: record.artifacts, at: detail.completed_at, usd: spend.usd, tokens: spend.tokens, stopped: record.stopped });
   return record;
 }
 
@@ -1048,7 +1054,7 @@ function refuseUnsaved(project, ref) {
 // Every check a new run needs before any Archon process starts. Returns the run message, the base branch, the task's
 // integration branch for a task run, which the run's gate checks against, and warnings to print before the run starts.
 // Every harness-task run with a task refreshes its integration branch; a worktree run also checks the task branch.
-function preflightRunBody(project, workflow, message, { noWorktree, task, actor, branch, claimed } = {}) {
+function preflightRunBody(project, workflow, message, { noWorktree, task, actor, branch, claimed, env = process.env, pluginList } = {}) {
   if (task && workflow !== ADJUDICATE && workflow !== RECHECK && !/^[a-z]+:\S+$/.test(actor ?? '')) {
     throw refused('name who runs this with --as <host>:<name> (or set HB_ACTOR); a --task run records its receipts as that actor', 'actor-missing');
   }
@@ -1138,6 +1144,13 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
   }
   else if (task && workflow !== ADJUDICATE && workflow !== RECHECK) message = `${task} ${message ?? ''}`.trim();
   checkRunMessage(workflow, runMessageRoute(project, workflow), message);
+  let release, steps = [];
+  try { release = activeRelease(project); } catch { /* older callers can preflight without an installed release */ }
+  if (release?.archon?.workflowPlugins?.length) {
+    try { steps = workflowSteps(project, workflow); } catch { /* not a rendered harness workflow */ }
+    const problem = workflowPluginsProblem(project, release, steps, { base, noWorktree, env, list: pluginList });
+    if (problem) throw refused(problem, 'workflow-plugins');
+  }
   return { message, base, integration, sourceFacts, warnings, ...(recovery && { recovery }) };
 }
 
@@ -1288,7 +1301,7 @@ export function preflightReport(project, workflow, { task, actor, subject, head,
       launchIntegrate(project, { task, actor, noWorktree, preflight: true, listRuns: () => ({ runs: [] }) });
       lines.push('launch checks: Archon run-state checks unknown without an Archon process');
     } else {
-      preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed });
+      preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed, env });
       lines.push('launch checks: Archon run-state checks unknown without an Archon process');
     }
   } catch (err) {
@@ -1384,7 +1397,7 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
     precheck(personalFiles(process.env));
     launch = workflow === INTEGRATE
       ? launchIntegrate(project, { task, actor, noWorktree, listRuns: () => archonJson(project, ['workflow', 'runs', '--limit', '1000']) }) : null;
-    pre = launch ? { message: launch.message, integration: launch.integration } : preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed });
+    pre = launch ? { message: launch.message, integration: launch.integration } : preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed, env: process.env });
   } catch (err) {
     const r = recordRefusal(project, err, { workflow, task, runTask: filer(project) });
     if (r.line) console.error(r.line);
@@ -2698,6 +2711,28 @@ export function limitOutcome(nodes, artifacts, { run, status, cycle, limit, expe
   const findings = Array.isArray(final?.findings) ? final.findings : [];
   if (!findings.some((f) => f && (f.severity === 'blocker' || f.severity === 'should'))) add(`round ${last}'s synthesis has no blocker or should finding`);
   return { limit, problems };
+}
+
+// The refused rounds a settled groom run repaired: Archon marks a run failed when any node fails, and a refused proposal
+// fails its check-proposal node by design. null unless Archon's status is failed, the cycle node completed and every
+// failed node is a check-proposal-r<n> whose refusals/<n>.txt holds the workflow's own `GATE FAILED:` line; at least one
+// node must have failed, or a run Archon failed for another reason would read as repaired. Otherwise [{ round, reason }]
+// in round order. The reason comes from the refusal file in the agent-writable artifacts, so it is read only for a node
+// Archon recorded as failed (Archon 0.14 keeps no output for it), stripped of control characters and cut.
+export function refusedRounds(nodes, artifacts, { status, cycle }) {
+  if (status !== 'failed' || nodes.find((n) => n.nodeId === cycle)?.state !== 'completed') return null;
+  const failed = nodes.filter((n) => n.state === 'failed');
+  const rounds = [];
+  for (const { nodeId } of failed) {
+    const round = Number(nodeId.match(/^check-proposal-r([1-9]\d*)$/)?.[1]);
+    if (!round) return null;
+    let text;
+    try { text = fs.readFileSync(path.join(artifacts, 'refusals', `${round}.txt`), 'utf8'); } catch { return null; }
+    const line = text.split('\n').find((l) => l.startsWith('GATE FAILED:'));
+    if (!line) return null;
+    rounds.push({ round, reason: line.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, 300) });
+  }
+  return rounds.length ? rounds.sort((a, b) => a.round - b.round) : null;
 }
 
 // The host's own integrity checks, re-run in the run's worktree: the untouched baseline is the commit Archon recorded,

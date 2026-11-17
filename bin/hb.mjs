@@ -522,10 +522,11 @@ async function runHost(snapshot) {
 // unpushed or uncommitted is in them; one stderr line per item, and the exit code stays the check's.
 function retire(r) {
   if (!['passed', 'blocked'].includes(r?.verdict) || typeof r.run !== 'string') return;
-  // The check leaves these to hb clean: a blocked task run (for hb run --resume or --adopt), a blocked groom, and a run
+  // The check leaves these to hb clean: a blocked task run (for hb run --resume or --adopt), a blocked groom, a groom
+  // Archon failed only for refused proposals a later round repaired (passed, but still failed in Archon), and a run
   // whose proposal still waits (an unconfirmed adjudication or recheck, a groom proposal that was not applied). hb clean
-  // --yes applies its own rules to them, and those retire a failed run once hb recorded its blocked verdict.
-  if (r.verdict === 'blocked' && ['harness-task', 'harness-groom'].includes(r.workflow)) return;
+  // --yes applies its own rules to them, and those retire a failed run once hb recorded its blocked or repaired verdict.
+  if ((r.verdict === 'blocked' && ['harness-task', 'harness-groom'].includes(r.workflow)) || r.outcome === 'refusal-repaired') return;
   if (r.proposal || r.recorded?.refused) return;
   try { for (const line of retireRun(project, r.run, r.workingPath)) console.error(`run ${r.run.slice(0, 8)}: ${line}`); }
   catch (e) { console.error(`run ${r.run.slice(0, 8)}: its worktree was not retired (${e.message.split('\n')[0]}); hb clean lists it`); }

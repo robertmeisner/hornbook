@@ -1,6 +1,6 @@
 {
-  "release": "hornbook-0.12.161",
-  "lockFingerprint": "955a2d2e9b68878381972deb36a06ce9b31a5e837e0d98414837b225eae41f2a",
+  "release": "hornbook-0.12.162",
+  "lockFingerprint": "c8e38b15d3c4b932839e75f3cf6469fec40ebc9b84d431aba31c7fd3792a6262",
   "provider": "claude",
   "model": "sonnet",
   "effort": "xhigh",

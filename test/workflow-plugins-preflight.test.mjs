@@ -1,0 +1,184 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { TEST_TMP } from './temp-root.mjs';
+import { preflightRun, preflightReport, prepareRun } from '../src/archon.mjs';
+import { writeFile, writeJson } from '../src/util.mjs';
+
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
+const cli = path.resolve(import.meta.dirname, '../bin/hb.mjs');
+function fixture({ list = ['read-guard'], provider = 'claude' } = {}) {
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'plugin-preflight-'));
+  const remote = path.join(root, 'origin.git');
+  git(root, 'init', '-q', '--bare', '-b', 'main', remote);
+  const project = path.join(root, 'project');
+  git(root, 'clone', '-q', remote, project);
+  git(project, 'config', 'user.name', 'tester');
+  git(project, 'config', 'user.email', 'tester@example.com');
+  writeJson(path.join(project, 'harness.json'), { name: 'plugin-preflight', version: '1.0.0', components: {} });
+  writeFile(path.join(project, '.gitignore'), '.harness/\n.archon/\n');
+  git(project, 'add', '-A');
+  git(project, 'commit', '-qm', 'initial');
+  git(project, 'push', '-q', 'origin', 'main');
+  const config = path.join(root, 'Claude folder $literal');
+  fs.mkdirSync(config);
+  const calls = path.join(root, 'calls.jsonl');
+  const response = path.join(root, 'response.json');
+  const bin = path.join(root, 'bin');
+  fs.mkdirSync(bin);
+  const script = path.join(bin, 'claude.mjs');
+  writeFile(script, [
+    '#!' + process.execPath,
+    "import fs from 'node:fs';",
+    'const args = process.argv.slice(2);',
+    'fs.appendFileSync(process.env.PLUGIN_CALLS, JSON.stringify({args,cwd:process.cwd(),config:process.env.CLAUDE_CONFIG_DIR,hasConfig:"CLAUDE_CONFIG_DIR" in process.env,routing:process.env.ANTHROPIC_BASE_URL}) + "\\n");',
+    "process.stdout.write(args[0] === 'auth' ? '{\"loggedIn\":true}' : fs.readFileSync(process.env.PLUGIN_RESPONSE, 'utf8'));",
+  ].join('\n'));
+  if (process.platform === 'win32') writeFile(path.join(bin, 'claude.cmd'), '@"' + process.execPath + '" "' + script + '" %*\r\n');
+  else { fs.copyFileSync(script, path.join(bin, 'claude')); fs.chmodSync(path.join(bin, 'claude'), 0o755); }
+  writeJson(response, [{ id: 'read-guard@skills-dir', enabled: true }]);
+  const env = { ...process.env, PATH: bin + path.delimiter + process.env.PATH, HB_CLAUDE_CONFIG_DIR: config,
+    ANTHROPIC_BASE_URL: 'https://invalid.test', PLUGIN_CALLS: calls, PLUGIN_RESPONSE: response };
+  const release = { id: 'fixture', files: {}, archon: { provider, model: 'test', ...(list !== undefined && { workflowPlugins: list }) },
+    plugins: [{ id: 'read-guard', name: 'read-guard', dir: 'guard-dir' }] };
+  const install = (dir) => {
+    writeJson(path.join(dir, '.harness/active.json'), { release: 'fixture', history: [] });
+    writeJson(path.join(dir, '.harness/ledger.json'), { release: 'fixture', files: {} });
+    writeJson(path.join(dir, '.harness/releases/fixture/release.json'), release);
+    writeFile(path.join(dir, '.archon/workflows/harness/demo/demo.yaml'),
+      'name: demo\nprovider: ' + provider + '\nmodel: test\nnodes:\n  - id: work\n    type: ai\n    prompt: "do nothing"\n');
+  };
+  install(project);
+  const readCalls = () => fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trim().split('\n').map(JSON.parse) : [];
+  const push = () => {
+    writeFile(path.join(project, '.claude/skills/guard-dir/SKILL.md'), 'guard\n');
+    git(project, 'add', '.claude');
+    git(project, 'commit', '-qm', 'plugin');
+    git(project, 'push', '-q', 'origin', 'main');
+  };
+  return { root, project, config, calls, response, env, release, install, readCalls, push };
+}
+function refused(f, options = {}) {
+  assert.throws(() => preflightRun(f.project, 'demo', '', { env: f.env, ...options }), (err) => {
+    assert.equal(err.refusal, 'workflow-plugins');
+    for (const text of ['read-guard@skills-dir', f.config, 'trust', 'CLAUDE_CONFIG_DIR', 'Commit', 'push', 'archon.workflowPlugins', '[]']) assert.ok(err.message.includes(text), text + ': ' + err.message);
+    return true;
+  });
+}
+
+test('missing and disabled plugins refuse with one useful coded message in the actual Claude folder', () => {
+  const f = fixture();
+  f.push();
+  for (const rows of [[], [{ id: 'read-guard@skills-dir', enabled: false }]]) {
+    writeJson(f.response, rows);
+    refused(f);
+  }
+  assert.equal(f.readCalls().length, 2);
+  for (const call of f.readCalls()) {
+    assert.deepEqual(call.args, ['plugin', 'list', '--json']);
+    assert.equal(call.cwd, f.project);
+    assert.equal(call.config, f.config);
+    assert.equal(call.routing, undefined);
+  }
+});
+
+test('the default and an ambient Claude folder leave the run environment as it is; only a named folder is added and printed', () => {
+  const f = fixture();
+  f.push();
+  writeJson(f.response, []);
+  const ambient = path.join(f.root, 'ambient');
+  fs.mkdirSync(ambient);
+  const base = { ...f.env };
+  delete base.HB_CLAUDE_CONFIG_DIR;
+  delete base.CLAUDE_CONFIG_DIR;
+  const message = (env) => { try { preflightRun(f.project, 'demo', '', { env }); } catch (err) { assert.equal(err.refusal, 'workflow-plugins'); return err.message; } throw new Error('no refusal'); };
+  const fix = message(base);
+  // Default folder: the list command gets the run's environment unchanged, so it carries no CLAUDE_CONFIG_DIR and the Anthropic routing stays.
+  assert.ok(fix.includes('read-guard@skills-dir') && fix.includes('Commit') && fix.includes('archon.workflowPlugins'));
+  assert.ok(!fix.includes('CLAUDE_CONFIG_DIR'), fix);
+  // An ambient folder is the person's own: kept as they set it, and named in the fix.
+  assert.ok(message({ ...base, CLAUDE_CONFIG_DIR: ambient }).includes('CLAUDE_CONFIG_DIR=' + ambient));
+  const [first, second] = f.readCalls();
+  assert.deepEqual([first.hasConfig, first.config, first.routing], [false, undefined, 'https://invalid.test']);
+  assert.deepEqual([second.hasConfig, second.config, second.routing], [true, ambient, 'https://invalid.test']);
+});
+
+test('uncommitted and unpushed folders refuse against the actual base; pushed files pass', () => {
+  const f = fixture();
+  writeFile(path.join(f.project, '.claude/skills/guard-dir/SKILL.md'), 'guard\n');
+  refused(f);
+  git(f.project, 'add', '.claude');
+  git(f.project, 'commit', '-qm', 'plugin');
+  refused(f);
+  git(f.project, 'push', '-q', 'origin', 'main');
+  assert.equal(preflightRun(f.project, 'demo', '', { env: f.env }).base, 'main');
+  git(f.project, 'checkout', '-qb', 'without-plugin', 'HEAD~1');
+  git(f.project, 'push', '-q', 'origin', 'without-plugin');
+  assert.throws(() => preflightRun(f.project, 'demo', '', { env: f.env }), /origin\/without-plugin/);
+});
+
+test('a linked worktree lists plugins from its main checkout', () => {
+  const f = fixture();
+  f.push();
+  const wt = path.join(f.root, 'worktree');
+  git(f.project, 'worktree', 'add', '-q', '--detach', wt);
+  f.install(wt);
+  preflightRun(wt, 'demo', '', { env: f.env, noWorktree: true });
+  assert.equal(f.readCalls()[0].cwd, f.project);
+});
+
+test('empty or absent requirements and non-Claude steps make no list call; no-worktree skips only the tree', () => {
+  for (const args of [{ list: [] }, { list: null }, { provider: 'codex' }]) {
+    const f = fixture(args);
+    if (args.list === null) { delete f.release.archon.workflowPlugins; f.install(f.project); }
+    preflightRun(f.project, 'demo', '', { env: f.env });
+    assert.equal(f.readCalls().length, 0);
+  }
+  const f = fixture();
+  preflightRun(f.project, 'demo', '', { env: f.env, noWorktree: true });
+  assert.equal(f.readCalls().length, 1);
+  writeJson(f.response, []);
+  refused(f, { noWorktree: true });
+});
+
+test('unreadable lists and missing base refs fail closed, and all failing listed plugins are named', () => {
+  const f = fixture();
+  f.release.archon.workflowPlugins.push('second');
+  f.release.plugins.push({ id: 'second', name: 'other', dir: 'other-dir' });
+  f.install(f.project);
+  fs.writeFileSync(f.response, 'not JSON');
+  assert.throws(() => preflightRun(f.project, 'demo', '', { env: f.env }), /not JSON/);
+  writeJson(f.response, {});
+  assert.throws(() => preflightRun(f.project, 'demo', '', { env: f.env }), /array/);
+  writeJson(f.response, []);
+  assert.throws(() => preflightRun(f.project, 'demo', '', { env: f.env }), /other@skills-dir/);
+  refused(f, { noWorktree: true, pluginList: () => ({ ok: false, error: new Error('claude ENOENT') }) });
+  f.release.archon.workflowPlugins = ['read-guard'];
+  f.install(f.project);
+  writeJson(f.response, [{ id: 'read-guard@skills-dir', enabled: true }]);
+  git(f.project, 'update-ref', '-d', 'refs/remotes/origin/main');
+  assert.throws(() => preflightRun(f.project, 'demo', '', { env: f.env }), /origin\/main/);
+});
+
+test('preflight report and real CLI print unmet and stop before Archon; prepareRun uses the same guard', () => {
+  const f = fixture();
+  writeJson(f.response, []);
+  const report = preflightReport(f.project, 'demo', { env: f.env, auth: () => ({ claude: true }) });
+  assert.equal(report.ok, false);
+  assert.ok(report.lines.some((line) => line.startsWith('unmet:') && line.includes('read-guard@skills-dir')));
+  const result = spawnSync(process.execPath, [cli, 'run', 'demo', '--preflight'], { cwd: f.project, env: f.env, encoding: 'utf8', windowsHide: true });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stdout, /unmet:.*read-guard@skills-dir/);
+  // A real launch must refuse before looking for or starting Archon, not merely in the report.
+  const old = { ...process.env };
+  try {
+    Object.assign(process.env, f.env);
+    assert.throws(() => prepareRun(f.project, 'demo', ''), (err) => err.refusal === 'workflow-plugins');
+  } finally {
+    for (const key of Object.keys(process.env)) if (!(key in old)) delete process.env[key];
+    Object.assign(process.env, old);
+  }
+  assert.ok(!fs.existsSync(path.join(f.project, '.harness/runs.jsonl')));
+});

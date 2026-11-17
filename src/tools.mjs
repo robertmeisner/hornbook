@@ -39,6 +39,10 @@ export function toolPath(name, tool, env = process.env) {
 
 export const toolInstalled = (name, tool, env = process.env) => Boolean(tool.bin[platform()]) && exists(toolPath(name, tool, env));
 
+// The RTK a release pins, or undefined. The build records a disabled tool in release.tools too, so a disabled rtk
+// component counts as pinning none.
+export const pinnedRtk = (release) => (release?.components?.rtk?.enabled === false ? undefined : release?.tools?.rtk);
+
 // What a download needs on this machine: the pinned asset, its release URL and the store folder it unpacks into.
 // The folder is the one installTool writes to, so an announcement names the real destination.
 export function toolDownload(name, tool) {

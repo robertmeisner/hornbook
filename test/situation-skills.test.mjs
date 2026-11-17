@@ -82,7 +82,8 @@ test('no shipped skill, the policy or the guides name a skill the release does n
   const shipped = new Set([...fs.readdirSync(path.join(REPO, 'components/delivery/skills')), ...fs.readdirSync(path.join(REPO, 'components/authoring')), 'hb-guide', 'hb-core', 'hb-delivery']);
   // Skills of other shipped components (Ponytail, egm, ds, read-guard) and the plugins hb installs are shipped too.
   const profile = JSON.stringify(readJson(path.join(REPO, 'profiles/default/harness.json')));
-  const known = (name) => shipped.has(name) || profile.includes(name) || /^(hb-(egm|ponytail|read-guard)|ds-[a-z-]+|egm-[a-z-]+|ponytail(-[a-z]+)?)$/.test(name);
+  // hb-rtk is a command hb puts on a step's PATH (DH-778), which the policy's RTK bullet names in backticks, not a skill.
+  const known = (name) => name === 'hb-rtk' || shipped.has(name) || profile.includes(name) || /^(hb-(egm|ponytail|read-guard)|ds-[a-z-]+|egm-[a-z-]+|ponytail(-[a-z]+)?)$/.test(name);
   const texts = [
     ...['components/delivery/skills', 'components/authoring'].flatMap((root) => fs.readdirSync(path.join(REPO, root)).flatMap((d) => fs.readdirSync(path.join(REPO, root, d)).filter((f) => f.endsWith('.md')).map((f) => `${root}/${d}/${f}`))),
     'components/policy/policy.md', 'docs/agent-guide.md', 'docs/guide.md',

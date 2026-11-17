@@ -90,6 +90,8 @@ An accepted code finding stays listed by `hb task recheck-target <id> --subject 
 
 Grooming requires the task's PO; an unnamed owner alone does not block it. Missing-PO advice uses the assigned PO's per-task save route without changing future-task defaults; owner onboarding and acceptance authority remain separate. See [task role recovery](docs/guide.md#a-task-from-idea-to-done).
 
+A groom's task input also lists the tasks related to the one it drafts: `hb task show <id> --related` adds a `related` list (each task named in the text or listed in `dependencies`, and each open task whose paths overlap), which the `load` step saves in `task.json`. The drafter makes a dependency that is not yet READY a `material:` question, so such a task now carries it until the PO answers. See [related tasks](docs/guide.md#a-task-from-idea-to-done).
+
 An older-project refusal names local installed guidance to read before updating; `hb guide` can be gated there. After activation use `hb start`, `hb changes`, `hb guide` and the selected role paths, reading selected files in full and following applicable router references.
 
 Missing-integration advice distinguishes restoring an available branch from [correcting the task's target](docs/guide.md#correcting-a-tasks-integration-target). A wrong target needs authorized scope-change, integration edit/save, re-grooming, exact-version READY and a new claim. Scope-change clears the old claim. Claiming again preserves a branch's own commits and original baseline; a contained branch may advance to the corrected integration and use its head as the new baseline. Existing authority and review gates still apply.
@@ -101,6 +103,8 @@ Checks run directly on a dirty worktree record `key: null` and cannot be reused;
 Optional `checkSetup` runs before checks in fresh groom, lane and integration worktrees. Setup failure or timeout stops checks and landing; matching intact setup evidence allows reuse without rerunning setup or checks. See [project check setup](docs/guide.md#checks).
 
 `hb apply` and an activated `hb upgrade` print setup-saving commands and list new release-owned files as `setup.untracked`. `hb doctor` warns when HEAD lacks any file the active release owns (every file its ledger names, such as those under `.harness/`, `.archon/`, `.claude/skills/` and `.agents/skills/`); a worktree launch or preflight refuses that incomplete tree. Integration launches and `--no-worktree` remain excluded. See [saving release files](docs/guide.md#adding-it-to-a-project-that-already-has-code).
+
+`hb deliver <id> --as <actor>` on a READY task nobody has claimed, called by its coordinator or PO who is an allowed implementer, claims it with the ordinary `hb task claim` and every check it makes, then builds in the same call under one admission, so the claim is no separate step. A refused claim (an unmet dependency, a blocking path overlap, an actor that is not an allowed implementer) ends the call as blocked with the claim's own text and launches nothing; any other actor claims nothing and gets today's refusal. See [the trial driver](docs/guide.md#trial-driver).
 
 Repeating `hb deliver <id> --as <claimant>` for an authorized, unpaused DONE task returns `complete` and identifies it as already complete; no admission or new delivery work is needed.
 

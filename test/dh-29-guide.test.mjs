@@ -98,7 +98,7 @@ test('AC1: an offline build carries the guide, byte for byte, with the skill reg
 
 test('generated guide gives the foreground coordinator route and exact-result handoff', () => {
   const skill = skillOf(base.release);
-  for (const phrase of ['hb brief', 'hb task claim <id> --as <actor>', 'hb deliver <id> --as <same-actor>', 'positional', 'integration authority', 'path-ownership', 'not a reservation', 'acceptance-required', 'remote integration candidate', 'clean checkout', 'owner or existing authorized delegate', 'never retry a coordinator-blocked task unchanged', 'hb run --cancel <run-id>', 'builder-only', 'PO or recorded PO delegate changes scope']) assert.ok(skill.includes(phrase), phrase);
+  for (const phrase of ['hb brief', 'hb deliver <id> --as <actor>', 'claims a READY task nobody holds first', 'positional', 'integration authority', 'path-ownership', 'not a reservation', 'acceptance-required', 'remote integration candidate', 'clean checkout', 'owner or existing authorized delegate', 'never retry a coordinator-blocked task unchanged', 'hb run --cancel <run-id>', 'builder-only', 'PO or recorded PO delegate changes scope']) assert.ok(skill.includes(phrase), phrase);
 });
 
 test('AC2: SKILL.md has front matter naming the skill, a load-when description, the body and a size limit', async () => {
@@ -314,7 +314,7 @@ test('AC6: the map sends the reader to hb help instead of copying the usage text
 
 test('AC7: the working section gives the task commands, the branch, receipts, the ledger, artifacts and the skills', async () => {
   const body = fs.readFileSync(path.join(repoRoot, 'docs/agent-guide.md'), 'utf8').split('## Working in this project')[1].split('## Improving')[0];
-  for (const text of ['hb task show', 'hb task status', 'hb task next', 'hb task claim', 'hb/task/<id>', 'worktree', 'receipts/', 'hb/backlog', 'artifacts/runs', 'hb-delivery', 'hb-testing', 'hb-archon']) {
+  for (const text of ['hb task show', 'hb task status', 'hb task next', 'hb deliver', 'hb/task/<id>', 'worktree', 'receipts/', 'hb/backlog', 'artifacts/runs', 'hb-delivery', 'hb-testing', 'hb-archon']) {
     assert.ok(body.includes(text), text);
   }
   assert.match(body, /refuses|refused/);

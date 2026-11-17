@@ -541,20 +541,37 @@ export function rollback(project, { to, force = false, ignoreUnreadableRuns = fa
 // What the harness needs to run; every other file under the state folder is a record (run log, saved releases, ...).
 const STATE_FILES = ['ledger.json', 'active.json', 'pending.json', 'local.json', 'ui.json', 'providers.json', '.gitignore'];
 
+// The owned files that are there: those unchanged since hb wrote them (uninstall removes them) and the edited ones (it keeps them).
+function ownedFiles(project) {
+  const ledger = readLedger(project);
+  const pending = readJson(pendingFile(project), null);
+  const removable = [];
+  const kept = [];
+  for (const rel of new Set([...Object.keys(ledger.files), ...Object.keys(pending?.files ?? {})])) {
+    const file = path.join(project, rel);
+    if (!exists(file)) continue;
+    ([ledger.files[rel], ...[pending?.files?.[rel] ?? []].flat()].includes(hashFile(file)) ? removable : kept).push(rel);
+  }
+  return { removable, kept };
+}
+
+// What uninstall(project, { removeRecords: true }) would remove, counted without removing: the owned files, and the other
+// files under the state folder (state files and records) that are not an edited owned file.
+export function uninstallCounts(project) {
+  const { removable, kept } = ownedFiles(project);
+  const owned = new Set([...removable, ...kept]);
+  const records = walk(stateDir(project), new Set()).filter((f) => !owned.has(stateRel(project, f))).length;
+  return { files: removable.length, records };
+}
+
 // Records stay unless removeRecords is set; the result names the top-level entries of the state folder that stayed or went.
 export function uninstall(project, { removeRecords = false } = {}) {
   if (removeRecords && process.env.HB_READONLY) throw new Error('hb uninstall --remove-records cannot run inside a workflow run (HB_READONLY is set)');
   const state = stateName(project);
-  const ledger = readLedger(project);
-  const kept = [];
+  const { removable, kept } = ownedFiles(project);
   let removed = 0;
-  const pending = readJson(pendingFile(project), null);
-  const files = new Set([...Object.keys(ledger.files), ...Object.keys(pending?.files ?? {})]);
-  for (const rel of files) {
-    const file = path.join(project, rel);
-    if (!exists(file)) continue;
-    if (![ledger.files[rel], ...[pending?.files?.[rel] ?? []].flat()].includes(hashFile(file))) { kept.push(rel); continue; }
-    fs.rmSync(file);
+  for (const rel of removable) {
+    fs.rmSync(path.join(project, rel));
     removed++;
     pruneEmptyDirs(project, rel);
   }

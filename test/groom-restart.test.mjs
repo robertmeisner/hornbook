@@ -167,6 +167,19 @@ test('load-task permits either owner state when PO is present: acceptance still 
   }
 });
 
+test('load-task saves task.json with its related tasks and prints the same two lines; the draft prompt tells the drafter what to do with them (DH-928)', () => {
+  const p = setup(2);
+  refine(p.project, 'DH-1', 'claude:coord', { dependencies: "['DH-2']" });
+  grill(p.project, 'DH-1', [{ id: 'F1', severity: 'blocker', text: 'a finding to carry' }], 'reviewer');
+  const art = path.join(tmp(), 'art');
+  fs.mkdirSync(art);
+  const res = gate(p.project, ['load-task', art, 'DH-1']);
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /^DH-1 version [0-9a-f]{12} at ledger [0-9a-f]{12}\ncarried 1 finding\(s\) from earlier reviews, 1 open now\n$/);
+  assert.deepEqual(readJson(path.join(art, 'task.json')).related, [{ id: 'DH-2', title: 'Task 2', stage: 'REFINING', claim: null, why: ['dependency'] }]);
+  assert.match(SOURCE, /`related`[^\n]*`dependency`[^\n]*`stage` is IDEA or REFINING a `material:` question in Open Questions/);
+});
+
 // --- the synthesis route ---
 
 // A gate folder at round 1 with both reviewers saved; grills is each reviewer's findings. outputs keeps what each

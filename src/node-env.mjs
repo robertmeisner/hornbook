@@ -3,19 +3,28 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { toolInstalled, toolPath } from './tools.mjs';
 import { sha256, storeDir } from './util.mjs';
 
 const CLI = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
 const pathKey = (env) => Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
 
-// A folder that holds one command, hb: this installation's CLI, run with the Node that started the run. It goes first on
-// a step's PATH, so `hb task show` works in a step's shell whatever that shell's own PATH holds, and it is always the
-// installation that started the run. The folder is named by what its files hold, so two installations never share one.
+// A folder that holds hb: this installation's CLI, run with the Node that started the run. It goes first on a step's PATH,
+// so `hb task show` works in a step's shell whatever that shell's own PATH holds, and it is always the installation that
+// started the run. With the release's pinned RTK installed (`rtk`, the release's tool record) it also holds hb-rtk, which
+// runs that exact file: a name no user folder holds, so a login shell whose profile puts the user's own rtk in front of PATH
+// still finds the pinned one. The folder is named by what its files hold, so two installations never share one, and its
+// name covers the pinned file's path only when hb-rtk is written, so a missing pin uses the plain folder, which holds none.
 // It lies under the home of the environment it is given (HB_HOME there, else the user's home), never another one.
-export function hbShimDir(env = process.env, { cli = CLI, node = process.execPath } = {}) {
-  const dir = path.join(storeDir(env), 'run-bin', sha256(`${node}\0${cli}`).slice(0, 16));
+export function hbShimDir(env = process.env, { cli = CLI, node = process.execPath, rtk } = {}) {
+  const rtkFile = rtk && toolInstalled('rtk', rtk, env) ? toolPath('rtk', rtk, env) : null;
+  const dir = path.join(storeDir(env), 'run-bin', sha256(`${node}\0${cli}${rtkFile ? `\0${rtkFile}` : ''}`).slice(0, 16));
   const sh = (p) => `'${p.replaceAll('\\', '/').replaceAll("'", "'\\''")}'`;
-  const files = { hb: `#!/bin/sh\nexec ${sh(node)} ${sh(cli)} "$@"\n`, ...(process.platform === 'win32' && { 'hb.cmd': `@"${node}" "${cli}" %*\r\n` }) };
+  const win = process.platform === 'win32';
+  const files = {
+    hb: `#!/bin/sh\nexec ${sh(node)} ${sh(cli)} "$@"\n`, ...(win && { 'hb.cmd': `@"${node}" "${cli}" %*\r\n` }),
+    ...(rtkFile && { 'hb-rtk': `#!/bin/sh\nexec ${sh(rtkFile)} "$@"\n`, ...(win && { 'hb-rtk.cmd': `@"${rtkFile}" %*\r\n` }) }),
+  };
   fs.mkdirSync(dir, { recursive: true });
   for (const [name, text] of Object.entries(files)) {
     const file = path.join(dir, name);
@@ -28,12 +37,17 @@ export function hbShimDir(env = process.env, { cli = CLI, node = process.execPat
   return dir;
 }
 
-// The environment of a run's steps: hb first on PATH, and the agent CLI's self-update off. DISABLE_AUTOUPDATER reaches
-// only the processes of this run, so a step never starts an update of the CLI it runs from and cannot leave it half
-// updated when the step's process tree ends; the person's own update setting is not touched. A folder that cannot be
-// written never stops a run: the step still has HB_CLI.
+// The environment of a run's steps: hb (and the pinned RTK as hb-rtk) first on PATH, and the agent CLI's self-update off.
+// DISABLE_AUTOUPDATER reaches only the processes of this run, so a step never starts an update of the CLI it runs from and
+// cannot leave it half updated when the step's process tree ends; the person's own update setting is not touched. A folder
+// that cannot be written never stops a run: the step still has HB_CLI. A pinned RTK that is not installed adds no hb-rtk
+// and one warning line.
 export function stepEnv(env, opts) {
   const out = { ...env, DISABLE_AUTOUPDATER: '1' };
+  const rtk = opts?.rtk;
+  if (rtk && !toolInstalled('rtk', rtk, env)) {
+    console.error(`hb: warning: the pinned rtk ${rtk.version} is not installed, so hb-rtk is not on the PATH of this run's steps and they run their commands as written; install it with: hb tools`);
+  }
   try {
     const key = pathKey(out);
     out[key] = [hbShimDir(env, opts), out[key]].filter(Boolean).join(path.delimiter);

@@ -15,6 +15,7 @@ import { finishingLine, runsInProgress } from '../src/activation.mjs';
 import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
 import { recoverLaunch } from '../src/integrate.mjs';
 import { laneCheck, laneDrop, laneLand, lanePrep, laneSplit, laneStatus } from '../src/lane.mjs';
+import { promote } from '../src/promote.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
 import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine } from '../src/build.mjs';
@@ -27,6 +28,7 @@ import { diffReleases, printDiff } from '../src/diff.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { activate, install, readActive, readRelease, releasePath, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
+import { apply as applyAll, format as formatAll, plan as planAll } from '../src/uninstall-all.mjs';
 import { readGuide } from '../src/guide.mjs';
 import { hostPath, hostRelease, importHost, recoveryBinding, releaseFacts, releaseTools, verifyHost } from '../src/host.mjs';
 import { MODELS_FILE } from '../src/models.mjs';
@@ -64,6 +66,11 @@ const USAGE = `hb <command> [--project dir] [--help]
     and keeps every other file under ${STATE_DIRS[0]}/ (${STATE_DIRS[1]}/ in a project on the old name): runs.jsonl, last-run*.log, releases/, build/,
     replaced/ and the rest. hb itself deletes no run log or Archon artifact, apart from a saved release no run
     used, which hb apply rebuilds. --remove-records removes the kept records too; refused inside a workflow run
+  uninstall --all [--yes]               list what hb keeps outside the project folder; --yes removes it
+    lists the project files and records --remove-records would remove and each hb/ branch on origin; changes nothing.
+    --yes deletes those branches, then the local remote hb init --local-remote made (its folder and the project's
+    origin setting) and does what --remove-records does. On any other origin it only prints the git push --delete
+    commands; the backlog/ worktree and its local hb/backlog branch stay. --yes is refused inside a workflow run
   doctor [--json]                       report components, drift and blockers
   probe [--only <id>[,<id>]] [--paid] [--json] [--list]
     re-check the Jev, DeepSeek and Archon findings; free probes unless --paid or --only
@@ -82,6 +89,10 @@ const USAGE = `hb <command> [--project dir] [--help]
   component set <id> <key> <json>
   host import [--path source] [--check run-id]  retain the recorded local host
   deliver <task> --as host:name [--admission text]  resume or start delivery
+  promote <task>... --to <branch>       print the pull request that carries accepted tasks from their integration branch
+    to <branch>: its title and body, the gh command that opens it and the hb task landed line to record it once
+    merged. It reads origin and the ledger and changes nothing; a task must be DONE and its commit on origin's
+    integration branch and not on <branch>. docs/guide.md, "Landing on a protected branch"
   pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K]  keep build and groom places full
   run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach]
     starts in the background and prints its run id (--detach is optional)
@@ -254,7 +265,7 @@ const HELP = {
   install: 'hb install <release-dir> [--no-activate]',
   activate: 'hb activate <release-id> [--force]',
   rollback: 'hb rollback [--to <release-id>] [--force]',
-  uninstall: 'hb uninstall [--remove-records]',
+  uninstall: 'hb uninstall [--remove-records] | hb uninstall --all [--yes]',
   doctor: 'hb doctor [--json] | hb doctor --pointer',
   probe: 'hb probe [--only <id>[,<id>]] [--paid] [--json] [--list]',
   outdated: 'hb outdated [--json]',
@@ -265,6 +276,7 @@ const HELP = {
   component: 'hb component add|remove|enable|disable|set ...',
   deliver: 'hb deliver <task> --as host:name [--admission text]',
   lane: 'hb lane prep <task>... | hb lane check | hb lane land --as host:name | hb lane status [--json] | hb lane drop [--give-up <task> --as host:name] | hb lane split [<task>...]',
+  promote: 'hb promote <task>... --to <branch>',
   pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K]',
   run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name | hb run --wait <run-id> --as host:name | hb run --check <run-id> --as host:name [--digest sha256 | --reverify] | hb run --cancel <run-id> | hb run --retire <run-id> --as host:name --reason "<why>"',
   guide: 'hb guide',
@@ -293,7 +305,7 @@ const EXAMPLE = {
   install: 'hb install {state}/build/<release-id>',
   activate: 'hb activate <release-id>',
   rollback: 'hb rollback',
-  uninstall: 'hb uninstall (keeps the run records; --remove-records removes them)',
+  uninstall: 'hb uninstall (keeps the run records; --remove-records removes them; --all lists what hb keeps outside the project, --all --yes removes it)',
   doctor: 'hb doctor',
   probe: 'hb probe --list',
   outdated: 'hb outdated',
@@ -304,6 +316,7 @@ const EXAMPLE = {
   component: 'hb component add my-flows workflows --local components/my-flows',
   deliver: 'hb deliver APP-3 --as claude:coordinator --admission "<the instruction you follow and your capacity decision>"',
   lane: 'hb lane prep APP-3 APP-4, then hb lane check, then hb lane land --as claude:coordinator',
+  promote: 'hb promote APP-3 APP-4 --to main',
   pump: 'hb pump --as claude:coordinator --builds 3 --grooms 1',
   run: 'hb run harness-task --task APP-3 --as codex:worker-1, then hb run --wait <the run id it printed> --as codex:worker-1',
   guide: 'hb guide',
@@ -341,7 +354,7 @@ try {
       preflight: { type: 'boolean' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' },
       builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' },
       'give-up': { type: 'string' },
-      limit: { type: 'string' }, 'remove-records': { type: 'boolean' },
+      limit: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' },
       only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
     },
   }));
@@ -646,6 +659,14 @@ const commands = {
   activate: () => { show(activate(project, args[0], { force: opts.force, ignoreUnreadableRuns: unreadOk })); afterActivation(toStderr); },
   rollback: () => { show(rollback(project, { to: opts.to, force: opts.force, ignoreUnreadableRuns: unreadOk })); toStderr(`Rollback changes active state and release-owned files, including ${stateRel(project, '.gitignore')}; the manifest and the lock remain as they were. Inspect git status and git diff, including your edits, before deciding what to keep.`); afterActivation(toStderr); },
   uninstall() {
+    if (opts.yes && !opts.all) throw new Error('--yes goes with --all: hb uninstall --all lists what it would remove, hb uninstall --all --yes removes it; nothing was changed');
+    if (opts.all) {
+      const p = planAll(project);
+      console.log(formatAll(p));
+      if (!opts.yes) return;
+      if (applyAll(project, p, { print: (s) => console.log(s) }).failed) process.exitCode = 1;
+      return;
+    }
     const res = uninstall(project, { removeRecords: opts['remove-records'] });
     show(res);
     if (res.records.kept.length) toStderr(`Kept in ${stateRel(project)}: ${res.records.kept.join(', ')}. hb uninstall --remove-records removes them (hb uninstall --help says more).`);
@@ -768,6 +789,13 @@ const commands = {
       : sub === 'split' ? laneSplit(project, tasks) : (host ? host.laneLand : laneLand)(project, { actor: opts.as ?? process.env.HB_ACTOR });
     if (opts.json) { const { lines, ...data } = r; show(data); } else for (const line of r.lines) console.log(line);
     if (r.ok === false) process.exitCode = 1;
+  },
+  // The pull request that carries accepted tasks from their integration branch to another branch; prints, opens nothing.
+  promote() {
+    if (!args.length || !opts.to) throw Object.assign(new Error(`usage: ${HELP.promote}`), { exitCode: 2 });
+    const r = promote(project, { tasks: args, to: opts.to });
+    if (!r.ok) throw new Error(`cannot promote ${args.join(' ')} to ${opts.to}; nothing to run:\n${r.causes.map((c) => `  ${c}`).join('\n')}`);
+    for (const line of r.lines) console.log(line);
   },
   // Keeps the places full between a coordinator's decisions; it starts runs through hb run and decides nothing itself.
   async pump() {

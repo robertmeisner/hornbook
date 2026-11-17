@@ -21,7 +21,7 @@ import { PROVIDER_CLI } from './provider-cli.mjs';
 import { MODELS_FILE, deepseekRelease, modelSets, onDeepseek, readModelSet, readModels } from './models.mjs';
 import { JEV_MARKER, RTK_SKIP, isConfigBlockSkip, liveSkips, missingFromTree, missingText, readActive, readLedger, readLocal, releasePath, trackedCodexHook, verify } from './project.mjs';
 import { codexPolicyText, contextLines, ruleContexts } from './rule-contexts.mjs';
-import { builderTools, hostPlatform, platformRefusal, supportedPlatforms, toolInstalled, toolPath } from './tools.mjs';
+import { builderTools, hostPlatform, pinnedRtk, platformRefusal, supportedPlatforms, toolInstalled, toolPath } from './tools.mjs';
 import { exists, git, hashFile, readJson, run, treeHash, userHome } from './util.mjs';
 import { gitVersion } from './git-version.mjs';
 import { manifestName, manifestPath, showState, statePath, stateRel } from './names.mjs';
@@ -731,6 +731,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
     release, workflows: installedWorkflows(project), plugins: pluginList, claudeError: claude.error,
     claudeRtk: claude.error ? null : probe.claudeHook?.() ?? null, codexEntries: local.entries, codexTrusted: probe.codexTrusted ? probe.codexTrusted() : false,
     codexHook: codexHook(), blockSkips: skips.filter(isConfigBlockSkip), rtkExercised: rtk,
+    rtkInstalled: Boolean(pinnedRtk(release)) && probe.toolInstalled('rtk', release.tools.rtk),
   };
   report.contexts = ruleContexts(facts);
 

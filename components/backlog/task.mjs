@@ -14,7 +14,7 @@ import { BRANCH, RECOVERY, assertCheckoutFree, casWrite, checkLastSeen, checkout
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { GRILLS, childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
-import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, STAGE, activeClaim, approves, asker, buildModel, countedReceipts, delegated, delegationHolds, effectiveRoles, handoverAuthority, holdsRole, roleHolder, deriveTask, directGaps, ended, guardInput, makeActor, matchesResponsibility, ownerOf, ownerWide, rejectsAll, roleDefaults, snapshotFile, stageGuard, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
+import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, STAGE, activeClaim, approves, asker, buildModel, countedReceipts, delegated, delegationHolds, effectiveRoles, handoverAuthority, holdsRole, roleHolder, deriveTask, directGaps, ended, guardInput, makeActor, matchesResponsibility, ownerOf, ownerWide, rejectsAll, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines } from './lib/next-step.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from './lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from './lib/recheck.mjs';
@@ -207,6 +207,12 @@ function newReceipt(type, taskId, fields, actor, role, at = new Date().toISOStri
   return [`receipts/${taskId === '*' ? '_global' : taskId}/${stamp(at)}-${type}-${sha256(text).slice(0, 8)}.json`, text];
 }
 
+// Whether origin's task branch or its integration branch holds `head`; a lane candidate dropped before it landed is held by neither.
+function originHolds(model, id, head) {
+  const integration = task(model, id).meta.integration || model.hb?.integration || 'main';
+  return [`hb/task/${id}`, integration].some((b) => { const tip = model.refs.get(`refs/remotes/origin/${b}`); return tip && git(call.project, ['merge-base', '--is-ancestor', head, tip], { allowFail: true }).ok; });
+}
+
 // Whether `head` proves a repair of a finding raised at `source`: a strict descendant of it. A lane candidate that never
 // reached origin (a merge of the lane base and the task's reviewed head, left only in the local object store by `hb lane drop`)
 // has no descendant, so its finding is repaired by a proper descendant of the merge's second parent, the reviewed head that
@@ -216,8 +222,7 @@ function repairsFrom(model, id, source, head) {
   if (ancestor(source, head)) return true;
   const parents = git(call.project, ['log', '-1', '--format=%P', source], { allowFail: true }).out.split(' ').filter(Boolean);
   const origin = (branch) => model.refs.get(`refs/remotes/origin/${branch}`);
-  const integration = task(model, id).meta.integration || model.hb?.integration || 'main';
-  if (parents.length !== 2 || [`hb/task/${id}`, integration].some((b) => origin(b) && ancestor(source, origin(b)))) return false;
+  if (parents.length !== 2 || originHolds(model, id, source)) return false;
   const reviewed = parents[1];
   return head !== reviewed && !!origin(`hb/task/${id}`) && ancestor(reviewed, origin(`hb/task/${id}`)) && ancestor(reviewed, head);
 }
@@ -260,10 +265,15 @@ function attestCoverage(model, id, fields, actor, earlier = [], type, dropped) {
     const full = (h) => typeof h === 'string' && /^[0-9a-f]{40,64}$/.test(h) && git(call.project, ['rev-parse', '--verify', `${h}^{commit}`], { allowFail: true }).out === h;
     // a finding from this same batch called resolved at the same head was declined, not repaired: nothing to attest
     if (source.head === head && earlier.includes(source)) return null;
-    if (!full(source.head) || !full(head) || source.head === head || !repairsFrom(model, id, source.head, head)) throw new Error(`cannot prove newer descendant head for ${source.file}#${c.finding}`);
+    // At the finding's own head only record evidence proves a repair (DH-884); any other head needs a proven descendant.
+    const sameHead = source.head === head;
+    const accepted = sameHead && valid.filter((r) => r.type === 'adjudication' && r.subject === 'code').flatMap((a) => (a.dispositions ?? []).filter((d) => d.receipt === source.file && d.finding === c.finding).map((d) => ({ ...d, order: a.order }))).at(-1);
+    const lane = sameHead && source.type === 'recheck' && !originHolds(model, id, head);
+    const missing = sameHead && (type !== 'recheck' ? 'only a code recheck may record it' : lane ? 'its head is a dropped lane candidate, repaired only by a descendant of its reviewed head' : recordEvidenceProblem(valid, c.evidence, accepted?.disposition === 'accepted' ? accepted.order : undefined));
+    if (!full(source.head) || !full(head) || (sameHead ? missing : !repairsFrom(model, id, source.head, head))) throw new Error(`cannot prove newer descendant head for ${source.file}#${c.finding}${missing ? `; coverage at its own head needs a code recheck naming record evidence: ${missing}` : ''}`);
     const branchHead = model.refs.get(`refs/remotes/origin/hb/task/${id}`);
     const branch = branchHead && git(call.project, ['merge-base', '--is-ancestor', head, branchHead], { allowFail: true }).ok;
-    return { receipt: source.file, finding: c.finding, result: c.result, sourceHead: source.head, head, ...(branch && { branch: true }) };
+    return { receipt: source.file, finding: c.finding, result: c.result, sourceHead: source.head, head, ...(sameHead && { evidence: { path: c.evidence.path, sha256: c.evidence.sha256 } }), ...(branch && { branch: true }) };
   });
   return { ...fields, coverage: coverage.filter(Boolean) };
 }

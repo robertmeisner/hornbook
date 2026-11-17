@@ -258,11 +258,16 @@ describe('harness-recheck selection and coverage', () => {
     assert.equal(sel.work, true);
     assert.match(sel.reason, /not covered by an independent review or recheck/);
 
-    // The task branch moved, so the earlier review no longer covers it; a code recheck at the new head does.
+    // The task branch moved, so the earlier review no longer covers it; a code recheck at the new head does. One that
+    // records no coverage leaves the accepted finding listed (DH-884), and one that records coverage for it consumes it.
     task(p, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(tmp(), 'c.json', { subject: 'code', head: next, findings: [] })], { as: 'claude:reviewer' });
     sel = target(p, 'code');
     assert.equal(sel.uncovered, false);
-    assert.deepEqual(sel.findings, [], 'the newer recheck consumed the earlier adjudication');
+    assert.deepEqual(sel.findings.map((f) => f.finding), ['R1'], 'a recheck with no coverage does not consume the adjudication');
+    assert.equal(sel.work, true);
+    task(p, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(tmp(), 'c2.json', { subject: 'code', head: next, findings: [], coverage: [{ receipt: review, finding: 'R1', result: 'resolved' }] })], { as: 'claude:reviewer' });
+    sel = target(p, 'code');
+    assert.deepEqual(sel.findings, [], 'the recheck holding coverage consumed it');
     assert.equal(sel.work, false);
 
     // Off the task branch, only a code recheck of that exact commit covers it.
@@ -270,6 +275,32 @@ describe('harness-recheck selection and coverage', () => {
     sel = target(p, 'code', ['--head', elsewhere]);
     assert.equal(sel.uncovered, true);
     assert.match(sel.reason, /has no independent code recheck/);
+  });
+
+  test('an accepted code finding stays selected until a later code recheck records coverage for it, resolved or not (DH-884)', () => {
+    const { project: p } = fixtures.ready();
+    const first = codeAt(p, [{ id: 'F1', severity: 'blocker', text: 'breaks' }, { id: 'F2', severity: 'blocker', text: 'still loose' }]);
+    const review = history(p).filter((r) => r.type === 'review').at(-1).receipt;
+    adjudicate(p, 'code', review, 'F1');
+    adjudicate(p, 'code', review, 'F2');
+    const listed = () => target(p, 'code').findings.map((f) => f.finding);
+    const recheck = (name, head, coverage) => task(p, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(tmp(), `${name}.json`, { subject: 'code', head, findings: [], ...(coverage && { coverage }) })], { as: 'claude:reviewer' });
+    assert.deepEqual(listed(), ['F1', 'F2']);
+    // The recheck at the finding's own head records no coverage: this is the stranded shape of a ledger written before
+    // DH-884, and the selection is computed from the receipts, so both findings are listed again.
+    recheck('same', first);
+    assert.deepEqual(listed(), ['F1', 'F2']);
+    // A later recheck consumes only the findings it holds coverage for.
+    const second = commitOnTaskBranch(p, 'DH-1', 'src/y.txt');
+    recheck('none', second);
+    assert.deepEqual(listed(), ['F1', 'F2']);
+    recheck('resolved', second, [{ receipt: review, finding: 'F1', result: 'resolved' }]);
+    assert.deepEqual(listed(), ['F2']);
+    // An unresolved result is coverage too, so the finding is no longer selected; it stays owed, a resolved one does not.
+    const third = commitOnTaskBranch(p, 'DH-1', 'src/z.txt');
+    recheck('unresolved', third, [{ receipt: review, finding: 'F2', result: 'unresolved' }]);
+    assert.deepEqual(listed(), []);
+    assert.deepEqual(status(p).open.owed.map((f) => f.finding), ['F2']);
   });
 });
 

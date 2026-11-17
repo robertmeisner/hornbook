@@ -86,6 +86,8 @@ Delivery guidance uses a concise `hb-delivery` router: read its direct situation
 
 After a failed unpublished batch check, `hb lane split <task>...` excludes the named tasks for a later lane; no names keeps the first half, rounded up. A failed one-task lane needs repair and `hb lane check` again, or `hb lane drop` then `hb lane prep <task>` to rebuild it. A dropped lane candidate's accepted finding stays owed to its task: it keeps blocking the task's integration check and acceptance, and `hb deliver` stops at VERIFY naming the repair run, until an independent resolved recheck at a task-branch head that descends from the reviewed head closes it ([Weighing findings](docs/guide.md#weighing-findings)).
 
+An accepted code finding stays listed by `hb task recheck-target <id> --subject code` until a later code recheck records coverage for it, and a repair made only in the task record is verified by an independent code recheck at the finding's own head whose coverage names a receipt of the task by path and sha256, recorded after the accepting adjudication, with no commit ([Weighing findings](docs/guide.md#weighing-findings)).
+
 Grooming requires the task's PO; an unnamed owner alone does not block it. Missing-PO advice uses the assigned PO's per-task save route without changing future-task defaults; owner onboarding and acceptance authority remain separate. See [task role recovery](docs/guide.md#a-task-from-idea-to-done).
 
 An older-project refusal names local installed guidance to read before updating; `hb guide` can be gated there. After activation use `hb start`, `hb changes`, `hb guide` and the selected role paths, reading selected files in full and following applicable router references.

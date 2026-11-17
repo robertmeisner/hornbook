@@ -162,6 +162,6 @@ export function stallWatch({ file, dir, folders = [], quietMs = QUIET_MS, maxDum
 export function armStallDump(fileUrl, { folders = [], quietMs, dir } = {}) {
   const watch = stallWatch({ file: fileURLToPath(fileUrl), dir: dir ?? stallFolder(process.env, os.homedir()), folders, quietMs });
   watch.start('(before the first case)');
-  beforeEach((t) => watch.start(t.name));
+  beforeEach((t) => watch.start(t?.name ?? '(unnamed case)'));
   return watch;
 }

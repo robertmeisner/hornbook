@@ -98,13 +98,13 @@ export function argumentProblem(args) {
 
 // A model step of a workflow run does not run the whole suite itself: its prompt says so, and the workflow's gate runs
 // the suite once after the step, in a shared full-check slot (DH-700). Such a run is recognised narrowly: Claude Code's and
-// Archon's node markers, a working folder inside an Archon run worktree, and no gate or host-check supervisor among the
-// ancestor commands. A gate, hb, a person and CI run as before; HB_ALLOW_FULL_SUITE=1 runs it anyway, and a run that
-// names up to MAX_NAMED test files is not the whole suite (DH-364).
-export function agentOwnRun({ env, cwd, ancestors, files = [] }) {
+// Archon's node markers, and no gate or host-check supervisor among the ancestor commands, in any working folder (a step
+// may check out its own copy elsewhere, DH-902). A gate, hb, a person and CI run as before; HB_ALLOW_FULL_SUITE=1 runs it
+// anyway, and a run that names up to MAX_NAMED test files is not the whole suite (DH-364). A wrapper a test starts inside
+// the suite carries HB_TEST_IN_SUITE (set by isolatedEnv) and runs: neither its folder nor its ancestors tell it apart.
+export function agentOwnRun({ env, ancestors, files = [] }) {
   if (files.length > 0 && files.length <= MAX_NAMED) return false;
-  if (!env.CLAUDECODE || !env.ARCHON_NODE_EXECUTION || env.HB_ALLOW_FULL_SUITE) return false;
-  if (!/[\\/]\.archon[\\/]workspaces[\\/].*[\\/]worktrees[\\/]/.test(cwd)) return false;
+  if (!env.CLAUDECODE || !env.ARCHON_NODE_EXECUTION || env.HB_ALLOW_FULL_SUITE || env.HB_TEST_IN_SUITE) return false;
   return ancestors !== null && !ancestors.some((c) => /gate\.mjs|heavy-check-run\.mjs/.test(c));
 }
 
@@ -180,6 +180,8 @@ export function isolatedEnv(env, dir) {
     // No test may start the background release check; a test of it clears this in its own process (DH-177).
     HB_NO_UPDATE_CHECK: '1',
     HB_TEST_TMP: path.dirname(dir), HB_TEST_REAL_HOME: env.HB_TEST_REAL_HOME || realHome(),
+    // Marks a test process, so a wrapper a test starts is not taken for a model step's own run (agentOwnRun).
+    HB_TEST_IN_SUITE: '1',
     HB_TEST_SOURCE_STORE: env.HB_TEST_SOURCE_STORE ?? storeDir(env),
   };
 }
@@ -194,7 +196,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const quick = args[0] === QUICK_OPTION;
   const files = quick ? QUICK : args;
   const problem = argumentProblem(args);
-  if (problem || agentOwnRun({ env: process.env, cwd: process.cwd(), ancestors: ancestorCommands(), files })) {
+  if (problem || agentOwnRun({ env: process.env, ancestors: ancestorCommands(), files })) {
     console.error(problem ?? REFUSAL);
     process.exit(2);
   }

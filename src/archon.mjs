@@ -20,7 +20,7 @@ import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, r
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
 import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, settleLaunch } from './integrate.mjs';
-import { installTool, toolDownload, toolInstalled, toolPath, toolSize } from './tools.mjs';
+import { installTool, pinnedRtk, toolDownload, toolInstalled, toolPath, toolSize } from './tools.mjs';
 import { agentCliProblem, stepEnv } from './node-env.mjs';
 import { exists, git, hashFile, readJson, run, writeJson, writeJsonAtomic } from './util.mjs';
 import { showState, STATE_DIRS, statePath, stateRel } from './names.mjs';
@@ -1453,7 +1453,7 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
       baseline, release: readActive(project).release ?? null,
       messageHash: createHash('sha256').update(launchMessage).digest('hex') };
   }
-  const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: stepEnv(runChildEnv(env, origin, pre.integration)), gitConfig,
+  const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: stepEnv(runChildEnv(env, origin, pre.integration), { rtk: pinnedRtk(release) }), gitConfig,
     limits, dayBefore, where, before, ledgerBefore: ledgerTip(project), deliveryLaunch, warnings: [...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...estimateLines],
     claudeConfig: claude.config };
   // Both foreground and detached launchers use this preparation. Persist before
@@ -1781,7 +1781,7 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   return {
     mode, runId, actor, originalActor: proof.actor, task, message, messageText, workingPath, branch,
     proof, adoptProof, artifacts, detail, release: current.id, bin, plain, env, claudeConfig: claude.config, claudeLine: claude.line,
-    envForRun: stepEnv(runChildEnv(env, origin, integration)), gitConfig: harnessGitConfig(process.env),
+    envForRun: stepEnv(runChildEnv(env, origin, integration), { rtk: pinnedRtk(release) }), gitConfig: harnessGitConfig(process.env),
     limits, dayBefore, ledgerBefore: ledgerTip(project),
     before: {
       status: detail.status, completedAt: detail.completed_at ?? null, startedAt: detail.started_at ?? null,

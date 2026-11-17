@@ -257,7 +257,7 @@ test('AC 7: the Claude and Codex trust and RTK hook steps name their doctor outp
   assert.deepEqual(ids(codex), ['codex-trust']);
   assert.equal(codex.nextSteps[0].actor, 'person');
   assert.ok(codex.nextSteps[0].step.includes('/hooks'));
-  assert.ok(codex.nextSteps[0].check.includes('codex: config block'));
+  assert.ok(codex.nextSteps[0].check.includes('hb doctor no longer lists codex-trust'));
 
   const codexHook = report(world(codexRelease({ components: rtkComponents, tools: { rtk: rtkTool } })), probe());
   assert.deepEqual(ids(codexHook), ['codex-rtk-hook']);

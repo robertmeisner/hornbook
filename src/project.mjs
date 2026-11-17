@@ -294,6 +294,8 @@ const SKIP_ADVICE = new Map([
   [RTK_SKIP, 'Run hb tools, then hb sync.'],
 ]);
 export const skipAdvice = (skip) => SKIP_ADVICE.get(skip);
+// The two skips that leave the policy block out of .codex/config.toml (doctor's rules by context says so).
+export const isConfigBlockSkip = (skip) => skip === SKIP_DEV_INSTRUCTIONS || skip === SKIP_CONFIG_TRACKED;
 
 export function liveSkips(project, release, local = readLocal(project)) {
   const live = new Set();

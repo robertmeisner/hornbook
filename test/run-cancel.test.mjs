@@ -480,7 +480,7 @@ test('a normal launch returns while the run continues and cancellation by ID sto
 
 test('cancellation refuses a stale supervisor identity without signalling its reused PID', () => {
   const journal = path.join(p, '.harness/runs.jsonl');
-  fs.writeFileSync(journal, JSON.stringify({ launch: 'old', run: UUID, host: os.hostname(), token: 'a'.repeat(24), log: 'old' }) + '\n');
+  fs.writeFileSync(journal, JSON.stringify({ launch: 'old', run: UUID, host: os.hostname(), token: randomBytes(12).toString('hex'), log: 'old' }) + '\n');
   const cancelled = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--cancel', UUID, '--project', p], { env: process.env, windowsHide: true, timeout: 120000 });
   assert.notEqual(cancelled.status, 0);
   assert.match(String(cancelled.stderr), /cannot confirm supervisor cancellation/);

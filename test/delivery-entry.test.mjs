@@ -670,8 +670,11 @@ const holder = (overrides = {}) => ({ host: os.hostname(), pid: DEAD_PID, starte
 
 const BOOT = '11111111-1111-1111-1111-111111111111';
 const NS = 'pid:[4026531836]';
-const ownProof = (over = {}) => ({ platform: 'linux', state: 'live', identity: `linux:${BOOT}:200`, pidNamespace: NS, ...over });
-const provenHolder = (over = {}) => holder({ identityVersion: 1, identity: `linux:${BOOT}:100`, pidNamespace: NS, ...over });
+const TIME_NS = 'time:[4026531834]';
+const ownProof = (over = {}) => ({ platform: 'linux', state: 'live', identity: `linux:${BOOT}:200`, pidNamespace: NS, timeNamespace: TIME_NS, ...over });
+const provenHolder = (over = {}) => holder({ identityVersion: 1, identity: `linux:${BOOT}:100`, pidNamespace: NS, timeNamespace: TIME_NS, ...over });
+// This process's real namespace labels, as the real reader records them; a kernel without time namespaces has no link.
+const realLink = (name) => { try { return fs.readlinkSync(`/proc/self/ns/${name}`); } catch { return name === 'time' ? 'none' : null; } };
 const safeAdvice = (result) => {
   assert.match(result.nextAction, /inspect .*hb task status .*preserve .*coordinator.*retry/);
   assert.doesNotMatch(`${result.reason} ${result.nextAction}`, /end it yourself|remove .*by hand|\brm\s|\bkill\s/i);
@@ -712,7 +715,7 @@ for (const kind of ['project', 'task']) {
     try {
       const f = fixture();
       const [, boot] = processStart(process.pid).split(':');
-      const { file } = lockAt(f, provenHolder({ pid: child.pid, identity: `linux:${boot}:1`, pidNamespace: real('/proc/self/ns/pid') }), kind);
+      const { file } = lockAt(f, provenHolder({ pid: child.pid, identity: `linux:${boot}:1`, pidNamespace: real('/proc/self/ns/pid'), timeNamespace: realLink('time') }), kind);
       fs.readlinkSync = (target, ...rest) => {
         if (String(target) === `/proc/${child.pid}/ns/pid`) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
         return real.call(fs, target, ...rest);
@@ -750,6 +753,27 @@ for (const kind of ['project', 'task']) {
       assert.deepEqual(f.calls, ['harness-task']);
     }
   });
+  // The kernel has no time namespaces on both sides: there is no boot-time offset, so the rest of the proof decides.
+  test(`${kind} lock recovers when neither side has a time namespace`, async () => {
+    for (const live of [ownProof({ timeNamespace: 'none', state: 'dead' }), ownProof({ timeNamespace: 'none' })]) {
+      const f = fixture();
+      const { file } = lockAt(f, provenHolder({ timeNamespace: 'none' }), kind);
+      const result = await deliver(f.project, 'DH-1', 'codex:worker', { ...f.deps, readLockProcess: (pid) => pid === process.pid ? ownProof({ timeNamespace: 'none' }) : live });
+      assert.equal(result.outcome, 'admission-required');
+      assert.equal(fs.existsSync(file), false);
+      assert.deepEqual(f.calls, ['harness-task']);
+    }
+  });
+  test(`${kind} lock keeps a live legacy holder, which cannot be told from a reused PID`, async () => {
+    const f = fixture();
+    const { file, text } = lockAt(f, holder({ pid: process.pid }), kind);
+    const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+    assert.equal(result.outcome, 'blocked');
+    assert.match(result.reason, new RegExp(`held by process ${process.pid} on .* for task DH-9; inspect it with hb task status DH-9 --json`));
+    safeAdvice(result);
+    assert.equal(fs.readFileSync(file, 'utf8'), text);
+    assert.deepEqual(f.calls, []);
+  });
   test(`${kind} lock preserves matching, partial, foreign and inconclusive proof`, async () => {
     const cases = [
       [provenHolder({ identity: null }), ownProof({ state: 'dead' })],
@@ -758,6 +782,14 @@ for (const kind of ['project', 'task']) {
       [provenHolder({ identityVersion: 2 }), ownProof({ state: 'dead' })],
       [provenHolder({ identityVersion: undefined }), ownProof({ state: 'dead' })],
       [provenHolder({ pidNamespace: 'pid:[999]' }), ownProof({ state: 'dead' })],
+      // The time namespace is part of the proof: missing, malformed or different never recovers, dead or alive.
+      [provenHolder({ timeNamespace: undefined }), ownProof({ state: 'dead' })],
+      [provenHolder({ timeNamespace: null }), ownProof({ state: 'dead' })],
+      [provenHolder({ timeNamespace: 'time:[0]' }), ownProof({ state: 'dead' })],
+      [provenHolder({ timeNamespace: 'time:[4026532374]' }), ownProof({ state: 'dead' })],
+      [provenHolder({ timeNamespace: 'none' }), ownProof({ state: 'dead' })],
+      [provenHolder({ timeNamespace: 'time:[4026532374]' }), ownProof()],
+      [provenHolder({ timeNamespace: undefined }), ownProof()],
       [provenHolder({ identity: 'linux:22222222-2222-2222-2222-222222222222:100' }), ownProof({ state: 'dead' })],
       [provenHolder({ host: 'another-host' }), ownProof({ state: 'dead' })],
       [provenHolder(), ownProof({ state: 'unknown' })],
@@ -836,12 +868,13 @@ test('new delivery records keep kernel proof separate from the informational tim
       assert.equal(record.identityVersion, 1);
       assert.equal(record.identity, processStart(process.pid));
       assert.equal(record.pidNamespace, fs.readlinkSync('/proc/self/ns/pid'));
+      assert.equal(record.timeNamespace, realLink('time'));
       assert.notEqual(record.started, record.identity);
     } else assert.equal(record.identityVersion, undefined);
   }
 });
 test('unreadable own Linux proof refuses before publishing either lock', async () => {
-  for (const proof of [ownProof({ identity: null }), ownProof({ pidNamespace: null }), ownProof({ identity: 'not-kernel-proof' }), ownProof({ pidNamespace: 'pid:[0]' }), ownProof({ state: 'unknown' })]) {
+  for (const proof of [ownProof({ identity: null }), ownProof({ pidNamespace: null }), ownProof({ identity: 'not-kernel-proof' }), ownProof({ pidNamespace: 'pid:[0]' }), ownProof({ timeNamespace: null }), ownProof({ timeNamespace: undefined }), ownProof({ timeNamespace: 'time:[0]' }), ownProof({ state: 'unknown' })]) {
     const f = fixture();
     const result = await deliver(f.project, 'DH-1', 'codex:worker', { ...f.deps, readLockProcess: () => proof });
     assert.equal(result.outcome, 'blocked');
@@ -849,6 +882,56 @@ test('unreadable own Linux proof refuses before publishing either lock', async (
     assert.equal(fs.existsSync(path.join(f.project, '.git/hb/delivery.lock')), false);
     assert.equal(fs.existsSync(path.join(f.project, '.git/hb/delivery-DH-1.lock')), false);
     assert.deepEqual(f.calls, []);
+  }
+});
+// Another PID namespace's /proc numbers processes differently from this process's kill(): a PID read there could name a
+// process that is not the holder, so a reader whose /proc is not its own namespace's view proves nothing.
+test('a reader whose /proc is not its own PID namespace view refuses before publishing either lock', { skip: process.platform !== 'linux' }, async () => {
+  const real = fs.readFileSync;
+  try {
+    for (const status of [`NStgid:\t${process.pid}\t${process.pid}\n`, `NStgid:\t4242\t${process.pid}\n`, `NStgid:\t${process.pid + 1}\n`, 'NStgid:\n', 'Name:\tnode\n']) {
+      fs.readFileSync = (target, ...rest) => String(target) === '/proc/self/status' ? status : real.call(fs, target, ...rest);
+      const f = fixture();
+      const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+      assert.equal(result.outcome, 'blocked', status);
+      assert.match(result.reason, /cannot establish its own process identity and namespaces/);
+      safeAdvice(result);
+      assert.equal(fs.existsSync(path.join(f.project, '.git/hb/delivery.lock')), false);
+      assert.equal(fs.existsSync(path.join(f.project, '.git/hb/delivery-DH-1.lock')), false);
+      assert.deepEqual(f.calls, []);
+    }
+  } finally { fs.readFileSync = real; }
+});
+
+// A holder in its own time namespace counts start ticks with a boot-time offset, so from outside its identity reads
+// differently and a delivery that is still running looks like a replaced process (reproduced with unshare -T --boottime).
+const timeNamespaces = process.platform === 'linux' && spawnSync('unshare', ['-Urf', '-T', 'true'], { stdio: 'ignore', timeout: 10_000 }).status === 0;
+test('both locks keep a live delivery that runs in another time namespace', { skip: !timeNamespaces }, async () => {
+  const script = `import fs from 'node:fs';
+import { processStart } from ${JSON.stringify(new URL('../src/retrospect.mjs', import.meta.url).href)};
+console.log(JSON.stringify({ pid: process.pid, identity: processStart(process.pid), time: fs.readlinkSync('/proc/self/ns/time') }));
+process.stdin.resume().on('end', () => process.exit());
+setTimeout(() => process.exit(), 30000);`; // owned and bounded: ends when its stdin closes or after 30 seconds
+  const child = spawn('unshare', ['-Urf', '-T', '--boottime', '1000000', process.execPath, '--input-type=module', '-e', script], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+  const exited = new Promise((resolve) => child.once('exit', resolve));
+  try {
+    const held = JSON.parse(await new Promise((resolve) => child.stdout.once('data', resolve)));
+    assert.notEqual(held.time, realLink('time'));
+    assert.notEqual(processStart(held.pid), held.identity, 'from outside the same process reads another identity');
+    for (const kind of ['project', 'task']) {
+      const f = fixture();
+      const { file, text } = lockAt(f, provenHolder({ pid: held.pid, identity: held.identity, pidNamespace: realLink('pid'), timeNamespace: held.time }), kind);
+      const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+      assert.equal(result.outcome, 'blocked');
+      assert.match(result.reason, /another boot, PID namespace or time namespace/);
+      safeAdvice(result);
+      assert.equal(fs.readFileSync(file, 'utf8'), text);
+      assert.deepEqual(f.calls, []);
+    }
+    assert.doesNotThrow(() => process.kill(held.pid, 0), 'the delivery was not signalled');
+  } finally {
+    child.stdin.end();
+    await exited;
   }
 });
 
@@ -1252,7 +1335,7 @@ test('a CLI lock refusal exits nonzero and its last line names the stop and the 
 test('a CLI refusal for a running delivery exits nonzero and its last line says to wait or inspect', { skip: process.platform !== 'linux' }, () => {
   const f = cliDeliveryProject();
   // This test process is the live, owned holder whose recorded identity the CLI child reads back from /proc.
-  lockAt(f, provenHolder({ pid: process.pid, identity: processStart(process.pid), pidNamespace: fs.readlinkSync('/proc/self/ns/pid') }));
+  lockAt(f, provenHolder({ pid: process.pid, identity: processStart(process.pid), pidNamespace: fs.readlinkSync('/proc/self/ns/pid'), timeNamespace: realLink('time') }));
   const result = runCli(f, ['deliver', 'DH-1', '--as', 'codex:worker']);
   assert.equal(result.status, 1, result.stderr);
   assert.equal(JSON.parse(result.stdout).outcome, 'blocked');

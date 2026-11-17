@@ -3,6 +3,7 @@
 // the machine and the installed workflow files and passes the facts in, so the answer is the same in a test and in doctor.
 import { NODE_CORE_MARK } from './build.mjs';
 import { parseNodes } from './models.mjs';
+import { pinnedRtk } from './tools.mjs';
 
 // The Archon version whose Codex provider was read to see that it prepends `systemPrompt` to the turn input (DH-8, DH-93):
 // a static reading of the provider, not a run, and not re-checked on the pinned 0.14.0 (docs/evidence.md).
@@ -69,11 +70,11 @@ const NODE_RULES = {
   ponytail: { state: 'advisory', has: (n, byId) => holds(n, byId, (x) => x.ponytail), what: "Ponytail's rules (the # Ponytail heading) in the prompt (its hooks are not checked in steps)" },
 };
 
-const RTK_PATH = "the hook runs the rtk on the PATH the run inherits; hb puts only hb on a step's PATH (src/node-env.mjs)";
+const RTK_STEP = 'hb-rtk, the pinned RTK, is on the step PATH (src/node-env.mjs), and the policy tells a step to put it in front of programs';
 const GUARD_CODEX = 'the guard is a Claude Code plugin';
 
-// The Codex-step cells that no workflow file can change: the guards are Claude Code plugins, and a step cannot get a trusted hook.
-const codexFixed = (rule) => (rule === 'rtk' ? cell('absent', 'Codex hooks need per-hash trust that Archon cannot grant to a step') : rule.endsWith('-guard') ? cell('absent', GUARD_CODEX) : null);
+// The Codex-step cells that no workflow file can change: the guards are Claude Code plugins.
+const codexFixed = (rule) => (rule.endsWith('-guard') ? cell('absent', GUARD_CODEX) : null);
 
 function stepCell(rule, provider, f, nodes) {
   const label = provider === 'claude' ? 'Claude' : 'Codex';
@@ -82,12 +83,6 @@ function stepCell(rule, provider, f, nodes) {
   const mine = nodes.filter((n) => n.provider === provider);
   if (!mine.length) return cell('absent', `no ${label} AI node in the installed workflow files`);
   if (fixed) return fixed;
-  if (rule === 'rtk') {
-    const seen = f.rtkExercised;
-    return seen?.value === 'yes'
-      ? cell('enforced', `a passed run's step shows a command the hook rewrote; ${RTK_PATH}`)
-      : cell('unmeasured', `no passed run shows a rewrite${seen?.reason ? ` (${seen.reason})` : ''}; ${RTK_PATH}`);
-  }
   const pinned = f.release?.tools?.archon?.version;
   if (provider === 'codex' && rule === 'policy' && pinned !== CODEX_SYSTEM_PROMPT_OBSERVED) {
     return cell('unmeasured', `Archon's Codex provider was read to prepend systemPrompt in ${CODEX_SYSTEM_PROMPT_OBSERVED}; the release pins ${pinned ?? 'no Archon version'}, which was not re-checked`);
@@ -98,6 +93,20 @@ function stepCell(rule, provider, f, nodes) {
   if (!without.length) return cell(state, `every ${label} AI node (${mine.length}) has ${what}`);
   if (without.length === mine.length) return cell('absent', `no ${label} AI node (${mine.length}) has ${what}`);
   return cell('partial', `${mine.length - without.length} of ${mine.length} ${label} AI nodes have ${what}`, without);
+}
+
+// The RTK of a step is the pinned one on its PATH as hb-rtk, which the policy's instruction asks the step to use: absent
+// when the release pins no enabled RTK or the pinned file is not installed, else the policy cell's state for the provider,
+// and enforced on a Claude step where a passed run shows a command the user's hook rewrote.
+function rtkStepCell(provider, f, nodes) {
+  const rtk = pinnedRtk(f.release);
+  if (!rtk) return cell('absent', 'the release pins no enabled RTK, so hb-rtk is not on the step PATH');
+  if (!f.rtkInstalled) return cell('absent', `the pinned rtk ${rtk.version} is not installed (hb tools), so hb-rtk is not on the step PATH`);
+  if (provider === 'claude' && f.rtkExercised?.value === 'yes' && nodes?.some((n) => n.provider === 'claude')) {
+    return cell('enforced', `a passed run's step shows a command the hook rewrote; ${RTK_STEP}`);
+  }
+  const policy = stepCell('policy', provider, f, nodes);
+  return cell(policy.state, `${RTK_STEP}; policy: ${policy.reason}`, policy.without);
 }
 
 // A Claude Code plugin in the session of the Claude config folder in use; "loaded" is listed, enabled and free of errors.
@@ -142,10 +151,12 @@ function rtkCodex(f) {
 // files, null when none was read), plugins (claude plugin list rows, null when unreadable), claudeError (an unusable Claude
 // config folder), claudeRtk (null, { unreadable: true } or the hook), codexEntries (local.json entries), codexTrusted (true,
 // false, or null when the Codex config file exists but cannot be read), codexHook (codexHookStatus), blockSkips (live skips
-// of the config block) and rtkExercised (evidence.mjs).
+// of the config block), rtkInstalled (the release's pinned RTK file is on this machine) and rtkExercised (evidence.mjs).
 export function ruleContexts(f) {
   const nodes = f.workflows ? Object.entries(f.workflows).flatMap(([name, text]) => aiNodes(name, text)) : null;
-  const step = (rule) => ({ claudeStep: stepCell(rule, 'claude', f, nodes), codexStep: stepCell(rule, 'codex', f, nodes) });
+  const step = (rule) => (rule === 'rtk'
+    ? { claudeStep: rtkStepCell('claude', f, nodes), codexStep: rtkStepCell('codex', f, nodes) }
+    : { claudeStep: stepCell(rule, 'claude', f, nodes), codexStep: stepCell(rule, 'codex', f, nodes) });
   const ponytailCodex = Object.values(f.release?.skills ?? {}).some((s) => s.component === 'ponytail' && s.surfaces?.includes('codex'));
   return [
     { rule: 'policy', claudeSession: claudePlugin(f, 'hb-core', 'advisory', 'the hb-core session hook adds the policy text, which a model may ignore'), codexSession: codexPolicy(f), ...step('policy') },

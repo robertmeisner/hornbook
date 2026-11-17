@@ -23,11 +23,12 @@ const bash = (id) => `  - id: ${id}\n    bash: |\n      true\n`;
 
 const plugin = (name, over = {}) => ({ id: `${name}@skills-dir`, enabled: true, ...over });
 const ALL_PLUGINS = ['hb-core', 'read-guard', 'ponytail', 'shell-guard'].map((n) => plugin(n));
-const release = (over = {}) => ({ agents: ['claude', 'codex'], skills: {}, tools: { archon: { version: CODEX_SYSTEM_PROMPT_OBSERVED } }, ...over });
+const RTK = { version: '1.1.0' };
+const release = (over = {}) => ({ agents: ['claude', 'codex'], skills: {}, tools: { archon: { version: CODEX_SYSTEM_PROMPT_OBSERVED }, rtk: RTK }, ...over });
 // Facts where every session cell is measured and enforcing; a case overrides what it tests.
 const facts = (over = {}) => ({
   release: release(), workflows: { demo: file([node('a', [GUARD, POLICY])]) }, plugins: ALL_PLUGINS, claudeRtk: { exe: 'rtk' },
-  codexEntries: [{ kind: 'toml-block' }], codexTrusted: true, codexHook: 'project hook (trusted)', blockSkips: [], rtkExercised: { value: 'yes' }, ...over,
+  codexEntries: [{ kind: 'toml-block' }], codexTrusted: true, codexHook: 'project hook (trusted)', blockSkips: [], rtkExercised: { value: 'yes' }, rtkInstalled: true, ...over,
 });
 const row = (rule, over) => ruleContexts(facts(over)).find((r) => r.rule === rule);
 
@@ -135,18 +136,17 @@ test('Ponytail in steps: the inlined rules heading in a prompt counts, a mention
 
 test('step cells: no AI node of the provider is absent, then the version gate, then the node rule', () => {
   const claudeOnly = { demo: file([node('a', [GUARD, POLICY])]) };
-  for (const r of ruleContexts(facts({ workflows: claudeOnly, release: release({ tools: { archon: { version: '0.14.0' } } }) }))) {
+  for (const r of ruleContexts(facts({ workflows: claudeOnly, release: release({ tools: { archon: { version: '0.14.0' }, rtk: RTK } }) }))) {
     assert.equal(r.codexStep.state, 'absent', r.rule);
     assert.match(r.codexStep.reason, /no Codex AI node/, r.rule);
   }
   assert.match(row('rtk', { workflows: { demo: file([bash('a')]) } }).claudeStep.reason, /no Claude AI node/);
   // Nothing was read from the installed folder: every Claude-step cell is unmeasured, and so are the Codex-step cells that
-  // depend on the files. The Codex-step guards and RTK are absent whatever the files hold.
+  // depend on the files, RTK included (it follows the policy cell). The Codex-step guards are absent whatever the files hold.
   const unread = ruleContexts(facts({ workflows: null }));
   for (const r of unread) assert.equal(r.claudeStep.state, 'unmeasured', r.rule);
-  assert.deepEqual(unread.map((r) => r.codexStep.state), ['unmeasured', 'absent', 'unmeasured', 'absent', 'absent']);
+  assert.deepEqual(unread.map((r) => r.codexStep.state), ['unmeasured', 'absent', 'unmeasured', 'absent', 'unmeasured']);
   assert.equal(unread[1].codexStep.reason, 'the guard is a Claude Code plugin');
-  assert.match(unread[4].codexStep.reason, /per-hash trust/);
 });
 
 test('AC 5: the Codex-step policy cell is advisory on the observed Archon version and unmeasured on any other', () => {
@@ -163,14 +163,37 @@ test('AC 5: the Codex-step policy cell is advisory on the observed Archon versio
   assert.deepEqual([some.state, some.without], ['partial', ['demo.b']]);
   // The guards are Claude Code plugins even where a Codex node exists.
   assert.deepEqual(['read-guard', 'shell-guard'].map((r) => row(r, { workflows }).codexStep.state), ['absent', 'absent']);
-  assert.match(row('rtk', { workflows }).codexStep.reason, /per-hash trust/);
 });
 
-test('RTK in a Claude step: enforced only when a passed run shows a rewrite, and the reason names the inherited PATH', () => {
-  assert.equal(row('rtk').claudeStep.state, 'enforced');
-  const none = row('rtk', { rtkExercised: { value: 'no', reason: 'no rewrite' } }).claudeStep;
-  assert.equal(none.state, 'unmeasured');
-  assert.match(none.reason, /no rewrite.*PATH the run inherits.*hb puts only hb on a step's PATH/);
+test('RTK in a step: absent without an enabled, installed pin, else the policy cell, enforced on Claude when a run shows a rewrite', () => {
+  const cells = (over) => ['claudeStep', 'codexStep'].map((k) => row('rtk', over)[k]);
+  const codexNodes = { demo: file([node('a', [POLICY])], 'codex') };
+  // A passed run that shows a rewrite: enforced on a Claude step, and its reason names hb-rtk on the step PATH.
+  const [claude] = cells();
+  assert.equal(claude.state, 'enforced');
+  assert.match(claude.reason, /hb-rtk.*step PATH/);
+  // No rewrite shown: the state of the policy row's cell for the same provider.
+  const seen = { rtkExercised: { value: 'no', reason: 'no rewrite' } };
+  for (const over of [seen, { workflows: { demo: file([node('a')]) }, ...seen }, { workflows: { demo: file([node('a', [POLICY]), node('b')]) }, ...seen }, { workflows: null }]) {
+    assert.equal(row('rtk', over).claudeStep.state, row('policy', over).claudeStep.state);
+    assert.equal(row('rtk', over).claudeStep.without?.join(), row('policy', over).claudeStep.without?.join());
+  }
+  assert.deepEqual([row('rtk', seen).claudeStep.state, row('rtk', { workflows: null }).claudeStep.state], ['advisory', 'unmeasured']);
+  // Codex: the policy row's Codex-step cell, which is unmeasured on an Archon version not re-checked, whatever the hook did.
+  const at = (version) => row('rtk', { workflows: codexNodes, release: release({ tools: { archon: { version }, rtk: RTK } }) }).codexStep;
+  assert.deepEqual([at(CODEX_SYSTEM_PROMPT_OBSERVED).state, at('0.14.0').state], ['advisory', 'unmeasured']);
+  assert.match(at(CODEX_SYSTEM_PROMPT_OBSERVED).reason, /hb-rtk.*step PATH/);
+  // Without a pin that is enabled and installed there is no hb-rtk: absent in both providers, and no reason says hb puts only hb on the PATH.
+  const noPin = { release: release({ tools: { archon: { version: CODEX_SYSTEM_PROMPT_OBSERVED } } }) };
+  const disabled = { release: release({ components: { rtk: { kind: 'tool', enabled: false } } }) };
+  for (const over of [noPin, disabled, { rtkInstalled: false }, { workflows: codexNodes, rtkInstalled: false }]) {
+    for (const cell of cells(over)) {
+      assert.equal(cell.state, 'absent', JSON.stringify(over));
+      assert.match(cell.reason, /hb-rtk/);
+    }
+  }
+  assert.match(cells({ rtkInstalled: false })[0].reason, /1\.1\.0 is not installed.*hb tools/);
+  for (const cell of [...cells(), ...cells(seen), ...cells(noPin)]) assert.doesNotMatch(cell.reason, /only hb/);
 });
 
 test('AC 3: Claude-session cells follow the plugin list: loaded, unlisted, disabled, errored, unreadable', () => {
@@ -260,9 +283,8 @@ const doctorRelease = () => ({
   id: 'fixture-1.0.0', components: { policy: { kind: 'policy', enabled: true, version: '1' } }, plugins: [], skills: {}, tools: {}, agents: ['claude', 'codex'],
   archon: { provider: 'claude', providers: ['claude', 'codex'], models: { 'harness-task': { implement: pick('codex') } } },
 });
-function scratch() {
+function scratch(rel = doctorRelease()) {
   const dir = path.join(DIR, `project-${++n}`);
-  const rel = doctorRelease();
   writeJson(path.join(dir, '.harness/active.json'), { release: rel.id });
   writeJson(path.join(dir, `.harness/releases/${rel.id}/release.json`), rel);
   writeFile(path.join(dir, '.archon/workflows/harness/harness-task/harness-task.yaml'), file([loop('implement', ['provider: codex'], 'follow .shared/policy.md'), node('review-r1', ['provider: claude', POLICY, GUARD])]));
@@ -401,4 +423,17 @@ test('a missing Codex folder or a file in its place is plain "not trusted", not 
   assert.equal(trustAt(home), false);
   writeFile(path.join(home, '.codex'), 'not a folder');
   assert.equal(trustAt(home), false);
+});
+
+test('DH-778: doctor gives the rtk step cells the pin and whether its file is installed, and the printed rows name hb-rtk', () => {
+  const pinned = { ...doctorRelease(), components: { rtk: { kind: 'tool', enabled: true, version: '1.1.0' } }, tools: { rtk: { version: '1.1.0', bin: {} } } };
+  const rtkRow = (r) => r.contexts.find((x) => x.rule === 'rtk');
+  const installed = report(scratch(pinned), { toolInstalled: () => true });
+  assert.deepEqual([rtkRow(installed).claudeStep.state, rtkRow(installed).codexStep.state], ['advisory', 'unmeasured']);
+  assert.match(printed(installed), /^ {2}rtk +claude step +advisory: hb-rtk, the pinned RTK, is on the step PATH/m);
+  const missing = report(scratch(pinned), { toolInstalled: () => false });
+  assert.deepEqual([rtkRow(missing).claudeStep.state, rtkRow(missing).codexStep.state], ['absent', 'absent']);
+  assert.match(rtkRow(missing).codexStep.reason, /1\.1\.0 is not installed.*hb tools/);
+  const none = report(scratch(), { toolInstalled: () => true });
+  assert.match(rtkRow(none).claudeStep.reason, /pins no enabled RTK/);
 });

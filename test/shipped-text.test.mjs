@@ -69,11 +69,17 @@ test('the shipped policy and the hb-delivery SKILL.md name nothing of this repos
   const names = ['docs/guide.md', 'docs/costs.md', 'docs/testing.md', 'README', 'components/', 'src/', 'test/'];
   const policy = read(POLICY);
   absent(policy, names, POLICY);
-  // These two bullets are guarded as written: the documentation duty is project-neutral (DH-624) and RTK applies only where its hook is.
+  // These two bullets are guarded as written: the documentation duty is project-neutral (DH-624), and the RTK bullet keeps its
+  // first sentence (the hook still rewrites where it is active), its two sentences about a rejected or repeated command, and
+  // the DH-778 sentence for workflow steps: hb-rtk before programs, never before a builtin, commands as written without it.
   present(policy, [
     "- Documentation: a change people can see (a command, a behaviour, a default) updates the project's own user and operating documentation, as its own instructions name it, in the same change.",
     '- RTK: where the host hook is active, commands are rewritten automatically.',
+    'Use a plain command only when RTK rejects it before the command runs. Never repeat a command that may already have had side effects.',
+    'In a workflow step, put `hb-rtk` in front of the programs you run (`hb-rtk git status`), never in front of a shell builtin such as `cd`, and run commands as written where `hb-rtk` is not found.',
   ], POLICY);
+  const rtkBullet = policy.split('\n').find((l) => l.startsWith('- RTK:'));
+  assert.ok(!/\$|\{\{/.test(rtkBullet), 'the RTK bullet holds no dollar sign or double brace');
   absent(read(DELIVERY), ['dev-harness', 'docs/costs.md', 'components/workflows/'], DELIVERY);
 });
 

@@ -1855,7 +1855,8 @@ async function loadTask(outDir, args) {
   const id = String(args).trim().split(/\s+/)[0];
   if (!id) die('message must start with the task id');
   await fetchRefs('cannot fetch the ledger', '+refs/heads/hb/*:refs/remotes/origin/hb/*');
-  const res = spawnHidden(process.execPath, [statePath('.', 'bin/task.mjs'), 'show', id, '--ref', 'origin/hb/backlog', '--json'], { encoding: 'utf8' });
+  // --related adds the tasks the drafter must know about (DH-928); it prints nothing to stdout here.
+  const res = spawnHidden(process.execPath, [statePath('.', 'bin/task.mjs'), 'show', id, '--ref', 'origin/hb/backlog', '--json', '--related'], { encoding: 'utf8' });
   if (res.status !== 0) die(`cannot load ${id}: ${res.stderr.trim()}`);
   fs.writeFileSync(path.join(outDir, 'task.json'), res.stdout);
   const task = JSON.parse(res.stdout);

@@ -57,7 +57,9 @@ const QUICK_NAMES = [
   'jev-build', 'jev-evidence', 'model-set-sonnet', 'npm-test-script', 'outdated', 'policy-planted-instructions',
   'process-leaks-start-time', 'process-leaks', 'pump-confirm', 'pump', 'readme-start', 'review-contract', 'review-range',
   'run-builder', 'run-release', 'run-reused-skills', 'run-task-prefix', 'running-suites', 'runs-cache-share', 'runs-report',
-  'sessions', 'situation-skills', 'skill-text', 'snapshot', 'split-drafts-reach-steps', 'suggestions-split',
+  // DH-879's shipped-text regression reads six source files with fs and ran in 146 ms solo on 2026-11-17.
+  'sessions', 'shipped-text',
+  'situation-skills', 'skill-text', 'snapshot', 'split-drafts-reach-steps', 'suggestions-split',
   'suite-agent-guard', 'suite-files', 'test-concurrency', 'test-proof', 'test-timeout', 'tools-announce', 'validate',
   'wordmerge', 'workflow-routing',
 ];

@@ -25,7 +25,6 @@ const ROUTING_STRINGS = [
   '.shared',
   'hb task new',
   'hb task claim <id>',
-  'components/workflows/',
   'hb component add <id> workflows --local <dir>',
   'hb:default',
   'cannot be replaced',

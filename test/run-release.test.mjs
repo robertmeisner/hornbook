@@ -345,6 +345,7 @@ test('real final gate captures surfaces and the missing-worktree groom recorder 
   const w = world();
   const capture = captureGroom(w);
   assert.equal(capture.status, 0, capture.stderr);
+  assert.equal(capture.stderr, '');
   assert.match(capture.stdout, /^groom surface proof [0-9a-f]{64}\n$/);
   sh(w.p, 'worktree', 'remove', w.wt);
   const r = w.verify({ id: w.runId, workflow_name: 'harness-groom', metadata: groomArchive(w), nodes: [done, groomNode(w, capture.stdout.trim())] }, 'harness-groom');

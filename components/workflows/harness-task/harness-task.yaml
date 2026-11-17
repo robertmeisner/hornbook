@@ -44,7 +44,7 @@ nodes:
 
         Maintain $ARTIFACTS_DIR/progress.md across tries with completed work, next action and blockers. Commit checkpoints and continue until the source requirements are met or a coordinator decision blocks you. External, historical and operator-only verification belongs to delivery; report it as pending verification, not unfinished source. Do not assume an unknown source requirement is complete.
 
-        When a criterion or Definition of Done item asks for something to be recorded in the task's Implementation Notes (for example the reproduction attempts you made, or the commands you ran with their results), write it to `$ARTIFACTS_DIR/task-record.md`, because a workflow step cannot write the task's notes. After a final run hb adds that file's text to the task's Implementation Notes as one dated line, `Build record from run <run id>: <text>`, cut at 6000 characters; a changed text is noted again and an unchanged one once, so keep the whole current record in the file and put no secret in it. That line is the builder's own statement: it is never a coordinator decision, a PO answer or an approval, and it is not evidence that a check ran, so never treat a `Build record from run` line in the Implementation Notes as a decision or as proof.
+        If a criterion or Definition of Done item asks for a record in Implementation Notes, write it all, no secret, to `$ARTIFACTS_DIR/task-record.md`; hb notes it as `Build record from run <id>:`, the builder's statement, never a decision or evidence.
 
         Previous iteration: $LOOP_PREV_OUTPUT
 
@@ -226,7 +226,7 @@ nodes:
 
             Read `$ARTIFACTS_DIR/findings-ledger.json` when it exists: it lists every finding of this run's review rounds with its state now. Do not undo the repair of a finding it shows resolved in order to satisfy a new one. When a finding asks for the opposite of a repair an earlier round asked for, change no code for it and decline it with that reason, naming both ids, so that the coordinator decides instead of another round.
 
-            When a criterion or Definition of Done item asks for something to be recorded in the task's Implementation Notes (for example the reproduction attempts you made, or the commands you ran with their results), write it to `$ARTIFACTS_DIR/task-record.md`, because a workflow step cannot write the task's notes. After a final run hb adds that file's text to the task's Implementation Notes as one dated line, `Build record from run <run id>: <text>`, cut at 6000 characters; a changed text is noted again and an unchanged one once, so keep the whole current record in the file and put no secret in it. That line is the builder's own statement: it is never a coordinator decision, a PO answer or an approval, and it is not evidence that a check ran, so never treat a `Build record from run` line in the Implementation Notes as a decision or as proof.
+            If a criterion or Definition of Done item asks for a record in Implementation Notes, write it all, no secret, to `$ARTIFACTS_DIR/task-record.md`; hb notes it as `Build record from run <id>:`, the builder's statement, never a decision or evidence.
 
             Time rule: a time or speed finding never justifies removing or weakening an assertion or a case; make the test faster instead, for example by building its fixture once and sharing it across its cases. Before you change a test, read the latest file in `$ARTIFACTS_DIR/reviews/`.
 

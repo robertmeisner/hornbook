@@ -586,8 +586,8 @@ test('the implement, fix and review prompts and task-fields.md name task-record.
   for (const [name, text] of [...Object.entries(prompts), ['task-fields.md', fields]]) {
     assert.ok(text.includes('task-record.md'), `${name} names task-record.md`);
     assert.ok(text.includes('Implementation Notes'), `${name} names the notes`);
-    assert.match(text, /builder's own statement[^.]*never a coordinator decision, a PO answer or an approval/, `${name} says the line is not a decision`);
+    assert.match(text, /builder's (own )?statement, never a (coordinator )?decision/, `${name} says the line is not a decision`);
   }
-  for (const name of ['implement', 'fix']) assert.ok(prompts[name].includes('write it to `$ARTIFACTS_DIR/task-record.md`'), `${name} tells the step to write the file`);
+  for (const name of ['implement', 'fix']) assert.ok(prompts[name].includes('write it all, no secret, to `$ARTIFACTS_DIR/task-record.md`'), `${name} tells the step to write the file`);
   assert.ok(prompts.review.includes('`$ARTIFACTS_DIR/task-record.md` meets it while the run goes'), 'review says the file meets such a criterion');
 });

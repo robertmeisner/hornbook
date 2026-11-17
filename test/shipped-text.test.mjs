@@ -65,6 +65,12 @@ test('AGENTS.md keeps its documentation and cost rules and states this repositor
   assert.ok(read('docs/testing.md').includes('## Which files run'), 'docs/testing.md has the section AGENTS.md points to');
 });
 
+test('the Guide rule names where a Pi step finds hb-guide, so a Pi step does not stop for a missing guide', () => {
+  const bullet = read(POLICY).split('\n').find((l) => l.startsWith('- Guide: '));
+  present(bullet, ['Claude Code `.claude/skills/hb-guide/SKILL.md`', 'Codex `.agents/skills/hb-guide/SKILL.md`, which is also where a Pi step finds it'], 'the Guide rule');
+  assert.ok(!/\$|\{\{/.test(bullet), 'the Guide bullet holds no dollar sign or double brace');
+});
+
 test('the shipped policy and the hb-delivery SKILL.md name nothing of this repository', () => {
   const names = ['docs/guide.md', 'docs/costs.md', 'docs/testing.md', 'README', 'components/', 'src/', 'test/'];
   const policy = read(POLICY);

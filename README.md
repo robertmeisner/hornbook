@@ -84,7 +84,7 @@ The [reference](docs/readme-reference.md) preserves the full earlier README, inc
 
 Delivery guidance uses a concise `hb-delivery` router: read its direct situation link before acting, including refused gates, blocked runs and stale branches. Its installed playbook retains complete rules and a coverage map; see [workflow routing](docs/guide.md#which-workflow-for-which-job). Authorized [direct delivery](docs/guide.md#delivered-outside-the-workflows) recognizes `approve` verdicts in any letter case without replacing the original review receipt.
 
-After a failed unpublished batch check, `hb lane split <task>...` excludes the named tasks for a later lane; no names keeps the first half, rounded up. A failed one-task lane needs repair and `hb lane check` again, or `hb lane drop` then `hb lane prep <task>` to rebuild it.
+After a failed unpublished batch check, `hb lane split <task>...` excludes the named tasks for a later lane; no names keeps the first half, rounded up. A failed one-task lane needs repair and `hb lane check` again, or `hb lane drop` then `hb lane prep <task>` to rebuild it. A dropped lane candidate's accepted finding stays owed to its task: it keeps blocking the task's integration check and acceptance, and `hb deliver` stops at VERIFY naming the repair run, until an independent resolved recheck at a task-branch head that descends from the reviewed head closes it ([Weighing findings](docs/guide.md#weighing-findings)).
 
 Grooming requires the task's PO; an unnamed owner alone does not block it. Missing-PO advice uses the assigned PO's per-task save route without changing future-task defaults; owner onboarding and acceptance authority remain separate. See [task role recovery](docs/guide.md#a-task-from-idea-to-done).
 

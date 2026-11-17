@@ -1086,6 +1086,12 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     .map((r) => ({ ...r, coverage: (r.coverage ?? []).filter((c) => c.result === 'resolved') })).filter((r) => r.coverage.length);
   const branchRepairs = codeRepairs(branchSources, codeAdjudications, [...branchSources, ...integrationRepairEvidence].sort((a, b) => a.order - b.order), implementers);
   const repairs = allRepairs;
+  // An independent code recheck that origin's integration branch does not hold (a lane candidate left by `hb lane drop`)
+  // and has an accepted finding still owed repair evidence keeps that finding applicable to every integration check
+  // until the evidence exists, since no later head descends from it (DH-883). Only its owed findings: its unadjudicated
+  // ones still do not block once a verify exists.
+  const owedOffIntegration = independentRechecks.filter((r) => allRepairs.some((x) => x.receipt === r.file && !x.repair)
+    && !branchRechecks.includes(r) && !onIntegration(r.head));
   // Offer every finding still owed by either gate; off-branch coverage may resolve allRepairs but not branchRepairs.
   const owed = [...allRepairs, ...branchRepairs].filter((r) => !r.repair);
   open.owed = [...new Map(owed.map(({ repair, ...e }) => [`${e.receipt}#${e.finding}`, { ...e, accepted: true }])).values()];
@@ -1119,7 +1125,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     const integrationHead = verify && (gitSha(model, `refs/remotes/origin/${verify.integration}`) ?? gitSha(model, `refs/heads/${verify.integration}`));
     const relevantIntegration = (r) => !verify || (r.head === verify.range.head || r.head === verify.integrated || (ledgerOnly && r.order > of('verify')[0].order) || (!ledgerOnly && repo && (ask().isAncestor(r.head, verify.integrated) || (integrationHead && ask().isAncestor(verify.integrated, r.head) && ask().isAncestor(r.head, integrationHead)))) || (r.coverage ?? []).some((c) => c.head === verify.integrated || c.head === verify.range.head));
     const integrationSources = independentRechecks.filter((r) => !branchRechecks.includes(r) && relevantIntegration(r));
-    const integrationRepairs = repairs.filter((r) => integrationSources.some((s) => s.file === r.receipt || (s.coverage ?? []).some((c) => c.receipt === r.receipt && c.finding === r.finding)) || (r.repair && (r.repair.head === verify?.integrated || r.repair.head === verify?.range.head)));
+    const integrationRepairs = repairs.filter((r) => [...integrationSources, ...owedOffIntegration].some((s) => s.file === r.receipt || (s.coverage ?? []).some((c) => c.receipt === r.receipt && c.finding === r.finding)) || (r.repair && (r.repair.head === verify?.integrated || r.repair.head === verify?.range.head)));
     const applicable = verify ? [...branchSources, ...integrationSources].sort((a, b) => a.order - b.order) : integrationSources;
     const evidence = [...branchEvidence, ...integrationSources.filter((r) => !ledgerOnly || !verify || r.head === verify.range.head || r.head === verify.integrated || verify.repairedIntegrationHeads?.includes(r.head))].sort((a, b) => a.order - b.order);
     const unresolved = materialUnresolved(applicable, codeAdjudications, evidence, implementers, fastSelected);
@@ -1167,7 +1173,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       const evidence = [...branchEvidence, ...sources].sort((a, b) => a.order - b.order);
       const unresolved = materialUnresolved(applicable, codeAdjudications, evidence, implementers, fastSelected);
       if (unresolved.length) range.reasons.push(`unadjudicated material findings in integration rechecks: ${openText(unresolved)}; run hb run harness-adjudicate --task ${id} --subject code --as <coordinator>`);
-      const relevant = repairs.filter((r) => sources.some((s) => s.file === r.receipt || (s.coverage ?? []).some((c) => c.receipt === r.receipt && c.finding === r.finding)) || r.repair?.head === probe.head);
+      const relevant = repairs.filter((r) => [...sources, ...owedOffIntegration].some((s) => s.file === r.receipt || (s.coverage ?? []).some((c) => c.receipt === r.receipt && c.finding === r.finding)) || r.repair?.head === probe.head);
       const outstanding = relevant.filter((r) => !r.repair);
       if (outstanding.length) range.reasons.push(`accepted integration findings need independent repair evidence: ${openText(outstanding)}${REPAIR_ROUTE(id)}`);
       for (const r of relevant.filter((x) => x.repair)) if (r.repair.head !== probe.head && !ask().isAncestor(r.repair.head, probe.head)) range.reasons.push(`verify must cover repaired integration head ${r.repair.head}`);

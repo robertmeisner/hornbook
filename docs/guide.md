@@ -858,6 +858,26 @@ hb task landed APP-3 APP-4 --on main --commit 9fceb02d0ae598e95dc970b74767f19372
 
 It only records what already happened: it pushes, merges and opens no pull request, and a landing on a task that is not at DONE, and removing or correcting a landing, are not part of it.
 
+### Landing on a protected branch
+
+A project whose `main` takes changes only by pull request integrates its tasks on another branch, such as `staging`, and then needs a pull request from that branch to `main`. The route, in order:
+
+1. **Integrate on the named branch.** Make `staging` the integration target of the tasks (their `integration` field; see "Where work goes: branches and releases"), so that every verify records `staging` as its integration branch.
+2. **Accept.** The owner accepts each task as usual; it is then DONE.
+3. **Print the pull request.** `hb promote <task>... --to main` checks the tasks you name and prints what to run (below). It opens nothing.
+4. **Merge the pull request**, with a merge commit, in the hosting program.
+5. **Record the landing.** Run the `hb task landed` line `hb promote` printed, with the merge commit, your words and your name (see "Recording a later landing").
+
+```bash
+hb promote APP-3 APP-4 --to main
+```
+
+- **What it prints.** A title; a body that lists each task with its title and integrated commit, and each other commit that `staging` holds beyond `main` outside the named tasks; a `gh pr create --base main --head staging --title '...' --body '...'` line, with the title and body quoted for a POSIX shell; and `hb task landed APP-3 APP-4 --on main --commit <merge-commit> --channel "<words>" --as <actor>`, whose bracketed values you fill in once the pull request has merged. `staging` is the integration branch of the tasks' accepted verify, and every task must name the same one; you name the tasks, the command never scans the ledger for them.
+- **What it reads, and nothing else.** It fetches origin's `staging` and `main` and the ledger afresh, then reads each task's stage and its accepted verify or direct receipt (the one `hb task accept` takes). It creates no branch, ledger entry or file, pushes nothing and starts no `gh` or other hosting program; like every hb read, its fetch may move origin's remote-tracking refs. It counts as a read for an agent session that has not run `hb start`.
+- **What it refuses**, naming every cause in one message on stderr, exiting 1 and printing no command: a task that is not at DONE or does not exist, accepted verifies that name different integration branches or one equal to `--to`, an integrated commit that is not on origin's `staging` or is already on origin's `main`, a landing on `main` that is already recorded for a task, and a `staging` or `main` that origin does not have.
+- **What the pull request carries.** All of origin's `staging` beyond `main`, not only the named tasks. The body therefore also lists, under "Also on staging, not covered by a named task", each first-parent commit of `main..staging` outside the recorded range of every named task's accepted verify, and a `warning:` line says the pull request carries them. This is a listing, not a refusal: a release activation commit, or a task that is not accepted yet, is legitimate content of `staging`, and you decide whether to open the pull request or to name more tasks.
+- **Merge with a merge commit.** The route expects the pull request to be merged with a merge commit, which makes every integrated commit of `staging` reachable from `main`: the next `hb promote` then lists only what is new and refuses a task whose commit is already on `main`. After a squash or rebase merge the pull request makes new commits on `main` and `staging` still differs from it, so merge `main` back into `staging` before the next promotion, and keep the landings recorded: a task with a landing on `main` is refused the next time.
+
 ### Weighing findings
 
 Every blocker finding from a Grill or task recheck, and every blocker or legacy should finding of a code review or recheck, needs a decision from the coordinator before the task can move on. A workflow can prepare that decision, but only the coordinator makes it:

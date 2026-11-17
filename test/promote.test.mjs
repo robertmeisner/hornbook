@@ -75,7 +75,7 @@ const after = (out, marker) => out.slice(out.indexOf(marker) + marker.length);
 const words = (out) => {
   const text = out.join('\n');
   const command = text.slice(text.indexOf('gh pr create'), text.indexOf('\n\nonce it has merged'));
-  return execFileSync('sh', ['-c', 'eval "set -- $1"; for a in "$@"; do printf "%s\\0" "$a"; done', 'sh', after(command, 'gh pr create')], { encoding: 'utf8' }).split('\0').slice(0, -1);
+  return execFileSync('sh', ['-c', 'eval "set -- $1"; for a in "$@"; do printf "%s\\0" "$a"; done', 'sh', after(command, 'gh pr create')], { encoding: 'utf8', windowsHide: true }).split('\0').slice(0, -1);
 };
 
 describe('hb promote', () => {

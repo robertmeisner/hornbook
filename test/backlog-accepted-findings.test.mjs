@@ -606,3 +606,132 @@ test('new advice is visible while old should and new blockers retain their oblig
   task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'repair.json', { subject: 'code', head: next, findings: [], policy: 'defects-only-v1', advice: [], coverage: [{ receipt: blocker.receipt, finding: 'B', result: 'resolved' }] })], { as: 'codex:reviewer' });
   assert.equal(stageOf(project, 'DH-1'), 'VERIFY');
 });
+
+// GitHub issue 84 (DH-883). A lane candidate is a merge of the lane base and the task's reviewed head, made in a scratch
+// worktree and never pushed; `hb lane drop` removes the worktree and leaves the commit in the object store only.
+function scratch(project) {
+  const wt = path.join(tmp(), 'lane');
+  git(project, 'fetch', '-q', 'origin');
+  const base = git(project, 'rev-parse', 'origin/main');
+  git(project, 'worktree', 'add', '-q', '--detach', wt, base);
+  return { wt, base };
+}
+function laneCandidate(project, message) {
+  const lane = scratch(project);
+  git(lane.wt, 'merge', '-q', '--no-ff', '-m', message, 'origin/hb/task/DH-1');
+  return { ...lane, head: git(lane.wt, 'rev-parse', 'HEAD') };
+}
+const dropLane = (project, lane) => git(project, 'worktree', 'remove', '--force', lane.wt);
+const recheckAt = (project, head, findings, coverage, as = 'claude:reviewer', fail = false) => task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(tmp(), `recheck-${head.slice(0, 8)}.json`, { subject: 'code', head, findings, ...(coverage && { coverage }) })], { as, fail });
+const lastReceipt = (project, type) => task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === type).at(-1).receipt;
+const accept = (project, source, ...ids) => task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(tmp(), 'accept.json', { subject: 'code', dispositions: ids.map((finding) => ({ receipt: source, finding, disposition: 'accepted' })) })], { as: 'claude:coord' });
+const reasonsOf = (state, into) => state.gates.find((g) => g.into === into).reasons.join('\n');
+// The same task derived from the receipts alone, as a release classification reads it.
+const ledgerStateOf = (project) => {
+  const history = task(project, ['history', '--task', 'DH-1', '--json']).history;
+  const names = git(project, 'ls-tree', '-r', '--name-only', 'origin/hb/backlog').split('\n');
+  return deriveTask(buildModel(new Map(names.map((name) => [name, git(project, 'show', `origin/hb/backlog:${name}`)])), new Map(history.map((r, index) => [r.receipt, { index }]))), 'DH-1', { repo: null, ledgerOnly: true });
+};
+const bothStates = (project) => [task(project, ['status', 'DH-1', '--json']), ledgerStateOf(project)];
+
+test('a dropped lane candidate keeps its accepted finding owed until a descendant of the reviewed head repairs it (issue 84)', () => {
+  const { project } = fixtures.at('VERIFY');
+  const t = tmp();
+  const owed = /accepted integration findings need independent repair evidence/;
+  const check = (c) => task(project, ['integration-check', 'DH-1', '--base', c.base, '--head', c.head, '--json']);
+  const reviewedHead = git(project, 'rev-parse', 'origin/hb/task/DH-1');
+  // The lane's recheck found two things at its merge commit, then the lane was dropped.
+  const dropped = laneCandidate(project, 'lane candidate');
+  dropLane(project, dropped);
+  assert.notEqual(git(project, 'rev-list', '--parents', '-n', '1', dropped.head).split(' ')[2], dropped.base);
+  assert.equal(git(project, 'rev-list', '--parents', '-n', '1', dropped.head).split(' ')[2], reviewedHead);
+  recheckAt(project, dropped.head, [{ id: 'F1', severity: 'should', text: 'the merge composed a wrong line' }, { id: 'F2', severity: 'should', text: 'a second point' }]);
+  const source = lastReceipt(project, 'recheck');
+  // The task is integrated at its reviewed head by another candidate, and its verify is recorded.
+  git(project, 'checkout', '-q', 'main');
+  git(project, 'pull', '-q', 'origin', 'main');
+  const before = git(project, 'rev-parse', 'HEAD');
+  git(project, 'merge', '-q', '--no-ff', '-m', 'integrate', 'origin/hb/task/DH-1');
+  git(project, 'push', '-q', 'origin', 'main');
+  const integrated = git(project, 'rev-parse', 'HEAD');
+  const verify = (head, base, reviewed) => task(project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(t, `v-${head.slice(0, 8)}.json`, { integrated: head, integration: 'main', range: { base, head }, reviewedHead: reviewed, checks: [{ name: 'test', exitCode: 0 }] })], { as: 'claude:coord' });
+  verify(integrated, before, reviewedHead);
+  // Unadjudicated findings of the abandoned candidate do not block a task that already has a verify receipt.
+  for (const state of bothStates(project)) assert.equal(state.stage, 'ACCEPTANCE', JSON.stringify(state.gates));
+  accept(project, source, 'F1');
+  // An accepted one does, although the verify names another integrated commit of the same reviewed head; F2 stays quiet.
+  for (const state of bothStates(project)) {
+    assert.equal(state.stage, 'VERIFY');
+    assert.match(reasonsOf(state, 'ACCEPTANCE'), owed);
+    assert.match(reasonsOf(state, 'ACCEPTANCE'), new RegExp(`${source}#F1`));
+    assert.doesNotMatch(reasonsOf(state, 'ACCEPTANCE'), /F2|unadjudicated/);
+    assert.deepEqual(state.open.owed.map((f) => `${f.receipt}#${f.finding}`), [`${source}#F1`]);
+    assert.equal(state.repairs.find((r) => r.finding === 'F1').repair, null);
+  }
+  // A new candidate containing the reviewed head lists it as well.
+  const second = laneCandidate(project, 'second candidate');
+  const listed = check(second);
+  assert.equal(listed.ok, false);
+  assert.match(listed.problems.join('\n'), owed);
+  assert.match(listed.problems.join('\n'), new RegExp(`${source}#F1`));
+  // Coverage at the reviewed head itself, or at a commit that does not descend from it, is refused.
+  const covered = [{ receipt: source, finding: 'F1', result: 'resolved' }];
+  assert.match(recheckAt(project, reviewedHead, [], covered, 'claude:reviewer', true), /cannot prove newer descendant head/);
+  assert.match(recheckAt(project, dropped.base, [], covered, 'claude:reviewer', true), /cannot prove newer descendant head/);
+  // The repair on the task branch descends from the reviewed head, though no head will ever descend from the candidate.
+  const repaired = commitOnTaskBranch(project, 'DH-1');
+  assert.match(recheckAt(project, repaired, [], covered, 'codex:w1', true), /independent/);
+  recheckAt(project, repaired, [], covered);
+  const repair = lastReceipt(project, 'recheck');
+  assert.deepEqual(JSON.parse(git(project, 'show', `origin/hb/backlog:${repair}`)).coverage, [{ receipt: source, finding: 'F1', result: 'resolved', sourceHead: dropped.head, head: repaired, branch: true }]);
+  for (const state of bothStates(project)) {
+    assert.equal(state.repairs.find((r) => r.finding === 'F1').repair.head, repaired);
+    assert.deepEqual(state.open.owed, []);
+    assert.doesNotMatch(reasonsOf(state, 'ACCEPTANCE'), owed);
+  }
+  // A candidate holding the repair lists no problem, and a verify of it reaches acceptance, here and from the ledger alone.
+  const third = laneCandidate(project, 'third candidate');
+  const ready = check(third);
+  assert.deepEqual([ready.ok, ready.problems], [true, []]);
+  git(third.wt, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
+  git(project, 'fetch', '-q', 'origin');
+  verify(third.head, third.base, repaired);
+  for (const state of bothStates(project)) assert.equal(state.stage, 'ACCEPTANCE', JSON.stringify(state.gates));
+  task(project, ['accept', 'DH-1', '--channel', 'chat: accepted'], { as: 'human:robert' });
+  for (const state of bothStates(project)) assert.equal(state.stage, 'DONE');
+});
+
+test('a merge that origin holds, or whose second parent the task branch never held, keeps the refusal (issue 84)', () => {
+  const { project } = fixtures.at('VERIFY');
+  const refused = (head, source, finding) => assert.match(recheckAt(project, head, [], [{ receipt: source, finding, result: 'resolved' }], 'claude:reviewer', true), /cannot prove newer descendant head/);
+  // A merge that origin's integration branch holds is an ordinary integrated commit: a repair that does not descend from it is refused.
+  const landed = laneCandidate(project, 'landed candidate');
+  git(landed.wt, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
+  recheckAt(project, landed.head, [{ id: 'L1', severity: 'should', text: 'landed with a defect' }]);
+  const held = lastReceipt(project, 'recheck');
+  accept(project, held, 'L1');
+  const first = commitOnTaskBranch(project, 'DH-1');
+  refused(first, held, 'L1');
+  // A never-pushed merge whose second parent is a side commit, not a head the task branch holds (a conflict merge
+  // takes the integration head as its second parent): a descendant of that parent proves nothing for this task.
+  const side = scratch(project);
+  git(side.wt, 'checkout', '-q', '-b', 'side');
+  fs.writeFileSync(path.join(side.wt, 'side.txt'), 'side\n');
+  git(side.wt, 'add', 'side.txt');
+  git(side.wt, 'commit', '-qm', 'side work');
+  git(side.wt, 'checkout', '-q', '--detach', side.base);
+  fs.writeFileSync(path.join(side.wt, 'main.txt'), 'main\n');
+  git(side.wt, 'add', 'main.txt');
+  git(side.wt, 'commit', '-qm', 'main work');
+  git(side.wt, 'merge', '-q', '--no-ff', '-m', 'side merge', 'side');
+  const unrelated = git(side.wt, 'rev-parse', 'HEAD');
+  recheckAt(project, unrelated, [{ id: 'U1', severity: 'should', text: 'an unrelated merge' }]);
+  const other = lastReceipt(project, 'recheck');
+  accept(project, other, 'U1');
+  git(side.wt, 'checkout', '-q', 'side');
+  fs.writeFileSync(path.join(side.wt, 'side.txt'), 'side two\n');
+  git(side.wt, 'commit', '-qam', 'side work two');
+  refused(git(side.wt, 'rev-parse', 'HEAD'), other, 'U1');
+  refused(first, other, 'U1');
+  for (const state of bothStates(project)) assert.deepEqual(state.open.owed.map((f) => f.finding).sort(), ['L1', 'U1']);
+});

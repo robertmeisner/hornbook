@@ -1247,6 +1247,25 @@ test('a known source attempt resumes without a new admission', async () => {
   assert.deepEqual(f.calls, []);
 });
 
+test('an accepted finding owed repair evidence stops delivery at VERIFY before any admission or integration (DH-883)', async () => {
+  const owed = ['F1', 'F2'].map((finding) => ({ receipt: 'receipts/DH-1/20261117T000000000Z-recheck-abcd1234.json', finding, accepted: true }));
+  const command = 'hb run harness-task --task DH-1 --as codex:worker';
+  const f = fixture({ stage: 'VERIFY', status: { open: { task: [], code: [], owed } } });
+  const admissions = [];
+  f.deps.recordAdmission = (_project, entry) => admissions.push(entry);
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  for (const e of owed) assert.ok(result.reason.includes(`${e.receipt}#${e.finding}`), result.reason);
+  assert.ok(result.reason.includes(command));
+  assert.ok(result.reason.includes('hb run harness-adjudicate --task DH-1 --subject code --as codex:worker'));
+  assert.equal(result.nextAction, command);
+  assert.deepEqual([f.calls, admissions], [[], []]);
+  // The same task with nothing owed is admitted and integrated, so the stop above is the finding's doing.
+  const clear = fixture({ stage: 'VERIFY', status: { open: { task: [], code: [], owed: [] } } });
+  assert.equal((await deliver(clear.project, 'DH-1', 'codex:worker', clear.deps)).outcome, 'acceptance-required');
+  assert.deepEqual(clear.calls, ['harness-integrate']);
+});
+
 test('a new integration also requires admission', async () => {
   const f = fixture({ stage: 'VERIFY', admission: null });
   const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);

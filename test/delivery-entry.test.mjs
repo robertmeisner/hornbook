@@ -1620,11 +1620,34 @@ test('under admission auto, one call admits the build itself, goes on to the int
   assert.equal(result.integration.verdict, 'passed');
 });
 
-test('under admission auto, a typed --admission still wins and is recorded as typed', async () => {
-  const f = fixture({ admission: 'typed instruction and capacity', status: AUTO });
+test('under admission auto, a typed --admission wins for the first new launch only; the integration after a build is admitted by the count', async () => {
+  const f = fixture({ admission: 'typed instruction and capacity', status: AUTO, active: [{ id: 'other-run', status: 'running', workflow_name: 'other' }] });
   const entries = entriesOf(f);
   assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'acceptance-required');
-  assert.deepEqual(entries.map((e) => e.basis), ['typed instruction and capacity', 'typed instruction and capacity']);
+  assert.deepEqual(entries.map((e) => [e.workflow, e.basis.startsWith('automatic')]), [['harness-task', false], ['harness-integrate', true]]);
+  assert.equal(entries[0].basis, 'typed instruction and capacity');
+  assert.match(entries[1].basis, /active runs 1\b.*parallel\.max 3\b/);
+});
+
+test('under admission auto, the build\'s typed text does not admit an integration that finds the limit reached', async () => {
+  const f = fixture({ admission: '0 active of 1, room for the build', status: { admission: 'auto', parallelMax: 1 } });
+  const entries = entriesOf(f);
+  f.deps.runs = () => { const runs = f.calls.length ? [{ id: 'started-meanwhile', status: 'running', workflow_name: 'other' }] : []; return { runs, total: runs.length }; };
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /1 runs are active and parallel\.max is 1/);
+  assert.deepEqual(result.activeRuns.map((r) => r.id), ['started-meanwhile']);
+  assert.equal(result.source.verdict, 'passed');
+  assert.deepEqual([f.calls, entries.map((e) => e.workflow)], [['harness-task'], ['harness-task']]);
+});
+
+test('under admission auto, a typed --admission admits the integration when a resumed source used none', async () => {
+  const f = fixture({ admission: 'typed for the integration', status: AUTO,
+    deliveryRuns: [{ run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }],
+    resume: { run: 'run-8', verdict: 'passed', recorded: { delivery: { outcome: 'pushed' } } } });
+  const entries = entriesOf(f);
+  assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'acceptance-required');
+  assert.deepEqual(entries.map((e) => [e.workflow, e.basis]), [['harness-integrate', 'typed for the integration']]);
 });
 
 test('under admission auto, a source that was resumed or continued is followed by the integration too', async () => {

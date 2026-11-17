@@ -285,10 +285,13 @@ export async function deliver(project, id, actor, {
     const left = () => { try { const n = countLeftovers(project); return n && { leftovers: n }; } catch { return null; } };
     // The ledger setting `admission` (hb task set admission auto), carried by status --json with the limit it compares against.
     const auto = (state) => state.status.admission === 'auto';
+    // One typed admission covers one launch: the first new launch of the call. The integration that follows a build
+    // under auto is admitted by the count, never by the build's typed text.
+    let typed = typeof admission === 'string' ? admission.trim() : '';
     const admit = (workflow, state) => {
       let activeRuns;
       try { activeRuns = currentActive(); } catch (e) { return stop(e.message, state); }
-      let basis = typeof admission === 'string' ? admission.trim() : '';
+      let basis = typed;
       let limit = '';
       if (!basis && auto(state)) {
         const max = state.status.parallelMax;
@@ -299,6 +302,7 @@ export async function deliver(project, id, actor, {
       const entry = { admission: { task: id, actor, workflow, basis, activeRuns, ...left(), at: now() } };
       sayAdmission(entry.admission);
       recordAdmission(project, entry);
+      typed = '';
       return null;
     };
 

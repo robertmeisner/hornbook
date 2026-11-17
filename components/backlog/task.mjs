@@ -2483,7 +2483,7 @@ const commands = {
     if (remote.error) throw new Error(`${remote.error}; nothing was merged.`);
     const head = git(call.project, ['rev-parse', remote.ref]).out;
     const branchRelease = releaseAt(remote.ref);
-    if (!branchRelease) throw new Error(`${branch} has no readable ledger.json naming a release in ${stateRel(call.project)}; nothing was merged. Restore the harness files on the branch, or claim ${id} again.`);
+    if (!branchRelease) throw new Error(`${branch} has no readable ${stateRel(call.project, 'ledger.json')} naming a release; nothing was merged. Restore the harness files on the branch, or claim ${id} again.`);
     if (branchRelease === active) return reply('no-op', { release: active, head }, `${id} needs no refresh: ${branch} already names the active harness ${active}; nothing was merged or pushed.`);
 
     // Who may push this branch: its claimant, its coordinator or its PO, and no one else.

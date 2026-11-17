@@ -871,7 +871,7 @@ export function checkTaskBranch(project, id, { integration = 'main', actor } = {
   const task = originRelease(project, branch);
   if (task.missing) throw new Error(`origin has no ${branch}; the run is cut from it, so push it or claim ${id} again`);
   if (task.error) throw new Error(`cannot read ${branch} from origin: ${task.error}`);
-  if (!task.release) throw new Error(`${branch} has no readable ledger.json with a release in ${stateRel(project)}`);
+  if (!task.release) throw new Error(`${branch} has no readable ${stateRel(project, 'ledger.json')} with a release`);
   if (task.release === active) return { ref: task.ref, release: task.release };
   // Only this refusal is tagged for the retrospective; the four above are not a stale branch.
   const stale = (msg) => refused(msg, 'stale-task-branch');

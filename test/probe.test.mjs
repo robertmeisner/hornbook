@@ -10,6 +10,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { HARNESS_GITIGNORE } from '../src/util.mjs';
+import { stateName, stateRel } from '../src/names.mjs';
 import {
   DEEPSEEK_MODEL, FINDINGS, HISTORY_FILE, PROBES, ProbeRefusal, appendHistory, createContext, finding, historyFile,
   lastByService, lastSuccessful, monthSpend, printRecord, probeExit, probeReminder, probeStatus, readHistory, registry,
@@ -141,11 +142,11 @@ test('the history file is ignored by git', () => {
   fs.writeFileSync(path.join(dir, '.gitignore'), HARNESS_GITIGNORE);
   fs.writeFileSync(path.join(dir, 'keep.txt'), 'keep\n');
   assert.equal(spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: dir, windowsHide: true }).status, 0);
-  fs.mkdirSync(path.join(dir, '.harness'), { recursive: true });
-  fs.writeFileSync(path.join(dir, '.harness/probe-history.jsonl'), `${JSON.stringify(line())}\n`);
-  const res = spawnSync('git', ['check-ignore', HISTORY_FILE], { cwd: dir, encoding: 'utf8', windowsHide: true });
+  fs.mkdirSync(path.join(dir, stateName(dir)), { recursive: true });
+  fs.writeFileSync(path.join(dir, stateRel(dir, HISTORY_FILE)), `${JSON.stringify(line())}\n`);
+  const res = spawnSync('git', ['check-ignore', stateRel(dir, HISTORY_FILE)], { cwd: dir, encoding: 'utf8', windowsHide: true });
   assert.equal(res.status, 0, 'git check-ignore finds the history file');
-  assert.equal(res.stdout.trim(), HISTORY_FILE);
+  assert.equal(res.stdout.trim(), stateRel(dir, HISTORY_FILE));
 });
 
 test('a probe that observes the expected outcome is unchanged and exits 0', async () => {

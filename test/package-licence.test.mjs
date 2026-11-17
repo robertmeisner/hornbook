@@ -11,6 +11,7 @@ import { buildRelease, builderRoot } from '../src/build.mjs';
 import { ALLOWED_LICENCES, LICENCE_DIR, LICENCE_MANIFEST, NOTICES, isLicenceFile, renderCommittedNotices } from '../src/licences.mjs';
 import { install, readRelease, verify } from '../src/project.mjs';
 import { readJson, storeDir, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
+import { statePath } from '../src/names.mjs';
 
 const read = (...p) => fs.readFileSync(path.join(builderRoot, ...p), 'utf8');
 const MIT_BODY = `Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -108,20 +109,20 @@ test('a build refuses a copied component with no licence file or an unlisted lic
   assert.match(fs.readFileSync(path.join(bare.dir, LICENCE_MANIFEST), 'utf8'), /upstream confirmed by mail\)\n\nNo licence file was found upstream/);
 });
 
-test('activation owns .harness/LICENSES.md: it equals the release manifest, verify finds no drift and readRelease accepts the release', async () => {
+test('activation owns .hornbook/LICENSES.md: it equals the release manifest, verify finds no drift and readRelease accepts the release', async () => {
   const built = await buildRelease(two());
   const target = path.join(TEST_TMP, 'activated');
   fs.mkdirSync(target);
   execFileSync('git', ['init', '-q', target], { windowsHide: true });
   install(target, built.dir);
-  const file = path.join(target, '.harness', LICENCE_MANIFEST);
+  const file = statePath(target, LICENCE_MANIFEST);
   assert.equal(fs.readFileSync(file, 'utf8'), fs.readFileSync(path.join(built.dir, LICENCE_MANIFEST), 'utf8'));
   assert.deepEqual(verify(target), []);
   assert.ok(readRelease(target, built.id).release);
   fs.appendFileSync(file, 'edited\n');
-  assert.deepEqual(verify(target), [`modified: .harness/${LICENCE_MANIFEST}`]);
+  assert.deepEqual(verify(target), [`modified: .hornbook/${LICENCE_MANIFEST}`]);
   fs.rmSync(file);
-  assert.deepEqual(verify(target), [`missing: .harness/${LICENCE_MANIFEST}`]);
+  assert.deepEqual(verify(target), [`missing: .hornbook/${LICENCE_MANIFEST}`]);
 });
 
 test('the package holds only its closed list, and its archive builds a minimal project', () => {
@@ -131,7 +132,7 @@ test('the package holds only its closed list, and its archive builds a minimal p
   const outside = files.map((f) => f.path).filter((f) => !listed.some((p) => f === p || f.startsWith(`${p}/`)));
   assert.deepEqual(outside, []);
   for (const f of listed.filter((p) => !p.endsWith('/') && p !== 'bin' && p !== 'src')) assert.ok(files.some((x) => x.path === f || x.path.startsWith(`${f}/`)), `${f} is packed`);
-  assert.ok(!files.some((f) => /^(\.claude|\.agents|\.archon|\.harness|tasks|test|fixtures|backlog)\//.test(f.path)));
+  assert.ok(!files.some((f) => /^(\.claude|\.agents|\.archon|\.harness|\.hornbook|tasks|test|fixtures|backlog)\//.test(f.path)));
 
   const out = path.join(TEST_TMP, 'pack');
   const install = path.join(TEST_TMP, 'installed');
@@ -144,7 +145,7 @@ test('the package holds only its closed list, and its archive builds a minimal p
   writeFile(path.join(mini, 'policy/policy.md'), 'policy\n');
   writeJson(path.join(mini, 'harness.json'), { name: 'mini', version: '1.0.0', components: { policy: { kind: 'policy', source: { type: 'local', path: './policy' } } } });
   run(process.execPath, [path.join(install, 'node_modules/hornbook/bin/hb.mjs'), 'build'], { cwd: mini, env });
-  const release = path.join(mini, '.harness/build/mini-1.0.0');
+  const release = statePath(mini, 'build/mini-1.0.0');
   assert.ok(fs.readFileSync(path.join(release, 'skills/hb-guide/guide.md'), 'utf8').length > 0);
   assert.ok(fs.readFileSync(path.join(release, LICENCE_MANIFEST), 'utf8').startsWith('MIT License'));
 });

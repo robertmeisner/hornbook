@@ -612,7 +612,9 @@ export async function buildRelease(dir, options = {}) {
   }
 }
 
-async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = false, guideSources } = {}) {
+// Recovery-only layouts (recoverRelease's tries, never a new release): `noCore` is the current layout without claude/hb-core/policy-core.md,
+// as releases built from the settings-file change (2026-11-06) until DH-777 hold it; `legacy` is the older one, which has no core either.
+async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = false, noCore = false, guideSources } = {}) {
   const { manifest, lock, diff } = await lockProject(dir, { write: !recovery });
   const limits = resolveLimits(manifest.limits, manifestName(dir));
   const id = releaseId(manifest);
@@ -679,9 +681,12 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   writeFile(path.join(tmp, 'policy.md'), policy);
   if (agents.includes('claude') && exists(path.join(tmp, 'claude/hb-core'))) {
     writeFile(path.join(tmp, 'claude/hb-core/policy.md'), policy);
-    const core = policyCore(componentPolicy, appended);
-    writeFile(path.join(tmp, 'claude/hb-core/policy-core.md'), core.text);
-    if (!recovery) checkPolicyCore(core);
+    // Before the content hash and the core digest, so a recovery layout hashes as the release did without the file.
+    if (!(legacy || noCore)) {
+      const core = policyCore(componentPolicy, appended);
+      writeFile(path.join(tmp, 'claude/hb-core/policy-core.md'), core.text);
+      if (!recovery) checkPolicyCore(core);
+    }
   }
 
   // The half-life the task script reads (hb task optimise list); written before the hash, so changing it makes a new release.
@@ -693,11 +698,11 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   // In every release, before the hashes, so changing any limit changes the release.
   writeJson(path.join(tmp, LIMITS_FILE), limits);
   // The Jev switch is the configured one, in release.json and in the settings file. The marker, which jev-check reads, is written
-  // for every Jev release; the legacy layout (recoverRelease's second try) writes it only with a workflows component, as releases
+  // for every Jev release; the legacy layout (recoverRelease's third try) writes it only with a workflows component, as releases
   // built before this did, so their content hashes the same.
   const jev = manifest.jev === true;
   // The settings file hashes the retrospective setting and the Jev switch, Jev off included, so release.json cannot change either
-  // unseen. The legacy layout (recoverRelease's second try) writes it only when the manifest sets an improvement, as before.
+  // unseen. The legacy layout (recoverRelease's third try) writes it only when the manifest sets an improvement, as before.
   if (!legacy || manifest.improvement !== undefined) writeJson(path.join(tmp, SETTINGS_FILE), { improvement: manifest.improvement ?? null, jev });
   if (jev && (workflows || !legacy)) writeJson(path.join(tmp, JEV_MARKER), { enabled: true });
   // Only with pins: a base that moves changes this file, so it changes the release, even when no installed file does.
@@ -815,17 +820,19 @@ export async function recoverRelease(project) {
   const saved = readJson(lockPath(project));
   const temps = [];
   // A rebuild in its own temp folder: its result when its content and lock are the recorded ones, otherwise null.
-  const rebuild = async (legacy) => {
+  const rebuild = async (layout) => {
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-recovery-'));
     temps.push(temp);
-    const result = await buildRelease(project, { outDir: temp, recovery: true, legacy });
+    const result = await buildRelease(project, { outDir: temp, recovery: true, ...layout });
     const release = readJson(path.join(result.dir, 'release.json'));
     const rebuiltLock = readJson(path.join(result.dir, RELEASE_LOCK));
     return result.id === active.release && release.content === active.content && JSON.stringify(saved) === JSON.stringify(rebuiltLock) ? result : null;
   };
   try {
-    // The current layout first; then the legacy one, for a release built before the marker was written for every Jev project.
-    const result = (await rebuild(false)) ?? (await rebuild(true));
+    // The current layout first; then the one without the policy core, for a release built from 2026-11-06 until DH-777; then the legacy
+    // one (no core, and no settings file or marker for every Jev project). A layout helps only a release whose builder output differs
+    // from today's by those files alone: builder-owned files such as docs/model-guidance.json are hashed too.
+    const result = (await rebuild({})) ?? (await rebuild({ noCore: true })) ?? (await rebuild({ legacy: true }));
     if (!result) throw new Error('rebuilt release content or lock mismatch');
     const dest = statePath(project, 'releases', active.release);
     fs.mkdirSync(path.dirname(dest), { recursive: true });

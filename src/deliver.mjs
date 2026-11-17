@@ -355,8 +355,8 @@ export async function deliver(project, id, actor, {
           let seen;
           try {
             const h = history();
-            const confirmed = new Set(h.history.filter((r) => r.type === 'adjudication').map((r) => receipt(h.ledger, r).run));
-            seen = confirmed.has(ended.id) ? null : await resumeRun(ended.id, 'weighing run');
+            const adjudicated = new Set(h.history.filter((r) => r.type === 'adjudication').map((r) => receipt(h.ledger, r).run));
+            seen = adjudicated.has(ended.id) ? null : await resumeRun(ended.id, 'weighing run');
           } catch (e) { return stop(`cannot read the weighing of ${id}: ${e.message}; nothing launched`, state); }
           if (proposalOf(seen)?.taskVersion === state.show.version) res = seen;
         }

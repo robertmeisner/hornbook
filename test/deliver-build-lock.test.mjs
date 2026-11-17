@@ -12,7 +12,8 @@ import { deliver } from '../src/deliver.mjs';
 const ACTOR = 'codex:worker';
 const VERIFY = 'receipts/verify/01.json';
 
-// The injected parts of one task's delivery: its stage, moved on by the launches the test passes in.
+// The injected parts of one task's delivery: its stage, moved on by the launches the test passes in. A new build's launch
+// names its run first (DH-925), which is when delivery lets the project-wide lock go; the build body runs after that.
 function parts(id, stage, launch, status = {}) {
   const at = { stage };
   return {
@@ -25,7 +26,10 @@ function parts(id, stage, launch, status = {}) {
     },
     runs: () => ({ runs: [], total: 0 }), readJournals: () => [], deliveryRuns: () => [],
     readReceipt: () => ({ task: id, type: 'verify', node: 'host', integration: 'main', integrated: 'i'.repeat(40), reviewedHead: 'r'.repeat(40), range: { base: 'b'.repeat(40), head: 'i'.repeat(40) }, checks: [{ name: 'test', exitCode: 0 }] }),
-    launch: (_project, workflow) => launch(workflow, at),
+    launch: (_project, workflow, _message, options) => {
+      if (workflow === 'harness-task') { assert.equal(typeof options?.onNamed, 'function'); options.onNamed(`run-${id}`); }
+      return launch(workflow, at);
+    },
   };
 }
 
@@ -89,7 +93,7 @@ test('a delivery that integrates holds the project-wide lock, so a second integr
 // DH-892: under the ledger setting admission auto the call goes on from the build into the integration, taking the
 // project-wide lock again for it. Nothing here passes --admission.
 const AUTO = { admission: 'auto', parallelMax: 3 };
-const autoParts = (id, stage, launch) => ({ ...parts(id, stage, launch, AUTO), admission: undefined });
+const autoParts = (id, stage, launch, status = AUTO) => ({ ...parts(id, stage, launch, status), admission: undefined });
 const PASSED = { verdict: 'passed', recorded: { status: 'ACCEPTANCE', candidate: 'i'.repeat(40), checks: ['test 0'] } };
 
 test('under admission auto, the integration after a build holds the project-wide lock, so a second delivery is refused', async () => {
@@ -150,5 +154,36 @@ test('under admission auto, a lock another delivery holds at the continuation la
   rerun.recordAdmission = build.recordAdmission;
   assert.equal((await deliver(project, 'DH-1', ACTOR, rerun)).outcome, 'acceptance-required');
   assert.deepEqual([launched, entries], [['harness-task', 'harness-integrate'], ['harness-task', 'harness-integrate']]);
+  assert.deepEqual(fs.readdirSync(path.join(project, '.git/hb')), []);
+});
+
+// DH-925: the project-wide lock is kept from a new build's admission until Archon names its run, so the run is in the
+// inventory before any other delivery counts. Two auto deliveries at parallel.max 1 must not both pass.
+test('under admission auto at parallel.max 1, a delivery started before the build names its run is refused, and one started after it stops at the limit', async () => {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-lock-'));
+  fs.mkdirSync(path.join(project, '.git'));
+  const inventory = [], launched = [], entries = [], during = {};
+  const other = (id) => ({ ...autoParts(id, 'IMPLEMENTING', () => assert.fail('nothing is launched'), { admission: 'auto', parallelMax: 1 }),
+    runs: () => ({ runs: inventory, total: inventory.length }), recordAdmission: (_project, entry) => entries.push(entry.admission) });
+  const first = { ...other('DH-1'), launch: async (_project, workflow, _message, options) => {
+    launched.push(workflow);
+    // The launch window: Archon has not named the run, so the inventory is still empty, but the lock is still held.
+    during.early = await deliver(project, 'DH-2', ACTOR, other('DH-2'));
+    during.held = fs.readdirSync(path.join(project, '.git/hb')).sort();
+    // Archon names the run: it is listed as active, and only now may another delivery count.
+    inventory.push({ id: 'run-1', status: 'running', workflow_name: 'harness-task' });
+    options.onNamed('run-1');
+    during.late = await deliver(project, 'DH-3', ACTOR, other('DH-3'));
+    return { verdict: 'failed' };
+  } };
+  const result = await deliver(project, 'DH-1', ACTOR, first);
+  assert.equal(result.outcome, 'blocked', JSON.stringify(result));
+  assert.equal(during.early.outcome, 'blocked', JSON.stringify(during.early));
+  assert.match(during.early.reason, new RegExp(`^delivery lock held by process ${process.pid} on \\S+ for task DH-1;`));
+  assert.deepEqual(during.held, ['delivery-DH-1.lock', 'delivery.lock']);
+  assert.equal(during.late.outcome, 'blocked', JSON.stringify(during.late));
+  assert.match(during.late.reason, /1 runs are active and parallel\.max is 1/);
+  assert.deepEqual(launched, ['harness-task'], 'only the first build launches');
+  assert.deepEqual(entries.map((e) => [e.task, e.activeRuns.length]), [['DH-1', 0]], 'only the first build is admitted, at no active runs');
   assert.deepEqual(fs.readdirSync(path.join(project, '.git/hb')), []);
 });

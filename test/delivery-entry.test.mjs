@@ -564,7 +564,8 @@ test('delivery releases its lock when a launch throws', async () => {
   assert.equal((await completeDelivery(retry, f.project)).outcome, 'acceptance-required');
 });
 
-// The locks live in the Git common directory, so linked worktrees share them. A build holds only its task's lock (DH-693).
+// The locks live in the Git common directory, so linked worktrees share them. A build holds only its task's lock (DH-693)
+// once Archon has named its run; until then it holds the project-wide lock too, also under a typed admission (DH-925).
 test('from a linked worktree, a task being built is not delivered twice, and another task builds beside it', async () => {
   const project = fs.mkdtempSync(path.join(TEST_TMP, 'process-deliver-'));
   const git = (...args) => {
@@ -584,9 +585,16 @@ test('from a linked worktree, a task being built is not delivered twice, and ano
       : args[0] === 'history'
         ? { ledger: 'l', history: [] }
         : { ledger: 'l', version: 'v', stage: 'IMPLEMENTING', claim: { actor: { id: 'codex:worker' } }, open: {}, children: [] };
-    const launch = async () => {
+    // Each wait is registered before the event that answers it is sent, so no message arrives unheard.
+    const next = () => new Promise((resolve) => process.once('message', resolve));
+    const launch = async (_project, _workflow, _message, options) => {
+      const name = next();
       process.send({ event: 'launch' });
-      await new Promise((resolve) => process.once('message', resolve));
+      await name;
+      const proceed = next();
+      options.onNamed('run');
+      process.send({ event: 'named' });
+      await proceed;
       return { verdict: 'blocked' };
     };
     const result = await deliver(process.argv[2], process.argv[3], 'codex:worker', {
@@ -618,8 +626,20 @@ test('from a linked worktree, a task being built is not delivered twice, and ano
     assert.equal(sameResult.event, 'result');
     assert.equal(sameResult.result.outcome, 'blocked');
     assert.match(sameResult.result.reason, /held by process \d+ on .* for task DH-1; inspect it with hb task status DH-1 --json/);
+    // Another task started before the first build names its run is refused with the lock-held outcome, and launches nothing.
+    const early = await receive(start(linked, 'DH-2'));
+    assert.equal(early.event, 'result');
+    assert.equal(early.result.outcome, 'blocked');
+    assert.match(early.result.reason, /held by process \d+ on .* for task DH-1; inspect it with hb task status DH-1 --json/);
+    const named = receive(first);
+    first.send('name');
+    assert.equal((await named).event, 'named');
+    // The same delivery started after the run is named launches its own build beside the first.
     second = start(linked, 'DH-2');
     assert.equal((await receive(second)).event, 'launch');
+    const secondNamed = receive(second);
+    second.send('name');
+    assert.equal((await secondNamed).event, 'named');
     for (const child of [second, first]) {
       const ended = receive(child);
       child.send('continue');

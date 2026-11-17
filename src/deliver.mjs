@@ -161,7 +161,8 @@ export async function deliver(project, id, actor, {
   };
   // Two locks (DH-693). The task's own lock is held for the whole delivery, so one task is never delivered twice at
   // once. The project-wide lock is held only for the steps that cannot run side by side (reading the state, admission,
-  // integration into the shared target) and is released while the task's build runs in its own worktree.
+  // integration into the shared target) and, for a new build, until Archon has named its run; it is released while the
+  // build runs in its own worktree.
   const taskLock = path.join(common, 'hb', `delivery-${id.replace(/[^\w.-]/g, '_')}.lock`);
   const own = acquireDeliveryLock(taskLock, id, actor, lockBody, { current, readProcess: readLockProcess });
   if (own.blocked) return own.blocked;
@@ -172,8 +173,9 @@ export async function deliver(project, id, actor, {
   try { acquired = acquireDeliveryLock(lock, id, actor, lockBody, { current, readProcess: readLockProcess, beforeTakeover }); } finally { if (!acquired || acquired.blocked) release(taskLock); }
   if (acquired.blocked) return acquired.blocked;
   const tookOver = (prior) => sayLock(`hb: took over the delivery lock from process ${prior.pid} on host ${prior.host} for task ${prior.task ?? 'unknown'} (started ${prior.started ?? 'unknown'}); continuing delivery`);
-  // A build runs without the project-wide lock. Under admission auto the call goes on from the build into the integration, so
-  // relock() takes the lock again for it (and for the admission before it); otherwise the call ends by asking for an admission.
+  // A build runs without the project-wide lock, which a new build's launch gives back when Archon names its run (onNamed).
+  // Under admission auto the call goes on from the build into the integration, so relock() takes the lock again for it
+  // (and for the admission before it); otherwise the call ends by asking for an admission.
   let unlocked = false;
   const building = () => { unlocked = true; release(lock); };
   const relock = () => {
@@ -400,8 +402,8 @@ export async function deliver(project, id, actor, {
       } else {
         const denied = admit('harness-task', state);
         if (denied) return denied;
-        building();
-        source = await launch(project, 'harness-task', '', { task: id, actor });
+        // The lock stays held through the launch until Archon names the run, so another delivery's count sees it.
+        source = await launch(project, 'harness-task', '', { task: id, actor, onNamed: building });
       }
       state = read();
       if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) && state.status.open?.code?.length) return stop(`findings need coordinator adjudication; run hb run harness-adjudicate --task ${id} --subject code --as ${actor}`, state, { source });

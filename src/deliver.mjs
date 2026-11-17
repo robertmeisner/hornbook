@@ -132,8 +132,8 @@ function acquireDeliveryLock(lock, id, actor, body, { current, readProcess, befo
   return { blocked: manual(`the delivery lock ${lock} kept changing while it was being acquired`) };
 }
 
-// One task through the real workflows: implement and review, integrate and verify, then either resume a known attempt of
-// this delivery or start the next one. It never repeats an unrecorded attempt, guesses an identity, or decides acceptance.
+// One task through the real workflows: claim a READY task nobody holds, implement and review, integrate and verify, then either
+// resume a known attempt of this delivery or start the next one. It never repeats an unrecorded attempt, guesses an identity, or decides acceptance.
 export async function deliver(project, id, actor, {
   task = taskScript, runs = archonJson, launch = runWorkflow, readJournals = journals,
   resume = waitRun, recover = recoverLaunch, readReceipt = receiptAt, deliveryRuns = deliveryLines, active = readActive,

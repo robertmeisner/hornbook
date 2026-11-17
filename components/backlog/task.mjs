@@ -1236,7 +1236,7 @@ const RECORD_EXAMPLES = {
 };
 const RECORD_EXAMPLE_TYPES = Object.keys(RECORD_EXAMPLES).join(', ');
 // A resume carries the owner in force (ownerInForce), which only hb task resume may write.
-const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'interpretation', 'close', 'reopen', 'direct', 'goal-fit', 'resume', 'answer', 'handover'];
+const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'interpretation', 'close', 'reopen', 'direct', 'goal-fit', 'resume', 'answer', 'handover', 'landing'];
 
 // --- refreshing a task branch after a release ---
 
@@ -1788,7 +1788,7 @@ const commands = {
       if (refused) throw new Error(`${refused}; record --example takes one of ${RECORD_EXAMPLE_TYPES}`);
       return print(opts, RECORD_EXAMPLES[opts.example]);
     }
-    if (OWN_COMMANDS.includes(type)) throw new Error(`${type} has its own command${type === 'resume' ? `: hb task resume ${id} --channel "<your words>" --as <you>` : ''}`);
+    if (OWN_COMMANDS.includes(type)) throw new Error(`${type} has its own command${{ resume: `: hb task resume ${id} --channel "<your words>" --as <you>`, landing: ': hb task landed <id>... --on <branch> --commit <sha> --channel "<your words>" --as <coordinator>' }[type] ?? ''}`);
     const actor = makeActor(opts, call.env);
     const fields = JSON.parse(fs.readFileSync(opts.file, 'utf8'));
     const res = write(opts, actor, (model) => {
@@ -2685,6 +2685,64 @@ const commands = {
       `recorded ${ids.join(', ')} as delivered directly, outside the workflows; each is at ACCEPTANCE for its owner: hb task accept <id> --channel "<words>" --as <owner>`);
   },
 
+  // Where an accepted task's change later arrived, such as a staging branch merged to main by pull request: one `landing`
+  // receipt per task in one write, by its coordinator or PO. It records what happened and proves only that the commit is on
+  // origin's freshly fetched branch; a squash or rebase merge makes new commits, so the actor names the one on that branch.
+  // The stage, version, claim and acceptance stay as they were. Repeating a record (task, branch, commit) writes nothing.
+  landed(opts) {
+    const ids = [...new Set(opts._)];
+    const [branch, commit, channel] = [opts.on, opts.commit, opts.channel].map((v) => String(v ?? '').trim());
+    if (!ids.length || !branch || !commit || !channel) throw new Error('usage: landed <id>... --on <branch> --commit <full commit id> [--pr <url>] --channel "<the words and where they were said>" --as <coordinator or PO>');
+    const actor = makeActor(opts, call.env);
+    const bad = [];
+    if (!/^[0-9a-f]{40}$/.test(commit)) bad.push(`--commit is a full 40-character commit id, not ${commit}`);
+    if (opts.pr !== undefined && !/^https?:\/\/\S+$/.test(opts.pr)) bad.push(`--pr is an http or https URL, not ${opts.pr}`);
+    if (!git(call.project, ['check-ref-format', `refs/heads/${branch}`], { allowFail: true }).ok) bad.push(`--on is a branch name, not ${branch}`);
+    if (bad.length) throw refuse(`nothing recorded:\n  ${bad.join('\n  ')}`);
+    // The proof is origin's branch as just fetched, never a local copy of it.
+    const remote = fetchBranch(branch);
+    if (remote.error) throw new Error(`${remote.error}; nothing recorded`);
+    const cause = remote.missing ? [`origin has no ${branch}`]
+      : git(call.project, ['merge-base', '--is-ancestor', commit, remote.ref], { allowFail: true }).ok ? [] : [`${commit} is not on origin/${branch} after a fetch`];
+    let fresh = [];
+    let repeated = [];
+    const res = write(opts, actor, (model) => {
+      const problems = [...cause];
+      fresh = [];
+      repeated = [];
+      for (const id of ids) {
+        const no = (why) => problems.push(`${id}: ${why}`);
+        const t = model.tasks.get(id);
+        if (!t) { no('there is no such task'); continue; }
+        const role = coordinatorFor(model, t, actor.id) ? 'coordinator' : roleFor(model, t, 'po', actor.id) ? 'po' : null;
+        if (!role) no(`${actor.id} may not record it; only its coordinator (${t.meta.coordinator || 'none'}), its PO (${t.meta.po || 'none'}) or a delegate of either may`);
+        const d = model.derived(id);
+        if (d.stage !== 'DONE') { no(`it is ${d.stage}, not DONE; a landing is recorded after the owner's acceptance`); continue; }
+        if (d.condition === 'PAUSED') { no('it is paused; its PO resumes it first'); continue; }
+        const decision = decisionOf(model, id);
+        const { valid } = countedReceipts(model, id);
+        const verify = decision && valid.find((r) => r.file === decision.verify);
+        if (!verify) { no('no owner acceptance of a counted verify or direct record'); continue; }
+        if (!role) continue;
+        if (valid.some((r) => r.type === 'landing' && r.verify === verify.file && r.branch === branch && r.landed === commit)) { repeated.push(id); continue; }
+        fresh.push({ id, change: newReceipt('landing', id, { branch, commit, verify: verify.file, integrated: verify.integrated, channel, ...(opts.pr !== undefined && { pr: opts.pr }) }, actor, role) });
+      }
+      if (problems.length) throw refuse(`nothing recorded:\n  ${problems.join('\n  ')}`);
+      if (!fresh.length) return null;
+      // A receipt the model would not count is refused here, not written and ignored.
+      const check = (after) => {
+        for (const { id, change: [file] } of fresh) {
+          const { valid, ignored } = countedReceipts(after, id);
+          if (!valid.some((r) => r.file === file)) throw refuse(`nothing recorded:\n  ${id}: the landing would not count${ignored.find((i) => i.receipt === file) ? `: ${ignored.find((i) => i.receipt === file).reason}` : ''}`);
+        }
+      };
+      return { message: `${actor.id} records the landing of ${fresh.map((f) => f.id).join(', ')} on ${branch}`, changes: fresh.map((f) => f.change), check };
+    });
+    const written = fresh.map((f) => f.id);
+    print(opts, { ids, branch, commit, written, alreadyRecorded: repeated, ledger: res.commit ?? null },
+      `${written.length ? `recorded the landing of ${written.join(', ')} on ${branch} at ${commit.slice(0, 12)}` : 'nothing written'}${repeated.length ? `${written.length ? '; ' : ': '}${repeated.join(', ')} already recorded` : ''}`);
+  },
+
   pause(opts) { control(opts, 'checkpoint', { condition: 'PAUSED', reason: opts.reason }); },
   // A resume that would leave the task paused is refused and nothing is written: recorded, it would be ignored, and
   // exit 0 would read as a resumed task (DH-433).
@@ -2968,8 +3026,12 @@ const commands = {
     const d = model.derived(t.id);
     const size = sizeOf(t, model.hb);
     const roles = effectiveRoles(model, t);
+    // The counted landings of the verify its owner accepted (hb task landed), oldest first.
+    const accepted = decisionOf(model, t.id)?.verify;
+    const landings = countedReceipts(model, t.id).valid.filter((r) => r.type === 'landing' && r.verify === accepted)
+      .map((r) => ({ branch: r.branch, commit: r.landed, pr: r.pr ?? null, actor: r.actor.id, at: r.at, receipt: r.file }));
     // Keep the original contract beside the current, receipt-derived authority.
-    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, owner: roles.owner.holder || null, roles, coordinators: roles.coordinator.actors.filter((id) => id !== t.meta.coordinator || roles.coordinator.via[id]), sections: t.sections, derived: d, size, raw: t.raw, ...((decisions) => decisions.length ? { interpretations: decisions } : {})(countedReceipts(model, t.id).valid.filter((r) => r.type === 'interpretation' && r.taskVersion === t.version)) }, () => `${t.raw}\n${t.id} ${d.stage}\n${linkText(d)}${gateText(d)}`);
+    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, owner: roles.owner.holder || null, roles, coordinators: roles.coordinator.actors.filter((id) => id !== t.meta.coordinator || roles.coordinator.via[id]), sections: t.sections, derived: d, size, raw: t.raw, landings, ...((decisions) => decisions.length ? { interpretations: decisions } : {})(countedReceipts(model, t.id).valid.filter((r) => r.type === 'interpretation' && r.taskVersion === t.version)) }, () => `${t.raw}\n${t.id} ${d.stage}\n${linkText(d)}${gateText(d)}`);
   },
 
   // Prepare an object only; the host pushes it together with the integration ref under leases.
@@ -3529,6 +3591,10 @@ const HELP = `usage: task.mjs <command> [args]
                                        the PO, owner or a delegate records tasks delivered outside the workflows, each with
                                        its range, implementers, a ledger review of that range and passed checks, in one write, marked
                                        direct; each goes to ACCEPTANCE for the owner. Run it as hb task direct
+  landed <id>... --on <branch> --commit <sha> [--pr <url>] --channel "<words>"
+                                       the coordinator, PO or a delegate records that tasks at DONE later landed on another branch by
+                                       this full commit id on origin's branch (after a squash or rebase merge, the merge commit):
+                                       one landing receipt each, in one write; stage, version and acceptance stay; a repeat writes nothing
   list [--closed | --all]              closed tasks are left out; --closed lists only them, --all every task
   claim <id> | next | heartbeat <id> | release <id> --reason R
   refresh <id> [--no-push]             merge origin's task integration target into a stale task branch after a release;
@@ -3601,6 +3667,7 @@ const EXAMPLES = {
   reject: 'hb task reject APP-3 --to IMPLEMENTING --reason "the export still times out" --channel "chat: rejected" --as human:pat',
   close: 'hb task close APP-7 --kind duplicate --of APP-3 --reason "Same change as APP-3." --as human:pat',
   reopen: 'hb task reopen APP-7 --channel "chat: we want it after all" --as human:pat',
+  landed: 'hb task landed APP-3 APP-4 --on main --commit <40-character commit id> --pr https://github.com/acme/app/pull/12 --channel "chat 2026-11-17: both merged by pull request" --as claude:coordinator',
   lesson: 'hb task lesson "the groom run timed out on a 30k task" --task APP-3 --as claude:coordinator',
   'path-ownership': 'hb task path-ownership APP-3 src/export.mjs --json',
 };

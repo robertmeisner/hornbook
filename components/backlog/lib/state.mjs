@@ -18,7 +18,7 @@ const TYPE_STAGE = {
   // A delivery outside the workflows (hb task direct) stands where a verify stands, so what clears a verify clears it.
   direct: 'VERIFY',
 };
-const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'appointment', 'handover', 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'interpretation', 'close', 'reopen', 'goal-fit', 'answer']);
+const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'appointment', 'handover', 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'interpretation', 'close', 'reopen', 'goal-fit', 'answer', 'landing']);
 export const TYPES = new Set([...Object.keys(TYPE_STAGE), 'adjudication', 'recheck', ...CONTROL]);
 const MATERIAL = new Set(['blocker', 'should']);
 export const DISPOSITIONS = ['accepted', 'rejected', 'deferred'];
@@ -38,6 +38,7 @@ const REQUIRED = {
   'path-change': ['from', 'to', 'paths', 'attestation'],
   interpretation: ['taskVersion', 'run', 'question'],
   close: ['kind', 'reason'], reopen: ['channel'], 'goal-fit': ['verdict', 'reason'], answer: ['receipt', 'finding'],
+  landing: ['branch', 'commit', 'verify', 'integrated', 'channel'],
   direct: ['route', 'taskVersion', 'integrated', 'integration', 'range', 'files', 'implementers', 'review', 'checks', 'checksCommit', 'channel'],
 };
 
@@ -63,6 +64,11 @@ export function validateReceipt(r) {
   if (r.type === 'fast-lane' && !['observable', 'full'].includes(r.attestation)) problems.push('fast lane requires observability attestation');
   if (r.type === 'interpretation' && (!/^[0-9a-f]{64}$/.test(r.taskVersion ?? '') || !['run', 'question'].every((k) => typeof r[k] === 'string' && r[k].trim()) || !(Number.isInteger(r.criterion) && r.criterion > 0 && typeof r.answer === 'string' && r.answer.trim() && r.done === undefined || r.criterion === undefined && r.answer === undefined && typeof r.done === 'string' && r.done.trim()))) problems.push('invalid interpretation');
   if (r.type === 'answer' && [r.receipt, r.finding].some((x) => typeof x !== 'string' || !x.trim())) problems.push('an answer names the finding receipt and id');
+  if (r.type === 'landing') {
+    if (!/^[0-9a-f]{40}$/.test(r.landed ?? r.commit ?? '') || !/^[0-9a-f]{40}$/.test(r.integrated ?? '')) problems.push('commit and integrated must be full 40-character commit ids');
+    if (['branch', 'verify', 'channel'].some((k) => typeof r[k] !== 'string' || !r[k].trim())) problems.push('branch, verify and channel must be text');
+    if (r.pr !== undefined && !/^https?:\/\/\S+$/.test(r.pr)) problems.push('pr must be an http or https URL');
+  }
   if (r.type === 'po-decision' && !['approve', 'decline'].includes(r.outcome)) problems.push('outcome must be approve or decline');
   if (r.type === 'owner-decision' && !['accept', 'reject'].includes(r.outcome)) problems.push('outcome must be accept or reject');
   if (r.type === 'owner-decision' && r.outcome === 'accept' && !r.verify) problems.push('accept must name the verify receipt');
@@ -144,7 +150,8 @@ export function buildModel(files, order) {
         const pos = order.get(name) ?? { index: seq++, commit: null };
         const list = receipts.get(data.task) ?? [];
         // hash is the sha256 of the receipt blob, so an adjudication can bind the exact findings it weighed.
-        list.push({ ...data, file: name, order: pos.index, commit: pos.commit, hash: sha256(text) });
+        // `commit` of an entry is the ledger commit that wrote the receipt, so the commit a landing names is kept as `landed`.
+        list.push({ ...data, ...(data.type === 'landing' && { landed: data.commit }), file: name, order: pos.index, commit: pos.commit, hash: sha256(text) });
         receipts.set(data.task, list);
       }
     } catch (e) {
@@ -413,6 +420,13 @@ export function validReceipts(list, task, globals = [], { finished = () => false
     if (r.type === 'path-change' && !(holds('coordinator', r) || holds('po', r))) { skip(r, `${r.actor.id} is not the coordinator or PO`); continue; }
     // A delivery outside the workflows stands for approval, review and verification at once: only the PO or owner (or a delegate) records it.
     if (r.type === 'direct' && !(holds('po', r) || holds('owner', r))) { skip(r, `${r.actor.id} is not the PO, the owner or a delegate`); continue; }
+    // A landing records where an accepted task's change later arrived: the coordinator's or PO's (or a delegate's), after an
+    // owner accepted the verify or direct receipt it names. It has no stage, so it never moves the task.
+    if (r.type === 'landing') {
+      if (!(holds('coordinator', r) || holds('po', r))) { skip(r, `${r.actor.id} is not the coordinator, the PO or a delegate`); continue; }
+      const evidence = valid.some((x) => (x.type === 'verify' || x.type === 'direct') && x.file === r.verify && x.integrated === r.integrated);
+      if (!evidence || !valid.some((x) => x.type === 'owner-decision' && x.outcome === 'accept' && x.verify === r.verify && x.order < r.order && holds('owner', x))) { skip(r, 'no owner acceptance of the verify it names came before it'); continue; }
+    }
     if (r.type === 'owner-decision' && r.outcome === 'reject') {
       if (!holds('owner', r)) { skip(r, `${r.actor.id} is not the owner or a delegate`); continue; }
       // A rejection outlives the later scope changes and releases that empty `valid`, until an acceptance clears it.

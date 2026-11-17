@@ -841,6 +841,23 @@ hb task direct --from ranges.txt --checks checks.json --channel "<the same words
 
 Use it only on the owner's explicit instruction or for an emergency repair. It is not a way past a failing gate: a task whose groom, review or checks refuse is fixed through its workflow, and the record names the authority it was done under for everyone who reads the ledger later.
 
+### Recording a later landing
+
+A task is accepted on its integration branch. Its change can reach another branch afterwards: a project whose main branch takes changes only by pull request integrates on a staging branch and lands on `main` later. `hb task landed` records that on the task, and leaves the acceptance exactly as it was:
+
+```bash
+hb task landed APP-3 APP-4 --on main --commit 9fceb02d0ae598e95dc970b74767f19372d61820 \
+  --pr https://github.com/acme/app/pull/12 --channel "chat 2026-11-17: 'both merged to main by pull request'" --as claude:coordinator
+```
+
+- **What it writes.** One `landing` receipt for each named task, all in one ledger commit: the `branch`, the full 40-character `commit`, the optional `pr` (an http or https URL), your `channel` words, the accepted `verify` receipt of the task (a direct record counts the same way) and that receipt's `integrated` commit. Only this command writes it; `hb task record` refuses the type. `hb task show <id> --json` has a top-level `landings` list, one entry for each landing of the verify the owner accepted, with `branch`, `commit`, `pr`, `actor`, `at` and `receipt`, oldest first; the list is empty for a task with none.
+- **The merge commit to name.** The commit is the one that is on origin's branch. After a squash or rebase merge the pull request makes new commits, so name the merge commit on `main` (for a squash merge, the one squash commit; for a rebase merge, the last commit it added), not the commit on the staging branch. The command does not compare the landed content with the integrated content; the record rests on the actor's word, the `--channel` words, and the proof that the commit is on origin's branch.
+- **Who may.** The task's coordinator, its PO, or a delegate of either. A landing counts only when it was written after an owner's acceptance of the verify it names.
+- **What it refuses**, naming every cause in one message and writing nothing: a task that is not at DONE (or is paused), a commit that is not a full commit id or is not contained in origin's `<branch>` after a fresh fetch of it (an abbreviated id, a commit that exists only on the staging branch, a branch origin does not have), a `--pr` that is not an http or https URL, and an actor who is neither the coordinator nor the PO nor a delegate of either. A task named with one that is refused is not recorded either.
+- **What it keeps and what it repeats.** A landing never changes the task's stage, version, claim or owner decision: `hb task status` still says DONE at the same version, and the acceptance still counts. Naming several ids is one write. Repeating the same command (the same task, branch and commit) writes nothing and exits 0; the same task on another branch, or with another commit, is a new landing.
+
+It only records what already happened: it pushes, merges and opens no pull request, and a landing on a task that is not at DONE, and removing or correcting a landing, are not part of it.
+
 ### Weighing findings
 
 Every blocker finding from a Grill or task recheck, and every blocker or legacy should finding of a code review or recheck, needs a decision from the coordinator before the task can move on. A workflow can prepare that decision, but only the coordinator makes it:

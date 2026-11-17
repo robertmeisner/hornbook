@@ -41,6 +41,15 @@ export function deepseekRelease(models) {
   return picks.length > 0 && picks.every(onDeepseek);
 }
 
+// The key variables a release's picks need (a pick carries one as `key`), as Map { variable => first 'workflow.node' that needs it }.
+export function keyNeeds(models) {
+  const needs = new Map();
+  for (const [workflow, nodes] of Object.entries(models ?? {})) {
+    for (const [node, pick] of Object.entries(nodes)) if (pick.key && !needs.has(pick.key)) needs.set(pick.key, `${workflow}.${node}`);
+  }
+  return needs;
+}
+
 export const SETS_DIR = path.resolve(import.meta.dirname, '../model-sets');
 export const modelSets = () => fs.readdirSync(SETS_DIR).filter((f) => f.endsWith('.yaml')).map((f) => f.slice(0, -5)).sort();
 

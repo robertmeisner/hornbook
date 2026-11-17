@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
-import { archonEnv, archonJson, checkRun, recordedFullMessage, reviewContract, retireSettledRun, runArtifacts, proposalRouteLine, serve, installTools, preflightReport, taskScript, updateCostRecord, waitRun } from '../src/archon.mjs';
+import { ACTIVE, archonEnv, archonJson, checkRun, recordedFullMessage, reviewContract, retireSettledRun, runArtifacts, proposalRouteLine, serve, installTools, preflightReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { listRuns, pump } from '../src/pump.mjs';
 import { brief, briefText, noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT, NO_START, OLDER_RELEASE, POINTER_LINES, recentRuns, recentText } from '../src/brief.mjs';
@@ -453,13 +453,25 @@ function hostForRun(id) {
   releaseTools(query.release, query.dir);
   const detail = archonJson(project, ['workflow', 'get', id, '--verbose'], undefined, query.release);
   const artifacts = runArtifacts(detail, id);
+  const file = path.join(artifacts, 'provenance.json');
   let provenance;
-  try { provenance = JSON.parse(fs.readFileSync(path.join(artifacts, 'provenance.json'), 'utf8')); }
-  catch { throw new Error(`run ${id} has no readable provenance; restore its recorded artifacts and retry`); }
+  try { provenance = JSON.parse(fs.readFileSync(file, 'utf8')); }
+  catch {
+    // A run Archon still reports active may not have written it yet; only hb run --wait polls for it (untilStarted).
+    throw Object.assign(new Error(`run ${id} has no readable provenance; restore its recorded artifacts and retry`), ACTIVE.includes(detail.status) ? { starting: file } : {});
+  }
   const baseline = detail.checkout_baseline?.commit;
   if (!baseline || provenance.baseline !== baseline) throw new Error(`run ${id} has missing or mismatched baseline evidence; restore its recorded artifacts and retry`);
   const bound = hostRelease(project, { baseline, provenance });
   return { bound, detail, provenance, query };
+}
+
+// The usage refusals of hb run --wait, read by the dispatcher too so that a call refused here never polls for a starting run.
+function waitRefusal(actor) {
+  const bad = ['check', 'digest', 'reverify', 'subject', 'head', 'task', 'branch', 'no-worktree'].filter((k) => opts[k] !== undefined);
+  if (bad.length) return `--wait <run-id> does not go with ${bad.map((k) => `--${k}`).join(', ')}`;
+  if (!actor) return '--wait <run-id> needs --as host:name: the actor its receipts are recorded as';
+  return null;
 }
 
 // Every read of the supported recording path uses the one verified engine, and each read rechecks the binding first.
@@ -791,9 +803,8 @@ const commands = {
     if (opts.detach && ['check', 'wait', 'digest', 'preflight'].some(given)) throw new Error('--detach starts a new run; it goes with neither --check, --wait, --digest nor --preflight');
     if (opts.preflight && ['check', 'wait', 'digest'].some(given)) throw new Error('--preflight reports before a run starts; it goes with none of --check, --wait or --digest');
     if (opts.wait !== undefined) {
-      const bad = ['check', 'digest', 'reverify', 'subject', 'head', 'task', 'branch', 'no-worktree'].filter(given);
-      if (bad.length) throw new Error(`--wait <run-id> does not go with ${bad.map((k) => `--${k}`).join(', ')}`);
-      if (!actor) throw new Error('--wait <run-id> needs --as host:name: the actor its receipts are recorded as');
+      const refusal = waitRefusal(actor);
+      if (refusal) throw new Error(refusal);
     }
     if (opts.digest !== undefined && !opts.check) throw new Error('--digest goes with --check <run-id>');
     if (opts.reconcile && !opts.check) throw new Error('--reconcile goes with --check <run-id>');
@@ -1058,7 +1069,9 @@ if (asked) {
       let snapshot;
       if (cmd === 'run' && (opts.check || opts.wait)) {
         const runId = opts.check ?? opts.wait;
-        const selected = hostForRun(runId);
+        const actor = opts.as ?? process.env.HB_ACTOR;
+        // A valid --wait on a run that has not written its provenance yet waits for it; --check and a refused --wait do not.
+        const selected = opts.wait !== undefined && !opts.detach && !waitRefusal(actor) ? await untilStarted(() => hostForRun(runId), { runId, actor }) : hostForRun(runId);
         snapshot = await verifiedHost(selected.bound);
         // Finished historical grooms and ordinary failed-task checks use the verified reader. Other older runs keep
         // their recorded host; unqualified engine or inconsistent historical evidence refuses before recording.

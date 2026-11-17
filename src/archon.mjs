@@ -2325,6 +2325,28 @@ export async function waitRun(project, runId, actor, { signals = process, readMs
   return checkRun(project, runId, actor, { lock });
 }
 
+// DH-882: a run Archon still reports active may not have written provenance.json yet (its first step can be minutes late
+// when many runs start at once). A refusal flagged `starting` (the file's path) is waited out for up to START_LIMIT_MS; any
+// other error, including the plain refusal of an ended run, goes out at once. Each attempt is a full verified read (git, a
+// release hash, an Archon process), so between attempts only the file is looked at, every pollMs, and the full read is
+// repeated when the file turns readable or every readMs (the cadence of the wait's own status reads), whichever is first.
+export const START_LIMIT_MS = 600000;
+export const START_POLL_MS = 2000;
+const fileReadable = (file) => { try { JSON.parse(fs.readFileSync(file, 'utf8')); return true; } catch { return false; } };
+export async function untilStarted(attempt, { runId, actor, limitMs = START_LIMIT_MS, pollMs = START_POLL_MS, readMs = LINE_MS, readable = fileReadable, now = Date.now, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), say = (m) => console.error(m) } = {}) {
+  const limit = `${limitMs / 60000} minutes`;
+  const end = now() + limitMs;
+  let said = false;
+  for (;;) {
+    let file;
+    try { return await attempt(); } catch (e) { if (!e.starting) throw e; file = e.starting; }
+    if (now() >= end) throw new Error(`run ${runId} still has no readable provenance.json after ${limit}; it keeps going and nothing was recorded; wait again with: hb run --wait ${runId} --as ${actor}`);
+    if (!said) { say(`hb: run ${runId} is still starting: its provenance.json is not written yet; waiting up to ${limit} for it`); said = true; }
+    const due = now() + readMs;
+    do { await sleep(pollMs); } while (now() < due && now() < end && !readable(file));
+  }
+}
+
 const ADJUDICATE = 'harness-adjudicate';
 const RECHECK = 'harness-recheck';
 const sha256 = (b) => createHash('sha256').update(b).digest('hex');

@@ -1,6 +1,7 @@
 // Which safety rules and instructions reach each kind of AI session, and how (DH-780): `enforced` (a hook or refusal acts),
 // `advisory` (text a model may ignore), `absent`, `partial` (some workflow nodes only) or `unmeasured`. Pure: hb doctor reads
 // the machine and the installed workflow files and passes the facts in, so the answer is the same in a test and in doctor.
+import { NODE_CORE_MARK } from './build.mjs';
 import { parseNodes } from './models.mjs';
 
 // The Archon version whose Codex provider was read to see that it prepends `systemPrompt` to the turn input (DH-8, DH-93):
@@ -41,8 +42,10 @@ function aiNodes(workflow, text) {
       provider: /provider:[ \t]*["']?([\w-]+)/.exec(read('provider'))?.[1] ?? fileProvider,
       resume: /resume:[ \t]*["']?([\w-]+)/.exec(read('context'))?.[1] ?? null,
       plugins: pluginEntries(read('plugins')),
-      // Archon ignores `systemPrompt` on a loop node, which reads .shared/policy.md instead (docs/evidence.md).
-      policy: (Boolean(prompt) && !node.loop) || own.some(({ l, i }) => !(prompt && i >= prompt.from && i < prompt.to) && l.includes('.shared/policy.md')),
+      // Archon ignores `systemPrompt` on a loop node, which reads .shared/policy.md instead (docs/evidence.md). The implement and
+      // fix prompts carry the node core as text, which ends in a closing line holding NODE_CORE_MARK (DH-776).
+      // shortcut: a base policy without a `## Further rules` line has no closing line, so its whole text inlined in a prompt is not recognised; its build warns, and a base pin with the line fixes it.
+      policy: (Boolean(prompt) && !node.loop) || own.some(({ l, i }) => !(prompt && i >= prompt.from && i < prompt.to) && (l.includes('.shared/policy.md') || l.includes(NODE_CORE_MARK))),
       ponytail: rules,
     };
   });
@@ -60,7 +63,7 @@ function holds(node, byId, own) {
 const guardNode = (plugin) => (n) => !n.loop && n.plugins.includes(`${plugin}@skills-dir`);
 
 const NODE_RULES = {
-  policy: { state: 'advisory', has: (n, byId) => holds(n, byId, (x) => x.policy), what: 'the policy text (a systemPrompt: line on a node that is not a loop, or a prompt that names .shared/policy.md)' },
+  policy: { state: 'advisory', has: (n, byId) => holds(n, byId, (x) => x.policy), what: 'the policy text (a systemPrompt: line on a node that is not a loop, or a prompt that names .shared/policy.md or holds the node core)' },
   'read-guard': { state: 'enforced', has: guardNode('read-guard'), what: 'read-guard@skills-dir in its plugins: list' },
   'shell-guard': { state: 'enforced', has: guardNode('shell-guard'), what: 'shell-guard@skills-dir in its plugins: list' },
   ponytail: { state: 'advisory', has: (n, byId) => holds(n, byId, (x) => x.ponytail), what: "Ponytail's rules (the # Ponytail heading) in the prompt (its hooks are not checked in steps)" },

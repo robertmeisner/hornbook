@@ -25,9 +25,6 @@ const nodes = (src) => ({
 });
 
 const SHARED = [
-  'retain the complete result and any command, session or cell handle',
-  'host continuation facility',
-  'pending alone is not failure or a reason to duplicate work',
   'a time or speed finding never justifies removing or weakening an assertion or a case',
   'make the test faster instead',
   'closest to your change',
@@ -41,9 +38,15 @@ const REQUIRED = {
   implement: [...SHARED, 'null included', 'key is not null', 'in full', 'head', 'HEAD'],
   fix: [...SHARED, '$ARTIFACTS_DIR/reviews/'],
 };
+// DH-776: the yielded-commands rule reaches both prompts through the node core ({{policy-core}}), so the source holds it no longer.
+const YIELDED = [
+  'retain the complete result and any command, session or cell handle',
+  'host continuation facility',
+  'pending alone is not failure or a reason to duplicate work',
+];
 const FORBIDDEN = {
-  implement: ['run only the checks this step names', '--reuse'],
-  fix: ['run only the checks this step names'],
+  implement: ['run only the checks this step names', '--reuse', ...YIELDED],
+  fix: ['run only the checks this step names', ...YIELDED],
 };
 
 // The problems with the prompt texts, one line each; an empty list means the prompts are as DH-126 requires.
@@ -75,6 +78,15 @@ test('each required phrase is reported when it is removed from its prompt', () =
       );
     }
   }
+});
+
+test('the implement and fix prompts take the policy core by marker, not by sending the agent to the policy file', () => {
+  const texts = real();
+  for (const node of ['implement', 'fix']) {
+    assert.equal(texts[node].split('{{policy-core}}').length - 1, 1, `${node} holds the marker once`);
+    assert.ok(!texts[node].includes('.shared/policy.md'), `${node} names no policy file`);
+  }
+  assert.ok(texts.implement.includes('do not reread the skills'), 'a later try rereads only what it must not: the skills');
 });
 
 test('implement works from the approved task and distinguishes delivery verification', () => {

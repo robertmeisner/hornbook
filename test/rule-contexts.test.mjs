@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
+import { NODE_CORE_MARK } from '../src/build.mjs';
 import { doctor, printDoctor } from '../src/doctor.mjs';
 import { CODEX_SYSTEM_PROMPT_OBSERVED, CONTEXTS, RULES, STATES, codexPolicyText, ruleContexts } from '../src/rule-contexts.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
@@ -59,15 +60,22 @@ test('AC 2: read guard is partial and names exactly the loop node and the node w
 });
 
 test('AC 2: in a fixture shaped like harness-task the policy cell is advisory although the fix nodes carry no systemPrompt', () => {
-  const task = file([
-    bash('provenance'),
-    loop('implement', [], 'read and follow .archon/workflows/harness/.shared/policy.md'),
-    node('review-r1', ['context: fresh', POLICY, GUARD]),
-    node('fix-r1', ['context: { resume: implement }', GUARD]),
-    node('fix-r2', ['context: { resume: fix-r1 }', GUARD]),
-  ]);
-  const cell = row('policy', { workflows: { 'harness-task': task } }).claudeStep;
-  assert.equal(cell.state, 'advisory');
+  // The implement prompt either carries the node core, whose closing line holds NODE_CORE_MARK (DH-776), or, in a release built
+  // before that, tells the agent to read .shared/policy.md.
+  for (const text of [`The rest of the policy is the section "Further rules" of ${NODE_CORE_MARK}: read it once.`, 'read and follow .archon/workflows/harness/.shared/policy.md']) {
+    const task = file([
+      bash('provenance'),
+      loop('implement', [], text),
+      node('review-r1', ['context: fresh', POLICY, GUARD]),
+      node('fix-r1', ['context: { resume: implement }', GUARD]),
+      node('fix-r2', ['context: { resume: fix-r1 }', GUARD]),
+    ]);
+    const cell = row('policy', { workflows: { 'harness-task': task } }).claudeStep;
+    assert.equal(cell.state, 'advisory', text);
+  }
+  // A loop prompt that holds neither is the gap, and the fix nodes that resume it with it.
+  const bare = row('policy', { workflows: { 'harness-task': file([loop('implement', [], 'do it'), node('fix-r1', ['context: { resume: implement }'])]) } }).claudeStep;
+  assert.deepEqual([bare.state, bare.without], ['absent', undefined]);
   // A node that is fresh and names nothing is the gap; a resume cycle ends instead of looping.
   const gap = row('policy', { workflows: { 'harness-task': file([node('a', [POLICY]), node('b', ['context: fresh']), node('c', ['context: { resume: d }']), node('d', ['context: { resume: c }'])]) } }).claudeStep;
   assert.deepEqual([gap.state, gap.without], ['partial', ['harness-task.b', 'harness-task.c', 'harness-task.d']]);

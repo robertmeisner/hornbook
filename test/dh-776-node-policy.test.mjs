@@ -7,8 +7,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { buildRelease, inlinePolicyCore, nodeCore, policyCore } from '../src/build.mjs';
+import { NODE_CORE_MARK, buildRelease, inlinePolicyCore, nodeCore, policyCore } from '../src/build.mjs';
 import { parseNodes } from '../src/models.mjs';
+import { CODEX_SYSTEM_PROMPT_OBSERVED, ruleContexts } from '../src/rule-contexts.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -144,6 +145,21 @@ for (const provider of ['claude', 'codex']) {
     assert.ok(!/unsafe commands|yielded commands/i.test(closing), 'lists no rule the node core holds');
     assert.ok(closingOf(core).includes('.claude/skills/hb-core/policy.md'), 'the session hook keeps its own closing line');
     for (const id of ['implement', ...fixIds(provider)]) assert.equal(times(prompt(provider, id), closing), 1, `${id} holds the closing line once`);
+  });
+
+  // RC4 of the review: hb doctor read a prompt that names `.shared/policy.md` as holding the policy, which these prompts no longer do.
+  test(`doctor (${provider}): the policy step cell counts the node core, so every AI node of the built workflows has the policy`, () => {
+    const { workflows } = builds[provider];
+    const policyStep = (yamls) => ruleContexts({ release: { agents: ['claude', 'codex'], skills: {}, tools: { archon: { version: CODEX_SYSTEM_PROMPT_OBSERVED } } }, workflows: yamls })
+      .find((r) => r.rule === 'policy')[`${provider}Step`];
+    const total = Object.values(workflows).reduce((sum, yaml) => sum + aiNodes(yaml).length, 0);
+    const cell = policyStep(workflows);
+    assert.equal(cell.state, 'advisory', cell.reason);
+    assert.ok(cell.reason.includes(`(${total})`), `${cell.reason}: counts all ${total} AI nodes`);
+    // Without the core's closing line the implement and fix steps are the gap, so the cell reads the core and nothing else.
+    const bare = policyStep({ ...workflows, 'harness-task': workflows['harness-task'].replaceAll(NODE_CORE_MARK, 'a file') });
+    assert.equal(bare.state, 'partial');
+    assert.deepEqual(bare.without, ['implement', ...fixIds(provider)].map((id) => `harness-task.${id}`));
   });
 
   test(`criterion 5 (${provider}): the implement prompt with the real skill sizes is at most 25,000 characters`, (t) => {

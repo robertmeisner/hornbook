@@ -35,7 +35,9 @@ const CORE_CLOSING = 'The rest of the policy (unsafe commands, workflow routing,
 // while a workflow step runs on either provider and holds that rule. The one policy file every build with workflows writes is the one in the
 // workflow folder (written below as archon/harness/.shared/policy.md); the path is spelled in two parts because criterion 3 of DH-776 keeps the
 // whole path out of the implement and fix prompts, which no longer send the agent there to receive the rules.
-const NODE_CLOSING = 'The rest of the policy (workflow routing, friction, documentation and other rules) is the section "Further rules" of the file `policy.md` in the `.shared` folder of `.archon/workflows/harness`: read it once, on your first try, before you change files, Git state or the backlog.';
+// NODE_CORE_MARK is the part of it that a rendered prompt always holds when it carries the node core; hb doctor reads it (src/rule-contexts.mjs).
+export const NODE_CORE_MARK = 'the file `policy.md` in the `.shared` folder of `.archon/workflows/harness`';
+const NODE_CLOSING = `The rest of the policy (workflow routing, friction, documentation and other rules) is the section "Further rules" of ${NODE_CORE_MARK}: read it once, on your first try, before you change files, Git state or the backlog.`;
 
 // The text the Claude session hook delivers: the policy above the `## Further rules` line (all of it when there is none),
 // each policy.append line as policy.md has it, then the closing line that names the rest. Sizes are UTF-8 bytes, never fewer than characters.

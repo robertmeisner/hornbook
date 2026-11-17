@@ -95,7 +95,7 @@ const USAGE = `hb <command> [--project dir] [--help]
   component remove|enable|disable <id>
   component set <id> <key> <json>
   host import [--path source] [--check run-id]  retain the recorded local host
-  deliver <task> --as host:name [--admission text]  resume or start delivery
+  deliver <task> --as host:name [--admission text] [--digest sha256]  resume or start delivery; confirms a weighing
   promote <task>... --to <branch>       print the pull request that carries accepted tasks from their integration branch
     to <branch>: its title and body, the gh command that opens it and the hb task landed line to record it once
     merged. It reads origin and the ledger and changes nothing; a task must be DONE and its commit on origin's
@@ -281,7 +281,7 @@ const HELP = {
   tools: 'hb tools',
   sync: 'hb sync',
   component: 'hb component add|remove|enable|disable|set ...',
-  deliver: 'hb deliver <task> --as host:name [--admission text]',
+  deliver: 'hb deliver <task> --as host:name [--admission text] [--digest sha256]',
   lane: 'hb lane prep <task>... | hb lane check | hb lane land --as host:name | hb lane status [--json] | hb lane drop [--give-up <task> --as host:name] | hb lane split [<task>...]',
   promote: 'hb promote <task>... --to <branch>',
   pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K]',
@@ -321,7 +321,7 @@ const EXAMPLE = {
   tools: 'hb tools',
   sync: 'hb sync',
   component: 'hb component add my-flows workflows --local components/my-flows',
-  deliver: 'hb deliver APP-3 --as claude:coordinator --admission "<the instruction you follow and your capacity decision>"',
+  deliver: 'hb deliver APP-3 --as claude:coordinator --admission "<the instruction you follow and your capacity decision>" (with findings open it weighs them and prints the proposal and one command to confirm it: hb deliver APP-3 --as claude:coordinator --digest <sha256>)',
   lane: 'hb lane prep APP-3 APP-4, then hb lane check, then hb lane land --as claude:coordinator',
   promote: 'hb promote APP-3 APP-4 --to main',
   pump: 'hb pump --as claude:coordinator --builds 3 --grooms 1',
@@ -775,7 +775,7 @@ const commands = {
     await recoverRelease(project);
     const drift = verify(project).filter(inStateScripts);
     if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
-    const result = await deliver(project, args[0], opts.as ?? process.env.HB_ACTOR, { admission: opts.admission });
+    const result = await deliver(project, args[0], opts.as ?? process.env.HB_ACTOR, { admission: opts.admission, digest: opts.digest });
     show(result);
     if (result.outcome === 'blocked') {
       process.exitCode = 1;
@@ -1107,6 +1107,7 @@ if (asked) {
 } else {
   try {
     if (opts.admission !== undefined && cmd !== 'deliver') throw new Error('--admission applies only to hb deliver');
+    if (opts.digest !== undefined && cmd !== 'deliver' && cmd !== 'run') throw new Error('--digest applies only to hb deliver and hb run --check');
     // The message file is read before the release is recovered: a bad file refuses the run with nothing checked or started.
     if (cmd === 'run') readMessageFile();
     // The run guard itself is in activate() (src/project.mjs), which every activating command ends in.

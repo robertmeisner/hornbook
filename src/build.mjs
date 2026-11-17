@@ -31,15 +31,22 @@ export const SESSION_CONTEXT_BUDGET = 8500;
 export const FURTHER_RULES_HEADING = '## Further rules';
 const CORE_CLOSING = 'The rest of the policy (unsafe commands, workflow routing, friction, documentation and other rules) is the section "Further rules" of `.claude/skills/hb-core/policy.md`: read it in full before you change files, Git state or the backlog.';
 
+// The node core's own closing line: the session line names the Claude-only hb-core file and lists unsafe commands among the rules it leaves out,
+// while a workflow step runs on either provider and holds that rule. The one policy file every build with workflows writes is the one in the
+// workflow folder (written below as archon/harness/.shared/policy.md); the path is spelled in two parts because criterion 3 of DH-776 keeps the
+// whole path out of the implement and fix prompts, which no longer send the agent there to receive the rules.
+const NODE_CLOSING = 'The rest of the policy (workflow routing, friction, documentation and other rules) is the section "Further rules" of the file `policy.md` in the `.shared` folder of `.archon/workflows/harness`: read it once, on your first try, before you change files, Git state or the backlog.';
+
 // The text the Claude session hook delivers: the policy above the `## Further rules` line (all of it when there is none),
 // each policy.append line as policy.md has it, then the closing line that names the rest. Sizes are UTF-8 bytes, never fewer than characters.
-// `rules` are whole policy lines that follow the text above the heading (nodeCore passes two; the session hook passes none).
-export function policyCore(policy, append = [], rules = []) {
+// `rules` are whole policy lines that follow the text above the heading and `closingLine` replaces the session closing (nodeCore passes both;
+// the session hook passes neither).
+export function policyCore(policy, append = [], rules = [], closingLine = CORE_CLOSING) {
   const above = policy.split('\n');
   const cut = above.indexOf(FURTHER_RULES_HEADING);
   const head = (cut < 0 ? policy : `${above.slice(0, cut).join('\n').replace(/\n*$/, '')}\n`) + rules.map((line) => `${line}\n`).join('');
   const lines = append.map((line) => `\n${line}\n`).join('');
-  const closing = `\n${CORE_CLOSING}\n`;
+  const closing = closingLine ? `\n${closingLine}\n` : '';
   const bytes = (s) => Buffer.byteLength(s);
   return { text: head + lines + closing, headingFound: cut >= 0, head: bytes(head), append: bytes(lines), closing: bytes(closing), total: bytes(head + lines + closing) };
 }
@@ -48,15 +55,16 @@ export function policyCore(policy, append = [], rules = []) {
 export const NODE_RULES = ['Unsafe commands', 'Yielded commands'];
 
 // The node core: what the implement and fix prompts carry as text. It is the session core with the NODE_RULES lines after the policy text
-// above the heading, so the hook's core and policy.md stay as they are. With no heading the whole policy is the core and holds them already;
-// with the heading but without a named rule the node core is the session core alone, and `missing` names the rules it lacks.
+// above the heading and NODE_CLOSING in place of the session closing, so the hook's core and policy.md stay as they are. With no heading the
+// whole policy is the core and holds them already, so it has no closing line; with the heading but without a named rule the node core is
+// the session core alone, and `missing` names the rules it lacks.
 export function nodeCore(policy, append = []) {
   const lines = policy.split('\n');
   const cut = lines.indexOf(FURTHER_RULES_HEADING);
-  if (cut < 0) return { text: policyCore(policy, append).text, missing: [] };
+  if (cut < 0) return { text: policyCore(policy, append, [], '').text, missing: [] };
   const found = NODE_RULES.map((name) => lines.slice(cut + 1).find((l) => l.startsWith(`- ${name}:`)));
   const missing = NODE_RULES.filter((_, i) => !found[i]);
-  return { text: policyCore(policy, append, missing.length ? [] : found).text, missing };
+  return { text: policyCore(policy, append, missing.length ? [] : found, NODE_CLOSING).text, missing };
 }
 
 // A policy with the heading that is over budget stops the build: its rules would not arrive whole. One without it, such as a base

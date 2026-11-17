@@ -47,10 +47,10 @@ const policyDir = (text) => {
   writeFile(path.join(dir, 'policy.md'), text);
   return dir;
 };
-const projectOf = ({ provider = 'claude', policy = components('policy'), append, workflows = {} } = {}) => {
+const projectOf = ({ provider = 'claude', policy = components('policy'), append, workflows = {}, agents = ['claude', 'codex'] } = {}) => {
   const project = path.join(tmp, `project${count++}`);
   writeJson(path.join(project, 'harness.json'), {
-    name: 'fixture', version: '1.0.0', agents: ['claude', 'codex'],
+    name: 'fixture', version: '1.0.0', agents,
     ...(append && { policy: { append } }),
     archon: { provider, model: 'm', effort: 'low', workflowSkills: SKILLS },
     components: {
@@ -84,6 +84,9 @@ const aiNodes = (yaml) => {
 // The text of a node with every line's indentation dropped, so it compares with a core that was inlined at some indentation.
 const flat = (lines) => lines.map((l) => l.trim()).join('\n');
 const times = (text, part) => text.split(part).length - 1;
+// The last non-empty line of a core is its closing line; the rest is the core's rules.
+const closingOf = (text) => text.trimEnd().split('\n').pop();
+const withoutClosing = (text) => text.trimEnd().split('\n').slice(0, -1).join('\n').trimEnd();
 const prompt = (provider, id) => {
   const node = aiNodes(builds[provider].workflows['harness-task']).find((n) => n.id === id);
   assert.ok(node, `harness-task has a node ${id}`);
@@ -98,7 +101,8 @@ for (const provider of ['claude', 'codex']) {
     assert.ok(UNSAFE && YIELDED, 'the shipped policy holds both named rules');
     assert.equal(core, policyCore(POLICY, [APPENDED]).text, 'the session-start core is the one DH-777 builds, unchanged');
     assert.ok(!core.includes(UNSAFE) && !core.includes(YIELDED), 'the session core holds neither further rule');
-    assert.equal(NODE_CORE.replace(`${UNSAFE}\n${YIELDED}\n`, ''), core, 'the node core is the session core and the two rules, nothing else');
+    assert.equal(withoutClosing(NODE_CORE.replace(`${UNSAFE}\n${YIELDED}\n`, '')), withoutClosing(core), 'the node core is the session core and the two rules, with its own closing line, nothing else');
+    assert.notEqual(closingOf(NODE_CORE), closingOf(core), 'the node core has its own closing line');
     assert.ok(NODE_CORE.indexOf(UNSAFE) < NODE_CORE.indexOf(YIELDED) && NODE_CORE.indexOf(YIELDED) < NODE_CORE.indexOf(APPENDED), 'the rules come before the appended lines');
     const text = flat(NODE_CORE.trimEnd().split('\n'));
     const fixes = fixIds(provider);
@@ -129,6 +133,17 @@ for (const provider of ['claude', 'codex']) {
       assert.ok(!prompt(provider, id).includes('.archon/workflows/harness/.shared/policy.md'), `${id} names no policy file`);
       assert.equal(times(prompt(provider, id), 'host continuation facility'), 1, `${id} holds the yielded-commands rule once`);
     }
+  });
+
+  test(`closing line (${provider}): the node core names the policy file the build writes for workflow steps, not the Claude hook's copy, and lists no rule it holds`, () => {
+    const { release, core } = builds[provider];
+    const closing = closingOf(NODE_CORE);
+    assert.match(closing, /`policy\.md` in the `\.shared` folder of `\.archon\/workflows\/harness`/, 'names the shared policy file');
+    assert.ok(fs.existsSync(path.join(release.dir, 'archon/harness/.shared/policy.md')), 'the build writes the file the closing line names');
+    assert.ok(!closing.includes('hb-core') && !closing.includes('.claude/'), 'names no Claude-only path');
+    assert.ok(!/unsafe commands|yielded commands/i.test(closing), 'lists no rule the node core holds');
+    assert.ok(closingOf(core).includes('.claude/skills/hb-core/policy.md'), 'the session hook keeps its own closing line');
+    for (const id of ['implement', ...fixIds(provider)]) assert.equal(times(prompt(provider, id), closing), 1, `${id} holds the closing line once`);
   });
 
   test(`criterion 5 (${provider}): the implement prompt with the real skill sizes is at most 25,000 characters`, (t) => {
@@ -164,6 +179,7 @@ test('a policy with no Further rules line is the whole core of the implement and
   const text = '# Whole policy\n\n- One: first.\n- Two: second.\n';
   const { nodes, warnings } = await buildFixture(t, text);
   for (const node of nodes) assert.equal(times(flat(node.lines), flat(text.trimEnd().split('\n'))), 1, node.id);
+  assert.equal(nodeCore(text).text, text, 'the whole policy and nothing after it: no closing line points to a section that is not there');
   assert.deepEqual(warnings, []);
 });
 
@@ -176,7 +192,8 @@ test('the node core adds the Unsafe commands and Yielded commands rules from bel
   const node = nodeCore(policy, ['- Mine: appended.']);
   assert.deepEqual(node.missing, []);
   assert.ok(!session.text.includes(BELOW.unsafe) && !session.text.includes(BELOW.yielded));
-  assert.equal(node.text, session.text.replace('- One: first.\n', `- One: first.\n${BELOW.unsafe}\n${BELOW.yielded}\n`), 'the two rules follow the policy text above the heading, in the order of NODE_RULES, and nothing else changes');
+  assert.equal(withoutClosing(node.text), withoutClosing(session.text).replace('- One: first.\n', `- One: first.\n${BELOW.unsafe}\n${BELOW.yielded}\n`), 'the two rules follow the policy text above the heading, in the order of NODE_RULES, and nothing else changes');
+  assert.equal(closingOf(node.text), closingOf(NODE_CORE), 'the node closing line is the same for every policy with the heading');
   assert.ok(!node.text.includes(BELOW.other), 'no other rule from below the heading');
 });
 
@@ -184,13 +201,27 @@ test('a policy with the heading but without a named rule below it gives the sess
   for (const [below, named] of [[BELOW.other, ['"Unsafe commands" and "Yielded commands"']], [`${BELOW.unsafe}\n${BELOW.other}`, ['"Yielded commands"']], [`${BELOW.yielded}\n${BELOW.other}`, ['"Unsafe commands"']]]) {
     const text = `${HEAD}## Further rules\n\n${below}\n`;
     const node = nodeCore(text);
-    assert.equal(node.text, policyCore(text).text, 'the session core alone');
+    assert.equal(withoutClosing(node.text), withoutClosing(policyCore(text).text), 'the session core alone');
     assert.equal(node.missing.length, named[0].split(' and ').length);
     const { nodes, warnings } = await buildFixture(t, text);
-    for (const n of nodes) assert.equal(times(flat(n.lines), flat(policyCore(text).text.trimEnd().split('\n'))), 1, n.id);
+    for (const n of nodes) assert.equal(times(flat(n.lines), flat(node.text.trimEnd().split('\n'))), 1, n.id);
     assert.equal(warnings.length, 1, warnings.join('\n'));
     assert.ok(warnings[0].includes(named[0]) && warnings[0].includes('Further rules'), warnings[0]);
     t.mock.restoreAll();
+  }
+});
+
+test('a Codex-only project is sent to a policy file its build writes: the implement and fix prompts name no file of the Claude hook', async () => {
+  const release = await buildRelease(projectOf({ provider: 'codex', agents: ['codex'], workflows: { include: ['.shared', 'harness-task'] } }));
+  assert.ok(!fs.existsSync(path.join(release.dir, 'claude')), 'a Codex-only build writes no Claude folder, so the hook copy of the policy is absent');
+  assert.ok(fs.existsSync(path.join(release.dir, 'archon/harness/.shared/policy.md')), 'and the workflow folder holds the whole policy');
+  const yaml = read(path.join(release.dir, 'archon/harness/harness-task/harness-task.yaml'));
+  const nodes = aiNodes(yaml).filter((n) => n.id === 'implement' || /^fix-r\d+$/.test(n.id));
+  assert.ok(nodes.length >= 2);
+  for (const node of nodes) {
+    const text = flat(node.lines);
+    assert.equal(times(text, closingOf(NODE_CORE)), 1, `${node.id} names the shared policy file`);
+    assert.ok(!text.includes('hb-core'), `${node.id} names no file of the Claude hook`);
   }
 });
 
@@ -242,8 +273,12 @@ test('criterion 4: a recovery rebuild never refuses the policy an older builder 
   assert.ok(read(path.join(recovered.dir, 'policy.md')).includes('$HOME'));
 });
 
+// DH-878 moved the hb-archon skill to components/authoring on main, so this branch and the lane that merges main both pass.
+const HB_ARCHON = ['components/authoring/hb-archon/SKILL.md', 'components/delivery/skills/hb-archon/SKILL.md'].find((f) => fs.existsSync(path.join(ROOT, f)));
+
 test('the documentation says how each kind of step receives the policy and the build refusal, and no longer says loop nodes read the policy file', () => {
-  for (const file of ['docs/capabilities.md', 'components/delivery/skills/hb-archon/SKILL.md', 'docs/guide.md']) {
+  assert.ok(HB_ARCHON, 'the hb-archon skill is in components/authoring or components/delivery/skills');
+  for (const file of ['docs/capabilities.md', HB_ARCHON, 'docs/guide.md']) {
     const text = read(path.join(ROOT, file));
     assert.match(text, /node core/, `${file} names the node core`);
     assert.match(text, /whole policy.*`systemPrompt`/, `${file} says the other AI steps get the whole policy as systemPrompt`);

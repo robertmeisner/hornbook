@@ -1402,7 +1402,13 @@ A DeepSeek probe prints `1 workflow run; <n> AI steps; high estimate US$0.05` fo
 
 ### Removing it
 
-`hb uninstall` removes exactly the files the harness added. It keeps any you changed, and tells you which.
+`hb uninstall` removes exactly the files the harness added and the state it needs to run, and keeps what you changed and every run record. It tells you which files of yours it kept (`kept` in the result).
+
+Under `.harness/` it removes `ledger.json`, `active.json`, `pending.json`, `local.json`, `ui.json` and `providers.json`, and keeps every other file and folder there: the run log `runs.jsonl` (every workflow run with its cost), the `last-run*.log` files, the saved releases in `releases/` and `build/`, the copies `--force` kept in `replaced/`, and anything else hb wrote while it ran. The result's `records: { kept, removed }` lists the files and folders directly under `.harness/` that stayed (`kept`) or went (`removed`), with forward slashes, without the `.gitignore` hb rewrites; a file of the harness's own that you edited stays as before and is named in `kept` at the top of the result, not repeated in `records`. `hb uninstall` rewrites `.harness/.gitignore` so that git ignores the kept files and that file in this working tree, and writes nothing about them into the repository's exclude file, which every worktree shares: `git status` lists nothing under `.harness/`, and a later `hb install` of the same release finds the run log as it was. A kept release folder keeps its version: a later build or install of different content under the same version is refused (`is installed with different content`), as it is without an uninstall. `.harness/` goes when nothing is left in it.
+
+`hb uninstall --remove-records` removes the kept records too, names them in `records.removed` and removes `.harness/` when nothing is left. It refuses, before it removes anything, inside a workflow run (`HB_READONLY` is set).
+
+hb itself deletes no run log or Archon artifact: `hb clean` and a retired run leave them alone. The one replacement is a saved release no run used: once an uninstall has removed `active.json`, the ledger and `pending.json`, a release id that no line of `runs.jsonl` names counts as never activated, and a later `hb apply` of that id replaces the kept `.harness/releases/<id>` and `.harness/build/<id>` with a rebuild; a release some run used is never replaced. So the records stay until you run `hb uninstall --remove-records` or remove them yourself.
 
 ## Making it yours
 

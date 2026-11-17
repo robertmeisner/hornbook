@@ -196,7 +196,10 @@ test('install preserves user content, is idempotent, and uninstall removes only 
   assert.deepEqual(res.kept, []);
   assert.deepEqual(snapshot(p, USER_FILES), original);
   assert.equal(fs.readFileSync(path.join(p, '.codex/config.toml'), 'utf8'), 'model = "x"\n\n[profiles.a]\nb = 1\n');
-  assert.equal(fs.existsSync(statePath(p)), false);
+  assert.equal(fs.existsSync(statePath(p, 'ledger.json')), false);
+  assert.equal(fs.existsSync(statePath(p, 'active.json')), false);
+  assert.ok(fs.existsSync(statePath(p, 'releases')), 'the saved releases stay');
+  assert.ok(fs.existsSync(statePath(p, '.gitignore')), 'git ignores what stays');
   assert.equal(fs.existsSync(path.join(p, '.archon')), false);
   assert.equal(fs.existsSync(path.join(p, '.agents')), false);
 });
@@ -707,7 +710,8 @@ test('uninstall finishes and keeps a wrong-shape hooks file with a recorded hook
     writeJson(local, recorded);
     writeFile(path.join(p, '.codex/hooks.json'), content);
     assert.deepEqual(uninstall(p).kept, ['.codex/hooks.json']);
-    assert.equal(fs.existsSync(statePath(p)), false);
+    assert.equal(fs.existsSync(statePath(p, 'local.json')), false);
+    assert.ok(fs.existsSync(statePath(p, 'releases')), 'the saved releases stay');
     assert.equal(fs.readFileSync(path.join(p, '.codex/hooks.json'), 'utf8'), content);
   }
 });

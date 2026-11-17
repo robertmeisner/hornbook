@@ -59,7 +59,11 @@ const USAGE = `hb <command> [--project dir] [--help]
   activate <release-id> [--force]       make an installed release active
   rollback [--to <release-id>]          return to the previous release
   --ignore-unreadable-runs              activating commands: go on when Archon cannot list runs
-  uninstall                             remove harness-owned content
+  uninstall [--remove-records]          remove harness-owned content; the run records stay
+    removes the files hb installed and its state files (ledger, active, pending, local, ui and providers .json)
+    and keeps every other file under .harness/ (or .hornbook/): runs.jsonl, last-run*.log, releases/, build/,
+    replaced/ and the rest. hb itself deletes no run log or Archon artifact, apart from a saved release no run
+    used, which hb apply rebuilds. --remove-records removes the kept records too; refused inside a workflow run
   doctor [--json]                       report components, drift and blockers
   probe [--only <id>[,<id>]] [--paid] [--json] [--list]
     re-check the Jev, DeepSeek and Archon findings; free probes unless --paid or --only
@@ -250,7 +254,7 @@ const HELP = {
   install: 'hb install <release-dir> [--no-activate]',
   activate: 'hb activate <release-id> [--force]',
   rollback: 'hb rollback [--to <release-id>] [--force]',
-  uninstall: 'hb uninstall',
+  uninstall: 'hb uninstall [--remove-records]',
   doctor: 'hb doctor [--json] | hb doctor --pointer',
   probe: 'hb probe [--only <id>[,<id>]] [--paid] [--json] [--list]',
   outdated: 'hb outdated [--json]',
@@ -289,7 +293,7 @@ const EXAMPLE = {
   install: 'hb install {state}/build/<release-id>',
   activate: 'hb activate <release-id>',
   rollback: 'hb rollback',
-  uninstall: 'hb uninstall',
+  uninstall: 'hb uninstall (keeps the run records; --remove-records removes them)',
   doctor: 'hb doctor',
   probe: 'hb probe --list',
   outdated: 'hb outdated',
@@ -337,7 +341,7 @@ try {
       preflight: { type: 'boolean' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' },
       builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' },
       'give-up': { type: 'string' },
-      limit: { type: 'string' },
+      limit: { type: 'string' }, 'remove-records': { type: 'boolean' },
       only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
     },
   }));
@@ -626,7 +630,11 @@ const commands = {
   install: () => { show(install(project, path.resolve(args[0]), { activateNow: !opts['no-activate'], force: opts.force, ignoreUnreadableRuns: unreadOk })); if (!opts['no-activate']) afterActivation(toStderr); },
   activate: () => { show(activate(project, args[0], { force: opts.force, ignoreUnreadableRuns: unreadOk })); afterActivation(toStderr); },
   rollback: () => { show(rollback(project, { to: opts.to, force: opts.force, ignoreUnreadableRuns: unreadOk })); toStderr(`Rollback changes active state and release-owned files, including ${stateRel(project, '.gitignore')}; the manifest and the lock remain as they were. Inspect git status and git diff, including your edits, before deciding what to keep.`); afterActivation(toStderr); },
-  uninstall: () => show(uninstall(project)),
+  uninstall() {
+    const res = uninstall(project, { removeRecords: opts['remove-records'] });
+    show(res);
+    if (res.records.kept.length) toStderr(`Kept in ${stateRel(project)}: ${res.records.kept.join(', ')}. hb uninstall --remove-records removes them (hb uninstall --help says more).`);
+  },
   async doctor() {
     // Read only: the lines to append to AGENTS.md, and nothing else, so they can be redirected into the file.
     if (opts.pointer) return console.log(POINTER_LINES.join('\n'));

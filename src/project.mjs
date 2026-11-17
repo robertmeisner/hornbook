@@ -535,7 +535,12 @@ export function rollback(project, { to, force = false, ignoreUnreadableRuns = fa
   return activate(project, target, { force, action: 'rollback', ignoreUnreadableRuns });
 }
 
-export function uninstall(project) {
+// What the harness needs to run; every other file under the state folder is a record (run log, saved releases, ...).
+const STATE_FILES = ['ledger.json', 'active.json', 'pending.json', 'local.json', 'ui.json', 'providers.json', '.gitignore'];
+
+// Records stay unless removeRecords is set; the result names the top-level entries of the state folder that stayed or went.
+export function uninstall(project, { removeRecords = false } = {}) {
+  if (removeRecords && process.env.HB_READONLY) throw new Error('hb uninstall --remove-records cannot run inside a workflow run (HB_READONLY is set)');
   const state = stateName(project);
   const ledger = readLedger(project);
   const kept = [];
@@ -554,15 +559,23 @@ export function uninstall(project) {
   setGitExclude(project, localExclude(project), false);
   setGitExclude(project, '.codex/config.toml', false);
   setGitExclude(project, '.codex/hooks.json', false);
-  // Edited owned files under the state folder are kept, so only the rest of the state goes.
-  const keep = new Set(kept.filter((rel) => rel.startsWith(`${state}/`)));
-  for (const rel of walk(stateDir(project), new Set()).map((f) => `${state}/${f}`)) {
-    if (keep.has(rel)) continue;
-    fs.rmSync(path.join(project, rel), { force: true });
-    pruneEmptyDirs(project, rel);
+  // Edited owned files under the state folder are kept and are not records; of the rest, the state files go, and the records only on request.
+  const dir = stateDir(project);
+  const edited = new Set(kept.filter((rel) => rel.startsWith(`${state}/`)).map((rel) => rel.slice(state.length + 1)));
+  const top = (f) => f.split('/')[0];
+  const wentRecords = new Set();
+  for (const f of walk(dir, new Set())) {
+    const isState = STATE_FILES.includes(f);
+    if (edited.has(f) || !(isState || removeRecords)) continue;
+    fs.rmSync(path.join(dir, f), { force: true });
+    pruneEmptyDirs(dir, f);
+    if (!isState) wentRecords.add(top(f));
   }
-  if (!keep.size) fs.rmSync(stateDir(project), { recursive: true, force: true });
-  return { removed, kept };
+  const recordsKept = [...new Set(walk(dir, new Set()).filter((f) => !edited.has(f)).map(top))].sort();
+  // The state folder's own rule, not the repository's shared exclude file: git ignores the records and this file in this working tree.
+  if (recordsKept.length) writeFile(path.join(dir, '.gitignore'), `${HARNESS_GITIGNORE}.gitignore\n`);
+  else if (!edited.size) fs.rmSync(dir, { recursive: true, force: true });
+  return { removed, kept, records: { kept: recordsKept, removed: [...wentRecords].sort() } };
 }
 
 // Differences between the ledger and the project; empty means no drift.

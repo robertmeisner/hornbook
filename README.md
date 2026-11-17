@@ -76,7 +76,7 @@ The default profile lists ["read-guard"] in `archon.workflowPlugins`. Only Claud
 
 ## Backlog
 
-For backlog work, see [where work goes from task branch through integration to an activated release](docs/guide.md#where-work-goes-branches-and-releases), including `main` as the landing target and the temporary legacy drain.
+For backlog work, see [where work goes from task branch through integration to an activated release](docs/guide.md#where-work-goes-branches-and-releases), including `main` as the landing target and the temporary legacy drain. In this repository, `node scripts/sync-legacy-integration.mjs` (a repository-local helper, not shipped in the package) prints the plan for keeping the legacy branch level with `main` and changes nothing (plan mode); `--apply --as <actor>` makes the one permitted fast-forward push (apply mode). Either mode exits 0 only when the two heads are equal, and stops with exit 1 on divergent heads, a missing branch, an unreadable origin or ledger, an unset or changed setting, a held lock, an unlisted actor, unfinished landing work, a refused push or heads still unequal after three comparisons.
 
 ## More documentation
 

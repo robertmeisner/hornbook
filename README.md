@@ -35,6 +35,8 @@ node ../hornbook/bin/hb.mjs doctor
 
 `hb doctor` prints a `models:` line naming the active source (`workflow-models.yaml`, `set:<name>` or the default profile), available model sets and the override file. The stale `modelSet` warning is suppressed only while the active release was built from `workflow-models.yaml` and that file is still present; checks drift still warns.
 
+`hb doctor` also prints a `rules by context` block (`contexts` in `hb doctor --json`): for the policy text, the read guard, Ponytail guidance, the shell guard and RTK rewriting, it says whether each is `enforced`, `advisory`, `absent`, `partial` or `unmeasured` in an interactive Claude session, an interactive Codex session, a Claude workflow step and a Codex workflow step.
+
 A project's full check should write per-file results to the supplied `HB_TEST_RESULTS` path for baseline evidence. Missing results, including a whole-suite run stopped by a failing quick scan, are unavailable evidence. See [check tiers](docs/guide.md#check-tiers).
 
 If creation with `--source-task` finds that source's integration branch missing on origin, restore the exact named local branch under existing push authority or create the new task without `--source-task` to use the ledger defaults. The refusal gives push advice as prose and leaves the source task's DONE state and claim unchanged. See [task branches](docs/guide.md#a-task-from-idea-to-done).

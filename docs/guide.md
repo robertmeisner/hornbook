@@ -94,6 +94,7 @@ flowchart TD
     policy["policy<br/>policy.md"]
     backlog["backlog<br/>task.mjs"]
     delivery["delivery<br/>skills"]
+    authoring["authoring<br/>optional skills"]
     subgraph wf ["workflows"]
       groom["harness-groom"]
       adjudicate["harness-adjudicate"]
@@ -121,6 +122,8 @@ flowchart TD
   policy -->|"is read by"| codex
   delivery -->|"gives skills to"| claude
   delivery -->|"gives skills to"| codex
+  authoring -->|"gives hb-archon, when enabled, to"| claude
+  authoring -->|"gives hb-archon, when enabled, to"| codex
   claude -->|"calls hb task through"| backlog
   codex -->|"calls hb task through"| backlog
   backlog -->|"reads and writes tasks and receipts on"| ledger
@@ -142,6 +145,7 @@ flowchart TD
 - **policy:** exists so every agent works under the same written rules.
 - **backlog:** exists so tasks and their receipts are read and written by one script, `hb task`, that enforces the gates.
 - **delivery:** exists so agents have the skills that say how to take, build, review and accept a task.
+- **authoring:** exists so the `hb-archon` skill reaches only people who create or change harness workflows; it is off by default, and `hb component enable authoring` followed by `hb upgrade` adds it.
 - **workflows:** exist so the repeatable stages of a task are fixed sequences that cannot skip a step.
 - **harness-groom:** exists to refine a task until its criteria can be built and checked.
 - **harness-adjudicate:** exists to weigh review findings so only real defects stop a task.
@@ -183,7 +187,7 @@ Every task names who does what. These are fields in the task file, filled in wit
 
 ### Where things run
 
-- **Claude Code and Codex:** the harness installs the same skills and policy into both. You use them as usual. Agents follow the hb-delivery skill for delivery and backlog work — finding, creating, editing and splitting tasks, grooming and keeping the backlog healthy, implementing, reviewing and accepting, and showing the backlog on a scratch board — the hb-archon skill when they create, change or validate harness workflows, and the hb-testing skill when they write or review tests. Every build also generates the `hb-guide` skill from the builder's guide, with a map of the installed release and the recovery steps. Agents load it before they work, and `hb guide` prints the same text for people.
+- **Claude Code and Codex:** the harness installs the same skills and policy into both. You use them as usual. Agents follow the hb-delivery skill for delivery and backlog work — finding, creating, editing and splitting tasks, grooming and keeping the backlog healthy, implementing, reviewing and accepting, and showing the backlog on a scratch board, and the hb-testing skill when they write or review tests. The hb-archon skill is for people who create or change harness workflows, so a default release leaves it out: it comes from the optional `authoring` component, which `hb component enable authoring` turns on in `harness.json` and `hb upgrade` then builds and installs. Every build also generates the `hb-guide` skill from the builder's guide, with a map of the installed release and the recovery steps. Agents load it before they work, and `hb guide` prints the same text for people.
 
   If skill discovery omits `hb-guide`, read the installed `SKILL.md` for the surface you run on: Claude Code uses `.claude/skills/hb-guide/SKILL.md` and Codex uses `.agents/skills/hb-guide/SKILL.md`. Only your own surface's path applies, and a project that does not configure that surface need not have it. A workflow node that cannot find its guide stops its assignment and reports the missing guide to its coordinator, without starting a workflow or silently skipping it.
 - **Archon:** runs each workflow in its own git worktree, a separate checkout on its own branch, so a run never disturbs your working copy. Its web page shows every run: run `hb ui`, then open <http://localhost:3090>.
@@ -330,7 +334,8 @@ In a test copy with its own tests, `AGENTS.md`, `CLAUDE.md` and `.claude/setting
 - `.harness/`: `active.json`, `ledger.json`, `bin/`, and `.gitignore`, which keeps `build/`, `releases/`, `local.json` and the run log out of git.
 - `.archon/workflows/harness/`: the workflows and `.shared/checks.json`.
 - `.claude/skills/hb-core/`, `hb-delivery/`, `hb-egm/`, `hb-ponytail/` and `hb-read-guard/`.
-- `.agents/skills/hb-archon/`, `hb-delivery/`, `hb-testing/` and `ponytail/`.
+- `.agents/skills/hb-delivery/`, `hb-testing/` and `ponytail/`.
+- With the optional `authoring` component on (`hb component enable authoring`, then `hb upgrade`), `hb-archon/` for people who create or change harness workflows, in both `.claude/skills/` and `.agents/skills/`.
 
 Machine-local, kept out of git through `.git/info/exclude`: `.codex/config.toml` (the policy block at its top) and `.codex/hooks.json` (the RTK hook).
 
@@ -1232,7 +1237,7 @@ hb runs either central (one `hb` on the PATH for every project, installed with `
 
 ### Skills by situation
 
-The generated `hb-guide` skill is the short entry every agent loads; it no longer copies the usage text of `hb` and sends the reader to `hb help <command>` instead. It routes to the skill for each situation: `hb-delivery` for the stages and the backlog, `hb-testing` for tests, `hb-archon` for workflows, `hb-coordinator` for the coordinator's duties, `hb-batch` for several tasks at once (`hb task next --parallel`, `hb pump`, `hb lane`), and `hb-review` for an independent review: defects only, with a short checklist of questions for each kind of change (code that pushes or records evidence, gates and stop conditions, rules that drop something, limits and guards, anything published, tests). Both new skills ship to Claude Code and Codex.
+The generated `hb-guide` skill is the short entry every agent loads; it no longer copies the usage text of `hb` and sends the reader to `hb help <command>` instead. It routes to the skill for each situation: `hb-delivery` for the stages and the backlog, `hb-testing` for tests, `hb-coordinator` for the coordinator's duties, `hb-batch` for several tasks at once (`hb task next --parallel`, `hb pump`, `hb lane`), and `hb-review` for an independent review: defects only, with a short checklist of questions for each kind of change (code that pushes or records evidence, gates and stop conditions, rules that drop something, limits and guards, anything published, tests). Both new skills ship to Claude Code and Codex. `hb-archon` is for people who create or change harness workflows and is not in a default release: it comes from the optional `authoring` component, so run `hb component enable authoring` and then `hb upgrade` to get it on both.
 
 ### Goals and goal fit
 
@@ -1403,7 +1408,7 @@ A DeepSeek probe prints `1 workflow run; <n> AI steps; high estimate US$0.05` fo
 
 A consumer customises `harness.json` fields, adds its own components and project rules as described below and in [Building a domain harness](#building-a-domain-harness). Installed core and shipped workflows are managed by the harness: report a core defect upstream rather than patching it in the project. If a finding needs a source repair after VERIFY, fix it and obtain an independent recheck on a newer descendant head; follow the route in [Weighing findings](#weighing-findings).
 
-- **Your own skills, plugins or workflows:** add them as components, for example `hb component add my-skills skills --local ./harness/my-skills`, then run `hb upgrade`. For workflow authoring, follow the `hb-archon` skill and its examples; use the installed `hb-guide` for the release and recovery route. Propose changes to shipped workflows upstream.
+- **Your own skills, plugins or workflows:** add them as components, for example `hb component add my-skills skills --local ./harness/my-skills`, then run `hb upgrade`. For workflow authoring, the `hb-archon` skill is for people who create or change harness workflows and comes from the optional `authoring` component: `hb component enable authoring` only edits `harness.json`, so run `hb upgrade` to build and install it, then follow it and its examples; use the installed `hb-guide` for the release and recovery route. Propose changes to shipped workflows upstream.
 - **Project rules:** short rules every agent and workflow step must receive go in the policy in `harness.json`, for example `"policy": { "append": ["Database migrations need a rollback script."] }`. The project's own working instructions go in a committed `AGENTS.md`, with a `CLAUDE.md` that imports it (`@AGENTS.md`), which hb never writes. Appended rules count against the 10,000 characters the Claude session hook can deliver: with the shipped core, about 4,200 characters of `policy.append` fit (the build's budget is 8,500 bytes for the core and your lines, which keeps 1,500 for the backlog summary), and a longer set stops the build with the sizes and the remedy, which is to shorten the lines or to move rules into the project's `AGENTS.md`. The shipped documentation duty is project-neutral; the Hornbook builder repository's own rule to update `docs/guide.md` and the README is in its `AGENTS.md`.
 - **A shared harness for your field:** `"extends": "git:owner/repo@1.2"` builds on a harness kept in a git repository (or `git:<URL>@1.2`, or `git:<absolute path>@1.2` for a local repository). The version is a prefix, as in git components: `@1.2` takes the newest stable 1.2.x tag and ignores pre-release tags; no version takes the newest stable tag, or HEAD when there is none; a range such as `^1.2` is refused. An optional `//<folder>` after the version reads that folder's harness.json instead of the root's, as in `git:owner/repo@0.12//profiles/default`. The pin is recorded under `bases` in `harness.lock.json` with its `version`, `tag` and `commit`, and the base is fetched into the builder cache at that commit, so every machine builds the same harness. Rules: a local path must be absolute, since a relative path is refused; a URL with user information (a token or password), a query string or a fragment is refused, so sign in through git's own credential helper or SSH key; a base may extend only `hb:<name>` or another `git:` reference; a cycle or an unreachable base fails and leaves the lock unchanged.
 - **Grooming rules:** add your own as a `backlog-rules` component.

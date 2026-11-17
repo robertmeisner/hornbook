@@ -905,7 +905,7 @@ test('a reader whose /proc is not its own PID namespace view refuses before publ
 
 // A holder in its own time namespace counts start ticks with a boot-time offset, so from outside its identity reads
 // differently and a delivery that is still running looks like a replaced process (reproduced with unshare -T --boottime).
-const timeNamespaces = process.platform === 'linux' && spawnSync('unshare', ['-Urf', '-T', 'true'], { stdio: 'ignore', timeout: 10_000 }).status === 0;
+const timeNamespaces = process.platform === 'linux' && spawnSync('unshare', ['-Urf', '-T', 'true'], { stdio: 'ignore', timeout: 10_000, windowsHide: true }).status === 0;
 test('both locks keep a live delivery that runs in another time namespace', { skip: !timeNamespaces }, async () => {
   const script = `import fs from 'node:fs';
 import { processStart } from ${JSON.stringify(new URL('../src/retrospect.mjs', import.meta.url).href)};

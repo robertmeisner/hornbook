@@ -109,3 +109,30 @@ test('the help, the guide, the README and the skills do not say a person alone c
   }
   assert.match(helpText, /parallel\.exclusive.*REPLACES the defaults/s);
 });
+
+// DH-892: the setting admission (declared, the default, or auto) is the owner's, like the other settings; hb deliver reads
+// it and the limit parallel.max from status --json.
+test('the owner sets admission to auto and declared; status --json carries the setting and the limit', () => {
+  const { project: pr, remote } = project();
+  const status = () => task(pr, ['status', 'DH-1', '--json']);
+  assert.deepEqual([status().admission, status().parallelMax], ['declared', 3], 'a ledger without the setting behaves as declared');
+  task(pr, ['set', 'admission', 'auto', '--channel', 'chat: one call builds and integrates'], { as: OWNER });
+  assert.equal(hb(remote).admission, 'auto');
+  assert.match(message(remote), /Set admission \(as the owner default; channel: chat: one call builds and integrates\)/);
+  task(pr, ['set', 'parallel.max', '5'], { as: 'human:robert' });
+  assert.deepEqual([status().admission, status().parallelMax], ['auto', 5]);
+  assert.match(task(pr, ['set', 'admission', 'declared'], { as: 'human:robert' }), /set admission to "declared"/);
+  assert.deepEqual([hb(remote).admission, status().admission], ['declared', 'declared']);
+  assert.match(task(pr, ['help', 'set']), /set admission declared\|auto[^]*example: hb task set admission auto/);
+});
+
+test('an unknown admission value or a non-owner changes nothing', () => {
+  const { project: pr, remote } = project();
+  const tip = ledgerTip(remote);
+  for (const value of ['maybe', 'true', '"yes"', 'AUTO', '']) assert.match(task(pr, ['set', 'admission', value, '--channel', 'chat: x'], { as: OWNER, fail: true }), /admission must be declared or auto/, value);
+  for (const as of ['claude:coord', 'claude:po', 'codex:impl']) {
+    assert.match(task(pr, ['set', 'admission', 'auto', '--channel', 'chat: x'], { as, fail: true }), new RegExp(`${as} may not change admission: it is changed by a person, the owner \\(${OWNER}\\)`), as);
+  }
+  assert.equal(ledgerTip(remote), tip);
+  assert.equal(hb(remote).admission, undefined);
+});

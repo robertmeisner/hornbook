@@ -523,7 +523,7 @@ import { createHash } from 'node:crypto';
   assert.equal(row.complete, true, JSON.stringify(row.reasons));
   assert.equal(row.parent_changed, false);
   for (const file of [...Object.values(row.snapshots), ...row.launches.map(launch => launch.output), ...row.usage.flatMap(usage => usage.sources), ...row.runs.map(run => run.path), ...row.receipts.map(receipt => receipt.path)]) assert.ok(fs.statSync(path.join(output, file)).isFile());
-  const releasePath = '.harness/build/shop-trial-1.0.0/release.json';
+  const releasePath = '.hornbook/build/shop-trial-1.0.0/release.json';
   assert.ok(JSON.parse(fs.readFileSync(path.join(output, row.snapshots.sandbox_before))).files.some(file => JSON.stringify(file.path) === JSON.stringify(facts(releasePath))));
   assert.deepEqual(fs.readdirSync(inputs).filter(name => name.startsWith('hb-trial-')), []);
 });

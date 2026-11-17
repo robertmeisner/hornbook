@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { runSync } from '../components/backlog/task.mjs';
 import { setField } from '../components/backlog/lib/format.mjs';
 import { gitVersion } from '../src/git-version.mjs';
+import { statePath } from '../src/names.mjs';
 
 const COMPONENT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../components/backlog');
 
@@ -55,7 +56,7 @@ export function run(project, args, { as, env = {}, nodeArgs = [], cli = false } 
   const full = [...args, ...(as ? ['--as', as] : [])];
   const e = { ...process.env, HB_ACTOR: '', HB_SESSION: '', HB_FETCH_WINDOW: '0', ...env };
   if (!nodeArgs.length && args[0] !== 'groom' && !cli && !program) return runSync(full, { project, cwd: project, env: e });
-  return spawnSync(process.execPath, [...nodeArgs, path.join(project, '.harness/bin/task.mjs'), ...full], { cwd: project, encoding: 'utf8', env: e, windowsHide: true });
+  return spawnSync(process.execPath, [...nodeArgs, statePath(project, 'bin/task.mjs'), ...full], { cwd: project, encoding: 'utf8', env: e, windowsHide: true });
 }
 
 // Runs the task script; returns parsed JSON for --json calls.

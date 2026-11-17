@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { agentAuth } from './doctor.mjs';
-import { manifestName, manifestPath } from './names.mjs';
+import { manifestName, manifestPath, statePath } from './names.mjs';
 import { readProjectManifest, writeProjectManifest } from './manifest.mjs';
 import { readActive, releasePath, workflowSkillRoute } from './project.mjs';
 import { builderTools, assertPlatform, hostPlatform, supportedPlatforms } from './tools.mjs';
@@ -116,7 +116,7 @@ export function addComponent(dir, id, kind, { git: repo, local, path: sub }) {
 // The release record whose skills say what the workflows require: the candidate for the current version, left by a
 // failed apply, else the active release. Reading it resolves no component content and makes no request.
 function releaseRecord(dir, m) {
-  const candidate = path.join(dir, '.harness/build', `${m.name}-${m.version}`, 'release.json');
+  const candidate = statePath(dir, 'build', `${m.name}-${m.version}`, 'release.json');
   if (exists(candidate)) return readJson(candidate);
   const active = readActive(dir).release;
   const file = active && path.join(releasePath(dir, active), 'release.json');

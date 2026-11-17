@@ -16,6 +16,7 @@ import { claudeSkillsRoot, install, verifyReused } from '../src/project.mjs';
 import { claudeLoginCommand, shellFolder } from '../src/claude-config.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { treeHash, writeFile, writeJson } from '../src/util.mjs';
+import { statePath } from '../src/names.mjs';
 
 const HB = 'HB_CLAUDE_CONFIG_DIR';
 const PLAT = `${process.platform}-${process.arch}`;
@@ -68,8 +69,8 @@ let n = 0;
 function project({ release = RELEASE } = {}) {
   const dir = path.join(ROOT, `p${++n}`);
   if (release) {
-    writeJson(path.join(dir, '.harness/active.json'), { release: release.id });
-    writeJson(path.join(dir, `.harness/releases/${release.id}/release.json`), release);
+    writeJson(statePath(dir, 'active.json'), { release: release.id });
+    writeJson(statePath(dir, `releases/${release.id}/release.json`), release);
   } else writeJson(path.join(dir, 'harness.json'), { name: 'readers', version: '1.0.0', archon: { provider: 'claude' } });
   return dir;
 }
@@ -168,7 +169,7 @@ test('AC 1: the doctor rows describe the chosen folder', () => {
 function preflightWorld() {
   const dir = project();
   writeFile(path.join(dir, '.archon/workflows/harness/demo/demo.yaml'), 'name: demo\nnodes:\n  - id: plan\n    provider: claude\n    model: opus\n    prompt: plan\n');
-  writeJson(path.join(dir, '.harness/active.json'), { release: RELEASE.id, builder: builderIdentity() });
+  writeJson(statePath(dir, 'active.json'), { release: RELEASE.id, builder: builderIdentity() });
   return dir;
 }
 
@@ -297,7 +298,7 @@ test('AC 4: install reuses a skill copy from the chosen folder and not from the 
     const saved = { ...process.env };
     Object.assign(process.env, extra);
     try { install(p, src); } finally { for (const k of Object.keys(extra)) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } }
-    return Object.keys(JSON.parse(fs.readFileSync(path.join(p, '.harness/ledger.json'), 'utf8')).reused);
+    return Object.keys(JSON.parse(fs.readFileSync(statePath(p, 'ledger.json'), 'utf8')).reused);
   };
   const saved = { home: process.env.HB_HOME, ambient: process.env.CLAUDE_CONFIG_DIR };
   process.env.HB_HOME = HOME;

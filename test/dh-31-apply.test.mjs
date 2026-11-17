@@ -9,6 +9,7 @@ import { builderIdentity } from '../src/build.mjs';
 import { doctor, doctorProbe } from '../src/doctor.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
 import { toolPath } from '../src/tools.mjs';
+import { statePath } from '../src/names.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const project = path.join(TEST_TMP, 'shop');
@@ -20,7 +21,7 @@ const source = { type: 'github-release', repo: 'test/rtk', constraint: '1.0.0' }
 const rtk = { version: '1.0.0', bin: { [platform]: 'rtk' } };
 const skill = '---\nname: sample\ndescription: test\n---\ncontent\n';
 const fakeTools = async (p, { onProvider }) => {
-  assert.match(readJson(path.join(p, '.harness/local.json')).skipped.join(), /RTK tool not installed|^$/);
+  assert.match(readJson(statePath(p, 'local.json')).skipped.join(), /RTK tool not installed|^$/);
   const bin = toolPath('rtk', rtk);
   writeFile(bin, 'fake tool');
   onProvider('codex');
@@ -56,19 +57,19 @@ function fixture() {
 
 test('apply creates and repairs setup, refuses edits, and remembers provider progress', async () => {
   fixture();
-  writeJson(path.join(project, '.harness/ui.json'), { pid: process.pid, port: 3090 });
+  writeJson(statePath(project, 'ui.json'), { pid: process.pid, port: 3090 });
   const options = { installTools: fakeTools, doctor: fakeDoctor, actor: 'human:test' };
   await assert.rejects(applyProject(project, { ...options, installTools: async (_p, { onProvider }) => {
     onProvider('codex'); throw new Error('later provider failed');
   } }), /later provider failed/);
-  assert.deepEqual(readJson(path.join(project, '.harness/providers.json')).registered, ['codex']);
+  assert.deepEqual(readJson(statePath(project, 'providers.json')).registered, ['codex']);
   const first = await applyProject(project, options);
   // The activation records the hb that made it, so a rollback by this hb is not refused as behind (src/session.mjs).
-  assert.equal(readJson(path.join(project, '.harness/active.json')).activatedBy.fingerprint, builderIdentity().fingerprint);
-  assert.deepEqual(readJson(path.join(project, '.harness/providers.json')).registered, ['codex', 'claude']);
+  assert.equal(readJson(statePath(project, 'active.json')).activatedBy.fingerprint, builderIdentity().fingerprint);
+  assert.deepEqual(readJson(statePath(project, 'providers.json')).registered, ['codex', 'claude']);
   assert.equal(fs.readFileSync(path.join(project, '.agents/skills/sample/SKILL.md'), 'utf8'), skill);
-  assert.deepEqual(readJson(path.join(project, '.harness/ledger.json')).reused, {});
-  const hook = readJson(path.join(project, '.harness/local.json')).entries.find((e) => e.kind === 'codex-hook');
+  assert.deepEqual(readJson(statePath(project, 'ledger.json')).reused, {});
+  const hook = readJson(statePath(project, 'local.json')).entries.find((e) => e.kind === 'codex-hook');
   assert.ok(hook);
   assert.match(hook.command, /rtk.*hook codex/);
   assert.match(JSON.stringify(readJson(path.join(project, '.codex/hooks.json'))), /hook codex/);
@@ -97,22 +98,22 @@ test('apply creates and repairs setup, refuses edits, and remembers provider pro
   try { await applyProject(project, unnamed); } finally { if (savedActor !== undefined) process.env.HB_ACTOR = savedActor; }
   assert.match(git(project, 'show', 'origin/hb/backlog:config.yml'), /task_prefix: SA/);
   assert.ok(fs.existsSync(path.join(project, 'backlog/config.yml')));
-  const local = fs.readFileSync(path.join(project, '.harness/local.json'), 'utf8');
-  const history = fs.readFileSync(path.join(project, '.harness/active.json'), 'utf8');
-  writeJson(path.join(project, '.harness/ui.json'), { pid: 2147483647, port: 3091 });
+  const local = fs.readFileSync(statePath(project, 'local.json'), 'utf8');
+  const history = fs.readFileSync(statePath(project, 'active.json'), 'utf8');
+  writeJson(statePath(project, 'ui.json'), { pid: 2147483647, port: 3091 });
   const second = await applyProject(project, options);
-  assert.equal(fs.existsSync(path.join(project, '.harness/ui.json')), false);
+  assert.equal(fs.existsSync(statePath(project, 'ui.json')), false);
   assert.equal(second.noop, true);
   assert.equal(second.restartWarning, null);
-  assert.equal(fs.readFileSync(path.join(project, '.harness/local.json'), 'utf8'), local);
+  assert.equal(fs.readFileSync(statePath(project, 'local.json'), 'utf8'), local);
   // Doctor lists by hand only what it cannot check; a sign-in, a trust or the instruction files are next steps or
   // warnings while unmet. The Claude trust is unknown only when Claude Code's plugin list cannot be read.
   const external = { spend: () => ({}), projects: () => [] };
   const manualWith = (plugins) => doctor(project, { external, probe: { ...doctorProbe(project), onPath: () => true, plugins } }).manual;
   assert.deepEqual(manualWith(() => null), ["cannot be checked from here: a person confirms once that Claude Code's workspace trust prompt was accepted in this folder"]);
   assert.deepEqual(manualWith(() => [{ id: 'hb-core@skills-dir', enabled: true }]), []);
-  assert.equal(fs.readFileSync(path.join(project, '.harness/active.json'), 'utf8'), history);
-  const ledger = readJson(path.join(project, '.harness/ledger.json'));
+  assert.equal(fs.readFileSync(statePath(project, 'active.json'), 'utf8'), history);
+  const ledger = readJson(statePath(project, 'ledger.json'));
   const owned = Object.keys(ledger.files)[0];
   assert.ok(owned);
   const file = path.join(project, owned);
@@ -120,16 +121,16 @@ test('apply creates and repairs setup, refuses edits, and remembers provider pro
   await applyProject(project, options);
   assert.ok(fs.existsSync(file));
   writeFile(file, 'edited');
-  const before = fs.readFileSync(path.join(project, '.harness/active.json'), 'utf8');
+  const before = fs.readFileSync(statePath(project, 'active.json'), 'utf8');
   await assert.rejects(applyProject(project, options), /modified:.*\n.*hb apply --force replaces them/s);
   assert.equal(fs.readFileSync(file, 'utf8'), 'edited');
-  assert.equal(fs.readFileSync(path.join(project, '.harness/active.json'), 'utf8'), before);
+  assert.equal(fs.readFileSync(statePath(project, 'active.json'), 'utf8'), before);
   // The command doctor prints for such a file works: --force puts the release's copy back, names the file and keeps the
-  // edited version under .harness/replaced/, which git ignores.
+  // edited version under .hornbook/replaced/, which git ignores.
   const forced = await applyProject(project, { ...options, force: true });
   assert.notEqual(fs.readFileSync(file, 'utf8'), 'edited');
   assert.deepEqual([forced.forced.replaced, forced.forced.removed], [[owned], []]);
-  assert.match(forced.forced.kept, /^\.harness\/replaced\/[^/]+$/);
+  assert.match(forced.forced.kept, /^\.hornbook\/replaced\/[^/]+$/);
   assert.equal(fs.readFileSync(path.join(project, forced.forced.kept, owned), 'utf8'), 'edited');
   assert.equal(git(project, 'check-ignore', '-q', path.join(forced.forced.kept, owned)), '');
   const printed = [];
@@ -198,7 +199,7 @@ test('apply refuses missing repository, origin and checks before installation', 
   await assert.rejects(applyProject(dir), /git remote add origin/);
   git(dir, 'remote', 'add', 'origin', remote);
   await assert.rejects(applyProject(dir), /no checks were found at the project root.*"checks": \{ "test": "<command>" \}/s);
-  assert.equal(fs.existsSync(path.join(dir, '.harness')), false);
+  assert.equal(fs.existsSync(statePath(dir)), false);
 });
 
 test('apply refuses a bare repository even when it has an origin and checks', async () => {
@@ -209,7 +210,7 @@ test('apply refuses a bare repository even when it has an origin and checks', as
   let installed = false;
   await assert.rejects(applyProject(dir, { installTools: async () => { installed = true; } }), /git init.*hb init --local-remote/);
   assert.equal(installed, false);
-  assert.equal(fs.existsSync(path.join(dir, '.harness')), false);
+  assert.equal(fs.existsSync(statePath(dir)), false);
 });
 
 
@@ -264,27 +265,27 @@ test('apply names the setup files to stage, with removals and the ignored releas
   const id = first.id;
   assert.equal(first.setup.branch, 'main');
   assert.equal(first.setup.detached, false);
-  assert.equal(first.setup.release, `.harness/releases/${id}`);
-  for (const rel of ['harness.lock.json', '.harness/.gitignore', '.harness/active.json', '.harness/ledger.json', '.agents/skills/sample/SKILL.md', '.claude/skills/sample/SKILL.md']) {
+  assert.equal(first.setup.release, `.hornbook/releases/${id}`);
+  for (const rel of ['harness.lock.json', '.hornbook/.gitignore', '.hornbook/active.json', '.hornbook/ledger.json', '.agents/skills/sample/SKILL.md', '.claude/skills/sample/SKILL.md']) {
     assert.ok(first.setup.paths.includes(rel), rel);
   }
-  for (const unrelated of ['notes.txt', 'src/app.mjs', '.harness/local.json']) assert.ok(!first.setup.paths.includes(unrelated), unrelated);
+  for (const unrelated of ['notes.txt', 'src/app.mjs', '.hornbook/local.json']) assert.ok(!first.setup.paths.includes(unrelated), unrelated);
   // The release's own files Git does not track yet, all of them in the result (DH-829); the project's files are not named.
   for (const rel of ['.agents/skills/sample/SKILL.md', '.claude/skills/sample/SKILL.md']) assert.ok(first.setup.untracked.includes(rel), rel);
   assert.ok(first.setup.untracked.every((rel) => first.setup.paths.includes(rel)));
   for (const unrelated of ['notes.txt', 'src/app.mjs', 'harness.json']) assert.ok(!first.setup.untracked.includes(unrelated), unrelated);
   // Short commands any shell or wrapper passes: the paths are in a file in the git folder, one literal pathspec each.
   assert.match(first.setup.commands[0], /^git add -A --pathspec-from-file=\S*hb-setup-paths --pathspec-file-nul$/);
-  assert.equal(first.setup.commands[1], `git add -f -- ':(literal).harness/releases/${id}'`);
+  assert.equal(first.setup.commands[1], `git add -f -- ':(literal).hornbook/releases/${id}'`);
   const listed = fs.readFileSync(path.join(dir, '.git/hb-setup-paths'), 'utf8').split('\0');
   assert.ok(listed.includes(':(literal).agents/skills/spa ce $x/SKILL.md') && listed.includes(':(literal).agents/skills/-dash/SKILL.md'));
   assert.ok(first.setup.commands.every((c) => c.length < 200), first.setup.commands.join('\n'));
   const firstText = applyLines(first);
-  assert.match(firstText, /Setup files to save \(branch main\): \d+ path\(s\), and the release folder \.harness\/releases\/\S+ \(forced\); hb apply --json lists them\. Stage them with:/);
+  assert.match(firstText, /Setup files to save \(branch main\): \d+ path\(s\), and the release folder \.hornbook\/releases\/\S+ \(forced\); hb apply --json lists them\. Stage them with:/);
   assert.match(firstText, new RegExp(`New files Git does not track yet \\(${first.setup.untracked.length}\\): .*and ${first.setup.untracked.length - 10} more`));
   assert.ok(!firstText.includes('notes.txt'));
   assert.ok(!firstText.includes('src/app.mjs'));
-  assert.ok(firstText.includes(`git add -f -- ':(literal).harness/releases/${id}'`));
+  assert.ok(firstText.includes(`git add -f -- ':(literal).hornbook/releases/${id}'`));
 
   // The printed commands stage only the setup paths; spaces, `$`, parentheses and a leading dash survive the shell.
   if (process.platform !== 'win32') {
@@ -292,11 +293,11 @@ test('apply names the setup files to stage, with removals and the ignored releas
     const staged = git(dir, 'diff', '--cached', '--name-only', '-z').split('\0').filter(Boolean);
     assert.ok(staged.includes('.agents/skills/spa ce $x/SKILL.md'));
     assert.ok(staged.includes('.agents/skills/-dash/SKILL.md'));
-    assert.ok(staged.includes(`.harness/releases/${id}/release.json`));
-    for (const unrelated of ['notes.txt', 'src/app.mjs', '.harness/local.json']) assert.ok(!staged.includes(unrelated), unrelated);
+    assert.ok(staged.includes(`.hornbook/releases/${id}/release.json`));
+    for (const unrelated of ['notes.txt', 'src/app.mjs', '.hornbook/local.json']) assert.ok(!staged.includes(unrelated), unrelated);
     git(dir, 'commit', '-qm', 'setup');
   } else {
-    git(dir, 'add', '-A'); git(dir, 'add', '-f', path.join('.harness', 'releases', id)); git(dir, 'commit', '-qm', 'setup');
+    git(dir, 'add', '-A'); git(dir, 'add', '-f', path.join('.hornbook', 'releases', id)); git(dir, 'commit', '-qm', 'setup');
   }
 
   const clean = await applyProject(dir, options);
@@ -315,14 +316,14 @@ test('apply names the setup files to stage, with removals and the ignored releas
   writeJson(path.join(dir, 'harness.json'), manifest);
   const next = await applyProject(dir, options);
   assert.equal(next.id, 'staging-1.0.1');
-  assert.equal(next.setup.release, '.harness/releases/staging-1.0.1');
+  assert.equal(next.setup.release, '.hornbook/releases/staging-1.0.1');
   assert.ok(next.setup.removals.includes('.agents/skills/sample/SKILL.md'));
   assert.ok(next.setup.removals.includes('.claude/skills/sample/SKILL.md'));
   assert.ok(next.setup.paths.includes('.agents/skills/other/SKILL.md'));
   assert.ok(next.setup.paths.includes('harness.json'));
   const nextText = applyLines(next);
   assert.match(nextText, new RegExp(`, ${next.setup.removals.length} of them removals`));
-  assert.match(nextText, /git add -f -- ':\(literal\)\.harness\/releases\/staging-1\.0\.1'/);
+  assert.match(nextText, /git add -f -- ':\(literal\)\.hornbook\/releases\/staging-1\.0\.1'/);
 
   git(dir, 'add', '-A', '--', '.agents/skills/sample/SKILL.md', '.claude/skills/sample/SKILL.md');
   const again = await applyProject(dir, options);
@@ -332,7 +333,7 @@ test('apply names the setup files to stage, with removals and the ignored releas
   assert.match(applyLines(again), /of them removals/);
 
   if (process.platform !== 'win32') stage(dir, again.setup.commands);
-  else { git(dir, 'add', '-A'); git(dir, 'add', '-f', path.join('.harness', 'releases', 'staging-1.0.1')); }
+  else { git(dir, 'add', '-A'); git(dir, 'add', '-f', path.join('.hornbook', 'releases', 'staging-1.0.1')); }
   git(dir, 'commit', '-qm', 'staged removal');
   const after = await applyProject(dir, options);
   assert.deepEqual(after.setup.paths, []);
@@ -362,9 +363,9 @@ test('the apply that creates the ledger records the roles of the first setup: an
   if (process.platform !== 'win32') {
     stage(dir, first.setup.commands);
     const staged = git(dir, 'diff', '--cached', '--name-only', '-z').split('\0').filter(Boolean);
-    assert.ok(staged.includes('.harness/ledger.json') && staged.includes(`.harness/releases/${first.id}/release.json`));
+    assert.ok(staged.includes('.hornbook/ledger.json') && staged.includes(`.hornbook/releases/${first.id}/release.json`));
     assert.ok(!staged.includes('.claude/settings.local.json'), 'a person\'s own file is not staged');
-    assert.deepEqual(staged.filter((rel) => !rel.startsWith(`.harness/releases/${first.id}/`)).sort(), [...first.setup.paths].filter((rel) => !first.setup.removals.includes(rel)).sort());
+    assert.deepEqual(staged.filter((rel) => !rel.startsWith(`.hornbook/releases/${first.id}/`)).sort(), [...first.setup.paths].filter((rel) => !first.setup.removals.includes(rel)).sort());
   }
   // An apply on the existing ledger records nothing.
   assert.equal((await applyProject(dir, { installTools: fakeTools, doctor: fakeDoctor, actor: 'claude:setup' })).roles, null);
@@ -386,7 +387,7 @@ test('apply force-adds activation-owned files a project .gitignore hides', async
     assert.ok(listed('hb-setup-paths-forced').includes(`:(literal)${rel}`), rel);
   }
   assert.match(first.setup.commands[1], /^git add -f --pathspec-from-file=\S*hb-setup-paths-forced --pathspec-file-nul$/);
-  assert.ok(listed('hb-setup-paths-forced').includes(`:(literal).harness/releases/${first.id}`));
+  assert.ok(listed('hb-setup-paths-forced').includes(`:(literal).hornbook/releases/${first.id}`));
   assert.match(applyLines(first), new RegExp(`, ${first.setup.ignored.length} the project's \\.gitignore hides \\(forced\\)`));
 
   // The force-add command stages the hidden harness files, so a clone gets them; a later no-op apply has nothing to save.
@@ -397,10 +398,10 @@ test('apply force-adds activation-owned files a project .gitignore hides', async
     assert.ok(staged.includes('.agents/skills/sample/SKILL.md'));
     assert.ok(staged.includes('.claude/skills/sämple/SKILL.md'));
     assert.ok(staged.includes('.agents/skills/sämple/SKILL.md'));
-    assert.ok(staged.includes(`.harness/releases/${first.id}/release.json`));
+    assert.ok(staged.includes(`.hornbook/releases/${first.id}/release.json`));
     git(dir, 'commit', '-qm', 'ignored setup');
   } else {
-    git(dir, 'add', '-A'); git(dir, 'add', '-f', '.claude', '.agents', path.join('.harness', 'releases', first.id)); git(dir, 'commit', '-qm', 'ignored setup');
+    git(dir, 'add', '-A'); git(dir, 'add', '-f', '.claude', '.agents', path.join('.hornbook', 'releases', first.id)); git(dir, 'commit', '-qm', 'ignored setup');
   }
   const clean = await applyProject(dir, options);
   assert.equal(clean.noop, true);
@@ -429,7 +430,7 @@ test('apply adopts an existing ledger and honors explicit home skill reuse', asy
   assert.match(git(dir, 'show', 'origin/hb/backlog:config.yml'), /task_prefix: SA/);
   assert.match(fs.readFileSync(path.join(dir, 'backlog/config.yml'), 'utf8'), /task_prefix: SA/);
   assert.equal(fs.existsSync(path.join(dir, '.agents/skills/sample/SKILL.md')), false);
-  assert.ok(readJson(path.join(dir, '.harness/ledger.json')).reused['codex:sample']);
+  assert.ok(readJson(statePath(dir, 'ledger.json')).reused['codex:sample']);
 });
 
 test('apply prints each machine-local entry it skipped, with its action, for a real first apply', async () => {

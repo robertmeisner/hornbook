@@ -5,7 +5,7 @@ import { ledgerProblems, readActive, readRelease } from './project.mjs';
 import { lockFingerprint } from './resolve.mjs';
 import { toolPath } from './tools.mjs';
 import { copyFile, git, hashFile, sha256, storeDir, treeHash, walk } from './util.mjs';
-import { RELEASE_LOCK } from './names.mjs';
+import { RELEASE_LOCK, showState } from './names.mjs';
 
 const hostFiles = (root) => walk(root).filter((f) => /^(bin|src|components\/backlog\/lib)\/|^package\.json$/.test(f));
 const required = ['bin/hb.mjs', 'src/archon.mjs', 'src/util.mjs', 'components/backlog/lib/process-tree.mjs', 'package.json'];
@@ -104,7 +104,7 @@ export function importHost(source, builder, env = process.env) {
 // project setting, so they cannot be derived; they are accepted only as plain file names under the pinned version.
 export function releaseTools(release, dir) {
   const id = release?.id ?? '(unknown)';
-  const artifact = `.harness/releases/${id}`;
+  const artifact = dir;
   const refuse = (why) => { throw new Error(`release ${id} tools cannot be verified from its pinned lock (${why}); nothing was started and no receipt was written; restore ${artifact} from the recorded local release and retry`); };
   const tools = release?.tools ?? {};
   const names = Object.keys(tools);
@@ -147,7 +147,7 @@ export function releaseTools(release, dir) {
 // the operation uses must match; a field that cannot be derived refuses the operation before provider work or a receipt.
 export function releaseFacts(release, dir, parser = {}) {
   const id = release?.id ?? '(unknown)';
-  const artifact = `.harness/releases/${id}`;
+  const artifact = dir;
   const refuse = (field, why) => { throw new Error(`release ${id} ${field} cannot be verified from its recorded release files (${why}); nothing was started and no receipt was written; restore ${artifact} from the recorded local release and retry`); };
   if (!release || typeof release !== 'object') refuse('metadata', 'release.json is unreadable');
   if (typeof parser.checkGateRules !== 'function') refuse('gates', 'the recorded builder cannot parse rendered workflows; retain its host snapshot with hb host import');
@@ -208,7 +208,7 @@ export function hostRelease(project, { baseline = 'HEAD', provenance, query = fa
   const refuse = (why) => { throw new Error(`${why}; restore the recorded release and its baseline before retrying`); };
   if (baseline !== 'HEAD' && !/^[a-f0-9]{40,64}$/.test(baseline ?? '')) refuse('run baseline is missing or ambiguous');
   const at = (file) => {
-    const result = git(project, 'show', `${baseline}:.harness/${file}.json`);
+    const result = showState((spec) => git(project, 'show', spec), baseline, `${file}.json`);
     if (!result.ok) refuse(`run baseline has no ${file} record`);
     try { return JSON.parse(result.stdout); } catch { return refuse(`run baseline has an unreadable ${file} record`); }
   };
@@ -225,7 +225,7 @@ export function hostRelease(project, { baseline = 'HEAD', provenance, query = fa
   try { found = readRelease(project, active.release); } catch { refuse(`release ${active.release} is altered or unreadable`); }
   if (found.missing) refuse(`release ${active.release} is missing`);
   if (found.mismatch || found.release.id !== active.release || found.release.content !== active.content || found.release.lockFingerprint !== active.lockFingerprint) refuse(`release ${active.release} is altered`);
-  const problems = ledgerProblems(found.release, found.dir, ledger);
+  const problems = ledgerProblems(found.release, found.dir, ledger, project);
   if (problems.length) refuse(`release ${active.release} differs from the baseline ledger: ${problems.join(', ')}`);
   if (!fullHash(active.builder) && !revision(active.builder)) refuse(`release ${active.release} has no complete host identity`);
   return { release: found.release, dir: found.dir, builder: active.builder };

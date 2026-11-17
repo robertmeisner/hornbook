@@ -5,6 +5,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { TEST_TMP } from './temp-root.mjs';
 import { setupSandbox, cleanupSandbox } from '../src/trial-sandbox.mjs';
+import { statePath } from '../src/names.mjs';
 
 // A complete offline project: local policy and backlog components and no remote pins, so a build never reaches the network.
 async function offlineProject(dir, { checks } = {}) {
@@ -21,7 +22,7 @@ async function offlineProject(dir, { checks } = {}) {
   }));
 }
 
-// An external candidate: a checkout with an offline manifest, built and copied out of .harness/build.
+// An external candidate: a checkout with an offline manifest, built and copied out of .hornbook/build.
 async function externalCandidate(inputs, { checks } = {}) {
   const source = path.join(inputs, 'source');
   // Only what a build reads from the builder checkout; a full checkout of this repository takes seconds.
@@ -37,12 +38,12 @@ async function externalCandidate(inputs, { checks } = {}) {
   const script = "import { buildRelease } from './src/build.mjs'; await buildRelease(process.cwd())";
   execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: source, env: process.env, stdio: 'pipe', windowsHide: true });
   const candidate = path.join(inputs, 'external-release');
-  await fs.cp(path.join(source, '.harness/build/shop-1.0.0'), candidate, { recursive: true });
+  await fs.cp(statePath(source, 'build/shop-1.0.0'), candidate, { recursive: true });
   return { source, candidate };
 }
 
 function taskJson(project, env, ...args) {
-  return JSON.parse(execFileSync(process.execPath, [path.join(project, '.harness/bin/task.mjs'), ...args, '--json'], { cwd: project, env, encoding: 'utf8', windowsHide: true }));
+  return JSON.parse(execFileSync(process.execPath, [statePath(project, 'bin/task.mjs'), ...args, '--json'], { cwd: project, env, encoding: 'utf8', windowsHide: true }));
 }
 
 
@@ -190,7 +191,7 @@ test('external candidate uses the matching source manifest and lock', async () =
 test('setup rejects a changed inherited local component', async () => {
   const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'local-component-'));
   const project = path.join(inputs, 'project');
-  const candidate = path.join(project, '.harness', 'build', 'shop-1.0.0');
+  const candidate = statePath(project, 'build', 'shop-1.0.0');
   const component = path.join(inputs, 'component');
   await fs.mkdir(candidate, { recursive: true });
   await fs.mkdir(component);
@@ -219,7 +220,7 @@ test('cleanup refuses a filesystem root', async () => {
 test('setup rejects an unknown fixture scenario before an arm can start', async () => {
   const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'scenario-'));
   const project = path.join(inputs, 'project');
-  const candidate = path.join(project, '.harness', 'build', 'shop-1.0.0');
+  const candidate = statePath(project, 'build', 'shop-1.0.0');
   await fs.mkdir(candidate, { recursive: true });
   const { treeHash } = await import('../src/util.mjs');
   const { lockFingerprint } = await import('../src/resolve.mjs');
@@ -239,7 +240,7 @@ test('setup refuses a moved remote tag before building', async () => {
   const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'moved-tag-'));
   const remote = path.join(inputs, 'remote');
   const project = path.join(inputs, 'project');
-  const candidate = path.join(project, '.harness', 'build', 'shop-1.0.0');
+  const candidate = statePath(project, 'build', 'shop-1.0.0');
   await fs.mkdir(remote);
   await fs.mkdir(candidate, { recursive: true });
   const git = (...args) => execFileSync('git', args, { cwd: remote, stdio: 'pipe', windowsHide: true }).toString().trim();
@@ -267,7 +268,7 @@ test('setup checks an inherited tag before loading its cached manifest', async (
   const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'moved-base-'));
   const remote = path.join(inputs, 'remote');
   const project = path.join(inputs, 'project');
-  const candidate = path.join(project, '.harness', 'build', 'shop-1.0.0');
+  const candidate = statePath(project, 'build', 'shop-1.0.0');
   await fs.mkdir(remote);
   await fs.mkdir(candidate, { recursive: true });
   const git = (...args) => execFileSync('git', args, { cwd: remote, stdio: 'pipe', windowsHide: true }).toString().trim();
@@ -295,7 +296,7 @@ test('setup checks an inherited tag before loading its cached manifest', async (
 test('setup rejects extra locked components even when the lock fingerprint is valid', async () => {
   const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'extra-lock-'));
   const project = path.join(inputs, 'project');
-  const candidate = path.join(project, '.harness', 'build', 'shop-1.0.0');
+  const candidate = statePath(project, 'build', 'shop-1.0.0');
   await fs.mkdir(candidate, { recursive: true });
   const { treeHash } = await import('../src/util.mjs');
   const { lockFingerprint } = await import('../src/resolve.mjs');
@@ -315,7 +316,7 @@ test('setup rejects extra locked components even when the lock fingerprint is va
 test('setup refuses a lock whose pinned commit names a different source', async () => {
   const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'source-mismatch-'));
   const project = path.join(inputs, 'project');
-  const candidate = path.join(project, '.harness', 'build', 'shop-1.0.0');
+  const candidate = statePath(project, 'build', 'shop-1.0.0');
   await fs.mkdir(candidate, { recursive: true });
   const { treeHash } = await import('../src/util.mjs');
   const { lockFingerprint } = await import('../src/resolve.mjs');
@@ -340,7 +341,7 @@ test('cleanup refuses the current working directory', async () => {
 test('setup refuses an inherited remote base without a release tag', async () => {
   const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'untagged-base-'));
   const project = path.join(inputs, 'project');
-  const candidate = path.join(project, '.harness', 'build', 'shop-1.0.0');
+  const candidate = statePath(project, 'build', 'shop-1.0.0');
   await fs.mkdir(candidate, { recursive: true });
   const { treeHash } = await import('../src/util.mjs');
   const { lockFingerprint } = await import('../src/resolve.mjs');
@@ -427,7 +428,7 @@ test('setup creates and seeds a disposable trial project', async () => {
     assert.match(flow, /^    provider: codex$/m);
     assert.match(flow, /^    model: "terra"$/m);
     assert.match(flow, /^    effort: high$/m);
-    const release = JSON.parse(await fs.readFile(path.join(sandbox.project, '.harness', 'releases', sandbox.derived.id, 'release.json'), 'utf8'));
+    const release = JSON.parse(await fs.readFile(path.join(sandbox.project, '.hornbook', 'releases', sandbox.derived.id, 'release.json'), 'utf8'));
     assert.deepEqual(release.archon.models.sample.review, { provider: 'codex', model: 'terra', effort: 'high' });
     const { loadManifest } = await import('../src/manifest.mjs');
     const derivedManifest = JSON.parse(await fs.readFile(path.join(sandbox.project, 'hornbook.json'), 'utf8'));
@@ -442,7 +443,7 @@ test('setup creates and seeds a disposable trial project', async () => {
     const git = (...args) => execFileSync('git', args, { cwd: sandbox.project, env: sandbox.env, encoding: 'utf8', windowsHide: true }).trim();
     assert.equal(git('log', '--reverse', '--format=%s', 'main').split('\n')[0], 'Initial trial fixture');
     assert.equal(git('rev-parse', 'main'), git('rev-parse', 'refs/remotes/origin/main'));
-    const task = (...args) => JSON.parse(execFileSync(process.execPath, [path.join(sandbox.project, '.harness/bin/task.mjs'), ...args, '--json'], { cwd: sandbox.project, env: sandbox.env, encoding: 'utf8', windowsHide: true }));
+    const task = (...args) => JSON.parse(execFileSync(process.execPath, [statePath(sandbox.project, 'bin/task.mjs'), ...args, '--json'], { cwd: sandbox.project, env: sandbox.env, encoding: 'utf8', windowsHide: true }));
     assert.equal(task('status', 'SHOP-1').stage, 'READY');
     assert.notEqual(task('status', 'SHOP-2').stage, 'READY');
     assert.notEqual(task('status', 'SHOP-3').stage, 'READY');
@@ -464,14 +465,14 @@ test('setup creates and seeds a disposable trial project', async () => {
       assert.notEqual(other.root, sandbox.root);
       assert.notEqual(other.origin, sandbox.origin);
       for (const key of ['HOME', 'HB_HOME', 'ARCHON_HOME']) assert.notEqual(other.env[key], sandbox.env[key]);
-      const otherTask = (...args) => JSON.parse(execFileSync(process.execPath, [path.join(other.project, '.harness/bin/task.mjs'), ...args, '--json'], { cwd: other.project, env: other.env, encoding: 'utf8', windowsHide: true }));
+      const otherTask = (...args) => JSON.parse(execFileSync(process.execPath, [statePath(other.project, 'bin/task.mjs'), ...args, '--json'], { cwd: other.project, env: other.env, encoding: 'utf8', windowsHide: true }));
       assert.equal(otherTask('status', 'SHOP-4').stage, 'READY');
       assert.equal(otherTask('history', '--task', 'SHOP-4').history.filter(row => row.type === 'delegation').length, 1);
       assert.equal(otherTask('history', '--task', 'SHOP-1').history.filter(row => row.type === 'delegation').length, 0);
     } finally { await cleanupSandbox(other); }
     const gap = await setupSandbox({ candidate, source: path.resolve('.'), fixture: path.resolve('fixtures/shop-api'), scenario: 'gap', arm: 'codex', tempRoot: inputs });
     try {
-      const gapTask = (...args) => JSON.parse(execFileSync(process.execPath, [path.join(gap.project, '.harness/bin/task.mjs'), ...args, '--json'], { cwd: gap.project, env: gap.env, encoding: 'utf8', windowsHide: true }));
+      const gapTask = (...args) => JSON.parse(execFileSync(process.execPath, [statePath(gap.project, 'bin/task.mjs'), ...args, '--json'], { cwd: gap.project, env: gap.env, encoding: 'utf8', windowsHide: true }));
       assert.equal(gapTask('status', 'SHOP-5').stage, 'READY');
       // The gap scenario seeds SHOP-1 to SHOP-3 and SHOP-5 (src/trial-sandbox.mjs); SHOP-4 is not a task there.
       assert.throws(() => gapTask('history', '--task', 'SHOP-4'), /no task SHOP-4/);
@@ -488,7 +489,7 @@ test('setup creates and seeds a disposable trial project', async () => {
     const unmapped = await setupSandbox({ candidate: unmappedCandidate, source: path.resolve('.'), fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs });
     try {
       await assert.rejects(fs.access(path.join(unmapped.project, 'workflow-models.yaml')), { code: 'ENOENT' });
-      const release = JSON.parse(await fs.readFile(path.join(unmapped.project, '.harness', 'releases', unmapped.derived.id, 'release.json'), 'utf8'));
+      const release = JSON.parse(await fs.readFile(path.join(unmapped.project, '.hornbook', 'releases', unmapped.derived.id, 'release.json'), 'utf8'));
       assert.notEqual(release.archon.modelSource, "workflow-models.yaml");
     } finally { await cleanupSandbox(unmapped); }
 
@@ -499,7 +500,7 @@ test('setup independently rejects changed tool checksums', async () => {
   const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'checksum-'));
   const remote = path.join(inputs, 'remote');
   const project = path.join(inputs, 'project');
-  const candidate = path.join(project, '.harness', 'build', 'shop-1.0.0');
+  const candidate = statePath(project, 'build', 'shop-1.0.0');
   await fs.mkdir(remote);
   await fs.mkdir(candidate, { recursive: true });
   const git = (...args) => execFileSync('git', args, { cwd: remote, encoding: 'utf8', windowsHide: true }).trim();

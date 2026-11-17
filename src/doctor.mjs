@@ -23,10 +23,10 @@ import { JEV_MARKER, RTK_SKIP, liveSkips, missingFromTree, missingText, readActi
 import { builderTools, hostPlatform, platformRefusal, supportedPlatforms, toolInstalled, toolPath } from './tools.mjs';
 import { exists, git, hashFile, readJson, run, treeHash, userHome } from './util.mjs';
 import { gitVersion } from './git-version.mjs';
-import { manifestName, manifestPath } from './names.mjs';
+import { manifestName, manifestPath, showState, statePath, stateRel } from './names.mjs';
 
 function backlogReport(project) {
-  const script = path.resolve(project, '.harness/bin/task.mjs');
+  const script = statePath(project, 'bin/task.mjs');
   if (!exists(script)) return { state: 'not installed' };
   const calls = [['list', '--json', '--no-fetch'], ['who', '--json', '--no-fetch'], ['verify', '--ref', 'origin/hb/backlog', '--json']];
   const results = [];
@@ -79,7 +79,7 @@ function claimReleases(project, backlog, active) {
   if (!active) return { state: 'unavailable', reason: 'active release unavailable', guidance: claimGuidance, claims: [] };
   const claims = backlog.claims.filter((c) => !c.expired).map(({ task, actor }) => {
     const branch = `hb/task/${task}`;
-    const shown = /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(task) && git(project, 'show', `refs/remotes/origin/${branch}:.harness/ledger.json`);
+    const shown = /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(task) && showState((spec) => git(project, 'show', spec), `refs/remotes/origin/${branch}`, 'ledger.json');
     let release;
     try { release = shown?.ok && JSON.parse(shown.stdout).release; } catch { /* unreadable ledger */ }
     if (typeof release !== 'string' || !release) return { task, actor, branch, state: 'unavailable', reason: 'cached branch or release unreadable', activeRelease: active };
@@ -298,7 +298,7 @@ export function pushState(project, id) {
       : `Bash: ${command(bashQuote, '; ')}; PowerShell: ${command(powershellQuote, '; ')}`;
     return `not pushed: origin has several branches (${refs.join(', ')}) and no valid default; ledger integration branch is ${branch}; ${fix}`;
   }
-  const shown = git(project, 'show', `${base}:.harness/ledger.json`);
+  const shown = showState((spec) => git(project, 'show', spec), base, 'ledger.json');
   if (!shown.ok) return `not pushed: ${base} has no ledger`;
   return JSON.parse(shown.stdout).release === id ? `pushed to ${base}` : `not pushed: ${base} has ${JSON.parse(shown.stdout).release}`;
 }
@@ -624,7 +624,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const mapped = Object.values(archonFacts(project)?.models ?? {}).flatMap((w) => Object.values(w));
   if (mapped.length && !mapped.some(onDeepseek)) { delete report.probes.deepseek; report.probeReminder = null; }
   // Files the project had before the harness (adopted, not owned): --force does not replace them, so drift says another way.
-  report.preexisting = Object.keys(readJson(path.join(project, '.harness/ledger.json'), {}).preexisting ?? {});
+  report.preexisting = Object.keys(readJson(statePath(project, 'ledger.json'), {}).preexisting ?? {});
   // Where the running hb comes from, and whether it is the kind the project chose.
   report.hb = hbOrigin(project);
   if (report.hb.warning) report.warnings.push(report.hb.warning);
@@ -700,7 +700,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const authState = probe.auth();
   const pluginList = probe.plugins();
   const exercised = new Set();
-  const { lines, malformed } = readRuns(path.join(project, '.harness/runs.jsonl'));
+  const { lines, malformed } = readRuns(statePath(project, 'runs.jsonl'));
   const passed = lines.filter((r) => r.release === release.id && r.verdict === 'passed');
   if (passed.length) ['archon', 'workflows', 'policy'].forEach((c) => exercised.add(c));
   if (passed.some((r) => r.workflow === 'harness-task')) ['ds', 'ponytail', 'egm'].forEach((c) => exercised.add(c));
@@ -861,7 +861,7 @@ export function doctorNext(r) {
   const theirs = new Set(r.preexisting ?? []);
   const replace = [...drifted('modified').filter((p) => !theirs.has(p)), ...drifted('missing')];
   const kept = drifted('modified').filter((p) => theirs.has(p));
-  if (replace.length) out.push(`hb apply --force puts the release's copies of ${replace.join(', ')} back, keeping your versions under .harness/replaced/ (or git checkout -- <path> restores a committed copy); then hb doctor again`);
+  if (replace.length) out.push(`hb apply --force puts the release's copies of ${replace.join(', ')} back, keeping your versions under ${stateRel(r.project, 'replaced')}/ (or git checkout -- <path> restores a committed copy); then hb doctor again`);
   if (kept.length) out.push(`${kept.join(', ')} existed before the harness and changed since: hb apply --force does not replace ${kept.length > 1 ? 'them' : 'it'} (not the harness's file); keep your version by making its folder the component's source, the route hb apply --force names in its collision line (docs/guide.md, "your project already keeps"), or take the adopted version back with git checkout -- <path>; then hb doctor again`);
   if (drifted('unowned').length) out.push(`move ${drifted('unowned').join(', ')} out of the harness folders (a skill or workflow of your own goes in with hb component add); then hb doctor again`);
   if ((r.drift ?? []).some((d) => d.startsWith('reused skill '))) out.push('hb apply');

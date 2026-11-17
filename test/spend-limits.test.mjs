@@ -17,6 +17,7 @@ import { parseNodes } from '../src/models.mjs';
 import { install } from '../src/project.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
+import { statePath } from '../src/names.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const HB = path.join(ROOT, 'bin/hb.mjs');
@@ -761,7 +762,7 @@ describe('builds beside runs', { concurrency: true }, () => {
       const apply = async () => install(dir, (await buildRelease(dir)).dir);
       await apply();
       assert.deepEqual(readJson(path.join(dir, '.archon/workflows/harness/.shared/limits.json')), DEFAULT_LIMITS);
-      const active = fs.readFileSync(path.join(dir, '.harness/active.json'), 'utf8');
+      const active = fs.readFileSync(statePath(dir, 'active.json'), 'utf8');
 
       put('listing.json', { runs: [today('a', 1500)] });
       put('final.json', detail('completed', [gate]));
@@ -773,11 +774,11 @@ describe('builds beside runs', { concurrency: true }, () => {
 
       setLimits(dir, { dayUsd: 2000 });
       await assert.rejects(apply(), /already exists with different content; bump the version/);
-      assert.equal(fs.readFileSync(path.join(dir, '.harness/active.json'), 'utf8'), active);
+      assert.equal(fs.readFileSync(statePath(dir, 'active.json'), 'utf8'), active);
       await buildRelease(dir, { bump: 'patch' });
       await apply();
-      assert.equal(readJson(path.join(dir, '.harness/active.json')).release, 'spend-1.0.1');
-      assert.equal(readJson(path.join(dir, '.harness/releases/spend-1.0.1', LIMITS_FILE)).dayUsd, 2000);
+      assert.equal(readJson(statePath(dir, 'active.json')).release, 'spend-1.0.1');
+      assert.equal(readJson(statePath(dir, 'releases/spend-1.0.1', LIMITS_FILE)).dayUsd, 2000);
       await run();
       assert.equal(calls('run').length, 1);
     });

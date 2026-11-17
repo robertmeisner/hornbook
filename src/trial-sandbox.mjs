@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { spawn } from 'node:child_process';
 import { lockFingerprint, resolveComponent } from './resolve.mjs';
 import { parseGitRef } from './manifest.mjs';
-import { RELEASE_LOCK, baseManifestPath, lockName, lockPath, manifestPath } from './names.mjs';
+import { baseManifestPath, lockName, lockPath, manifestPath, RELEASE_LOCK, STATE_DIRS, statePath } from './names.mjs';
 import { GUIDE_DIR } from './guide.mjs';
 import { isLicenceFile } from './licences.mjs';
 import { pathToFileURL } from 'node:url';
@@ -182,7 +182,7 @@ async function prepareProject({ root, source, fixture, manifest, lock, parentPro
   const script = `import { buildRelease } from ${JSON.stringify(buildUrl)}; import { install } from ${JSON.stringify(projectUrl)}; const r = await buildRelease(process.argv[1]); install(process.argv[1], r.dir); process.stdout.write(JSON.stringify(r))`;
   const result = JSON.parse((await execFileAsync(process.execPath, ['--input-type=module', '-e', script, project], { cwd: project, env })).stdout);
   const derived = JSON.parse(await fs.readFile(path.join(result.dir, 'release.json'), 'utf8'));
-  const taskScript = path.join(project, '.harness', 'bin', 'task.mjs');
+  const taskScript = statePath(project, 'bin', 'task.mjs');
   const task = (args, as = 'claude:trial-setup', extraEnv = {}) => execFileAsync(process.execPath, [taskScript, ...args, '--as', as], { cwd: project, env: { ...env, HB_ACTOR: '', HB_SESSION: '', ...extraEnv } });
   await task(['init', '--prefix', 'SHOP']);
   const tasks = JSON.parse(await fs.readFile(path.join(fixture, 'tasks.json'), 'utf8'));
@@ -295,7 +295,7 @@ export async function setupSandbox({ candidate, source, fixture, scenario, arm, 
     // An external release uses the supplied checkout's manifest and matching lock.
     const candidatePath = path.resolve(candidate);
     const buildDir = path.dirname(candidatePath);
-    const inBuildDir = path.basename(buildDir) === 'build' && path.basename(path.dirname(buildDir)) === '.harness';
+    const inBuildDir = path.basename(buildDir) === 'build' && STATE_DIRS.includes(path.basename(path.dirname(buildDir)));
     const parentProject = inBuildDir ? path.dirname(path.dirname(buildDir)) : path.resolve(source);
     let parentLock;
     try {

@@ -14,6 +14,7 @@ import { readActive } from '../src/project.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { formatUpgrade, updateReport, upgrade } from '../src/upgrade.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
+import { statePath } from '../src/names.mjs';
 
 process.env.HB_HOME = path.join(TEST_TMP, 'home');
 const PLATFORM = `${process.platform}-${process.arch}`;
@@ -22,7 +23,7 @@ const components = (name) => path.join(repoRoot, 'components', name);
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
 
 const archonTool = (version) => ({ version, bin: { [PLATFORM]: 'archon' } });
-const uiFile = (project) => path.join(project, '.harness/ui.json');
+const uiFile = (project) => statePath(project, 'ui.json');
 
 function project(name) {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, `dh432-${name}-`));
@@ -33,9 +34,9 @@ function project(name) {
 // Enough of an installed release for activeFacts/serve: release.json carries the id and Archon pin, and the pinned
 // binary exists in the test home so serve's install check passes.
 function writeRelease(dir, id, pin) {
-  const release = path.join(dir, '.harness/releases', id);
+  const release = statePath(dir, 'releases', id);
   writeJson(path.join(release, 'release.json'), { id, tools: { archon: archonTool(pin) } });
-  writeJson(path.join(dir, '.harness/active.json'), { release: id, content: `${id}-content`, history: [] });
+  writeJson(statePath(dir, 'active.json'), { release: id, content: `${id}-content`, history: [] });
   writeFile(toolPath('archon', archonTool(pin)), 'fake archon');
 }
 
@@ -248,7 +249,7 @@ test('an up-to-date release with an older running console is restart-required, n
   const first = await upgrade(p, { validate: pass });
   assert.equal(first.activated, true);
   const active = readActive(p);
-  const releaseFile = path.join(p, '.harness/releases', active.release, 'release.json');
+  const releaseFile = statePath(p, 'releases', active.release, 'release.json');
   const release = readJson(releaseFile);
   release.tools = { archon: archonTool('0.14.0') };
   writeJson(releaseFile, release);

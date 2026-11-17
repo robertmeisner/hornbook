@@ -9,6 +9,7 @@ import { doctor, doctorProbe, printDoctor } from '../src/doctor.mjs';
 import { initProject } from '../src/edit.mjs';
 import { builderTools, hostPlatform, supportedPlatforms } from '../src/tools.mjs';
 import { exists, readJson, writeFile, writeJson } from '../src/util.mjs';
+import { statePath } from '../src/names.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const CLI = path.join(root, 'bin/hb.mjs');
@@ -90,8 +91,8 @@ test('AC 3 and 4: apply refuses after the build and before activation; doctor na
   const dir = applyFixture();
   const installTools = async () => assert.fail('no tool is installed on an unsupported platform');
   await assert.rejects(applyProject(dir, { platform: OTHER, installTools, doctor: () => ({}), actor: 'human:test' }), refused(OTHER, [hostPlatform()]));
-  assert.ok(exists(path.join(dir, '.harness/build/shop-api-1.0.0/release.json')), 'the refusal comes after the build');
-  assert.equal(exists(path.join(dir, '.harness/active.json')), false);
+  assert.ok(exists(statePath(dir, 'build/shop-api-1.0.0/release.json')), 'the refusal comes after the build');
+  assert.equal(exists(statePath(dir, 'active.json')), false);
 
   // A supported apply activates the release; doctor then reads the platform from its pinned tools.
   const bin = path.join(TEST_TMP, 'bin-rtk');
@@ -113,7 +114,7 @@ test('AC 3 and 4: apply refuses after the build and before activation; doctor na
   assert.equal(bad.nextSteps.some((s) => s.id === 'codex-rtk-hook'), false, 'no hook step for a tool that cannot be installed');
   assert.deepEqual(bad.warnings.filter((w) => /hb tools/.test(w)), [], 'no warning sends the person to hb tools');
   assert.ok(report(hostPlatform()).warnings.some((w) => /hb tools/.test(w)), 'on a supported platform the hb tools hint stays');
-  assert.deepEqual(readJson(path.join(dir, '.harness/active.json')).release, 'shop-api-1.0.0');
+  assert.deepEqual(readJson(statePath(dir, 'active.json')).release, 'shop-api-1.0.0');
 });
 
 test('AC 4: doctor gives the platform step in a project without harness.json', () => {

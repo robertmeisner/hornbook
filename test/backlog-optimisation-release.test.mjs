@@ -13,6 +13,7 @@ import { hashFile, writeJson } from '../src/util.mjs';
 import { upgrade } from '../src/upgrade.mjs';
 import { git, task } from './backlog-helpers.mjs';
 import { NOW, repoRoot } from './backlog-optimisation-helpers.mjs';
+import { stateName, statePath } from '../src/names.mjs';
 
 const components = (c) => path.join(repoRoot, 'components', c);
 
@@ -111,7 +112,7 @@ test('an active release built and activated by another hb gets a new release on 
   const first = await upgrade(p, { validate: ok });
   assert.equal(first.activated, true);
   // The release an older hb built: same content, another builder and activator, as after a change to hb's own code.
-  const file = path.join(p, '.harness/active.json');
+  const file = statePath(p, 'active.json');
   const other = { version: '0.0.1', fingerprint: 'other', revision: null, source: 'files:other' };
   writeJson(file, { ...JSON.parse(fs.readFileSync(file, 'utf8')), builder: other, activatedBy: other });
   assert.equal(releaseOrder(builderIdentity(), readActive(p)), 'newer');
@@ -136,8 +137,8 @@ test('8: an active release whose installed half-life is invalid makes hb task op
   assert.equal(ok.status, 0, ok.stderr);
   assert.equal(JSON.parse(ok.stdout).halfLifeDays, 10);
   // The installed file, the release copy and the ledger's recorded hash all hold 0, so the drift check passes and the script refuses.
-  const key = '.harness/bin/optimisation-setting.json';
-  const ledgerFile = path.join(p, '.harness/ledger.json');
+  const key = `${stateName(p)}/bin/optimisation-setting.json`;
+  const ledgerFile = statePath(p, 'ledger.json');
   const ledger = JSON.parse(fs.readFileSync(ledgerFile, 'utf8'));
   assert.ok(ledger.files[key], `the active release does not record ${key}`);
   writeJson(path.join(p, key), { halfLifeDays: 0 });

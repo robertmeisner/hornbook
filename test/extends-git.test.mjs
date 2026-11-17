@@ -13,6 +13,7 @@ import { lockFingerprint } from '../src/resolve.mjs';
 import { install, verify } from '../src/project.mjs';
 import { upgrade } from '../src/upgrade.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
+import { statePath } from '../src/names.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HB = path.join(repoRoot, 'bin', 'hb.mjs');
@@ -206,7 +207,7 @@ test('a credential-bearing URL is refused, and no token reaches the lock or the 
   assert.notEqual(r.status, 0);
   assert.ok(!`${r.stdout}${r.stderr}`.includes(token));
   assert.equal(fs.existsSync(path.join(dir, LOCK)), false);
-  assert.equal(fs.existsSync(path.join(dir, '.harness')), false);
+  assert.equal(fs.existsSync(statePath(dir)), false);
 });
 
 test('the base is cached at cache/git/<commit>; with the cache a build needs no remote, without it the error names the reference', async () => {
@@ -288,7 +289,7 @@ test('hb upgrade moves a base into a new release, with bases.json holding the pi
   advance(bare, { 'README.md': 'docs only\n' }, 'v1.2.1');
   const readme = await upgrade(dir, { validate: pass });
   assert.equal(readme.activated, true);
-  assert.deepEqual(readJson(path.join(dir, '.harness/releases', readme.release, BASES_FILE)), {
+  assert.deepEqual(readJson(statePath(dir, 'releases', readme.release, BASES_FILE)), {
     [ref(bare)]: { version: '1.2.1', tag: 'v1.2.1', commit: headOf(bare, 'v1.2.1') },
   });
   assert.deepEqual(verify(dir), []);
@@ -299,7 +300,7 @@ test('hb upgrade moves a base into a new release, with bases.json holding the pi
   const moved = await upgrade(dir, { validate: pass });
   assert.equal(moved.activated, true);
   assert.equal(readJson(path.join(dir, LOCK)).bases[ref(bare)].version, '1.2.2');
-  assert.match(fs.readFileSync(path.join(dir, '.harness/releases', moved.release, 'skills/base-skill/SKILL.md'), 'utf8'), /v1\.2\.2/);
+  assert.match(fs.readFileSync(statePath(dir, 'releases', moved.release, 'skills/base-skill/SKILL.md'), 'utf8'), /v1\.2\.2/);
   assert.deepEqual(verify(dir), []);
   const saved = lockOf(dir);
   const held = await upgrade(dir, { validate: pass });
@@ -332,11 +333,11 @@ test('hb sync with an empty cache rebuilds the active release from the pinned co
   install(dir, built.dir);
   const saved = lockOf(dir);
   const content = readJson(path.join(built.dir, 'release.json')).content;
-  fs.rmSync(path.join(dir, '.harness/releases', built.id), { recursive: true, force: true });
+  fs.rmSync(statePath(dir, 'releases', built.id), { recursive: true, force: true });
   fs.rmSync(cacheRoot(), { recursive: true, force: true });
   const r = hb(dir, 'sync', '--project', dir);
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(readJson(path.join(dir, '.harness/releases', built.id, 'release.json')).content, content);
+  assert.equal(readJson(statePath(dir, 'releases', built.id, 'release.json')).content, content);
   assert.equal(lockOf(dir), saved);
 });
 

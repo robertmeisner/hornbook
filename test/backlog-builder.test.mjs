@@ -10,6 +10,7 @@ import { install, rollback, uninstall, verify } from '../src/project.mjs';
 import { hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
 import { advance, makeReady, refine, task } from './backlog-helpers.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
+import { statePath } from '../src/names.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
@@ -47,7 +48,7 @@ function gitProject() {
 
 const snapshot = (dir) => Object.fromEntries(walk(dir, new Set(['.git'])).map((f) => [f, hashFile(path.join(dir, f))]));
 
-test('the backlog component installs as owned .harness/bin and rules, and records its script hash', async () => {
+test('the backlog component installs as owned .hornbook/bin and rules, and records its script hash', async () => {
   const rulesDir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-rules-'));
   writeFile(path.join(rulesDir, 'label.mjs'), "export default { id: 'needs-label', check: () => [] };\n");
   const b = builder({ 'my-rules': { kind: 'backlog-rules', source: { type: 'local', path: rulesDir } } });
@@ -58,16 +59,16 @@ test('the backlog component installs as owned .harness/bin and rules, and record
   assert.deepEqual(release.backlog.rules, ['my-rules']);
   const p = gitProject();
   install(p, built.dir);
-  assert.ok(fs.existsSync(path.join(p, '.harness/bin/task.mjs')));
-  assert.ok(fs.existsSync(path.join(p, '.harness/rules/my-rules/label.mjs')));
-  const active = JSON.parse(fs.readFileSync(path.join(p, '.harness/active.json'), 'utf8'));
+  assert.ok(fs.existsSync(statePath(p, 'bin/task.mjs')));
+  assert.ok(fs.existsSync(statePath(p, 'rules/my-rules/label.mjs')));
+  const active = JSON.parse(fs.readFileSync(statePath(p, 'active.json'), 'utf8'));
   assert.equal(active.history.at(-1).scriptHash, release.backlog.scriptHash);
-  fs.appendFileSync(path.join(p, '.harness/bin/task.mjs'), '\n// edited\n');
-  assert.ok(verify(p).some((x) => x === 'modified: .harness/bin/task.mjs'));
+  fs.appendFileSync(statePath(p, 'bin/task.mjs'), '\n// edited\n');
+  assert.ok(verify(p).some((x) => x === 'modified: .hornbook/bin/task.mjs'));
   const res = uninstall(p);
-  assert.ok(res.kept.includes('.harness/bin/task.mjs'));
-  assert.ok(fs.existsSync(path.join(p, '.harness/bin/task.mjs')), 'an edited owned file is kept');
-  assert.ok(!fs.existsSync(path.join(p, '.harness/ledger.json')));
+  assert.ok(res.kept.includes('.hornbook/bin/task.mjs'));
+  assert.ok(fs.existsSync(statePath(p, 'bin/task.mjs')), 'an edited owned file is kept');
+  assert.ok(!fs.existsSync(statePath(p, 'ledger.json')));
 });
 
 test('builds refuse duplicate grooming rule ids and a second component writing the same workflow', async () => {
@@ -545,7 +546,7 @@ test('upgrade checks an existing ledger with both release readers and restores f
   writeJson(path.join(p, 'harness.json'), changed);
   const before = fs.readFileSync(path.join(p, 'harness.json'));
   const lock = fs.readFileSync(path.join(p, 'harness.lock.json'));
-  const activeFile = path.join(p, '.harness/active.json');
+  const activeFile = statePath(p, 'active.json');
   const active = readActive(p);
   writeJson(activeFile, { ...active, release: null });
   await assert.rejects(upgrade(p, { validate: () => ({ ok: true, results: [] }) }), /existing backlog has no active reader/);
@@ -553,7 +554,7 @@ test('upgrade checks an existing ledger with both release readers and restores f
   assert.deepEqual(fs.readFileSync(path.join(p, 'harness.json')), before);
   assert.deepEqual(fs.readFileSync(path.join(p, 'harness.lock.json')), lock);
   writeJson(activeFile, active);
-  fs.rmSync(path.join(p, '.harness/releases', second.release, 'bin/lib/state.mjs'));
+  fs.rmSync(statePath(p, 'releases', second.release, 'bin/lib/state.mjs'));
   await assert.rejects(upgrade(p, { validate: () => ({ ok: true, results: [] }) }), /active backlog reader unavailable.*missing/);
   assert.equal(readActive(p).release, second.release);
   assert.deepEqual(fs.readFileSync(path.join(p, 'harness.json')), before);
@@ -598,10 +599,10 @@ test('upgrade supplies both readers the complete snapshot even if the active led
   const first = await upgrade(p, { validate: () => ({ ok: true, results: [] }) });
   task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
   task(p, ['new', 'A task'], { as: 'claude:coord' });
-  const ledger = path.join(p, '.harness/releases', first.release, 'bin/lib/ledger.mjs');
+  const ledger = statePath(p, 'releases', first.release, 'bin/lib/ledger.mjs');
   const text = fs.readFileSync(ledger, 'utf8');
   fs.writeFileSync(ledger, text.replace('export function readLedger(', 'function originalReadLedger(') + `\nexport function readLedger(...args) { const result = originalReadLedger(...args); return { ...result, files: result.files.filter(([name]) => !name.startsWith('tasks/')) }; }\n`);
-  const state = path.join(p, '.harness/releases', first.release, 'bin/lib/state.mjs');
+  const state = statePath(p, 'releases', first.release, 'bin/lib/state.mjs');
   const stateText = fs.readFileSync(state, 'utf8');
   fs.writeFileSync(state, stateText.replace('export function buildModel(', 'function originalBuildModel(') + `\nexport function buildModel(files, order) { if (![...files.keys()].some((name) => name.startsWith('tasks/'))) throw new Error('missing task input'); return originalBuildModel(files, order); }\n`);
   const manifest = JSON.parse(fs.readFileSync(path.join(p, 'harness.json'), 'utf8'));

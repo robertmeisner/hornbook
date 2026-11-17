@@ -23,6 +23,7 @@ import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishInt
 import { installTool, toolDownload, toolInstalled, toolPath, toolSize } from './tools.mjs';
 import { agentCliProblem, stepEnv } from './node-env.mjs';
 import { exists, git, hashFile, readJson, run, writeJson, writeJsonAtomic } from './util.mjs';
+import { showState, STATE_DIRS, statePath, stateRel } from './names.mjs';
 
 export function activeRelease(project) {
   const { release } = readActive(project);
@@ -146,7 +147,7 @@ export async function readUiHealth(port, { fetchImpl = globalThis.fetch, timeout
 }
 
 function readUiMetadata(project) {
-  const file = path.join(project, '.harness/ui.json');
+  const file = statePath(project, 'ui.json');
   try { return { file, record: readJson(file, null) }; } catch { return { file, record: undefined }; }
 }
 
@@ -224,7 +225,7 @@ function runRelease(project, provenance, baseline) {
   const id = provenance.release;
   let base = null;
   if (typeof baseline === 'string' && /^[0-9a-f]{7,64}$/.test(baseline)) {
-    const res = git(project, 'show', `${baseline}:.harness/ledger.json`);
+    const res = showState((spec) => git(project, 'show', spec), baseline, 'ledger.json');
     try { base = res.ok ? JSON.parse(res.stdout) : null; } catch { /* unreadable ledger */ }
     if (typeof base?.release !== 'string') base = null;
   }
@@ -233,11 +234,11 @@ function runRelease(project, provenance, baseline) {
   // The named release is checked the same way whether or not it is active: its copy must hash as installed, and the
   // baseline ledger at the run's commit must name it and match its copy. Missing evidence blocks the run.
   const found = readRelease(project, id);
-  if (found.missing) return blocked([`release ${id} named in provenance.json is not installed in .harness/releases; not verified against another release`]);
+  if (found.missing) return blocked([`release ${id} named in provenance.json is not installed in ${stateRel(project, 'releases')}; not verified against another release`]);
   if (found.mismatch) return blocked([`release ${id} named in provenance.json does not match its content hash; not verified against another release`]);
   if (!base) return blocked([`release ${id} named in provenance.json has no readable ledger at the run's baseline; not verified against another release`]);
   if (holds.length) return blocked(holds);
-  const wrong = ledgerProblems(found.release, found.dir, base);
+  const wrong = ledgerProblems(found.release, found.dir, base, project);
   if (wrong.length) return blocked(wrong.map((x) => `the run's baseline ledger does not match release ${id}: ${x}`));
   return { id, release: found.release, ledger: { files: {}, preexisting: {}, reused: {}, ...base }, problems: [] };
 }
@@ -424,7 +425,7 @@ function groomSurfaceProof(project, runId, detail, artifacts, provenance, starte
     if (createHash('sha256').update(bytes).digest('hex') !== match[1]) return false;
     const proof = JSON.parse(bytes);
     const tree = git(project, 'rev-parse', `${provenance.baseline}^{tree}`);
-    const baselineLedger = git(project, 'show', `${provenance.baseline}:.harness/ledger.json`);
+    const baselineLedger = showState((spec) => git(project, 'show', spec), provenance.baseline, 'ledger.json');
     const execution = nodes[0].execution, sample = execution?.invocation?.checkoutStart;
     if (execution?.runId !== runId || execution.path !== 'final-gate' || sample?.kind !== 'git' ||
         sample.commit !== provenance.baseline || !tree.ok || sample.tree !== tree.stdout.trim() ||
@@ -668,7 +669,7 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
   return record;
 }
 
-const RUNS = (project) => path.join(project, '.harness/runs.jsonl');
+const RUNS = (project) => statePath(project, 'runs.jsonl');
 export const appendRunsLine = (project, line) => fs.appendFileSync(RUNS(project), `${JSON.stringify(line)}\n`);
 // Intent and identity must survive a crash in the order in which they were observed.
 export function writeDeliveryLine(project, line) {
@@ -682,7 +683,7 @@ export function writeDeliveryLine(project, line) {
   } finally { fs.closeSync(fd); }
 }
 
-// The delivery launch a managed run started with, from .harness/runs.jsonl: the last line that names it.
+// The delivery launch a managed run started with, from the state folder's runs.jsonl: the last line that names it.
 export function deliveryLaunchOf(project, runId) {
   const file = RUNS(project);
   if (!exists(file)) return null;
@@ -706,7 +707,7 @@ export function claudeConfigOf(project, runId) {
   return null;
 }
 
-// The last stop reason .harness/runs.jsonl holds for a run, so hb run --check decides as hb run did.
+// The last stop reason the state folder's runs.jsonl holds for a run, so hb run --check decides as hb run did.
 function recordedStop(project, runId) {
   let found = null;
   const text = exists(RUNS(project)) ? fs.readFileSync(RUNS(project), 'utf8') : '';
@@ -776,7 +777,7 @@ export function latestAttemptOf(project, runId) {
 }
 
 export const taskScript = (project, args, { exec = run, ...opts } = {}) => {
-  const res = exec(process.execPath, [path.join(project, '.harness/bin/task.mjs'), ...args], { cwd: project, allowFail: true, ...opts });
+  const res = exec(process.execPath, [statePath(project, 'bin/task.mjs'), ...args], { cwd: project, allowFail: true, ...opts });
   if (!res.ok) throw new Error(`task ${args[0]}: ${res.stderr.trim() || (res.status === null ? 'stopped before it finished' : `exited ${res.status}`)}`);
   return args.includes('--json') ? JSON.parse(res.stdout) : res.stdout;
 };
@@ -821,7 +822,7 @@ function originRelease(project, branch) {
   const fetched = fetchBranch(project, branch);
   if (!fetched.ref) return fetched;
   const { ref } = fetched;
-  const shown = git(project, 'show', `${ref}:.harness/ledger.json`);
+  const shown = showState((spec) => git(project, 'show', spec), ref, 'ledger.json');
   let release = null;
   try { release = shown.ok ? JSON.parse(shown.stdout).release : null; } catch { /* unreadable ledger */ }
   return { ref, release: typeof release === 'string' && release ? release : null };
@@ -876,7 +877,7 @@ export function checkTaskBranch(project, id, { integration = 'main', actor } = {
   const task = originRelease(project, branch);
   if (task.missing) throw new Error(`origin has no ${branch}; the run is cut from it, so push it or claim ${id} again`);
   if (task.error) throw new Error(`cannot read ${branch} from origin: ${task.error}`);
-  if (!task.release) throw new Error(`${branch} has no readable .harness/ledger.json with a release`);
+  if (!task.release) throw new Error(`${branch} has no readable ${stateRel(project, 'ledger.json')} with a release`);
   if (task.release === active) return { ref: task.ref, release: task.release };
   // Only this refusal is tagged for the retrospective; the four above are not a stale branch.
   const stale = (msg) => refused(msg, 'stale-task-branch');
@@ -906,20 +907,20 @@ export function checkTaskBranch(project, id, { integration = 'main', actor } = {
 
 // A managed run cuts a fresh worktree from the task branch's tracked tree, so a project that force-adds its release cache
 // must track the active release there too; otherwise the run starts without the harness files it is checked against.
-// `.harness/.gitignore` ignores `releases/`, so only tracked entries count. An unlistable ref warns about nothing.
+// The state folder's .gitignore ignores `releases/`, so only tracked entries count. An unlistable ref warns about nothing.
 export function releaseSourceWarnings(project, ref, release) {
-  const listed = git(project, 'ls-tree', '-r', '--name-only', ref, '--', '.harness/releases');
+  const listed = git(project, 'ls-tree', '-r', '--name-only', ref, '--', ...STATE_DIRS.map((d) => `${d}/releases`));
   if (!listed.ok) return [];
   const tracked = [...new Set(listed.stdout.split(/\r?\n/).map((f) => f.split('/')[2]).filter(Boolean))];
   if (!tracked.length || tracked.includes(release)) return [];
-  return [`hb: warning: the task branch tracks release source for ${tracked.join(', ')} under .harness/releases but not the active release ${release}; its fresh worktree will lack the active harness files. Track it with: git add -f .harness/releases/${release}`];
+  return [`hb: warning: the task branch tracks release source for ${tracked.join(', ')} under ${stateRel(project, 'releases')} but not the active release ${release}; its fresh worktree will lack the active harness files. Track it with: git add -f ${stateRel(project, 'releases')}/${release}`];
 }
 
 // Pin the complete ledger task so every fresh workflow node can read the same untruncated context.
 function taskContext(project, show) {
   const bytes = JSON.stringify(show);
   const digest = createHash('sha256').update(bytes).digest('hex');
-  const dir = path.join(project, '.harness', 'task-context');
+  const dir = statePath(project, 'task-context');
   const file = path.resolve(dir, `${digest}.json`);
   fs.mkdirSync(dir, { recursive: true });
   const tmp = `${file}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
@@ -1490,7 +1491,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     removeMessageFile(prep.messageFile?.dir);
   }
   async function startRun() {
-  const log = path.join(project, '.harness', `last-run-${process.pid}.log`);
+  const log = statePath(project, `last-run-${process.pid}.log`);
   let runId = null;
   let bindingError = null;
   let stop = null;
@@ -1635,7 +1636,7 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   }
   const proof = deliveryLaunchOf(project, runId);
   if (!proof) {
-    throw recoveryRefused(`run ${runId} has no host launch proof in .harness/runs.jsonl; only a managed run started with hb run harness-task --task <ID> --as <actor> can be continued; start over with that command`);
+    throw recoveryRefused(`run ${runId} has no host launch proof in ${stateRel(project, 'runs.jsonl')}; only a managed run started with hb run harness-task --task <ID> --as <actor> can be continued; start over with that command`);
   }
   const task = String(detail.user_message ?? '').match(/^Backlog task (\S+)(?:\s|$)/)?.[1] ?? null;
   if (!task) throw recoveryRefused(`run ${runId} does not carry a Backlog task message; recovery is only for a managed task run`);
@@ -2023,7 +2024,7 @@ export async function checkRun(project, runId, actor, { digest, reconcile, close
   return settled.pieces ? finishRecord(project, settled.pieces, filingExec, recovery) : settled.result;
 }
 
-// The launch line hb run --detach wrote for a run (or for a launch), from .harness/runs.jsonl: the last one that matches.
+// The launch line hb run --detach wrote for a run (or for a launch), from the state folder's runs.jsonl: the last one that matches.
 export function launchLine(project, match) {
   const file = RUNS(project);
   const lines = exists(file) ? fs.readFileSync(file, 'utf8').split('\n') : [];
@@ -2907,7 +2908,7 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
 // the task's own work. Only a managed run's own worktree is touched, on its hb/harness-task-<n> branch; backlog/ and the
 // harness's folders are left out, because a run may not change them, and a run that changed a harness surface is not
 // committed at all. A checkpoint is delivered to origin, so it holds only what the task's claim covers: every change
-// (added, changed, deleted, or either side of a move) inside the task's declared paths and outside backlog/, .harness/
+// (added, changed, deleted, or either side of a move) inside the task's declared paths and outside backlog/, the state folder
 // and .archon/. Every other change stays uncommitted in the worktree, unstaged when the run had staged it, and is named
 // in the commit message. Returns null when nothing is uncommitted, { commit, files } after a checkpoint (with path and
 // left when changes stayed behind), or { path, files, reason } when no commit was made: the work is still in that folder.
@@ -2927,7 +2928,7 @@ export function declares(entry, file) {
 }
 export function checkpointWork(wt, runId, branch, { problems = [], paths = [] } = {}) {
   if (!wt || !exists(wt) || !/^hb\/harness-task-\d+$/.test(branch ?? '') || git(wt, 'branch', '--show-current').stdout.trim() !== branch) return null;
-  const KEPT_OUT = ['backlog', '.harness', '.archon'];
+  const KEPT_OUT = ['backlog', ...STATE_DIRS, '.archon'];
   const inside = (file) => !KEPT_OUT.some((d) => file.startsWith(`${d}/`)) && paths.some((entry) => declares(entry, file));
   // -z: names come whole and unquoted. --no-renames: a move is its deletion and its addition, each judged by its own path.
   const names = (res) => res.stdout.split('\0').filter(Boolean);
@@ -2953,7 +2954,7 @@ export function checkpointWork(wt, runId, branch, { problems = [], paths = [] } 
   const unstaged = out.length ? git(wt, 'reset', '-q', '--', ...literal(out)) : staged;
   if (!unstaged.ok) return failed('git reset', unstaged);
   if (git(wt, 'diff', '--cached', '--quiet').ok) return other.length ? left('only changes outside the task\'s paths are there') : null;
-  const leftNote = other.length ? `\n\nLeft out of this commit and still uncommitted only in the run's worktree at ${wt} (outside the task's paths, or in backlog/, .harness/ or .archon/):\n${other.map((f) => `- ${f}`).join('\n')}` : '';
+  const leftNote = other.length ? `\n\nLeft out of this commit and still uncommitted only in the run's worktree at ${wt} (outside the task's paths, or in backlog/, ${STATE_DIRS.join('/, ')}/ or .archon/):\n${other.map((f) => `- ${f}`).join('\n')}` : '';
   const committed = git(wt, 'commit', '-q', '-m', `${CHECKPOINT} uncommitted work of run ${runId}\n\nThe run ended without passing and left these edits uncommitted. They are unfinished and unreviewed; the next run continues from them.${leftNote}`);
   if (!committed.ok) return failed('git commit', committed);
   return { commit: git(wt, 'rev-parse', 'HEAD').stdout.trim(), files: files.slice(0, 20), ...(other.length && { path: wt, left: other.slice(0, 20) }) };
@@ -3051,7 +3052,7 @@ const COSTS_END = /^<!-- hb:costs:end -->\r?$/m;
 // The task sizes from the project's task script: null when the script is missing or is a release without `sizes`, which
 // answers an unknown command with its usage text and exit 1. Any other failure throws with its reason.
 function taskSizes(project) {
-  const script = path.join(project, '.harness/bin/task.mjs');
+  const script = statePath(project, 'bin/task.mjs');
   if (!fs.existsSync(script)) return null;
   const res = run(process.execPath, [script, 'sizes', '--json'], { cwd: project, allowFail: true });
   if (res.status === 1 && res.stdout.startsWith('usage: task.mjs')) return null;
@@ -3102,7 +3103,7 @@ export function serve(project, port, { spawnImpl = startUiProcess, env } = {}) {
   return new Promise((resolve) => {
     const release = activeRelease(project);
     const bin = archonBinFor(release);
-    const file = path.join(project, '.harness/ui.json');
+    const file = statePath(project, 'ui.json');
     const child = spawnImpl(bin, ['serve', ...(port ? ['--port', String(port)] : [])], { cwd: project, env: env ?? archonEnv(), stdio: 'inherit', windowsHide: true });
     // A start record identifies this project, the release and pin it resolved, and the process on this host. Older
     // records with fewer fields are observed as legacy/unknown rather than assumed to be this project's console.

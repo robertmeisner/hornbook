@@ -14,13 +14,14 @@ import { checkExecution, checksOf, setupOf, validSetup, keptHostSetup, keptHostC
 import { readActive } from './project.mjs';
 import { exists, git, readJson, writeJsonAtomic } from './util.mjs';
 import { composedLines, wordMergeFile } from './wordmerge.mjs';
+import { statePath } from './names.mjs';
 
 const ACTOR = /^[a-z]+:\S+$/;
 // Word-level merging is for prose only: a word merge of code can compile and still be wrong.
 // shortcut: the file kinds are fixed (Markdown and YAML); make them a project setting when a project needs others.
 const PROSE = /\.(md|ya?ml)$/i;
 
-const home = (project) => path.join(project, '.harness/integration/lane');
+const home = (project) => statePath(project, 'integration/lane');
 const stateFile = (project) => path.join(home(project), 'current.json');
 // Everything one lane leaves: merge messages, recheck material, the receipts it recorded and its final state.
 const folder = (project, lane) => path.join(home(project), lane.id);

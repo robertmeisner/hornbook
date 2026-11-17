@@ -8,6 +8,7 @@ import path from 'node:path';
 import { ACTIVE, RUN_ID, archonBin, archonTry, gone } from './archon.mjs';
 import { INTEGRATE } from './integrate.mjs';
 import { git } from './util.mjs';
+import { statePath, stateRel } from './names.mjs';
 
 const real = (p) => {
   let out;
@@ -22,14 +23,14 @@ const holding = (status) => status === 'paused' || ACTIVE.includes(status);
 // last-run-<ms>-<hb pid>-<hex>.log (a supervised launch, whose supervisor writes its own pid into the log first).
 const LAUNCH_LOG = /^last-run-(?:\d+-)?(\d+)(?:-[0-9a-f]+)?\.log$/;
 
-// Launches hb has started that Archon has not named yet, as { name, pid }. hb opens .harness/last-run-<launch>.log
+// Launches hb has started that Archon has not named yet, as { name, pid }. hb opens last-run-<launch>.log in the state folder
 // before it starts Archon, so the log is there before the run is in Archon's list; a run that has been named is found
-// in that list instead. A log is named when it holds Archon's run id or a line of .harness/runs.jsonl points at it.
+// in that list instead. A log is named when it holds Archon's run id or a line of the state folder's runs.jsonl points at it.
 // An unnamed log holds while the process that launches it is alive, however long that takes: the supervisor once it
 // has written its pid, before that the hb process in the log's name. A log whose process is gone belongs to a launch
 // that has ended; a run it started is in Archon's list.
 export function launchesInProgress(project) {
-  const dir = path.join(project, '.harness');
+  const dir = statePath(project);
   let names;
   try { names = fs.readdirSync(dir).filter((n) => LAUNCH_LOG.test(n)); } catch { return []; }
   const named = new Set();
@@ -71,7 +72,7 @@ export function runsInProgress(project, { list } = {}) {
 }
 
 function scanRuns(project, { list } = {}) {
-  const held = launchesInProgress(project).map(({ name, pid }) => `a run is being launched by process ${pid} and Archon has not named it yet (log: .harness/${name}). Look at that log: run this command again once it names the run or the process has ended; if the launch is stuck, end process ${pid}; if that process is not an hb launch, the log is left from an old launch, so move it out of .harness`);
+  const held = launchesInProgress(project).map(({ name, pid }) => `a run is being launched by process ${pid} and Archon has not named it yet (log: ${stateRel(project, name)}). Look at that log: run this command again once it names the run or the process has ended; if the launch is stuck, end process ${pid}; if that process is not an hb launch, the log is left from an old launch, so move it out of ${stateRel(project)}`);
   let listing = null;
   if (list) { try { listing = list(); } catch { /* unreadable, below */ } }
   else {
@@ -109,7 +110,7 @@ export const finishingLine = (n, release) => `${n} run(s) in progress finish on 
 
 export const activationRefusal = (held) => `activation refused, nothing written: ${held.join('; ')}. Wait for it to end (hb run --wait <run-id> --as <you>), finish or cancel it (hb run --cancel <run-id>), then run this command again. A run in its own worktree does not hold an activation: it finishes on the release it started on`;
 
-export const activationUnreadable = (why) => `activation refused, nothing written: the runs in progress could not be read (${why}), so it is not known whether a run works in this checkout or an integration is in progress. Run this command again; hb doctor shows whether Archon answers. When Archon itself is what the new release repairs, and you know no such run is going, add --ignore-unreadable-runs: it skips this one check (a run or launch that is seen still refuses), is recorded in .harness/active.json, and is refused inside a workflow run`;
+export const activationUnreadable = (why, project) => `activation refused, nothing written: the runs in progress could not be read (${why}), so it is not known whether a run works in this checkout or an integration is in progress. Run this command again; hb doctor shows whether Archon answers. When Archon itself is what the new release repairs, and you know no such run is going, add --ignore-unreadable-runs: it skips this one check (a run or launch that is seen still refuses), is recorded in ${project ? stateRel(project, 'active.json') : "the state folder's active.json"}, and is refused inside a workflow run`;
 
 // The check every activation makes before it writes anything; activate() calls it, so no command or option reaches the
 // switch without it. Throws while a run or launch holds the activation, and when the runs could not be read unless
@@ -120,7 +121,7 @@ export function guardActivation(project, { ignoreUnreadableRuns = false, list } 
   const { held, unreadable } = activationBlockers(project, { list });
   if (held.length) throw new Error(activationRefusal(held));
   if (!unreadable) return null;
-  if (!ignoreUnreadableRuns) throw new Error(activationUnreadable(unreadable));
-  console.error(`hb: warning: activating although the runs in progress could not be read (${unreadable}), as --ignore-unreadable-runs asks; it is recorded in .harness/active.json when the activation completes`);
+  if (!ignoreUnreadableRuns) throw new Error(activationUnreadable(unreadable, project));
+  console.error(`hb: warning: activating although the runs in progress could not be read (${unreadable}), as --ignore-unreadable-runs asks; it is recorded in ${stateRel(project, 'active.json')} when the activation completes`);
   return unreadable;
 }

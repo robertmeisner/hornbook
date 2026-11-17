@@ -11,6 +11,7 @@ import { journals, recoverLaunch, REFUSALS } from './integrate.mjs';
 import { readActive } from './project.mjs';
 import { processStart } from './retrospect.mjs';
 import { git } from './util.mjs';
+import { stateRel } from './names.mjs';
 
 const taskRole = (show, role, actor) => show.roles
   ? show.roles[role]?.actors?.includes(actor) === true
@@ -246,7 +247,7 @@ export async function deliver(project, id, actor, {
     };
     // An attempt delivery cannot attribute is never followed by a new run: the existing evidence decides the recovery.
     const attemptRefusal = (attempt) => {
-      if (attempt?.unknown) return stop(`unresolved source attempt ${attempt.unknown.join(', ')}; inspect .harness/runs.jsonl, .harness/last-run-*.log and hb ui for the actual run. If an actual run ID is found, run hb run --check <actual-run-id> --as ${actor}; mismatched or missing evidence remains blocked. If no run ID can be established, keep the task paused and ask the coordinator to inspect the original host and Archon records before any retry`, state, { runs: attempt.unknown });
+      if (attempt?.unknown) return stop(`unresolved source attempt ${attempt.unknown.join(', ')}; inspect ${stateRel(project, 'runs.jsonl')}, ${stateRel(project, 'last-run-*.log')} and hb ui for the actual run. If an actual run ID is found, run hb run --check <actual-run-id> --as ${actor}; mismatched or missing evidence remains blocked. If no run ID can be established, keep the task paused and ask the coordinator to inspect the original host and Archon records before any retry`, state, { runs: attempt.unknown });
       if (attempt?.ambiguous) return stop(`more than one source run could belong to ${id}: ${attempt.ambiguous.join(', ')}; finish each with hb run --check <run-id> --as ${actor}, then run hb deliver ${id} again`, state, { runs: attempt.ambiguous });
       return null;
     };
@@ -322,7 +323,7 @@ export async function deliver(project, id, actor, {
         early = openIntegrations();
         attempt = sourceAttempt(true);
       } catch (e) {
-        return stop(`cannot establish the review recovery for ${id}: ${e.message}; inspect .harness/runs.jsonl, .harness/integration/ and hb ui before another run`, state);
+        return stop(`cannot establish the review recovery for ${id}: ${e.message}; inspect ${stateRel(project, 'runs.jsonl')}, ${stateRel(project, 'integration')}/ and hb ui before another run`, state);
       }
       const unfinished = integrationRefusal(early);
       if (unfinished) return unfinished;
@@ -396,7 +397,7 @@ export async function deliver(project, id, actor, {
     let integration = null;
     if (state.status.stage !== 'ACCEPTANCE') {
     const open = openIntegrations();
-    if (open.length > 1) return stop(`more than one unfinished integration for ${id}: ${open.map(({ j }) => j.run ?? j.launch).join(', ')}; read each journal under .harness/integration/ and finish one with hb run --check <run-id> --as ${actor}`, state, { source });
+    if (open.length > 1) return stop(`more than one unfinished integration for ${id}: ${open.map(({ j }) => j.run ?? j.launch).join(', ')}; read each journal under ${stateRel(project, 'integration')}/ and finish one with hb run --check <run-id> --as ${actor}`, state, { source });
     if (open.length === 1) {
       let { j } = open[0];
       if (!j.run) {
@@ -404,7 +405,7 @@ export async function deliver(project, id, actor, {
         try {
           recovered = recover(project, j.launch, actor, () => ({ runs: listing() }));
         } catch (e) {
-          return stop(`cannot bind the launch of ${id}: ${e.message}; inspect .harness/integration/${j.launch}.json, then run hb run --recover-launch ${j.launch} --as ${actor}`, state, { source });
+          return stop(`cannot bind the launch of ${id}: ${e.message}; inspect ${stateRel(project, `integration/${j.launch}.json`)}, then run hb run --recover-launch ${j.launch} --as ${actor}`, state, { source });
         }
         j = { ...j, run: recovered.run };
       }
@@ -413,7 +414,7 @@ export async function deliver(project, id, actor, {
       if (integration.verdict !== 'passed' || integration.recorded?.status !== 'ACCEPTANCE' || state.status.stage !== 'ACCEPTANCE') {
         const why = integration.verdict === 'running'
           ? `integration ${j.run} is still ${integration.status}; finish it with hb run --wait ${j.run} --as ${actor}`
-          : `integration ${j.run} did not reach acceptance${integration.message ? `: ${integration.message}` : ''}; read its journal and evidence under .harness/integration/ and use the recovery it names`;
+          : `integration ${j.run} did not reach acceptance${integration.message ? `: ${integration.message}` : ''}; read its journal and evidence under ${stateRel(project, 'integration')}/ and use the recovery it names`;
         return stop(why, state, { source, integration });
       }
     } else {

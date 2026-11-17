@@ -8,10 +8,10 @@ import { spawn, spawnSync } from 'node:child_process';
 import { activeRelease, archonBin, runWorkflow, workflowSteps } from './archon.mjs';
 import { callJev, MAX_REQUEST_CHARS, requestSize } from '../components/backlog/lib/jev.mjs';
 import { parseNodes } from './models.mjs';
-import { lockPath, manifestPath } from './names.mjs';
+import { lockPath, manifestPath, statePath } from './names.mjs';
 import { copyTree, exists, readJson, userHome, writeJson } from './util.mjs';
 
-export const HISTORY_FILE = '.harness/probe-history.jsonl';
+export const HISTORY_FILE = 'probe-history.jsonl';
 export const DEEPSEEK_MODEL = 'deepseek-flash';
 export const DEEPSEEK_CAP_USD = 5;
 export const REMINDER_DAYS = 7;
@@ -159,7 +159,7 @@ export function selectProbes({ only, paid = false } = {}) {
 
 // --- history -------------------------------------------------------------------------------------
 
-export const historyFile = (project) => path.join(project, HISTORY_FILE);
+export const historyFile = (project) => statePath(project, HISTORY_FILE);
 
 // A line that is not a JSON object is corrupt and skipped, the way an interrupted write leaves one.
 export function readHistory(project) {

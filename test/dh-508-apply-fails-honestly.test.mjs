@@ -9,6 +9,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { applyProject, printApply } from '../src/apply.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { exists, readJson, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
+import { statePath } from '../src/names.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const HB = path.join(root, 'bin/hb.mjs');
@@ -56,18 +57,18 @@ const editManifest = (dir, change) => {
 };
 const addPolicyLine = (dir) => editManifest(dir, (m) => { m.policy = { append: ['a changed policy line'] }; });
 const collision = (dir) => path.join(dir, '.claude/skills/hb-guide/SKILL.md');
-const buildDir = (dir) => path.join(dir, '.harness/build', ID);
-const releaseDir = (dir) => path.join(dir, '.harness/releases', ID);
-const content = (dir) => readJson(path.join(dir, '.harness/releases', ID, 'release.json')).content;
+const buildDir = (dir) => statePath(dir, 'build', ID);
+const releaseDir = (dir) => statePath(dir, 'releases', ID);
+const content = (dir) => readJson(statePath(dir, 'releases', ID, 'release.json')).content;
 const fakeTools = async () => ({});
 const fakeDoctor = () => ({ manual: [] });
 // An agent's apply names itself: a first apply creates the ledger, whose first commit needs a name.
 const apply = (dir) => applyProject(dir, { installTools: fakeTools, doctor: fakeDoctor, actor: 'claude:test' });
 const cli = (dir) => spawnSync(process.execPath, [HB, 'apply', '--as', 'claude:test', '--project', dir], { encoding: 'utf8', windowsHide: true });
 // Every file a person owns, without the generated state and the one root file apply may write.
-const outside = (dir) => treeHash(dir, walk(dir).filter((f) => !f.startsWith('.harness/') && f !== 'harness.lock.json'));
+const outside = (dir) => treeHash(dir, walk(dir).filter((f) => !f.startsWith('.hornbook/') && f !== 'harness.lock.json'));
 
-test('apply exits 1 with one hb: line and writes nothing outside .harness on each kind of failure', () => {
+test('apply exits 1 with one hb: line and writes nothing outside .hornbook on each kind of failure', () => {
   const refusedDir = fixture('cli-activation-refused');
   writeFile(collision(refusedDir), 'mine\n');
   const beforeRefusal = outside(refusedDir);
@@ -167,7 +168,7 @@ test('apply replaces only a build folder left by hb build, and ignores unrelated
   await assert.rejects(apply(runsDir), /activation refused/);
   fs.rmSync(collision(runsDir));
   addPolicyLine(runsDir);
-  writeFile(path.join(runsDir, '.harness/runs.jsonl'), '{"run":"00000000-0000-4000-8000-000000000000","release":"other-9.9.9","workflow":"harness-task","verdict":"passed"}\n');
+  writeFile(statePath(runsDir, 'runs.jsonl'), '{"run":"00000000-0000-4000-8000-000000000000","release":"other-9.9.9","workflow":"harness-task","verdict":"passed"}\n');
   const runs = await apply(runsDir);
   assert.equal(runs.replaced, ID);
   assert.equal(readJson(path.join(buildDir(runsDir), 'release.json')).content, readJson(path.join(releaseDir(runsDir), 'release.json')).content);
@@ -184,19 +185,19 @@ test('a manifest name that would escape the release folders is refused and remov
 
 test('a release any recorded state names, or whose state is unreadable, is never discarded', async () => {
   const states = {
-    'active release': (d) => writeJson(path.join(d, '.harness/active.json'), { release: ID, history: [] }),
-    history: (d) => writeJson(path.join(d, '.harness/active.json'), {
+    'active release': (d) => writeJson(statePath(d, 'active.json'), { release: ID, history: [] }),
+    history: (d) => writeJson(statePath(d, 'active.json'), {
       release: 'other-1.0.0',
       history: [
         { release: 'other-1.0.0', action: 'activate', from: ID, at: '2026-11-10T00:00:00.000Z' },
         { release: ID, action: 'rollback', from: 'other-1.0.0', at: '2026-11-10T00:00:00.000Z' },
       ],
     }),
-    'pending target': (d) => writeJson(path.join(d, '.harness/pending.json'), { target: ID, files: {} }),
-    'ledger release': (d) => writeJson(path.join(d, '.harness/ledger.json'), { release: ID, files: {}, preexisting: {}, reused: {} }),
-    'run record': (d) => writeFile(path.join(d, '.harness/runs.jsonl'), `{"run":"11111111-1111-4111-8111-111111111111","release":"${ID}","workflow":"harness-task","verdict":"passed"}\n`),
-    'malformed active.json': (d) => writeFile(path.join(d, '.harness/active.json'), '{not json\n'),
-    'malformed run line': (d) => writeFile(path.join(d, '.harness/runs.jsonl'), 'not json\n'),
+    'pending target': (d) => writeJson(statePath(d, 'pending.json'), { target: ID, files: {} }),
+    'ledger release': (d) => writeJson(statePath(d, 'ledger.json'), { release: ID, files: {}, preexisting: {}, reused: {} }),
+    'run record': (d) => writeFile(statePath(d, 'runs.jsonl'), `{"run":"11111111-1111-4111-8111-111111111111","release":"${ID}","workflow":"harness-task","verdict":"passed"}\n`),
+    'malformed active.json': (d) => writeFile(statePath(d, 'active.json'), '{not json\n'),
+    'malformed run line': (d) => writeFile(statePath(d, 'runs.jsonl'), 'not json\n'),
   };
   for (const [name, state] of Object.entries(states)) {
     const dir = fixture(`keep-${name.replaceAll(/[ .]/g, '-')}`);

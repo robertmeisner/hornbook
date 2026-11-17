@@ -78,12 +78,13 @@ test('the unshipped-skill check catches the sentence that was shipped once', () 
 });
 
 test('no shipped skill, the policy or the guides name a skill the release does not ship, or a task id of the harness backlog', () => {
-  const shipped = new Set([...fs.readdirSync(path.join(REPO, 'components/delivery/skills')), 'hb-guide', 'hb-core', 'hb-delivery']);
+  // The authoring component ships hb-archon when a project enables it; its text is scanned like the delivery skills'.
+  const shipped = new Set([...fs.readdirSync(path.join(REPO, 'components/delivery/skills')), ...fs.readdirSync(path.join(REPO, 'components/authoring')), 'hb-guide', 'hb-core', 'hb-delivery']);
   // Skills of other shipped components (Ponytail, egm, ds, read-guard) and the plugins hb installs are shipped too.
   const profile = JSON.stringify(readJson(path.join(REPO, 'profiles/default/harness.json')));
   const known = (name) => shipped.has(name) || profile.includes(name) || /^(hb-(egm|ponytail|read-guard)|ds-[a-z-]+|egm-[a-z-]+|ponytail(-[a-z]+)?)$/.test(name);
   const texts = [
-    ...fs.readdirSync(path.join(REPO, 'components/delivery/skills')).flatMap((d) => fs.readdirSync(path.join(REPO, 'components/delivery/skills', d)).filter((f) => f.endsWith('.md')).map((f) => `components/delivery/skills/${d}/${f}`)),
+    ...['components/delivery/skills', 'components/authoring'].flatMap((root) => fs.readdirSync(path.join(REPO, root)).flatMap((d) => fs.readdirSync(path.join(REPO, root, d)).filter((f) => f.endsWith('.md')).map((f) => `${root}/${d}/${f}`))),
     'components/policy/policy.md', 'docs/agent-guide.md', 'docs/guide.md',
   ];
   for (const f of texts) {

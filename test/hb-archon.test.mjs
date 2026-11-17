@@ -1,52 +1,137 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { buildRelease } from '../src/build.mjs';
+import { loadManifest } from '../src/manifest.mjs';
+import { install } from '../src/project.mjs';
 import { readJson, walk, writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
-const source = path.join(repoRoot, 'components/delivery/skills/hb-archon');
+const authoring = path.join(repoRoot, 'components/authoring');
+const source = path.join(authoring, 'hb-archon');
+const ARCHON_ENTRY = { surfaces: ['claude', 'codex'], component: 'authoring', reuse: false };
 
-// The default profile, with every component that needs the network removed, so the build runs offline.
-let built;
+// The default profile, with every component that needs the network removed, so the build runs offline: once as
+// it ships (authoring off) and once with authoring enabled.
+let off;
+let on;
 test.before(async () => {
-  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-archon-'));
-  assert.ok(path.relative(repoRoot, dir).startsWith('..'), `${dir} is outside the repository`);
-  writeJson(path.join(dir, 'harness.json'), {
-    name: 'fixture', version: '1.0.0', extends: 'hb:default',
-    // The skills the removed ponytail component would ship, as local stand-ins, for the rules the workflow inlines.
-    components: {
-      archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, workflows: { shared: {} },
-      'skill-stand-ins': skillsComponent(fs.mkdtempSync(path.join(TEST_TMP, 'hb-archon-skills-')), ['ponytail']),
-    },
-  });
-  built = await buildRelease(dir, { outDir: path.join(dir, 'out') });
+  // The skills the removed ponytail component would ship, as local stand-ins, for the rules the workflow inlines.
+  const standIns = skillsComponent(fs.mkdtempSync(path.join(TEST_TMP, 'hb-archon-skills-')), ['ponytail']);
+  const build = async (extra) => {
+    const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-archon-'));
+    assert.ok(path.relative(repoRoot, dir).startsWith('..'), `${dir} is outside the repository`);
+    writeJson(path.join(dir, 'harness.json'), {
+      name: 'fixture', version: '1.0.0', extends: 'hb:default',
+      components: { archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, workflows: { shared: {} }, 'skill-stand-ins': standIns, ...extra },
+    });
+    return buildRelease(dir, { outDir: path.join(dir, 'out') });
+  };
+  off = await build({});
+  on = await build({ authoring: { enabled: true } });
 });
 
-test('hb-archon ships byte-identical on the Claude and Codex surfaces', () => {
-  const files = walk(source);
-  assert.ok(files.includes('SKILL.md'));
-  for (const f of files) {
-    const want = fs.readFileSync(path.join(source, f));
-    for (const surface of ['claude/hb-delivery/skills/hb-archon', 'skills/hb-archon']) {
-      assert.ok(want.equals(fs.readFileSync(path.join(built.dir, surface, f))), `${surface}/${f} matches the source`);
-    }
+const claudePlugin = 'claude/hb-delivery/skills/hb-archon';
+const hasFolder = (dir) => walk(dir).some((f) => /(^|\/)hb-archon(\/|$)/.test(f));
+
+test('AC1: a default build ships no hb-archon, still ships hb-delivery and hb-testing, and lists authoring as disabled', () => {
+  assert.equal(fs.existsSync(path.join(off.dir, claudePlugin)), false, 'Claude surface');
+  assert.equal(fs.existsSync(path.join(off.dir, 'skills/hb-archon')), false, 'Codex surface');
+  assert.equal(hasFolder(off.dir), false, 'no hb-archon folder anywhere in the release');
+  const release = readJson(path.join(off.dir, 'release.json'));
+  assert.equal(release.skills['hb-archon'], undefined);
+  for (const s of ['hb-delivery', 'hb-testing']) {
+    assert.deepEqual(release.skills[s], { surfaces: ['codex'], component: 'delivery', reuse: false }, s);
+    for (const surface of [`claude/hb-delivery/skills/${s}`, `skills/${s}`]) assert.ok(fs.existsSync(path.join(off.dir, surface, 'SKILL.md')), `${surface}/SKILL.md`);
   }
-  const head = fs.readFileSync(path.join(built.dir, 'skills/hb-archon/SKILL.md'), 'utf8').split('---')[1];
+  assert.equal(release.components.authoring.kind, 'skills');
+  assert.equal(release.components.authoring.enabled, false);
+});
+
+test('AC2: a build that enables authoring ships hb-archon byte-identical on the skills surface, and lists it for Claude and Codex', () => {
+  const files = walk(source).sort();
+  assert.deepEqual(files, ['SKILL.md', 'examples.md'], 'authoring holds the skill and its examples only');
+  for (const f of files) {
+    assert.ok(fs.readFileSync(path.join(source, f)).equals(fs.readFileSync(path.join(on.dir, 'skills/hb-archon', f))), `skills/hb-archon/${f} matches the source`);
+  }
+  assert.equal(fs.existsSync(path.join(on.dir, claudePlugin)), false, 'it no longer rides inside the hb-delivery plugin');
+  const release = readJson(path.join(on.dir, 'release.json'));
+  assert.deepEqual(release.skills['hb-archon'], ARCHON_ENTRY);
+  assert.equal(release.components.authoring.enabled, true);
+  const head = fs.readFileSync(path.join(on.dir, 'skills/hb-archon/SKILL.md'), 'utf8').split('---')[1];
   assert.match(head, /^name: hb-archon$/m);
   assert.match(head, /^description: .*create, change or validate harness workflows/im);
 });
 
-test('release.json lists hb-archon beside hb-delivery and hb-testing, and the workflows rendered', () => {
-  const { skills } = readJson(path.join(built.dir, 'release.json'));
-  for (const s of ['hb-archon', 'hb-delivery', 'hb-testing']) {
-    assert.deepEqual(skills[s], { surfaces: ['codex'], component: 'delivery', reuse: false }, s);
-    for (const surface of [`claude/hb-delivery/skills/${s}`, `skills/${s}`]) assert.ok(fs.existsSync(path.join(built.dir, surface, 'SKILL.md')), `${surface}/SKILL.md`);
+test('the authoring component holds only hb-archon, and nothing of it stays under delivery', () => {
+  // A skills component makes a skill of every top-level entry of its folder.
+  assert.deepEqual(fs.readdirSync(authoring), ['hb-archon']);
+  assert.equal(fs.existsSync(path.join(repoRoot, 'components/delivery/skills/hb-archon')), false);
+});
+
+// A temporary git project that installs and activates a built release; returns its path.
+function installed(release, name) {
+  const project = path.join(TEST_TMP, name);
+  fs.mkdirSync(project, { recursive: true });
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: project, stdio: 'pipe', windowsHide: true });
+  install(project, release.dir);
+  return project;
+}
+
+test('AC3: installing the enabled release puts hb-archon in .claude/skills and .agents/skills', () => {
+  const project = installed(on, 'enabled');
+  for (const root of ['.claude/skills/hb-archon', '.agents/skills/hb-archon']) {
+    for (const f of ['SKILL.md', 'examples.md']) {
+      assert.ok(fs.readFileSync(path.join(source, f)).equals(fs.readFileSync(path.join(project, root, f))), `${root}/${f} matches the source`);
+    }
   }
-  const task = fs.readFileSync(path.join(built.dir, 'archon/harness/harness-task/harness-task.yaml'), 'utf8');
+  assert.equal(fs.existsSync(path.join(project, '.claude/skills/hb-delivery/skills/hb-archon')), false, 'not inside the delivery plugin');
+});
+
+test('AC3: installing the default release puts hb-archon on neither surface, nor inside the delivery plugin', () => {
+  const project = installed(off, 'default');
+  for (const rel of ['.claude/skills/hb-archon', '.agents/skills/hb-archon', '.claude/skills/hb-delivery/skills/hb-archon']) {
+    assert.equal(fs.existsSync(path.join(project, rel)), false, rel);
+  }
+  // The delivery skills are installed, so the absence above is not an empty install.
+  assert.ok(fs.existsSync(path.join(project, '.claude/skills/hb-delivery/skills/hb-delivery/SKILL.md')));
+  assert.ok(fs.existsSync(path.join(project, '.agents/skills/hb-delivery/SKILL.md')));
+});
+
+test('AC4: the default profile alone loads authoring disabled, and this repository enables it', () => {
+  const profile = loadManifest(path.join(repoRoot, 'profiles/default'));
+  assert.equal(profile.components.authoring.kind, 'skills');
+  assert.equal(profile.components.authoring.enabled, false);
+  assert.ok(!profile.components.delivery.codexSkills.includes('hb-archon'));
+  assert.equal(loadManifest(repoRoot).components.authoring.enabled, true);
+});
+
+test('AC5: each guide names hb-archon only with the authoring component, who needs it and how to get it', () => {
+  for (const file of ['docs/guide.md', 'docs/agent-guide.md', 'README.md', 'docs/readme-reference.md']) {
+    const text = fs.readFileSync(path.join(repoRoot, file), 'utf8');
+    const lines = text.split('\n');
+    assert.match(text, /hb-archon[^\n]*people who create or change harness workflows/, `${file} says who needs hb-archon`);
+    const named = lines.filter((l) => l.includes('hb-archon'));
+    assert.ok(named.length > 0, `${file} names hb-archon`);
+    for (const l of named) assert.match(l, /authoring/, `${file}: a line names hb-archon without the authoring component: ${l.slice(0, 100)}`);
+    const enable = lines.filter((l) => l.includes('`hb component enable authoring`'));
+    assert.ok(enable.length > 0, `${file} says how to turn it on`);
+    // The switch only edits harness.json; the skill arrives with the next build and apply.
+    for (const l of enable) assert.match(l, /hb upgrade/, `${file}: the line that names the switch does not name the build and apply: ${l.slice(0, 100)}`);
+  }
+});
+
+test('release.json lists hb-archon beside hb-delivery and hb-testing, and the workflows rendered', () => {
+  const { skills } = readJson(path.join(on.dir, 'release.json'));
+  for (const s of ['hb-delivery', 'hb-testing']) {
+    assert.deepEqual(skills[s], { surfaces: ['codex'], component: 'delivery', reuse: false }, s);
+  }
+  assert.deepEqual(skills['hb-archon'], ARCHON_ENTRY);
+  const task = fs.readFileSync(path.join(on.dir, 'archon/harness/harness-task/harness-task.yaml'), 'utf8');
   assert.ok(!task.includes('{{'), 'harness-task is rendered');
 });
 
@@ -59,12 +144,12 @@ test('project workflow guidance keeps shipped components and names the duplicate
 });
 
 test('default guidance replaces DS in the release and rendered workflows', () => {
-  const release = readJson(path.join(built.dir, 'release.json'));
+  const release = readJson(path.join(on.dir, 'release.json'));
   assert.equal(release.components.ds, undefined);
   assert.ok(release.skills['hb-engineering']);
   assert.ok(Object.keys(release.skills).every((name) => !name.startsWith('ds-')));
   for (const name of ['harness-groom', 'harness-task']) {
-    const text = fs.readFileSync(path.join(built.dir, `archon/harness/${name}/${name}.yaml`), 'utf8');
+    const text = fs.readFileSync(path.join(on.dir, `archon/harness/${name}/${name}.yaml`), 'utf8');
     assert.match(text, /Work toward the approved outcome with the smallest complete change/);
     assert.doesNotMatch(text, /ds-(?:blueprint|principles|blast-radius)|\{\{skill/);
   }

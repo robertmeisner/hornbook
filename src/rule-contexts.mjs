@@ -42,7 +42,7 @@ function aiNodes(workflow, text) {
       resume: /resume:[ \t]*["']?([\w-]+)/.exec(read('context'))?.[1] ?? null,
       plugins: pluginEntries(read('plugins')),
       // Archon ignores `systemPrompt` on a loop node, which reads .shared/policy.md instead (docs/evidence.md).
-      policy: (Boolean(prompt) && !node.loop) || own.some(({ l }) => l.includes('.shared/policy.md')),
+      policy: (Boolean(prompt) && !node.loop) || own.some(({ l, i }) => !(prompt && i >= prompt.from && i < prompt.to) && l.includes('.shared/policy.md')),
       ponytail: rules,
     };
   });

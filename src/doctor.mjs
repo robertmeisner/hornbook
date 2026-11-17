@@ -105,14 +105,13 @@ function claudePlugins(project, env = process.env) {
   try { return JSON.parse(res.stdout); } catch { return null; }
 }
 
-// true: the user's Codex config lists the project; false: no file, or the project is not listed; null: the file exists but
-// cannot be read, so trust is unknown. Never throws.
+// true: the user's Codex config lists the project; false: no file, or the project is not listed; null: the file cannot be
+// read for any reason but its absence, so trust is unknown. Never throws. It reads first: existsSync is false on any stat
+// error (an unsearchable folder in the path), which would call an unreadable file "not trusted".
 function codexTrusted(project, env = process.env) {
-  const file = path.join(userHome(env), '.codex/config.toml');
-  if (!exists(file)) return false;
   const key = project.replaceAll('\\', '\\\\').toLowerCase();
   let text;
-  try { text = fs.readFileSync(file, 'utf8').toLowerCase(); } catch { return null; }
+  try { text = fs.readFileSync(path.join(userHome(env), '.codex/config.toml'), 'utf8').toLowerCase(); } catch (e) { return ['ENOENT', 'ENOTDIR'].includes(e.code) ? false : null; }
   return text.includes(`[projects.'${project.toLowerCase()}']`) || text.includes(`[projects."${key}"]`);
 }
 

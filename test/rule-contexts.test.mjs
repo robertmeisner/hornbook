@@ -97,6 +97,8 @@ test('AC 2: in a fixture shaped like harness-task the policy cell is advisory al
   // Archon ignores systemPrompt on a loop node, so only a prompt that names .shared/policy.md gives a loop the policy.
   const loopOnly = (...args) => row('policy', { workflows: { demo: file([loop('a', ...args)]) } }).claudeStep;
   assert.equal(loopOnly([POLICY]).state, 'absent');
+  // Naming the file inside that systemPrompt: does not help: Archon ignores the line, so it is not the node's prompt.
+  assert.equal(loopOnly(['systemPrompt: "follow .archon/workflows/harness/.shared/policy.md"']).state, 'absent');
   assert.equal(loopOnly([POLICY], 'read and follow .archon/workflows/harness/.shared/policy.md').state, 'advisory');
   // A node that is fresh and names nothing is the gap; a resume cycle ends instead of looping.
   const gap = row('policy', { workflows: { 'harness-task': file([node('a', [POLICY]), node('b', ['context: fresh']), node('c', ['context: { resume: d }']), node('d', ['context: { resume: c }'])]) } }).claudeStep;
@@ -360,4 +362,33 @@ test('AC 1: the real probe gives the Codex trust as true, false or unknown, and 
   const r = report(claudeOnly, { codexTrusted: trust });
   assert.equal(policyRow(r), 'claude: session hook');
   assert.equal(r.contexts[0].codexSession.state, 'absent');
+});
+
+// existsSync is false on any stat error, so a path that cannot be searched must not read as "no file".
+const canLink = (() => {
+  const probe = path.join(DIR, `link-${process.pid}`);
+  try { fs.symlinkSync('x', probe); fs.rmSync(probe); return true; } catch { return false; }
+})();
+const canChmod = process.platform !== 'win32' && process.getuid?.() !== 0;
+const trustAt = (home) => doctorProbe(path.join(DIR, 'any-project'), { ...process.env, HB_HOME: home }, { home }).codexTrusted();
+
+test('AC 1: a Codex config whose path cannot be searched is trust unknown, not "no file": a symlink loop, also as root', { skip: !canLink && 'symlinks need a privilege here' }, () => {
+  const home = path.join(DIR, `home-${++n}`);
+  fs.mkdirSync(path.join(home, '.codex'), { recursive: true });
+  fs.symlinkSync('config.toml', path.join(home, '.codex/config.toml'));
+  assert.equal(trustAt(home), null);
+});
+
+test('AC 1: a Codex config under a folder without search permission is trust unknown, not "no file"', { skip: !canChmod && 'a mode change blocks nothing for root or on Windows' }, () => {
+  const home = path.join(DIR, `home-${++n}`);
+  writeFile(path.join(home, '.codex/config.toml'), 'model = "x"\n');
+  fs.chmodSync(path.join(home, '.codex'), 0);
+  try { assert.equal(trustAt(home), null); } finally { fs.chmodSync(path.join(home, '.codex'), 0o755); }
+});
+
+test('a missing Codex folder or a file in its place is plain "not trusted", not unknown', () => {
+  const home = path.join(DIR, `home-${++n}`);
+  assert.equal(trustAt(home), false);
+  writeFile(path.join(home, '.codex'), 'not a folder');
+  assert.equal(trustAt(home), false);
 });

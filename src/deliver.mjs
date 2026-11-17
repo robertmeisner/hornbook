@@ -318,6 +318,13 @@ export async function deliver(project, id, actor, {
     let source = null;
     if (state.status.condition === 'PAUSED') return stop('task is paused', state);
     if (state.status.children?.length) return stop('parent task: deliver its children separately', state);
+    // An unclaimed READY task is claimed here by its coordinator or PO, through the claim command with all its own checks, and
+    // the call goes on with the new claim. The claim is no launch: the build below is the call's one launch under one admission.
+    // A refused claim launches nothing and gives the claim's own text; any other actor keeps the refusal below.
+    if (state.status.stage === 'READY' && !state.status.claim && actor !== 'pool:agents' && (taskRole(state.show, 'coordinator', actor) || taskRole(state.show, 'po', actor))) {
+      try { task(project, ['claim', id, '--as', actor]); } catch (e) { return stop(`cannot claim ${id} for ${actor}: ${e.message}`, state); }
+      state = read();
+    }
     if (state.status.claim?.actor?.id !== actor) return stop('actor does not hold the task claim', state);
     if (actor === 'pool:agents' || !(taskRole(state.show, 'coordinator', actor) || taskRole(state.show, 'po', actor))) return stop('actor is not the task coordinator or PO', state);
     if ((state.status.open?.task?.length ?? 0) || (state.status.open?.code?.length ?? 0)) return stop(`findings need coordinator adjudication; run hb run harness-adjudicate --task ${id} --subject ${state.status.open.code?.length ? 'code' : 'task'} --as ${actor}`, state);

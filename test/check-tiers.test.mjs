@@ -187,6 +187,50 @@ test('a failed full check runs only its failing tests at the baseline, once per 
   assert.equal(git('worktree', 'list', '--porcelain').match(/^worktree /gm).length, 1);
 });
 
+test('a path identity outside the checkout is unknown and never run at the baseline, while plain identities are', (t) => {
+  const temp = fs.mkdtempSync(path.join(TEST_TMP, 'hb-outside-baseline-'));
+  t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+  const repo = path.join(temp, 'repo'), out = path.join(temp, 'out'), shared = path.join(repo, '.archon/workflows/harness/.shared');
+  fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
+  const run = (cmd, args, env = process.env) => spawnSync(cmd, args, { cwd: repo, env, encoding: 'utf8', windowsHide: true });
+  const git = (...args) => { const r = run('git', args); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  const write = (f, data) => fs.writeFileSync(f, data);
+  const log = (name) => path.join(temp, name), seen = (name) => fs.existsSync(log(name)) ? fs.readFileSync(log(name), 'utf8').trim().split('\n') : [];
+  git('init', '-q'); write(path.join(repo, '.git/info/exclude'), '.archon/\nhead\n');
+  // The suite fails with the tests named in IDS. A head rerun (the untracked head file) fails; a baseline run writes a
+  // `failed` entry for any identity it is given but t1, so a gate that runs a path identity there labels it `baseline`.
+  write(path.join(repo, 'suite.cjs'), `require('fs').writeFileSync(process.env.HB_TEST_RESULTS,JSON.stringify((process.env.IDS||'').split(',').filter(Boolean).map((id)=>({id,status:'failed'})))); process.exit(1)`);
+  write(path.join(repo, 'one.cjs'), `const fs=require('fs'),id=process.argv[2],head=fs.existsSync('head'); fs.appendFileSync(${JSON.stringify(log('singles'))},(head?'h ':'b ')+id+'\\n'); if(head)process.exit(1); const ok=id==='t1'; fs.writeFileSync(process.env.HB_TEST_RESULTS,JSON.stringify([{id,status:ok?'passed':'failed'}])); process.exit(ok?0:1)`);
+  git('add', 'suite.cjs', 'one.cjs'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base');
+  write(path.join(repo, 'head'), '');
+  write(path.join(out, 'provenance.json'), JSON.stringify({ claimBaseline: git('rev-parse', 'HEAD') }));
+  write(path.join(shared, 'checks.json'), '{}'); write(path.join(shared, 'identity.json'), '{"release":"r1"}');
+  const setup = ['node', '-e', `require('fs').appendFileSync(${JSON.stringify(log('setup'))},'s\\n')`];
+  write(path.join(shared, 'check-tiers.json'), JSON.stringify({ quick: { q: 'node -e ""' }, full: { f: 'node suite.cjs' }, singleTest: ['node', 'one.cjs', '{test}'], baselineSetup: setup }));
+  const gate = (ids) => { const r = run(process.execPath, [gateFile, 'checks', out, 'verify'], { ...process.env, IDS: ids.join(',') }); assert.equal(r.status, 1, r.stdout + r.stderr); return JSON.parse(fs.readFileSync(path.join(out, 'classification/results.json'))); };
+  // Absolute identities, one of a file the baseline lacks: unknown with a reason, a head rerun each, and no baseline checkout, setup or record.
+  const absolute = [path.join(repo, 'test/a.test.mjs'), path.join(temp, 'gone/new.test.mjs')].sort();
+  let c = gate(absolute);
+  assert.deepEqual(c.evidence.map((x) => [x.id, x.baseline, x.classification]), absolute.map((id) => [id, null, 'unknown']));
+  for (const x of c.evidence) { assert.match(x.reason, /path outside the baseline checkout/); assert.equal(x.isolated.exitCode, 1); }
+  assert.deepEqual(c.baseline, { reason: null, identities: [] });
+  assert.deepEqual(seen('singles'), absolute.map((id) => `h ${id}`));
+  assert.equal(fs.existsSync(path.join(out, 'baseline')), false); assert.equal(fs.existsSync(log('setup')), false);
+  assert.equal(git('worktree', 'list', '--porcelain').match(/^worktree /gm).length, 1);
+  // A `..` identity, also one that climbs out after normalising, is outside too; plain names, even one starting with two dots, are run at the baseline.
+  const up = ['../outside.test.mjs', 'test/../../up.test.mjs'], plain = ['..dots', 't1', 'test/a.test.mjs', 'a; $x'];
+  c = gate([...up, ...plain]);
+  assert.deepEqual(Object.fromEntries(c.evidence.map((x) => [x.id, [x.baseline, x.classification]])), {
+    '../outside.test.mjs': [null, 'unknown'], 'test/../../up.test.mjs': [null, 'unknown'],
+    '..dots': ['failed', 'baseline'], t1: ['passed', 'regression'], 'test/a.test.mjs': ['failed', 'baseline'], 'a; $x': ['failed', 'baseline'] });
+  for (const x of c.evidence.filter((y) => up.includes(y.id))) assert.match(x.reason, /path outside the baseline checkout/);
+  assert.deepEqual(seen('singles').filter((x) => x.startsWith('b ')), [...plain].sort().map((id) => `b ${id}`));
+  assert.equal(seen('singles').filter((x) => x.startsWith('h ') && up.some((id) => x === `h ${id}`)).length, 2);
+  assert.deepEqual(c.baseline.identities.map((x) => x.id), [...plain].sort());
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(out, 'baseline/results.json'))).identities.map((x) => x.id), [...plain].sort());
+  assert.deepEqual(seen('setup'), ['s']);
+  assert.equal(git('worktree', 'list', '--porcelain').match(/^worktree /gm).length, 1);
+});
 
 test('release ships the tier contract and full checks for host integration', async (t) => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-tier-build-'));

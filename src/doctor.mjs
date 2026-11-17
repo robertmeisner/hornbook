@@ -19,7 +19,8 @@ import { loadManifest } from './manifest.mjs';
 import { probeReminder, probeStatus } from './probe.mjs';
 import { PROVIDER_CLI } from './provider-cli.mjs';
 import { MODELS_FILE, deepseekRelease, modelSets, onDeepseek, readModelSet, readModels } from './models.mjs';
-import { JEV_MARKER, RTK_SKIP, liveSkips, missingFromTree, missingText, readActive, readLedger, readLocal, releasePath, trackedCodexHook, verify } from './project.mjs';
+import { JEV_MARKER, RTK_SKIP, isConfigBlockSkip, liveSkips, missingFromTree, missingText, readActive, readLedger, readLocal, releasePath, trackedCodexHook, verify } from './project.mjs';
+import { codexPolicyText, contextLines, ruleContexts } from './rule-contexts.mjs';
 import { builderTools, hostPlatform, platformRefusal, supportedPlatforms, toolInstalled, toolPath } from './tools.mjs';
 import { exists, git, hashFile, readJson, run, treeHash, userHome } from './util.mjs';
 import { gitVersion } from './git-version.mjs';
@@ -415,6 +416,15 @@ function archonFacts(project) {
   } catch { return null; }
 }
 
+// The installed workflow files as { name: text }, or null when none can be read: the steps' side of the rules by context.
+function installedWorkflows(project) {
+  const root = path.join(project, '.archon/workflows/harness');
+  try {
+    const files = fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => [d.name, path.join(root, d.name, `${d.name}.yaml`)]).filter(([, file]) => exists(file));
+    return files.length ? Object.fromEntries(files.map(([name, file]) => [name, fs.readFileSync(file, 'utf8')])) : null;
+  } catch { return null; }
+}
+
 // The checks the next steps ask for, bound to one project and environment. `home`, `versionOf` and `cliTimeout` are the
 // user's home, the RTK version reader and the bound on the hb on PATH, injected by tests.
 export function doctorProbe(project, env = process.env, { home = userHome(env), versionOf = rtkVersion, cliTimeout = CLI_TIMEOUT_MS, platform = hostPlatform() } = {}) {
@@ -541,7 +551,7 @@ function releaseSteps(release, { tools, agents, plugins, jev, probe, env, codex 
     else if (!tracked.present) items.push(nextStep('codex-rtk-hook', 'the Codex project hook for RTK is missing', 'the release pins RTK and expects Codex commands to run through it; the project tracks its own .codex/hooks.json, which hb sync never changes', 'agent', `add ${CODEX_HOOK_ENTRY} to the hooks.PreToolUse list of the project's .codex/hooks.json and commit it (rtk must be on PATH)`, 'hb doctor no longer lists codex-rtk-hook'));
   }
   if (codex && agents.includes('codex') && probe.onPath('codex') && !probe.codexTrusted()) {
-    items.push(nextStep('codex-trust', 'the project is not trusted by Codex', 'without trust Codex does not load the project policy or run its hooks', 'person', 'accept the Codex trust prompt and approve the hooks with /hooks', 'the policy row says "codex: config block"'));
+    items.push(nextStep('codex-trust', 'the project is not trusted by Codex', 'without trust Codex does not load the project policy or run its hooks', 'person', 'accept the Codex trust prompt and approve the hooks with /hooks', 'hb doctor no longer lists codex-trust'));
   }
   return items;
 }
@@ -711,6 +721,16 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
     report.warnings.push(...(e.steps ?? []).flatMap((s) => s.warnings.map((w) => `${e.workflow} ${s.node}: ${w}`)));
   }
   const rtk = rtkExercised(report.evidence);
+  // The same probes and values the rows below use; the rules by context add no claude or codex call.
+  const skips = liveSkips(project, release, local);
+  let hookState;
+  const codexHook = () => (hookState ??= codexHookStatus(project, local.entries, env, home));
+  const facts = {
+    release, workflows: installedWorkflows(project), plugins: pluginList, claudeError: claude.error,
+    claudeRtk: claude.error ? null : probe.claudeHook?.() ?? null, codexEntries: local.entries, codexTrusted: probe.codexTrusted?.() ?? false,
+    codexHook: codexHook(), blockSkips: skips.filter(isConfigBlockSkip), rtkExercised: rtk,
+  };
+  report.contexts = ruleContexts(facts);
 
   for (const [id, c] of Object.entries(release.components)) {
     const row = { id, kind: c.kind, version: c.version, enabled: c.enabled, installed: 'n/a', authenticated: 'n/a', active: 'n/a', exercised: exercised.has(id) && ['plugin', 'skills'].includes(c.kind) ? 'workflow (codex)' : exercised.has(id) };
@@ -722,7 +742,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
         report.warnings.push(...hook.warnings);
         row.exercised = rtk.reason ? `${rtk.value} (${rtk.reason})` : rtk.value;
         if (claude.named) row.active += `, claude folder ${claude.named}`;
-        row.active += `, codex: ${codexHookStatus(project, local.entries, env, home)}`;
+        row.active += `, codex: ${codexHook()}`;
       }
       if (id === 'archon') row.authenticated = `codex ${authState.codex}, claude ${claude.error ? `unknown (${claude.error})` : authState.claude}${claude.named ? ` (${claude.named})` : ''}`;
     } else if (c.kind === 'plugin' && c.enabled) {
@@ -751,7 +771,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
       row.installed = exists(path.join(project, '.archon/workflows/harness/harness-task/harness-task.yaml'));
       row.active = pushState(project, release.id);
     } else if (c.kind === 'policy') {
-      row.active = `claude: ${pluginList?.some((p) => p.id === 'hb-core@skills-dir') ? 'session hook' : 'not loaded'}${releaseProviders(release.archon).includes('codex') ? `, codex: ${probe.codexTrusted() ? 'config block' : 'project not trusted'}` : ''}`;
+      row.active = `claude: ${pluginList?.some((p) => p.id === 'hb-core@skills-dir') ? 'session hook' : 'not loaded'}${releaseProviders(release.archon).includes('codex') ? `, codex: ${codexPolicyText(facts)}` : ''}`;
     }
     if (c.kind === 'backlog' && report.backlog.state === 'ok') row.active = `ledger ${report.backlog.ledger.slice(0, 12)}`;
     report.components.push(row);
@@ -761,7 +781,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   }
   // A recorded skip is shown only while its cause is still true: an old receipt must not outlive what it reported.
   // On a platform with no download the recorded RTK skip names `hb tools`, which cannot help there.
-  report.warnings.push(...liveSkips(project, release, local).filter((w) => !(refusal && w === RTK_SKIP)));
+  report.warnings.push(...skips.filter((w) => !(refusal && w === RTK_SKIP)));
   return report;
 }
 
@@ -789,6 +809,7 @@ export function printDoctor(r) {
   for (const c of r.components) {
     console.log(`${c.id.padEnd(11)} ${String(c.version).padEnd(20)} enabled=${c.enabled} installed=${c.installed} auth=${c.authenticated} active=${c.active} exercised=${c.exercised}`);
   }
+  if (r.contexts) for (const line of contextLines(r.contexts)) console.log(line);
   for (const e of r.evidence ?? []) {
     if (e.problem) console.log(`${e.workflow}: ${e.problem}; no step lines`);
     else {

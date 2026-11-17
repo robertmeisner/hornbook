@@ -23,6 +23,41 @@ export const versionLine = (identity) => `hb ${identity.version} revision ${iden
 
 export const BASES_FILE = 'bases.json';
 
+// Claude Code passes on at most 10,000 characters of a SessionStart hook's additionalContext; a longer string is saved to a
+// file and the session sees a 2,000-character preview (code.claude.com/docs/en/hooks). The hook (components/core/hooks/
+// session-start.mjs) prints the policy core, so the build keeps the core 1,500 bytes under the limit for the backlog summary.
+export const SESSION_CONTEXT_LIMIT = 10000;
+export const SESSION_CONTEXT_BUDGET = 8500;
+export const FURTHER_RULES_HEADING = '## Further rules';
+const CORE_CLOSING = 'The rest of the policy (unsafe commands, workflow routing, friction, documentation and other rules) is the section "Further rules" of `.claude/skills/hb-core/policy.md`: read it in full before you change files, Git state or the backlog.';
+
+// The text the Claude session hook delivers: the policy above the `## Further rules` line (all of it when there is none),
+// each policy.append line as policy.md has it, then the closing line that names the rest. Sizes are UTF-8 bytes, never fewer than characters.
+export function policyCore(policy, append = []) {
+  const above = policy.split('\n');
+  const cut = above.indexOf(FURTHER_RULES_HEADING);
+  const head = cut < 0 ? policy : `${above.slice(0, cut).join('\n').replace(/\n*$/, '')}\n`;
+  const lines = append.map((line) => `\n${line}\n`).join('');
+  const closing = `\n${CORE_CLOSING}\n`;
+  const bytes = (s) => Buffer.byteLength(s);
+  return { text: head + lines + closing, headingFound: cut >= 0, head: bytes(head), append: bytes(lines), closing: bytes(closing), total: bytes(head + lines + closing) };
+}
+
+// A policy with the heading that is over budget stops the build: its rules would not arrive whole. One without it, such as a base
+// pinned before the heading existed, builds as before with a warning, because its owner can only move the pin. A recovery rebuild never calls this.
+function checkPolicyCore(core) {
+  if (core.total <= SESSION_CONTEXT_BUDGET) return;
+  const n = (x) => x.toLocaleString('en-US');
+  const sizes = `${n(core.total)} bytes: ${n(core.head)} of policy text, ${n(core.append)} of policy.append lines and ${n(core.closing)} of closing line`;
+  const limit = `${n(SESSION_CONTEXT_BUDGET)}-byte budget, which is the ${n(SESSION_CONTEXT_LIMIT)}-character limit of a Claude Code SessionStart hook less the room kept for the backlog summary the hook adds`;
+  const above = `Claude Code saves a longer hook message to a file and shows the session only a 2,000-character preview, so most rules would not arrive`;
+  if (!core.headingFound) {
+    console.error(`hb: the policy has no "${FURTHER_RULES_HEADING}" line, so claude/hb-core/policy-core.md is the whole policy, ${sizes}, over the ${limit}. ${above}. Update the base pin to a release whose policy has that line.`);
+    return;
+  }
+  throw new Error(`claude/hb-core/policy-core.md would be ${sizes}, over the ${limit}. ${above}. Shorten policy.append or move rules below "${FURTHER_RULES_HEADING}" in the policy.`);
+}
+
 // The estimate a release ships, read from the builder's cost record (`docs/costs.md`). A workflow's sample is its
 // completed runs with a measured time: a failed or cancelled run measures a stop, not a run. USD is a mean only when
 // every sampled run reports it, because mixing priced and unpriced providers would invent a figure; otherwise null.
@@ -637,10 +672,17 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
     }
   }
   const workflowPlugins = resolveWorkflowPlugins(manifest, plugins);
-  for (const line of manifest.policy?.append ?? []) policy += `\n${line}\n`;
+  const componentPolicy = policy;
+  const appended = manifest.policy?.append ?? [];
+  for (const line of appended) policy += `\n${line}\n`;
   if (!policy) throw new Error('a policy component is required');
   writeFile(path.join(tmp, 'policy.md'), policy);
-  if (agents.includes('claude') && exists(path.join(tmp, 'claude/hb-core'))) writeFile(path.join(tmp, 'claude/hb-core/policy.md'), policy);
+  if (agents.includes('claude') && exists(path.join(tmp, 'claude/hb-core'))) {
+    writeFile(path.join(tmp, 'claude/hb-core/policy.md'), policy);
+    const core = policyCore(componentPolicy, appended);
+    writeFile(path.join(tmp, 'claude/hb-core/policy-core.md'), core.text);
+    if (!recovery) checkPolicyCore(core);
+  }
 
   // The half-life the task script reads (hb task optimise list); written before the hash, so changing it makes a new release.
   const halfLife = manifest.optimisation?.halfLifeDays;

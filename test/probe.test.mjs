@@ -155,8 +155,8 @@ test('a probe that observes the expected outcome is unchanged and exits 0', asyn
   assert.equal(result.record.result, 'unchanged');
   assert.equal(result.record.requests, 0);
   assert.equal(probeExit([result]), 0);
-  assert.deepEqual(fs.readdirSync(dir), ['.harness']);
-  assert.deepEqual(fs.readdirSync(path.join(dir, '.harness')), ['probe-history.jsonl']);
+  assert.deepEqual(fs.readdirSync(dir), ['.hornbook']);
+  assert.deepEqual(fs.readdirSync(path.join(dir, '.hornbook')), ['probe-history.jsonl']);
 });
 
 test('a differed observation is a changed finding: exit 0, the expected and observed text, and how to file it', async () => {
@@ -173,7 +173,7 @@ test('a differed observation is a changed finding: exit 0, the expected and obse
   assert.match(text, /expected: .*env, baseUrl and apiKey/);
   assert.match(text, /observed: the dry run ignored nothing/);
   assert.match(text, /hb task new \(DH-32\)/);
-  assert.deepEqual(fs.readdirSync(dir), ['.harness'], 'nothing is written outside the history');
+  assert.deepEqual(fs.readdirSync(dir), ['.hornbook'], 'nothing is written outside the history');
 });
 
 test('an error and a refusal exit 1, name the cause, and keep what the call reported', async () => {

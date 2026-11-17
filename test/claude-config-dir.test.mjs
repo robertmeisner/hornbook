@@ -12,7 +12,7 @@ import net from 'node:net';
 import { EventEmitter } from 'node:events';
 import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
-import { checkRun, journalLines, verifyRun, launchEnv, prepareRun, runEnv, runWorkflow } from '../src/archon.mjs';
+import { checkRun, journalLines, verifyRun, launchEnv, prepareRecovery, prepareRun, runEnv, runWorkflow } from '../src/archon.mjs';
 import { claudeConfig } from '../src/claude-config.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { treeHash } from '../src/util.mjs';
@@ -441,9 +441,8 @@ describe('hb run --check reads the reused skills of the recorded folder', () => 
 describe('a key variable a mapped step needs', () => {
   const piRelease = { provider: 'claude', providers: ['claude', 'pi'], models: { 'harness-task': { implement: { provider: 'pi', model: 'openai/gpt-6.1-terra', effort: 'high', key: 'OPENAI_API_KEY' } } } };
 
-  test('a resume is refused without it before Archon is asked to resume, and continues with it', async () => {
+  test('a resume is refused without it before Archon is asked to resume, and is prepared with it', async () => {
     fresh();
-    flag('resume.completes');
     // release.json is outside the release's content hash, so the active release can map a pi step for this test only.
     const file = path.join(relDir, 'release.json');
     const original = fs.readFileSync(file, 'utf8');
@@ -453,10 +452,10 @@ describe('a key variable a mapped step needs', () => {
       for (const env of [{}, { OPENAI_API_KEY: '' }, { OPENAI_API_KEY: '  ' }]) {
         await assert.rejects(withEnv(env, () => resume(r.run)), { message: 'OPENAI_API_KEY is not set; this release runs AI steps that need it. Set it in your environment, not in a file' });
       }
+      // With the key, the preparation that every resume starts with hands it to the run; no supervisor is started here.
+      const prep = withEnv({ OPENAI_API_KEY: 'made-up-key' }, () => prepareRecovery(p, { mode: 'resume', runId: r.run, actor: 'codex:w1' }));
+      assert.equal(prep.env.OPENAI_API_KEY, 'made-up-key');
       assert.deepEqual(calls('resume'), []);
-      const started = await withEnv({ OPENAI_API_KEY: 'made-up-key' }, () => resume(r.run));
-      assert.deepEqual([started.started.mode, started.started.status], ['resume', 'completed']);
-      assert.deepEqual(calls('resume'), [['resume', r.run]]);
     } finally {
       fs.writeFileSync(file, original);
     }

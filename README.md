@@ -108,7 +108,7 @@ After the PO answers every exact coordinator item with `hb task interpret` (an i
 
 When recording a run drops invalid review coverage, `hb run --check` reports each receipt and finding in `recorded.droppedCoverage`; `hb deliver` reports them in `source.recorded.droppedCoverage`, including on resume. These entries do not themselves block recording.
 
-A groom whose first draft the format check refused and a later round repaired passes: Archon still reports the run as failed, but the record says `completed` and `passed`, with `outcome: refusal-repaired` and the refused rounds named in `refusals`; a run refused in every round, or in round 3, stays blocked.
+A groom whose first draft the format check refused and a later round repaired passes: Archon still reports the run as failed, but the record says `completed` and `passed`, with `outcome: refusal-repaired` and the refused rounds named in `refusals`; the summary that `hb run --check` and `--wait` print shows `outcome`, `archonStatus` and `refusals` too; a run refused in every round, or in round 3, stays blocked.
 
 A finished groom can be recorded with `hb run --wait` or `hb run --check` after a newer release is activated. It is checked against its recorded release and baseline. If that release is missing or altered, restore its original local release files and host snapshot, then retry; do not substitute the active release.
 

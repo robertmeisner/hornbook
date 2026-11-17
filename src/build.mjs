@@ -415,6 +415,30 @@ export function inlineSkillRules(text, file, { allowed = [], releaseDir }) {
   }).join('\n');
 }
 
+// {{policy-core}} stands alone on its line and takes that line's indentation, as {{skill-rules:NAME}} does. It puts the node core (the
+// text policyCore builds for the session hook) into a prompt as text: the implement loop cannot take a systemPrompt (Archon ignores
+// it on loop nodes) and a resumed fix step must not (it would replace the preset and break the session's cache).
+export function inlinePolicyCore(text, file, core) {
+  const { owner } = parseNodes(text);
+  return text.split('\n').map((line, i) => {
+    const m = line.match(/^([ \t]*)\{\{policy-core\}\}[ \t]*$/);
+    if (m) return core.trimEnd().split('\n').map((l) => (l.trim() ? m[1] + l : '')).join('\n');
+    if (line.includes('{{policy-core')) throw new Error(`${file}: ${owner[i]?.id ?? 'top level'}: {{policy-core}} must stand alone on its line`);
+    return line;
+  }).join('\n');
+}
+
+// Archon reads $name in a prompt as a variable and {{ }} as a token, and the policy reaches prompts as text, so neither may be in it.
+function checkPolicyText(text, source) {
+  for (const line of text.split('\n')) {
+    const at = line.search(/\$|\{\{|\}\}/);
+    if (at < 0) continue;
+    const found = line[at] === '$' ? 'a dollar sign' : 'a template token';
+    const shown = line.length <= 200 ? line : `...${line.slice(Math.max(0, at - 80), at + 80)}...`;
+    throw new Error(`${source}: policy text contains ${found}: ${JSON.stringify(shown)}; Archon would read it in a prompt, so reword the line without it`);
+  }
+}
+
 // A forked session on another provider, model or effort rereads everything without cache, so the build starts that
 // node fresh instead and reports it. Runs on the source, where node ids are logical.
 function sessionFallback(text, picks) {
@@ -522,7 +546,7 @@ export function workflowDescription(yaml, file) {
 
 // With a workflow-models.yaml, node lines and per-node skill syntax go into the source before hb_rounds expansion,
 // so every round instance inherits its logical node's provider.
-function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd) {
+function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd, nodeCore) {
   const { provider, workflowSkills = [] } = manifest.archon;
   const gates = {};
   const sessions = {};
@@ -540,7 +564,7 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd)
     }
     // A marker sits where its line's own indentation belongs: keep the jev variant or the nojev one,
     // then strip the marker so no rendered workflow contains one.
-    let source = inlineSkillRules(sources[f], f, { allowed: workflowSkills, releaseDir }).split('\n')
+    let source = inlinePolicyCore(inlineSkillRules(sources[f], f, { allowed: workflowSkills, releaseDir }), f, nodeCore).split('\n')
       .filter((l) => !(jev ? /^[ \t]*#hb-nojev\b/.test(l) : /^[ \t]*#hb-jev\b/.test(l)))
       .map((l) => l.replace(/^([ \t]*)#hb-(?:jev|nojev)\b[ \t]+/, '$1'))
       .join('\n');
@@ -626,6 +650,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   const components = {};
   const agents = manifest.agents ?? ['claude', 'codex'];
   let policy = '';
+  let policySource = 'the policy component';
   let workflows;
   const ruleSets = [];
 
@@ -669,6 +694,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
       ruleSets.push(cid);
     } else if (c.kind === 'policy') {
       policy = fs.readFileSync(path.join(content.root, 'policy.md'), 'utf8').replace(/\r\n/g, '\n');
+      policySource = `policy component ${cid} (policy.md)`;
     }
   }
   const workflowPlugins = resolveWorkflowPlugins(manifest, plugins);
@@ -676,10 +702,15 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   const appended = manifest.policy?.append ?? [];
   for (const line of appended) policy += `\n${line}\n`;
   if (!policy) throw new Error('a policy component is required');
+  // A recovery rebuild reproduces a release as it was built, so it never refuses a policy an older builder accepted.
+  if (!recovery) {
+    checkPolicyText(componentPolicy, policySource);
+    appended.forEach((line, i) => checkPolicyText(line, `${manifestName(dir)} policy.append line ${i + 1}`));
+  }
   writeFile(path.join(tmp, 'policy.md'), policy);
+  const core = policyCore(componentPolicy, appended);
   if (agents.includes('claude') && exists(path.join(tmp, 'claude/hb-core'))) {
     writeFile(path.join(tmp, 'claude/hb-core/policy.md'), policy);
-    const core = policyCore(componentPolicy, appended);
     writeFile(path.join(tmp, 'claude/hb-core/policy-core.md'), core.text);
     if (!recovery) checkPolicyCore(core);
   }
@@ -724,7 +755,8 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
         copyFile(path.join(src.root, f), path.join(tmp, 'archon/harness/.shared', sub, f.slice(rel.length + 1)));
       }
     }
-    // Loop nodes ignore systemPrompt, so they read the policy from this file.
+    // The whole built policy stays in the workflow folder, where the rules below the core are one file away. No prompt names it: the
+    // implement and fix steps get the core as text ({{policy-core}}) and every other AI step gets the whole policy as systemPrompt.
     writeFile(path.join(tmp, 'archon/harness/.shared/policy.md'), policy);
     writeJson(path.join(tmp, 'archon/harness/.shared/checks.json'), manifest.checkTiers?.full ?? manifest.checks ?? {});
     if (manifest.checkSetup !== undefined) writeJson(path.join(tmp, 'archon/harness/.shared/check-setup.json'), manifest.checkSetup);
@@ -739,7 +771,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
       provider: manifest.archon.provider, model: manifest.archon.model, effort: manifest.archon.effort, groomProofCommand: GROOM_SURFACE_PROOF_COMMAND,
       workflowPlugins: `[${workflowPlugins.map((p) => JSON.stringify(`${p.name}@skills-dir`)).join(', ')}]`,
       implementMaxTries: manifest.implementMaxTries ?? 20, releaseId: id, coreDigest: coreDigest(tmp), policy: JSON.stringify(policy),
-    }, mapping, agents, limits.stepUsd));
+    }, mapping, agents, limits.stepUsd, core.text));
   }
 
   // The built-in hb-guide skill has no component: nothing enables, disables or versions it. Its files are left out of

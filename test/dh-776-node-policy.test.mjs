@@ -1,0 +1,197 @@
+// DH-776: the implement loop and every fix step get the node core (the text DH-777 builds for the session hook) as prompt text, every
+// other AI node gets the whole policy as systemPrompt, and the build refuses policy text that Archon would rewrite in a prompt.
+// Offline: the real components and workflows are built into a temporary folder for each provider; no Archon, no network.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test, { after, before } from 'node:test';
+import { TEST_TMP } from './temp-root.mjs';
+import { buildRelease, inlinePolicyCore, policyCore } from '../src/build.mjs';
+import { parseNodes } from '../src/models.mjs';
+import { writeFile, writeJson } from '../src/util.mjs';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const read = (file) => fs.readFileSync(file, 'utf8');
+const tmp = fs.mkdtempSync(path.join(TEST_TMP, 'dh776-'));
+process.env.HB_HOME = path.join(tmp, 'home');
+after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+const SKILLS = ['ponytail', 'hb-engineering', 'hb-testing'];
+// hb-engineering and hb-testing are the real skills of this repository. Ponytail is a git source that tests cannot reach offline, so
+// its stand-in has the size of the real body: 3,027 characters in 29 lines (ponytail 5.3.3 as release hornbook-0.12.162 inlines it).
+// shortcut: the size is recorded, not read; measure the body again when the ponytail pin moves.
+const PONYTAIL = { chars: 3027, lines: 29 };
+const standIn = ({ chars, lines }) => {
+  const width = Math.floor((chars - (lines - 1)) / lines);
+  const rows = Array(lines).fill('p'.repeat(width));
+  rows[lines - 1] += 'p'.repeat(chars - (lines - 1) - width * lines);
+  return rows.join('\n');
+};
+const skillsDir = path.join(tmp, 'skills');
+for (const name of ['hb-engineering', 'hb-testing']) writeFile(path.join(skillsDir, name, 'SKILL.md'), read(path.join(ROOT, 'components/delivery/skills', name, 'SKILL.md')));
+writeFile(path.join(skillsDir, 'ponytail/SKILL.md'), `---\nname: ponytail\ndescription: stand-in of the real size\n---\n\n${standIn(PONYTAIL)}\n`);
+
+const components = (name) => path.join(ROOT, 'components', name);
+const local = (dir, kind, extra) => ({ kind, source: { type: 'local', path: dir }, ...extra });
+const APPENDED = '- Sentinel rule: Migrations need a rollback script.';
+let count = 0;
+const policyDir = (text) => {
+  const dir = path.join(tmp, `policy${count++}`);
+  writeFile(path.join(dir, 'policy.md'), text);
+  return dir;
+};
+const projectOf = ({ provider = 'claude', policy = components('policy'), append, workflows = {} } = {}) => {
+  const project = path.join(tmp, `project${count++}`);
+  writeJson(path.join(project, 'harness.json'), {
+    name: 'fixture', version: '1.0.0', agents: ['claude', 'codex'],
+    ...(append && { policy: { append } }),
+    archon: { provider, model: 'm', effort: 'low', workflowSkills: SKILLS },
+    components: {
+      skills: local(skillsDir, 'skills'), core: local(components('core'), 'plugin'), policy: local(policy, 'policy'),
+      workflows: local(components('workflows'), 'workflows', workflows),
+    },
+  });
+  return project;
+};
+
+const builds = {};
+before(async () => {
+  for (const provider of ['claude', 'codex']) {
+    const release = await buildRelease(projectOf({ provider, append: [APPENDED] }));
+    const policy = read(path.join(release.dir, 'policy.md'));
+    const workflows = Object.fromEntries(fs.readdirSync(path.join(release.dir, 'archon/harness'), { withFileTypes: true })
+      .filter((e) => e.isDirectory() && e.name !== '.shared')
+      .map((e) => [e.name, read(path.join(release.dir, 'archon/harness', e.name, `${e.name}.yaml`))]));
+    builds[provider] = { release, policy, core: read(path.join(release.dir, 'claude/hb-core/policy-core.md')), workflows };
+  }
+});
+
+// Each AI node of a rendered workflow with the lines of its own text, which a prompt, a loop's prompt and a systemPrompt all sit in.
+const aiNodes = (yaml) => {
+  const { lines, nodes } = parseNodes(yaml);
+  return nodes.filter((n) => n.ai).map((n) => {
+    const end = nodes.find((o) => o.line > n.line)?.line ?? lines.length;
+    return { id: n.id, lines: lines.slice(n.line, end) };
+  });
+};
+// The text of a node with every line's indentation dropped, so it compares with a core that was inlined at some indentation.
+const flat = (lines) => lines.map((l) => l.trim()).join('\n');
+const times = (text, part) => text.split(part).length - 1;
+const prompt = (provider, id) => {
+  const node = aiNodes(builds[provider].workflows['harness-task']).find((n) => n.id === id);
+  assert.ok(node, `harness-task has a node ${id}`);
+  return flat(node.lines);
+};
+const stepIds = (provider, re) => aiNodes(builds[provider].workflows['harness-task']).map((n) => n.id).filter((id) => re.test(id));
+const fixIds = (provider) => stepIds(provider, /^fix-r\d+$/);
+
+for (const provider of ['claude', 'codex']) {
+  test(`criterion 1 (${provider}): the implement prompt and every fix prompt hold the node core exactly once`, () => {
+    const { core } = builds[provider];
+    assert.equal(core, policyCore(read(path.join(components('policy'), 'policy.md')), [APPENDED]).text, 'the core is the one DH-777 builds');
+    const text = flat(core.trimEnd().split('\n'));
+    assert.ok(text.includes(APPENDED), 'the core holds the appended rule');
+    const fixes = fixIds(provider);
+    assert.equal(fixes.length, stepIds(provider, /^review-r\d+$/).length, 'one fix step for each review round');
+    assert.ok(fixes.length > 0);
+    for (const id of ['implement', ...fixes]) {
+      assert.equal(times(prompt(provider, id), text), 1, `${id} holds the core once`);
+      assert.equal(times(prompt(provider, id), APPENDED), 1, `${id} holds the appended rule once`);
+    }
+  });
+
+  test(`criterion 2 (${provider}): every AI node of every shipped workflow holds the whole policy as systemPrompt or the node core`, () => {
+    const { core, policy, workflows } = builds[provider];
+    const text = flat(core.trimEnd().split('\n'));
+    for (const workflow of ['harness-task', 'harness-groom', 'harness-adjudicate', 'harness-recheck']) assert.ok(aiNodes(workflows[workflow]).length > 0, `${workflow} has AI nodes`);
+    for (const [workflow, yaml] of Object.entries(workflows)) {
+      for (const node of aiNodes(yaml)) {
+        const system = node.lines.flatMap((l) => l.match(/^\s*systemPrompt: (".*")$/)?.[1] ?? []).map((v) => JSON.parse(v));
+        const whole = system.length === 1 && system[0] === policy;
+        const inline = times(flat(node.lines), text) === 1;
+        assert.ok(whole !== inline, `${workflow}: ${node.id} holds ${whole && inline ? 'both' : 'neither'} the whole policy as systemPrompt and the node core`);
+      }
+    }
+  });
+
+  test(`criterion 3 (${provider}): the implement and fix prompts do not name the policy file and hold the yielded-commands rule once`, () => {
+    for (const id of ['implement', ...fixIds(provider)]) {
+      assert.ok(!prompt(provider, id).includes('.archon/workflows/harness/.shared/policy.md'), `${id} names no policy file`);
+      assert.equal(times(prompt(provider, id), 'host continuation facility'), 1, `${id} holds the yielded-commands rule once`);
+    }
+  });
+
+  test(`criterion 5 (${provider}): the implement prompt with the real skill sizes is at most 25,000 characters`, () => {
+    const yaml = builds[provider].workflows['harness-task'];
+    const lines = yaml.split('\n');
+    const start = lines.findIndex((l) => /^ {6}prompt: \|$/.test(l));
+    const end = lines.findIndex((l, i) => i > start && l.trim() && !l.startsWith(' '.repeat(8)));
+    const size = lines.slice(start + 1, end).join('\n').length;
+    assert.ok(size > 10000 && size <= 25000, `the implement prompt is ${size} characters`);
+  });
+}
+
+test('the whole policy file stays in the release and no rendered workflow holds a marker', () => {
+  for (const provider of ['claude', 'codex']) {
+    const { release, policy, workflows } = builds[provider];
+    assert.equal(read(path.join(release.dir, 'archon/harness/.shared/policy.md')), policy);
+    for (const [name, yaml] of Object.entries(workflows)) assert.ok(!yaml.includes('{{'), `${name} holds a marker or token`);
+  }
+});
+
+test('a policy with no Further rules line is the whole core of the implement and fix prompts', async () => {
+  const text = '# Whole policy\n\n- One: first.\n- Two: second.\n';
+  const release = await buildRelease(projectOf({ policy: policyDir(text), workflows: { include: ['.shared', 'harness-task'] } }));
+  const yaml = read(path.join(release.dir, 'archon/harness/harness-task/harness-task.yaml'));
+  const nodes = aiNodes(yaml).filter((n) => n.id === 'implement' || /^fix-r\d+$/.test(n.id));
+  assert.ok(nodes.length >= 2);
+  for (const node of nodes) assert.equal(times(flat(node.lines), flat(text.trimEnd().split('\n'))), 1, node.id);
+});
+
+test('the marker takes the line indentation, drops no text and must stand alone on its line', () => {
+  const core = '# Core\n\n- One: first.\n';
+  const out = inlinePolicyCore('nodes:\n  - id: a\n    prompt: |\n      Before.\n      {{policy-core}}\n      After.\n', 'x.yaml', core);
+  assert.equal(out, 'nodes:\n  - id: a\n    prompt: |\n      Before.\n      # Core\n\n      - One: first.\n      After.\n');
+  for (const line of ['      say {{policy-core}}', '      {{policy-core}} now', '      {{policy-core:x}}']) {
+    assert.throws(() => inlinePolicyCore(`nodes:\n  - id: a\n    prompt: |\n${line}\n`, 'x.yaml', core), /x\.yaml: a: \{\{policy-core\}\} must stand alone on its line/, line);
+  }
+});
+
+// A project with only the core plugin and a policy component: the refusal comes before any workflow is rendered.
+const projectWithoutWorkflows = (options) => {
+  const project = projectOf(options);
+  const manifest = JSON.parse(read(path.join(project, 'harness.json')));
+  delete manifest.components.workflows;
+  writeJson(path.join(project, 'harness.json'), manifest);
+  return project;
+};
+const FIXTURE = '# Fixture policy\n\n- One: first.\n\n## Further rules\n\n- Two: second.\n';
+const rejects = (options, ...parts) => assert.rejects(() => buildRelease(projectWithoutWorkflows(options)), (err) => {
+  for (const part of parts) assert.ok(err.message.includes(part), `${part}: ${err.message}`);
+  return true;
+});
+
+test('criterion 4: a dollar sign or a double brace in the policy text stops the build and names the policy and the text', async () => {
+  await buildRelease(projectWithoutWorkflows({ policy: policyDir(FIXTURE) }));
+  await rejects({ policy: policyDir('# Policy\n\n- Cost: pay $5 first.\n') }, 'policy component policy (policy.md)', 'a dollar sign', '- Cost: pay $5 first.');
+  await rejects({ policy: policyDir('# Policy\n\n- Name: use {{name}} here.\n') }, 'policy component policy (policy.md)', 'a template token', '- Name: use {{name}} here.');
+  await rejects({ policy: policyDir('# Policy\n\n- Close: ends with }} only.\n') }, 'a template token', '- Close: ends with }} only.');
+  await rejects({ policy: policyDir(`# Policy\n\n- Long: ${'a'.repeat(400)} $HOME ${'b'.repeat(400)}\n`) }, 'a dollar sign', 'a'.repeat(70), '$HOME', 'b'.repeat(70));
+});
+
+test('criterion 4: a dollar sign or a double brace in a policy.append line stops the build and names the line', async () => {
+  const policy = policyDir(FIXTURE);
+  await rejects({ policy, append: ['- Fine: nothing special.', '- Env: read $HOME first.'] }, 'harness.json policy.append line 2', 'a dollar sign', '- Env: read $HOME first.');
+  await rejects({ policy, append: ['- Token: {{token}} here.'] }, 'harness.json policy.append line 1', 'a template token', '- Token: {{token}} here.');
+  await rejects({ policy, append: ['- Token: ends }}'] }, 'policy.append line 1', 'a template token');
+});
+
+test('criterion 4: a recovery rebuild never refuses the policy an older builder accepted', async () => {
+  const project = projectWithoutWorkflows({ policy: policyDir(FIXTURE) });
+  await buildRelease(project);
+  const manifest = JSON.parse(read(path.join(project, 'harness.json')));
+  writeJson(path.join(project, 'harness.json'), { ...manifest, policy: { append: ['- Env: read $HOME first.'] } });
+  await assert.rejects(() => buildRelease(project, { outDir: path.join(tmp, 'plain') }), /policy\.append line 1/);
+  const recovered = await buildRelease(project, { outDir: path.join(tmp, 'recovery'), recovery: true });
+  assert.ok(read(path.join(recovered.dir, 'policy.md')).includes('$HOME'));
+});

@@ -20,7 +20,7 @@ nodes:
       prompt: |
         Work in this turn until every source implementation requirement is met by the commits on this branch, or you are truly blocked. Commit as you go, in small commits, as checkpoints; a commit is not the end of the turn. Run a test in the foreground and wait for its result; never end a turn while a test or command is still running. End your turn only when implement-status.json says complete, or when a coordinator: item blocks you; say which. A run: item is work for you in this turn, never a reason to end it: while one remains, implement it now. If a command fails, fix the command and continue.
 
-        On your first try, read and follow .archon/workflows/harness/.shared/policy.md and the skills named below. On a later try you are continuing the same session: do not reread them, continue the work from where you stopped (see the previous iteration below and `$ARTIFACTS_DIR/implement-status.previous.json`, the report of your last try: the stop check moves each report there when it reads it, and the file is missing when the last try wrote none). If $ARTIFACTS_DIR/implement-gate.txt exists, read it first: it says why the last try was not accepted, and fixing that is the first job of this try. Start with the first remaining run: item and continue from your progress notes. The file is missing when no try has been refused yet; that is normal and never a reason to stop.
+        On your first try, read and follow the skills named below and the policy rules in this prompt. On a later try you are continuing the same session: do not reread the skills, continue the work from where you stopped (see the previous iteration below and `$ARTIFACTS_DIR/implement-status.previous.json`, the report of your last try: the stop check moves each report there when it reads it, and the file is missing when the last try wrote none). If $ARTIFACTS_DIR/implement-gate.txt exists, read it first: it says why the last try was not accepted, and fixing that is the first job of this try. Start with the first remaining run: item and continue from your progress notes. The file is missing when no try has been refused yet; that is normal and never a reason to stop.
 
         Task: $ARTIFACTS_DIR/message.md is the task as hb passed it. Read all of it before you act. If one read is refused or cut short, read it in consecutive line ranges until you reach its last line. If a line is shown shortened, read that line in full another way, for example with a shell command. Do not work from part of it.
 
@@ -57,6 +57,10 @@ nodes:
         Use {{skill:ponytail}} and {{skill:hb-engineering}}. When you write or change tests, follow {{skill:hb-testing}}, and run only the checks closest to your change, one at a time: the test files that cover the files you changed, and any focused check given only those files, such as a lint or type check of those files. Do not run the full project checks (npm test, a lint or build of the whole project, or node --test with no file argument) unless the project's own instructions explicitly require it; the checks gate runs the configured checks after a complete report and records the result. Implement the task with tests. Run the checks closest to your change. Do not edit generated harness paths or the backlog/ folder.
 
         Time rule: a time or speed finding never justifies removing or weakening an assertion or a case; make the test faster instead, for example by building its fixture once and sharing it across its cases.
+
+        The policy rules that bind this step follow. They are part of this prompt on every try; no file read is needed for them.
+
+        {{policy-core}}
 
         {{skill-rules:ponytail}}
 
@@ -204,7 +208,11 @@ nodes:
 
             When additional touched paths become known, query current ownership in one batched read before those edits with `node .harness/bin/task.mjs path-ownership <ID> <paths...> --json`. Only files you edit or create count: reading a file, or running a test or a spec that another task holds, is never an ownership question. Proceed on clear or shared; report a coordinator block for blocked, unavailable or unknown ownership. Absence from this task's planned claim alone is not a block. The query is information, not a reservation, permission or lease; shared files use isolated worktrees and serial integration.
 
-            If this session continues the implementer's, .archon/workflows/harness/.shared/policy.md still applies; otherwise read and follow it first. Either way, read `git log` and `git diff origin/<integration>...HEAD` before you edit (`git diff origin/$BASE_BRANCH` when the message names no review range), because earlier fixes may have changed the code. Implement required behaviour that review reports missing within the task Scope, even when it is outside the review diff; that is the repair. Do not make unrelated repairs to integrated code outside the review range, except a defect in the task's own work that a merge resolution lost or broke, which the reviewer's merge walk shows; repair that defect and leave the integrated code around it as it is.
+            The policy rules that bind this step follow. They apply whether this session continues the implementer's or starts fresh.
+
+            {{policy-core}}
+
+            Read `git log` and `git diff origin/<integration>...HEAD` before you edit (`git diff origin/$BASE_BRANCH` when the message names no review range), because earlier fixes may have changed the code. Implement required behaviour that review reports missing within the task Scope, even when it is outside the review diff; that is the repair. Do not make unrelated repairs to integrated code outside the review range, except a defect in the task's own work that a merge resolution lost or broke, which the reviewer's merge walk shows; repair that defect and leave the integrated code around it as it is.
 
             If .archon/workflows/harness/.shared/check-setup.json exists, run its argv command once before your closest checks.
 

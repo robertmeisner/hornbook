@@ -77,6 +77,15 @@ test('each required phrase is reported when it is removed from its prompt', () =
   }
 });
 
+test('the implement and fix prompts take the policy core by marker, not by sending the agent to the policy file', () => {
+  const texts = real();
+  for (const node of ['implement', 'fix']) {
+    assert.equal(texts[node].split('{{policy-core}}').length - 1, 1, `${node} holds the marker once`);
+    assert.ok(!texts[node].includes('.shared/policy.md'), `${node} names no policy file`);
+  }
+  assert.ok(texts.implement.includes('do not reread the skills'), 'a later try rereads only what it must not: the skills');
+});
+
 test('implement works from the approved task and distinguishes delivery verification', () => {
   const yaml = fs.readFileSync(YAML, 'utf8');
   const implement = nodes(yaml).implement;

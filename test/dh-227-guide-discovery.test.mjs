@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test, { before } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { buildRelease } from '../src/build.mjs';
+import { buildRelease, policyCore } from '../src/build.mjs';
 import { install } from '../src/project.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
@@ -50,9 +50,12 @@ test('AC1 and AC2: the installed policy names the guide paths, the own-surface r
   assert.match(bullet, /cannot find its guide stops its assignment and reports the missing guide to its coordinator, without starting a workflow/i);
 });
 
-test('AC3: the installed workflow reads that policy, and each stated path holds the guide built for this installation', () => {
+test('AC3: the installed implement prompt holds the policy core and names no policy file, and each stated path holds the guide built for this installation', () => {
   const workflow = fs.readFileSync(path.join(installed, '.archon/workflows/harness/harness-task/harness-task.yaml'), 'utf8');
-  assert.ok(workflow.includes('.archon/workflows/harness/.shared/policy.md'), 'the installed workflow node reads the policy file');
+  const flat = (text) => text.split('\n').map((l) => l.trim()).join('\n');
+  const core = policyCore(fs.readFileSync(path.join(components('policy'), 'policy.md'), 'utf8')).text.trimEnd();
+  assert.ok(flat(workflow).includes(flat(core)), 'the installed workflow holds the policy core as text');
+  assert.ok(!workflow.includes('.archon/workflows/harness/.shared/policy.md'), 'no installed prompt names the policy file');
   const built = fs.readFileSync(path.join(release.dir, 'skills/hb-guide/SKILL.md'), 'utf8');
   const id = readJson(path.join(release.dir, 'release.json')).id;
   for (const surface of SURFACES) {

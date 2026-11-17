@@ -12,6 +12,9 @@
     "full": {
       "test": "npm test"
     },
+    "afterFix": {
+      "test": "npm run test:changed"
+    },
     "singleTest": [
       "npm",
       "test",

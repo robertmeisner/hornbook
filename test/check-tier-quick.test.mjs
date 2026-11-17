@@ -1,4 +1,5 @@
 // DH-824: the quick check tier (QUICK, npm run test:quick), the HB_TEST_RESULTS list and the checkTiers of harness.json.
+// DH-931: npm run test:changed (--changed), the quick tier plus the test files changed since HB_FULL_PASS_HEAD.
 // The runner cases run the wrapper in a folder of their own, never on this repository's tests.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -7,7 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadManifest, validate } from '../src/manifest.mjs';
-import { QUICK, SCANS, resultsReporters } from './run-suite.mjs';
+import { QUICK, SCANS, argumentProblem, changedTests, resultsReporters } from './run-suite.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -15,6 +16,8 @@ const repo = path.dirname(here);
 const WRAPPER = path.join(here, 'run-suite.mjs');
 const FILE_TIMES = pathToFileURL(path.join(repo, 'components/workflows/.shared/file-times.mjs')).href;
 const read = (f) => JSON.parse(fs.readFileSync(path.join(repo, f), 'utf8'));
+// A quick file that is not a scan, so the whole suite runs it once.
+const QUICK_ONLY = QUICK[SCANS.length];
 
 test('QUICK holds the scans and only existing, distinct test files', () => {
   for (const scan of SCANS) assert.ok(QUICK.includes(scan), scan);
@@ -22,12 +25,13 @@ test('QUICK holds the scans and only existing, distinct test files', () => {
   for (const f of QUICK) assert.ok(/^test\/[^/]+\.test\.mjs$/.test(f) && fs.statSync(path.join(repo, f), { throwIfNoEntry: false })?.isFile(), `${f} is not an existing test file`);
 });
 
-test('harness.json sets the check tiers, package.json the quick script, and validate accepts them', () => {
+test('harness.json sets the check tiers, package.json the quick and changed scripts, and validate accepts them', () => {
   const m = read('harness.json');
-  assert.deepEqual(m.checkTiers, { quick: { test: 'npm run test:quick' }, full: { test: 'npm test' }, singleTest: ['npm', 'test', '--', '{test}'] });
+  assert.deepEqual(m.checkTiers, { quick: { test: 'npm run test:quick' }, full: { test: 'npm test' }, afterFix: { test: 'npm run test:changed' }, singleTest: ['npm', 'test', '--', '{test}'] });
   // The file extends hb:default, so validate sees the resolved manifest, as a build does.
   assert.doesNotThrow(() => validate(loadManifest(repo, { offline: true })));
   assert.equal(read('package.json').scripts['test:quick'], 'node test/run-suite.mjs --quick');
+  assert.equal(read('package.json').scripts['test:changed'], 'node test/run-suite.mjs --changed');
 });
 
 test('resultsReporters: none without HB_TEST_RESULTS; spec is added only when NODE_OPTIONS names no reporter', () => {
@@ -68,6 +72,60 @@ test('--quick runs only the QUICK files', () => {
   const r = run(dir, {}, '--quick');
   assert.equal(r.status, 0, r.out);
   assert.deepEqual(r.ran, [path.basename(QUICK[0])]);
+});
+
+// A git folder like fixture(): the base commit holds the first files, the next commit changes some and adds others.
+const git = (dir, ...args) => { const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: dir, encoding: 'utf8', windowsHide: true }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+function changedFixture() {
+  const dir = fixture({ [QUICK_ONLY]: true, 'test/a.test.mjs': true, 'test/b.test.mjs': false });
+  git(dir, 'init', '-q');
+  git(dir, 'add', '-A'); git(dir, 'commit', '-qm', 'base');
+  const base = git(dir, 'rev-parse', 'HEAD');
+  const write = (name, ok) => { fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }); fs.writeFileSync(path.join(dir, name), body(ok)); };
+  // a is changed and c is new (both pass); the others changed too but are not files the whole suite runs, or were deleted; b is untouched and fails if run.
+  write('test/a.test.mjs', true); fs.appendFileSync(path.join(dir, 'test/a.test.mjs'), '// changed\n');
+  write('test/sub/c.test.mjs', true); write('test/.hidden/h.test.mjs', false); write('test/helper.mjs', false);
+  write('fixtures/shop-api/regression.test.mjs', false); write('test/gone.test.mjs', true);
+  git(dir, 'add', '-A'); git(dir, 'commit', '-qm', 'change');
+  git(dir, 'rm', '-q', 'test/gone.test.mjs'); git(dir, 'commit', '-qm', 'delete');
+  return { dir, base };
+}
+
+test('--changed runs the quick tier and the test files changed since HB_FULL_PASS_HEAD in one run that writes the results (DH-931)', () => {
+  const { dir, base } = changedFixture();
+  assert.deepEqual(changedTests(base, dir), ['test/a.test.mjs', 'test/sub/c.test.mjs']);
+  const results = path.join(dir, 'results.json');
+  const r = run(dir, { HB_FULL_PASS_HEAD: base, HB_TEST_RESULTS: results }, '--changed');
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(r.ran, ['a.test.mjs', 'c.test.mjs', path.basename(QUICK_ONLY)].sort());
+  assert.deepEqual(JSON.parse(fs.readFileSync(results, 'utf8')).map((x) => [x.id, x.status]).sort(), [['test/a.test.mjs', 'passed'], ['test/sub/c.test.mjs', 'passed'], [QUICK_ONLY, 'passed']].sort());
+  assert.match(r.out, /--changed: the quick tier and 2 test file\(s\) changed since /);
+  // No change since that head: the quick tier alone.
+  fs.rmSync(path.join(dir, 'ran.txt'));
+  const none = run(dir, { HB_FULL_PASS_HEAD: git(dir, 'rev-parse', 'HEAD') }, '--changed');
+  assert.equal(none.status, 0, none.out);
+  assert.deepEqual(none.ran, [path.basename(QUICK_ONLY)]);
+});
+
+test('--changed runs the whole suite when HB_FULL_PASS_HEAD is unset or not a commit (DH-931)', () => {
+  const { dir } = changedFixture();
+  assert.equal(changedTests(undefined, dir), null);
+  assert.equal(changedTests('0'.repeat(40), dir), null);
+  for (const extra of [{}, { HB_FULL_PASS_HEAD: '' }, { HB_FULL_PASS_HEAD: 'not-a-commit' }, { HB_FULL_PASS_HEAD: '0'.repeat(40) }]) {
+    fs.rmSync(path.join(dir, 'ran.txt'), { force: true });
+    const r = run(dir, extra, '--changed');
+    // The whole suite runs b.test.mjs, which fails, and no file outside its pattern (a hidden folder, or outside test/).
+    assert.equal(r.status, 1, r.out);
+    assert.deepEqual(r.ran, ['a.test.mjs', 'b.test.mjs', 'c.test.mjs', path.basename(QUICK_ONLY)].sort());
+    assert.match(r.out, /--changed: HB_FULL_PASS_HEAD is unset, not a commit or has no readable diff, so the whole suite runs/);
+  }
+});
+
+test('--changed takes no other argument, like --quick (DH-931)', () => {
+  assert.equal(argumentProblem(['--changed']), null);
+  for (const args of [['--changed', 'test/a.test.mjs'], ['test/a.test.mjs', '--changed'], ['--changed', '--watch'], ['--changed', '--quick'], ['--quick', '--changed']]) {
+    assert.match(argumentProblem(args), /^npm test did not run: --(changed runs the quick tier and the changed test files|quick runs the quick tier) alone and takes no other argument\./, args.join(' '));
+  }
 });
 
 test('HB_TEST_RESULTS: one {id, status} per test file, also with the file-times reporter on NODE_OPTIONS; none without it', () => {

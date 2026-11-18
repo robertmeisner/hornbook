@@ -7,7 +7,6 @@ import { observeUi, uiLine } from './archon.mjs';
 import { buildRelease, builderIdentity, lockProject } from './build.mjs';
 import { checkSourcePayload, ownCheckout, refuseShared, releaseFailure, restoreReleaseFiles, saveReleaseFiles, sourceAgrees } from './source-release.mjs';
 import { releaseOrder } from './changes.mjs';
-import { readProjectManifest } from './manifest.mjs';
 import { statePath } from './names.mjs';
 import { install, readActive, releasePath } from './project.mjs';
 import { exists, git, readJson } from './util.mjs';
@@ -83,12 +82,11 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
       const probeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-upgrade-'));
       try {
         const probe = await buildRelease(project, { outDir: probeDir, recovery: true });
-        const content = JSON.parse(fs.readFileSync(path.join(probe.dir, 'release.json'), 'utf8')).content;
+        const { content, version } = JSON.parse(fs.readFileSync(path.join(probe.dir, 'release.json'), 'utf8'));
         if (probe.id === active.release && content === active.content) {
           if (releaseOrder(builderIdentity(), active) === 'newer' || (own && active.builder?.sourceContent && builderIdentity().sourceContent !== active.builder.sourceContent)) why = 'the release content is unchanged; a new release records this hb as its builder. ';
         }
         if (probe.id === active.release && content === active.content && own) {
-          const version = readProjectManifest(project).version;
           checkSourcePayload(releasePath(project, active.release), active.release, version);
           if (!exists(releasePath(project, active.release))) throw new Error(`active release ${active.release} is missing; restore it or build a new release`);
           checkSourcePayload(statePath(project, 'build', active.release), active.release, version);

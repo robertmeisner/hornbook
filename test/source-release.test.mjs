@@ -82,6 +82,58 @@ test('source no-op, lock drift, no-activate and apply select consistent records'
   assert.deepEqual([read(downstream, 'package.json'), read(downstream, 'docs/guide.md'), read(p, 'package.json'), read(p, 'docs/guide.md')], before);
 });
 
+test('inherited source versions are recorded for build and apply, and upgrade repairs drift without a false payload refusal', async () => {
+  const { p, buildRelease, upgrade, applyProject } = await fixture();
+  const inherited = json(p, 'harness.json');
+  delete inherited.name; delete inherited.version;
+  inherited.extends = './base.json';
+  writeJson(p, 'base.json', { name: 'hornbook', version: '1.2.3' });
+  const omitVersion = () => writeJson(p, 'harness.json', inherited);
+  const check = (version) => {
+    assert.equal(json(p, 'harness.json').version, version);
+    assert.equal(json(p, 'package.json').version, version);
+    assert.equal(json(p, 'package-lock.json').version, version);
+    assert.equal(json(p, 'package-lock.json').packages[''].version, version);
+    guide(p, 'docs/guide.md', version);
+  };
+  omitVersion();
+  const originalGuide = read(p, 'docs/guide.md');
+  put(p, 'docs/guide.md', `${originalGuide}\nApplies to builder 1.2.3.\n`);
+  const beforeBuildFailure = records(p);
+  await assert.rejects(buildRelease(p, { bump: 'patch' }), /exactly one valid Applies to builder line/);
+  assert.deepEqual(records(p), beforeBuildFailure);
+  put(p, 'docs/guide.md', originalGuide);
+  assert.equal((await buildRelease(p)).id, 'hornbook-1.2.3');
+  check('1.2.3');
+  omitVersion();
+  await applyProject(p, applyOptions);
+  check('1.2.3');
+  const installedGuide = '.harness/releases/hornbook-1.2.3/skills/hb-guide/guide.md';
+  guide(p, installedGuide, '1.2.3');
+  assert.equal((await upgrade(p, { locked: true, validate: ok })).upToDate, true);
+  omitVersion();
+  const before = records(p), oldActive = read(p, '.harness/active.json');
+  const payloadGuide = read(p, installedGuide);
+  put(p, installedGuide, payloadGuide.replace('Applies to builder 1.2.3.', 'Applies to builder 1.2.2.'));
+  await assert.rejects(upgrade(p, { locked: true, bump: 'patch', validate: ok }), /inconsistent retained release.*hornbook-1\.2\.3/);
+  assert.deepEqual(records(p), before);
+  put(p, installedGuide, payloadGuide);
+  const failed = await upgrade(p, { locked: true, bump: 'patch', validate: () => {
+    check('1.2.4');
+    return { ok: false, results: [{ name: 'offline', ok: false }] };
+  } });
+  assert.equal(failed.activated, false);
+  assert.deepEqual(records(p), before);
+  assert.equal(read(p, '.harness/active.json'), oldActive);
+  const updated = await upgrade(p, { locked: true, bump: 'patch', validate: ok });
+  assert.equal(updated.release, 'hornbook-1.2.4');
+  check('1.2.4');
+  guide(p, '.harness/releases/hornbook-1.2.4/skills/hb-guide/guide.md', '1.2.4');
+  const release = json(p, '.harness/releases/hornbook-1.2.4/release.json');
+  assert.equal(release.version, '1.2.4');
+  assert.equal(release.builder.version, '1.2.4');
+});
+
 test('shared hb refuses each source route with the same target and mode before writes', async () => {
   const { p } = await fixture('upgrade');
   const before = records(p);

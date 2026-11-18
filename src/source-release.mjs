@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { builderRoot } from './identity.mjs';
+import { readProjectManifest, writeProjectManifest } from './manifest.mjs';
 import { lockName, manifestName, stateRel } from './names.mjs';
 import { exists, readJson, writeJson } from './util.mjs';
 
@@ -40,7 +41,16 @@ function versionRecord(file, name) {
   return data;
 }
 
+export function prepareSourceManifest(project, version) {
+  const manifest = readProjectManifest(project);
+  if (manifest.version !== version) {
+    manifest.version = version;
+    writeProjectManifest(project, manifest);
+  }
+}
+
 export function prepareSource(project, version) {
+  prepareSourceManifest(project, version);
   const guide = path.join(project, 'docs/guide.md');
   const current = guideVersion(guide);
   if (current.version !== version) fs.writeFileSync(guide, current.text.replace(guidePattern, `Applies to builder ${version}.$2`));
@@ -58,6 +68,7 @@ export function prepareSource(project, version) {
 
 export function sourceAgrees(project, version) {
   try {
+    if (typeof version !== 'string' || readProjectManifest(project).version !== version) return false;
     if (guideVersion(path.join(project, 'docs/guide.md')).version !== version) return false;
     for (const name of ['package.json', 'package-lock.json']) {
       const file = path.join(project, name);

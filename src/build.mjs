@@ -15,7 +15,7 @@ import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, t
 
 // The builder's identity lives in identity.mjs, which every command asks cheaply; build and activation import it here.
 import { builderIdentity, builderRoot } from './identity.mjs';
-import { checkSourcePayload, ownCheckout, prepareSource, refuseShared, restoreReleaseFiles, saveReleaseFiles } from './source-release.mjs';
+import { checkSourcePayload, ownCheckout, prepareSource, prepareSourceManifest, refuseShared, restoreReleaseFiles, saveReleaseFiles } from './source-release.mjs';
 export { builderIdentity, builderRoot };
 export const builderVersion = () => readJson(path.join(builderRoot, 'package.json')).version;
 
@@ -644,7 +644,11 @@ export async function buildRelease(dir, options = {}) {
   const own = !options.recovery && ownCheckout(dir);
   const saved = saveReleaseFiles(dir, own);
   try {
-    if (options.bump) { loadManifest(dir); bumpVersion(dir, options.bump); }
+    if (options.bump) {
+      const manifest = loadManifest(dir);
+      if (own) prepareSourceManifest(dir, manifest.version);
+      bumpVersion(dir, options.bump);
+    }
     return await buildReleasePrepared(dir, options, own);
   } catch (err) {
     restoreReleaseFiles(dir, saved, err);

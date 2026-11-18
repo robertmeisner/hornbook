@@ -124,6 +124,8 @@ When recording a run drops invalid review coverage, `hb run --check` reports eac
 
 A groom whose first draft the format check refused and a later round repaired passes: Archon still reports the run as failed, but the record says `completed` and `passed`, with `outcome: refusal-repaired` and the refused rounds named in `refusals`; the summary that `hb run --check` and `--wait` print shows `outcome`, `archonStatus` and `refusals` too; a run refused in every round, or in round 3, stays blocked.
 
+For an eligible recorded pass whose worktree is gone, a plain `hb run --check` shows the stored verdict without reverifying or re-recording it, but may note a pending or changed build record on the task. `taskRecord: noted` also covers an unchanged record already noted, without a new line; `failed` reports a failed note and `null` means there is no task or nonblank record. Use `--reverify` to verify again. Older recorded hosts can still print the old, misleading no-writes message. See [checking runs](docs/guide.md#starting-a-run-in-the-background-and-waiting-for-it).
+
 A finished groom can be recorded with `hb run --wait` or `hb run --check` after a newer release is activated. It is checked against its recorded release and baseline. If that release is missing or altered, restore its original local release files and host snapshot, then retry; do not substitute the active release.
 
 For workflow authoring, the `hb-archon` skill is for people who create or change harness workflows and comes from the optional `authoring` component: `hb component enable authoring` only edits `harness.json`, so run `hb upgrade` to build and install it, then follow it and its examples; use the installed `hb-guide` for the release and recovery route.

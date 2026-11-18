@@ -29,7 +29,7 @@ node ../hornbook/bin/hb.mjs start --as codex:builder
 node ../hornbook/bin/hb.mjs doctor
 ```
 
-`hb init` creates `hornbook.json` with $10 per run, $5 per step and $25 per day USD limits; it leaves an existing manifest unchanged. Existing projects retain their configured limits; this repository uses `harness.json` with `runUsd` $50 and `dayTokens` 4,000,000,000, and defaults for other keys. See [spend limits](docs/guide.md#spend-limits) for what these limits cover.
+`hb init` creates `hornbook.json` with $10 per run, $5 per step and $25 per day USD limits; it leaves an existing manifest unchanged. Existing projects retain their configured limits; this repository uses `harness.json` with `runUsd` $50 and `dayTokens` 4,000,000,000, and defaults for other keys. `hb run --preflight` warns when an included AI step has no in-step dollar cap (Claude steps on `deepseek-*` models are excluded): spend limits count provider-reported cost, Codex reports tokens only, and Pi reports cost from its price list or $0 without prices. The limits are not a guaranteed ceiling. See [spend limits](docs/guide.md#spend-limits) and [preflight](docs/guide.md#checking-a-runs-requirements-before-starting-it) for details.
 
 `hb doctor` shows the last recorded Archon and Jev probes, and DeepSeek too unless a nonempty model mapping excludes it. With no mapping, DeepSeek remains visible; its reminder appears when no successful observation is recorded or the last one is over seven days old. Doctor makes no service call. See [Behaviour probes](docs/guide.md#behaviour-probes).
 

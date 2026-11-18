@@ -476,6 +476,63 @@ test('HB_TEST_HEAVY_CHECK_STOP_WAIT_MS decides how long a release waits for the 
   } finally { for (const h of holders) { stop(h.supervisor); stop(h.child); } }
 });
 
+// DH-915: a release waits for the stop on a steady clock and sleeps the same way in both forms. The helper holds a slot
+// whose supervisor this test keeps alive and releases it with a 1500 ms stop wait. In 'sync' and 'async' it steps Date.now
+// an hour forward after its first reading, as a wall-clock correction would; in 'tick' it keeps the real clock and counts
+// 1 ms timer ticks, which only a release that yields to the event loop lets run, and measures its own CPU time.
+const STOP_WAIT_PROBE_MS = 1500;
+function stopWaitProbe(mode) {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, `hb-heavy-stop-clock-${mode}-`));
+  const helper = path.join(dir, 'holder.mjs');
+  fs.writeFileSync(helper, [
+    `import { acquireHeavyCheckSync, processIdentity } from ${JSON.stringify(pathToFileURL(path.join(root, 'components/workflows/.shared/heavy-checks.mjs')).href)};`,
+    `const [mode, pid] = process.argv.slice(2);`,
+    `const holder = acquireHeavyCheckSync({ project: '/work/stop-clock', run: 'stop-clock', env: process.env, log: () => {} });`,
+    `const supervised = holder.supervise(processIdentity(Number(pid)));`,
+    `if (mode !== 'tick') { const real = Date.now; let calls = 0; Date.now = () => (calls++ === 0 ? real() : real() + 3600000); }`,
+    `let ticks = 0;`,
+    `const timer = mode === 'tick' ? setInterval(() => { ticks++; }, 1) : null;`,
+    `const cpu = process.cpuUsage();`,
+    `const t0 = performance.now();`,
+    `const released = mode === 'sync' ? holder.releaseSync() : await holder.release();`,
+    `const ms = performance.now() - t0;`,
+    `const used = process.cpuUsage(cpu);`,
+    `clearInterval(timer);`,
+    `console.log(JSON.stringify({ slot: holder.slot, supervised, released, ms, ticks, cpuMs: (used.user + used.system) / 1000 }));`,
+  ].join('\n'));
+  const home = heavyHome(`stop-clock-${mode}`);
+  const supervisor = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
+  try {
+    const env = heavyEnv(home, `run-${mode}`, { HB_TEST_HEAVY_CHECK_STOP_WAIT_MS: String(STOP_WAIT_PROBE_MS) });
+    const r = spawnSync(process.execPath, [helper, mode, String(supervisor.pid)], { env, encoding: 'utf8', windowsHide: true, timeout: 60000 });
+    const out = r.status === 0 ? JSON.parse(r.stdout) : {};
+    assert.equal(alive(supervisor.pid), true, 'the supervisor must stay alive for the whole wait');
+    return { home, status: r.status, stderr: r.stderr, ...out };
+  } finally { stop(supervisor); }
+}
+
+test('releaseSync waits its full stop wait when the wall clock steps an hour forward, and keeps the slot', () => {
+  const r = stopWaitProbe('sync');
+  assert.deepEqual([r.status, r.slot, r.supervised, r.released], [0, 1, true, false], r.stderr);
+  assert.ok(r.ms >= STOP_WAIT_PROBE_MS, `releaseSync returned after ${r.ms} ms, before the ${STOP_WAIT_PROBE_MS} ms stop wait`);
+  assert.deepEqual(fs.readdirSync(lockDir(r.home)), [slotName(1)]);
+});
+
+test('release waits its full stop wait when the wall clock steps an hour forward, and keeps the slot', () => {
+  const r = stopWaitProbe('async');
+  assert.deepEqual([r.status, r.slot, r.supervised, r.released], [0, 1, true, false], r.stderr);
+  assert.ok(r.ms >= STOP_WAIT_PROBE_MS, `release returned after ${r.ms} ms, before the ${STOP_WAIT_PROBE_MS} ms stop wait`);
+  assert.deepEqual(fs.readdirSync(lockDir(r.home)), [slotName(1)]);
+});
+
+test('release neither yields to a timer nor spins the processor while it waits for the stop', () => {
+  const r = stopWaitProbe('tick');
+  assert.deepEqual([r.status, r.slot, r.supervised, r.released], [0, 1, true, false], r.stderr);
+  assert.ok(r.ms >= STOP_WAIT_PROBE_MS, `release returned after ${r.ms} ms, before the ${STOP_WAIT_PROBE_MS} ms stop wait`);
+  assert.equal(r.ticks, 0, 'a 1 ms timer ran during the release, so it yielded to the event loop');
+  assert.ok(r.cpuMs < 500, `the release used ${r.cpuMs} ms of processor time in a ${STOP_WAIT_PROBE_MS} ms wait`);
+});
+
 test("the heavy-check wait is outside the check's own time limit", async () => {
   const home = heavyHome('timeout');
   const a = gateProject('timeout-a');

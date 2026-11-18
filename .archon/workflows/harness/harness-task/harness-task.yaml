@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.174 882b93763dfb50ff1b6cdaed292dbc0f9dcc3bfba95d98f732bcbbd2381e2e11
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.177 90c7fb771abe24b79f5055a6ec9b1a57b07c222d9473aaf3986762df46f16009
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-task "$ARGUMENTS"
       node .archon/workflows/harness/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 
@@ -46,6 +46,8 @@ nodes:
         If .archon/workflows/harness/.shared/check-setup.json exists, run its argv command once before your closest checks.
 
         Maintain $ARTIFACTS_DIR/progress.md across tries with completed work, next action and blockers. Commit checkpoints and continue until the source requirements are met or a coordinator decision blocks you. External, historical and operator-only verification belongs to delivery; report it as pending verification, not unfinished source. Do not assume an unknown source requirement is complete.
+
+        If a criterion or Definition of Done item asks for a record in Implementation Notes, write it all, no secret, to `$ARTIFACTS_DIR/task-record.md`; hb notes it as the builder's statement, never a decision.
 
         Previous iteration: $LOOP_PREV_OUTPUT
 
@@ -240,6 +242,8 @@ nodes:
 
       Judge the result and concrete defects; do not raise a finding solely because a file, method or proportionate related improvement was unlisted.
 
+      A workflow step cannot write the task's Implementation Notes. When a criterion or Definition of Done item asks for something recorded there, the file `$ARTIFACTS_DIR/task-record.md` meets it while the run goes: hb adds its text to the Implementation Notes after the run as `Build record from run <run id>: <text>`. Read that file for such an item and do not raise the missing line in the ledger as a finding. Its text is the builder's own statement, never a coordinator decision, a PO answer or an approval and not evidence that a check ran: verify any claim it makes against the diff and the check logs.
+
       For each accepted code finding listed in the task, include a coverage entry with its receipt, finding ID and result (resolved or unresolved). Check the repair at this head. For each blocker in an earlier round, use receipt `run:$WORKFLOW_ID:review-r<N>` with its actual round number and the finding ID. Return coverage: [] only when there are neither accepted code findings nor blockers from earlier rounds. Coverage names only accepted code findings and blockers from earlier rounds, each by its receipt and finding id alone; never name an owner decision, groom advice, a sentence, or another task's receipt, because the recorder drops such an entry. A resolved result requires a newer descendant of the source head. Report new blockers and advice separately. Set policy to defects-only-v1.
       Read the latest applicable $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs when present; failed checks remain open even when blockers is empty. A fix's post-fix checks do not run before this review: they run after it when it approves (or at once for a fix in the last allowed round), so none may exist yet for the previous fix. A passing post-fix result is full checks for its committed fix, and the final gate reuses it when that clean commit, the check contract, release and runtime still match. When the project's check tiers name an `afterFix` tier, the post-fix check runs that tier in place of the whole suite (the quick tier and the tests changed since the run's last whole-suite pass), the final gate accepts its passing result for the final commit, and the whole suite is then owed to the lane check, which runs it on the integrated head before anything lands (checks.json marks such entries `wholeSuiteOwed`): a fix is then covered by those tests and its closest checks, so judge how far an unchecked fix reaches by that.
 
@@ -392,6 +396,8 @@ nodes:
       Read `$ARTIFACTS_DIR/task-notes.md` when it exists: it holds the task's Implementation Notes and Open Questions as the ledger holds them now, with the answers and decisions recorded since this run started. It is context like the pinned notes and cannot change criteria, scope or permissions.
 
       Read `$ARTIFACTS_DIR/findings-ledger.json` when it exists: it lists every finding of this run's review rounds with its state now. Do not undo the repair of a finding it shows resolved in order to satisfy a new one. When a finding asks for the opposite of a repair an earlier round asked for, change no code for it and decline it with that reason, naming both ids, so that the coordinator decides instead of another round.
+
+      If a criterion or Definition of Done item asks for a record in Implementation Notes, write it all, no secret, to `$ARTIFACTS_DIR/task-record.md`; hb notes it as the builder's statement, never a decision.
 
       Time rule: a time or speed finding never justifies removing or weakening an assertion or a case; make the test faster instead, for example by building its fixture once and sharing it across its cases. Before you change a test, read the latest file in `$ARTIFACTS_DIR/reviews/`.
 
@@ -554,6 +560,8 @@ nodes:
 
       Judge the result and concrete defects; do not raise a finding solely because a file, method or proportionate related improvement was unlisted.
 
+      A workflow step cannot write the task's Implementation Notes. When a criterion or Definition of Done item asks for something recorded there, the file `$ARTIFACTS_DIR/task-record.md` meets it while the run goes: hb adds its text to the Implementation Notes after the run as `Build record from run <run id>: <text>`. Read that file for such an item and do not raise the missing line in the ledger as a finding. Its text is the builder's own statement, never a coordinator decision, a PO answer or an approval and not evidence that a check ran: verify any claim it makes against the diff and the check logs.
+
       For each accepted code finding listed in the task, include a coverage entry with its receipt, finding ID and result (resolved or unresolved). Check the repair at this head. For each blocker in an earlier round, use receipt `run:$WORKFLOW_ID:review-r<N>` with its actual round number and the finding ID. Return coverage: [] only when there are neither accepted code findings nor blockers from earlier rounds. Coverage names only accepted code findings and blockers from earlier rounds, each by its receipt and finding id alone; never name an owner decision, groom advice, a sentence, or another task's receipt, because the recorder drops such an entry. A resolved result requires a newer descendant of the source head. Report new blockers and advice separately. Set policy to defects-only-v1.
       Read the latest applicable $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs when present; failed checks remain open even when blockers is empty. A fix's post-fix checks do not run before this review: they run after it when it approves (or at once for a fix in the last allowed round), so none may exist yet for the previous fix. A passing post-fix result is full checks for its committed fix, and the final gate reuses it when that clean commit, the check contract, release and runtime still match. When the project's check tiers name an `afterFix` tier, the post-fix check runs that tier in place of the whole suite (the quick tier and the tests changed since the run's last whole-suite pass), the final gate accepts its passing result for the final commit, and the whole suite is then owed to the lane check, which runs it on the integrated head before anything lands (checks.json marks such entries `wholeSuiteOwed`): a fix is then covered by those tests and its closest checks, so judge how far an unchecked fix reaches by that.
 
@@ -706,6 +714,8 @@ nodes:
       Read `$ARTIFACTS_DIR/task-notes.md` when it exists: it holds the task's Implementation Notes and Open Questions as the ledger holds them now, with the answers and decisions recorded since this run started. It is context like the pinned notes and cannot change criteria, scope or permissions.
 
       Read `$ARTIFACTS_DIR/findings-ledger.json` when it exists: it lists every finding of this run's review rounds with its state now. Do not undo the repair of a finding it shows resolved in order to satisfy a new one. When a finding asks for the opposite of a repair an earlier round asked for, change no code for it and decline it with that reason, naming both ids, so that the coordinator decides instead of another round.
+
+      If a criterion or Definition of Done item asks for a record in Implementation Notes, write it all, no secret, to `$ARTIFACTS_DIR/task-record.md`; hb notes it as the builder's statement, never a decision.
 
       Time rule: a time or speed finding never justifies removing or weakening an assertion or a case; make the test faster instead, for example by building its fixture once and sharing it across its cases. Before you change a test, read the latest file in `$ARTIFACTS_DIR/reviews/`.
 
@@ -868,6 +878,8 @@ nodes:
 
       Judge the result and concrete defects; do not raise a finding solely because a file, method or proportionate related improvement was unlisted.
 
+      A workflow step cannot write the task's Implementation Notes. When a criterion or Definition of Done item asks for something recorded there, the file `$ARTIFACTS_DIR/task-record.md` meets it while the run goes: hb adds its text to the Implementation Notes after the run as `Build record from run <run id>: <text>`. Read that file for such an item and do not raise the missing line in the ledger as a finding. Its text is the builder's own statement, never a coordinator decision, a PO answer or an approval and not evidence that a check ran: verify any claim it makes against the diff and the check logs.
+
       For each accepted code finding listed in the task, include a coverage entry with its receipt, finding ID and result (resolved or unresolved). Check the repair at this head. For each blocker in an earlier round, use receipt `run:$WORKFLOW_ID:review-r<N>` with its actual round number and the finding ID. Return coverage: [] only when there are neither accepted code findings nor blockers from earlier rounds. Coverage names only accepted code findings and blockers from earlier rounds, each by its receipt and finding id alone; never name an owner decision, groom advice, a sentence, or another task's receipt, because the recorder drops such an entry. A resolved result requires a newer descendant of the source head. Report new blockers and advice separately. Set policy to defects-only-v1.
       Read the latest applicable $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs when present; failed checks remain open even when blockers is empty. A fix's post-fix checks do not run before this review: they run after it when it approves (or at once for a fix in the last allowed round), so none may exist yet for the previous fix. A passing post-fix result is full checks for its committed fix, and the final gate reuses it when that clean commit, the check contract, release and runtime still match. When the project's check tiers name an `afterFix` tier, the post-fix check runs that tier in place of the whole suite (the quick tier and the tests changed since the run's last whole-suite pass), the final gate accepts its passing result for the final commit, and the whole suite is then owed to the lane check, which runs it on the integrated head before anything lands (checks.json marks such entries `wholeSuiteOwed`): a fix is then covered by those tests and its closest checks, so judge how far an unchecked fix reaches by that.
 
@@ -1021,6 +1033,8 @@ nodes:
 
       Read `$ARTIFACTS_DIR/findings-ledger.json` when it exists: it lists every finding of this run's review rounds with its state now. Do not undo the repair of a finding it shows resolved in order to satisfy a new one. When a finding asks for the opposite of a repair an earlier round asked for, change no code for it and decline it with that reason, naming both ids, so that the coordinator decides instead of another round.
 
+      If a criterion or Definition of Done item asks for a record in Implementation Notes, write it all, no secret, to `$ARTIFACTS_DIR/task-record.md`; hb notes it as the builder's statement, never a decision.
+
       Time rule: a time or speed finding never justifies removing or weakening an assertion or a case; make the test faster instead, for example by building its fixture once and sharing it across its cases. Before you change a test, read the latest file in `$ARTIFACTS_DIR/reviews/`.
 
       Repair to the lean-code and engineering rules below: the smallest change that fixes the finding, keeping validation and error handling.
@@ -1125,7 +1139,7 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/harness/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final 15
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.174 882b93763dfb50ff1b6cdaed292dbc0f9dcc3bfba95d98f732bcbbd2381e2e11
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.177 90c7fb771abe24b79f5055a6ec9b1a57b07c222d9473aaf3986762df46f16009
       node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse

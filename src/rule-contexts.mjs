@@ -18,11 +18,28 @@ const cell = (state, reason, without) => ({ state, reason, ...(without && { with
 // The entries of a `plugins:` value in inline or block form: quoted or bare scalars, with comments and list dashes dropped.
 const pluginEntries = (text) => [...text.replace(/^\s*plugins:/, '').matchAll(/"([^"\n]*)"|'([^'\n]*)'|(?<!\S)#[^\n]*|(?<!\S)-(?!\S)|([^\s,[\]"']+)/g)].map((m) => m[1] ?? m[2] ?? m[3]).filter((e) => e !== undefined);
 
+// The line numbers of a workflow file that are YAML comments (DH-936): `#` first on the line, outside a block scalar's content
+// (every line indented deeper than the `key: |` or `key: >` line above it, where a `#` line is prompt text), and not a
+// `#hb-claude ` line, which parseNodes reads as a Claude-only key.
+// shortcut: a `#` line inside a multi-line quoted scalar reads as a comment; the shipped workflows use block scalars.
+function commentLines(lines) {
+  const comments = new Set();
+  let scalar = null; // the indent of the key line whose block scalar is open
+  lines.forEach((l, i) => {
+    const indent = l.search(/\S/);
+    if (indent < 0 || (scalar !== null && indent > scalar)) return;
+    scalar = /^\s*(?:#hb-claude )?[\w-]+:[ \t]+[|>][-+\d]*\s*(?:#[^\n]*)?$/.test(l) ? indent : null;
+    if (l[indent] === '#' && !l.startsWith('#hb-claude ', indent)) comments.add(i);
+  });
+  return comments;
+}
+
 // The AI nodes of one installed workflow file, with what the rules need of each: its provider (its own line, else the
 // file's), the entries of its own `plugins:` list, whether it carries the policy or Ponytail's rules in its text, and the
 // node it resumes.
 function aiNodes(workflow, text) {
   const { lines, nodes, owner } = parseNodes(text);
+  const comments = commentLines(lines);
   const fileProvider = /^provider:[ \t]*["']?([\w-]+)/m.exec(text)?.[1] ?? null;
   // The lines of a key, up to the next key of the node: its value and any block under it.
   const span = (node, name) => {
@@ -46,7 +63,7 @@ function aiNodes(workflow, text) {
       // Archon ignores `systemPrompt` on a loop node, which reads .shared/policy.md instead (docs/evidence.md). The implement and
       // fix prompts carry the node core as text, which ends in a closing line holding NODE_CORE_MARK (DH-776).
       // shortcut: a base policy without a `## Further rules` line has no closing line, so its whole text inlined in a prompt is not recognised; its build warns, and a base pin with the line fixes it.
-      policy: (Boolean(prompt) && !node.loop) || own.some(({ l, i }) => !(prompt && i >= prompt.from && i < prompt.to) && (l.includes('.shared/policy.md') || l.includes(NODE_CORE_MARK))),
+      policy: (Boolean(prompt) && !node.loop) || own.some(({ l, i }) => !comments.has(i) && !(prompt && i >= prompt.from && i < prompt.to) && (l.includes('.shared/policy.md') || l.includes(NODE_CORE_MARK))),
       ponytail: rules,
     };
   });

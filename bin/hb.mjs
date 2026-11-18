@@ -572,6 +572,7 @@ function retire(r) {
 // DH-897: what the record says beside its verdict, only when it has it: a groom Archon failed for a refused proposal that a later round repaired
 // is recorded passed, and these keys show Archon's own status and the refused rounds.
 const recordNotes = (r) => ({ ...(r.outcome && { outcome: r.outcome }), ...(r.archonStatus && { archonStatus: r.archonStatus }), ...(r.refusals && { refusals: r.refusals }) });
+const taskRecordFailure = (r) => { if (r.taskRecord?.error) console.error(`task record: failed: ${r.taskRecord.error}`); };
 const READ_ONLY = (run) => `recorded verdict shown as it stands; nothing was checked or written (the worktree was given back after the pass); verify it again with: hb run --check ${run} --reverify --as <you>`;
 // After a groom: the check that shows it again (read-only only once its worktree is gone), and where its proposal and split drafts are (the final round's folder in the run's artifacts).
 function groomNext(r, actor) {
@@ -912,9 +913,11 @@ const commands = {
         ...(r.spend !== undefined && { spend: r.spend && { usd: r.spend.usd, tokens: r.spend.tokens } }),
         stopped: r.stopped, recorded: r.recorded, retrospective: r.retrospective ? { line: r.retrospective.line, findings: r.retrospective.findings, filed: r.retrospective.filed, alreadyOpen: r.retrospective.alreadyOpen, upstream: r.retrospective.upstream } : null,
         suggestions: r.suggestions ?? null,
+        taskRecord: r.taskRecord ?? null,
         ...(r.proposal && { proposal: { text: r.proposal.bytes.toString('utf8'), digest: r.proposal.digest, ...(r.proposal.by && { by: r.proposal.by }) } }),
         actionable: { blockers, next_action, references } };
       show(summary);
+      taskRecordFailure(r);
       if (stopNotice(r)) console.error(stopNotice(r));
       if (r.readOnly) return console.error(READ_ONLY(r.run));
       if (r.verdict !== 'running' && r.tokens) {
@@ -946,6 +949,8 @@ const commands = {
       retrospective: r.retrospective ? { line: r.retrospective.line, findings: r.retrospective.findings, filed: r.retrospective.filed, alreadyOpen: r.retrospective.alreadyOpen, upstream: r.retrospective.upstream } : null,
       // What the run's steps suggested; its failure never changes the exit code either.
       suggestions: r.suggestions ?? null,
+      // The build's record noted on the run's task; a failed note never changes the exit code either.
+      taskRecord: r.taskRecord ?? null,
     };
     if (r.spend?.unmetered.length) console.error(`unmetered steps: ${r.spend.unmetered.join(', ')}`);
     // A collection failure goes to stderr; a line goes to stdout, unless stdout already carries the proposal bytes.
@@ -973,6 +978,7 @@ const commands = {
       return;
     }
     show(summary);
+    taskRecordFailure(r);
     if (stopNotice(r)) console.error(stopNotice(r));
     if (r.readOnly) { console.error(READ_ONLY(r.run)); return groomNext(r, actor); }
     suggestionsTo((line) => console.log(line));

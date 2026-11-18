@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { git, readJson, sha256, treeHash, userHome, walk, writeJsonAtomic } from './util.mjs';
+import { git, readJson, sha256, storeDir, treeHash, walk, writeJsonAtomic } from './util.mjs';
 
 export const builderRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -65,7 +65,7 @@ export function builderIdentity() {
   const files = listed(SOURCE);
   const stamp = sha256(`${headOf(builderRoot)}\n${files.map((f) => { const s = fs.statSync(path.join(builderRoot, f)); return `${f} ${s.size} ${s.mtimeMs}`; }).join('\n')}`);
   if (memo?.stamp === stamp) return memo.identity;
-  const file = path.join(userHome(), '.dev-harness', 'identity-cache.json');
+  const file = path.join(storeDir(), 'identity-cache.json');
   let cache = {};
   try { cache = readJson(file, {}); } catch { cache = {}; }
   const hit = cache[builderRoot];

@@ -12,7 +12,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { HARNESS_GITIGNORE } from '../src/util.mjs';
 import { stateName, stateRel } from '../src/names.mjs';
 import {
-  DEEPSEEK_MODEL, FINDINGS, HISTORY_FILE, PROBES, ProbeRefusal, appendHistory, createContext, finding, historyFile,
+  DEEPSEEK_MODEL, FINDINGS, HISTORY_FILE, PROBES, ProbeRefusal, appendHistory, createContext, createScratchProject, finding, historyFile,
   lastByService, lastSuccessful, monthSpend, printRecord, probeExit, probeReminder, probeStatus, readHistory, registry,
   runProbe, runProbes, selectProbes,
 } from '../src/probe.mjs';
@@ -33,6 +33,17 @@ const line = (over = {}) => ({
   detail: '1 check(s) unchanged', requests: 0, ...over,
 });
 const fakeProbe = (run, over = {}) => ({ id: 'probe-fake', service: 'archon', paid: false, findings: ['F-ARCHON-1'], run, ...over });
+
+test('paid-probe scratch state stays outside the selected store', () => {
+  const home = project('scratch-home');
+  const store = path.join(home, '.hornbook');
+  fs.mkdirSync(store);
+  const scratch = createScratchProject('deepseek-groom', { home, root: TEST_TMP });
+  assert.ok(fs.statSync(scratch).isDirectory());
+  assert.ok(!scratch.startsWith(store + path.sep));
+  assert.throws(() => createScratchProject('deepseek-groom', { home, root: store }), /overlap/);
+  assert.deepEqual(fs.readdirSync(store), []);
+});
 const fakeContext = (dir, lines = []) => ({ project: dir, now: fixedNow, print: (l) => lines.push(l) });
 
 // One docs/findings.md row: Finding|Service|Version|Evidence|Probes|Expected observation|What a change means.

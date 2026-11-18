@@ -22,7 +22,7 @@ import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAn
 import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
 import { listLine, plan as decisionPlan, readDecisions } from './lib/decisions.mjs';
 import { DEFAULT_HALF_LIFE_DAYS, LOG_FILE, LOG_STATUSES, flagged, isDay, nextId, optionKey, replay, utcDay, validHalfLife, weight } from './lib/optimisation.mjs';
-import { lockName, manifestName, showState, stateName, statePath, stateRel } from './lib/names.mjs';
+import { assertStoreSeparate, lockName, manifestName, showState, stateName, statePath, stateRel } from './lib/names.mjs';
 import { stoppedContinuation } from './lib/continuation.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
@@ -3770,6 +3770,7 @@ function prepare(args, sync) {
   if (!cmd || !commands[cmd]) { out('stdout', `${HELP}\n`); call.status = cmd ? 1 : 0; return null; }
   if (sync && cmd === 'groom') throw new Error('groom loads project rule modules, so it runs only through run(), not runSync()');
   // A project holding both names of its settings or pin file is refused before any command runs.
+  assertStoreSeparate(call.project, call.env.HB_HOME ?? os.homedir());
   manifestName(call.project); lockName(call.project); stateName(call.project);
   fetchWindow(call.env);
   return () => commands[cmd](opts);

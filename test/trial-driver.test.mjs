@@ -518,7 +518,7 @@ import { createHash } from 'node:crypto';
     process.stdout.write(JSON.stringify(result));
   `;
   const output = path.join(inputs, 'evidence');
-  const result = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script, project, inputs, source], { cwd: source, env: { PATH: process.env.PATH }, encoding: 'utf8', windowsHide: true }));
+  const result = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script, project, inputs, source], { cwd: source, env: { PATH: process.env.PATH, HB_HOME: path.join(inputs, 'home') }, encoding: 'utf8', windowsHide: true }));
   const row = result.rows[0];
   assert.equal(row.complete, true, JSON.stringify(row.reasons));
   assert.equal(row.parent_changed, false);

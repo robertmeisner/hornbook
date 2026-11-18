@@ -3,13 +3,15 @@
 // a probe that cannot answer is an error or a refusal and exits 1. Every service, process, clock and balance call goes
 // through the context, so tests run offline with stub services.
 import fs from 'node:fs';
+import os from 'node:os';
+import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { activeRelease, archonBin, runWorkflow, workflowSteps } from './archon.mjs';
 import { callJev, MAX_REQUEST_CHARS, requestSize } from '../components/backlog/lib/jev.mjs';
 import { parseNodes } from './models.mjs';
-import { lockPath, manifestPath, statePath } from './names.mjs';
-import { copyTree, exists, readJson, userHome, writeJson } from './util.mjs';
+import { assertStoreSeparate, lockPath, manifestPath, statePath } from './names.mjs';
+import { copyTree, exists, readJson, storeDir, userHome, writeJson } from './util.mjs';
 
 export const HISTORY_FILE = 'probe-history.jsonl';
 export const DEEPSEEK_MODEL = 'deepseek-flash';
@@ -342,15 +344,23 @@ function firstLines(text, n = 1) {
   return String(text ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, n).join(' | ');
 }
 
+export function createScratchProject(probeId, { home, root = os.tmpdir() }) {
+  const dir = path.join(root, `hb-probe-${randomBytes(12).toString('hex')}`, probeId, 'project');
+  assertStoreSeparate(dir, home);
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
 export function createContext(project, options = {}) {
   const env = options.env ?? process.env;
   const now = options.now ?? (() => new Date());
   const print = options.print ?? ((line) => console.log(line));
-  const root = options.probeRoot ?? env.HB_PROBE_ROOT ?? path.join(userHome(env), '.dev-harness', 'probe');
+  const root = options.probeRoot ?? env.HB_PROBE_ROOT ?? path.join(storeDir(env), 'probe');
   const runDir = options.runDir ?? path.join(root, stampOf(now()));
   const fixtures = options.fixtureRoot ?? fixtureRoot(project);
   const overrides = options.services ?? {};
   const work = (probeId, name = '') => {
+    assertStoreSeparate(project, userHome(env));
     const dir = path.join(runDir, probeId, name);
     fs.mkdirSync(dir, { recursive: true });
     return dir;
@@ -429,8 +439,7 @@ export function createContext(project, options = {}) {
     return res.stdout;
   };
   const scratch = async (probe) => {
-    const dir = path.join(work(probe.id), 'project');
-    fs.mkdirSync(dir, { recursive: true });
+    const dir = createScratchProject(probe.id, { home: userHome(env) });
     fs.writeFileSync(path.join(dir, 'README.md'), `# ${probe.id}\n\nA disposable project for hb probe.\n`);
     gitRepo(dir);
     hb(dir, ['init', '--local-remote']);

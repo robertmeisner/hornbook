@@ -1,7 +1,8 @@
-# Owner profile (DH-933, 2026-11-18): OpenAI through the API via Pi; Terra 6.1 builds, Sol 6.2 reviews (the review steps of mix).
-default: pi/openai/gpt-6.1-terra
-harness-task.review: pi/openai/gpt-6.2-sol xhigh
-harness-groom.grill-risk: pi/openai/gpt-6.2-sol xhigh
-harness-groom.grill-structure: pi/openai/gpt-6.2-sol xhigh
-harness-adjudicate.propose: pi/openai/gpt-6.2-sol xhigh
-harness-recheck.review: pi/openai/gpt-6.2-sol xhigh
+# Owner profile (2026-11-18, human:robert: "next workflows run on work-claude profile"): workflow steps back on Claude
+# through the work-claude config (CLAUDE_CONFIG_DIR=/home/user/.claude-work); Sonnet builds, Opus reviews and grills (as DH-877).
+default: claude/sonnet xhigh
+harness-task.review: claude/opus xhigh
+harness-groom.grill-risk: claude/opus xhigh
+harness-groom.grill-structure: claude/opus xhigh
+harness-adjudicate.propose: claude/opus xhigh
+harness-recheck.review: claude/opus xhigh

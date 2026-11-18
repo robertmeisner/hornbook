@@ -69,6 +69,9 @@ const holds = (project, sha, doomed) => {
     return !symref && (ref.startsWith('refs/tags/') || (ref.startsWith('refs/heads/') ? !doomed.has(ref.slice('refs/heads/'.length)) : ref.startsWith('refs/remotes/') && !ref.startsWith('refs/remotes/origin/')));
   });
 };
+// Whether git proves the object is not in the repository: `git cat-file -e` ends with status 1 and nothing on stderr for an
+// absent object. Any other result (a git error, or a warning such as an object folder git could not read) proves nothing.
+const absent = (project, sha) => { const r = git(project, 'cat-file', '-e', sha); return r.status === 1 && !r.stderr.trim(); };
 // The local hb/ branches the plan deletes (those with no keep reason); the plan and the re-read before each origin step both use this set.
 const doomedBranches = ({ localBranches = [] }) => new Set(localBranches.filter((b) => !b.keep).map((b) => b.name));
 const sizeOf = (dir) => {
@@ -169,14 +172,23 @@ export function readOrigin(project, doomed = new Set()) {
     if (!r.ok) throw Object.assign(new Error(`cannot read origin ${url}: ${tail(r)}`), { why: tail(r) });
     const refs = r.stdout.split('\n').filter(Boolean).map((l) => l.split('\t'));
     heads = refs.filter(([, ref]) => ref.startsWith('refs/heads/')).map(([sha, ref]) => ({ sha, name: ref.slice('refs/heads/'.length) }));
-    // An annotated tag is listed twice: by its tag object, and by the commit under `^{}`, which is skipped.
-    tags = refs.filter(([, ref]) => ref.startsWith('refs/tags/') && !ref.endsWith('^{}')).map(([sha, ref]) => ({ sha, name: ref.slice('refs/tags/'.length) }));
+    // An annotated tag is listed twice: by its tag object, and by the commit under `^{}`, which only marks the tag as annotated.
+    const peeled = new Set(refs.filter(([, ref]) => ref.startsWith('refs/tags/') && ref.endsWith('^{}')).map(([, ref]) => ref.slice('refs/tags/'.length, -3)));
+    tags = refs.filter(([, ref]) => ref.startsWith('refs/tags/') && !ref.endsWith('^{}')).map(([sha, ref]) => { const name = ref.slice('refs/tags/'.length); return { sha, name, annotated: peeled.has(name) }; });
   }
   const branches = heads.filter((h) => h.name.startsWith('hb/')).map((h) => ({ ...h, held: holds(project, h.sha, doomed) }));
   // The only content deleting the remote's folder could lose: a branch or tag of the person's own that this repository lacks.
   const lackedBranches = own ? heads.filter((h) => !h.name.startsWith('hb/') && !holds(project, h.sha, doomed)).map((h) => h.name) : [];
-  const lackedTags = own ? tags.filter((t) => !holds(project, t.sha, doomed)).map((t) => `tag ${t.name}`) : [];
+  // An annotated tag whose tag object git proves absent is lacked as an object, whatever its commit does; every other lacked tag,
+  // a lightweight one, an annotated one whose commit is not held and a git error included, is lacked as a commit.
+  const lacked = own ? tags.filter((t) => !holds(project, t.sha, doomed)).map((t) => ({ ...t, object: t.annotated && absent(project, t.sha) })) : [];
+  const lackedTags = lacked.filter((t) => !t.object).map((t) => `tag ${t.name}`);
+  const lackedObjects = lacked.filter((t) => t.object).map((t) => `annotated tag ${t.name}`);
   const lacking = [lackedBranches.length ? `${lackedBranches.join(', ')} outside hb/` : '', lackedTags.join(', ')].filter(Boolean);
+  const stay = [
+    lacking.length ? `the remote holds ${lacking.join(' and ')}, and this project's repository lacks ${lackedTags.length && lackedBranches.length + lackedTags.length > 1 ? 'those commits' : 'that commit'}` : '',
+    lackedObjects.length ? `the remote holds ${lackedObjects.join(', ')}, and this project's repository lacks ${lackedObjects.length > 1 ? 'those tag objects' : 'that tag object'}` : '',
+  ].filter(Boolean).join('; ');
   return {
     url, own, branches,
     reason: url === null ? 'the project has no origin remote'
@@ -185,7 +197,7 @@ export function readOrigin(project, doomed = new Set()) {
           : !isPath(url) ? `origin ${url} is a URL, not a folder`
             : `origin ${folder} is not ${derived}, the folder hb init --local-remote makes for this project`,
     folder: present ? folder : null,
-    stay: lacking.length ? `the remote holds ${lacking.join(' and ')}, and this project's repository lacks ${lackedTags.length && lackedBranches.length + lackedTags.length > 1 ? 'those commits' : 'that commit'}` : null,
+    stay: stay || null,
   };
 }
 

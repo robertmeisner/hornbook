@@ -59,6 +59,7 @@ test('the builder ships seven model sets, each with one comment line', () => {
   assert.deepEqual(modelSets(), ['claude-only', 'deepseek-only', 'mix', 'openai-only', 'sonnet-only', 'terra-haiku', 'terra-sol-api']);
   assert.deepEqual(body('sonnet-only'), ['default: claude/sonnet high']);
   for (const name of modelSets()) assert.match(read(path.join(SETS_DIR, `${name}.yaml`)), /^# [^\n]+\n[^#]/, name);
+  assert.equal(read(path.join(SETS_DIR, 'terra-sol-api.yaml')).split('\n').filter((line) => line.startsWith('#')).length, 1);
   assert.deepEqual(body('claude-only'), ['default: claude/opus']);
   assert.deepEqual(body('openai-only'), ['default: codex/gpt-6.1-sol']);
   assert.deepEqual(body('deepseek-only'), ['default: claude/deepseek-flash']);
@@ -164,6 +165,8 @@ test('terra-sol-api builds shipped workflows like an independent file and record
 test('doctor models line lists terra-sol-api', () => {
   const dir = path.join(TEST_TMP, 'doctor-set');
   writeJson(path.join(dir, 'harness.json'), { name: 'fixture', version: '1.0.0', archon: { provider: 'claude' } });
+  writeJson(path.join(dir, '.harness/active.json'), { release: 'fixture-1.0.0' });
+  writeJson(path.join(dir, '.harness/releases/fixture-1.0.0/release.json'), { id: 'fixture-1.0.0', components: {}, plugins: [], skills: {}, tools: {}, agents: ['claude'], archon: { provider: 'claude' } });
   const probe = { onPath: () => true, cli: () => ({ state: 'same' }), auth: () => ({ claude: true, codex: true }), plugins: () => [], codexTrusted: () => true, claudeHook: () => null, local: () => ({ entries: [], skipped: [] }), toolInstalled: () => true, jevLauncher: () => null };
   const external = { spend: () => ({ usd: 0, tokens: 0, runs: 0, dayUsd: 0, dayTokens: 0 }), projects: () => [] };
   const report = doctor(dir, { probe, external, env: { ...process.env, HB_HOME: HOME, HB_JEV_LAUNCHER: '', DEEPSEEK_API_KEY: '', OPENAI_API_KEY: '' } });

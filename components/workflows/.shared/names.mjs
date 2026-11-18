@@ -14,6 +14,16 @@ export const RELEASE_LOCK = 'harness.lock.json';
 
 const has = (dir, f) => fs.existsSync(path.join(dir, f));
 
+// A broken link is still a selected store: let its consumer report the error instead of falling back.
+const storeExists = (file) => {
+  try { fs.lstatSync(file); return true; } catch (e) { if (e.code === 'ENOENT') return false; throw e; }
+};
+export function storePath(home) {
+  const current = path.join(home, '.hornbook');
+  const old = path.join(home, '.dev-harness');
+  return storeExists(current) || !storeExists(old) ? current : old;
+}
+
 // The name a project uses for `kind`: the new name when present, the old one when only it exists, else the new name.
 // A pin file not written yet follows the settings file, so a project with the old settings file never gets a second
 // naming beside it. Both of a pair present is refused, because two files would disagree about one project. Nothing is
@@ -28,6 +38,64 @@ function nameIn(dir, kind) {
 // The folder that holds the project's release, run records and scripts, as a bare name: .hornbook, or .harness when only that exists.
 export const stateName = (dir) => nameIn(dir, 'state');
 export const statePath = (dir, ...rel) => path.join(dir, stateName(dir), ...rel);
+
+// Resolve links before their '..' components, including links whose targets do not exist yet.
+function prospectiveRealpath(file) {
+  try { return fs.realpathSync.native(file); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  const absolute = path.resolve(file), root = path.parse(absolute).root;
+  const parts = (value) => value.split(process.platform === 'win32' ? /[\\/]+/ : /\/+/).filter(Boolean);
+  let dir = root, pending = parts(absolute.slice(root.length)), links = 0;
+  while (pending.length) {
+    const part = pending.shift();
+    if (part === '.') continue;
+    if (part === '..') { dir = path.dirname(dir); continue; }
+    const next = path.join(dir, part);
+    let stat;
+    try { stat = fs.lstatSync(next); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    if (!stat?.isSymbolicLink()) { dir = next; continue; }
+    if (++links > 40) throw new Error(`too many links resolving ${file}`);
+    const target = fs.readlinkSync(next);
+    if (path.isAbsolute(target)) dir = path.parse(target).root;
+    pending = [...parts(path.isAbsolute(target) ? target.slice(path.parse(target).root.length) : target), ...pending];
+  }
+  return dir;
+}
+const within = (child, parent) => {
+  const rel = path.relative(parent, child);
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+};
+export function assertStoreSeparate(project, home, { inspectStore = false } = {}) {
+  const selected = statePath(project), store = storePath(home);
+  // A new store can create the current state name beside an existing legacy state folder.
+  const pairs = [[store, selected], [store, path.join(project, '.hornbook')], [path.join(home, '.hornbook'), selected]];
+  const legacy = path.join(project, '.harness');
+  if (storeExists(legacy)) pairs.push([store, legacy], [path.join(home, '.hornbook'), legacy]);
+  for (const [storeFile, stateFile] of pairs) {
+    const resolved = prospectiveRealpath(storeFile), state = prospectiveRealpath(stateFile);
+    if (within(state, resolved) || within(resolved, state)) {
+      const error = new Error(`user store ${storeFile} and project state ${stateFile} overlap; use a separate HB_HOME or project`);
+      error.code = 'HB_STORE_OVERLAP';
+      throw error;
+    }
+  }
+  if (inspectStore && storeExists(store)) {
+    const state = prospectiveRealpath(selected), seen = new Set();
+    const scan = (file) => {
+      const real = prospectiveRealpath(file);
+      if (within(real, state) || within(state, real)) {
+        const error = new Error(`user store ${file} and project state ${selected} overlap; use a separate HB_HOME or project`);
+        error.code = 'HB_STORE_OVERLAP';
+        throw error;
+      }
+      if (seen.has(real)) return;
+      seen.add(real);
+      let stat;
+      try { stat = fs.statSync(file); } catch (e) { if (e.code === 'ENOENT') return; throw e; }
+      if (stat.isDirectory()) for (const entry of fs.readdirSync(file)) scan(path.join(file, entry));
+    };
+    scan(store);
+  }
+}
 // The same under the project, as a slash path for a git argument or a message; `rel` is a path under the folder.
 export const stateRel = (dir, rel) => (rel ? `${stateName(dir)}/${rel}` : stateName(dir));
 // Both folder names, the new one first, for a git ref or a history that can hold either.

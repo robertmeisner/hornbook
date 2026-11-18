@@ -248,7 +248,8 @@ const HOLDERS = [
   ['a remote-tracking ref of another remote', true, (p, c) => git(p, 'update-ref', 'refs/remotes/other/main', c)],
   ['hb/backlog', true, (p, c) => git(p, 'branch', 'hb/backlog', c)],
   ['a local hb/ branch checked out where it stays', true, (p, c) => git(p, 'checkout', '-q', '-b', 'hb/work', c)],
-  ['an unreferenced commit', false, () => {}],
+  // The push left origin's remote-tracking refs for its two branches in the project; drop them (the remote keeps its refs) so no ref reaches the commit.
+  ['an unreferenced commit', false, (p, c) => git(p, 'for-each-ref', '--contains', c, '--format=%(refname)').split('\n').filter(Boolean).forEach((ref) => git(p, 'update-ref', '-d', ref))],
   ['refs/remotes/origin/', false, (p, c) => git(p, 'update-ref', 'refs/remotes/origin/elsewhere', c)],
   ['a local hb/ branch that --yes deletes', false, (p, c) => git(p, 'branch', 'hb/gone', c)],
   ['refs/hb/integrate/x', false, (p, c) => git(p, 'update-ref', 'refs/hb/integrate/x', c)],
@@ -271,6 +272,10 @@ test('a commit counts as held for an hb/ branch, a branch outside hb/ and a tag 
   });
   // Checking out a branch moves HEAD, so each holder is set up after the commits are made.
   HOLDERS.forEach(([, , hold], i) => hold?.(p, commits[i]));
+  // DH-956: the unreferenced row is what it says: the project has the commit, and no ref of the project reaches it.
+  const loose = commits[HOLDERS.findIndex(([name]) => name === 'an unreferenced commit')];
+  git(p, 'cat-file', '-e', loose);
+  assert.equal(git(p, 'for-each-ref', '--contains', loose), '', 'no ref of the project contains the unreferenced commit');
   const first = plan(p);
   const held = HOLDERS.map(([name, want], i) => [name, first.branches.find((b) => b.name === `hb/${id(i)}`).held, want]);
   assert.deepEqual(held.map(([name, got]) => [name, got]), held.map(([name, , want]) => [name, want]));

@@ -41,7 +41,10 @@ child.on('error', (e) => { reason ||= e.message; });
 readline.createInterface({ input: child.stdout }).on('line', (line) => {
   if (line !== 'prepare: ok' || checked) return;
   checked = true;
-  const r = spawnSync('git', ['symbolic-ref', '-q', '--no-recurse', ref], { cwd: project, encoding: 'utf8', windowsHide: true });
+  // Keep trace output out of stderr so a real ref-read error still aborts the transaction.
+  const env = { ...process.env, GIT_TRACE2: '0', GIT_TRACE2_EVENT: '0', GIT_TRACE2_PERF: '0' };
+  for (const key of Object.keys(env)) if (key.startsWith('GIT_TRACE')) env[key] = '0';
+  const r = spawnSync('git', ['symbolic-ref', '-q', '--no-recurse', ref], { cwd: project, env, encoding: 'utf8', windowsHide: true });
   if (r.status === 0) reason = 'symbolic ref; not removed';
   else if (r.status !== 1 || r.stderr) reason = 'cannot read ref: ' + (r.error?.message || r.stderr?.trim() || 'git failed');
   child.stdin.end(reason ? 'abort\\n' : 'commit\\n');

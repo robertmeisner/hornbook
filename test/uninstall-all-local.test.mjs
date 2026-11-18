@@ -226,7 +226,28 @@ test('a direct branch changed to a symbolic ref after planning is kept', () => {
   assert.equal(git(p, 'rev-parse', '--verify', 'refs/heads/feature'), sha);
 });
 
-for (const mode of ['before-lock', 'while-locked']) test(`symbolic-ref rewrite ${mode} cannot break branch deletion safety`, () => {
+test('--all --yes deletes direct hb/ branches with Git tracing enabled', () => {
+  const root = folder('traced-hb');
+  const p = path.join(root, 'proj');
+  repo(p);
+  git(p, 'branch', 'hb/direct', 'main');
+  git(p, 'branch', 'feature', 'main');
+  git(p, 'symbolic-ref', 'refs/heads/hb/alias', 'refs/heads/feature');
+  const sha = git(p, 'rev-parse', 'refs/heads/feature');
+  writeJson(statePath(p, 'active.json'), { release: 'test' });
+  writeJson(statePath(p, 'releases/test/release.json'), { id: 'test', tools: { archon: { version: 'test', bin: { [`${process.platform}-${process.arch}`]: EXE } } } });
+  writeJson(path.join(root, 'runs.json'), { runs: [], total: 0, scopeFallback: false });
+  writeJson(path.join(root, 'projects.json'), { projects: [] });
+  const result = hb({ root, p }, { yes: true, env: { GIT_TRACE: '1', GIT_TRACE_SETUP: '1', GIT_TRACE2: '1' } });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.match(clean(result.stdout), /^deleted local branch hb\/direct$/m);
+  assert.match(clean(result.stdout), /^kept branch hb\/alias: symbolic ref; not removed$/m);
+  assert.deepEqual(branches(p), ['feature', 'hb/alias', 'main']);
+  assert.equal(git(p, 'symbolic-ref', 'refs/heads/hb/alias'), 'refs/heads/feature');
+  assert.equal(git(p, 'rev-parse', 'refs/heads/feature'), sha);
+});
+
+for (const mode of ['before-lock', 'while-locked', 'read-error']) test(`symbolic-ref ${mode} cannot break branch deletion safety`, () => {
   const root = folder('racing-symbolic-hb');
   const p = path.join(root, 'proj');
   repo(p);
@@ -244,6 +265,11 @@ for (const mode of ['before-lock', 'while-locked']) test(`symbolic-ref rewrite $
 if (path.basename(process.execPath).toLowerCase() === ${JSON.stringify(name)}) {
   const args = [path.basename(process.argv[1]), ...process.argv.slice(2)], real = process.env.REAL_GIT;
   if (!fs.existsSync(process.env.RACE_MARKER) && (process.env.RACE_MODE === 'before-lock' ? args[0] === 'update-ref' : args[0] === 'symbolic-ref' && args[1] === '-q')) {
+    if (process.env.RACE_MODE === 'read-error') {
+      fs.writeFileSync(process.env.RACE_MARKER, 'read-error');
+      process.stderr.write('fatal: cannot read ref\\n');
+      process.exit(1);
+    }
     const race = cp.spawnSync(real, ['symbolic-ref', 'refs/heads/hb/alias', 'refs/heads/feature'], { encoding: 'utf8', windowsHide: true });
     fs.writeFileSync(process.env.RACE_MARKER, String(race.status));
   }
@@ -253,7 +279,7 @@ if (path.basename(process.execPath).toLowerCase() === ${JSON.stringify(name)}) {
 `);
   const marker = path.join(root, 'raced');
   const result = hb({ root, p }, { yes: true, env: {
-    PATH: `${bin}${path.delimiter}${process.env.PATH}`, REAL_GIT: realGit, RACE_MARKER: marker, RACE_MODE: mode,
+    PATH: `${bin}${path.delimiter}${process.env.PATH}`, REAL_GIT: realGit, RACE_MARKER: marker, RACE_MODE: mode, GIT_TRACE: '1',
     NODE_OPTIONS: `--require="${SHIM.replaceAll('\\', '/')}" --require="${shim.replaceAll('\\', '/')}"`,
   } });
   assert.equal(result.status, 0, result.stderr + result.stdout);
@@ -262,9 +288,13 @@ if (path.basename(process.execPath).toLowerCase() === ${JSON.stringify(name)}) {
     assert.equal(fs.readFileSync(marker, 'utf8'), '0');
     assert.match(clean(result.stdout), /^kept branch hb\/alias: symbolic ref; not removed$/m);
     assert.equal(git(p, 'symbolic-ref', 'refs/heads/hb/alias'), 'refs/heads/feature');
-  } else {
+  } else if (mode === 'while-locked') {
     assert.notEqual(fs.readFileSync(marker, 'utf8'), '0', 'Git refuses the rewrite while the deletion holds the ref lock');
     assert.match(clean(result.stdout), /^deleted local branch hb\/alias$/m);
+  } else {
+    assert.equal(fs.readFileSync(marker, 'utf8'), 'read-error');
+    assert.match(clean(result.stdout), /^kept branch hb\/alias: cannot read ref: fatal: cannot read ref$/m);
+    assert.equal(git(p, 'rev-parse', 'refs/heads/hb/alias'), sha);
   }
   assert.equal(git(p, 'rev-parse', 'refs/heads/feature'), sha);
 });

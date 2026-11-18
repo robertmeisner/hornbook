@@ -4,10 +4,11 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { applySetup, setupLines } from './apply.mjs';
 import { observeUi, uiLine } from './archon.mjs';
-import { buildRelease, builderIdentity, builderRoot, lockProject } from './build.mjs';
+import { buildRelease, builderIdentity, lockProject } from './build.mjs';
+import { checkSourcePayload, ownCheckout, refuseShared, releaseFailure, restoreReleaseFiles, saveReleaseFiles, sourceAgrees } from './source-release.mjs';
 import { releaseOrder } from './changes.mjs';
 import { readProjectManifest } from './manifest.mjs';
-import { lockName, manifestName, stateRel } from './names.mjs';
+import { statePath } from './names.mjs';
 import { install, readActive, releasePath } from './project.mjs';
 import { exists, git, readJson } from './util.mjs';
 import { validateRelease } from './validate.mjs';
@@ -66,10 +67,12 @@ async function checkLedger(project, active, candidate) {
 // previous release stays one `hb rollback` away.
 export async function upgrade(project, { only = [], bump = 'minor', activateNow = true, validate = validateRelease, locked = false, health, ignoreUnreadableRuns } = {}) {
   if (locked && only.length) throw new Error('--locked cannot be combined with component updates');
+  refuseShared(project, 'upgrade', [...only, ...(bump ? ['--bump', bump] : []), ...(locked ? ['--locked'] : []), ...(!activateNow ? ['--no-activate'] : [])]);
   const active = readActive(project);
-  const own = fs.realpathSync(project) === fs.realpathSync(builderRoot) && readProjectManifest(project).name === 'hornbook';
-  const saved = Object.fromEntries([manifestName(project), lockName(project), stateRel(project, '.gitignore'), ...(own ? ['package.json', 'package-lock.json'] : [])].map((f) => [f, exists(path.join(project, f)) ? fs.readFileSync(path.join(project, f)) : null]));
-  const restore = () => { for (const [f, data] of Object.entries(saved)) if (data) fs.writeFileSync(path.join(project, f), data); else fs.rmSync(path.join(project, f), { force: true }); };
+  const own = ownCheckout(project);
+  const saved = saveReleaseFiles(project, own);
+  let switched = false, switchedId = null;
+  const restore = (err) => restoreReleaseFiles(project, saved, err);
   try {
     const { diff } = await lockProject(project, { refresh: !locked, only, locked });
     // Up to date means a release built now, under the active version number, would hold exactly the active content.
@@ -84,6 +87,13 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
         if (probe.id === active.release && content === active.content) {
           if (releaseOrder(builderIdentity(), active) === 'newer' || (own && active.builder?.sourceContent && builderIdentity().sourceContent !== active.builder.sourceContent)) why = 'the release content is unchanged; a new release records this hb as its builder. ';
         }
+        if (probe.id === active.release && content === active.content && own) {
+          const version = readProjectManifest(project).version;
+          checkSourcePayload(releasePath(project, active.release), active.release, version);
+          if (!exists(releasePath(project, active.release))) throw new Error(`active release ${active.release} is missing; restore it or build a new release`);
+          checkSourcePayload(statePath(project, 'build', active.release), active.release, version);
+          if (!sourceAgrees(project, version)) why = 'checkout version records differ; preparing a new release. ';
+        }
         if (probe.id === active.release && content === active.content && !why) {
           restore();
           const ui = await observeUi(project, { health });
@@ -95,13 +105,13 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
     const validation = validate(built.dir);
     const failed = validation.results?.filter((r) => !r.ok) ?? [];
     if (!validation.ok) {
-      restore();
+      restore(new Error(`${built.id} failed validation`));
       const ui = await observeUi(project, { health });
       return { release: built.id, lockDiff: diff, activated: false, failed, active: ui.active, pin: ui.pin, ui,
         message: `${built.id} failed validation; nothing was activated, ${active.release ?? 'no release'} stays active, and the original manifest, lock and package metadata are unchanged; the candidate remains built` };
     }
     await checkLedger(project, active, built.dir);
-    const result = install(project, built.dir, { activateNow, ignoreUnreadableRuns });
+    const result = install(project, built.dir, { activateNow, ignoreUnreadableRuns, onSwitch: (id) => { switched = true; switchedId = id; } });
     const builtPin = readJson(path.join(built.dir, 'release.json'), null)?.tools?.archon?.version ?? null;
     const ui = await observeUi(project, { health });
     const out = {
@@ -109,7 +119,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
       active: ui.active ?? (activateNow ? built.id : active.release), pin: ui.pin, ui,
       message: activateNow
         ? `${why ?? ''}${built.id} is active. Review the changes, commit and push them; hb rollback returns to ${active.release ?? 'nothing'}.`
-        : `${why ?? ''}${built.id} is installed but not active; hb activate ${built.id} switches to it.`,
+        : `${why ?? ''}${built.id} is installed but not active; hb activate ${built.id} switches to it (direct activation is outside the source version-record guarantee).`,
     };
     // The files the person still has to save, as hb apply lists them; a folder that is not a Git work tree has none.
     if (activateNow && git(project, 'rev-parse', '--is-inside-work-tree').stdout.trim() === 'true') out.setup = applySetup(project);
@@ -117,8 +127,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
     if (!activateNow) out.planned = { status: 'planned', release: built.id, pin: builtPin, activated: false };
     return out;
   } catch (err) {
-    restore();
-    throw err;
+    releaseFailure(project, saved, switched, switchedId, err);
   }
 }
 

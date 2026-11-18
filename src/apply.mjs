@@ -3,6 +3,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { gone, installTools as installPinnedTools } from './archon.mjs';
 import { buildRelease, releaseId } from './build.mjs';
+import { ownCheckout, refuseShared, releaseFailure, saveReleaseFiles } from './source-release.mjs';
 import { assertCheckoutFree } from '../components/backlog/lib/ledger.mjs';
 import { doctor as inspect } from './doctor.mjs';
 import { initProject, newProjectLimitsLine } from './edit.mjs';
@@ -163,7 +164,20 @@ function noChecks(project) {
   return `no checks were found at the project root; add the command that runs your tests to ${manifestName(project)}, for example "checks": { "test": "<command>" }, then run hb apply again${workspaces ? '. This project has a workspaces field in package.json: hb does not detect the checks of workspace packages, so write the root command that runs them yourself' : ''}`;
 }
 
-export async function applyProject(project, { force, actor, ignoreUnreadableRuns, installTools = installPinnedTools, doctor = inspect, platform = hostPlatform() } = {}) {
+export async function applyProject(project, options = {}) {
+  refuseShared(project, 'apply', [...(options.force ? ['--force'] : []), ...(options.actor ? ['--as', options.actor] : [])]);
+  const own = ownCheckout(project);
+  if (!own) return applyPrepared(project, options);
+  const saved = saveReleaseFiles(project, true);
+  let switched = false, switchedId = null;
+  try {
+    return await applyPrepared(project, { ...options, onSwitch: (id) => { switched = true; switchedId = id; } });
+  } catch (err) {
+    releaseFailure(project, saved, switched, switchedId, err);
+  }
+}
+
+async function applyPrepared(project, { force, actor, ignoreUnreadableRuns, installTools = installPinnedTools, doctor = inspect, platform = hostPlatform(), onSwitch } = {}) {
   // An empty name would reach the ledger's first commit; an agent's write is never put on a person's name instead.
   if ((actor ?? process.env.HB_ACTOR) === '') throw new Error('apply refused, nothing written: the actor is empty (HB_ACTOR is set to nothing); give --as <host>:<name> or unset HB_ACTOR');
   // The ledger's first commit carries a name; without one it would be a person's (the OS user's), so it is asked for,
@@ -200,14 +214,14 @@ export async function applyProject(project, { force, actor, ignoreUnreadableRuns
   const id = releaseId(manifest);
   const leftovers = [statePath(project, 'build', id), statePath(project, 'releases', id)];
   let replaced = null;
-  if (leftovers.some((dir) => exists(dir)) && neverActivated(project, id)) {
+  if (!ownCheckout(project) && leftovers.some((dir) => exists(dir)) && neverActivated(project, id)) {
     for (const dir of leftovers) fs.rmSync(dir, { recursive: true, force: true });
     replaced = id;
   }
   const built = await buildRelease(project);
   // The built release names the tools it pins, disabled ones too (hb tools installs all of them): refused before activation.
   assertPlatform(readJson(path.join(built.dir, 'release.json')).tools ?? {}, platform);
-  const activation = install(project, built.dir, { force, ignoreUnreadableRuns });
+  const activation = install(project, built.dir, { force, ignoreUnreadableRuns, onSwitch });
   const release = readRelease(project, readActive(project).release).release;
   const state = statePath(project, 'providers.json');
   const uiFile = statePath(project, 'ui.json');

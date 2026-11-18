@@ -19,6 +19,7 @@ import { promote } from '../src/promote.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
 import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine } from '../src/build.mjs';
+import { refuseShared } from '../src/source-release.mjs';
 import { platformLine } from '../src/tools.mjs';
 import { addComponent, initProject, newProjectLimitsLine, setComponent } from '../src/edit.mjs';
 import { stopNext, stopNotice } from '../src/limits.mjs';
@@ -621,6 +622,7 @@ const commands = {
     toStderr('next: hb apply --as <host>:<name> (your own name; a person at a terminal gives human:<their name>)');
   },
   async apply() {
+    refuseShared(project, 'apply', process.argv.slice(2).filter((arg, i, all) => i !== all.indexOf('apply')));
     const result = await applyProject(project, { force: opts.force, actor: opts.as, ignoreUnreadableRuns: unreadOk });
     const write = opts.json ? toStderr : (line) => console.log(line);
     if (opts.json) { show(result); printNextSteps(result.nextSteps, result.nextStepsNote, toStderr); } else printApply(result);
@@ -628,12 +630,14 @@ const commands = {
     for (const line of applyNext(result)) write(line);
   },
   async build() {
+    refuseShared(project, 'build', process.argv.slice(2).filter((arg, i, all) => i !== all.indexOf('build')));
     const b = await buildRelease(project, { bump: opts.bump });
     if (b.modelSetIgnored) console.error(`modelSet ${b.modelSetIgnored} ignored: ${MODELS_FILE} takes precedence`);
     if (b.guideDiffers) console.error(`hb: ${b.id} is already built and keeps its guide; its guide documents differ. Bump the version (hb build --bump patch) to ship them.`);
     show({ release: b.id, dir: b.dir, unchanged: b.unchanged, modelSource: b.modelSource, sessionFallbacks: b.sessionFallbacks, lockDiff: b.diff });
   },
   async upgrade() {
+    refuseShared(project, 'upgrade', process.argv.slice(2).filter((arg, i, all) => i !== all.indexOf('upgrade')));
     const r = await upgrade(project, { only: args, bump: opts.bump ?? 'minor', activateNow: !opts['no-activate'], locked: opts.locked, ignoreUnreadableRuns: unreadOk });
     if (opts.json) show(r);
     else console.log(formatUpgrade(r));

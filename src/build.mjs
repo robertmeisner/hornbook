@@ -15,6 +15,7 @@ import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, t
 
 // The builder's identity lives in identity.mjs, which every command asks cheaply; build and activation import it here.
 import { builderIdentity, builderRoot } from './identity.mjs';
+import { checkSourcePayload, ownCheckout, prepareSource, refuseShared, restoreReleaseFiles, saveReleaseFiles } from './source-release.mjs';
 export { builderIdentity, builderRoot };
 export const builderVersion = () => readJson(path.join(builderRoot, 'package.json')).version;
 
@@ -635,29 +636,21 @@ function resolveWorkflowPlugins(manifest, plugins) {
 
 // guideSources is the test seam for renderGuide: when given, the skill and guide.md are built from its texts, not the builder's documents.
 export async function buildRelease(dir, options = {}) {
-  const own = !options.recovery && fs.realpathSync(dir) === fs.realpathSync(builderRoot) && readProjectManifest(dir).name === 'hornbook';
-  const files = [manifestName(dir), lockName(dir), stateRel(dir, '.gitignore'), ...(own ? ['package.json', 'package-lock.json'] : [])];
-  const saved = Object.fromEntries(files.map((f) => [f, exists(path.join(dir, f)) ? fs.readFileSync(path.join(dir, f)) : null]));
+  if (!options.recovery) refuseShared(dir, 'build', options.bump ? ['--bump', options.bump] : []);
+  const own = !options.recovery && ownCheckout(dir);
+  const saved = saveReleaseFiles(dir, own);
   try {
     if (options.bump) { loadManifest(dir); bumpVersion(dir, options.bump); }
     if (own) {
-      const version = readProjectManifest(dir).version;
-      for (const f of ['package.json', 'package-lock.json']) {
-        const file = path.join(dir, f);
-        if (!exists(file)) continue;
-        const data = readJson(file);
-        if (data.version === version && (!data.packages?.[''] || data.packages[''].version === version)) continue;
-        data.version = version;
-        if (data.packages?.['']) data.packages[''].version = version;
-        writeJson(file, data);
-      }
+      const manifest = readProjectManifest(dir);
+      const id = releaseId(manifest);
+      checkSourcePayload(path.resolve(options.outDir ?? statePath(dir, 'build'), id), id, manifest.version);
+      checkSourcePayload(statePath(dir, 'releases', id), id, manifest.version);
+      prepareSource(dir, manifest.version);
     }
     return await buildReleasePrepared(dir, options);
   } catch (err) {
-    for (const [f, data] of Object.entries(saved)) {
-      if (data !== null) writeFile(path.join(dir, f), data);
-      else fs.rmSync(path.join(dir, f), { force: true });
-    }
+    restoreReleaseFiles(dir, saved, err);
     throw err;
   }
 }

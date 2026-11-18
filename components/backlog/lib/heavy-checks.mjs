@@ -103,12 +103,22 @@ const complete = (meta, slot) => !!meta && typeof meta === 'object' && !Array.is
 
 // Cache only counted identities; a full scan is needed again before declaring custody settled.
 const custodyCache = new Map();
-function custodyState(token, env) {
+// A full scan that lost a listed process or met a new zombie proves nothing, and under heavy process churn most scans
+// do. While a release is waiting, such a scan is repeated at once, each repeat a whole new scan under the same rules, so
+// the wait is not spent on one attempt per poll. The two clean scans, 100 ms apart, are still needed.
+// shortcut: 8 repeats per poll, upgrade if custody still cannot settle under the machine's real churn.
+const MAX_RESCANS = 8;
+function custodyState(token, env, rescans = 0) {
   const root = env.HB_TEST_PROC_ROOT || '/proc';
   const key = `${root}:${token}`;
-  const now = performance.now();
   const previous = custodyCache.get(key);
-  if (previous && now - previous.at < 100) return previous;
+  if (previous && performance.now() - previous.at < 100) return previous;
+  let result = scanCustody(root, key, token, previous);
+  for (let n = 0; n < rescans && result.interrupted; n++) result = scanCustody(root, key, token, result);
+  return result;
+}
+
+function scanCustody(root, key, token, previous) {
   let names;
   // Read newer PIDs first to reduce interrupted scans during process churn.
   try { names = fs.readdirSync(root).filter((name) => /^\d+$/.test(name)).sort((a, b) => Number(b) - Number(a)); }
@@ -156,10 +166,10 @@ function custodyState(token, env) {
   } while (changed);
   const live = [...counted].sort((a, b) => a - b).map((pid) => ({ pid, start: processes.get(pid).start }));
   // If the last known process went away, first take a full scan, not a clean cached scan.
-  if (!full && !live.length) { custodyCache.set(key, { at: -Infinity, live: [] }); return custodyState(token, env); }
+  if (!full && !live.length) return scanCustody(root, key, token, { at: -Infinity, live: [] });
   const finished = performance.now();
   const cleanAt = full && !live.length && !newZombie ? (previous?.cleanAt ?? (incomplete ? null : finished)) : null;
-  const result = { at: finished, live, zombies, cleanAt, settled: !incomplete && cleanAt !== null && finished - cleanAt >= 100, ...(!live.length && incomplete ? { why: 'process list changed during scan' } : {}) };
+  const result = { at: finished, live, zombies, cleanAt, interrupted: full && incomplete && !live.length, settled: !incomplete && cleanAt !== null && finished - cleanAt >= 100, ...(!live.length && incomplete ? { why: 'process list changed during scan' } : {}) };
   custodyCache.set(key, result);
   return result;
 }
@@ -370,9 +380,9 @@ function idleHolder(waitedMs, fallback, log) {
 
 // True once this run's supervisor and its process group are both confirmed gone. The wait is bounded: an unconfirmed
 // tree keeps the slot rather than freeing it while a check may still run.
-function treeStopped(supervisor, current, env) {
+function treeStopped(supervisor, current, env, rescans) {
   if (supervisor && (!ended(supervisor) || !groupGone(supervisor.pid))) return false;
-  return current.version !== 2 || custodyState(current.custody, env).settled;
+  return current.version !== 2 || custodyState(current.custody, env, rescans).settled;
 }
 
 const sleepSync = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
@@ -392,7 +402,7 @@ function release(h, stillMine) {
     let stopped = treeStopped(supervisor, current, h.env);
     while (!stopped && performance.now() < deadline) {
       sleepSync(Math.min(POLL_MS, Math.max(deadline - performance.now(), 1)));
-      stopped = treeStopped(supervisor, current, h.env);
+      stopped = treeStopped(supervisor, current, h.env, MAX_RESCANS);
     }
     if (!stopped) {
       let live = [], why = '';

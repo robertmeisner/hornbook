@@ -1182,6 +1182,31 @@ test('a newly observed zombie invalidates a clean custody scan', linuxCustody, a
   }
 });
 
+// Under process churn most scans lose a process, so a release that made one attempt per 200 ms poll ran out of its
+// stop wait and kept a slot nothing held. Fourteen lost reads outlast the 2 s wait at one scan per poll (ten polls).
+test('a release repeats a scan that lost a process, so churn does not use up its stop wait', linuxCustody, async () => {
+  const home = heavyHome('custody-churn');
+  const proc = path.join(home, 'proc', '12345');
+  fs.mkdirSync(proc, { recursive: true });
+  const environ = path.join(proc, 'environ');
+  fs.writeFileSync(environ, '');
+  fs.writeFileSync(path.join(proc, 'stat'), '12345 (fixture) S 1 ' + Array(17).fill('0').join(' ') + ' 12345\n');
+  const env = heavyEnv(home, 'churn', { HB_TEST_PROC_ROOT: path.dirname(proc), HB_TEST_HEAVY_CHECK_STOP_WAIT_MS: '2000' });
+  const holder = await acquireHeavyCheck({ env, log: () => {} });
+  assert.equal(holder.supervise({ pid: 2147483647, start: 1 }), true);
+  const read = fs.readFileSync;
+  let lost = 0;
+  try {
+    fs.readFileSync = function(file, ...args) {
+      if (file === environ && lost < 14) { lost++; throw Object.assign(new Error('the process ended'), { code: 'ENOENT' }); }
+      return read.call(this, file, ...args);
+    };
+    assert.equal(holder.releaseSync(), true, 'two clean scans 100 ms apart settle the custody');
+    assert.equal(lost, 14);
+    assert.equal(fs.existsSync(holder.file), false);
+  } finally { fs.readFileSync = read; }
+});
+
 test('host registration excludes reclaim until its slot update completes', linuxCustody, async () => {
   const home = heavyHome('custody-registration-race');
   const proc = path.join(home, 'proc');

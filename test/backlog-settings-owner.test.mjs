@@ -149,7 +149,7 @@ test('invalid or unreadable ledger settings never become the auto default', () =
 test('an unreadable hb.json blob in a ledger snapshot is reported, not defaulted', () => {
   const { project: pr } = project();
   const env = { ...process.env, GIT_INDEX_FILE: path.join(pr, '.git', 'hb-missing-index') };
-  const runGit = (...args) => execFileSync('git', args, { cwd: pr, env, encoding: 'utf8' }).trim();
+  const runGit = (...args) => execFileSync('git', args, { cwd: pr, env, encoding: 'utf8', windowsHide: true }).trim();
   const ref = 'refs/remotes/origin/hb/backlog', tip = runGit('rev-parse', ref);
   runGit('read-tree', tip);
   runGit('update-index', '--add', '--cacheinfo', `100644,${'f'.repeat(40)},hb.json`);

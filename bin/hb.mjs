@@ -377,7 +377,8 @@ try {
 const [cmd, ...args] = positionals;
 const project = path.resolve(opts.project ?? '.');
 const globalCommand = opts.version || !cmd || ['version', 'projects', 'suggestions', 'help'].includes(cmd);
-guardProject(project, opts.project !== undefined || !globalCommand, cmd === 'uninstall' && (opts['remove-records'] || (opts.all && opts.yes)));
+const plainHelp = !cmd && opts.help;
+if (!plainHelp) guardProject(project, opts.project !== undefined || !globalCommand, cmd === 'uninstall' && (opts['remove-records'] || (opts.all && opts.yes)));
 // --message-file replaces the message words: its UTF-8 text, without the leading byte-order mark and trailing carriage
 // returns and newlines. It is read and checked here, before the release is recovered and before any Archon process
 // starts, so a bad file or a conflicting command line refuses the run with nothing done.
@@ -456,7 +457,7 @@ function afterActivation(write) {
   if (n > 0) write(finishingLine(n, readActive(project).release));
 }
 
-const invocationGate = orientationGate(project, cmd, args, opts, process.argv.slice(2), !cmd || opts.version || noHarnessProject(project));
+const invocationGate = plainHelp ? undefined : orientationGate(project, cmd, args, opts, process.argv.slice(2), !cmd || opts.version || noHarnessProject(project));
 
 // The written parts must be the parsed ones, so a rolled-over date (Feb 30) is refused.
 const ISO = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})?)?$/;
@@ -1094,7 +1095,7 @@ const helpFor = cmd === 'help' ? args[0] : cmd;
 // one of the two streams still shows the version.
 const handler = asked ? undefined : opts.version ? () => { const line = versionLine(builderIdentity()); console.log(line); toStderr(`${line} ${originLine(hbOrigin(project)).replace(/^hb /, '')}`); } : Object.hasOwn(commands, cmd) ? commands[cmd] : undefined;
 if (asked) {
-  const script = statePath(project, 'bin/task.mjs');
+  const script = helpFor ? statePath(project, 'bin/task.mjs') : null;
   if (!helpFor) { console.log(USAGE); process.exitCode = 0; }
   else if (helpFor === 'task' && cmd === 'help' && args[1] && exists(script)) {
     process.exitCode = spawnSync(process.execPath, [script, 'help', args[1]], { stdio: 'inherit', cwd: project, env: { ...process.env, HB_PROJECT: project }, windowsHide: true }).status ?? 1;

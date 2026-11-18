@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -24,17 +24,25 @@ function storePath(home) {
 }
 
 function assertSeparate(project, home) {
-  const real = (file, depth = 0) => {
-    if (depth > 40) throw new Error(`too many links resolving ${file}`);
-    let dir = resolve(file), tail = [];
-    for (;;) {
-      try { lstatSync(dir); break; } catch (e) { if (e.code !== 'ENOENT') throw e; }
-      const parent = dirname(dir);
-      if (parent === dir) throw new Error(`cannot resolve ${file}`);
-      tail.unshift(basename(dir)); dir = parent;
+  const real = (file) => {
+    try { return realpathSync.native(file); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    const absolute = resolve(file), root = parse(absolute).root;
+    const parts = (value) => value.split(process.platform === 'win32' ? /[\\/]+/ : /\/+/).filter(Boolean);
+    let dir = root, pending = parts(absolute.slice(root.length)), links = 0;
+    while (pending.length) {
+      const part = pending.shift();
+      if (part === '.') continue;
+      if (part === '..') { dir = dirname(dir); continue; }
+      const next = join(dir, part);
+      let stat;
+      try { stat = lstatSync(next); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+      if (!stat?.isSymbolicLink()) { dir = next; continue; }
+      if (++links > 40) throw new Error(`too many links resolving ${file}`);
+      const target = readlinkSync(next);
+      if (isAbsolute(target)) dir = parse(target).root;
+      pending = [...parts(isAbsolute(target) ? target.slice(parse(target).root.length) : target), ...pending];
     }
-    if (lstatSync(dir).isSymbolicLink()) return join(real(resolve(dirname(dir), readlinkSync(dir)), depth + 1), ...tail);
-    return join(realpathSync(dir), ...tail);
+    return dir;
   };
   const inside = (a, b) => { const rel = relative(b, a); return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)); };
   const state = join(project, stateFolder(project)), store = storePath(home), legacy = join(project, '.harness');

@@ -204,6 +204,72 @@ test('dangling legacy state links are checked before a store is created', () => 
   assert.equal(fs.existsSync(path.join(home, '.hornbook')), false);
 });
 
+test('relative dangling legacy state links resolve from the physical checkout', () => {
+  const root = path.join(TEST_TMP, 'relative-state'), physical = path.join(root, 'physical');
+  const project = path.join(physical, 'project'), alias = path.join(root, 'alias'), home = path.join(physical, 'new-home');
+  fs.mkdirSync(project, { recursive: true }); fs.mkdirSync(home);
+  linkDir(project, alias);
+  fs.symlinkSync('../new-home/.hornbook', path.join(project, '.harness'), 'dir');
+  assert.throws(() => assertStoreSeparate(alias, home), /overlap/);
+  const cli = path.resolve(import.meta.dirname, '../bin/hb.mjs');
+  const result = spawnSync(process.execPath, [cli, '--version', '--project', alias], { env: { ...process.env, HB_HOME: home }, encoding: 'utf8', windowsHide: true });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /overlap/);
+  assert.equal(fs.existsSync(path.join(home, '.hornbook')), false);
+});
+
+test('relative store links resolve from the physical home', () => {
+  const root = path.join(TEST_TMP, 'relative-home'), physical = path.join(root, 'physical');
+  const project = path.join(physical, 'project'), home = path.join(physical, 'home'), alias = path.join(root, 'home-alias');
+  fs.mkdirSync(path.join(project, '.hornbook'), { recursive: true }); fs.mkdirSync(home);
+  fs.symlinkSync('../project/.hornbook', path.join(home, '.hornbook'), 'dir');
+  linkDir(home, alias);
+  assert.throws(() => assertStoreSeparate(project, alias), /overlap/);
+  const cli = path.resolve(import.meta.dirname, '../bin/hb.mjs');
+  const result = spawnSync(process.execPath, [cli, '--version', '--project', project], { env: { ...process.env, HB_HOME: alias }, encoding: 'utf8', windowsHide: true });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /overlap/);
+  assert.deepEqual(fs.readdirSync(path.join(project, '.hornbook')), []);
+});
+
+test('the standalone session hook refuses a relative store link through an aliased home', () => {
+  const root = path.join(TEST_TMP, 'hook-relative-home'), physical = path.join(root, 'physical');
+  const project = path.join(physical, 'project'), home = path.join(physical, 'home'), alias = path.join(root, 'alias');
+  const mark = path.join(project, '.hornbook', 'sessions', '200-777.json');
+  fs.mkdirSync(path.dirname(mark), { recursive: true }); fs.writeFileSync(mark, 'keep'); fs.mkdirSync(home);
+  fs.symlinkSync('../project/.hornbook', path.join(home, '.hornbook'), 'dir'); linkDir(home, alias);
+  const proc = path.join(root, 'proc', '200');
+  fs.mkdirSync(proc, { recursive: true });
+  fs.writeFileSync(path.join(proc, 'cmdline'), 'claude\0');
+  fs.writeFileSync(path.join(proc, 'stat'), `200 (claude) ${['S', '1', ...Array(17).fill('0'), '777'].join(' ')} 0 0`);
+  const hook = path.resolve(import.meta.dirname, '../components/core/hooks/session-start.mjs');
+  const env = { ...process.env, HB_HOME: alias, CLAUDE_PROJECT_DIR: project, NODE_TEST_CONTEXT: 'child', HB_PROC_ROOT: path.dirname(proc), HB_PROC_START: '200' };
+  const result = spawnSync(process.execPath, [hook, '--forget'], { cwd: project, env, encoding: 'utf8', windowsHide: true });
+  assert.equal(result.status, 0);
+  assert.match(result.stderr, /overlap/);
+  assert.equal(fs.readFileSync(mark, 'utf8'), 'keep');
+});
+
+test('record deletion refuses dot-dot after a nested store link', () => {
+  const root = path.join(TEST_TMP, 'nested-dotdot'), home = path.join(root, 'home'), outside = path.join(root, 'outside');
+  const project = path.join(outside, 'nested-project'), state = path.join(project, '.hornbook');
+  const tools = path.join(home, '.hornbook', 'tools');
+  fs.mkdirSync(state, { recursive: true }); fs.mkdirSync(path.join(outside, 'target'), { recursive: true });
+  fs.mkdirSync(path.join(home, '.hornbook'), { recursive: true });
+  fs.mkdirSync(path.join(home, 'nested-project', '.hornbook'), { recursive: true });
+  fs.writeFileSync(path.join(state, 'tool'), 'keep');
+  fs.writeFileSync(path.join(home, 'nested-project', '.hornbook', 'tool'), 'decoy');
+  linkDir(path.join(outside, 'target'), path.join(home, 'alias'));
+  fs.symlinkSync('../alias/../nested-project/.hornbook', tools, 'dir');
+  assert.equal(fs.realpathSync.native(path.join(tools, 'tool')), fs.realpathSync.native(path.join(state, 'tool')));
+  assert.throws(() => assertStoreSeparate(project, home, { inspectStore: true }), /overlap/);
+  const cli = path.resolve(import.meta.dirname, '../bin/hb.mjs');
+  const result = spawnSync(process.execPath, [cli, 'uninstall', '--remove-records', '--project', project], { env: { ...process.env, HB_HOME: home }, encoding: 'utf8', windowsHide: true });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /overlap/);
+  assert.equal(fs.readFileSync(path.join(state, 'tool'), 'utf8'), 'keep');
+});
+
 test('record deletion refuses store links into project state', () => {
   const project = path.join(TEST_TMP, 'linked-record-project'), home = path.join(TEST_TMP, 'linked-record-home');
   const shared = path.join(project, '.hornbook', 'data');
@@ -253,6 +319,35 @@ test('hb guards the parsed project and permits global commands in an ordinary ho
   const version = run('--version');
   assert.notEqual(version.status, 0);
   assert.match(version.stderr, /overlap/);
+});
+
+test('bare help stays read-only even in an overlapping project', () => {
+  const home = path.join(TEST_TMP, 'help-overlap');
+  fs.mkdirSync(path.join(home, '.harness'), { recursive: true });
+  fs.writeFileSync(path.join(home, 'hornbook.json'), '{}');
+  fs.writeFileSync(path.join(home, '.harness', 'active.json'), '{"release":"old"}');
+  const cli = path.resolve(import.meta.dirname, '../bin/hb.mjs');
+  for (const flag of ['--help', '-h']) {
+    const result = spawnSync(process.execPath, [cli, flag], { cwd: home, env: { ...process.env, HB_HOME: home }, encoding: 'utf8', windowsHide: true });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /^hb <command>/);
+    assert.equal(fs.existsSync(path.join(home, '.hornbook')), false);
+    assert.deepEqual(fs.readdirSync(path.join(home, '.harness')), ['active.json']);
+  }
+});
+
+test('workflow checks warn and run without a slot when home is a file', () => {
+  const base = path.join(TEST_TMP, 'gate-file-home'), project = path.join(base, 'project'), out = path.join(base, 'out'), home = path.join(base, 'home');
+  const shared = path.join(project, '.archon', 'workflows', 'harness', '.shared');
+  fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
+  fs.writeFileSync(home, 'not a directory');
+  fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify({ ok: `"${process.execPath}" -e 0` }));
+  const gate = path.resolve(import.meta.dirname, '../components/workflows/.shared/gate.mjs');
+  const result = spawnSync(process.execPath, [gate, 'checks', out], { cwd: project, env: { ...process.env, HB_HOME: home, HB_HEAVY_CHECKS: '1' }, encoding: 'utf8', windowsHide: true });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout + result.stderr, /cannot use coordination storage.*running without a slot/);
+  assert.equal(fs.readFileSync(home, 'utf8'), 'not a directory');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(out, 'checks.json'), 'utf8'))[0].exitCode, 0);
 });
 
 test('hb checks the last project argument before orientation and install', () => {

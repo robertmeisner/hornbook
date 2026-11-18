@@ -39,18 +39,26 @@ function nameIn(dir, kind) {
 export const stateName = (dir) => nameIn(dir, 'state');
 export const statePath = (dir, ...rel) => path.join(dir, stateName(dir), ...rel);
 
-// Resolve existing ancestors too, so a not-yet-created state or store cannot hide behind a symlink.
-function prospectiveRealpath(file, depth = 0) {
-  if (depth > 40) throw new Error(`too many links resolving ${file}`);
-  let dir = path.resolve(file), tail = [];
-  while (!storeExists(dir)) {
-    const parent = path.dirname(dir);
-    if (parent === dir) throw new Error(`cannot resolve ${file}`);
-    tail.unshift(path.basename(dir));
-    dir = parent;
+// Resolve links before their '..' components, including links whose targets do not exist yet.
+function prospectiveRealpath(file) {
+  try { return fs.realpathSync.native(file); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  const absolute = path.resolve(file), root = path.parse(absolute).root;
+  const parts = (value) => value.split(process.platform === 'win32' ? /[\\/]+/ : /\/+/).filter(Boolean);
+  let dir = root, pending = parts(absolute.slice(root.length)), links = 0;
+  while (pending.length) {
+    const part = pending.shift();
+    if (part === '.') continue;
+    if (part === '..') { dir = path.dirname(dir); continue; }
+    const next = path.join(dir, part);
+    let stat;
+    try { stat = fs.lstatSync(next); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    if (!stat?.isSymbolicLink()) { dir = next; continue; }
+    if (++links > 40) throw new Error(`too many links resolving ${file}`);
+    const target = fs.readlinkSync(next);
+    if (path.isAbsolute(target)) dir = path.parse(target).root;
+    pending = [...parts(path.isAbsolute(target) ? target.slice(path.parse(target).root.length) : target), ...pending];
   }
-  if (fs.lstatSync(dir).isSymbolicLink()) return path.join(prospectiveRealpath(path.resolve(path.dirname(dir), fs.readlinkSync(dir)), depth + 1), ...tail);
-  return path.join(fs.realpathSync(dir), ...tail);
+  return dir;
 }
 const within = (child, parent) => {
   const rel = path.relative(parent, child);

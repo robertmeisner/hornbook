@@ -2818,7 +2818,13 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
 }
 
 // A project holding both of its state folders is refused before any command writes (DH-804).
-try { stateName('.'); assertStoreSeparate('.', process.env.HB_HOME ?? os.homedir()); } catch (e) { die(e.message); }
+try { stateName('.'); } catch (e) { die(e.message); }
+const home = process.env.HB_HOME ?? os.homedir();
+try { assertStoreSeparate('.', home); } catch (e) {
+  let notDirectory = false;
+  try { notDirectory = !fs.statSync(home).isDirectory(); } catch { /* unknown remains a refusal */ }
+  if (e.code !== 'ENOTDIR' || !notDirectory) die(e.message);
+}
 
 const [cmd, ...args] = process.argv.slice(2);
 if (cmd === 'check-supervisor') await superviseCheck(JSON.parse(args[0]));

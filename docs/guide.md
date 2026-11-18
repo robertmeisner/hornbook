@@ -1200,7 +1200,7 @@ A task run also keeps what its next try, fix or run needs, so a stop costs no fi
 
 A claimed task, or one whose task branch already holds commits of its own, is fixed: it is never split and needs no coordinator keep-whole decision, groom tightens it and moves what does not fit to Excluded, and its split drafts are never turned into children, even from an exhausted run whose final synthesis carries `SPLIT-FIXED`.
 
-A task too big for one run is split into smaller ones. When a groom settles having split the task, its last round holds the child drafts as `rounds/<last>/split/1.md`, `2.md`, ... beside `proposal.md` in the run's artifacts folder (the `next:` lines after a recorded groom name `hb run --check <run-id> --as <you>` and that round's folder; when its worktree is gone the check shows the stored verdict and may note a build record), and once `hb run --wait` or `hb run --check` has recorded the run, which a later `--check` never undoes, one command turns them into tasks:
+A task too big for one run is split into smaller ones. When a groom settles having split the task, its last round holds the child drafts as `rounds/<last>/split/1.md`, `2.md`, ... beside `proposal.md` in the run's artifacts folder (the `next:` lines after a recorded groom name `hb run --check <run-id> --as <you>` and that round's folder; with its worktree gone an eligible recorded pass shows the stored verdict and may note a build record, while an unfinished recording is verified and retried), and once `hb run --wait` or `hb run --check` has recorded the run, which a later `--check` never undoes, one command turns them into tasks:
 
 ```bash
 hb task split APP-1 --run <exact run id> --as <the parent's PO or coordinator>

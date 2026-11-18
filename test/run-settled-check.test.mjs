@@ -112,7 +112,7 @@ test('after a recorded groom the next: lines name the stored-verdict check and t
   const check = hb(s, '--check', RUN);
   assert.equal(check.status, 0, check.stderr);
   assert.match(check.stderr, new RegExp(`next: .*hb run --check ${RUN} --as claude:tester`));
-  assert.match(check.stderr, /next: to see this groom again \(the stored verdict; a build record may be noted\): hb run --check/);
+  assert.match(check.stderr, /next: to see this groom again \(may show the stored verdict or verify and record again; a build record may be noted\): hb run --check/);
   assert.ok(check.stderr.includes(`next: its proposal.md and split/ drafts are in ${path.join(s.artifacts, 'rounds', '2')}\n`), check.stderr);
   assert.deepEqual(read(record), before);
 });
@@ -154,8 +154,11 @@ test('the next: line after a passed groom distinguishes a gone worktree from one
   assert.doesNotMatch(kept, /read-only/);
   assert.match(kept, /verifies the run and records again/);
   const gone = groomCheckLine({ ...run, workingPath: path.join(import.meta.dirname, 'no-such-worktree') });
-  assert.match(gone, /the stored verdict; a build record may be noted\): hb run --check .* --as <you>$/);
-  assert.doesNotMatch(gone, /read-only|records again/);
+  assert.match(gone, /may show the stored verdict or verify and record again; a build record may be noted\): hb run --check .* --as <you>$/);
+  assert.doesNotMatch(gone, /read-only/);
+  // A refused recording leaves the saved pass unfinished, so the next check verifies and retries it.
+  const refused = groomCheckLine({ ...run, workingPath: path.join(import.meta.dirname, 'no-such-worktree'), recorded: { refused: true } });
+  assert.equal(refused, gone);
   // A record that names no worktree is verified again by checkRun.
   assert.match(groomCheckLine({ run: RUN }, 'claude:tester'), /verifies the run and records again/);
 });

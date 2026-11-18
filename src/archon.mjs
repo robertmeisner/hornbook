@@ -2500,9 +2500,8 @@ export function inspectProposal(record) {
 
 // The one line the CLI adds to stderr after the digest, so stdout stays exactly the proposal bytes.
 export const proposalRouteLine = (by) => (by?.route === 'jev' ? `proposed by: jev ${by.model}` : `proposed by: agent (${by?.cause ?? 'unknown'})`);
-// DH-897: the `next:` line that names the check of a passed groom. checkRun only reads when the recorded worktree is gone
-// (the same condition as its readOnly test); a groom whose worktree stays (a repaired refusal) is verified and recorded again.
-export const groomCheckLine = (r, actor) => `next: to see this groom again${r.workingPath && !exists(r.workingPath) ? ' (the stored verdict; a build record may be noted)' : ' (this check verifies the run and records again)'}: hb run --check ${r.run} --as ${actor ?? '<you>'}`;
+// DH-897: a gone worktree can show the stored verdict and note a build record, or retry an unfinished recording.
+export const groomCheckLine = (r, actor) => `next: to see this groom again${r.workingPath && !exists(r.workingPath) ? ' (may show the stored verdict or verify and record again; a build record may be noted)' : ' (this check verifies the run and records again)'}: hb run --check ${r.run} --as ${actor ?? '<you>'}`;
 
 function confirmAdjudication(project, record, detail, actor, digest) {
   if (!actor) throw new Error('name the coordinator with --as');

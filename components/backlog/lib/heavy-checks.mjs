@@ -174,13 +174,10 @@ function stateOf(file, slot, env) {
     return { state: 'unverifiable', meta, why: 'supervisor identity is unverifiable' };
   }
   // The check tree must be stopped before the slot is free again, including after its supervisor was killed.
-  if (!identityGone(supervisor)) return { state: 'held', meta };
-  if (!groupGone(supervisor.pid)) return { state: 'held', meta };
-  if (meta.version === 2) {
-    const custody = custodyState(meta.custody, env);
-    if (custody.why) return { state: 'unverifiable', meta, why: custody.why };
-    if (!custody.settled) return { state: 'held', meta, live: custody.live.map((p) => p.pid) };
-  }
+  const custody = meta.version === 2 ? custodyState(meta.custody, env) : null;
+  if (custody?.why) return { state: 'unverifiable', meta, why: custody.why };
+  const live = custody?.live.map((p) => p.pid);
+  if (!identityGone(supervisor) || !groupGone(supervisor.pid) || (custody && !custody.settled)) return { state: 'held', meta, live };
   return { state: 'reclaimable', meta };
 }
 

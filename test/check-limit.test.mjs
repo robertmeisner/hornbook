@@ -3,12 +3,15 @@
 // DH-636: full-tier checks of several projects share one bounded number of slots per machine and user, keep a slot until
 // the supervised check tree is confirmed stopped, and record the machine load beside each duration.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
+import { endRecordedPid, startTimeOf } from './started-pid.mjs';
+import { acquireHeavyCheck as acquireV1 } from './fixtures/heavy-checks-v1.mjs';
 import { checkLimitSeconds, loadManifest } from '../src/manifest.mjs';
 import { acquireHeavyCheck, groupGone, heavyCheckSettings, identityGone, loadAverage, lockDirectory, processStart, slotName, WAIT_LIMIT_MS } from '../components/workflows/.shared/heavy-checks.mjs';
 
@@ -718,4 +721,182 @@ test('a host check is not started when its slot cannot record the supervisor', {
   } finally {
     fs.chmodSync(dir, 0o755);
   }
+});
+
+// DH-874: a bridge starts a separate-session grandchild with independent stdio. The leaf records its own identity.
+function custodyFixture(p, hold = false) {
+  const ready = path.join(p.dir, 'leaf.json');
+  const stopFile = path.join(p.dir, 'stop');
+  const leaf = path.join(p.repo, 'leaf.mjs');
+  const bridge = path.join(p.repo, 'bridge.mjs');
+  const main = path.join(p.repo, 'custody.mjs');
+  fs.writeFileSync(leaf, `import fs from 'node:fs';
+const stat = fs.readFileSync('/proc/self/stat', 'utf8').split(') ').pop().split(' ');
+fs.writeFileSync(${JSON.stringify(ready)}, JSON.stringify({pid: process.pid, start: stat[19], custody: process.env.HB_HEAVY_CUSTODY}));
+const deadline = Date.now() + 120000;
+while (!fs.existsSync(${JSON.stringify(stopFile)}) && Date.now() < deadline) await new Promise(r => setTimeout(r, 25));
+`);
+  fs.writeFileSync(bridge, `import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+const child = spawn(process.execPath, [${JSON.stringify(leaf)}], { detached: true, stdio: 'ignore', windowsHide: true });
+child.unref();
+while (!fs.existsSync(${JSON.stringify(ready)})) await new Promise(r => setTimeout(r, 25));
+`);
+  fs.writeFileSync(main, `import { spawn } from 'node:child_process';
+const child = spawn(process.execPath, [${JSON.stringify(bridge)}], { stdio: 'ignore', windowsHide: true });
+await new Promise(r => child.on('exit', r));
+${hold ? 'setInterval(() => {}, 1000);' : ''}
+`);
+  return { command: withNode(main), ready, stopFile };
+}
+
+async function cleanupCustody(fixture) {
+  fs.writeFileSync(fixture.stopFile, '');
+  try {
+    const { pid, start } = JSON.parse(fs.readFileSync(fixture.ready, 'utf8'));
+    await endRecordedPid(pid, start, { graceMs: 100 });
+  } catch (e) { if (e.code !== 'ENOENT') throw e; }
+}
+
+const linuxCustody = { skip: process.platform !== 'linux' && 'Linux custody' };
+
+test('detached custody retains a slot for other gates and is reclaimed by the next check', linuxCustody, async () => {
+  const home = heavyHome('custody-gate');
+  const a = gateProject('custody-a'), b = gateProject('custody-b');
+  const fixture = custodyFixture(a);
+  a.write('checks.json', { leaves: fixture.command, next: `"${process.execPath}" -e 0` });
+  b.write('checks.json', { quick: `"${process.execPath}" -e 0` });
+  const ga = startGate(a.repo, a.out, heavyEnv(home, 'custody-a', { HB_HEAVY_CUSTODY: 'outer-marker', HB_TEST_HEAVY_CHECK_STOP_WAIT_MS: '1500', HB_TEST_HEAVY_CHECK_WAIT_MS: '30000' }));
+  let gb;
+  try {
+    const leaf = await waitFor(() => { try { return JSON.parse(fs.readFileSync(fixture.ready)); } catch { return null; } }, 'detached leaf');
+    await waitFor(() => ga.output().stderr.includes(`live: pid ${leaf.pid}`) && ga.output().stderr.includes('waiting for a slot'), 'kept slot and next check wait');
+    assert.match(leaf.custody, /^[0-9a-f]{32}$/);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(lockDir(home), slotName(1)))).custody, leaf.custody);
+    gb = startGate(b.repo, b.out, heavyEnv(home, 'custody-b', { HB_TEST_HEAVY_CHECK_WAIT_MS: '1000' }));
+    const rb = await gb.done;
+    assert.equal(rb.status, 0, rb.stderr);
+    assert.match(rb.stderr, new RegExp(`custody held by pid ${leaf.pid}`));
+    assert.match(rb.stderr, /still waiting after 1000 ms; running without a slot/);
+    assert.doesNotMatch(rb.stderr, /reclaimed slot 1/);
+    fs.writeFileSync(fixture.stopFile, '');
+    await waitFor(() => !startTimeOf(leaf.pid), 'leaf to end');
+    const ra = await ga.done;
+    assert.equal(ra.status, 0, ra.stderr);
+    assert.match(ra.stderr, /reclaimed slot 1/);
+    assert.deepEqual(fs.readdirSync(lockDir(home)), []);
+  } finally { await cleanupCustody(fixture); if (gb) stop(gb.child); stop(ga.child); }
+});
+
+test('a killed gate cannot surrender the slot beside its detached descendant', linuxCustody, async () => {
+  const home = heavyHome('custody-killed');
+  const a = gateProject('custody-killed-a'), b = gateProject('custody-killed-b');
+  const fixture = custodyFixture(a, true);
+  a.write('checks.json', { leaves: fixture.command });
+  b.write('checks.json', { quick: `"${process.execPath}" -e 0` });
+  const ga = startGate(a.repo, a.out, heavyEnv(home, 'killed'));
+  try {
+    const leaf = await waitFor(() => { try { return JSON.parse(fs.readFileSync(fixture.ready)); } catch { return null; } }, 'detached leaf');
+    ga.child.kill('SIGKILL');
+    assert.equal((await ga.done).signal, 'SIGKILL');
+    const rb = runGate(b.repo, b.out, heavyEnv(home, 'contender', { HB_TEST_HEAVY_CHECK_WAIT_MS: '1200' }));
+    assert.equal(rb.status, 0, rb.stderr);
+    assert.match(rb.stderr, /still waiting after 1200 ms; running without a slot/);
+    assert.doesNotMatch(rb.stderr, /reclaimed slot 1/);
+    assert.ok(fs.existsSync(path.join(lockDir(home), slotName(1))));
+    fs.writeFileSync(fixture.stopFile, '');
+    await waitFor(() => !startTimeOf(leaf.pid), 'leaf to end');
+    const rc = runGate(b.repo, b.out, heavyEnv(home, 'reclaimer', { HB_TEST_HEAVY_CHECK_WAIT_MS: '15000' }));
+    assert.equal(rc.status, 0, rc.stderr);
+    assert.match(rc.stderr, /reclaimed slot 1/);
+    assert.deepEqual(fs.readdirSync(lockDir(home)), []);
+  } finally { await cleanupCustody(fixture); stop(ga.child); }
+});
+
+test('host check retains custody for a detached descendant against a real gate', linuxCustody, async () => {
+  const home = heavyHome('custody-host');
+  const a = gateProject('custody-host-a'), b = gateProject('custody-host-b');
+  const fixture = custodyFixture(a);
+  const host = path.join(a.dir, 'host.mjs');
+  fs.writeFileSync(host, `import { runHostCheck } from ${JSON.stringify(path.join(root, 'src/integrate.mjs'))};
+const r = runHostCheck(${JSON.stringify(fixture.command)}, {cwd: ${JSON.stringify(a.repo)}, project: ${JSON.stringify(a.repo)}, run: 'host', env: process.env});
+process.exitCode = r.exitCode;`);
+  b.write('checks.json', { quick: `"${process.execPath}" -e 0` });
+  const child = spawn(process.execPath, [host], { cwd: a.repo, env: heavyEnv(home, 'host', { HB_TEST_HEAVY_CHECK_STOP_WAIT_MS: '200' }), stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+  let stderr = '';
+  child.stderr.on('data', (data) => { stderr += data; });
+  const done = new Promise((resolve) => child.on('close', resolve));
+  try {
+    const leaf = await waitFor(() => { try { return JSON.parse(fs.readFileSync(fixture.ready)); } catch { return null; } }, 'host leaf');
+    assert.equal(await done, 0, stderr);
+    assert.match(stderr, new RegExp(`slot 1 kept;.*live: pid ${leaf.pid}`));
+    const r = runGate(b.repo, b.out, heavyEnv(home, 'contender', { HB_TEST_HEAVY_CHECK_WAIT_MS: '1000' }));
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, new RegExp(`custody held by pid ${leaf.pid}`));
+    assert.doesNotMatch(r.stderr, /reclaimed slot 1/);
+  } finally { await cleanupCustody(fixture); stop(child); }
+});
+
+test('version-1 readers and an unreadable process list retain version-2 custody', linuxCustody, async () => {
+  const fixture = fs.readFileSync(path.join(root, 'test/fixtures/heavy-checks-v1.mjs'));
+  assert.equal(createHash('sha256').update(fixture).digest('hex'), 'f20d33d8adf5e41e6e10711c6d384b0b637950c848bb3d139e2547e6802bad38');
+  const home = heavyHome('custody-unreadable');
+  const env = heavyEnv(home, 'holder', { HB_TEST_PROC_ROOT: path.join(home, 'missing'), HB_TEST_HEAVY_CHECK_STOP_WAIT_MS: '0', HB_TEST_HEAVY_CHECK_WAIT_MS: '300' });
+  const holder = await acquireHeavyCheck({ project: '/work/custody', run: 'holder', env, log: () => {} });
+  assert.match(holder.custody, /^[0-9a-f]{32}$/);
+  assert.equal(holder.supervise({ pid: 2147483647, start: 1 }), true);
+  assert.equal(holder.releaseSync(), false);
+  const file = path.join(lockDir(home), slotName(1));
+  const record = JSON.parse(fs.readFileSync(file));
+  assert.deepEqual([record.version, record.released], [2, true]);
+  const oldLog = [];
+  const old = await acquireV1({ project: '/work/old', run: 'old', env, log: (s) => oldLog.push(s) });
+  assert.equal(old.fallback, true);
+  assert.equal(old.releaseSync(), true);
+  assert.match(oldLog.join('\n'), /unverifiable/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)), record);
+  const logs = [];
+  const blocked = await acquireHeavyCheck({ project: '/work/new', run: 'new', env, log: (s) => logs.push(s) });
+  assert.equal(blocked.fallback, true);
+  assert.match(logs.join('\n'), /process list unreadable/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)), record);
+  delete env.HB_TEST_PROC_ROOT;
+  const reclaimed = await acquireHeavyCheck({ project: '/work/new', run: 'new', env, waitLimitMs: 5000, log: (s) => logs.push(s) });
+  assert.equal(reclaimed.slot, 1);
+  assert.match(logs.join('\n'), /reclaimed slot 1/);
+  assert.equal(reclaimed.releaseSync(), true);
+  assert.deepEqual(fs.readdirSync(lockDir(home)), []);
+});
+
+test('unreadable processes count only through a counted parent, including a cached orphan', linuxCustody, async () => {
+  const home = heavyHome('custody-parents');
+  const procRoot = path.join(home, 'proc');
+  const token = 'a'.repeat(32);
+  const proc = (pid, parent, environment) => {
+    const dir = path.join(procRoot, String(pid));
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'stat'), `${pid} (fixture) S ${parent} ${Array(17).fill('0').join(' ')} ${pid}\n`);
+    if (environment === null) fs.mkdirSync(path.join(dir, 'environ'));
+    else fs.writeFileSync(path.join(dir, 'environ'), environment);
+  };
+  proc(10001, 1, `HB_HEAVY_CUSTODY=${token}\0`);
+  proc(10002, 10001, null);
+  proc(10003, 1, null);
+  const dir = lockDir(home);
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, slotName(1));
+  const record = { version: 2, slot: 1, pid: process.pid, start: processStart(process.pid), project: '/work/parents', run: 'parents', custody: token, released: true, supervisor: { pid: process.pid, start: processStart(process.pid) } };
+  fs.writeFileSync(file, JSON.stringify(record));
+  const env = heavyEnv(home, 'parent-test', { HB_TEST_PROC_ROOT: procRoot, HB_TEST_HEAVY_CHECK_WAIT_MS: '250' });
+  const log = [];
+  const blocked = await acquireHeavyCheck({ env, log: (s) => log.push(s) });
+  assert.equal(blocked.fallback, true);
+  assert.match(log.join('\n'), /custody held by pid 10001, 10002/);
+  assert.doesNotMatch(log.join('\n'), /10003/);
+  fs.writeFileSync(path.join(procRoot, '10001', 'environ'), '');
+  fs.writeFileSync(file, JSON.stringify({ ...record, supervisor: { pid: 2147483647, start: 1 } }));
+  const reclaimed = await acquireHeavyCheck({ env, waitLimitMs: 5000, log: (s) => log.push(s) });
+  assert.equal(reclaimed.slot, 1);
+  assert.match(log.join('\n'), /reclaimed slot 1/);
+  assert.equal(reclaimed.releaseSync(), true);
 });

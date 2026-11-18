@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ACTIVE, RUN_ID, appendRunsLine, archonEnv, archonTry, cancelRun, checkSpend, cleanupResult, lastAttemptOf, launchLine, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, restoreMessageFile, runArtifacts, runMessageRoute, unconfirmedCleanup, withRecordLock } from './archon.mjs';
+import { ACTIVE, RUN_ID, appendAdvice, appendRunsLine, archonEnv, archonTry, cancelRun, checkSpend, cleanupResult, lastAttemptOf, launchLine, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, restoreMessageFile, runArtifacts, runMessageRoute, unconfirmedCleanup, withRecordLock } from './archon.mjs';
 import { settleLaunch } from './integrate.mjs';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { statePath } from './names.mjs';
@@ -44,7 +44,9 @@ export async function cancelDetached(project, run) {
       try {
         const result = JSON.parse(response);
         if (result.proof !== proof(token, challenge, result.status)) throw new Error('cancellation was not confirmed');
-        resolve(cancelOutcome(run, result.status, /^process cleanup (?:(?:confirmed|incomplete): |unconfirmed; to look for leftovers run: )[\s\S]*$/.test(result.cleanup) ? result.cleanup : undefined));
+        // The text, like the cleanup line, is the supervisor's own words: kept only as a string of a bounded size.
+        resolve(cancelOutcome(run, result.status, /^process cleanup (?:(?:confirmed|incomplete): |unconfirmed; to look for leftovers run: )[\s\S]*$/.test(result.cleanup) ? result.cleanup : undefined,
+          typeof result.text === 'string' && result.text.length <= 4000 ? result.text : undefined));
       } catch (err) { reject(err.ended ? err : new Error(`cannot confirm supervisor cancellation: ${err.message}`)); }
     });
   });
@@ -52,14 +54,15 @@ export async function cancelDetached(project, run) {
 // What a proven supervisor answer means (DH-660). Only `cancelled` is a confirmed cancellation. `failed` or `completed`
 // is a run that had ended under another name; the command still fails, because nothing here confirms the process
 // cleanup, but its message says what is true (the `ended` mark keeps it from being worded as an unconfirmed
-// cancellation). A run Archon still reports active, or no status at all, is the unconfirmed case.
-export function cancelOutcome(run, status, result) {
+// cancellation). A run Archon still reports active, or no status at all, is the unconfirmed case; the supervisor's advice
+// text (what it saved, what is left, what abandon does, DH-934) follows its message, and an empty text adds nothing.
+export function cancelOutcome(run, status, result, text) {
   const cleanup = result ?? unconfirmedCleanup();
   if (status === 'cancelled') return { run, status, cleanup: result ?? 'unknown' };
   if (status === 'failed' || status === 'completed') {
     throw Object.assign(new Error(`the run had already ended as ${status}: Archon reports run ${run} ${status}, not cancelled; ${cleanup}`), { ended: true });
   }
-  throw new Error(`Archon reports ${status ?? 'no status'}; ${cleanup}; check run ${run}`);
+  throw new Error(appendAdvice(`Archon reports ${status ?? 'no status'}; ${cleanup}; check run ${run}`, text));
 }
 // The timing of the supervisor and the confirmation; the tests shorten them.
 const TIMING = { confirmMs: CONFIRM_MS, pollMs: 250, heartbeatMs: 30000, spendMs: 15000, readMs: 60000 };
@@ -431,9 +434,9 @@ export async function supervise() {
     for (const c of reads) endTree(c, { graceMs: 0 });
     // The run is cancelled once the Archon process tree has ended, so Archon never sees a live process of this run's.
     await ending;
-    const status = (limited || clients.length) && runId ? cancelRun(bin, project, runId, plain, timing.readMs) : null;
+    const { status, text } = (limited || clients.length) && runId ? cancelRun(bin, project, runId, plain, timing.readMs) : { status: null, text: '' };
     const cleanup = status !== null ? cleanupResult(bin, project, runId, plain, timing.readMs) : undefined;
-    if (limited) out(`hb: spend stop requested for run ${runId}; Archon reports it ${status ?? 'without a status'}; ${cleanup ?? unconfirmedCleanup()}\n`);
+    if (limited) out(`${appendAdvice(`hb: spend stop requested for run ${runId}; Archon reports it ${status ?? 'without a status'}; ${cleanup ?? unconfirmedCleanup()}`, text)}\n`);
     if (!limited && !clients.length && runId) {
       const detail = await readAsync(bin, ['workflow', 'get', runId, '--verbose', '--json'], plain, timing.readMs);
       const check = `hb run --check ${runId} --as <you> to verify and record the result`;
@@ -447,7 +450,7 @@ export async function supervise() {
     server.close();
     if (!['win32', 'linux'].includes(process.platform)) { try { fs.unlinkSync(endpoint(token)); } catch {} }
     const deadline = setTimeout(() => process.exit(code ?? 1), 2000);
-    await Promise.all(clients.map(({ socket, challenge }) => new Promise((resolve) => socket.end(JSON.stringify({ status, cleanup, proof: proof(token, challenge, status) }), resolve))));
+    await Promise.all(clients.map(({ socket, challenge }) => new Promise((resolve) => socket.end(JSON.stringify({ status, cleanup, text, proof: proof(token, challenge, status) }), resolve))));
     clearTimeout(deadline);
     process.exit(code ?? 1);
   };

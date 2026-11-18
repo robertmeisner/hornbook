@@ -269,7 +269,7 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
     const r = await waitRun(p, UUID, 'claude:wait', { signals: new EventEmitter(), ...FAST, ...quiet });
     assert.equal(r.verdict, 'stale');
     assert.equal(r.exitCode, 1);
-    assert.match(r.message, /is marked running but its owner, process \d+ on this machine, has gone; release it with: ".*" workflow abandon abcdef01-/);
+    assert.match(r.message, /is marked running but its owner, process \d+ on this machine, has gone; release it with: ".*" workflow abandon abcdef01-[0-9a-f-]+\. Archon 0\.14\.0 workflow abandon removes the run's worktree with any uncommitted files and keeps its branch\.$/);
   });
 
   test('check on a run still going reports running at once and records nothing', async () => {

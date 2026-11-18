@@ -122,6 +122,8 @@ const deadPid = () => DEAD_PID;
 // Waits until a pid has ended; Windows reports a killed process as gone only once it has ended, Linux a zombie until it is reaped.
 const gone = (pid) => within(new Promise((resolve) => { const check = () => (alive(pid) ? setTimeout(check, 50) : resolve()); check(); }), `process ${pid} to end`);
 const owner = (pid, host = os.hostname()) => ({ execution_owner: { host, pid } });
+// The sentence every message that gives the abandon command carries (DH-934).
+const EFFECT = 'Archon 0.14.0 workflow abandon removes the run\'s worktree with any uncommitted files and keeps its branch.';
 const message = (status) => `hb: run ${UUID} cancelled after SIGINT; Archon reports it ${status}; nothing recorded; ${unconfirmedCleanup()}`;
 
 // Starts runWorkflow with its own signal emitter and records every stderr line with whether `workflow run` had been called.
@@ -238,7 +240,7 @@ describe('a signal while the Archon run is alive', () => {
     const { pid } = await s.peer('run');
     s.signals.emit('SIGINT');
     r = await s.done();
-    assert.equal(r.message, `hb: run ${UUID} is still running after SIGINT; release it with: "${bin}" workflow abandon ${UUID}; ${unconfirmedCleanup()}`);
+    assert.equal(r.message, `hb: run ${UUID} is still running after SIGINT; release it with: "${bin}" workflow abandon ${UUID}; ${unconfirmedCleanup()}. ${EFFECT}`);
     assert.equal(r.exitCode, 130);
     assert.ok(!alive(pid), 'hb stops its Archon process itself');
   });
@@ -376,7 +378,7 @@ describe('stale runs', () => {
     const s = start(t);
     await s.peer('run');
     const stale = s.lines(/marked running/);
-    assert.deepEqual(stale, [{ m: `hb: run run-a (harness-groom) is marked running but its owner, process ${dead} on this machine, has gone; release it with: "${bin}" workflow abandon run-a`, afterRun: false }]);
+    assert.deepEqual(stale, [{ m: `hb: run run-a (harness-groom) is marked running but its owner, process ${dead} on this machine, has gone; release it with: "${bin}" workflow abandon run-a. ${EFFECT}`, afterRun: false }]);
     s.signals.emit('SIGINT');
     await s.done();
     assert.deepEqual(calls('cancel'), [['cancel', UUID]]);

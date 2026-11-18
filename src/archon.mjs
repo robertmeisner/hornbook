@@ -1465,7 +1465,8 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
   const brokenCli = agentCliProblem(aiSteps);
   if (brokenCli) throw new Error(brokenCli);
   for (const s of staleRuns(project, { timeout: queryTimeout, env: plain })) {
-    console.error(`hb: run ${s.id} (${s.workflow}) is marked running but its owner, process ${s.pid} on this machine, has gone; release it with: "${bin}" workflow abandon ${s.id}`);
+    const { text } = abandonAdvice(bin, project, s.id, plain, queryTimeout);
+    console.error(appendAdvice(`hb: run ${s.id} (${s.workflow}) is marked running but its owner, process ${s.pid} on this machine, has gone; release it with: "${bin}" workflow abandon ${s.id}`, text));
   }
   if (workflow === 'harness-task') {
     const file = path.join(releasePath(project, activeRelease(project).id), 'task-run-limit.json');
@@ -1598,14 +1599,14 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
           if (stop) {
             stop.id = runId ?? own();
             if (!runId && stop.id) writeFoundRunLine(stop.id);
-            if (stop.id) stop.status = cancel(stop.id);
+            if (stop.id) Object.assign(stop, cancel(stop.id));
           } else if (limited) cancelStopped();
           finish();
         });
       };
       const onSignal = (signal) => {
         if (stop) return;
-        stop = { signal, id: null, status: null };
+        stop = { signal, id: null, status: null, text: '' };
         console.error(`hb: ${signal} received; cancelling run ${runId ?? 'not yet named'}`);
         end();
       };
@@ -1624,8 +1625,8 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         end();
       };
       const cancelStopped = () => {
-        const status = cancel(runId);
-        if (status === null || ACTIVE.includes(status)) console.error(`hb: could not stop run ${runId}: Archon reports it ${status ?? 'without a status'}; check it with: "${bin}" workflow get ${runId}`);
+        const { status, text } = cancel(runId);
+        if (status === null || ACTIVE.includes(status)) console.error(appendAdvice(`hb: could not stop run ${runId}: Archon reports it ${status ?? 'without a status'}; check it with: "${bin}" workflow get ${runId}`, text));
       };
       poller = setInterval(poll, pollMs);
       for (const s of STOP_SIGNALS) signals.on(s, (handlers[s] = () => onSignal(s)));
@@ -1647,7 +1648,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   if (stop) {
     const { signal } = stop;
     if (launch) cancelLaunch(project, launch, stop.id);
-    return { run: stop.id, status: stop.status, verdict: stop.status === 'cancelled' ? 'cancelled' : 'interrupted', cleanup: 'unknown', signal, exitCode: 128 + os.constants.signals[signal], problems: [], recorded: null, message: `${stopMessage(stop, bin, log)}; ${stop.id ? cleanupResult(bin, project, stop.id, plain, queryTimeout) : unconfirmedCleanup()}` };
+    return { run: stop.id, status: stop.status, verdict: stop.status === 'cancelled' ? 'cancelled' : 'interrupted', cleanup: 'unknown', signal, exitCode: 128 + os.constants.signals[signal], problems: [], recorded: null, message: appendAdvice(`${stopMessage(stop, bin, log)}; ${stop.id ? cleanupResult(bin, project, stop.id, plain, queryTimeout) : unconfirmedCleanup()}`, stop.text) };
   }
   const candidates = archonJson(project, ['workflow', 'runs']).runs.filter((r) => !before.has(r.id) && r.workflow_name === workflow && (!(launch || prep.deliveryLaunch) || String(r.user_message ?? '').trim() === message));
   const id = runId ?? (candidates.length === 1 ? candidates[0].id : null);
@@ -1872,16 +1873,82 @@ export function retireSettledRun(project, { runId, actor, reason, runs } = {}) {
   return line;
 }
 
-// The command for a process that is not a child of Archon: cancel, then abandon a run still active. Archon 0.13.2 refuses
-// both for a foreground run whose own process still lives. Returns the status Archon then reports, or null.
+// Archon 0.14.0 `workflow abandon` removes the run's worktree with its uncommitted files and keeps only the branch (DH-934).
+// Every message that gives the command says so; each reader of such a message appends the advice text after it.
+const ABANDON_EFFECT = 'Archon 0.14.0 workflow abandon removes the run\'s worktree with any uncommitted files and keeps its branch.';
+const ADVICE_LIMIT = 4000;
+export const appendAdvice = (message, text) => (text ? `${message}. ${text}` : message);
+
+// The text of abandonAdvice: the lead sentences, the uncommitted files (the first 20 and a count of the rest, cut to fit),
+// then ABANDON_EFFECT whole, at most ADVICE_LIMIT characters.
+function adviceText(lead, files, wt) {
+  const all = files.slice(0, 20).join(', ') + (files.length > 20 ? `, and ${files.length - 20} more` : '');
+  const sentence = (list) => `${files.length} uncommitted file${files.length === 1 ? '' : 's'} stay in the run's worktree ${wt}: ${list}. They are not saved: copy them out of that worktree, do not commit them by hand, before you run the command, because workflow abandon deletes them with it.`;
+  const join = (list) => [...lead, ...(files.length ? [sentence(list)] : []), ABANDON_EFFECT].join(' ');
+  const over = join(all).length - ADVICE_LIMIT;
+  return join(over > 0 ? `${all.slice(0, Math.max(0, all.length - over - 1))}…` : all);
+}
+
+// For a run Archon reports active, before hb names or runs `workflow abandon` on it: what a harness-task builder left
+// uncommitted, inside the task's claimed paths, is committed as a checkpoint on the run's own branch, and what stays
+// unsaved is listed. Never throws. safe is true only when the worktree is gone or a fresh git status of it, after the
+// checkpoint, succeeds and shows it clean; a run, claim or status that cannot be read is unsafe. Another workflow's
+// worktree is neither checkpointed nor held back: its steps change no repository file.
+export function abandonAdvice(bin, project, id, env, timeout) {
+  const lead = [];
+  let wt = '';
+  try {
+    const detail = archonTry(bin, project, ['workflow', 'get', id, '--verbose', '--json'], timeout, env);
+    if (!detail || typeof detail !== 'object') return { safe: false, text: adviceText([`hb could not read run ${id} from Archon, so it cannot tell whether its worktree holds uncommitted files.`], [], wt) };
+    wt = typeof detail.working_path === 'string' ? detail.working_path : '';
+    if (detail.workflow_name !== 'harness-task' || !wt || !exists(wt)) return { safe: true, text: adviceText([], [], wt) };
+    let safe = true;
+    const task = String(detail.user_message ?? '').trim().match(/^Backlog task (\S+) /)?.[1];
+    if (task) {
+      let paths = null;
+      try { paths = taskScript(project, ['status', task, '--no-fetch', '--json'], { timeout }).claim?.paths ?? []; } catch (e) {
+        safe = false;
+        lead.push(`hb could not read task ${task}'s claim (${String(e.message).slice(0, 300)}), so it saved nothing.`);
+      }
+      if (paths) {
+        let drift = false;
+        try { drift = surfaceDrift(wt).length > 0; } catch { drift = true; }
+        const branch = git(wt, 'branch', '--show-current').stdout.trim();
+        const made = checkpointWork(wt, id, branch, { problems: drift ? ['surface changed in run: a generated harness file changed or cannot be read'] : [], paths });
+        if (made?.commit) lead.push(`hb committed the run's uncommitted work as ${made.commit} on branch ${branch}.`);
+        else if (made?.reason) lead.push(`hb made no checkpoint; ${made.reason}.`);
+      }
+    }
+    const status = git(wt, 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all');
+    if (!status.ok) {
+      lead.push(`hb could not read the git status of the run's worktree ${wt}, so it cannot tell what is uncommitted.`);
+      return { safe: false, text: adviceText(lead, [], wt) };
+    }
+    const files = status.stdout.split('\0').filter(Boolean).map((l) => l.slice(3));
+    if (files.length && !task) lead.push('The run\'s message names no task, so hb could not tell which files its claim covers and saved nothing.');
+    return { safe: safe && !files.length, text: adviceText(lead, files, wt) };
+  } catch (e) {
+    return { safe: false, text: adviceText([`hb could not check run ${id}: ${String(e.message).slice(0, 300)}.`], [], wt) };
+  }
+}
+
+// The command for a process that is not a child of Archon: cancel, then abandon a run still active, when abandonAdvice says
+// that loses nothing. Archon 0.13.2 refuses both for a foreground run whose own process still lives. Returns { status, text }:
+// the status Archon then reports, or null, and the advice text only while the run is still active.
 export function cancelRun(bin, project, id, env, timeout) {
   archonTry(bin, project, ['workflow', 'cancel', id], timeout, env);
-  let status = archonTry(bin, project, ['workflow', 'get', id, '--json'], timeout, env)?.status ?? null;
+  const read = () => archonTry(bin, project, ['workflow', 'get', id, '--json'], timeout, env)?.status ?? null;
+  let status = read();
+  let text = '';
   if (ACTIVE.includes(status)) {
-    archonTry(bin, project, ['workflow', 'abandon', id], timeout, env);
-    status = archonTry(bin, project, ['workflow', 'get', id, '--json'], timeout, env)?.status ?? null;
+    const advice = abandonAdvice(bin, project, id, env, timeout);
+    text = advice.text;
+    if (advice.safe) {
+      archonTry(bin, project, ['workflow', 'abandon', id], timeout, env);
+      status = read();
+    }
   }
-  return status;
+  return { status, text: ACTIVE.includes(status) ? text : '' };
 }
 
 // hb's own read-only check, after a stop, for processes left in the run's working folder (Linux: /proc): the result a stop
@@ -2371,8 +2438,9 @@ export async function waitRun(project, runId, actor, { signals = process, readMs
     const owner = detail?.metadata?.execution_owner;
     if (owner?.host === os.hostname() && gone(owner.pid)) {
       off();
+      const { text } = abandonAdvice(bin, project, runId, plain, readMs);
       return { run: runId, status, verdict: 'stale', problems: [], recorded: null, exitCode: 1,
-        message: `hb: run ${runId} (${detail.workflow_name}) is marked ${status} but its owner, process ${owner.pid} on this machine, has gone; release it with: "${bin}" workflow abandon ${runId}` };
+        message: appendAdvice(`hb: run ${runId} (${detail.workflow_name}) is marked ${status} but its owner, process ${owner.pid} on this machine, has gone; release it with: "${bin}" workflow abandon ${runId}`, text) };
     }
     say(progressLine(runId, status, supervisionOf(project, runId)));
     const pause = lineWait(took, lineMs);

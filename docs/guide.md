@@ -1467,11 +1467,11 @@ Review the changes, then commit and push. The upgrade ends with the "Setup files
 
      ```bash
      node bin/hb.mjs build --bump patch
-     hb install .harness/build/<release> --no-activate
-     hb activate <release>
-     hb sync
-     hb doctor
-     hb validate .harness/build/<release>
+     node bin/hb.mjs install .harness/build/<release> --no-activate
+     node bin/hb.mjs activate <release>
+     node bin/hb.mjs sync
+     node bin/hb.mjs doctor
+     node bin/hb.mjs validate .harness/build/<release>
      ```
 
 4. **Run the project's checks**, then one short run of a workflow that uses the component. The person who releases the harness does this on the activated release, with its own `ARCHON_HOME`, within the spend limits in `harness.json`. On a failed check or run, `hb rollback` returns to the previous release and the change is recorded in a task.

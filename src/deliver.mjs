@@ -167,6 +167,7 @@ export async function deliver(project, id, actor, {
   resume = waitRun, recover = recoverLaunch, readReceipt = receiptAt, deliveryRuns = deliveryLines, journal = journalLines, active = readActive,
   continuation = stoppedContinuation, continueRun = recoverRun,
   admission, digest, confirm = checkRun, recordAdmission = writeDeliveryLine, sayAdmission = (entry) => console.error(`hb: admission ${JSON.stringify(entry)}`),
+  refreshRefs = (p) => git(p, 'fetch', '-q', 'origin', '+refs/heads/*:refs/remotes/origin/*'),
   sayLock = (line) => console.error(line), now = () => new Date().toISOString(), beforeTakeover = null, countLeftovers = leftovers, readLockProcess = lockProcess,
 } = {}) {
   if (!id || !/^[a-z]+:\S+$/.test(actor ?? '')) throw new Error('deliver needs a task id and --as <host>:<name>');
@@ -347,6 +348,8 @@ export async function deliver(project, id, actor, {
     const weighNext = `hb deliver ${id} --as ${actor} --admission "<instruction and current capacity decision>"`;
     // Compare against the same origin-backed selection and validation used by confirmation, not the fetch cache.
     const freshness = (res, subject) => {
+      const fetched = refreshRefs(project);
+      if (!fetched?.ok) throw new Error(`cannot fetch origin refs: ${fetched?.stderr?.trim() || fetched?.error?.message || 'fetch failed'}`);
       const opts = { env: { ...process.env, HB_FETCH_WINDOW: '0' } };
       state = read(opts);
       const open = state.status.open;

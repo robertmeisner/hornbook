@@ -31,7 +31,7 @@ function project(workflows, models = 'default: codex/gpt-6.1-terra\n') {
   for (const n of SKILLS.filter((x) => x !== 'hb-testing' && x !== 'ponytail')) writeFile(path.join(src, `${n}/SKILL.md`), pinnedText(n));
   const local = (p) => ({ type: 'local', path: p });
   writeJson(path.join(dir, 'harness.json'), {
-    name: 'fixture', version: '1.0.0', agents: ['claude', 'codex'],
+    name: 'fixture', version: '1.0.0', agents: ['claude', 'codex', 'pi'],
     archon: { provider: 'claude', model: 'opus', effort: 'high', workflowSkills: SKILLS },
     components: {
       core: { kind: 'plugin', source: local(components('core')) },

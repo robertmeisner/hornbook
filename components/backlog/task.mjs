@@ -3218,10 +3218,11 @@ const commands = {
     const model = load(opts);
     const d = model.derived(opts._[0]);
     const priority = priorityOf(task(model, d.id));
-    // What hb deliver reads to admit its own launches: the setting, and the limit it compares the active runs with.
+    // What hb deliver reads to admit its own launches: the setting, and the limit it compares the active runs with; and the goal-fit
+    // setting with whether this task has the coordinator's goal-fit record, which ready needs under goalFit required.
     let parallelMax = null;
     try { parallelMax = parallelSettings(model.hb).max; } catch { /* an invalid parallel setting leaves no limit, so auto admits nothing */ }
-    print(opts, { ledger: model.commit, now: model.now, ...d, priority, lease: model.lease(d.id), actionable: actionableTask(model, d), admission: model.hb.admission === 'auto' ? 'auto' : 'declared', parallelMax }, () => `${d.id} ${d.stage}${d.condition ? ` (${d.condition})` : ''}\npriority: ${priority ?? 'none'}\n${linkText(d)}${gateText(d)}${d.advice?.length ? `\n  advice, does not block: ${d.advice.map((f) => `${f.receipt}#${f.id}`).join(', ')}` : ''}`);
+    print(opts, { ledger: model.commit, now: model.now, ...d, priority, lease: model.lease(d.id), actionable: actionableTask(model, d), admission: model.hb.admission === 'auto' ? 'auto' : 'declared', parallelMax, goalFit: model.hb.goalFit === 'required' ? 'required' : 'warn', goalFitRecorded: hasGoalFit(model, d.id) }, () => `${d.id} ${d.stage}${d.condition ? ` (${d.condition})` : ''}\npriority: ${priority ?? 'none'}\n${linkText(d)}${gateText(d)}${d.advice?.length ? `\n  advice, does not block: ${d.advice.map((f) => `${f.receipt}#${f.id}`).join(', ')}` : ''}`);
   },
 
   who(opts) {

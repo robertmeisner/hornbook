@@ -251,6 +251,17 @@ test('switching from an equal file to a set changes the content hash', async () 
   await assert.rejects(build(dir), /already exists with different content; bump the version/);
 });
 
+test('the Terra Sol API documentation covers setup and Pi safeguards', () => {
+  for (const f of ['README.md', 'docs/guide.md', 'docs/readme-reference.md']) {
+    const text = read(path.join(REPO, f)).replace(/\s+/g, ' ');
+    for (const phrase of [/terra-sol-api/, /hb doctor/, /OPENAI_API_KEY/, /no per-step USD cap/, /read guard/, /shell can see `OPENAI_API_KEY`/, /What guards a Pi step/]) assert.match(text, phrase, `${f}: ${phrase}`);
+  }
+  for (const f of ['docs/guide.md', 'docs/readme-reference.md']) {
+    const text = read(path.join(REPO, f)).replace(/\s+/g, ' ');
+    for (const phrase of [/both models.*Pi's catalog with prices/, /workflow-models\.yaml.*wins/, /hb build --bump patch/, /hb apply/, /implement loop takes `archon\.effort`/, /The Pi route/]) assert.match(text, phrase, `${f}: ${phrase}`);
+  }
+});
+
 test('the guide, README and docs/workflows.md describe the model sets', () => {
   const text = (f) => read(path.join(REPO, f)).replace(/\s+/g, ' ');
   const guide = text('docs/guide.md');

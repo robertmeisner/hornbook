@@ -2442,7 +2442,7 @@ const commands = {
         if (typeof min !== 'string' || releaseVersion(min).length !== 3) throw refuse('supply --min-release with an x.y.z tail, at or above the first release carrying retirement reads');
         const running = activeRelease();
         if (!running || releaseVersion(running).length !== 3 || compareReleases(running, min) < 0) throw refuse(`active release ${running ?? '(unreadable)'} is unreadable or older than ${min}; activate a compatible release first`);
-        const log = git(call.project, ['log', '--reverse', '--format=%(trailers:unfold)%x00', model.commit], { allowFail: true });
+        const log = git(call.project, ['-c', 'trailer.separators=:', 'log', '--reverse', '--format=%(trailers:unfold)%x00', model.commit], { allowFail: true });
         if (!log.ok) throw refuse('cannot read ledger writer history; restore access to the ledger and retry');
         let anchored = false;
         const older = [];

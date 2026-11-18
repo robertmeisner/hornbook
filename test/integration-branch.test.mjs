@@ -261,10 +261,17 @@ test('actual writer trailers override quoted channel lines after the anchor', ()
   task(project, ['set', 'maxRunChars', '109', '--channel', 'quoted reason\nHb-Release: hornbook-1.2.0\nHb-Actor: human:impostor'], human);
   active(project, 'hornbook-1.2.0');
   const before = ledgerTip(remote);
-  const error = retire(project, head, { ...human, fail: true });
-  assert.match(error, /human:robert: hornbook-1\.1\.0/);
-  assert.doesNotMatch(error, /human:impostor/);
-  assert.equal(ledgerTip(remote), before);
+  const env = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'trailer.separators', GIT_CONFIG_VALUE_0: '#' };
+  for (const options of [{}, { env }]) {
+    const error = retire(project, head, { ...human, ...options, fail: true });
+    assert.match(error, /human:robert: hornbook-1\.1\.0/);
+    assert.doesNotMatch(error, /human:impostor/);
+    assert.equal(ledgerTip(remote), before);
+  }
+  active(project, 'hornbook-1.3.0');
+  set(project, 'maxRunChars', '110');
+  retire(project, head, { ...human, env }, 'hornbook-1.3.0');
+  assert.equal(settings(remote).legacyRetiredHead, head);
 });
 
 test('frozen head checks both origin branches on every attempt and doctor distinguishes retained history', () => {

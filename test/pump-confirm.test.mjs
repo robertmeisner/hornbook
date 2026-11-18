@@ -146,7 +146,8 @@ test('historical PO receipts count while unset; real ledger readers fail closed 
     assert.equal(brief.pumpConfirmSource, 'invalid', text);
     assert.match(brief.pumpConfirmProblem, /hb\.json:/);
     assert.equal(ignored(), 2, text);
-    assert.equal(ledgerTip(remote), before, 'reads do not write');
+    if (text !== '{"pumpConfirm":"true"}') assert.match(task(p, ['set', 'pumpConfirm', 'false'], { as: 'human:robert', fail: true }), /hb\.json is unreadable or not an object/);
+    assert.equal(ledgerTip(remote), before, 'reads and refused writes do not change the ledger');
   }
   importCommits(remote, 'refs/heads/hb/backlog', [{ files: { 'hb.json': null } }]);
   assert.equal(task(p, ['brief', '--json']).pumpConfirmSource, 'default', 'a genuinely missing file defaults on');
@@ -162,6 +163,8 @@ test('an unreadable ledger blob cannot be mistaken for an absent settings file',
   const { remote } = setup(0);
   const tip = ledgerTip(remote);
   const blob = git(remote, 'rev-parse', `${tip}:hb.json`);
+  importCommits(remote, 'refs/heads/hb/backlog', [{ files: { 'hb.json': null, 'hb.json/child': 'not settings' } }]);
+  assert.throws(() => readLedger(remote, ledgerTip(remote)), /hb\.json is a directory/);
   fs.unlinkSync(path.join(remote, 'objects', blob.slice(0, 2), blob.slice(2)));
   assert.throws(() => readLedger(remote, tip), /cannot read ledger blob/);
 });

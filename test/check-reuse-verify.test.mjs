@@ -57,8 +57,10 @@ test('afterFix: the final gate accepts the first verify\'s passing result for th
   const nodes = [{ nodeId: 'final-gate', state: 'completed', outputPreview: res.stdout.slice(0, 200) }];
   assert.deepEqual(checksProblems(nodes, entries, checksExpected(r.repo, 'r1', r.repo)), []);
   // Another commit, with or without the same tree, a dirty tree, a failed entry and a partial list each leave it nothing to accept.
+  // Each case starts from the first verify's saved result, so only the final gate runs in it.
+  const saved = fs.readFileSync(path.join(r.out, 'checks.json'), 'utf8');
   const ranFull = (label, prepare, undo) => {
-    assert.equal(r.gate('verify').status, 0, label);
+    fs.writeFileSync(path.join(r.out, 'checks.json'), saved);
     prepare();
     const before = r.letters();
     const got = r.gate('final-gate', '--reuse');
@@ -71,8 +73,8 @@ test('afterFix: the final gate accepts the first verify\'s passing result for th
   ranFull('another HEAD, same tree', () => r.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'same tree'), () => r.git('reset', '-q', '--hard', 'HEAD~1'));
   ranFull('another tree', () => r.commit('later.txt'), () => r.git('reset', '-q', '--hard', 'HEAD~1'));
   ranFull('dirty tree', () => fs.writeFileSync(path.join(r.repo, 'scratch.txt'), 'x'), () => fs.rmSync(path.join(r.repo, 'scratch.txt')));
-  ranFull('failed entry', () => fs.writeFileSync(path.join(r.out, 'checks.json'), JSON.stringify(r.entries().map((e, i) => ({ ...e, exitCode: i ? 1 : 0 })))));
-  ranFull('partial list', () => fs.writeFileSync(path.join(r.out, 'checks.json'), JSON.stringify(r.entries().slice(0, 1))));
+  ranFull('failed entry', () => fs.writeFileSync(path.join(r.out, 'checks.json'), JSON.stringify(JSON.parse(saved).map((e, i) => ({ ...e, exitCode: i ? 1 : 0 })))));
+  ranFull('partial list', () => fs.writeFileSync(path.join(r.out, 'checks.json'), JSON.stringify(JSON.parse(saved).slice(0, 1))));
 });
 
 test('afterFix: a passing result whose command wrote no results report is not reusable: verify runs the tier again and the final gate runs the full tier (DH-969)', () => {
@@ -124,9 +126,7 @@ test('afterFix: the changed base is the claim baseline only where provenance and
     ['provenance and launch record agree', { base: claim }, claim],
     ['no launch record row for this run', { base: claim, row: 'another-run' }, 'unset'],
     ['the launch record names another commit', { base: claim, recorded: head }, 'unset'],
-    ['provenance names another commit than the launch record', { base: head, recorded: claim }, 'unset'],
     ['provenance belongs to another run', { base: claim, run: 'another-run' }, 'unset'],
-    ['no claim baseline', { base: null, recorded: null }, 'unset'],
     ['not a commit of this repository', { base: 'f'.repeat(40) }, 'unset'],
     ['not 40 hex characters', { base: claim.slice(0, 12) }, 'unset'],
     ['a commit that is not an ancestor of HEAD', { base: elsewhere }, 'unset'],

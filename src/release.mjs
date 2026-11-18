@@ -1,0 +1,169 @@
+// hb release (DH-988): one command from a clean integration branch to a pushed activation, in a Hornbook source checkout.
+// Five steps, each reported as { step, status, detail }: preflight (writes nothing), the locked activating upgrade, the
+// project's release.checks, one commit, one push. A failure before the commit puts the previous release back; after the
+// commit nothing is undone, and the report names the commands that finish it.
+import fs from 'node:fs';
+import path from 'node:path';
+import { applySetup, changedPaths } from './apply.mjs';
+import { taskScript } from './archon.mjs';
+import { blocking, journals, permission, targetLock, withLock } from './integrate.mjs';
+import { laneStatus } from './lane.mjs';
+import { checkLimitSeconds, loadManifest } from './manifest.mjs';
+import { lockName, manifestName, stateRel } from './names.mjs';
+import { readActive, rollback } from './project.mjs';
+import { ownCheckout, restoreReleaseFiles, saveReleaseFiles } from './source-release.mjs';
+import { upgrade } from './upgrade.mjs';
+import { git, run } from './util.mjs';
+
+const tail = (text, lines = 20, chars = 2000) => String(text ?? '').trimEnd().split('\n').slice(-lines).join('\n').slice(-chars);
+const under = (file, dir) => file === dir || file.startsWith(`${dir}/`);
+
+// The ledger's integration branch, read as scripts/sync-legacy-integration.mjs does: never from an earlier fetch.
+function ledgerIntegration(project) {
+  const read = taskScript(project, ['list', '--json'], { env: { ...process.env, HB_FETCH_WINDOW: '0' } }).settings;
+  if (typeof read?.integration !== 'string' || !read.integration) throw new Error('integration is not set in the ledger');
+  return read.integration;
+}
+
+// A check runs through the shell in the checkout and is ended, with its process tree, at the limit.
+function runCheck(command, { cwd, seconds }) {
+  const r = run(command, [], { cwd, shell: true, timeout: seconds * 1000, allowFail: true });
+  return { ok: r.ok, exitCode: r.status, timedOut: r.error?.code === 'ETIMEDOUT', output: `${r.stdout}${r.stderr}` };
+}
+
+// An unfinished integration or an open lane for the branch pins origin's head, so no push goes while one is open.
+function openWork(project, branch) {
+  const open = journals(project).filter(({ j }) => j.integration === branch && blocking(j));
+  if (open.length) return `an integration for ${open.map(({ j }) => `${j.task} into ${j.integration}`).join(', ')} is unfinished; finish or close it first`;
+  const lane = laneStatus(project);
+  return lane.lane && !lane.recorded && lane.integration === branch ? `lane ${lane.lane} for ${branch} is open; land or drop it first` : null;
+}
+
+const originTip = (project, branch) => {
+  const listed = git(project, 'ls-remote', '--heads', 'origin', `refs/heads/${branch}`);
+  return listed.ok ? listed.stdout.split(/\s+/)[0] || null : undefined;
+};
+
+// A version-only edit of the manifest: the same settings as HEAD's with any version.
+function versionOnly(project) {
+  const file = manifestName(project);
+  const shown = git(project, 'show', `HEAD:${file}`);
+  const bare = (text) => { const m = JSON.parse(text); delete m.version; return JSON.stringify(m); };
+  try { return shown.ok && bare(shown.stdout) === bare(fs.readFileSync(path.join(project, file), 'utf8')); } catch { return false; }
+}
+
+// Everything that can refuse the release, before anything is written. Throws the cause.
+function preflight(project, { actor, bump, io }) {
+  if (!actor) throw new Error('--as <host>:<name> is required: an actor that integration.allow names');
+  if (!['patch', 'minor', 'major'].includes(bump)) throw new Error(`--bump must be patch, minor or major, not "${bump}"`);
+  if (!ownCheckout(project)) throw new Error('hb release works only in a Hornbook source checkout, run with that checkout\'s own hb; a downstream project updates with hb upgrade');
+  if (git(project, 'rev-parse', '--is-inside-work-tree').stdout.trim() !== 'true') throw new Error('this folder is not a Git work tree');
+  const manifest = loadManifest(project, { offline: true });
+  const previous = readActive(project).release;
+  if (!previous) throw new Error('no release is active, so none could be put back after a failure; run hb apply first');
+  const branch = io.integration(project);
+  const onBranch = git(project, 'symbolic-ref', '--quiet', '--short', 'HEAD').stdout.trim();
+  if (onBranch !== branch) throw new Error(`HEAD is on ${onBranch || 'no branch (detached)'}, not ${branch}, the ledger's integration branch; check ${branch} out first`);
+  const head = git(project, 'rev-parse', 'HEAD').stdout.trim();
+  const tip = originTip(project, branch);
+  if (tip === undefined) throw new Error('cannot read origin');
+  if (tip === null) throw new Error(`origin has no ${branch}`);
+  if (tip !== head) throw new Error(`${branch} is at ${head.slice(0, 12)} here but at ${tip.slice(0, 12)} on origin; the release would publish other commits or miss new ones. Fetch origin, then merge it or push your commits, so both are equal first`);
+  const allowed = permission(project, tip, branch, actor);
+  if (!allowed.ok) throw new Error(`${actor} may not release to ${branch}: ${allowed.reason}`);
+  const open = openWork(project, branch);
+  if (open) throw new Error(open);
+  const include = manifest.release?.include ?? [];
+  const stray = [...changedPaths(project).keys()].filter((f) => !include.some((dir) => under(f, dir)) && !(f === manifestName(project) && versionOnly(project)));
+  if (stray.length) throw new Error(`${stray.length} path${stray.length === 1 ? ' is' : 's are'} changed or untracked and ${stray.length === 1 ? 'is' : 'are'} neither a release.include path nor a version-only edit of ${manifestName(project)}: ${stray.slice(0, 10).join(', ')}${stray.length > 10 ? ', ...' : ''}; commit, stash or remove ${stray.length === 1 ? 'it' : 'them'} first`);
+  return { branch, head: tip, previous, include, checks: manifest.release?.checks ?? {}, limit: checkLimitSeconds(manifest),
+    detail: `${branch} equals origin (${tip.slice(0, 12)}), integration.allow names ${actor}, no integration or lane is open, ${previous} is active` };
+}
+
+// Stages the upgrade's own setup paths and the release records, then makes the one commit. Past the commit nothing here throws.
+function commit(project, result, include) {
+  for (const command of result.setup?.commands ?? applySetup(project).commands) {
+    const r = run(command, [], { cwd: project, shell: true, allowFail: true });
+    if (!r.ok) throw new Error(`${command}: ${tail(r.stderr, 5) || `exited ${r.status}`}`);
+  }
+  const records = [manifestName(project), lockName(project), 'package.json', 'package-lock.json', 'docs/guide.md'];
+  const add = [...changedPaths(project).keys()].filter((f) => records.includes(f) || include.some((dir) => under(f, dir)));
+  const staged = add.length ? git(project, 'add', '-A', '--', ...add.map((f) => `:(literal)${f}`)) : { ok: true };
+  if (!staged.ok) throw new Error(`git add: ${tail(staged.stderr, 5)}`);
+  const made = git(project, 'commit', '-q', '-m', `Activate ${result.release}`);
+  if (!made.ok) throw new Error(`git commit: ${tail(made.stderr || made.stdout, 8)}`);
+  return { sha: git(project, 'rev-parse', 'HEAD').stdout.trim(), left: [...changedPaths(project).keys()] };
+}
+
+// Only the push is under the target lock: the lock is synchronous and the release is not.
+function publish(project, branch) {
+  return withLock(targetLock(project, branch), () => {
+    const open = openWork(project, branch);
+    if (open) throw new Error(open);
+    const pushed = git(project, 'push', 'origin', branch);
+    if (!pushed.ok) throw new Error(`git push origin ${branch} was refused: ${tail(pushed.stderr || pushed.stdout, 8)}`);
+  });
+}
+
+// The commands that finish a release whose commit stays local, with the fetch and merge when origin's branch has moved.
+function finishing(project, { branch, head, id, sha }) {
+  const moved = originTip(project, branch) !== head;
+  return `commit ${sha.slice(0, 12)} stays on ${branch} and ${id} stays active. To finish:\n  ${moved ? `git fetch origin\n  git merge origin/${branch}\n  ` : ''}git push origin ${branch}`;
+}
+
+// io: { integration(project), upgrade(project, opts), rollback(project, opts), check(command, { cwd, seconds }) } stand in
+// for the ledger read, the upgrade, the rollback and the check runner. Returns the steps; a step with status 'failed'
+// means exit 1. Statuses: ok, failed, skipped (--no-push), unchanged (nothing newer, nothing released).
+export async function release(project, { actor, bump = 'patch', push = true, io = {} } = {}) {
+  const x = { integration: ledgerIntegration, upgrade, rollback, check: runCheck, ...io };
+  const steps = [];
+  const step = (name, status, detail = '') => steps.push({ step: name, status, detail });
+  let p;
+  try { p = preflight(project, { actor, bump, io: x }); } catch (e) { step('preflight', 'failed', e.message); return steps; }
+  step('preflight', 'ok', p.detail);
+  // The tracked tree must equal the pre-call tree after a failure: the records the upgrade rewrites, and the two state files an activation and its rollback rewrite.
+  const saved = saveReleaseFiles(project, true);
+  for (const rel of ['active.json', 'ledger.json'].map((f) => stateRel(project, f))) saved[rel] = fs.existsSync(path.join(project, rel)) ? fs.readFileSync(path.join(project, rel)) : null;
+
+  // The failed step, then the previous release back, then the saved files. The files are restored only after a successful
+  // rollback: restored over a candidate that stays active, they would name the previous release while its files are on disk.
+  const abandon = (name, detail) => {
+    step(name, 'failed', detail);
+    const id = readActive(project).release;
+    if (id === p.previous) return; // never switched: the upgrade restored its own records
+    try { x.rollback(project, { to: p.previous }); } catch (e) {
+      return step('rollback', 'failed', `${e.message}\n${id} stays active with its records and nothing was restored. Run hb rollback --to ${p.previous} by hand, then check git status and git diff`);
+    }
+    try { restoreReleaseFiles(project, saved, new Error(`${p.previous} is active again`)); } catch (e) { return step('rollback', 'failed', e.message); }
+    step('rollback', 'ok', `${p.previous} is active again; restored ${Object.keys(saved).join(', ')}. To release again, set "version" in ${manifestName(project)} to ${id.slice(id.lastIndexOf('-') + 1)} (${id} keeps its ID and its retained folders), then run hb release --bump patch`);
+  };
+
+  let result;
+  try { result = await x.upgrade(project, { bump, locked: true }); } catch (e) { abandon('upgrade', e.message); return steps; }
+  if (result?.upToDate) { step('upgrade', 'unchanged', `nothing newer: nothing was released (${result.message})`); return steps; }
+  if (result?.activated !== true) { abandon('upgrade', result?.message ?? 'the upgrade activated no release'); return steps; }
+  step('upgrade', 'ok', `${result.release} is active; ${p.previous} was active`);
+
+  const timings = [];
+  for (const [name, command] of Object.entries(p.checks)) {
+    const t = performance.now();
+    let r;
+    try { r = await x.check(command, { cwd: project, seconds: p.limit }); } catch (e) { r = { ok: false, output: e.message }; }
+    const seconds = ((performance.now() - t) / 1000).toFixed(1);
+    if (!r.ok) { abandon('checks', `${name} (${command}) ${r.timedOut ? `ran past its limit of ${p.limit} s` : `exited ${r.exitCode ?? 'with no status'}`} after ${seconds} s; end of its output:\n${tail(r.output)}`); return steps; }
+    timings.push(`${name} ${seconds} s`);
+  }
+  step('checks', 'ok', timings.join(', ') || 'none set in release.checks');
+
+  let made;
+  try { made = commit(project, result, p.include); } catch (e) { git(project, 'reset', '-q'); abandon('commit', e.message); return steps; }
+  step('commit', 'ok', `${made.sha.slice(0, 12)} Activate ${result.release}${made.left.length ? `; changed but not staged: ${made.left.join(', ')}` : ''}`);
+
+  const where = { branch: p.branch, head: p.head, id: result.release, sha: made.sha };
+  if (!push) { step('push', 'skipped', `--no-push; ${finishing(project, where)}`); return steps; }
+  try { publish(project, p.branch); } catch (e) { step('push', 'failed', `${e.message}\n${finishing(project, where)}`); return steps; }
+  step('push', 'ok', `origin's ${p.branch} is ${made.sha.slice(0, 12)}`);
+  return steps;
+}
+
+export const formatRelease = (steps) => steps.map(({ step, status, detail }) => `${step}: ${status}${detail ? ` - ${detail.replaceAll('\n', '\n  ')}` : ''}`).join('\n');

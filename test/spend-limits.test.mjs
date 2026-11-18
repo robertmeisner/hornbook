@@ -8,11 +8,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
-import { buildBatch, checkRun, checkSpend, runWorkflow, todaySpend, verifyRun } from '../src/archon.mjs';
+import { buildBatch, checkRun, checkSpend, renderedSteps, runWorkflow, todaySpend, verifyRun } from '../src/archon.mjs';
 import { buildRelease, builderIdentity, capSteps } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { printDoctor } from '../src/doctor.mjs';
-import { DEFAULT_LIMITS, LIMITS_FILE, ON_BRANCH, capStop, dayRefusal, daySpend, overLimit, resolveLimits, runSpend, spendLine, spendStop, stopNext, stopNotice } from '../src/limits.mjs';
+import { DEFAULT_LIMITS, LIMITS_FILE, ON_BRANCH, capStop, dayRefusal, daySpend, overLimit, resolveLimits, runSpend, spendGapLine, spendLine, spendStop, stopNext, stopNotice } from '../src/limits.mjs';
 import { parseNodes } from '../src/models.mjs';
 import { install } from '../src/project.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
@@ -394,6 +394,20 @@ describe('builds beside runs', { concurrency: true }, () => {
         assert.ok(!text(codex, w).includes('maxBudgetUsd'), `${w} on codex`);
       }
       assert.ok(parseNodes(text(claude, 'harness-task')).nodes.find((n) => n.id === 'implement').loop);
+      // DH-786: the steps no dollar cap reaches inside the step, as the preflight line reads them: the implement loop alone on
+      // Claude, every AI step on Codex.
+      for (const w of WORKFLOWS) {
+        assert.deepEqual(renderedSteps(text(claude, w)).filter((x) => !x.capped).map((x) => x.node), w === 'harness-task' ? ['implement'] : [], `${w} on claude`);
+        const ai = parseNodes(text(codex, w)).nodes.filter((n) => n.ai).map((n) => n.id);
+        const steps = renderedSteps(text(codex, w));
+        assert.ok(ai.length > 0 && steps.every((x) => x.provider === 'codex' && !x.capped), `${w} on codex`);
+        assert.deepEqual(steps.map((x) => x.node), ai, `${w} on codex lists every AI step`);
+        // The line names a step once: the -r<n> rounds and the -fresh twins of a node stand for their source step.
+        const line = spendGapLine(steps, DEFAULT_LIMITS);
+        const named = line.slice(line.indexOf('step ') + 5, line.indexOf(';')).split(', ');
+        assert.ok(named.length > 0 && named.every((n) => !/-fresh|-r\d/.test(n)) && new Set(named).size === named.length, `${w} on codex names each step once: ${named}`);
+      }
+      assert.ok(renderedSteps(text(codex, 'harness-groom')).some((x) => /-fresh/.test(x.node)), 'harness-groom has fresh twins on codex');
 
       const archon = path.join(process.env.HB_TEST_REAL_HOME, '.dev-harness/tools/archon', repoArchon.version, repoArchon.assets[plat]?.name ?? '');
       if (!fs.existsSync(archon)) { t.skip(`the pinned Archon is not installed at ${archon}`); return; }
@@ -425,6 +439,16 @@ describe('builds beside runs', { concurrency: true }, () => {
         assert.ok(!/WARN|maxBudgetUsd/.test(output), `${w}: ${output}`);
       }
     });
+  });
+
+  test('DH-786: the guide, the reference and the capabilities quote Archon 0.14.0 on a loop cap, and the guide describes the spend line', () => {
+    const doc = (f) => fs.readFileSync(path.join(ROOT, 'docs', f), 'utf8');
+    for (const f of ['guide.md', 'readme-reference.md', 'capabilities.md']) {
+      assert.ok(doc(f).includes("'maxBudgetUsd' is not supported on this node type (loop) — it is ignored at run time"), `${f} quotes the validate message`);
+      assert.doesNotMatch(doc(f), /\b[35] iterations\b|max_iterations: 5/, `${f} gives no fixed 3 or 5 iterations for the implement loop`);
+    }
+    assert.match(doc('guide.md'), /One line starting `spend:`.*`worst case: no ceiling`/, 'the guide describes the preflight line');
+    assert.ok(!fs.readFileSync(path.join(ROOT, 'src/build.mjs'), 'utf8').includes('cap each iteration'), 'capSteps no longer says a loop would be capped per iteration');
   });
 
   // --- hb run with the stand-in ---

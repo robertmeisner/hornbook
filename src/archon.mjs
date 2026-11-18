@@ -10,7 +10,7 @@ import { canonical, parseTask, runMessage, taskVersion } from '../components/bac
 import { harnessGitConfig, personalFiles, precheck } from './archon-gitconfig.mjs';
 import { timeoutFrom } from '../components/backlog/lib/jev.mjs';
 import { DETACHED, STOP_SIGNALS, endTree } from '../components/backlog/lib/process-tree.mjs';
-import { capStop, dayRefusal, daySpend, releaseLimits, runSpend, spendStop, weighedRunTokens } from './limits.mjs';
+import { capStop, dayRefusal, daySpend, releaseLimits, runSpend, spendGapLine, spendStop, weighedRunTokens } from './limits.mjs';
 import { accounting, checkRunList, renderCosts } from './costs.mjs';
 import { readRuns } from './evidence.mjs';
 import { workflowPluginsProblem } from './workflow-plugins.mjs';
@@ -1196,15 +1196,11 @@ const scalar = (text) => {
   return quoted ? quoted[2] : value;
 };
 
-// The AI steps the run would take, as the installed release renders them. A mapped release writes provider/model next
-// to each AI node; an unmapped one has only the file's top level, filled from the manifest's archon, which applies to
-// every step. The per-node line wins, exactly as Archon reads it.
-// With the release, a step whose pick carries a key variable names it (the pick of a round node is its logical node's).
-export function workflowSteps(project, workflow, release) {
-  if (!/^[A-Za-z0-9][\w-]*$/.test(workflow)) throw new Error(`invalid workflow name ${JSON.stringify(workflow)}`);
-  const file = path.join(project, '.archon/workflows/harness', workflow, `${workflow}.yaml`);
-  if (!exists(file)) throw new Error(`the active release has no workflow ${workflow}; hb apply installs the release's workflows`);
-  const text = fs.readFileSync(file, 'utf8');
+// The AI steps of a rendered workflow file. A mapped release writes provider/model next to each AI node; an unmapped one
+// has only the file's top level, filled from the manifest's archon, which applies to every step. The per-node line wins,
+// exactly as Archon reads it. `capped` is true for a Claude step that is not a loop and carries its own maxBudgetUsd:
+// the only step Archon stops inside the step at a dollar cap.
+export function renderedSteps(text) {
   const { lines, nodes } = parseNodes(text);
   const top = {};
   for (const line of lines) {
@@ -1215,15 +1211,28 @@ export function workflowSteps(project, workflow, release) {
     const key = node.keys.find((k) => k.name === name);
     return key ? scalar((lines[key.line].match(/:\s*(.*)$/) ?? [])[1]) : undefined;
   };
-  const picks = release?.archon?.models?.[workflow] ?? {};
   return nodes.filter((n) => n.ai).map((node) => {
-    const key = picks[node.id.replace(/-r\d+$/, '').replace(/-fresh$/, '')]?.key;
+    const provider = own(node, 'provider') ?? top.provider ?? 'unknown';
     return {
       node: node.id,
-      provider: own(node, 'provider') ?? top.provider ?? 'unknown',
+      provider,
       model: own(node, 'model') ?? top.model ?? 'unknown',
-      ...(key && { key }),
+      loop: node.loop,
+      capped: provider === 'claude' && !node.loop && node.keys.some((k) => k.name === 'maxBudgetUsd' && !k.claudeOnly),
     };
+  });
+}
+
+// The AI steps the run would take, as the installed release renders them.
+// With the release, a step whose pick carries a key variable names it (the pick of a round node is its logical node's).
+export function workflowSteps(project, workflow, release) {
+  if (!/^[A-Za-z0-9][\w-]*$/.test(workflow)) throw new Error(`invalid workflow name ${JSON.stringify(workflow)}`);
+  const file = path.join(project, '.archon/workflows/harness', workflow, `${workflow}.yaml`);
+  if (!exists(file)) throw new Error(`the active release has no workflow ${workflow}; hb apply installs the release's workflows`);
+  const picks = release?.archon?.models?.[workflow] ?? {};
+  return renderedSteps(fs.readFileSync(file, 'utf8')).map((step) => {
+    const key = picks[step.node.replace(/-r\d+$/, '').replace(/-fresh$/, '')]?.key;
+    return key ? { ...step, key } : step;
   });
 }
 
@@ -1317,6 +1326,9 @@ export function preflightReport(project, workflow, { task, actor, subject, head,
   if (refusal) lines.push(`unmet: ${refusal}`);
   for (const need of needs.values()) if (!need.present && !(refusal && need.id === 'claude')) lines.push(`unmet: ${need.label} is missing; ${need.how}`);
   lines.push(...estimateText(release.estimate, { workflow, sizeClass: taskSizeClass(project, task), deepseek }));
+  // A DeepSeek step is left out as the estimate leaves out DeepSeek dollar figures: its reported cost is not its price (docs/findings.md F-DS-3).
+  const gap = spendGapLine(steps.filter((s) => !onDeepseek(s)), releaseLimits(releasePath(project, release.id)));
+  if (gap) lines.push(gap);
   lines.push(noWorktree
     ? 'worktree: --no-worktree was requested; the run works in the current checkout, which it may change'
     : 'worktree: the run uses its own git worktree; the current checkout is left unchanged');

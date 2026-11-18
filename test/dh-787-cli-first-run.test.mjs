@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
+import { makeReady, setup } from './backlog-helpers.mjs';
 
 const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const env = { ...process.env, HB_HOME: path.join(TEST_TMP, 'home') };
@@ -26,14 +27,11 @@ const closedEarly = (args, script = HB) => {
   return { status: r.status, stderr: r.stderr };
 };
 
-// This checkout is itself a harness project. hb task runs the project's generated copy of the backlog script, which
-// only a new release carries, so the source script is started directly, as hb task does (stdout inherited).
-const project = path.resolve(import.meta.dirname, '..');
-const TASK = path.join(project, 'components/backlog/task.mjs');
+// Start the source backlog script directly, as hb task does (stdout inherited).
+const TASK = path.resolve(import.meta.dirname, '../components/backlog/task.mjs');
 for (const [name, args, script] of [
   ['hb --help', ['--help']],
   ['the backlog script behind hb task', ['help'], TASK],
-  ['hb brief', ['brief', '--no-fetch', '--project', project]],
 ]) {
   test(`${name} with stdout closed early exits without a stack trace`, { skip: process.platform === 'win32' && 'needs bash' }, () => {
     const { status, stderr } = closedEarly(args, script);
@@ -41,6 +39,31 @@ for (const [name, args, script] of [
     assert.equal(status, 0, stderr);
   });
 }
+
+let briefProject;
+const briefFixture = () => {
+  if (!briefProject) {
+    briefProject = setup(1).project;
+    makeReady(briefProject, 'DH-1');
+  }
+  return briefProject;
+};
+
+test('hb brief reads the READY task from the disposable backlog', () => {
+  const r = spawnSync(process.execPath, [HB, 'brief', '--no-fetch', '--json', '--project', briefFixture()], {
+    cwd: TEST_TMP, env, encoding: 'utf8', windowsHide: true,
+  });
+  assert.equal(r.status, 0, r.stderr);
+  const backlog = JSON.parse(r.stdout).backlog;
+  assert.equal(backlog.stages.READY, 1);
+  assert.ok(backlog.next.some((item) => item.id === 'DH-1' && item.stage === 'READY'));
+});
+
+test('hb brief with stdout closed early exits without a stack trace', { skip: process.platform === 'win32' && 'needs bash' }, () => {
+  const { status, stderr } = closedEarly(['brief', '--no-fetch', '--project', briefFixture()]);
+  assert.doesNotMatch(stderr, /EPIPE|^\s+at\s|Unhandled 'error'/m, stderr);
+  assert.equal(status, 0, stderr);
+});
 
 test('a closed stdout pipe preserves an already set failure status', { skip: process.platform === 'win32' && 'needs bash' }, () => {
   const script = `await import(${JSON.stringify(HB)}); process.exitCode = 7; process.stdout.write('more output');`;

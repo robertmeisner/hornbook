@@ -15,7 +15,14 @@ import { exists, git, storeDir, walk } from './util.mjs';
 
 const key = (p) => { const r = path.resolve(p); return process.platform === 'win32' ? r.toLowerCase() : r; };
 const real = (p) => { try { return key(fs.realpathSync(p)); } catch { return key(p); } };
-const tail = (r) => (r.stderr || r.stdout).trim().split('\n').pop() || `exited ${r.status}`;
+// A failed git command in one line: the error when git could not be started, else the lines that give git's cause (not the
+// hint: lines, which advise --force), else its last line.
+export const tail = (r) => {
+  if (r.error) return r.error.message;
+  const lines = (r.stderr || r.stdout).trim().split('\n').map((l) => l.trim());
+  const cause = lines.filter((l) => /^(remote:|fatal:|error:|!)/.test(l));
+  return (cause.length ? cause.join('; ') : lines.pop()) || `exited ${r.status}`;
+};
 // git's refusal is its first line; the lines after it advise --force, which hb never uses.
 const refusal = (r) => ((r.stderr || r.stdout).trim().split('\n')[0] || `exited ${r.status}`).replace(/^fatal: /, '').replace(/;$/, '');
 const holds = (project, sha) => git(project, 'cat-file', '-e', `${sha}^{commit}`).ok;
@@ -92,8 +99,10 @@ function localPlan(project) {
 // Why a local hb/ branch stays, or null: a worktree that stays has it checked out, or it is the backlog's ledger branch.
 const keepBranch = (name, held) => (held.has(name) ? `checked out in ${held.get(name)}` : name === 'hb/backlog' ? 'it holds the task ledger the backlog/ worktree uses' : null);
 
-// Reads origin with git ls-remote and the project's own repository; changes nothing.
-export function plan(project) {
+// What plan() reads from origin, and what apply() reads again before each origin step: the URL, whether origin is this
+// project's own local remote, its folder, its hb/ branches and why the folder stays. Reads git and origin only; changes nothing.
+// An origin that cannot be read throws an error whose `why` is git's cause.
+export function readOrigin(project) {
   // git push origin --delete reaches every push target of origin, so every fetch URL and push URL must be the one folder.
   const urls = (...flags) => { const r = git(project, 'remote', 'get-url', ...flags, 'origin'); return r.ok ? r.stdout.split('\n').map((l) => l.trim()).filter(Boolean) : []; };
   const fetchUrls = urls('--all');
@@ -110,15 +119,13 @@ export function plan(project) {
   // An own remote whose folder is gone (an earlier run stopped after deleting it) has nothing to read.
   if (url !== null && (!own || present)) {
     const r = git(project, 'ls-remote', '--heads', 'origin', ...(own ? [] : ['refs/heads/hb/*']));
-    if (!r.ok) throw new Error(`cannot read origin ${url}: ${tail(r)}; nothing was changed (hb uninstall --remove-records removes the project's files without reading origin)`);
+    if (!r.ok) throw Object.assign(new Error(`cannot read origin ${url}: ${tail(r)}`), { why: tail(r) });
     heads = r.stdout.split('\n').filter(Boolean).map((l) => { const [sha, ref] = l.split('\t'); return { sha, name: ref.replace(/^refs\/heads\//, '') }; });
   }
   const branches = heads.filter((h) => h.name.startsWith('hb/')).map((h) => ({ ...h, held: holds(project, h.sha) }));
   // The only content deleting the remote's folder could lose: a branch of the person's own that this repository lacks.
   const lacking = own ? heads.filter((h) => !h.name.startsWith('hb/') && !holds(project, h.sha)).map((h) => h.name) : [];
   return {
-    ...localPlan(project),
-    counts: uninstallCounts(project),
     url, own, branches,
     reason: url === null ? 'the project has no origin remote'
       : own ? null
@@ -126,9 +133,15 @@ export function plan(project) {
           : !isPath(url) ? `origin ${url} is a URL, not a folder`
             : `origin ${folder} is not ${derived}, the folder hb init --local-remote makes for this project`,
     folder: present ? folder : null,
-    size: present ? sizeOf(folder) : null,
     stay: lacking.length ? `the remote holds ${lacking.join(', ')} outside hb/, and this project's repository lacks that commit` : null,
   };
+}
+
+// Reads origin with git ls-remote and the project's own repository; changes nothing.
+export function plan(project) {
+  let origin;
+  try { origin = readOrigin(project); } catch (e) { throw new Error(`${e.message}; nothing was changed (hb uninstall --remove-records removes the project's files without reading origin)`); }
+  return { ...localPlan(project), counts: uninstallCounts(project), ...origin, size: origin.folder ? sizeOf(origin.folder) : null };
 }
 
 // The local part of the plan: what --yes removes first, before it reaches origin.
@@ -191,10 +204,40 @@ function refuseRuns({ ids, unreadable }) {
   return new Error(`hb uninstall --all --yes refused, nothing was removed: ${why}. ${ids.length ? 'Wait for each to end (hb run --wait <run-id> --as <you>) or cancel it (hb run --cancel <run-id>), then run this command again' : 'Run this command again; hb doctor shows whether Archon answers'}`);
 }
 
+// What origin shows now that differs from what the step expects (its hb/ branches and its stay reason), one line each.
+function differences(expected, now) {
+  if (!now.own) return ["origin is no longer this project's local remote"];
+  const short = (sha) => sha.slice(0, 8);
+  const at = new Map(now.branches.map((b) => [b.name, b.sha]));
+  const had = new Set(expected.branches.map((b) => b.name));
+  return [
+    ...expected.branches.map((b) => (!at.has(b.name) ? `${b.name} is gone` : at.get(b.name) !== b.sha ? `${b.name} moved ${short(b.sha)} -> ${short(at.get(b.name))}` : null)),
+    ...now.branches.filter((b) => !had.has(b.name)).map((b) => `${b.name} is new`),
+    now.stay === expected.stay ? null : now.stay ? `${expected.stay ? 'the reason the folder stays changed' : 'the folder now stays'}: ${now.stay}` : `the reason the folder stays is gone: ${expected.stay}`,
+  ].filter(Boolean);
+}
+
+// Batches of the planned hb/ branches, in plan order, each deleted by one `git push --atomic origin` whose command line
+// (git push --atomic origin, a --force-with-lease=refs/heads/<name>:<sha> per branch, --delete and the names, joined with
+// spaces) stays within budget characters; a batch always takes at least one branch.
+function batches(branches, budget) {
+  const out = [];
+  let size = 0;
+  for (const b of branches) {
+    const add = 1 + leaseArg(b).length + 1 + b.name.length;
+    if (!out.length || size + add > budget) { out.push([]); size = 'git push --atomic origin --delete'.length; }
+    out.at(-1).push(b);
+    size += add;
+  }
+  return out;
+}
+const leaseArg = (b) => `--force-with-lease=refs/heads/${b.name}:${b.sha}`;
+
 // Runs the steps in order; one that fails stops the run and names itself, and the later ones are left undone. A step whose
 // work is already done has a skip reason (a function, when what it finds depends on the steps before it) and is not run.
 // The local steps and the dropping of the project's entry in hb's list of projects are steps only when the plan found something for them.
-export function apply(project, p, { print = () => {}, list } = {}) {
+// Each origin step reads origin again with recheck(project) when it starts and stops if it differs from the plan (DH-939).
+export function apply(project, p, { print = () => {}, list, recheck = readOrigin, budget = 24000 } = {}) {
   if (process.env.HB_READONLY) throw new Error('hb uninstall --all --yes cannot run inside a workflow run (HB_READONLY is set)');
   // Before anything is removed: a run holds its worktree and branches, and the origin steps below would take its branches and remote.
   const running = runsHolding(project, { list });
@@ -240,16 +283,30 @@ export function apply(project, p, { print = () => {}, list } = {}) {
         });
       } });
   }
+  // Reads origin again and stops the step, before it removes anything, when it differs from what the step expects.
+  const unchanged = (expected) => {
+    let now;
+    try { now = recheck(project); } catch (e) { throw new Error(`origin could not be read again: ${e.why ?? e.message}; nothing more was removed in this step`); }
+    const changed = differences(expected, now);
+    if (changed.length) throw new Error(`origin changed since the list: ${changed.join('; ')}; nothing more was removed in this step`);
+  };
   const steps = [
     ...local,
     { name: 'delete the hb/ branches on origin', skip: origin ?? (p.branches.length ? null : 'no hb/ branch is left on origin'),
       run() {
-        const r = git(project, 'push', 'origin', '--delete', ...p.branches.map((b) => b.name));
-        if (!r.ok) throw new Error(tail(r));
+        unchanged(p);
+        // A branch is deleted only while it is still at its planned commit; one that moved fails its push, and --atomic keeps the push's other branches.
+        let done = 0;
+        for (const batch of batches(p.branches, budget)) {
+          const r = git(project, 'push', '--atomic', 'origin', ...batch.map(leaseArg), '--delete', ...batch.map((b) => b.name));
+          if (!r.ok) throw new Error(`${tail(r)}; deleted ${done} of ${p.branches.length} hb/ branches on origin; left: ${p.branches.slice(done).map((b) => b.name).join(', ')}`);
+          done += batch.length;
+        }
         return p.branches.map((b) => `deleted origin branch ${b.name}`);
       } },
     { name: "delete the local remote's folder", skip: origin ?? p.stay ?? (p.folder ? null : 'its folder is already gone'),
       run() {
+        unchanged({ branches: [], stay: null });
         fs.rmSync(p.folder, { recursive: true, force: true });
         if (exists(p.folder)) throw new Error('still present after removal');
         return [`deleted ${p.folder}`];

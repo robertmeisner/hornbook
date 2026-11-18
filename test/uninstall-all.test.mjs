@@ -8,7 +8,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { initProject, localRemotePath } from '../src/edit.mjs';
 import { statePath } from '../src/names.mjs';
-import { apply, format, plan } from '../src/uninstall-all.mjs';
+import { apply, format, plan, tail } from '../src/uninstall-all.mjs';
 import { hashFile, storeDir, walk, writeFile, writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -59,12 +59,15 @@ function pushHbBranches(p, names = HB_BRANCHES) {
   for (const name of names) git(p, 'push', '-q', 'origin', `${git(p, 'commit-tree', tree, '-p', 'HEAD', '-m', name)}:refs/heads/${name}`);
 }
 
-// A branch another checkout pushed: the project has not fetched it, so its repository lacks that commit.
-function pushFromElsewhere(url, branch) {
+// A branch another checkout pushed: the project has not fetched it, so its repository lacks that commit. With move, a
+// branch origin already has gets one more commit on top of it. Returns the new commit.
+function pushFromElsewhere(url, branch, { move = false } = {}) {
   const c = path.join(folder('c'), 'clone');
   git(TEST_TMP, 'clone', '-q', url, c);
+  if (move) git(c, 'checkout', '-q', '-B', branch, `origin/${branch}`);
   git(c, '-c', 'user.name=other', '-c', 'user.email=other@example.com', 'commit', '-q', '--allow-empty', '-m', branch);
   git(c, 'push', '-q', 'origin', `HEAD:refs/heads/${branch}`);
+  return git(c, 'rev-parse', 'HEAD');
 }
 
 const initBare = (dir) => { git(path.dirname(dir), 'init', '-q', '--bare', '-b', 'main', dir); return dir; };
@@ -288,6 +291,7 @@ test('a failing step stops the run with its name, leaves the later steps undone,
   assert.equal(first.failed.name, 'delete the hb/ branches on origin');
   assert.deepEqual(first.undone, ["delete the local remote's folder", "remove the project's origin setting", 'remove the project files and records']);
   assert.match(out.join('\n'), /^failed delete the hb\/ branches on origin: .+\nnot run: delete the local remote's folder; remove the project's origin setting; remove the project files and records$/);
+  assert.match(first.failed.reason, /deletion prohibited/, "git's cause, not only its last line");
   assert.match(clean(cli.stdout), /^failed delete the hb\/ branches on origin: /m);
   assert.equal(fs.existsSync(bare), true);
   assert.equal(git(p, 'remote', 'get-url', 'origin'), bare);
@@ -320,6 +324,130 @@ test('a step whose work is already done is skipped, so a second run reaches the 
   assert.equal(again.failed, null);
   assert.deepEqual(again.skipped, ['delete the hb/ branches on origin', "delete the local remote's folder", "remove the project's origin setting"]);
   assert.deepEqual(again.done, ['remove the project files and records']);
+});
+
+// DH-939: origin is read again right before the branch step and the folder step, and a change stops that step.
+const REMOTE_HEADS = ['hb/backlog', 'hb/harness-task-1001', 'hb/task/DH-1', 'hb/task/DH-9', 'main'];
+// A failed step left everything in place: the folder, the origin setting and the project's records.
+const assertStays = (p, bare) => {
+  assert.equal(fs.existsSync(bare), true, 'the folder stays');
+  assert.equal(git(p, 'remote', 'get-url', 'origin'), bare);
+  assert.equal(state(p), true, "the project's records stay");
+};
+
+// Criterion 1.
+test('a branch outside hb/ and a moved hb/ branch after the plan stop the branch step, which names both and deletes nothing', () => {
+  const { p, bare, url } = fixture('own');
+  const first = plan(p);
+  const planned = first.branches.find((b) => b.name === 'hb/task/DH-1').sha;
+  pushFromElsewhere(url, 'their-work');
+  const moved = pushFromElsewhere(url, 'hb/task/DH-1', { move: true });
+  const out = [];
+  const r = apply(p, first, { print: (l) => out.push(l) });
+  assert.equal(r.failed.name, 'delete the hb/ branches on origin');
+  assert.match(r.failed.reason, /^origin changed since the list: /);
+  assert.ok(r.failed.reason.includes(`hb/task/DH-1 moved ${planned.slice(0, 8)} -> ${moved.slice(0, 8)}`), r.failed.reason);
+  assert.match(r.failed.reason, /the folder now stays: the remote holds their-work outside hb\/, and this project's repository lacks that commit/);
+  assert.match(r.failed.reason, /; nothing more was removed in this step$/);
+  assert.deepEqual(r.undone, ["delete the local remote's folder", "remove the project's origin setting", 'remove the project files and records']);
+  assert.deepEqual(heads(bare), [...REMOTE_HEADS, 'their-work'].sort());
+  assert.equal(git(bare, 'rev-parse', 'refs/heads/hb/task/DH-1'), moved);
+  assertStays(p, bare);
+});
+
+// Criterion 2: after the branch step, before the folder step.
+test('a branch outside hb/ pushed after the branch step stops the folder step, which names it', () => {
+  const { p, bare, url } = fixture('own');
+  const first = plan(p);
+  let pushed = false;
+  const out = [];
+  const r = apply(p, first, { print: (l) => {
+    out.push(l);
+    if (!pushed && /^deleted origin branch /.test(l)) { pushed = true; pushFromElsewhere(url, 'their-work'); }
+  } });
+  assert.equal(pushed, true);
+  assert.equal(r.failed.name, "delete the local remote's folder");
+  assert.match(r.failed.reason, /^origin changed since the list: the folder now stays: the remote holds their-work outside hb\//);
+  assert.deepEqual(r.done, ['delete the hb/ branches on origin']);
+  assert.deepEqual(heads(bare), ['main', 'their-work']);
+  assertStays(p, bare);
+});
+
+// Criterion 3: the re-read can miss a push that lands after it; the lease catches it.
+test('a hb/ branch that moves after the re-read is not deleted, and neither is any other, by a stale lease', () => {
+  const { p, bare, url } = fixture('own');
+  const first = plan(p);
+  const moved = pushFromElsewhere(url, 'hb/task/DH-1', { move: true });
+  const r = apply(p, first, { recheck: () => first });
+  assert.equal(r.failed.name, 'delete the hb/ branches on origin');
+  assert.match(r.failed.reason, /\(stale info\)/);
+  assert.match(r.failed.reason, /; deleted 0 of 4 hb\/ branches on origin; left: hb\/backlog, hb\/harness-task-1001, hb\/task\/DH-1, hb\/task\/DH-9$/);
+  assert.deepEqual(heads(bare), REMOTE_HEADS);
+  assert.equal(git(bare, 'rev-parse', 'refs/heads/hb/task/DH-1'), moved);
+  assertStays(p, bare);
+});
+
+// Criterion 5.
+test('an origin that cannot be read again stops the step with git\'s cause and does not say nothing was changed', () => {
+  const { p, bare } = fixture('own');
+  const first = plan(p);
+  fs.writeFileSync(path.join(bare, 'HEAD'), 'not a ref\n');
+  const r = apply(p, first);
+  assert.equal(r.failed.name, 'delete the hb/ branches on origin');
+  assert.match(r.failed.reason, /^origin could not be read again: .*does not appear to be a git repository/);
+  assert.doesNotMatch(r.failed.reason, /nothing was changed/);
+  assert.match(r.failed.reason, /; nothing more was removed in this step$/);
+  assert.doesNotMatch(r.failed.reason, /\n/);
+  fs.writeFileSync(path.join(bare, 'HEAD'), 'ref: refs/heads/main\n');
+  assert.deepEqual(heads(bare), REMOTE_HEADS, 'nothing was deleted');
+  assertStays(p, bare);
+});
+
+// Criterion 6: a budget that holds two of the four branches in each push. The folder stays (feature/x), so the remote can be read after.
+const commandLine = (branches) => ['git push --atomic origin', ...branches.map((b) => `--force-with-lease=refs/heads/${b.name}:${b.sha}`), '--delete', ...branches.map((b) => b.name)].join(' ');
+const countPushes = (bare) => {
+  const log = path.join(bare, 'pushes');
+  fs.writeFileSync(path.join(bare, 'hooks', 'post-receive'), '#!/bin/sh\necho push >> "$GIT_DIR/pushes"\n', { mode: 0o755 });
+  return () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').length : 0);
+};
+
+test('a budget that holds two hb/ branches per push deletes every planned branch in two pushes', () => {
+  const { p, bare } = fixture('own', { outside: true });
+  const first = plan(p);
+  const budget = commandLine(first.branches.slice(0, 2)).length;
+  assert.ok(commandLine(first.branches.slice(0, 3)).length > budget);
+  const pushes = countPushes(bare);
+  const out = [];
+  const r = apply(p, first, { budget, print: (l) => out.push(l) });
+  assert.equal(r.done[0], 'delete the hb/ branches on origin', r.failed?.reason);
+  assert.deepEqual(out.slice(0, 4), first.branches.map((b) => `deleted origin branch ${b.name}`));
+  assert.equal(pushes(), 2);
+  assert.deepEqual(heads(bare), ['feature/x', 'main']);
+});
+
+test('a branch of the second push that moved after the re-read stays, with every branch of that push, and the message names them', () => {
+  const { p, bare, url } = fixture('own');
+  const first = plan(p);
+  const budget = commandLine(first.branches.slice(0, 2)).length;
+  const dh9 = git(bare, 'rev-parse', 'refs/heads/hb/task/DH-9');
+  const moved = pushFromElsewhere(url, 'hb/task/DH-1', { move: true });
+  const pushes = countPushes(bare);
+  const r = apply(p, first, { budget, recheck: () => first });
+  assert.equal(r.failed.name, 'delete the hb/ branches on origin');
+  assert.match(r.failed.reason, /; deleted 2 of 4 hb\/ branches on origin; left: hb\/task\/DH-1, hb\/task\/DH-9$/);
+  assert.equal(pushes(), 1, 'the second push was not accepted');
+  assert.deepEqual(heads(bare), ['hb/task/DH-1', 'hb/task/DH-9', 'main']);
+  assert.equal(git(bare, 'rev-parse', 'refs/heads/hb/task/DH-1'), moved);
+  assert.equal(git(bare, 'rev-parse', 'refs/heads/hb/task/DH-9'), dh9);
+  assertStays(p, bare);
+});
+
+test('tail gives git\'s cause on one line, the error when git could not be started, and else the last line', () => {
+  assert.equal(tail({ status: null, stdout: '', stderr: '', error: new Error('spawnSync git E2BIG') }), 'spawnSync git E2BIG');
+  assert.equal(tail({ status: 1, stdout: '', stderr: "remote: error: denying ref deletion\nTo /x\n ! [remote rejected] hb/a (deletion prohibited)\nerror: failed to push some refs to '/x'\nhint: use --force\n" }),
+    "remote: error: denying ref deletion; ! [remote rejected] hb/a (deletion prohibited); error: failed to push some refs to '/x'");
+  assert.equal(tail({ status: 1, stdout: '', stderr: 'first\r\nlast line\r\n' }), 'last line');
+  assert.equal(tail({ status: 3, stdout: '', stderr: '' }), 'exited 3');
 });
 
 test('origin that cannot be read refuses the plan and changes nothing', () => {

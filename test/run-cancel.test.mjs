@@ -398,6 +398,60 @@ describe('the naming bound', () => {
     assert.equal(s.lines(/started/).length, 1);
   });
 
+  test('refuses a launch when the pre-launch inventory cannot prove a run is new', async (t) => {
+    flag('runs.limit', 'runs.cap', 'run.completes');
+    state(Array.from({ length: 21 }, (_, i) => ({ id: `old-${i}`, status: 'completed', workflow_name: 'other' })));
+    const s = start(t, 30000, bound().options);
+    await assert.rejects(s.done(), /cannot establish complete Archon run inventory/);
+    assert.equal(calls('run').length, 0);
+  });
+
+  test('does not name or cancel from an incomplete post-launch inventory', async (t) => {
+    flag('print.none', 'runs.limit');
+    const b = bound();
+    const s = start(t, 30000, b.options);
+    await s.peer('run');
+    const current = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8')).runs;
+    current.unshift(...Array.from({ length: 21 }, (_, i) => ({ id: `other-${i}`, status: 'completed', workflow_name: 'other' })));
+    state(current);
+    flag('runs.cap');
+    b.timers[0].fn();
+    assert.deepEqual(b.named, [], 'a truncated listing cannot prove a unique owner');
+    const result = await s.done();
+    assert.equal(result.run, null);
+    assert.equal(result.verdict, 'interrupted');
+    assert.equal(calls('cancel').length, 0);
+  });
+
+  for (const route of ['bound', 'signal']) {
+    test(`finds only the new owned run beyond a truncated listing on ${route}`, async (t) => {
+      flag('print.none', 'complete.on.signal', 'runs.limit');
+      const old = Array.from({ length: 1001 }, (_, i) => ({ id: `old-${i}`, status: 'completed', workflow_name: 'other' }));
+      state(old);
+      const b = bound();
+      const s = start(t, 30000, b.options);
+      const run = await s.peer('run');
+      const current = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8')).runs;
+      // Simulate PID reuse for an old run outside the baseline's first 1000, plus newer concurrent runs.
+      current[0].metadata = owner(run.pid);
+      current.push(...Array.from({ length: 25 }, (_, i) => ({ id: `newer-${i}`, status: 'completed', workflow_name: 'other' })));
+      state(current);
+      registered(b);
+      if (route === 'bound') {
+        b.timers[0].fn();
+        assert.deepEqual(b.named, [UUID]);
+        assert.ok(alive(run.pid));
+        run.sock.write('complete\n');
+        assert.equal((await s.done()).run, UUID);
+      } else {
+        s.signals.emit('SIGINT');
+        assert.equal((await s.done()).run, UUID);
+        assert.deepEqual(calls('cancel'), [['cancel', UUID]]);
+      }
+      assert.ok(calls('runs').some((args) => args.includes('10000')), 'the truncated baseline is expanded');
+    });
+  }
+
   test('leaves a run the output has named alone; a SIGINT then cancels it as without the bound', async (t) => {
     const b = bound();
     const s = start(t, 30000, b.options);

@@ -1409,6 +1409,17 @@ export function taskRunLimitCheck(config, list) {
   return diagnostic && `hb: warning: ${diagnostic}`;
 }
 
+// Archon returns only the newest rows; a complete baseline proves that a later owned run is new even after PID reuse.
+function completeRunListing(list, first) {
+  for (let limit = 1000; limit <= 100000; limit *= 10) {
+    const res = limit === 1000 && first ? first : list(limit);
+    if (!Array.isArray(res?.runs) || res.scopeFallback === true || !Number.isInteger(res.total) || res.total < res.runs.length) break;
+    if (res.runs.length === res.total) return res.runs;
+    if (res.runs.length < limit) break;
+  }
+  throw new Error('cannot establish complete Archon run inventory');
+}
+
 function validateRunTargetOptions(workflow, { task, subject, head }) {
   if (subject !== undefined && workflow !== ADJUDICATE && workflow !== RECHECK) throw new Error(`--subject is only for ${ADJUDICATE} or ${RECHECK}`);
   if (head !== undefined && workflow !== RECHECK) throw new Error(`--head is only for ${RECHECK}`);
@@ -1425,7 +1436,7 @@ function selectRecheckTarget(project, task, subject, head) {
   return sel;
 }
 
-export function prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout = 180000 } = {}) {
+export function prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout = 180000, namingMs } = {}) {
   validateRunTargetOptions(workflow, { task, subject, head });
   if (workflow === RECHECK) {
     // Capture the task version or the task branch head at launch: fetch both before the selection reads them.
@@ -1477,7 +1488,8 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
     if (warning) console.error(warning);
   }
   const listing = archonJson(project, ['workflow', 'runs', '--limit', '1000']);
-  const before = new Set(listing.runs.map((r) => r.id));
+  const baselineRuns = namingMs > 0 ? completeRunListing((limit) => archonJson(project, ['workflow', 'runs', '--limit', String(limit)], queryTimeout), listing) : listing.runs;
+  const before = new Set(baselineRuns.map((r) => r.id));
   // The limits of the active release, the one this run starts on; today's spend is read once, before the run.
   const limits = releaseLimits(releasePath(project, activeRelease(project).id));
   const dayBefore = daySpend(listing, (id) => archonJson(project, ['workflow', 'get', id, '--verbose']));
@@ -1533,7 +1545,7 @@ export function settleFailedLaunch(project, launch, workflow, error) {
 // namingMs bounds the wait for Archon to name the run (a launch that holds a lock until then); namingTimer is how the bound
 // is set, injected by tests the way signals is. Neither applies to a launch that does not pass namingMs.
 export async function runWorkflow(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, signals = process, queryTimeout = 180000, pollMs = 15000, lock, onNamed, namingMs, namingTimer = setTimeout } = {}) {
-  const prep = prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout });
+  const prep = prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout, namingMs });
   if (prep.noWork) return prep.noWork;
   const { bin, plain, env, gitConfig, limits, dayBefore, where, before, ledgerBefore, launch } = prep;
   message = prep.message;
@@ -1599,7 +1611,12 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
       let ended = null;
       // Archon names the run's owner { host, pid } of this process; a run is cancelled only when it is proven to be this one.
       const own = () => {
-        const runs = archonTry(bin, project, ['workflow', 'runs', '--json'], queryTimeout, plain)?.runs;
+        let runs;
+        try {
+          runs = namingMs > 0
+            ? completeRunListing((limit) => archonTry(bin, project, ['workflow', 'runs', '--limit', String(limit), '--json'], queryTimeout, plain))
+            : archonTry(bin, project, ['workflow', 'runs', '--json'], queryTimeout, plain)?.runs;
+        } catch { /* an incomplete inventory cannot prove ownership */ }
         const mine = Array.isArray(runs) ? runs.filter((r) => !before.has(r?.id) && r.metadata?.execution_owner?.host === os.hostname() && r.metadata.execution_owner.pid === child.pid) : [];
         return mine.length === 1 ? mine[0].id : null;
       };

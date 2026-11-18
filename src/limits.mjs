@@ -183,7 +183,7 @@ export const spendLine = (day, limits) => `spend today ${usd(day.usd)} of ${usd(
 export function spendGapLine(steps, limits) {
   const names = new Set(steps.filter((s) => !s.capped).map((s) => `${s.node.replace(/-r\d+$/, '').replace(/-fresh$/, '')} (${s.loop ? 'loop on ' : ''}${s.provider})`));
   if (!names.size) return null;
-  return `spend: no dollar cap inside step ${[...names].join(', ')}; hb reads a step's spend only when it ends, so one such step can take a run past its limits of ${usd(limits.runUsd)} and ${tokens(limits.runTokens)} tokens by its whole cost (Codex steps count in tokens only); worst case: no ceiling`;
+  return `spend: no dollar cap inside step ${[...names].join(', ')}; hb reads a step's spend only when it ends, so one such step can take a run past its limits of ${usd(limits.runUsd)} and ${tokens(limits.runTokens)} tokens by its whole cost (USD limits count provider-reported cost; Codex reports tokens only; Pi reports cost from its price list, or $0 without prices); worst case: no ceiling`;
 }
 
 // DH-741: what the next build run does with a task branch that already holds commits, as the implement step and the

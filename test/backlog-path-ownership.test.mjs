@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ownershipOverlap } from '../components/backlog/task.mjs';
 import test from 'node:test';
-import { git, makeReady, refine, run, setup, task } from './backlog-helpers.mjs';
+import { advance, fixtures, git, makeReady, refine, run, setup, task } from './backlog-helpers.mjs';
 
 test('ownership comparison folds Windows aliases but keeps Linux case-sensitive', () => {
   assert.equal(ownershipOverlap(['PACKAGE.JSON'], ['package.json'], ['package.json'], 'win32').blocking.length, 1);
@@ -67,8 +67,27 @@ test('current ownership reports clear, shared and blocked paths without changing
     assert.deepEqual(folded.paths.map((p) => p.status), ['clear', 'shared']);
     assert.notEqual(run(project, ['path-ownership', 'DH-1', 'package.json:stream', '--json']).status, 0);
   }
+  advance(project, 'DH-1', 'VERIFY');
+  const verifyTip = git(project, 'rev-parse', 'origin/hb/backlog');
+  const verify = task(project, ['path-ownership', 'DH-1', 'src/free.mjs', 'src/shared.mjs', 'src/held/inner.mjs', '--json'], { cli: true });
+  assert.deepEqual(verify.paths.map((p) => p.status), ['clear', 'shared', 'blocked']);
+  assert.equal(task(project, ['path-ownership', 'DH-1', 'src/free.mjs', 'src/shared.mjs', 'src/held/inner.mjs'], { cli: true }),
+    'src/free.mjs: clear\nsrc/shared.mjs: shared DH-2:shared\nsrc/held/inner.mjs: blocked DH-2:blocked\n');
+  assert.equal(git(project, 'rev-parse', 'origin/hb/backlog'), verifyTip);
+  advance(project, 'DH-2', 'VERIFY');
+  assert.equal(task(project, ['path-ownership', 'DH-1', 'src/held/inner.mjs', '--json']).paths[0].status, 'clear');
   git(project, 'remote', 'set-url', 'origin', '/nonexistent/hb-path-ownership');
   assert.notEqual(run(project, ['path-ownership', 'DH-1', 'src/free.mjs', '--json'], { env: { HB_FETCH_WINDOW: '9999' } }).status, 0);
+});
+
+test('ownership refuses a released VERIFY claim and retained ACCEPTANCE or DONE claims', () => {
+  for (const stage of ['VERIFY', 'ACCEPTANCE', 'DONE']) {
+    const { project } = fixtures.at(stage);
+    if (stage === 'VERIFY') task(project, ['release', 'DH-1', '--reason', 'finished'], { as: 'codex:w1' });
+    const result = run(project, ['path-ownership', 'DH-1', 'src/x.txt', '--json'], { cli: true });
+    assert.equal(result.status, 1, stage);
+    assert.match(result.stderr, /cannot find an active path claim for DH-1/, stage);
+  }
 });
 
 test('the repository root is clear when only the requested task holds paths', () => {

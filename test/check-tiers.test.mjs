@@ -16,6 +16,9 @@ const manifest = (checkTiers) => ({ name: 'p', version: '1.0.0', components: {},
 test('tier contract rejects partial, empty and ambiguous settings', () => {
   assert.doesNotThrow(() => validate(manifest(valid)));
   assert.doesNotThrow(() => validate(manifest(undefined)));
+  // afterFix is optional (DH-931); when named it is validated like quick and full.
+  assert.doesNotThrow(() => validate(manifest({ ...valid, afterFix: { a: 'npm run test:changed' } })));
+  for (const afterFix of [{}, { a: ' ' }, { ' ': 'x' }, { a: 1 }, null, [], 'npm test']) assert.throws(() => validate(manifest({ ...valid, afterFix })), /checkTiers\.afterFix must be a nonempty map of commands/);
   for (const tiers of [null, {}, { ...valid, quick: {} }, { ...valid, full: { x: ' ' } }, { ...valid, baselineSetup: [] }, { ...valid, singleTest: ['x'] }, { ...valid, singleTest: ['{test}', '{test}'] }, { ...valid, singleTest: ['x{test}'] }]) assert.throws(() => validate(manifest(tiers)));
 });
 

@@ -71,7 +71,15 @@ export function runsInProgress(project, { list } = {}) {
   return unreadable === null && count !== null ? count : null;
 }
 
+// The ids of the runs runsInProgress counts, and why the list could not be read, or null (DH-887: hb uninstall --all --yes
+// refuses while any run of this project is running or paused). With no active release or no installed Archon there is no run.
+export function runsHolding(project, { list } = {}) {
+  const { ids, unreadable } = scanRuns(project, { list });
+  return { ids, unreadable };
+}
+
 function scanRuns(project, { list } = {}) {
+  const ids = [];
   const held = launchesInProgress(project).map(({ name, pid }) => `a run is being launched by process ${pid} and Archon has not named it yet (log: ${stateRel(project, name)}). Look at that log: run this command again once it names the run or the process has ended; if the launch is stuck, end process ${pid}; if that process is not an hb launch, the log is left from an old launch, so move it out of ${stateRel(project)}`);
   let listing = null;
   if (list) { try { listing = list(); } catch { /* unreadable, below */ } }
@@ -79,13 +87,13 @@ function scanRuns(project, { list } = {}) {
     let bin;
     try { bin = archonBin(project); } catch (e) {
       // hb starts runs only through the active release's installed Archon; any other failure is not a pass.
-      if (/^(no active harness|Archon is not installed)/.test(e.message)) return { held, unreadable: null, count: null };
-      return { held, unreadable: `the active release's Archon could not be found (${e.message})`, count: null };
+      if (/^(no active harness|Archon is not installed)/.test(e.message)) return { held, unreadable: null, count: null, ids };
+      return { held, unreadable: `the active release's Archon could not be found (${e.message})`, count: null, ids };
     }
     // The complete list, as hb clean reads it: an old paused run beyond a short page still holds.
     listing = archonTry(bin, project, ['workflow', 'runs', '--limit', '100000', '--json'], 30000);
   }
-  if (!Array.isArray(listing?.runs)) return { held, unreadable: 'Archon did not answer within 30 seconds, failed, or printed no run list', count: null };
+  if (!Array.isArray(listing?.runs)) return { held, unreadable: 'Archon did not answer within 30 seconds, failed, or printed no run list', count: null, ids };
   const here = real(project);
   // A list Archon could not scope to this project holds every project's runs; only those started from this repository count.
   const common = git(project, 'rev-parse', '--path-format=absolute', '--git-common-dir');
@@ -96,14 +104,14 @@ function scanRuns(project, { list } = {}) {
     if (!r || !holding(r.status)) continue;
     const owner = r.metadata?.execution_owner;
     if (r.status !== 'paused' && owner?.host === os.hostname() && gone(owner.pid)) continue;
-    if (ours(r)) count++;
+    if (ours(r)) { count++; ids.push(r.id); }
     const state = r.status === 'paused' ? 'paused' : 'in progress';
     if (typeof r.working_path === 'string' && r.working_path && real(r.working_path) === here) held.push(`run ${r.id} (${r.workflow_name}) is ${state} and works in this checkout, not in a worktree of its own, so it is checked against the files an activation replaces`);
     else if (r.workflow_name === INTEGRATE && ours(r)) held.push(`integration run ${r.id} is ${state}, and an integration is finished against the active release`);
   }
   // The listed runs are judged first, so a run that is seen holds even when the list is short.
-  if (listing.runs.length < listing.total) return { held, unreadable: `Archon listed ${listing.runs.length} of ${listing.total} runs`, count };
-  return { held, unreadable: null, count };
+  if (listing.runs.length < listing.total) return { held, unreadable: `Archon listed ${listing.runs.length} of ${listing.total} runs`, count, ids };
+  return { held, unreadable: null, count, ids };
 }
 
 export const finishingLine = (n, release) => `${n} run(s) in progress finish on the release each started on; the next run starts on ${release}`;

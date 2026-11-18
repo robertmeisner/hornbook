@@ -97,6 +97,20 @@ test('with goalFit required, ready refuses a task without the line and approves 
   assert.equal(task(project, ['set', 'goalFit', 'warn', '--json'], { as: 'human:robert' }).unchanged, true);
 });
 
+// DH-895: hb deliver names the goal-fit command before hb task ready only when the setting is required and no record counts, so
+// status --json carries the setting and whether this task has the coordinator's record.
+test('status --json carries the goalFit setting and whether the task has a goal-fit record', () => {
+  const { project } = groomed();
+  const read = () => { const s = status(project); return [s.goalFit, s.goalFitRecorded]; };
+  assert.deepEqual(read(), ['warn', false], 'a ledger without the setting warns');
+  task(project, ['set', 'goalFit', 'required'], { as: 'human:robert' });
+  assert.deepEqual(read(), ['required', false]);
+  fit(project);
+  assert.deepEqual(read(), ['required', true]);
+  task(project, ['set', 'goalFit', 'warn'], { as: 'human:robert' });
+  assert.deepEqual(read(), ['warn', true]);
+});
+
 test('with goalFit required only the goal-fit command counts: words saved by hand, a lesson and a hand-recorded receipt do not', () => {
   const { project } = groomed();
   task(project, ['set', 'goalFit', 'required'], { as: 'human:robert' });

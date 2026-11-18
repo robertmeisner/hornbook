@@ -402,8 +402,11 @@ function checkLimit(budget) {
 
 // Tier identity includes the whole contract, so a quick result cannot satisfy a full gate.
 const tierConfig = () => fs.existsSync(`${SHARED}/check-tiers.json`) ? readJson(`${SHARED}/check-tiers.json`) : null;
-const selectedChecks = (tiers, step) => tiers ? (step === 'implement' ? tiers.quick : tiers.full) : readJson(`${SHARED}/checks.json`);
-const checkKeyConfig = (tiers, step, config) => tiers ? { tier: step === 'implement' ? 'quick' : 'full', contract: tiers } : config;
+// A project's optional afterFix tier replaces the full tier at the post-fix step only (DH-931); its results carry their own tier name in the key.
+const tierOf = (tiers, step) => step === 'implement' ? 'quick' : step === 'post-fix' && tiers.afterFix ? 'afterFix' : 'full';
+const selectedChecks = (tiers, step) => tiers ? tiers[tierOf(tiers, step)] : readJson(`${SHARED}/checks.json`);
+const checkKeyConfig = (tiers, step, config) => tiers ? { tier: tierOf(tiers, step), contract: tiers } : config;
+const checkKey = (tree, keyConfig, release) => sha256(JSON.stringify([tree, keyConfig, release])).slice(0, 32);
 
 function testResults(file) {
   try {
@@ -1003,6 +1006,17 @@ function failureDetail(text, env) {
   return found.status === 0 ? `failing test: ${candidate}` : null;
 }
 
+// The head of the run's last whole-suite pass: the full-tier result in the run's root checks.json, when every entry of it passed
+// under the full-tier key of its own tree and release. A rerun full pass keeps the head it ran on. null when it cannot be proven.
+function fullPassHead(root, tiers, release) {
+  try {
+    const entries = readJson(path.join(root, 'checks.json')), list = Object.entries(tiers.full), head = entries[0]?.head;
+    const proven = release && Array.isArray(entries) && entries.length === list.length && commitOf(head) && entries.every((r, i) => r.name === list[i][0] && sameCommand(r.command, list[i][1])
+      && r.exitCode === 0 && !r.timedOut && r.head === head && r.tree && r.key === checkKey(r.tree, { tier: 'full', contract: tiers }, release));
+    return proven ? head : null;
+  } catch { return null; }
+}
+
 async function checks(outDir, step = null, flag) {
   if (step?.startsWith('--')) die('usage: checks <outDir> [<step>] [--reuse]');
   if (step === 'implement' && blocked(outDir)) return console.log('checks passed through: implement needs a coordinator decision');
@@ -1016,7 +1030,7 @@ async function checks(outDir, step = null, flag) {
   const config = selectedChecks(tiers, step);
   const list = Object.entries(config);
   const keyConfig = checkKeyConfig(tiers, step, config);
-  const key = tree && clean && release ? sha256(JSON.stringify([tree, keyConfig, release])).slice(0, 32) : null;
+  const key = tree && clean && release ? checkKey(tree, keyConfig, release) : null;
   const file = path.join(outDir, 'checks.json');
   let prev = null;
   try { prev = readJson(file); } catch {}
@@ -1044,6 +1058,16 @@ async function checks(outDir, step = null, flag) {
     // (DH-55). Anything partial, failed, corrupt or unprovable declines reuse and the checks run below.
     const post = step === 'post-fix' ? null : latestPostFix(outDir, list, { key, head, tree, execution, root });
     if (post) return reuse(post, 'post-fix');
+    // With an afterFix tier the final gate accepts its passing post-fix result for this exact commit in place of the full tier,
+    // and marks the whole suite as owed to the lane check, which runs it on the integrated head before anything lands (DH-931).
+    // The entries are not `reused`, so no full-tier gate and no host reuse can take them for a whole-suite result.
+    const owed = step === 'final-gate' && tiers?.afterFix ? latestPostFix(outDir, Object.entries(tiers.afterFix), { key: checkKey(tree, checkKeyConfig(tiers, 'post-fix'), release), head, tree, execution, root }) : null;
+    if (owed) {
+      fs.writeFileSync(file, JSON.stringify(owed.map((r) => ({ ...r, wholeSuiteOwed: true })), null, 2));
+      console.log(`checks key ${owed[0].key} accepted from post-fix (afterFix tier): the whole suite is owed to the lane check`);
+      for (const r of owed) { console.log(`accepted ${r.name} (${r.command})`); slow(r); }
+      return;
+    }
   }
   console.log(`checks key ${key ?? 'none'}`);
   // Time budgets only report; they never change an exit code or the key. test-budget.json is not in the key.
@@ -1052,6 +1076,12 @@ async function checks(outDir, step = null, flag) {
   const reporter = pathToFileURL(path.join(import.meta.dirname, 'file-times.mjs')).href;
   const flags = `--test-reporter=spec --test-reporter-destination=stdout --test-reporter=${reporter} --test-reporter-destination=stdout`;
   const env = { ...process.env, ...(timed && { NODE_OPTIONS: [process.env.NODE_OPTIONS, flags].filter(Boolean).join(' ') }) };
+  // The afterFix commands learn where the run's last whole-suite pass was, so they run what changed since (DH-931); unset when none can be proven.
+  if (step === 'post-fix') {
+    delete env.HB_FULL_PASS_HEAD;
+    const base = tiers?.afterFix ? fullPassHead(root, tiers, release) : null;
+    if (base) env.HB_FULL_PASS_HEAD = base;
+  }
   const results = [];
   const stopHandlers = stoppable();
   if (checkSetup) {
@@ -1947,6 +1977,63 @@ function splitStateCommand(outDir) {
   console.log(`split-state: ${state.fixed ? 'fixed' : 'open'} (${state.reason})`);
 }
 
+// Which provider/model effort pick runs each workflow step of the active release, from a line scan of the built
+// workflows (DH-929). A node starts at `  - id:`, its keys sit at four spaces; the `-r<k>` round suffix and the
+// `-fresh` twin merge into one step name. shortcut: a line scan, not a YAML parse; upgrade when a built workflow
+// nests a node's provider deeper than four spaces.
+function stepPicks() {
+  const root = '.archon/workflows/harness';
+  const picks = {};
+  for (const e of fs.readdirSync(root, { withFileTypes: true })) {
+    const file = path.join(root, e.name, `${e.name}.yaml`);
+    if (!e.isDirectory() || e.name.startsWith('.') || !fs.existsSync(file)) continue;
+    let node = null;
+    const flush = () => {
+      if (!node?.provider) return;
+      const pick = `${[node.provider, node.model].filter(Boolean).join('/')}${node.effort ? ` ${node.effort}` : ''}`;
+      (picks[pick] ??= new Set()).add(`${e.name}.${node.id.replace(/-r\d+$/, '').replace(/-fresh$/, '')}`);
+    };
+    for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+      const id = /^ {2}- id: *(\S+)/.exec(line);
+      if (id) { flush(); node = { id: id[1] }; continue; }
+      const key = node && /^ {4}(provider|model|effort): *(\S+)/.exec(line);
+      if (key) node[key[1]] = key[2].replace(/^["']|["']$/g, '');
+    }
+    flush();
+  }
+  return Object.fromEntries(Object.keys(picks).sort().map((k) => [k, [...picks[k]].sort()]));
+}
+
+// The integration branch's tip and the newest commit on it that changed the state folder's active.json, from local
+// refs only. A part git cannot answer is null.
+function integrationFacts(task) {
+  const branch = task.meta?.integration || 'main';
+  const ref = `refs/remotes/origin/${branch}`;
+  const tip = gitOut('rev-parse', '--verify', '--quiet', `${ref}^{commit}`);
+  const last = tip ? gitOut('log', '-1', '--format=%H %s', ref, '--', stateRel('.', 'active.json')) : null;
+  const [hash, ...subject] = (last ?? '').split(' ');
+  return { branch, head: tip ? tip.slice(0, 12) : null, lastActivation: last ? `${hash.slice(0, 12)} ${subject.join(' ').slice(0, 100)}` : null };
+}
+
+// facts.json: generated facts about the real release and machine that a drafter and reviewers check a task's claims
+// against. Read-only data: nothing checks a draft against it, and it reads no network and no load (DH-929).
+function groomFacts(outDir) {
+  const file = path.join(outDir, 'task.json');
+  if (!fs.existsSync(file)) die(`no ${file}; run the load node first`);
+  let task;
+  try { task = readJson(file); } catch (e) { die(`${file} is unreadable: ${e.message}`); }
+  const attempt = (f) => { try { return f(); } catch { return null; } };
+  const facts = {
+    release: attempt(() => readJson(`${SHARED}/identity.json`).release ?? null),
+    cores: os.availableParallelism(),
+    steps: attempt(stepPicks),
+    integration: integrationFacts(task),
+  };
+  writeJson(path.join(outDir, 'facts.json'), facts);
+  const n = Object.values(facts.steps ?? {}).reduce((s, names) => s + names.length, 0);
+  console.log(`groom-facts: release ${facts.release}, ${facts.cores} cores, ${n} step(s), origin/${facts.integration.branch} ${facts.integration.head ?? 'unreadable'}`);
+}
+
 const format = () => import(pathToFileURL(path.resolve(statePath('.', 'bin/lib/format.mjs'))).href);
 const byNumber = (a, b) => parseInt(a, 10) - parseInt(b, 10) || (a < b ? -1 : 1);
 const draftNames = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir).sort(byNumber) : []);
@@ -2761,6 +2848,7 @@ else if (cmd === 'rounds-ok') roundsOk(...args);
 else if (cmd === 'approved') approved(...args);
 else if (cmd === 'load-task') await loadTask(args[0], args.slice(1).join(' '));
 else if (cmd === 'split-state') splitStateCommand(...args);
+else if (cmd === 'groom-facts') groomFacts(...args);
 else if (cmd === 'proposal') await proposal(...args);
 else if (cmd === 'save-grill') await saveGrill(...args);
 else if (cmd === 'resume-route') resumeRoute(...args);

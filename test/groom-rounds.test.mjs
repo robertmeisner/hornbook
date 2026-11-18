@@ -833,6 +833,31 @@ test('task-fields states the size classes and the split decision, and the drafte
   assert.ok(draftPrompt.indexOf('Before you draft the full task') < draftPrompt.indexOf('Write the complete task file'), 'the decision comes before the full draft');
 });
 
+test('task-fields states the build-step limits, the draft prompt has the documentation search, and the three docs say both', () => {
+  const lines = (f) => fs.readFileSync(path.join(repoRoot, f), 'utf8').split('\n').map((l) => l.replace(/\s+/g, ' '));
+  const fieldLines = lines('components/workflows/.shared/task-fields.md');
+  const at = fieldLines.findIndex((l) => l.startsWith('- **Build-step limits:**'));
+  assert.ok(fieldLines[at - 1]?.startsWith('- **permissions:**'), 'the bullet follows the permissions bullet');
+  const bullet = fieldLines[at];
+  assert.ok(bullet.match(/\.(?: |$)/g).length <= 4, 'at most four sentences');
+  for (const s of [
+    'a build step never writes the backlog', "a named file under the run's artifacts or in a coordinator record",
+    'runs only the checks closest to its change, such as named test files', "the full project checks only when the project's own instructions explicitly require them",
+    'the checks gate runs the configured checks', 'Data outside the repository is quoted into the task',
+    'asks a build step to breach one of these limits is a should finding', "the same check stated as the gate's or the coordinator's is not a breach",
+  ]) assert.ok(bullet.includes(s), s);
+  const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8').replace(/\s+/g, ' ');
+  const draftPrompt = yaml.slice(yaml.indexOf('- id: draft'), yaml.indexOf('- id: check-proposal'));
+  const search = "For each statement the task changes, grep the project's own user and operating documentation (for example its docs, README and skill pages, but never generated harness paths) for it, and list every hit in Scope or Definition of Done.";
+  assert.ok(draftPrompt.includes(search), 'the draft prompt has the documentation search');
+  assert.equal(yaml.split(search).length, 2, 'the sentence is in the draft prompt only');
+  for (const shipped of [bullet, search]) assert.doesNotMatch(shipped, /\/|\.harness|\.claude|AGENTS|hornbook|hb-/i, 'shipped text names no path of this repository');
+  for (const [f, start] of [['docs/workflows.md', '| `draft` |'], ['docs/guide.md', 'It fills in the rest of the task'], ['docs/readme-reference.md', '- **`harness-groom`:**']]) {
+    const text = lines(f).find((l) => l.trimStart().startsWith(start));
+    for (const s of ["searches the project's own documentation for each statement the task changes", 'drafters and reviewers apply the build-step limits of `task-fields.md`']) assert.ok(text?.includes(s), `${f}: ${s}`);
+  }
+});
+
 test('the README and the guide say which rounds are recorded and what a mismatch does', () => {
   for (const f of ['docs/readme-reference.md', 'docs/guide.md']) {
     const text = fs.readFileSync(path.join(repoRoot, f), 'utf8').replace(/\s+/g, ' ');

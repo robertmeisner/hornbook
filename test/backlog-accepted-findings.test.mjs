@@ -6,7 +6,7 @@ import path from 'node:path';
 import { buildBatch } from '../src/archon.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildModel, countedReceipts, deriveTask } from '../components/backlog/lib/state.mjs';
-import { commitOnTaskBranch, fixtures, git, run, stageOf, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { commitOnTaskBranch, dropLane, fixtures, git, laneCandidate, run, scratch, stageOf, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const status = (p) => task(p, ['status', 'DH-1', '--json']);
 
@@ -607,21 +607,7 @@ test('new advice is visible while old should and new blockers retain their oblig
   assert.equal(stageOf(project, 'DH-1'), 'VERIFY');
 });
 
-// GitHub issue 84 (DH-883). A lane candidate is a merge of the lane base and the task's reviewed head, made in a scratch
-// worktree and never pushed; `hb lane drop` removes the worktree and leaves the commit in the object store only.
-function scratch(project) {
-  const wt = path.join(tmp(), 'lane');
-  git(project, 'fetch', '-q', 'origin');
-  const base = git(project, 'rev-parse', 'origin/main');
-  git(project, 'worktree', 'add', '-q', '--detach', wt, base);
-  return { wt, base };
-}
-function laneCandidate(project, message) {
-  const lane = scratch(project);
-  git(lane.wt, 'merge', '-q', '--no-ff', '-m', message, 'origin/hb/task/DH-1');
-  return { ...lane, head: git(lane.wt, 'rev-parse', 'HEAD') };
-}
-const dropLane = (project, lane) => git(project, 'worktree', 'remove', '--force', lane.wt);
+// GitHub issue 84 (DH-883); the lane candidate helpers are in backlog-helpers.mjs.
 const recheckAt = (project, head, findings, coverage, as = 'claude:reviewer', fail = false) => task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(tmp(), `recheck-${head.slice(0, 8)}.json`, { subject: 'code', head, findings, ...(coverage && { coverage }) })], { as, fail });
 const lastReceipt = (project, type) => task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === type).at(-1).receipt;
 const accept = (project, source, ...ids) => task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(tmp(), 'accept.json', { subject: 'code', dispositions: ids.map((finding) => ({ receipt: source, finding, disposition: 'accepted' })) })], { as: 'claude:coord' });

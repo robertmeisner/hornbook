@@ -140,6 +140,22 @@ export function commitOnTaskBranch(project, id, file = 'src/x.txt') {
   return git(project, 'rev-parse', 'HEAD');
 }
 
+// A lane candidate (DH-883): a merge of the lane base and the task's reviewed head, made in a scratch worktree and never
+// pushed; `hb lane drop` removes the worktree and leaves the commit in the object store only.
+export function scratch(project) {
+  const wt = path.join(tmp(), 'lane');
+  git(project, 'fetch', '-q', 'origin');
+  const base = git(project, 'rev-parse', 'origin/main');
+  git(project, 'worktree', 'add', '-q', '--detach', wt, base);
+  return { wt, base };
+}
+export function laneCandidate(project, message) {
+  const lane = scratch(project);
+  git(lane.wt, 'merge', '-q', '--no-ff', '-m', message, 'origin/hb/task/DH-1');
+  return { ...lane, head: git(lane.wt, 'rev-parse', 'HEAD') };
+}
+export const dropLane = (project, lane) => git(project, 'worktree', 'remove', '--force', lane.wt);
+
 // Takes a refined task through Grill, adjudication and PO approval.
 export function makeReady(project, id) {
   const tmp = fs.mkdtempSync(path.join(TEST_TMP, 'hb-r-'));

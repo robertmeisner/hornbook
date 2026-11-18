@@ -14,7 +14,7 @@ import { BRANCH, RECOVERY, assertCheckoutFree, casWrite, checkLastSeen, checkout
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { GRILLS, childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
-import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, STAGE, activeClaim, approves, asker, buildModel, countedReceipts, delegated, delegationHolds, effectiveRoles, handoverAuthority, holdsRole, roleHolder, deriveTask, directGaps, ended, guardInput, makeActor, matchesResponsibility, ownerOf, ownerWide, rejectsAll, roleDefaults, snapshotFile, stageGuard, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
+import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, STAGE, activeClaim, approves, asker, buildModel, countedReceipts, delegated, delegationHolds, effectiveRoles, handoverAuthority, holdsRole, roleHolder, deriveTask, directGaps, ended, guardInput, makeActor, matchesResponsibility, ownerOf, ownerWide, rejectsAll, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines } from './lib/next-step.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from './lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from './lib/recheck.mjs';
@@ -207,6 +207,12 @@ function newReceipt(type, taskId, fields, actor, role, at = new Date().toISOStri
   return [`receipts/${taskId === '*' ? '_global' : taskId}/${stamp(at)}-${type}-${sha256(text).slice(0, 8)}.json`, text];
 }
 
+// Whether origin's task branch or its integration branch holds `head`; a lane candidate dropped before it landed is held by neither.
+function originHolds(model, id, head) {
+  const integration = task(model, id).meta.integration || model.hb?.integration || 'main';
+  return [`hb/task/${id}`, integration].some((b) => { const tip = model.refs.get(`refs/remotes/origin/${b}`); return tip && git(call.project, ['merge-base', '--is-ancestor', head, tip], { allowFail: true }).ok; });
+}
+
 // Whether `head` proves a repair of a finding raised at `source`: a strict descendant of it. A lane candidate that never
 // reached origin (a merge of the lane base and the task's reviewed head, left only in the local object store by `hb lane drop`)
 // has no descendant, so its finding is repaired by a proper descendant of the merge's second parent, the reviewed head that
@@ -216,8 +222,7 @@ function repairsFrom(model, id, source, head) {
   if (ancestor(source, head)) return true;
   const parents = git(call.project, ['log', '-1', '--format=%P', source], { allowFail: true }).out.split(' ').filter(Boolean);
   const origin = (branch) => model.refs.get(`refs/remotes/origin/${branch}`);
-  const integration = task(model, id).meta.integration || model.hb?.integration || 'main';
-  if (parents.length !== 2 || [`hb/task/${id}`, integration].some((b) => origin(b) && ancestor(source, origin(b)))) return false;
+  if (parents.length !== 2 || originHolds(model, id, source)) return false;
   const reviewed = parents[1];
   return head !== reviewed && !!origin(`hb/task/${id}`) && ancestor(reviewed, origin(`hb/task/${id}`)) && ancestor(reviewed, head);
 }
@@ -260,10 +265,15 @@ function attestCoverage(model, id, fields, actor, earlier = [], type, dropped) {
     const full = (h) => typeof h === 'string' && /^[0-9a-f]{40,64}$/.test(h) && git(call.project, ['rev-parse', '--verify', `${h}^{commit}`], { allowFail: true }).out === h;
     // a finding from this same batch called resolved at the same head was declined, not repaired: nothing to attest
     if (source.head === head && earlier.includes(source)) return null;
-    if (!full(source.head) || !full(head) || source.head === head || !repairsFrom(model, id, source.head, head)) throw new Error(`cannot prove newer descendant head for ${source.file}#${c.finding}`);
+    // At the finding's own head only record evidence proves a repair (DH-884); any other head needs a proven descendant.
+    const sameHead = source.head === head;
+    const accepted = sameHead && valid.filter((r) => r.type === 'adjudication' && r.subject === 'code').flatMap((a) => (a.dispositions ?? []).filter((d) => d.receipt === source.file && d.finding === c.finding).map((d) => ({ ...d, order: a.order }))).at(-1);
+    const lane = sameHead && source.type === 'recheck' && !originHolds(model, id, head);
+    const missing = sameHead && (type !== 'recheck' ? 'only a code recheck may record it' : lane ? 'its head is a dropped lane candidate, repaired only by a descendant of its reviewed head' : recordEvidenceProblem(valid, c.evidence, accepted?.disposition === 'accepted' ? accepted.order : undefined));
+    if (!full(source.head) || !full(head) || (sameHead ? missing : !repairsFrom(model, id, source.head, head))) throw new Error(`cannot prove newer descendant head for ${source.file}#${c.finding}${missing ? `; coverage at its own head needs a code recheck naming record evidence: ${missing}` : ''}`);
     const branchHead = model.refs.get(`refs/remotes/origin/hb/task/${id}`);
     const branch = branchHead && git(call.project, ['merge-base', '--is-ancestor', head, branchHead], { allowFail: true }).ok;
-    return { receipt: source.file, finding: c.finding, result: c.result, sourceHead: source.head, head, ...(branch && { branch: true }) };
+    return { receipt: source.file, finding: c.finding, result: c.result, sourceHead: source.head, head, ...(sameHead && { evidence: { path: c.evidence.path, sha256: c.evidence.sha256 } }), ...(branch && { branch: true }) };
   });
   return { ...fields, coverage: coverage.filter(Boolean) };
 }
@@ -2714,7 +2724,8 @@ const commands = {
   // Where an accepted task's change later arrived, such as a staging branch merged to main by pull request: one `landing`
   // receipt per task in one write, by its coordinator or PO. It records what happened and proves only that the commit is on
   // origin's freshly fetched branch; a squash or rebase merge makes new commits, so the actor names the one on that branch.
-  // The stage, version, claim and acceptance stay as they were. Repeating a record (task, branch, commit) writes nothing.
+  // The stage, version, claim and acceptance stay as they were. Repeating a record (task, branch, commit) writes nothing,
+  // also when origin's branch was deleted or rewritten since.
   landed(opts) {
     const ids = [...new Set(opts._)];
     const [branch, commit, channel] = [opts.on, opts.commit, opts.channel].map((v) => String(v ?? '').trim());
@@ -2725,6 +2736,8 @@ const commands = {
     if (opts.pr !== undefined && !/^https?:\/\/\S+$/.test(opts.pr)) bad.push(`--pr is an http or https URL, not ${opts.pr}`);
     if (!git(call.project, ['check-ref-format', `refs/heads/${branch}`], { allowFail: true }).ok) bad.push(`--on is a branch name, not ${branch}`);
     if (bad.length) throw refuse(`nothing recorded:\n  ${bad.join('\n  ')}`);
+    // A read-only process is refused before the fetch moves a remote-tracking ref.
+    guardWrite();
     // The proof is origin's branch as just fetched, never a local copy of it.
     const remote = fetchBranch(branch);
     if (remote.error) throw new Error(`${remote.error}; nothing recorded`);
@@ -2733,7 +2746,7 @@ const commands = {
     let fresh = [];
     let repeated = [];
     const res = write(opts, actor, (model) => {
-      const problems = [...cause];
+      const problems = [];
       fresh = [];
       repeated = [];
       for (const id of ids) {
@@ -2753,6 +2766,8 @@ const commands = {
         if (valid.some((r) => r.type === 'landing' && r.verify === verify.file && r.branch === branch && r.landed === commit)) { repeated.push(id); continue; }
         fresh.push({ id, change: newReceipt('landing', id, { branch, commit, verify: verify.file, integrated: verify.integrated, channel, ...(opts.pr !== undefined && { pr: opts.pr }) }, actor, role) });
       }
+      // Origin's branch matters only to a task not yet recorded: an identical repeat stays a no-op whatever the branch became.
+      if (repeated.length < ids.length) problems.unshift(...cause);
       if (problems.length) throw refuse(`nothing recorded:\n  ${problems.join('\n  ')}`);
       if (!fresh.length) return null;
       // A receipt the model would not count is refused here, not written and ignored.
@@ -3052,7 +3067,7 @@ const commands = {
     const d = model.derived(t.id);
     const size = sizeOf(t, model.hb);
     const roles = effectiveRoles(model, t);
-    // The counted landings of the verify its owner accepted (hb task landed), oldest first.
+    // The counted landings of the verify its owner accepted (hb task landed), oldest first; `accepted` is that verify's ledger path.
     const accepted = decisionOf(model, t.id)?.verify;
     const landings = countedReceipts(model, t.id).valid.filter((r) => r.type === 'landing' && r.verify === accepted)
       .map((r) => ({ branch: r.branch, commit: r.landed, pr: r.pr ?? null, actor: r.actor.id, at: r.at, receipt: r.file }));
@@ -3060,7 +3075,7 @@ const commands = {
     const related = opts.related ? relatedTasks(model, t) : null;
     const relatedLines = (related ?? []).map((r) => `related ${r.id} ${r.stage}${r.claim ? ` (claimed by ${r.claim})` : ''}: ${r.title} [${r.why.join(', ')}${r.overlap ? `: ${r.overlap} ${r.paths.join(', ')}` : ''}]`);
     // Keep the original contract beside the current, receipt-derived authority.
-    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, owner: roles.owner.holder || null, roles, coordinators: roles.coordinator.actors.filter((id) => id !== t.meta.coordinator || roles.coordinator.via[id]), sections: t.sections, derived: d, size, raw: t.raw, landings, ...((decisions) => decisions.length ? { interpretations: decisions } : {})(countedReceipts(model, t.id).valid.filter((r) => r.type === 'interpretation' && r.taskVersion === t.version)), ...(related ? { related } : {}) }, () => `${t.raw}\n${t.id} ${d.stage}\n${linkText(d)}${gateText(d)}${relatedLines.map((l) => `\n${l}`).join('')}`);
+    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, owner: roles.owner.holder || null, roles, coordinators: roles.coordinator.actors.filter((id) => id !== t.meta.coordinator || roles.coordinator.via[id]), sections: t.sections, derived: d, size, raw: t.raw, landings, accepted: accepted ?? null, ...((decisions) => decisions.length ? { interpretations: decisions } : {})(countedReceipts(model, t.id).valid.filter((r) => r.type === 'interpretation' && r.taskVersion === t.version)), ...(related ? { related } : {}) }, () => `${t.raw}\n${t.id} ${d.stage}\n${linkText(d)}${gateText(d)}${relatedLines.map((l) => `\n${l}`).join('')}`);
   },
 
   // Prepare an object only; the host pushes it together with the integration ref under leases.
@@ -3203,10 +3218,11 @@ const commands = {
     const model = load(opts);
     const d = model.derived(opts._[0]);
     const priority = priorityOf(task(model, d.id));
-    // What hb deliver reads to admit its own launches: the setting, and the limit it compares the active runs with.
+    // What hb deliver reads to admit its own launches: the setting, and the limit it compares the active runs with; and the goal-fit
+    // setting with whether this task has the coordinator's goal-fit record, which ready needs under goalFit required.
     let parallelMax = null;
     try { parallelMax = parallelSettings(model.hb).max; } catch { /* an invalid parallel setting leaves no limit, so auto admits nothing */ }
-    print(opts, { ledger: model.commit, now: model.now, ...d, priority, lease: model.lease(d.id), actionable: actionableTask(model, d), admission: model.hb.admission === 'auto' ? 'auto' : 'declared', parallelMax }, () => `${d.id} ${d.stage}${d.condition ? ` (${d.condition})` : ''}\npriority: ${priority ?? 'none'}\n${linkText(d)}${gateText(d)}${d.advice?.length ? `\n  advice, does not block: ${d.advice.map((f) => `${f.receipt}#${f.id}`).join(', ')}` : ''}`);
+    print(opts, { ledger: model.commit, now: model.now, ...d, priority, lease: model.lease(d.id), actionable: actionableTask(model, d), admission: model.hb.admission === 'auto' ? 'auto' : 'declared', parallelMax, goalFit: model.hb.goalFit === 'required' ? 'required' : 'warn', goalFitRecorded: hasGoalFit(model, d.id) }, () => `${d.id} ${d.stage}${d.condition ? ` (${d.condition})` : ''}\npriority: ${priority ?? 'none'}\n${linkText(d)}${gateText(d)}${d.advice?.length ? `\n  advice, does not block: ${d.advice.map((f) => `${f.receipt}#${f.id}`).join(', ')}` : ''}`);
   },
 
   who(opts) {

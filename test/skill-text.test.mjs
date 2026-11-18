@@ -99,6 +99,21 @@ test('AC 1: the implement and fix prompts carry the hb-testing rules, and review
   for (const name of SKILLS) assert.ok(uniqueSentence(name), `${name} has a sentence no other skill has`);
 });
 
+// DH-779: review and fix get the lean-code rules the implement node holds; leanness in review is advice only.
+test('DH-779: review carries the ponytail rules and the advice-only sentence, fix carries ponytail and hb-engineering, and no node names the plan-audit file, in every model set', () => {
+  for (const [set, build] of Object.entries(builds)) {
+    const nodes = nodesOf(yamlOf(build.dir, 'harness-task'));
+    for (const r of ['review-r1', 'review-r2', 'review-r3']) {
+      assert.ok(contains(nodes[r], bodies.ponytail), `${set} ${r} holds the whole ponytail body`);
+      assert.ok(nodes[r].includes('Put leanness findings in advice only, never in blockers.'), `${set} ${r} holds the advice-only sentence`);
+    }
+    for (const r of ['fix-r1', 'fix-r2', 'fix-r3']) {
+      for (const name of ['ponytail', 'hb-engineering']) assert.ok(contains(nodes[r], bodies[name]), `${set} ${r} holds the whole ${name} body`);
+    }
+    for (const [id, text] of Object.entries(nodes)) assert.ok(!text.includes('implementation_readiness'), `${set} ${id} names implementation_readiness`);
+  }
+});
+
 test('AC 2: every built node on Claude that names a skill holds its rules, or declares the skill in a skills line', () => {
   let checked = 0;
   for (const [set, build] of Object.entries(builds)) {

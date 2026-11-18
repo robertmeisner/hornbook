@@ -124,6 +124,36 @@ const runs = (f, list) => writeFile(path.join(f.root, 'runs.json'), JSON.stringi
 // What the command could change: the project folder (not .git, read through git instead), its branches and worktree list, the remote, the Archon home.
 const state = (f) => [snap(f.p, new Set(['.git'])), refs(f.p), trees(f.p), refs(f.bare), snap(ARCHON_HOME), fs.existsSync(f.p)];
 
+// Git cannot have both hb and hb/... refs, so this project is separate from the main fixture.
+function exactHbFixture() {
+  const root = folder('exact-hb');
+  const p = path.join(root, 'proj');
+  repo(p);
+  git(p, 'branch', 'hb', 'main');
+  const sha = git(p, 'rev-parse', 'refs/heads/hb');
+  writeJson(statePath(p, 'active.json'), { release: 'test' });
+  writeJson(statePath(p, 'releases/test/release.json'), { id: 'test', tools: { archon: { version: 'test', bin: { [`${process.platform}-${process.arch}`]: EXE } } } });
+  writeJson(path.join(root, 'runs.json'), { runs: [], total: 0, scopeFallback: false });
+  writeJson(path.join(root, 'projects.json'), { projects: [] });
+  return { root, p, sha };
+}
+
+test('plan succeeds without listing an exact hb branch as a local hb/ branch', () => {
+  const f = exactHbFixture();
+  const r = hb(f);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(clean(r.stdout), /^local hb\/ branches: none$/m);
+  assert.equal(git(f.p, 'rev-parse', 'refs/heads/hb'), f.sha);
+});
+
+test('--all --yes succeeds and leaves an exact hb branch at its original commit', () => {
+  const f = exactHbFixture();
+  const r = hb(f, { yes: true });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.doesNotMatch(clean(r.stdout), /^deleted local branch hb$/m);
+  assert.equal(git(f.p, 'rev-parse', 'refs/heads/hb'), f.sha);
+});
+
 // Criterion 1.
 test('plan lists each run worktree and local hb/ branch with size, uncommitted changes and commits no other branch holds, and the workspace folder with its size, and changes nothing', () => {
   const f = fixture();

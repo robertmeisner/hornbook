@@ -159,7 +159,7 @@ test('HB_TEST_RESULTS: one {id, status} per test file, also with the file-times 
 test('a copy of the runner without the reporter file runs without results and does not fail', () => {
   const dir = fixture({ 'test/a.test.mjs': true });
   fs.mkdirSync(path.join(dir, 'src'));
-  fs.copyFileSync(path.join(repo, 'src/util.mjs'), path.join(dir, 'src/util.mjs'));
+  for (const file of ['util.mjs', 'names.mjs']) fs.copyFileSync(path.join(repo, 'src', file), path.join(dir, 'src', file));
   const lib = path.join(dir, 'components/backlog/lib');
   fs.mkdirSync(lib, { recursive: true });
   fs.copyFileSync(path.join(repo, 'components/backlog/lib/process-tree.mjs'), path.join(lib, 'process-tree.mjs'));

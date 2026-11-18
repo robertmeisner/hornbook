@@ -21,7 +21,7 @@ test('npm test runs the project test script, so a fixture that exits 1 without a
   fs.copyFileSync(path.join(repoRoot, 'test', 'test-root.mjs'), path.join(project, 'test', 'test-root.mjs'));
   fs.copyFileSync(path.join(repoRoot, 'test', 'process-leaks.mjs'), path.join(project, 'test', 'process-leaks.mjs'));
   fs.mkdirSync(path.join(project, 'src'), { recursive: true });
-  fs.copyFileSync(path.join(repoRoot, 'src', 'util.mjs'), path.join(project, 'src', 'util.mjs'));
+  for (const file of ['util.mjs', 'names.mjs']) fs.copyFileSync(path.join(repoRoot, 'src', file), path.join(project, 'src', file));
   const lib = path.join(project, 'components', 'backlog', 'lib');
   fs.mkdirSync(lib, { recursive: true });
   fs.copyFileSync(path.join(repoRoot, 'components', 'backlog', 'lib', 'process-tree.mjs'), path.join(lib, 'process-tree.mjs'));

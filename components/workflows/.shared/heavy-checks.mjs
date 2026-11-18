@@ -267,8 +267,9 @@ function holderFor({ slot, file, meta, waitedMs, waitLimitMs, stopWaitMs, log })
       try { writeAtomic(file, own); return true; }
       catch (e) { return drop(`cannot record the check supervisor in slot ${slot}: ${e.message}`); }
     },
-    releaseSync() { return release(h, stillMine, (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }); },
-    async release() { return release(h, stillMine, (ms) => new Promise((resolve) => setTimeout(resolve, ms))); },
+    releaseSync() { return release(h, stillMine); },
+    // The same blocking sleep as releaseSync: awaiting a timer here would let the gate's other work run mid-release.
+    async release() { return h.releaseSync(); },
   };
   return h;
 }
@@ -290,7 +291,10 @@ function treeStopped(supervisor) {
   return groupGone(supervisor.pid);
 }
 
-function release(h, stillMine, sleep) {
+const sleepSync = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
+
+// The stop wait is timed with performance.now(), which a wall-clock correction cannot move.
+function release(h, stillMine) {
   if (!h.file) return true;
   const current = stillMine();
   if (!current) {
@@ -300,10 +304,10 @@ function release(h, stillMine, sleep) {
   }
   const supervisor = current.supervisor ?? null;
   if (supervisor) {
-    const deadline = Date.now() + h.stopWaitMs;
+    const deadline = performance.now() + h.stopWaitMs;
     let stopped = treeStopped(supervisor);
-    while (!stopped && Date.now() < deadline) {
-      sleep(Math.min(POLL_MS, Math.max(deadline - Date.now(), 1)));
+    while (!stopped && performance.now() < deadline) {
+      sleepSync(Math.min(POLL_MS, Math.max(deadline - performance.now(), 1)));
       stopped = treeStopped(supervisor);
     }
     if (!stopped) {

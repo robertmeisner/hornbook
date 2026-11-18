@@ -40,7 +40,8 @@ export const stateName = (dir) => nameIn(dir, 'state');
 export const statePath = (dir, ...rel) => path.join(dir, stateName(dir), ...rel);
 
 // Resolve existing ancestors too, so a not-yet-created state or store cannot hide behind a symlink.
-function prospectiveRealpath(file) {
+function prospectiveRealpath(file, depth = 0) {
+  if (depth > 40) throw new Error(`too many links resolving ${file}`);
   let dir = path.resolve(file), tail = [];
   while (!storeExists(dir)) {
     const parent = path.dirname(dir);
@@ -48,19 +49,43 @@ function prospectiveRealpath(file) {
     tail.unshift(path.basename(dir));
     dir = parent;
   }
+  if (fs.lstatSync(dir).isSymbolicLink()) return path.join(prospectiveRealpath(path.resolve(path.dirname(dir), fs.readlinkSync(dir)), depth + 1), ...tail);
   return path.join(fs.realpathSync(dir), ...tail);
 }
 const within = (child, parent) => {
   const rel = path.relative(parent, child);
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 };
-export function assertStoreSeparate(project, home) {
+export function assertStoreSeparate(project, home, { inspectStore = false } = {}) {
   const selected = statePath(project), store = storePath(home);
   // A new store can create the current state name beside an existing legacy state folder.
   const pairs = [[store, selected], [store, path.join(project, '.hornbook')], [path.join(home, '.hornbook'), selected]];
+  const legacy = path.join(project, '.harness');
+  if (storeExists(legacy)) pairs.push([store, legacy], [path.join(home, '.hornbook'), legacy]);
   for (const [storeFile, stateFile] of pairs) {
     const resolved = prospectiveRealpath(storeFile), state = prospectiveRealpath(stateFile);
-    if (within(state, resolved) || within(resolved, state)) throw new Error(`user store ${storeFile} and project state ${stateFile} overlap; use a separate HB_HOME or project`);
+    if (within(state, resolved) || within(resolved, state)) {
+      const error = new Error(`user store ${storeFile} and project state ${stateFile} overlap; use a separate HB_HOME or project`);
+      error.code = 'HB_STORE_OVERLAP';
+      throw error;
+    }
+  }
+  if (inspectStore && storeExists(store)) {
+    const state = prospectiveRealpath(selected), seen = new Set();
+    const scan = (file) => {
+      const real = prospectiveRealpath(file);
+      if (within(real, state) || within(state, real)) {
+        const error = new Error(`user store ${file} and project state ${selected} overlap; use a separate HB_HOME or project`);
+        error.code = 'HB_STORE_OVERLAP';
+        throw error;
+      }
+      if (seen.has(real)) return;
+      seen.add(real);
+      let stat;
+      try { stat = fs.statSync(file); } catch (e) { if (e.code === 'ENOENT') return; throw e; }
+      if (stat.isDirectory()) for (const entry of fs.readdirSync(file)) scan(path.join(file, entry));
+    };
+    scan(store);
   }
 }
 // The same under the project, as a slash path for a git argument or a message; `rel` is a path under the folder.

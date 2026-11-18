@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,7 +24,8 @@ function storePath(home) {
 }
 
 function assertSeparate(project, home) {
-  const real = (file) => {
+  const real = (file, depth = 0) => {
+    if (depth > 40) throw new Error(`too many links resolving ${file}`);
     let dir = resolve(file), tail = [];
     for (;;) {
       try { lstatSync(dir); break; } catch (e) { if (e.code !== 'ENOENT') throw e; }
@@ -32,11 +33,14 @@ function assertSeparate(project, home) {
       if (parent === dir) throw new Error(`cannot resolve ${file}`);
       tail.unshift(basename(dir)); dir = parent;
     }
+    if (lstatSync(dir).isSymbolicLink()) return join(real(resolve(dirname(dir), readlinkSync(dir)), depth + 1), ...tail);
     return join(realpathSync(dir), ...tail);
   };
   const inside = (a, b) => { const rel = relative(b, a); return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)); };
-  const state = join(project, stateFolder(project)), store = storePath(home);
-  for (const [storeFile, stateFile] of [[store, state], [store, join(project, '.hornbook')], [join(home, '.hornbook'), state]]) {
+  const state = join(project, stateFolder(project)), store = storePath(home), legacy = join(project, '.harness');
+  const pairs = [[store, state], [store, join(project, '.hornbook')], [join(home, '.hornbook'), state]];
+  try { lstatSync(legacy); pairs.push([store, legacy], [join(home, '.hornbook'), legacy]); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  for (const [storeFile, stateFile] of pairs) {
     const resolved = real(storeFile), projectState = real(stateFile);
     if (inside(projectState, resolved) || inside(resolved, projectState)) throw new Error(`user store ${storeFile} and project state overlap`);
   }

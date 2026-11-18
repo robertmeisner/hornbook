@@ -7,8 +7,10 @@ import { TEST_TMP } from './temp-root.mjs';
 import { storeDir } from '../src/util.mjs';
 import { projectsFile } from '../src/changes.mjs';
 import { markOriented, readSession } from '../src/session.mjs';
-import { acquireHeavyCheckSync, storeDir as heavyStore } from '../components/workflows/.shared/heavy-checks.mjs';
+import { acquireHeavyCheck, acquireHeavyCheckSync, storeDir as heavyStore } from '../components/workflows/.shared/heavy-checks.mjs';
 import { assertStoreSeparate } from '../src/names.mjs';
+
+const linkDir = (target, link) => fs.symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir');
 
 test('store selection follows the presence of the two names', () => {
   for (const [name, current, old, selected] of [
@@ -133,27 +135,30 @@ test('selected paths remain selected even when they cannot be used', () => {
 
 test('shipped source has no hard-coded old store consumers', () => {
   const root = path.resolve(import.meta.dirname, '..');
+  const namesLookup = "path.join(home, '.dev-harness')";
   const allowed = new Map([
-    ['src/names.mjs', ["  const old = path.join(home, '.dev-harness');"]],
-    ['components/backlog/lib/names.mjs', ["  const old = path.join(home, '.dev-harness');"]],
-    ['components/workflows/.shared/names.mjs', ["  const old = path.join(home, '.dev-harness');"]],
-    ['components/core/hooks/session-start.mjs', ["  const current = join(home, '.hornbook'), old = join(home, '.dev-harness');"]],
+    ['src/names.mjs', [namesLookup]],
+    ['components/backlog/lib/names.mjs', [namesLookup]],
+    ['components/workflows/.shared/names.mjs', [namesLookup]],
+    ['components/core/hooks/session-start.mjs', ["join(home, '.dev-harness')"]],
+    ['src/doctor.mjs', ["path.join(userHome(), '.dev-harness', 'test-tmp')", "path.join(os.homedir(), '.dev-harness', 'test-tmp')"]],
+    ['src/groom-proof-command.mjs', [String.raw`path.join(process.env.HB_HOME??os.homedir(),\".dev-harness\",\"hosts\",fingerprint)`, 'path.join(process.env.HB_HOME??os.homedir(),".dev-harness","hosts",fingerprint)', 'path.join(home,".dev-harness")']],
   ]);
+  const scan = (file, text) => {
+    for (const fragment of allowed.get(file) ?? []) text = text.replace(fragment, '');
+    assert.ok(!text.includes('.dev-harness'), `hard-coded legacy store: ${file}`);
+  };
   const visit = (dir) => {
     for (const entry of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
-      const file = path.join(dir, entry.name);
+      const file = path.posix.join(dir, entry.name);
       if (entry.isDirectory()) { visit(file); continue; }
-      if (!/\.(?:mjs|js|cjs|sh|ya?ml|json)$/.test(file)) continue;
-      for (const line of fs.readFileSync(path.join(root, file), 'utf8').split('\n')) {
-        if (!line.includes('.dev-harness')) continue;
-        if (allowed.get(file)?.includes(line)) continue;
-        if (file === 'src/doctor.mjs' && line.includes("'.dev-harness', 'test-tmp'")) continue;
-        if (file === 'src/groom-proof-command.mjs' && (line.startsWith('const PREVIOUS_BOOTSTRAP =') || line.startsWith("  'const host=") || line.startsWith("  'const home="))) continue;
-        assert.fail(`hard-coded legacy store: ${file}: ${line}`);
-      }
+      if (/\.(?:mjs|js|cjs|sh|ya?ml|json)$/.test(file)) scan(file, fs.readFileSync(path.join(root, file), 'utf8'));
     }
   };
-  for (const dir of ['src', 'bin', 'components']) visit(dir);
+  for (const dir of ['src', 'bin', 'components', 'profiles', 'model-sets']) visit(dir);
+  scan('package.json', fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  assert.throws(() => scan('profiles/default/harness.json', '{"check":"$HOME/.dev-harness/tools"}'), /hard-coded/);
+  assert.throws(() => scan('src/doctor.mjs', "path.join(userHome(), '.dev-harness', 'test-tmp'); path.join(home, '.dev-harness', 'tools')"), /hard-coded/);
 });
 
 test('overlap and a prospective store switch are refused before use', () => {
@@ -171,7 +176,7 @@ test('overlap and a prospective store switch are refused before use', () => {
 
   const project = path.join(TEST_TMP, 'linked-project');
   fs.mkdirSync(project);
-  fs.symlinkSync(path.join(home, '.dev-harness'), path.join(project, '.hornbook'), 'dir');
+  linkDir(path.join(home, '.dev-harness'), path.join(project, '.hornbook'));
   assert.throws(() => assertStoreSeparate(project, home), /overlap/);
   const separate = path.join(TEST_TMP, 'separate');
   fs.mkdirSync(separate);
@@ -181,10 +186,75 @@ test('overlap and a prospective store switch are refused before use', () => {
   const inverseHome = path.join(TEST_TMP, 'inverse-home');
   fs.mkdirSync(path.join(inverse, '.hornbook'), { recursive: true });
   fs.mkdirSync(inverseHome);
-  fs.symlinkSync(path.join(inverse, '.hornbook'), path.join(inverseHome, '.hornbook'), 'dir');
+  linkDir(path.join(inverse, '.hornbook'), path.join(inverseHome, '.hornbook'));
   assert.throws(() => assertStoreSeparate(inverse, inverseHome), /overlap/);
   assert.throws(() => acquireHeavyCheckSync({ project: inverse, env: { HB_HOME: inverseHome } }), /overlap/);
   assert.equal(fs.existsSync(path.join(inverse, '.hornbook', 'locks')), false);
+});
+
+test('dangling legacy state links are checked before a store is created', () => {
+  const project = path.join(TEST_TMP, 'dangling-project'), home = path.join(TEST_TMP, 'dangling-home');
+  fs.mkdirSync(project); fs.mkdirSync(home);
+  linkDir(path.join(home, '.hornbook'), path.join(project, '.harness'));
+  assert.throws(() => assertStoreSeparate(project, home), /overlap/);
+  const cli = path.resolve(import.meta.dirname, '../bin/hb.mjs');
+  const result = spawnSync(process.execPath, [cli, '--version'], { cwd: project, env: { ...process.env, HB_HOME: home }, encoding: 'utf8', windowsHide: true });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /overlap/);
+  assert.equal(fs.existsSync(path.join(home, '.hornbook')), false);
+});
+
+test('record deletion refuses store links into project state', () => {
+  const project = path.join(TEST_TMP, 'linked-record-project'), home = path.join(TEST_TMP, 'linked-record-home');
+  const shared = path.join(project, '.hornbook', 'data');
+  fs.mkdirSync(shared, { recursive: true });
+  fs.mkdirSync(path.join(home, '.hornbook'), { recursive: true });
+  fs.writeFileSync(path.join(shared, 'keep'), 'tools');
+  linkDir(shared, path.join(home, '.hornbook', 'tools'));
+  const cli = path.resolve(import.meta.dirname, '../bin/hb.mjs');
+  const result = spawnSync(process.execPath, [cli, 'uninstall', '--remove-records'], { cwd: project, env: { ...process.env, HB_HOME: home }, encoding: 'utf8', windowsHide: true });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /overlap/);
+  assert.equal(fs.readFileSync(path.join(shared, 'keep'), 'utf8'), 'tools');
+});
+
+test('unusable heavy-check storage warns without switching stores', async () => {
+  const project = path.join(TEST_TMP, 'broken-slot-project');
+  fs.mkdirSync(project);
+  const linked = path.join(TEST_TMP, 'broken-slot-home'), file = path.join(TEST_TMP, 'file-slot-home');
+  fs.mkdirSync(path.join(linked, '.dev-harness'), { recursive: true });
+  linkDir(path.join(TEST_TMP, 'missing-slot-target'), path.join(linked, '.hornbook'));
+  fs.writeFileSync(file, 'not a directory');
+  for (const home of [linked, file]) for (const acquire of [acquireHeavyCheckSync, acquireHeavyCheck]) {
+    const lines = [];
+    const holder = await acquire({ project, env: { HB_HOME: home }, log: (line) => lines.push(line) });
+    assert.equal(holder.fallback, true);
+    assert.equal(holder.file, null);
+    assert.ok(lines.some((line) => /cannot use coordination storage.*running without a slot/.test(line)), lines.join('\n'));
+  }
+  assert.deepEqual(fs.readdirSync(path.join(linked, '.dev-harness')), []);
+});
+
+test('hb guards the parsed project and permits global commands in an ordinary home', () => {
+  const home = path.join(TEST_TMP, 'cli-global-home');
+  const other = path.join(TEST_TMP, 'cli-global-other');
+  fs.mkdirSync(home); fs.mkdirSync(other);
+  const cli = path.resolve(import.meta.dirname, '../bin/hb.mjs');
+  const env = { ...process.env, HOME: home, USERPROFILE: home };
+  delete env.HB_HOME;
+  const run = (...args) => spawnSync(process.execPath, [cli, ...args], { cwd: home, env, encoding: 'utf8', windowsHide: true });
+  for (const args of [['--version'], ['projects', '--json'], ['suggestions', '--json'], ['-h']]) {
+    const result = run(...args);
+    assert.equal(result.status, 0, result.stderr);
+  }
+  fs.writeFileSync(path.join(home, 'hornbook.json'), '{}');
+  const install = run('install', other, '--no-activate', '--project', other, '--project', home);
+  assert.notEqual(install.status, 0);
+  assert.match(install.stderr, /overlap/);
+  assert.equal(fs.existsSync(path.join(home, '.hornbook', 'releases')), false);
+  const version = run('--version');
+  assert.notEqual(version.status, 0);
+  assert.match(version.stderr, /overlap/);
 });
 
 test('hb refuses prospective state and linked store before build or record deletion', () => {
@@ -203,7 +273,7 @@ test('hb refuses prospective state and linked store before build or record delet
   const project = path.join(TEST_TMP, 'cli-project');
   fs.mkdirSync(project);
   fs.writeFileSync(path.join(home, '.dev-harness', 'keep'), 'shared');
-  fs.symlinkSync(path.join(home, '.dev-harness'), path.join(project, '.hornbook'), 'dir');
+  linkDir(path.join(home, '.dev-harness'), path.join(project, '.hornbook'));
   const uninstall = run(project, 'uninstall', '--remove-records');
   assert.notEqual(uninstall.status, 0);
   assert.match(uninstall.stderr, /overlap/);

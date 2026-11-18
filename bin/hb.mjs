@@ -36,7 +36,7 @@ import { formatOutdated, outdatedReport } from '../src/outdated.mjs';
 import { createContext, printRecord, probeAfterUpgrade, probeExit, registry, runProbes, selectProbes } from '../src/probe.mjs';
 import { readQueue } from '../src/suggestions.mjs';
 import { report as buildReport, render as renderReport, flowOf, flowText } from '../src/report.mjs';
-import { assertStoreSeparate, manifestName, oldNamesNotice, STATE_DIRS, stateName, statePath, stateRel } from '../src/names.mjs';
+import { assertStoreSeparate, MANIFEST_NAMES, manifestName, oldNamesNotice, STATE_DIRS, stateName, statePath, stateRel } from '../src/names.mjs';
 import { exists, run, userHome } from '../src/util.mjs';
 import { formatUpgrade, updateReport, upgrade } from '../src/upgrade.mjs';
 import { validateRelease } from '../src/validate.mjs';
@@ -213,16 +213,15 @@ function orientationGate(projectDir, name, rest, flags, called = process.argv.sl
 // A drift entry (`modified: <path>`) for the task script or a rule: a path under either state folder.
 const inStateScripts = (p) => STATE_DIRS.some((d) => p.includes(`${d}/bin/`) || p.includes(`${d}/rules/`));
 
-// A project that still uses the old file names gets one notice line on stderr (stdout and --json are untouched); a project
-// holding both names of a file is refused (DH-803).
-{
-  const at = process.argv.findIndex((a) => a === '--project' || a.startsWith('--project='));
-  const value = at < 0 ? '.' : process.argv[at] === '--project' ? process.argv[at + 1] ?? '.' : process.argv[at].slice(10);
+// A global command in an ordinary home has no project state to protect.
+function guardProject(project, required = true, inspectStore = false) {
   try {
-    if (!process.argv.includes('--help') && process.argv[2] !== 'help') assertStoreSeparate(path.resolve(value), userHome());
-    const line = oldNamesNotice(path.resolve(value)); if (line) console.error(line);
-  }
-  catch (e) { console.error(`hb: ${e.message}`); process.exit(1); }
+    const present = (file) => { try { fs.lstatSync(file); return true; } catch (e) { if (e.code === 'ENOENT') return false; throw e; } };
+    const projectFiles = [...MANIFEST_NAMES, '.git', STATE_DIRS[1]].some((name) => present(path.join(project, name)));
+    const stateFiles = ['active.json', 'ledger.json', 'releases', 'build'].some((name) => present(path.join(project, STATE_DIRS[0], name)));
+    if (required || projectFiles || stateFiles) assertStoreSeparate(project, userHome(), { inspectStore });
+    const line = oldNamesNotice(project); if (line) console.error(line);
+  } catch (e) { console.error(`hb: ${e.message}`); process.exit(1); }
 }
 
 // hb task forwards to the project's pinned script, after checking it against the installed release.
@@ -232,6 +231,7 @@ if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--pr
   const called = process.argv.slice(2);
   const flag = process.argv.indexOf('--project');
   const projectDir = path.resolve(flag > 1 ? process.argv[flag + 1] : '.');
+  guardProject(projectDir);
   if (flag > taskAt) process.argv.splice(flag, 2);
   const script = statePath(projectDir, 'bin/task.mjs');
   orientationGate(projectDir, 'task', [], {}, called, true);
@@ -376,6 +376,8 @@ try {
 }
 const [cmd, ...args] = positionals;
 const project = path.resolve(opts.project ?? '.');
+const globalCommand = opts.version || !cmd || ['version', 'projects', 'suggestions', 'help'].includes(cmd);
+guardProject(project, opts.project !== undefined || !globalCommand, cmd === 'uninstall' && (opts['remove-records'] || (opts.all && opts.yes)));
 // --message-file replaces the message words: its UTF-8 text, without the leading byte-order mark and trailing carriage
 // returns and newlines. It is read and checked here, before the release is recovered and before any Archon process
 // starts, so a bad file or a conflicting command line refuses the run with nothing done.

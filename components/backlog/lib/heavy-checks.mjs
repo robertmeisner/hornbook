@@ -37,12 +37,12 @@ export function heavyCheckSettings(env = process.env) {
     if (/^\d+$/.test(text)) return { limit: Number(text), source: 'HB_HEAVY_CHECKS', notes };
     notes.push(`HB_HEAVY_CHECKS "${text}" is not a non-negative integer; using the machine setting`);
   }
-  const file = path.join(storeDir(env), 'machine.json');
-  let machine;
+  let file, machine;
   try {
+    file = path.join(storeDir(env), 'machine.json');
     machine = JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch (e) {
-    if (e.code !== 'ENOENT') notes.push(`${file} is unreadable (${e.message}); using ${DEFAULT_HEAVY_CHECKS}`);
+    if (e.code !== 'ENOENT') notes.push(`${file ?? 'machine setting'} is unreadable (${e.message}); using ${DEFAULT_HEAVY_CHECKS}`);
   }
   if (machine && machine.heavyChecks !== undefined) {
     const value = machine.heavyChecks;
@@ -330,13 +330,15 @@ function myIdentity(options) {
 }
 
 function openDirectory(context) {
-  assertStoreSeparate(context.project, context.env.HB_HOME ?? os.homedir());
-  const dir = lockDirectory(context.env);
+  let dir;
   try {
+    assertStoreSeparate(context.project, context.env.HB_HOME ?? os.homedir());
+    dir = lockDirectory(context.env);
     fs.mkdirSync(dir, { recursive: true });
     return { dir };
   } catch (e) {
-    context.log(`cannot use coordination storage ${dir}: ${e.message}; running without a slot`);
+    if (!e.code || e.code === 'HB_STORE_OVERLAP') throw e;
+    context.log(`cannot use coordination storage ${dir ?? context.env.HB_HOME ?? os.homedir()}: ${e.message}; running without a slot`);
     return { error: e };
   }
 }

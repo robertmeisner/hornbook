@@ -566,7 +566,7 @@ export function uninstallCounts(project) {
 
 // Records stay unless removeRecords is set; the result names the top-level entries of the state folder that stayed or went.
 export function uninstall(project, { removeRecords = false } = {}) {
-  assertStoreSeparate(project, userHome());
+  assertStoreSeparate(project, userHome(), { inspectStore: removeRecords });
   if (removeRecords && process.env.HB_READONLY) throw new Error('hb uninstall --remove-records cannot run inside a workflow run (HB_READONLY is set)');
   const state = stateName(project);
   const { removable, kept } = ownedFiles(project);

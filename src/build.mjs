@@ -4,7 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkLimitSeconds, loadManifest, readProjectManifest, writeProjectManifest } from './manifest.mjs';
-import { DIGEST_STATE, lockName, lockPath, manifestName, RELEASE_LOCK, statePath, stateRel } from './names.mjs';
+import { DIGEST_STATE, lockPath, manifestName, RELEASE_LOCK, statePath } from './names.mjs';
 import { componentContent, diffLocks, lockFingerprint, resolveComponent, sourceKey } from './resolve.mjs';
 import { LIMITS_FILE, resolveLimits } from './limits.mjs';
 import { MODELS_FILE, applyModels, parseNodes, providerTable, readModelSet, readModels, resolveModels, writeEffortHints } from './models.mjs';
@@ -15,6 +15,7 @@ import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, t
 
 // The builder's identity lives in identity.mjs, which every command asks cheaply; build and activation import it here.
 import { builderIdentity, builderRoot } from './identity.mjs';
+import { checkSourcePayload, ownCheckout, prepareSource, prepareSourceManifest, refuseShared, restoreReleaseFiles, saveReleaseFiles } from './source-release.mjs';
 export { builderIdentity, builderRoot };
 export const builderVersion = () => readJson(path.join(builderRoot, 'package.json')).version;
 
@@ -139,8 +140,12 @@ export function estimateFromCosts(text) {
 }
 
 // `hb update <component>` names components only, so it leaves every base at its pin.
-export async function lockProject(dir, { refresh = false, only, write = true, locked = false } = {}) {
-  const manifest = loadManifest(dir, { refresh: refresh && !only?.length, locked });
+export async function lockProject(dir, options = {}) {
+  const { refresh = false, only, locked = false } = options;
+  return lockManifest(dir, loadManifest(dir, { refresh: refresh && !only?.length, locked }), options);
+}
+
+async function lockManifest(dir, manifest, { refresh = false, only, write = true, locked = false } = {}) {
   const file = lockPath(dir);
   const saved = readJson(file, { components: {} });
   const before = saved.components ?? {};
@@ -635,37 +640,35 @@ function resolveWorkflowPlugins(manifest, plugins) {
 
 // guideSources is the test seam for renderGuide: when given, the skill and guide.md are built from its texts, not the builder's documents.
 export async function buildRelease(dir, options = {}) {
-  const own = !options.recovery && fs.realpathSync(dir) === fs.realpathSync(builderRoot) && readProjectManifest(dir).name === 'hornbook';
-  const files = [manifestName(dir), lockName(dir), stateRel(dir, '.gitignore'), ...(own ? ['package.json', 'package-lock.json'] : [])];
-  const saved = Object.fromEntries(files.map((f) => [f, exists(path.join(dir, f)) ? fs.readFileSync(path.join(dir, f)) : null]));
+  if (!options.recovery) refuseShared(dir, 'build', options.bump ? ['--bump', options.bump] : []);
+  const own = !options.recovery && ownCheckout(dir);
+  const saved = saveReleaseFiles(dir, own);
   try {
-    if (options.bump) { loadManifest(dir); bumpVersion(dir, options.bump); }
-    if (own) {
-      const version = readProjectManifest(dir).version;
-      for (const f of ['package.json', 'package-lock.json']) {
-        const file = path.join(dir, f);
-        if (!exists(file)) continue;
-        const data = readJson(file);
-        if (data.version === version && (!data.packages?.[''] || data.packages[''].version === version)) continue;
-        data.version = version;
-        if (data.packages?.['']) data.packages[''].version = version;
-        writeJson(file, data);
-      }
+    if (options.bump) {
+      const manifest = loadManifest(dir);
+      if (own) prepareSourceManifest(dir, manifest.version);
+      bumpVersion(dir, options.bump);
     }
-    return await buildReleasePrepared(dir, options);
+    return await buildReleasePrepared(dir, options, own);
   } catch (err) {
-    for (const [f, data] of Object.entries(saved)) {
-      if (data !== null) writeFile(path.join(dir, f), data);
-      else fs.rmSync(path.join(dir, f), { force: true });
-    }
+    restoreReleaseFiles(dir, saved, err);
     throw err;
   }
 }
 
 // Recovery-only layouts (recoverRelease's tries, never a new release): `noCore` is the current layout without claude/hb-core/policy-core.md,
 // as releases built from the settings-file change (2026-11-06) until DH-777 hold it; `legacy` is the older one, which has no core either.
-async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = false, noCore = false, guideSources } = {}) {
-  const { manifest, lock, diff } = await lockProject(dir, { write: !recovery });
+async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = false, noCore = false, guideSources } = {}, own = false) {
+  const resolved = own ? loadManifest(dir) : undefined;
+  if (own) {
+    const id = releaseId(resolved);
+    checkSourcePayload(path.resolve(outDir ?? statePath(dir, 'build'), id), id, resolved.version);
+    checkSourcePayload(statePath(dir, 'releases', id), id, resolved.version);
+    prepareSource(dir, resolved.version);
+  }
+  const { manifest, lock, diff } = resolved
+    ? await lockManifest(dir, resolved, { write: !recovery })
+    : await lockProject(dir, { write: !recovery });
   const limits = resolveLimits(manifest.limits, manifestName(dir));
   const id = releaseId(manifest);
   const out = path.resolve(outDir ?? statePath(dir, 'build'), id);
@@ -859,6 +862,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   }
   if (!recovery) writeFile(statePath(dir, '.gitignore'), HARNESS_GITIGNORE);
   fs.renameSync(tmp, out);
+  if (own) checkSourcePayload(out, id, manifest.version);
   return { id, dir: out, diff, unchanged: false, sessionFallbacks, ...source };
 }
 

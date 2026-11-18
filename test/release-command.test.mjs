@@ -226,10 +226,13 @@ test('a failed check puts the previous release and the saved files back; the ret
   assert.match(steps[3].detail, /set "version" in harness\.json to 1\.2\.4 \(hornbook-1\.2\.4 keeps its ID and its retained folders\), then run hb release --bump patch$/);
   assert.deepEqual(snap(p, bare), before);
   assert.ok(fs.existsSync(path.join(p, '.harness/releases/hornbook-1.2.4/release.json')), 'the failed candidate keeps its folders');
-  // The one edit the preflight accepts, then the version after it.
+  // The failed check left a file behind, which the preflight names; the retry waits for it to go, then takes the one edit it accepts.
+  const retry = async () => go({ io: { check: passes } });
+  assert.match((await retry())[0].detail, /order\.log/);
+  fs.rmSync(path.join(p, 'order.log'));
   writeJson(p, 'harness.json', { ...json(p, 'harness.json'), version: '1.2.4' });
-  const again = await go({ io: { check: passes } });
-  assert.deepEqual(states(again), [['preflight', 'ok'], ['upgrade', 'ok'], ['checks', 'ok'], ['commit', 'ok'], ['push', 'ok']]);
+  const again = await retry();
+  assert.deepEqual(states(again), [['preflight', 'ok'], ['upgrade', 'ok'], ['checks', 'ok'], ['commit', 'ok'], ['push', 'ok']], JSON.stringify(again));
   assert.equal(json(p, '.harness/active.json').release, 'hornbook-1.2.5');
   assert.equal(json(p, 'harness.json').version, '1.2.5');
   assert.equal(git(p, 'log', '-1', '--format=%s'), 'Activate hornbook-1.2.5');

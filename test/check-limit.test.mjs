@@ -918,6 +918,8 @@ test('version-1 readers and an unreadable process list retain version-2 custody'
   const fixture = fs.readFileSync(path.join(root, 'test/fixtures/heavy-checks-v1.mjs'));
   assert.equal(createHash('sha256').update(fixture).digest('hex'), 'f20d33d8adf5e41e6e10711c6d384b0b637950c848bb3d139e2547e6802bad38');
   const home = heavyHome('custody-unreadable');
+  // The frozen version-1 reader only knows .dev-harness; an upgraded machine keeps that store selected, so both readers share it.
+  fs.mkdirSync(path.join(home, '.dev-harness'));
   const env = heavyEnv(home, 'holder', { HB_TEST_PROC_ROOT: path.join(home, 'missing'), HB_TEST_HEAVY_CHECK_STOP_WAIT_MS: '0', HB_TEST_HEAVY_CHECK_WAIT_MS: '300' });
   const holder = await acquireHeavyCheck({ project: '/work/custody', run: 'holder', env, log: () => {} });
   assert.match(holder.custody, /^[0-9a-f]{32}$/);

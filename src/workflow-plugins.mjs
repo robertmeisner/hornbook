@@ -2,11 +2,13 @@ import path from 'node:path';
 import { claudeConfig, claudeEnv, namedFolder, shellFolder } from './claude-config.mjs';
 import { git, run } from './util.mjs';
 
-const listPlugins = (cwd, env) => run('claude', ['plugin', 'list', '--json'], { cwd, env, allowFail: true });
+// A Claude CLI that never answers must not hold a run or a preflight; run() ends the process tree at the limit.
+const LIST_TIMEOUT_MS = 30000;
+const listPlugins = (cwd, env, timeout) => run('claude', ['plugin', 'list', '--json'], { cwd, env, timeout, allowFail: true });
 
 // One offline list in the main checkout, under the same configuration the run hands to Archon.
 // Return one refusal for every unmet listed plugin; this never installs, enables or trusts anything.
-export function workflowPluginsProblem(project, release, steps, { base, noWorktree, env = process.env, list = listPlugins } = {}) {
+export function workflowPluginsProblem(project, release, steps, { base, noWorktree, env = process.env, timeoutMs = LIST_TIMEOUT_MS, list = (cwd, chosenEnv) => listPlugins(cwd, chosenEnv, timeoutMs) } = {}) {
   const ids = release.archon?.workflowPlugins;
   if (!Array.isArray(ids) || !ids.length || !steps.some((step) => step.provider === 'claude')) return null;
   const config = claudeConfig(release.archon, env);
@@ -19,6 +21,7 @@ export function workflowPluginsProblem(project, release, steps, { base, noWorktr
   let rows;
   try {
     const result = list(checkout, chosen);
+    if (result.error?.code === 'ETIMEDOUT') throw new Error('timed out after ' + timeoutMs / 1000 + ' s');
     if (!result.ok) throw new Error(result.error?.message || result.stderr?.trim() || 'command exited ' + result.status);
     try { rows = JSON.parse(result.stdout); } catch { throw new Error('output is not JSON'); }
     if (!Array.isArray(rows)) throw new Error('output is not an array');

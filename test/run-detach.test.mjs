@@ -633,3 +633,47 @@ test('expired confirmation preserves the actual task delivery launch proof', asy
   assert.equal(calls('run').length, 1);
   assert.equal(launcherGets().length, 0);
 });
+
+// DH-934: through the supervisor, a stop that leaves a harness-task run's files uncommitted skips the abandon and says so,
+// both in the spend-stop line and in the answer of hb run --cancel. The run names no task here, so it is not checkpointed;
+// its one file is listed with the folder, and Archon's own abandon, which removes the folder, is never called.
+describe('a stop that leaves a harness-task run\'s files uncommitted', () => {
+  const EFFECT = 'Archon 0.14.0 workflow abandon removes the run\'s worktree with any uncommitted files and keeps its branch.';
+  const KEEP = 'hb does not save these: copy them out of that worktree, do not commit them by hand, before you run the command, because workflow abandon deletes them with it.';
+  const left = (dir) => `The run's message names no task, so hb could not tell which files its claim covers and saved nothing. Uncommitted in the run's worktree ${dir} (1 file): leftover.txt. ${KEEP} ${EFFECT}`;
+  // The launch is confirmed as a harness-selftest run, which the stand-in then records as a harness-task run in this folder.
+  async function launchedIn(t) {
+    t.after(cleanup);
+    const dir = fs.mkdtempSync(path.join(root, 'dirty-'));
+    spawnSync('git', ['init', '-q', dir], { windowsHide: true });
+    fs.writeFileSync(path.join(dir, 'leftover.txt'), 'x\n');
+    flag('cancel.keep');
+    const r = await launch();
+    assert.ok(r.started, JSON.stringify(r));
+    const state = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
+    Object.assign(state.runs.find((x) => x.id === UUID), { workflow_name: 'harness-task', working_path: dir, user_message: 'build it' });
+    publishStandInState(fs, STATE, state);
+    return { dir, r };
+  }
+
+  test('the spend-stop line names the files and the folder, and abandon is not called', async (t) => {
+    const { dir, r } = await launchedIn(t);
+    flag('spend.after-ready');
+    await until(() => fs.readFileSync(r.started.log, 'utf8').includes('spend stop requested'), 'the stop line');
+    const line = fs.readFileSync(r.started.log, 'utf8').split('\n').find((l) => l.includes('spend stop requested'));
+    assert.match(line, new RegExp(`^hb: spend stop requested for run ${UUID}; Archon reports it running; process cleanup `));
+    assert.ok(line.endsWith(`. ${left(dir)}`), line);
+    assert.equal(calls('abandon').length, 0);
+  });
+
+  test('hb run --cancel prints the same text after what it already said', async (t) => {
+    const { dir } = await launchedIn(t);
+    await peer('run');
+    await assert.rejects(cancelDetached(p, UUID), (e) => {
+      assert.match(e.message, new RegExp(`^cannot confirm supervisor cancellation: Archon reports running; process cleanup .*; check run ${UUID}\\. ${left(dir).replace(/[.()\\]/g, '\\$&')}$`));
+      return true;
+    });
+    assert.equal(calls('abandon').length, 0);
+    assert.equal(fs.readFileSync(path.join(dir, 'leftover.txt'), 'utf8'), 'x\n');
+  });
+});

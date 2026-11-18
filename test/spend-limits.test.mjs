@@ -603,6 +603,24 @@ describe('builds beside runs', { concurrency: true }, () => {
         assert.ok(r.problems.includes(`spend limit: ${reason}`));
       });
 
+      // DH-934: a build run that Archon keeps running, with a file left in its worktree, is not abandoned; the line names the file.
+      test('a harness-task run Archon keeps running is not abandoned while files stay uncommitted, and the line names them', async (t) => {
+        useLimits({ runTokens: 1000 });
+        put('cancel.fail', true);
+        put('statuses.json', ['running', 'running']);
+        const dir = fs.mkdtempSync(path.join(root, 'dirty-'));
+        spawnSync('git', ['init', '-q', dir], { windowsHide: true });
+        fs.writeFileSync(path.join(dir, 'leftover.txt'), 'x\n');
+        const nodes = [agent('review', null, 1200)];
+        const { errors } = await go(t, { polls: [{ nodes }], final: { ...detail('completed', [...nodes, gate]), workflow_name: 'harness-task', working_path: dir, user_message: 'build it' }, hold: true });
+        const lines = errors.filter((e) => /could not stop/.test(e));
+        assert.equal(lines.length, 1);
+        assert.ok(lines[0].startsWith(`hb: could not stop run ${RUN}: Archon reports it running; check it with: `), lines[0]);
+        assert.ok(lines[0].includes(`Uncommitted in the run's worktree ${dir} (1 file): leftover.txt. hb does not save these: copy them out of that worktree, do not commit them by hand`), lines[0]);
+        assert.ok(lines[0].endsWith('Archon 0.14.0 workflow abandon removes the run\'s worktree with any uncommitted files and keeps its branch.'), lines[0]);
+        assert.deepEqual(calls().filter((c) => ['cancel', 'abandon'].includes(c[0])), [['cancel', RUN]]);
+      });
+
       test('while a run goes its token limit counts cache reads at a tenth, and its Archon process has hb on PATH and self-update off', async (t) => {
         const step = (id) => ({ ...agent(id, null, 137010), execution: { node: { id, kind: 'agent' }, spend: { costUsd: { source: 'unavailable', reason: 'unsupported' },
           tokens: { source: 'provider', value: { input: 137000, output: 10, cacheRead: 136400, cacheWrite: 0 } } } } });

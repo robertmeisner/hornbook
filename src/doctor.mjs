@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { archonProjects, todaySpend } from './archon.mjs';
-import { claudeConfig, claudeEnv, claudeLoginCommand, namedFolder, removedNote, shellFolder } from './claude-config.mjs';
+import { claudeConfig, claudeEnv, claudeLoginCommand, hasClaudeStep, namedFolder, removedNote, shellFolder } from './claude-config.mjs';
 import { POINTER_LINES, missingPointer, needsBlock, pointerAdvice } from './brief.mjs';
 import { partsOf, versionsOf } from './changes.mjs';
 
@@ -264,9 +264,10 @@ function originBase(project) {
 
 // Claude workflow steps name these plugins, and a worktree sees only what is on the base branch, so a folder that is
 // not committed and pushed makes the step fail instead of running unguarded. pushState reports a missing remote.
+// A release with no Claude step has no step that names a plugin, so it gets no warning.
 export function workflowPluginWarnings(project, release) {
   const listed = release.archon?.workflowPlugins ?? [];
-  const base = listed.length ? originBase(project).base : '';
+  const base = listed.length && hasClaudeStep(release.archon) ? originBase(project).base : '';
   if (!base) return [];
   return listed.flatMap((id) => {
     const dir = release.plugins.find((p) => p.id === id)?.dir;

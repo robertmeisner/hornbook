@@ -1,6 +1,6 @@
 {
   "name": "hornbook",
-  "version": "0.12.177",
+  "version": "0.12.180",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -29,7 +29,7 @@
   "archon": {
     "provider": "claude",
     "model": "sonnet",
-    "effort": "xhigh",
+    "effort": "high",
     "workflowPlugins": [
       "read-guard"
     ]
@@ -68,5 +68,10 @@
         ]
       }
     ]
-  }
+  },
+  "agents": [
+    "claude",
+    "codex",
+    "pi"
+  ]
 }

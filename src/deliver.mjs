@@ -13,6 +13,10 @@ import { processStart } from './retrospect.mjs';
 import { git } from './util.mjs';
 import { stateRel } from './names.mjs';
 
+// How long a launch that holds the project-wide lock until Archon names its run waits for the name (DH-938): five minutes,
+// about nine times the 34 s window seen in a real log. Not a setting; resumed runs and integration launches pass none.
+const NAMING_MS = 300000;
+
 const taskRole = (show, role, actor) => show.roles
   ? show.roles[role]?.actors?.includes(actor) === true
   : role === 'coordinator' ? [show.meta.coordinator, ...(show.coordinators ?? [])].includes(actor) : show.meta[role] === actor;
@@ -58,8 +62,8 @@ const pidNamespace = (value) => typeof value === 'string' && /^pid:\[[1-9]\d*\]$
 // Start ticks are counted in the reader's time namespace, so they only compare within one. A kernel without time
 // namespaces has no boot-time offset to compare and records `none`.
 const timeNamespace = (value) => typeof value === 'string' && /^(?:time:\[[1-9]\d*\]|none)$/.test(value);
-// Version 2 holds the time namespace in its proof. The builds that check the proof (0.12.162 and 0.12.163) accept only version 1,
-// so they refuse these records; a version 1 record is never proof here, whoever wrote it.
+// Version 2 holds the time namespace in its proof. The builds 0.12.162 to 0.12.168 accept only version 1, so they refuse
+// these records; a version 1 record is never proof here, whoever wrote it.
 const LOCK_IDENTITY_VERSION = 2;
 const bootOf = (identity) => identity.split(':')[1];
 // Namespace inode labels can be reused after a reboot; the boot and every namespace must match.
@@ -376,7 +380,7 @@ export async function deliver(project, id, actor, {
         if (!res) {
           const denied = admit('harness-adjudicate', state);
           if (denied) return denied;
-          res = await launch(project, 'harness-adjudicate', '', { task: id, actor, subject, onNamed: building });
+          res = await launch(project, 'harness-adjudicate', '', { task: id, actor, subject, onNamed: building, namingMs: NAMING_MS });
         }
       }
       state = read();
@@ -462,7 +466,7 @@ export async function deliver(project, id, actor, {
       const denied = admit('harness-groom', state);
       if (denied) return denied;
       // The lock stays held through the launch until Archon names the run, so another delivery's count sees it.
-      return afterGroom(await launch(project, 'harness-groom', '', { task: id, actor, onNamed: building }));
+      return afterGroom(await launch(project, 'harness-groom', '', { task: id, actor, onNamed: building, namingMs: NAMING_MS }));
     };
 
     let state = read();
@@ -583,7 +587,7 @@ export async function deliver(project, id, actor, {
         const denied = admit('harness-task', state);
         if (denied) return denied;
         // The lock stays held through the launch until Archon names the run, so another delivery's count sees it.
-        source = await launch(project, 'harness-task', '', { task: id, actor, onNamed: building });
+        source = await launch(project, 'harness-task', '', { task: id, actor, onNamed: building, namingMs: NAMING_MS });
       }
       state = read();
       if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) && state.status.open?.code?.length) return stop(`findings need coordinator adjudication; the weighing starts at the start of the next call: ${weighNext}`, state, { source, nextAction: weighNext });

@@ -207,12 +207,14 @@ export function staleRuns(project, { timeout = 60000, env } = {}) {
 export const ACTIVE = ['running', 'pending', 'queued'];
 export const RUN_ID = /logs[\\/]([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl/;
 
-function stopMessage({ signal, id, status }, bin, log) {
-  if (!id) return `hb: ${signal} received before Archon named the run; nothing cancelled; see ${log}`;
-  if (status === null) return `hb: run ${id} was asked to cancel after ${signal}, but Archon did not report its status; check it with: "${bin}" workflow get ${id}`;
-  if (ACTIVE.includes(status)) return `hb: run ${id} is still ${status} after ${signal}; release it with: "${bin}" workflow abandon ${id}`;
-  if (status !== 'cancelled') return `hb: cancellation requested after ${signal}; Archon reports run ${id} ${status}; nothing recorded`;
-  return `hb: run ${id} cancelled after ${signal}; Archon reports it ${status}; nothing recorded`;
+// A stop at the naming bound (DH-938) carries a reason in place of the received signal.
+function stopMessage({ signal, id, status, reason }, bin, log) {
+  if (!id) return `hb: ${reason ?? `${signal} received before Archon named the run`}; nothing cancelled; see ${log}`;
+  const after = reason ?? signal;
+  if (status === null) return `hb: run ${id} was asked to cancel after ${after}, but Archon did not report its status; check it with: "${bin}" workflow get ${id}`;
+  if (ACTIVE.includes(status)) return `hb: run ${id} is still ${status} after ${after}; release it with: "${bin}" workflow abandon ${id}`;
+  if (status !== 'cancelled') return `hb: cancellation requested after ${after}; Archon reports run ${id} ${status}; nothing recorded`;
+  return `hb: run ${id} cancelled after ${after}; Archon reports it ${status}; nothing recorded`;
 }
 
 // A status read is bounded by this, as the wait loop needs (a read that hangs fails and is retried).
@@ -1407,6 +1409,17 @@ export function taskRunLimitCheck(config, list) {
   return diagnostic && `hb: warning: ${diagnostic}`;
 }
 
+// Archon returns only the newest rows; a complete baseline proves that a later owned run is new even after PID reuse.
+function completeRunListing(list, first) {
+  for (let limit = 1000; limit <= 100000; limit *= 10) {
+    const res = limit === 1000 && first ? first : list(limit);
+    if (!Array.isArray(res?.runs) || res.scopeFallback === true || !Number.isInteger(res.total) || res.total < res.runs.length) break;
+    if (res.runs.length === res.total) return res.runs;
+    if (res.runs.length < limit) break;
+  }
+  throw new Error('cannot establish complete Archon run inventory');
+}
+
 function validateRunTargetOptions(workflow, { task, subject, head }) {
   if (subject !== undefined && workflow !== ADJUDICATE && workflow !== RECHECK) throw new Error(`--subject is only for ${ADJUDICATE} or ${RECHECK}`);
   if (head !== undefined && workflow !== RECHECK) throw new Error(`--head is only for ${RECHECK}`);
@@ -1423,7 +1436,7 @@ function selectRecheckTarget(project, task, subject, head) {
   return sel;
 }
 
-export function prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout = 180000 } = {}) {
+export function prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout = 180000, namingMs } = {}) {
   validateRunTargetOptions(workflow, { task, subject, head });
   if (workflow === RECHECK) {
     // Capture the task version or the task branch head at launch: fetch both before the selection reads them.
@@ -1475,7 +1488,8 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
     if (warning) console.error(warning);
   }
   const listing = archonJson(project, ['workflow', 'runs', '--limit', '1000']);
-  const before = new Set(listing.runs.map((r) => r.id));
+  const baselineRuns = namingMs > 0 ? completeRunListing((limit) => archonJson(project, ['workflow', 'runs', '--limit', String(limit)], queryTimeout), listing) : listing.runs;
+  const before = new Set(baselineRuns.map((r) => r.id));
   // The limits of the active release, the one this run starts on; today's spend is read once, before the run.
   const limits = releaseLimits(releasePath(project, activeRelease(project).id));
   const dayBefore = daySpend(listing, (id) => archonJson(project, ['workflow', 'get', id, '--verbose']));
@@ -1528,8 +1542,10 @@ export function settleFailedLaunch(project, launch, workflow, error) {
   } catch { /* preserve the original error */ }
 }
 
-export async function runWorkflow(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, signals = process, queryTimeout = 180000, pollMs = 15000, lock, onNamed } = {}) {
-  const prep = prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout });
+// namingMs bounds the wait for Archon to name the run (a launch that holds a lock until then); namingTimer is how the bound
+// is set, injected by tests the way signals is. Neither applies to a launch that does not pass namingMs.
+export async function runWorkflow(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, signals = process, queryTimeout = 180000, pollMs = 15000, lock, onNamed, namingMs, namingTimer = setTimeout } = {}) {
+  const prep = prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout, namingMs });
   if (prep.noWork) return prep.noWork;
   const { bin, plain, env, gitConfig, limits, dayBefore, where, before, ledgerBefore, launch } = prep;
   message = prep.message;
@@ -1548,6 +1564,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   let stop = null;
   let limited = null;
   let poller;
+  let namingBound;
   const handlers = {};
   let code;
   if (launch) launch.started = true;
@@ -1560,9 +1577,20 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     else if (task && !launch) writeDeliveryLine(project, { run: id, workflow, task, ...folder });
     else if (folder) writeDeliveryLine(project, { run: id, workflow, ...folder });
   };
-  // Called once, with the run's id, when the run is named (by the output, else by the run list after the process ended). An
-  // error it throws is kept like bindingError and rethrown when the run ends, never raised inside the stream handler.
+  // Called once, with the run's id, when the run is named (by the output, by the run list at the naming bound, else by the run
+  // list after the process ended). An error it throws is kept like bindingError and rethrown when the run ends, never raised
+  // inside the stream handler.
   const named = (id) => { try { onNamed?.(id); } catch (e) { namedError ??= e; } };
+  // Names the run while it goes, from the output or at the naming bound: whichever finds the id first, once, so the run is
+  // spend-polled and its exit adds no second launch line or onNamed call.
+  const nameRun = (id) => {
+    runId = id;
+    if (launch) { try { bindLaunch(project, launch, runId); } catch (e) { bindingError = e; } }
+    // The folder is recorded at launch, on the line that names the run; a run that gets no other line gets its own.
+    writeFoundRunLine(runId);
+    named(runId);
+    console.error(`hb: run ${runId} started`);
+  };
   try {
     code = await new Promise((resolve, reject) => {
       const child = spawn(bin, ['workflow', 'run', workflow, ...where, prep.message], { cwd: project, env: { ...env, GIT_CONFIG_GLOBAL: gitConfig }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: DETACHED });
@@ -1573,13 +1601,8 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         // This process's own run id, so concurrent runs of one workflow are never confused. The carry finds an id split across chunks.
         const text = carry[name] + d.toString();
         carry[name] = text.slice(-120);
-        if (!runId && (runId = text.match(RUN_ID)?.[1] ?? null)) {
-          if (launch) { try { bindLaunch(project, launch, runId); } catch (e) { bindingError = e; } }
-          // The folder is recorded at launch, on the line that names the run; a run that gets no other line gets its own.
-          writeFoundRunLine(runId);
-          named(runId);
-          console.error(`hb: run ${runId} started`);
-        }
+        const id = runId ? null : text.match(RUN_ID)?.[1];
+        if (id) nameRun(id);
         for (const line of d.toString().split('\n')) if (/^\[[\w-]+\] (Started|Completed|Failed|Skipped)/.test(line)) console.log(line);
       };
       const exited = () => child.exitCode !== null || child.signalCode !== null;
@@ -1588,7 +1611,12 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
       let ended = null;
       // Archon names the run's owner { host, pid } of this process; a run is cancelled only when it is proven to be this one.
       const own = () => {
-        const runs = archonTry(bin, project, ['workflow', 'runs', '--json'], queryTimeout, plain)?.runs;
+        let runs;
+        try {
+          runs = namingMs > 0
+            ? completeRunListing((limit) => archonTry(bin, project, ['workflow', 'runs', '--limit', String(limit), '--json'], queryTimeout, plain))
+            : archonTry(bin, project, ['workflow', 'runs', '--json'], queryTimeout, plain)?.runs;
+        } catch { /* an incomplete inventory cannot prove ownership */ }
         const mine = Array.isArray(runs) ? runs.filter((r) => !before.has(r?.id) && r.metadata?.execution_owner?.host === os.hostname() && r.metadata.execution_owner.pid === child.pid) : [];
         return mine.length === 1 ? mine[0].id : null;
       };
@@ -1605,11 +1633,21 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
           finish();
         });
       };
-      const onSignal = (signal) => {
+      // A stop with a reason (the naming bound) says it in place of a received signal; the signal then only sets the exit code.
+      const onSignal = (signal, reason) => {
         if (stop) return;
-        stop = { signal, id: null, status: null, text: '' };
-        console.error(`hb: ${signal} received; cancelling run ${runId ?? 'not yet named'}`);
+        clearTimeout(namingBound);
+        stop = { signal, id: null, status: null, text: '', reason };
+        console.error(reason ? `hb: ${reason}; ending the launch` : `hb: ${signal} received; cancelling run ${runId ?? 'not yet named'}`);
         end();
+      };
+      // The bound on the wait for a name (DH-938): a run of this process's own is named and goes on; with none, the launch ends
+      // through the stop route. A named run, a stop begun or an exited process is left alone.
+      const onNamingBound = () => {
+        if (runId || stop || exited()) return;
+        const id = own();
+        if (id) nameRun(id);
+        else onSignal('SIGTERM', `no run was named within ${namingMs / 1000} s`);
       };
       // The spend of the run's finished steps, read while it goes; the first limit reached cancels it in Archon.
       // The reason goes to runs.jsonl first, so the verdict (and hb run --check) reads it from there.
@@ -1630,12 +1668,14 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         if (status === null || ACTIVE.includes(status)) console.error(appendAdvice(`hb: could not stop run ${runId}: Archon reports it ${status ?? 'without a status'}; check it with: "${bin}" workflow get ${runId}`, text));
       };
       poller = setInterval(poll, pollMs);
+      if (namingMs > 0) namingBound = namingTimer(onNamingBound, namingMs);
       for (const s of STOP_SIGNALS) signals.on(s, (handlers[s] = () => onSignal(s)));
       child.stdout.on('data', tail('stdout'));
       child.stderr.on('data', tail('stderr'));
       child.on('error', reject);
       child.on('exit', () => {
         clearInterval(poller);
+        clearTimeout(namingBound);
         if (stop || limited) end();
       });
       // A stop or spend stop settles through end(), after the tree has ended and the run is cancelled.
@@ -1643,6 +1683,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     });
   } finally {
     clearInterval(poller);
+    clearTimeout(namingBound);
     for (const s of STOP_SIGNALS) if (handlers[s]) signals.off(s, handlers[s]);
   }
   if (bindingError ?? namedError) throw bindingError ?? namedError;

@@ -127,14 +127,15 @@ const EFFECT = 'Archon 0.14.0 workflow abandon removes the run\'s worktree with 
 const message = (status) => `hb: run ${UUID} cancelled after SIGINT; Archon reports it ${status}; nothing recorded; ${unconfirmedCleanup()}`;
 
 // Starts runWorkflow with its own signal emitter and records every stderr line with whether `workflow run` had been called.
-function start(t, queryTimeout = 30000) {
+// `extra` adds options to the call (the naming bound).
+function start(t, queryTimeout = 30000, extra = {}) {
   const signals = new EventEmitter();
   const errors = [];
   const logs = [];
   const said = new EventEmitter();
   t.mock.method(console, 'error', (m) => { errors.push({ m: String(m), afterRun: calls('run').length > 0 }); said.emit('new'); });
   t.mock.method(console, 'log', (m) => { logs.push(String(m)); said.emit('new'); });
-  const run = runWorkflow(p, 'harness-selftest', 'x', { noWorktree: true, signals, queryTimeout });
+  const run = runWorkflow(p, 'harness-selftest', 'x', { noWorktree: true, signals, queryTimeout, ...extra });
   let settled = false, result;
   const runEvents = new EventEmitter();
   const outcome = run.then((value) => ({ value }), (error) => ({ error })).then((r) => {
@@ -344,6 +345,131 @@ describe('a signal before Archon names the run', () => {
       assert.ok(r.message.startsWith('hb: SIGINT received before Archon named the run; nothing cancelled'), r.message);
     });
   }
+});
+
+// DH-938: the bound on the wait for Archon to name a run. The test holds the timer runWorkflow registers and fires it itself,
+// after the event its case needs: the stand-in's hello follows its run registration (or its skipping it), so no short real
+// bound races the stand-in's start-up (docs/testing.md, "Time limits on a busy machine").
+describe('the naming bound', () => {
+  const NAMING_MS = 300000;
+  const bound = () => {
+    const timers = [];
+    const named = [];
+    return { timers, named, options: { namingMs: NAMING_MS, namingTimer: (fn, ms) => { timers.push({ fn, ms }); return {}; }, onNamed: (id) => named.push(id) } };
+  };
+  const registered = (b) => assert.deepEqual(b.timers.map((x) => x.ms), [NAMING_MS], 'one timer with the bound');
+
+  test('ends a launch with no run of its own and says no run was named, not that a signal came', async (t) => {
+    flag('print.none', 'run.unlisted');
+    const b = bound();
+    const s = start(t, 30000, b.options);
+    const { pid } = await s.peer('run');
+    registered(b);
+    b.timers[0].fn();
+    const r = await s.done();
+    assert.ok(r.message.startsWith('hb: no run was named within 300 s'), r.message);
+    assert.equal(r.verdict, 'interrupted');
+    assert.equal(r.run, null);
+    assert.equal(r.exitCode, 143);
+    assert.ok(!alive(pid), 'the Archon process has ended');
+    assert.equal(calls('cancel').length + calls('abandon').length, 0);
+    assert.deepEqual(b.named, []);
+    assert.equal(s.lines(/no run was named within 300 s/).length, 1);
+    assert.equal(s.lines(/received|started/).length, 0);
+  });
+
+  test('names the one run its own process owns and lets the launch go on, once', async (t) => {
+    flag('print.none', 'complete.on.signal');
+    const b = bound();
+    const s = start(t, 30000, b.options);
+    const run = await s.peer('run');
+    registered(b);
+    b.timers[0].fn();
+    assert.deepEqual(b.named, [UUID]);
+    assert.deepEqual(s.lines(/started/).map((e) => e.m), [`hb: run ${UUID} started`]);
+    assert.ok(alive(run.pid), 'the Archon process still runs');
+    assert.equal(calls('cancel').length, 0);
+    run.sock.write('complete\n');
+    const r = await s.done();
+    assert.equal(r.run, UUID);
+    assert.equal(r.status, 'completed');
+    assert.equal(r.signal, undefined);
+    assert.deepEqual(b.named, [UUID], 'its exit names it no second time');
+    assert.equal(s.lines(/started/).length, 1);
+  });
+
+  test('refuses a launch when the pre-launch inventory cannot prove a run is new', async (t) => {
+    flag('runs.limit', 'runs.cap', 'run.completes');
+    state(Array.from({ length: 21 }, (_, i) => ({ id: `old-${i}`, status: 'completed', workflow_name: 'other' })));
+    const s = start(t, 30000, bound().options);
+    await assert.rejects(s.done(), /cannot establish complete Archon run inventory/);
+    assert.equal(calls('run').length, 0);
+  });
+
+  test('does not name or cancel from an incomplete post-launch inventory', async (t) => {
+    flag('print.none', 'runs.limit');
+    const b = bound();
+    const s = start(t, 30000, b.options);
+    await s.peer('run');
+    const current = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8')).runs;
+    current.unshift(...Array.from({ length: 21 }, (_, i) => ({ id: `other-${i}`, status: 'completed', workflow_name: 'other' })));
+    state(current);
+    flag('runs.cap');
+    b.timers[0].fn();
+    assert.deepEqual(b.named, [], 'a truncated listing cannot prove a unique owner');
+    const result = await s.done();
+    assert.equal(result.run, null);
+    assert.equal(result.verdict, 'interrupted');
+    assert.equal(calls('cancel').length, 0);
+  });
+
+  for (const route of ['bound', 'signal']) {
+    test(`finds only the new owned run beyond a truncated listing on ${route}`, async (t) => {
+      flag('print.none', 'complete.on.signal', 'runs.limit');
+      const old = Array.from({ length: 1001 }, (_, i) => ({ id: `old-${i}`, status: 'completed', workflow_name: 'other' }));
+      state(old);
+      const b = bound();
+      const s = start(t, 30000, b.options);
+      const run = await s.peer('run');
+      const current = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8')).runs;
+      // Simulate PID reuse for an old run outside the baseline's first 1000, plus newer concurrent runs.
+      current[0].metadata = owner(run.pid);
+      current.push(...Array.from({ length: 25 }, (_, i) => ({ id: `newer-${i}`, status: 'completed', workflow_name: 'other' })));
+      state(current);
+      registered(b);
+      if (route === 'bound') {
+        b.timers[0].fn();
+        assert.deepEqual(b.named, [UUID]);
+        assert.ok(alive(run.pid));
+        run.sock.write('complete\n');
+        assert.equal((await s.done()).run, UUID);
+      } else {
+        s.signals.emit('SIGINT');
+        assert.equal((await s.done()).run, UUID);
+        assert.deepEqual(calls('cancel'), [['cancel', UUID]]);
+      }
+      assert.ok(calls('runs').some((args) => args.includes('10000')), 'the truncated baseline is expanded');
+    });
+  }
+
+  test('leaves a run the output has named alone; a SIGINT then cancels it as without the bound', async (t) => {
+    const b = bound();
+    const s = start(t, 30000, b.options);
+    const { pid } = await s.peer('run');
+    await s.line(/started/);
+    registered(b);
+    const listed = calls('runs').length;
+    b.timers[0].fn();
+    assert.deepEqual(b.named, [UUID]);
+    assert.ok(alive(pid), 'the Archon process still runs');
+    assert.equal(calls('cancel').length, 0);
+    assert.equal(calls('runs').length, listed, 'no lookup of the run');
+    s.signals.emit('SIGINT');
+    const r = await s.done();
+    assert.deepEqual(r, { run: UUID, status: 'cancelled', verdict: 'cancelled', cleanup: 'unknown', signal: 'SIGINT', exitCode: 130, problems: [], recorded: null, message: message('cancelled') });
+    b.timers[0].fn();
+    assert.equal(calls('cancel').length, 1, 'a bound that fires after the stop does nothing more');
+  });
 });
 
 test('readiness reports the actual early run result without waiting for the timeout', async (t) => {

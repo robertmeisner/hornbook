@@ -212,7 +212,9 @@ test('record deletion refuses store links into project state', () => {
   fs.writeFileSync(path.join(shared, 'keep'), 'tools');
   linkDir(shared, path.join(home, '.hornbook', 'tools'));
   const cli = path.resolve(import.meta.dirname, '../bin/hb.mjs');
-  const result = spawnSync(process.execPath, [cli, 'uninstall', '--remove-records'], { cwd: project, env: { ...process.env, HB_HOME: home }, encoding: 'utf8', windowsHide: true });
+  const env = { ...process.env, HB_HOME: home };
+  delete env.HB_READONLY;
+  const result = spawnSync(process.execPath, [cli, 'uninstall', '--remove-records'], { cwd: project, env, encoding: 'utf8', windowsHide: true });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /overlap/);
   assert.equal(fs.readFileSync(path.join(shared, 'keep'), 'utf8'), 'tools');
@@ -248,13 +250,20 @@ test('hb guards the parsed project and permits global commands in an ordinary ho
     assert.equal(result.status, 0, result.stderr);
   }
   fs.writeFileSync(path.join(home, 'hornbook.json'), '{}');
-  const install = run('install', other, '--no-activate', '--project', other, '--project', home);
-  assert.notEqual(install.status, 0);
-  assert.match(install.stderr, /overlap/);
-  assert.equal(fs.existsSync(path.join(home, '.hornbook', 'releases')), false);
   const version = run('--version');
   assert.notEqual(version.status, 0);
   assert.match(version.stderr, /overlap/);
+});
+
+test('hb checks the last project argument before orientation and install', () => {
+  const home = path.join(TEST_TMP, 'repeated-project-home'), other = path.join(TEST_TMP, 'repeated-project-other');
+  fs.mkdirSync(home); fs.mkdirSync(other);
+  fs.writeFileSync(path.join(home, 'hornbook.json'), '{}');
+  const cli = path.resolve(import.meta.dirname, '../bin/hb.mjs');
+  const result = spawnSync(process.execPath, [cli, 'install', other, '--no-activate', '--project', other, '--project', home], { cwd: other, env: { ...process.env, HB_HOME: home }, encoding: 'utf8', windowsHide: true });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /overlap/);
+  assert.equal(fs.existsSync(path.join(home, '.hornbook')), false);
 });
 
 test('hb refuses prospective state and linked store before build or record deletion', () => {

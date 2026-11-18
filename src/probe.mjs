@@ -344,6 +344,13 @@ function firstLines(text, n = 1) {
   return String(text ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, n).join(' | ');
 }
 
+export function createScratchProject(probeId, { home, root = os.tmpdir() }) {
+  const dir = path.join(root, `hb-probe-${randomBytes(12).toString('hex')}`, probeId, 'project');
+  assertStoreSeparate(dir, home);
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
 export function createContext(project, options = {}) {
   const env = options.env ?? process.env;
   const now = options.now ?? (() => new Date());
@@ -432,9 +439,7 @@ export function createContext(project, options = {}) {
     return res.stdout;
   };
   const scratch = async (probe) => {
-    const dir = path.join(os.tmpdir(), `hb-probe-${randomBytes(12).toString('hex')}`, probe.id, 'project');
-    assertStoreSeparate(dir, userHome(env));
-    fs.mkdirSync(dir, { recursive: true });
+    const dir = createScratchProject(probe.id, { home: userHome(env) });
     fs.writeFileSync(path.join(dir, 'README.md'), `# ${probe.id}\n\nA disposable project for hb probe.\n`);
     gitRepo(dir);
     hb(dir, ['init', '--local-remote']);

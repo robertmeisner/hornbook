@@ -27,7 +27,8 @@ function ledgerIntegration(project) {
 
 // A check runs through the shell in the checkout and is ended, with its process tree, at the limit.
 function runCheck(command, { cwd, seconds }) {
-  const r = run(command, [], { cwd, shell: true, timeout: seconds * 1000, allowFail: true });
+  // spawnSync takes a whole number of milliseconds up to 2^31 - 1.
+  const r = run(command, [], { cwd, shell: true, timeout: Math.max(1, Math.min(0x7fffffff, Math.ceil(seconds * 1000))), allowFail: true });
   return { ok: r.ok, exitCode: r.status, timedOut: r.error?.code === 'ETIMEDOUT', output: `${r.stdout}${r.stderr}` };
 }
 
@@ -140,7 +141,7 @@ export async function release(project, { actor, bump = 'patch', push = true, io 
 
   let result;
   try { result = await x.upgrade(project, { bump, locked: true }); } catch (e) { abandon('upgrade', e.message); return steps; }
-  if (result?.upToDate) { step('upgrade', 'unchanged', `nothing newer: nothing was released (${result.message})`); return steps; }
+  if (result?.upToDate) { step('upgrade', 'unchanged', `nothing was released: ${result.message}`); return steps; }
   if (result?.activated !== true) { abandon('upgrade', result?.message ?? 'the upgrade activated no release'); return steps; }
   step('upgrade', 'ok', `${result.release} is active; ${p.previous} was active`);
 

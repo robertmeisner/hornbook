@@ -664,6 +664,9 @@ const commands = {
   },
   async release() {
     refuseShared(project, 'release', retryArgs());
+    // The shared parser accepts these for other commands; ignored here, --no-activate would still release and push.
+    if (args.length) throw new Error('hb release takes no arguments; nothing written');
+    for (const key of ['no-activate', 'locked', 'no-probe', 'force', 'to']) if (opts[key] !== undefined) throw new Error(`--${key} does not apply to hb release; nothing written`);
     const steps = await releaseProject(project, { actor: opts.as, bump: opts.bump ?? 'patch', push: !opts['no-push'] });
     const failed = steps.some((s) => s.status === 'failed');
     if (opts.json) show({ ok: !failed, steps }); else console.log(formatRelease(steps));

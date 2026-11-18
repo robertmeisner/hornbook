@@ -208,7 +208,7 @@ test('nothing newer: no commit, no push, nothing released, no failure', async ()
   const before = snap(p, bare);
   const steps = await go();
   assert.deepEqual(states(steps), [['preflight', 'ok'], ['upgrade', 'unchanged']]);
-  assert.match(formatRelease(steps), /nothing newer: nothing was released/);
+  assert.match(formatRelease(steps), /^upgrade: unchanged - nothing was released: nothing newer/m);
   assert.deepEqual(snap(p, bare), before);
   assert.ok(!fs.existsSync(path.join(p, 'order.log')), 'no check ran');
 });
@@ -353,6 +353,12 @@ test('the command reads the ledger through the task script, prints the report an
   const text = run();
   assert.equal(text.status, 1);
   assert.match(text.stdout, /^preflight: failed - HEAD is on other, not main, the ledger's integration branch; check main out first$/m);
+  for (const [arg, pattern] of [['--no-activate', /--no-activate does not apply to hb release; nothing written/], ['--locked', /--locked does not apply/], ['extra', /takes no arguments/]]) {
+    const refused = run(arg);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, pattern);
+    assert.doesNotMatch(refused.stdout, /preflight/);
+  }
   const asJson = run('--json', '--no-push');
   assert.equal(asJson.status, 1);
   const report = JSON.parse(asJson.stdout);

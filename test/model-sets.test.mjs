@@ -273,11 +273,11 @@ test('model-set Pi links lead to unique targets at the guide passages', () => {
   ]) {
     const targets = new RegExp(`(?:id|name)=["']${anchor}["']|^#{1,6} +${title} *#* *$`, 'gmi');
     assert.equal([...guide.matchAll(targets)].length, 1, anchor);
-    assert.ok(guide.includes(`<a name="${anchor}"></a>\n**${title}.** ${opening}`), anchor);
+    assert.ok(guide.includes(`<a name="${anchor}"></a>\n\n**${title}.** ${opening}`), anchor);
   }
 
   for (const f of ['README.md', 'docs/guide.md', 'docs/readme-reference.md']) {
-    const paragraph = read(path.join(REPO, f)).split('\n').find((line) => line.includes('`terra-sol-api`') && line.includes('[What guards a Pi step]')) ?? '';
+    const paragraph = read(path.join(REPO, f)).split('\n').find((line) => line.includes('terra-sol-api') && line.includes('[What guards a Pi step]')) ?? '';
     const links = [...paragraph.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)];
     for (const [label, anchor] of [['The Pi route', 'the-pi-route'], ['What guards a Pi step', 'what-guards-a-pi-step']]) {
       const matches = links.filter((link) => link[1] === label);

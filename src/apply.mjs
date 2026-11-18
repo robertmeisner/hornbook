@@ -215,10 +215,14 @@ export async function applyProject(project, { force, actor, ignoreUnreadableRuns
   if (ui && gone(ui.pid)) { fs.rmSync(uiFile); ui = null; }
   const record = readJson(state, { registered: [] });
   let restart = record.pending && ui && record.pending.pid === ui.pid ? ui : null;
-  const warning = () => restart && `Restart hb ui server pid ${restart.pid} on port ${restart.port} to load newly registered providers.`;
+  const added = [];
+  // A recorded live console is named; with none recorded, a server hb did not start (archon serve, a service, another project's) may still hold the old list.
+  const warning = () => restart ? `Restart hb ui server pid ${restart.pid} on port ${restart.port} to load newly registered providers.`
+    : added.length ? `Restart any running Archon UI server (hb ui, archon serve or a service) to load newly registered providers (${added.join(', ')}): it keeps the list it loaded at start.` : null;
   const onProvider = (provider) => {
     if (record.registered.includes(provider)) return;
     record.registered.push(provider);
+    added.push(provider);
     if (ui) { record.pending = ui; restart = ui; }
     writeJson(state, record);
   };

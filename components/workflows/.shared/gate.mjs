@@ -409,8 +409,9 @@ function checkLimit(budget) {
 
 // Tier identity includes the whole contract, so a quick result cannot satisfy a full gate.
 const tierConfig = () => fs.existsSync(`${SHARED}/check-tiers.json`) ? readJson(`${SHARED}/check-tiers.json`) : null;
-// A project's optional afterFix tier replaces the full tier at the post-fix step only (DH-931); its results carry their own tier name in the key.
-const tierOf = (tiers, step) => step === 'implement' ? 'quick' : step === 'post-fix' && tiers.afterFix ? 'afterFix' : 'full';
+// A project's optional afterFix tier replaces the full tier at the post-fix step (DH-931) and at verify, the stop check's
+// verify phase and the first verify (DH-969); its results carry their own tier name in the key. The final gate and landing keep the full tier.
+const tierOf = (tiers, step) => step === 'implement' ? 'quick' : (step === 'post-fix' || step === 'verify') && tiers.afterFix ? 'afterFix' : 'full';
 const selectedChecks = (tiers, step) => tiers ? tiers[tierOf(tiers, step)] : readJson(`${SHARED}/checks.json`);
 const checkKeyConfig = (tiers, step, config) => tiers ? { tier: tierOf(tiers, step), contract: tiers } : config;
 const checkKey = (tree, keyConfig, release) => sha256(JSON.stringify([tree, keyConfig, release])).slice(0, 32);
@@ -1024,6 +1025,22 @@ function fullPassHead(root, tiers, release) {
   } catch { return null; }
 }
 
+// The base the changed tier may start from when no whole-suite pass is proven (DH-969): the run's claim baseline, so the work of
+// an earlier run and of every fix round is covered. A step can write provenance.json, so it counts only where it agrees with the launch
+// record the host pinned for this run (runs.jsonl in the project's state folder, outside this checkout), and only as an ancestor of
+// HEAD. null otherwise, and the changed tier then runs the whole suite. It is a base, never proof of a full pass.
+function claimBase(root) {
+  try {
+    const run = process.env.WORKFLOW_ID, project = projectCheckout(), provenance = readJson(path.join(root, 'provenance.json')), base = provenance.claimBaseline;
+    if (!run || !project || provenance.run !== run || !/^[0-9a-f]{40}$/.test(base ?? '')) return null;
+    let pinned = null;
+    for (const line of fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8').split('\n')) {
+      try { const row = JSON.parse(line); if (row.run === run && row.workflow === 'harness-task' && row.deliveryLaunch) pinned = row.deliveryLaunch.claimBaseline; } catch { /* a partial journal line */ }
+    }
+    return pinned === base && git('cat-file', '-t', base).stdout.trim() === 'commit' && git('merge-base', '--is-ancestor', base, 'HEAD').status === 0 ? base : null;
+  } catch { return null; }
+}
+
 async function checks(outDir, step = null, flag) {
   if (step?.startsWith('--')) die('usage: checks <outDir> [<step>] [--reuse]');
   if (step === 'implement' && blocked(outDir)) return console.log('checks passed through: implement needs a coordinator decision');
@@ -1054,8 +1071,10 @@ async function checks(outDir, step = null, flag) {
   try { budget = readJson(`${SHARED}/test-budget.json`); } catch {}
   const seconds = checkLimit(budget);
   const execution = executionOf(seconds);
+  // The afterFix tier at verify owes the whole suite to the lane check (DH-969): its passing results say so, reused or run.
+  const owesSuite = step === 'verify' && !!tiers?.afterFix;
   const reuse = (entries, from) => {
-    fs.writeFileSync(file, JSON.stringify(entries.map((r) => ({ ...r, reused: true })), null, 2));
+    fs.writeFileSync(file, JSON.stringify(entries.map((r) => ({ ...r, reused: true, ...(owesSuite && { wholeSuiteOwed: true }) })), null, 2));
     console.log(`checks key ${key} reused from ${from}`);
     for (const r of entries) { console.log(`reused ${r.name} (${r.command})`); slow(r); }
   };
@@ -1065,13 +1084,15 @@ async function checks(outDir, step = null, flag) {
     // (DH-55). Anything partial, failed, corrupt or unprovable declines reuse and the checks run below.
     const post = step === 'post-fix' ? null : latestPostFix(outDir, list, { key, head, tree, execution, root });
     if (post) return reuse(post, 'post-fix');
-    // With an afterFix tier the final gate accepts its passing post-fix result for this exact commit in place of the full tier,
-    // and marks the whole suite as owed to the lane check, which runs it on the integrated head before anything lands (DH-931).
-    // The entries are not `reused`, so no full-tier gate and no host reuse can take them for a whole-suite result.
-    const owed = step === 'final-gate' && tiers?.afterFix ? latestPostFix(outDir, Object.entries(tiers.afterFix), { key: checkKey(tree, checkKeyConfig(tiers, 'post-fix'), release), head, tree, execution, root }) : null;
+    // With an afterFix tier the final gate accepts the first verify's or the newest fix's passing afterFix result for this exact
+    // commit in place of the full tier, and marks the whole suite as owed to the lane check, which runs it on the integrated head
+    // before anything lands (DH-931, DH-969). The marked entries are no full-tier result: no full-tier gate, no host reuse and no landing takes them for one.
+    const afterFix = step === 'final-gate' && tiers?.afterFix ? Object.entries(tiers.afterFix) : null;
+    const match = afterFix && { key: checkKey(tree, checkKeyConfig(tiers, 'verify'), release), head, tree, execution, root };
+    const owed = afterFix && (reusable(prev, afterFix, match) ? prev : latestPostFix(outDir, afterFix, match));
     if (owed) {
       fs.writeFileSync(file, JSON.stringify(owed.map((r) => ({ ...r, wholeSuiteOwed: true })), null, 2));
-      console.log(`checks key ${owed[0].key} accepted from post-fix (afterFix tier): the whole suite is owed to the lane check`);
+      console.log(`checks key ${owed[0].key} accepted from ${owed[0].step} (afterFix tier): the whole suite is owed to the lane check`);
       for (const r of owed) { console.log(`accepted ${r.name} (${r.command})`); slow(r); }
       return;
     }
@@ -1083,11 +1104,15 @@ async function checks(outDir, step = null, flag) {
   const reporter = pathToFileURL(path.join(import.meta.dirname, 'file-times.mjs')).href;
   const flags = `--test-reporter=spec --test-reporter-destination=stdout --test-reporter=${reporter} --test-reporter-destination=stdout`;
   const env = { ...process.env, ...(timed && { NODE_OPTIONS: [process.env.NODE_OPTIONS, flags].filter(Boolean).join(' ') }) };
-  // The afterFix commands learn where the run's last whole-suite pass was, so they run what changed since (DH-931); unset when none can be proven.
-  if (step === 'post-fix') {
+  // The afterFix commands learn where the run's last whole-suite pass was, so they run what changed since (DH-931), and else the
+  // run's claim baseline (DH-969); each is unset when it cannot be proven, and no value inherited from the caller is evidence.
+  if (step === 'post-fix' || step === 'verify') {
     delete env.HB_FULL_PASS_HEAD;
-    const base = tiers?.afterFix ? fullPassHead(root, tiers, release) : null;
-    if (base) env.HB_FULL_PASS_HEAD = base;
+    delete env.HB_CHANGED_BASE;
+    const full = tiers?.afterFix ? fullPassHead(root, tiers, release) : null;
+    const claim = tiers?.afterFix && !full ? claimBase(root) : null;
+    if (full) env.HB_FULL_PASS_HEAD = full;
+    if (claim) env.HB_CHANGED_BASE = claim;
   }
   const results = [];
   const stopHandlers = stoppable();
@@ -1127,7 +1152,7 @@ async function checks(outDir, step = null, flag) {
       stop = cannotStart(res, text, env, passed.has(command));
       if (res.status === 0 && !passed.has(command)) { passed.add(command); writeJson(path.join(root, PASSED_FILE), [...passed]); }
     } catch { /* reporting must not affect the check */ }
-    const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, execution, durationMs, ...(heavy && { loadAverage: load }), ...(detail && { failureDetail: detail }), ...(stop && { cannotStart: stop.cause }), ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, testConcurrency: testConcurrencyOf(text) };
+    const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, ...(owesSuite && res.status === 0 && { wholeSuiteOwed: true }), execution, durationMs, ...(heavy && { loadAverage: load }), ...(detail && { failureDetail: detail }), ...(stop && { cannotStart: stop.cause }), ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, testConcurrency: testConcurrencyOf(text) };
     // A slow result keeps the budget it was judged against, so a reused result prints the same lines.
     if (slowCheck || slowFiles.length) r.testBudget = { suiteSeconds: budget.suiteSeconds ?? null, fileSeconds: budget.fileSeconds ?? null };
     if (res.timedOut) Object.assign(r, { timedOut: true, reason: `timed out after ${seconds} s` });
@@ -2767,10 +2792,11 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
         items.push(`run: checks gate: ${`${quick.stdout ?? ''}${quick.stderr ?? ''}`.trim() || 'process failed'}`);
       } else if (tierConfig()) {
         fs.rmSync(path.join(outDir, 'checks.json'), { force: true });
-        const full = spawnHidden(process.execPath, [process.argv[1], 'checks', outDir, 'verify'], { encoding: 'utf8' });
-        if (full.status !== 0) {
+        // The verify phase runs the project's afterFix tier when it names one, and the full tier otherwise (DH-969).
+        const verified = spawnHidden(process.execPath, [process.argv[1], 'checks', outDir, 'verify'], { encoding: 'utf8' });
+        if (verified.status !== 0) {
           checksState = 'failed';
-          items.push(`run: full checks failed; read classification/results.json and checks.json: ${`${full.stdout ?? ''}${full.stderr ?? ''}`.trim()}`);
+          items.push(`run: ${tierOf(tierConfig(), 'verify')} checks failed; read classification/results.json and checks.json: ${`${verified.stdout ?? ''}${verified.stderr ?? ''}`.trim()}`);
         } else checksState = 'passed';
       } else checksState = 'passed';
       const now = blockedChecks(outDir);

@@ -35,8 +35,9 @@ export function suiteArgs({ cores, active, timeoutMs = TEST_TIMEOUT_MS, files = 
 }
 
 // The quick tier (DH-824): the four scans, measured fast files and explicit task-required coverage below, so a groom or an
-// implement check runs it instead of the whole suite. `npm run test:quick` runs exactly these files; the full suite still
-// decides at verify and integration. test/check-tier-quick.test.mjs checks that each entry exists.
+// implement check runs it instead of the whole suite. `npm run test:quick` runs exactly these files; the whole suite still
+// runs at landing, and at verify and the final gate unless the afterFix tier (npm run test:changed) stands in for it.
+// test/check-tier-quick.test.mjs checks that each entry exists.
 // Original entries measured under 5 seconds solo on 2026-11-14 (a 10-second cut ran too long at 127-193 s on a busy machine).
 // Task-required additions are noted inline and their actual duration is recorded with that task's checks.
 const QUICK_NAMES = [
@@ -87,6 +88,8 @@ const TIERS = { [QUICK_OPTION]: 'the quick tier', [CHANGED_OPTION]: 'the quick t
 
 // The test files the whole suite runs (PATTERN, none in a hidden folder or with a hidden name) that changed between base and HEAD,
 // for npm run test:changed (DH-931). null, which runs the whole suite, when base is not a commit or git cannot list the change.
+// The base is the gate's HB_FULL_PASS_HEAD (the head of a proven whole-suite pass of the run), else its HB_CHANGED_BASE (the claim
+// baseline the gate checked against the host's launch record, DH-969): a base is never the run's start, which a resumed build is past.
 // Not every .test.mjs file: this repository keeps some outside test/ that the whole suite never runs.
 export function changedTests(base, cwd = process.cwd()) {
   const git = (...args) => spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
@@ -98,7 +101,7 @@ export function changedTests(base, cwd = process.cwd()) {
 
 // The most test files a model step may name in one run: naming every file one by one is the whole suite again.
 export const MAX_NAMED = 12;
-export const REFUSAL = `npm test did not run: this is a model step of a workflow run. The workflow gate runs the whole suite once after your step, in a shared full-check slot, and names each failing test to you.\nRun only the test files of your change, at most ${MAX_NAMED} in one run, for example: ${FORM}`;
+export const REFUSAL = `npm test did not run: this is a model step of a workflow run. The workflow gate runs the project's checks once after your step, in a shared check slot, and names each failing test to you: with the project's afterFix tier (npm run test:changed) the quick tier and the test files changed since the claim baseline, else the whole suite, which landing runs again on the integrated result.\nRun only the test files of your change, at most ${MAX_NAMED} in one run, for example: ${FORM}`;
 
 // Why these arguments are not a named run, or null when they are one (DH-364). A named run is existing test files only:
 // an option, a pattern, a folder or another file could start the whole suite again, so none of them reaches node --test.
@@ -225,8 +228,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const quick = args[0] === QUICK_OPTION;
   // --changed: the quick tier plus the changed test files in one run, or the whole suite (no files) when no base is usable.
-  const changed = args.length === 1 && args[0] === CHANGED_OPTION ? changedTests(process.env.HB_FULL_PASS_HEAD) : undefined;
-  if (changed !== undefined) console.log(changed ? `${CHANGED_OPTION}: the quick tier and ${changed.length} test file(s) changed since ${process.env.HB_FULL_PASS_HEAD}` : `${CHANGED_OPTION}: HB_FULL_PASS_HEAD is unset, not a commit or has no readable diff, so the whole suite runs`);
+  const base = process.env.HB_FULL_PASS_HEAD || process.env.HB_CHANGED_BASE;
+  const changed = args.length === 1 && args[0] === CHANGED_OPTION ? changedTests(base) : undefined;
+  if (changed !== undefined) console.log(changed ? `${CHANGED_OPTION}: the quick tier and ${changed.length} test file(s) changed since ${base}` : `${CHANGED_OPTION}: HB_FULL_PASS_HEAD and HB_CHANGED_BASE are unset, not a commit or have no readable diff, so the whole suite runs`);
   const files = quick ? QUICK : changed === undefined ? args : changed ? [...new Set([...QUICK, ...changed])] : [];
   const problem = argumentProblem(args);
   if (problem || agentOwnRun({ env: process.env, ancestors: ancestorCommands(), files })) {

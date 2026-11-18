@@ -2134,13 +2134,13 @@ export async function checkRun(project, runId, actor, { digest, reconcile, close
         message: `hb: run ${runId} was adopted by run ${continuedAs}; check that run with: hb run --check ${continuedAs} --as ${actor}` } };
     }
     if (detail.workflow_name === INTEGRATE) return { result: await finishIntegrate(project, runId, actor, { reconcile }) };
-    // A run recorded as passed whose worktree hb gave back is only read: a second verification has nothing to compare and
-    // would record nothing new. --reverify verifies it again; a record marked unfinished (delivery refused, receipts not recorded) is checked as before.
+    // Show the stored verdict for a recorded pass whose worktree is gone, without verifying or recording it again.
+    // --reverify verifies it again; an unfinished record (delivery refused, receipts not recorded) is checked as before.
     if (!reverify && digest === undefined && !reconcile && detail.workflow_name !== ADJUDICATE && detail.workflow_name !== RECHECK) {
       const artifacts = runArtifacts(query(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS), runId);
       const stored = readJson(path.join(artifacts, 'run-record.json'), null);
       if (stored?.verdict === 'passed' && !stored.unfinished && stored.run === runId && stored.workingPath && !exists(stored.workingPath)) {
-        // Only a build record whose note failed is tried again here; everything else is shown as it stands.
+        // A pending or changed build record can still be noted; an already noted text adds no line.
         return { result: { ...stored, recorded: null, readOnly: true, taskRecord: finalRun(stored) ? noteTaskRecord(stored, { runTask: filer(project, filingExec) }) : null } };
       }
     }
@@ -2502,7 +2502,7 @@ export function inspectProposal(record) {
 export const proposalRouteLine = (by) => (by?.route === 'jev' ? `proposed by: jev ${by.model}` : `proposed by: agent (${by?.cause ?? 'unknown'})`);
 // DH-897: the `next:` line that names the check of a passed groom. checkRun only reads when the recorded worktree is gone
 // (the same condition as its readOnly test); a groom whose worktree stays (a repaired refusal) is verified and recorded again.
-export const groomCheckLine = (r, actor) => `next: to see this groom again${r.workingPath && !exists(r.workingPath) ? ', a read-only check' : ' (this check verifies the run and records again)'}: hb run --check ${r.run} --as ${actor ?? '<you>'}`;
+export const groomCheckLine = (r, actor) => `next: to see this groom again${r.workingPath && !exists(r.workingPath) ? ' (the stored verdict; a build record may be noted)' : ' (this check verifies the run and records again)'}: hb run --check ${r.run} --as ${actor ?? '<you>'}`;
 
 function confirmAdjudication(project, record, detail, actor, digest) {
   if (!actor) throw new Error('name the coordinator with --as');

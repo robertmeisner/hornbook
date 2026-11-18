@@ -513,13 +513,36 @@ for (const [name, retired] of [['a failed note is reported, changes neither verd
     assert.match(res.stderr, /^task record: failed: task lesson: task: refused by the stub$/m);
     assert.ok(!fs.existsSync(path.join(s.artifacts, 'task-record.json')), 'a failed note leaves no done entry');
     if (retired) fs.rmSync(s.wt, { recursive: true });
+    const recordFile = path.join(s.artifacts, 'run-record.json');
+    const before = fs.readFileSync(recordFile);
     writeJson(path.join(s.p, '.harness/stub.json'), { improvement: IMPROVEMENT, lesson: {} });
     const retry = checkRun(s);
     assert.equal(retry.status, 0, retry.stderr);
     assert.equal(/recorded verdict shown as it stands/.test(retry.stderr), retired, 'whether this check read the stored verdict');
+    if (retired) {
+      assert.match(retry.stderr, /not reverified or re-recorded/);
+      assert.match(retry.stderr, /may note a pending or changed build record on the task/);
+      assert.doesNotMatch(retry.stderr, /nothing was checked or written/);
+      assert.deepEqual(fs.readFileSync(recordFile), before);
+    }
+    assert.equal(read(retry).summary.verdict, 'passed');
     assert.deepEqual(read(retry).summary.taskRecord, { task: 'DH-1', status: 'noted' });
     assert.doesNotMatch(retry.stderr, /task record: failed/);
-    assert.equal(lessonsOf(s).length, 2, 'one refused call, then the retry');
+    assert.deepEqual(lessonsOf(s), [noteLine('the record'), noteLine('the record')], 'one refused call, then the retry');
+    if (retired) {
+      const again = checkRun(s);
+      assert.equal(again.status, 0, again.stderr);
+      assert.equal(read(again).summary.verdict, 'passed');
+      assert.deepEqual(read(again).summary.taskRecord, { task: 'DH-1', status: 'noted' });
+      assert.equal(lessonsOf(s).length, 2, 'unchanged text adds no line');
+      fs.writeFileSync(path.join(s.artifacts, 'task-record.md'), 'changed record');
+      const changed = checkRun(s);
+      assert.equal(changed.status, 0, changed.stderr);
+      assert.equal(read(changed).summary.verdict, 'passed');
+      assert.deepEqual(read(changed).summary.taskRecord, { task: 'DH-1', status: 'noted' });
+      assert.deepEqual(lessonsOf(s), [noteLine('the record'), noteLine('the record'), noteLine('changed record')]);
+      assert.deepEqual(fs.readFileSync(recordFile), before);
+    }
   });
 }
 

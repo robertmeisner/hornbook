@@ -119,8 +119,9 @@ const USAGE = `hb <command> [--project dir] [--help]
   run --wait <run-id> --as host:name    wait until the run pauses or ends, then record its receipts
   run --check <run-id> --as host:name [--reverify]   re-check a paused or finished run and record its receipts;
     a run still going is reported as running and nothing is recorded; an adopted run
-    reports its continuation; a run recorded as passed whose worktree was given back
-    is only read (nothing is written); --reverify verifies it again
+    reports its continuation; for an eligible recorded pass whose worktree is gone,
+    the verdict is not reverified or re-recorded; the check may note a pending or changed build record on the task;
+    --reverify verifies it again
   run harness-adjudicate|harness-recheck --task ID [--subject task|code] [--head SHA] --as host:name
     propose dispositions or a recheck; records nothing
   run --check <run-id> --as host:name [--digest sha256]
@@ -573,8 +574,8 @@ function retire(r) {
 // is recorded passed, and these keys show Archon's own status and the refused rounds.
 const recordNotes = (r) => ({ ...(r.outcome && { outcome: r.outcome }), ...(r.archonStatus && { archonStatus: r.archonStatus }), ...(r.refusals && { refusals: r.refusals }) });
 const taskRecordFailure = (r) => { if (r.taskRecord?.error) console.error(`task record: failed: ${r.taskRecord.error}`); };
-const READ_ONLY = (run) => `recorded verdict shown as it stands; nothing was checked or written (the worktree was given back after the pass); verify it again with: hb run --check ${run} --reverify --as <you>`;
-// After a groom: the check that shows it again (read-only only once its worktree is gone), and where its proposal and split drafts are (the final round's folder in the run's artifacts).
+const STORED_VERDICT = (run) => `recorded verdict shown as it stands; not reverified or re-recorded (the worktree was given back after the pass); this check may note a pending or changed build record on the task; verify it again with: hb run --check ${run} --reverify --as <you>`;
+// After a groom: the check that shows it again, and where its proposal and split drafts are (the final round's folder in the run's artifacts).
 function groomNext(r, actor) {
   if (r.workflow !== 'harness-groom' || r.verdict !== 'passed' || !r.artifacts) return;
   const rounds = path.join(r.artifacts, 'rounds');
@@ -919,7 +920,7 @@ const commands = {
       show(summary);
       taskRecordFailure(r);
       if (stopNotice(r)) console.error(stopNotice(r));
-      if (r.readOnly) return console.error(READ_ONLY(r.run));
+      if (r.readOnly) return console.error(STORED_VERDICT(r.run));
       if (r.verdict !== 'running' && r.tokens) {
         console.error(stepTable(r.tokens));
         if (r.retrospective?.line) console.error(r.retrospective.line);
@@ -980,7 +981,7 @@ const commands = {
     show(summary);
     taskRecordFailure(r);
     if (stopNotice(r)) console.error(stopNotice(r));
-    if (r.readOnly) { console.error(READ_ONLY(r.run)); return groomNext(r, actor); }
+    if (r.readOnly) { console.error(STORED_VERDICT(r.run)); return groomNext(r, actor); }
     suggestionsTo((line) => console.log(line));
     if (r.recorded?.unchanged) console.error(`already recorded: run ${r.run} was recorded before; this call added nothing`);
     costs();

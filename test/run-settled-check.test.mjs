@@ -1,5 +1,5 @@
 // DH-732: a run recorded as passed stays passed when it is checked again after hb gave its worktree back. A plain
-// `hb run --check` of it is a pure read; `--reverify` verifies it again; every other run is verified as before.
+// `hb run --check` shows the stored verdict and may note a build record; `--reverify` verifies it again.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -29,7 +29,7 @@ function retired(options = {}) {
   return { s, detail, record: path.join(s.artifacts, 'run-record.json'), lines: path.join(s.p, '.harness/runs.jsonl') };
 }
 
-test('a plain check of a passed run whose worktree is gone is a pure read; --reverify verifies it again and stays passed', () => {
+test('a plain check without a build record leaves the passed verdict intact; --reverify verifies it again', () => {
   const { s, record, lines } = retired();
   const before = { record: read(record), lines: read(lines), files: list(s.p), artifacts: list(s.artifacts) };
   assert.equal(JSON.parse(before.record).verdict, 'passed');
@@ -37,7 +37,10 @@ test('a plain check of a passed run whose worktree is gone is a pure read; --rev
   const check = hb(s, '--check', RUN);
   assert.equal(check.status, 0, check.stderr);
   assert.equal(JSON.parse(check.stdout).verdict, 'passed');
-  assert.match(check.stderr, /nothing was checked or written/);
+  assert.match(check.stderr, /recorded verdict shown as it stands/);
+  assert.match(check.stderr, /not reverified or re-recorded/);
+  assert.match(check.stderr, /may note a pending or changed build record on the task/);
+  assert.doesNotMatch(check.stderr, /nothing was checked or written/);
   assert.match(check.stderr, new RegExp(`hb run --check ${RUN} --reverify`));
   assert.deepEqual(read(record), before.record);
   assert.deepEqual(read(lines), before.lines);
@@ -62,6 +65,15 @@ test('a plain check of a passed run whose worktree is gone is a pure read; --rev
   assert.equal(report(s.p, { end: '2026-11-07' }).rows.find((r) => r.workflow === 'harness-selftest').passed, 1);
 });
 
+test('run help describes the stored verdict and possible task note', () => {
+  const help = spawnSync(process.execPath, [HB, 'run', '--help'], { encoding: 'utf8', windowsHide: true });
+  assert.equal(help.status, 0, help.stderr);
+  assert.match(help.stdout, /not reverified or re-recorded/);
+  assert.match(help.stdout, /may note a pending or changed build record on the task/);
+  assert.match(help.stdout, /--reverify verifies it again/);
+  assert.doesNotMatch(help.stdout, /nothing is written/);
+});
+
 test('a run that was not recorded as passed still gets the gone-worktree problem; --reverify needs --check', () => {
   const { s, record } = retired({ gate: 'failed' });
   assert.equal(JSON.parse(read(record)).verdict, 'blocked');
@@ -82,14 +94,14 @@ test('a passed record marked unfinished is checked as before, so a refused deliv
   writeJson(record, { ...JSON.parse(read(record)), unfinished: 'delivery or receipts refused' });
   const check = hb(s, '--check', RUN);
   assert.equal(check.status, 0, check.stderr);
-  assert.doesNotMatch(check.stderr, /nothing was checked/);
+  assert.doesNotMatch(check.stderr, /recorded verdict shown as it stands/);
   const rewritten = JSON.parse(read(record));
   assert.equal(rewritten.verdict, 'passed');
   assert.equal(rewritten.unfinished, undefined);
   assert.equal(read(lines).toString().trim().split('\n').length, 2);
 });
 
-test('after a recorded groom the next: lines name the read-only check and the final round folder', () => {
+test('after a recorded groom the next: lines name the stored-verdict check and the final round folder', () => {
   const { s, detail, record } = retired();
   detail.workflow_name = 'harness-groom';
   writeJson(s.detail, detail);
@@ -100,7 +112,7 @@ test('after a recorded groom the next: lines name the read-only check and the fi
   const check = hb(s, '--check', RUN);
   assert.equal(check.status, 0, check.stderr);
   assert.match(check.stderr, new RegExp(`next: .*hb run --check ${RUN} --as claude:tester`));
-  assert.match(check.stderr, /next: to see this groom again, a read-only check: hb run --check/);
+  assert.match(check.stderr, /next: to see this groom again \(the stored verdict; a build record may be noted\): hb run --check/);
   assert.ok(check.stderr.includes(`next: its proposal.md and split/ drafts are in ${path.join(s.artifacts, 'rounds', '2')}\n`), check.stderr);
   assert.deepEqual(read(record), before);
 });
@@ -135,15 +147,15 @@ test('the summary of --check, --check --json and --wait shows outcome, archonSta
   assert.deepEqual(read(record), before);
 });
 
-test('the next: line after a passed groom calls the check read-only only when the worktree is gone', () => {
+test('the next: line after a passed groom distinguishes a gone worktree from one kept', () => {
   const run = { run: RUN, workingPath: import.meta.dirname };
   const kept = groomCheckLine(run, 'claude:tester');
   assert.match(kept, new RegExp(`^next: .*hb run --check ${RUN} --as claude:tester$`));
   assert.doesNotMatch(kept, /read-only/);
   assert.match(kept, /verifies the run and records again/);
   const gone = groomCheckLine({ ...run, workingPath: path.join(import.meta.dirname, 'no-such-worktree') });
-  assert.match(gone, /a read-only check: hb run --check .* --as <you>$/);
-  assert.doesNotMatch(gone, /records again/);
-  // A record that names no worktree is verified again by checkRun, so it is not called read-only either.
-  assert.doesNotMatch(groomCheckLine({ run: RUN }, 'claude:tester'), /read-only/);
+  assert.match(gone, /the stored verdict; a build record may be noted\): hb run --check .* --as <you>$/);
+  assert.doesNotMatch(gone, /read-only|records again/);
+  // A record that names no worktree is verified again by checkRun.
+  assert.match(groomCheckLine({ run: RUN }, 'claude:tester'), /verifies the run and records again/);
 });

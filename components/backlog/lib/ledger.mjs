@@ -1,5 +1,6 @@
 // The ledger branch: reads from one commit, writes by compare-and-swap push.
 import { spawnSync } from 'node:child_process';
+import { isUtf8 } from 'node:buffer';
 import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir, forgetFetch, recordFetch } from './cache.mjs';
@@ -158,11 +159,15 @@ export function readLedger(repo, commit, cache) {
   // -z keeps non-ASCII names unquoted, as pushedSnapshot() keys them.
   const entries = git(repo, ['ls-tree', '-r', '-t', '-z', commit]).out.split('\0').filter(Boolean).flatMap((line) => {
     const tab = line.indexOf('\t');
-    const name = line.slice(tab + 1), [, type, blob] = line.slice(0, tab).split(' ');
+    const name = line.slice(tab + 1), [mode, type, blob] = line.slice(0, tab).split(' ');
     if (type === 'tree' && name === 'hb.json') throw new Error('hb.json is a directory, not a settings file');
+    if (name === 'hb.json' && (type !== 'blob' || !['100644', '100755'].includes(mode))) throw new Error('hb.json is not a regular settings file');
     return type === 'tree' ? [] : [[name, blob]];
   });
   const known = cache?.blobs(commit) ?? new Map();
+  // A blob cached under another path may have been decoded lossily; settings must be checked from their bytes.
+  const settingsBlob = entries.find(([name]) => name === 'hb.json')?.[1];
+  if (settingsBlob) known.delete(settingsBlob);
   const wanted = [...new Set(entries.map(([, blob]) => blob).filter((b) => !known.has(b)))];
   if (wanted.length) {
     const res = spawnGit(['cat-file', '--batch'], { cwd: repo, input: `${wanted.join('\n')}\n`, maxBuffer: 1 << 28, env: callEnv, windowsHide: true });
@@ -174,7 +179,9 @@ export function readLedger(repo, commit, cache) {
       const header = nl < 0 ? null : buf.subarray(pos, nl).toString().match(/^([0-9a-f]+) blob (\d+)$/);
       const size = header ? Number(header[2]) : NaN;
       if (!header || header[1] !== blob || !Number.isSafeInteger(size) || nl + 1 + size >= buf.length || buf[nl + 1 + size] !== 10) throw new Error(`cannot read ledger blob ${blob}`);
-      known.set(blob, buf.subarray(nl + 1, nl + 1 + size).toString('utf8'));
+      const content = buf.subarray(nl + 1, nl + 1 + size);
+      if (blob === settingsBlob && !isUtf8(content)) throw new Error('hb.json is not valid UTF-8');
+      known.set(blob, content.toString('utf8'));
       pos = nl + 1 + size + 1;
     }
   }

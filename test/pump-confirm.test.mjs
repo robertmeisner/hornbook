@@ -5,10 +5,12 @@ import test from 'node:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { pumpCycle } from '../src/pump.mjs';
 import { buildProposal } from '../components/backlog/lib/adjudicate.mjs';
 import { buildModel } from '../components/backlog/lib/state.mjs';
 import { readLedger } from '../components/backlog/lib/ledger.mjs';
+import { openCache } from '../components/backlog/lib/cache.mjs';
 import { git, importCommits, ledgerTip, setup, task, writeJsonFile, tmp } from './backlog-helpers.mjs';
 
 const NOW = Date.parse('2026-11-11T12:00:00Z');
@@ -167,6 +169,36 @@ test('an unreadable ledger blob cannot be mistaken for an absent settings file',
   assert.throws(() => readLedger(remote, ledgerTip(remote)), /hb\.json is a directory/);
   fs.unlinkSync(path.join(remote, 'objects', blob.slice(0, 2), blob.slice(2)));
   assert.throws(() => readLedger(remote, tip), /cannot read ledger blob/);
+});
+
+test('settings must be a regular UTF-8 file, even when a blob was cached under another path', async (t) => {
+  const { project } = setup(0);
+  const gitInput = (args, input) => execFileSync('git', args, { cwd: project, input, encoding: 'utf8', windowsHide: true }).trim();
+  const commit = (mode, name, bytes) => {
+    const blob = gitInput(['hash-object', '-w', '--stdin'], bytes);
+    const tree = gitInput(['mktree'], `${mode} blob ${blob}\t${name}\n`);
+    return gitInput(['commit-tree', tree, '-m', 'settings fixture']);
+  };
+  const invalid = Buffer.concat([Buffer.from('{"pumpConf'), Buffer.from([0xff]), Buffer.from('m":false}')]);
+  const other = commit('100644', 'other.json', invalid);
+  const malformed = commit('100644', 'hb.json', invalid);
+  const link = commit('120000', 'hb.json', Buffer.from('{}'));
+  const valid = commit('100755', 'hb.json', Buffer.from('{"description":"�"}'));
+  const cache = openCache(null, 'fixture');
+  await t.test('malformed UTF-8 is refused even when that blob is cached under another path', () => {
+    readLedger(project, other, cache);
+    assert.throws(() => readLedger(project, malformed, cache), /hb\.json.*UTF-8/);
+    assert.throws(() => readLedger(project, malformed), /hb\.json.*UTF-8/);
+    assert.match(task(project, ['brief', '--ref', malformed, '--json'], { fail: true }), /hb\.json.*UTF-8/);
+  });
+  await t.test('a symlink is not a regular settings file', () => {
+    assert.throws(() => readLedger(project, link, cache), /hb\.json.*regular/);
+    assert.match(task(project, ['brief', '--ref', link, '--json'], { fail: true }), /hb\.json.*regular/);
+  });
+  await t.test('a regular executable file and valid replacement character are readable', () => {
+    const snapshot = readLedger(project, valid, cache);
+    assert.equal(buildModel(new Map(snapshot.files.map(([name, , text]) => [name, text])), new Map()).pumpConfirm, true);
+  });
 });
 
 test('a distinct PO pumps a digest-bound adjudication on an unset ledger, but not after opt-out', async () => {

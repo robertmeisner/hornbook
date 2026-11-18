@@ -245,6 +245,27 @@ describe('a signal while the Archon run is alive', () => {
     assert.ok(!alive(pid), 'hb stops its Archon process itself');
   });
 
+  // DH-934: a build run still active after the cancel, with a file left in its worktree, is not abandoned; the stop result names it.
+  test('a harness-task run left with uncommitted files is not abandoned, and the stop result names the files and the folder', async (t) => {
+    const dir = fs.mkdtempSync(path.join(root, 'dirty-'));
+    spawnSync('git', ['init', '-q', dir], { windowsHide: true });
+    fs.writeFileSync(path.join(dir, 'leftover.txt'), 'x\n');
+    flag('cancel.keep');
+    const s = start(t);
+    await s.peer('run');
+    await s.line(/started/);
+    const runs = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8')).runs;
+    Object.assign(runs[0], { workflow_name: 'harness-task', working_path: dir, user_message: 'build it' });
+    state(runs);
+    s.signals.emit('SIGINT');
+    const r = await s.done();
+    assert.equal(r.status, 'running');
+    assert.ok(r.message.startsWith(`hb: run ${UUID} is still running after SIGINT; release it with: "${bin}" workflow abandon ${UUID}; process cleanup `), r.message);
+    assert.ok(r.message.endsWith(`. The run's message names no task, so hb could not tell which files its claim covers and saved nothing. Uncommitted in the run's worktree ${dir} (1 file): leftover.txt. hb does not save these: copy them out of that worktree, do not commit them by hand, before you run the command, because workflow abandon deletes them with it. ${EFFECT}`), r.message);
+    assert.equal(calls('abandon').length, 0);
+    assert.equal(fs.readFileSync(path.join(dir, 'leftover.txt'), 'utf8'), 'x\n');
+  });
+
   test('a hanging status read leads to no abandon and a check command', async (t) => {
     flag('get.hang');
     const s = start(t, 2000);

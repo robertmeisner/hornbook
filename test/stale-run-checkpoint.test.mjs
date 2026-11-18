@@ -120,7 +120,8 @@ const head = (wt) => sh(wt, 'rev-parse', 'HEAD');
 // The porcelain status of a worktree as sorted file names (the command's output is trimmed, which can eat the first line's space).
 const dirty = (wt) => sh(wt, 'status', '--porcelain', '--untracked-files=all').split('\n').filter(Boolean).map((l) => l.replace(/^\s*\S+ /, '')).sort();
 const advise = () => abandonAdvice(bin, p, UUID, process.env, 30000);
-const listed = (wt, files) => `${files.length} uncommitted file${files.length === 1 ? '' : 's'} stay in the run's worktree ${wt}: ${files.join(', ')}. They are not saved: copy them out of that worktree, do not commit them by hand, before you run the command, because workflow abandon deletes them with it.`;
+const KEEP = 'hb does not save these: copy them out of that worktree, do not commit them by hand, before you run the command, because workflow abandon deletes them with it.';
+const listed = (wt, files) => `Uncommitted in the run's worktree ${wt} (${files.length} file${files.length === 1 ? '' : 's'}): ${files.join(', ')}. ${KEEP}`;
 
 beforeEach(() => {
   resetStandInDirectory(fs, STATE);
@@ -173,7 +174,7 @@ describe('abandonAdvice for a harness-task run', () => {
     assert.equal(safe, false);
     assert.match(text, /hb made no checkpoint; uncommitted work was not committed: the run changed a harness surface\./);
     assert.deepEqual(dirty(wt), ['.archon/workflows/harness/x.yaml', 'src/a.txt']);
-    assert.match(text, /2 uncommitted files stay in the run's worktree .*: src\/a\.txt, \.archon\/workflows\/harness\/x\.yaml\./);
+    assert.match(text, /Uncommitted in the run's worktree .* \(2 files\): src\/a\.txt, \.archon\/workflows\/harness\/x\.yaml\./);
   });
 
   test('a surface that cannot be read counts as changed', () => {
@@ -226,7 +227,7 @@ describe('abandonAdvice for a harness-task run', () => {
       const { safe, text } = advise();
       assert.equal(head(wt), before);
       assert.equal(safe, false);
-      assert.match(text, /^hb could not read task DH-7's claim \(task status: the ledger cannot be read\), so it saved nothing\. 1 uncommitted file stay/);
+      assert.match(text, /^hb could not read task DH-7's claim \(task status: the ledger cannot be read\), so it saved nothing\. Uncommitted in the run's worktree .* \(1 file\): src\/a\.txt\./);
       assert.ok(text.endsWith(EFFECT));
     });
 
@@ -264,7 +265,7 @@ describe('abandonAdvice for a harness-task run', () => {
       runs(taskRun(wt));
       const { safe, text } = advise();
       assert.equal(safe, false);
-      assert.equal(text, `hb made no checkpoint; uncommitted work was not committed: only changes outside the task's paths are there. 30 uncommitted files stay in the run's worktree ${wt}: ${names.slice(0, 20).join(', ')}, and 10 more. They are not saved: copy them out of that worktree, do not commit them by hand, before you run the command, because workflow abandon deletes them with it. ${EFFECT}`);
+      assert.equal(text, `hb made no checkpoint; uncommitted work was not committed: only changes outside the task's paths are there. Uncommitted in the run's worktree ${wt} (30 files): ${names.slice(0, 20).join(', ')}, and 10 more. ${KEEP} ${EFFECT}`);
     });
 
     test('very long names are cut to 4000 characters in all, the Archon sentence whole', () => {
@@ -274,8 +275,8 @@ describe('abandonAdvice for a harness-task run', () => {
       const { safe, text } = advise();
       assert.equal(safe, false);
       assert.equal(text.length, 4000);
-      assert.ok(text.endsWith(`…. They are not saved: copy them out of that worktree, do not commit them by hand, before you run the command, because workflow abandon deletes them with it. ${EFFECT}`));
-      assert.match(text, /25 uncommitted files stay in the run's worktree .*: extra\/00-n+, extra\/01-/);
+      assert.ok(text.endsWith(`…. ${KEEP} ${EFFECT}`));
+      assert.match(text, /\(25 files\): extra\/00-n+, extra\/01-/);
     });
   });
 });
@@ -385,7 +386,7 @@ describe('the supervisor answer of hb run --cancel', () => {
   const cleanup = 'process cleanup unconfirmed; to look for leftovers run: ps -eo pid,ppid,etime,args';
 
   test('the text follows the message', async (t) => {
-    assert.equal(await answer(t, { status: 'running', cleanup, text: `1 uncommitted file stay in the run's worktree /w: a. ${EFFECT}` }), `${base}. 1 uncommitted file stay in the run's worktree /w: a. ${EFFECT}`);
+    assert.equal(await answer(t, { status: 'running', cleanup, text: `Uncommitted in the run's worktree /w (1 file): a. ${KEEP} ${EFFECT}` }), `${base}. Uncommitted in the run's worktree /w (1 file): a. ${KEEP} ${EFFECT}`);
   });
 
   test('an empty text adds nothing, and so does a text that is not a string of at most 4000 characters', async (t) => {

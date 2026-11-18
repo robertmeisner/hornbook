@@ -1883,7 +1883,7 @@ export const appendAdvice = (message, text) => (text ? `${message}. ${text}` : m
 // then ABANDON_EFFECT whole, at most ADVICE_LIMIT characters.
 function adviceText(lead, files, wt) {
   const all = files.slice(0, 20).join(', ') + (files.length > 20 ? `, and ${files.length - 20} more` : '');
-  const sentence = (list) => `${files.length} uncommitted file${files.length === 1 ? '' : 's'} stay in the run's worktree ${wt}: ${list}. They are not saved: copy them out of that worktree, do not commit them by hand, before you run the command, because workflow abandon deletes them with it.`;
+  const sentence = (list) => `Uncommitted in the run's worktree ${wt} (${files.length} file${files.length === 1 ? '' : 's'}): ${list}. hb does not save these: copy them out of that worktree, do not commit them by hand, before you run the command, because workflow abandon deletes them with it.`;
   const join = (list) => [...lead, ...(files.length ? [sentence(list)] : []), ABANDON_EFFECT].join(' ');
   const over = join(all).length - ADVICE_LIMIT;
   return join(over > 0 ? `${all.slice(0, Math.max(0, all.length - over - 1))}…` : all);

@@ -165,12 +165,12 @@ test('delivery continues an answered coordinator stop through the same run befor
 
 test('recorded non-passing resumed reviews hand open findings to delivery, not a new build', async () => {
   for (const continuation of [false, true]) {
-    for (const verdict of ['failed', 'running', 'unavailable']) {
+    for (const [verdict, automatic] of [['failed', false], ['failed', true], ['passed', false], ['running', false], ['unavailable', false]]) {
       let recorded = false;
-      const f = fixture({ stage: 'REVIEW', status: reviewStatus(),
+      const f = fixture({ stage: 'REVIEW', status: { ...reviewStatus(), ...(automatic && { admission: 'auto', parallelMax: 2 }) },
         deliveryRuns: [{ run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }],
         resume: (run) => { recorded = true; return { run, status: verdict === 'running' ? 'running' : 'completed', verdict,
-          recorded: verdict === 'failed' ? { task: 'DH-1', receipts: 2, delivery: { outcome: 'unchanged' } } : null }; } });
+          recorded: ['failed', 'passed'].includes(verdict) ? { task: 'DH-1', receipts: 2, delivery: { outcome: 'unchanged' } } : null }; } });
       const task = f.deps.task;
       f.deps.task = (project, args, opts) => {
         const result = task(project, args, opts);
@@ -182,8 +182,11 @@ test('recorded non-passing resumed reviews hand open findings to delivery, not a
         f.deps.continueRun = async () => ({});
       }
       const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
-      if (verdict === 'failed') {
-        assert.match(result.nextAction, /^hb deliver DH-1 --as codex:worker --admission/);
+      if (['failed', 'passed'].includes(verdict)) {
+        if (automatic) {
+          assert.equal(result.nextAction, 'hb deliver DH-1 --as codex:worker');
+          assert.match(result.reason, /admission auto applies its capacity check/);
+        } else assert.match(result.nextAction, /^hb deliver DH-1 --as codex:worker --admission/);
         assert.match(result.reason, /findings need coordinator adjudication/);
       } else assert.doesNotMatch(result.nextAction, /--admission/);
       assert.deepEqual(f.calls, []);
@@ -1744,8 +1747,24 @@ test('a change during a wait or launch never offers a stale proposal', async () 
   assert.deepEqual(f.calls, ['harness-adjudicate']);
 });
 
+test('a proposal confirmed during inspection is not reused even if its finding stays open', async () => {
+  const rows = [], receipt = 'receipts/DH-1/adjudication/01.json';
+  const f = weighingFixture({ history: rows, receipts: { [receipt]: { run: 'weigh-1' } } });
+  const first = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  const resume = f.deps.resume;
+  f.deps.resume = async (...args) => {
+    const result = await resume(...args);
+    rows.push({ type: 'adjudication', receipt });
+    return result;
+  };
+  const second = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(first.run, 'weigh-1');
+  assert.equal(second.run, 'weigh-2');
+  assert.deepEqual(f.calls, ['harness-adjudicate', 'harness-adjudicate']);
+});
+
 test('refresh refuses unreadable selections and no longer eligible subjects without a new weighing', async () => {
-  for (const mode of ['unreadable', 'owed-only', 'different-subject']) {
+  for (const mode of ['unreadable', 'empty', 'owed-only', 'different-subject']) {
     const f = weighingFixture();
     const task = f.deps.task;
     let changed = false;
@@ -1753,7 +1772,8 @@ test('refresh refuses unreadable selections and no longer eligible subjects with
       if (opts) assert.equal(opts.env.HB_FETCH_WINDOW, '0');
       if (changed && args[0] === 'findings' && mode === 'unreadable') throw new Error('offline');
       const result = task(project, args, opts);
-      if (changed && args[0] === 'status' && mode !== 'unreadable') result.open = mode === 'owed-only'
+      if (changed && args[0] === 'findings' && mode === 'empty') result.findings = [];
+      if (changed && args[0] === 'status' && ['owed-only', 'different-subject'].includes(mode)) result.open = mode === 'owed-only'
         ? { task: [], code: [], owed: [finding()] } : { task: [finding()], code: [], owed: [finding()] };
       return result;
     };
@@ -1761,7 +1781,7 @@ test('refresh refuses unreadable selections and no longer eligible subjects with
     f.deps.launch = async (...args) => { const result = await launch(...args); changed = true; return result; };
     const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
     assert.equal(result.outcome, 'blocked');
-    assert.match(result.reason, mode === 'unreadable' ? /cannot refresh/ : /subject or eligibility changed/);
+    assert.match(result.reason, ['unreadable', 'empty'].includes(mode) ? /cannot refresh/ : /subject or eligibility changed/);
     assert.deepEqual(f.calls, ['harness-adjudicate']);
     assert.deepEqual(f.confirmations, []);
   }

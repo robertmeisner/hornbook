@@ -238,8 +238,8 @@ export async function deliver(project, id, actor, {
       }
       throw new Error('incomplete Archon run inventory; nothing launched');
     };
-    const history = (of = id) => {
-      const res = task(project, ['history', '--task', of, '--json']);
+    const history = (of = id, opts) => {
+      const res = task(project, ['history', '--task', of, '--json'], opts);
       if (!Array.isArray(res?.history) || !res.ledger) throw new Error(`cannot read the history of ${of}; nothing launched`);
       return res;
     };
@@ -358,10 +358,13 @@ export async function deliver(project, id, actor, {
         && taskRole(state.show, 'coordinator', actor);
       if (!eligible) return { eligible: false, matches: false };
       const selection = task(project, ['findings', id, '--subject', subject, '--json'], opts);
-      if (selection?.id !== id || selection.subject !== subject || selection.ledger !== state.show.ledger || selection.taskVersion !== state.show.version || !Array.isArray(selection.findings))
+      if (selection?.id !== id || selection.subject !== subject || selection.ledger !== state.show.ledger || selection.taskVersion !== state.show.version || !Array.isArray(selection.findings) || !selection.findings.length)
         throw new Error('the current adjudication selection is unreadable or changed while reading it');
+      const h = history(id, opts);
+      if (h.ledger !== state.show.ledger) throw new Error('the ledger changed while reading adjudications');
+      const confirmed = h.history.filter((row) => row.type === 'adjudication').some((row) => receipt(h.ledger, row).run === res.run);
       const p = checkProposal(res.proposal.bytes, { run: res.run, task: id, subject, taskVersion: state.show.version, selection: selection.findings });
-      return { eligible: true, matches: p.problems.length === 0 };
+      return { eligible: true, matches: !confirmed && p.problems.length === 0 };
     };
     const weigh = async (subject) => {
       const message = `${id} ${subject}`;
@@ -418,7 +421,7 @@ export async function deliver(project, id, actor, {
       try { fresh = freshness(res, subject); } catch (e) { return stop(`cannot refresh the adjudication selection: ${e.message}; nothing recorded`, state, { run: res.run }); }
       if (!fresh.eligible) return stop(`the adjudication subject or eligibility changed while weighing; nothing recorded; run hb deliver ${id} --as ${actor} again`, state, { run: res.run });
       if (p.taskVersion !== state.show.version) return stop(`the proposal of weighing run ${res.run} weighed an older version of ${id}; nothing recorded; run ${weighNext} to weigh the findings again`, state, { run: res.run, nextAction: weighNext });
-      if (!fresh.matches) return stop(`the adjudication selection changed while weighing run ${res.run}; nothing recorded; run ${weighNext} to weigh the findings again`, state, { run: res.run, nextAction: weighNext });
+      if (!fresh.matches) return stop(`the adjudication selection or confirmation changed while weighing run ${res.run}; nothing recorded; run ${weighNext} to weigh the findings again`, state, { run: res.run, nextAction: weighNext });
       const command = `hb deliver ${id} --as ${actor} --digest ${p.digest}`;
       return { outcome: 'confirmation-required', task: id, run: res.run, subject: p.subject ?? subject, status: state.status,
         proposal: { digest: p.digest, findings: p.findings.map((f) => ({ receipt: f.receipt, finding: f.finding, severity: f.severity, disposition: f.disposition, reason: f.reason })) },
@@ -437,7 +440,8 @@ export async function deliver(project, id, actor, {
         const coordinator = state.show.roles?.coordinator?.holder ?? state.show.meta.coordinator ?? '<coordinator>';
         return stop(`findings need coordinator adjudication; the coordinator must weigh them`, state, { source: res, nextAction: `hb run harness-adjudicate --task ${id} --subject code --as ${coordinator}` });
       }
-      return stop(`findings need coordinator adjudication; the weighing starts at the start of the next call: ${weighNext}`, state, { source: res, nextAction: weighNext });
+      const next = auto(state) ? `hb deliver ${id} --as ${actor}` : weighNext;
+      return stop(`findings need coordinator adjudication; the weighing starts at the start of the next call: ${next}${auto(state) ? ' (admission auto applies its capacity check)' : ''}`, state, { source: res, nextAction: next });
     };
     const notReady = (st) => st.status.gates?.find((g) => g.into === 'READY')?.reasons ?? [];
     const onlyApproval = (st) => notReady(st).length === 1 && notReady(st)[0] === 'no PO approval for the current version';

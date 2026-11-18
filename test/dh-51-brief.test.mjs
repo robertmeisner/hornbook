@@ -115,6 +115,9 @@ describe('hb task brief: the backlog part', () => {
     for (const key of ['claims', 'next', 'decisions', 'delegations', 'runs']) assert.deepEqual(b[key], [], key);
     const headings = b.text.split('\n').filter((line) => !line.startsWith(' '));
     assert.deepEqual(headings, ['backlog', 'stages', 'claims', 'next', 'plan', 'decisions', 'delegations']);
+    // The settings view marks a value the ledger does not store as the default; the read above stored nothing.
+    assert.deepEqual(b.settings, { admission: { value: 'auto', source: 'default' }, pumpConfirm: { value: true, source: 'default' } });
+    assert.match(b.text, /^ {2}admission: auto \(default\)\n {2}pumpConfirm: true \(default\)$/m);
     for (const part of ['stages', 'claims', 'next', 'decisions', 'delegations']) {
       assert.match(b.text, new RegExp(`(?:^|\\n)${part}\\n  none(?:\\n|$)`), part);
     }

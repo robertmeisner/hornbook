@@ -204,12 +204,23 @@ test('a passed groom with nothing to adjudicate starts nothing and says nothing'
   assert.deepEqual(p.lines, []);
 });
 
-test('an adjudication that ended is never confirmed here: it is recorded and left to the coordinator', async () => {
-  const p = fake({ runs: [run('groom', 'groom', 'DH-52', 'completed', 60), run('adj', 'adjudicate', 'DH-52', 'completed', 5)], recorded: { groom: 'passed' }, refining: ['DH-52'] });
-  await p.cycle(0, 2);
-  await p.cycle(0, 2);
-  assert.deepEqual(p.calls, ['check adj']);
-  assert.deepEqual(p.needs(), [`NEEDS COORDINATOR: the adjudication of DH-52 ended (run adj); hb run --check adj --as ${ACTOR} prints the proposal and its digest, and --digest confirms it; then groom DH-52 again or approve READY`]);
+test('an adjudication that ended is left to the coordinator unless the brief carries pumpConfirm on and the actor is the PO or a PO delegate', async () => {
+  const left = (why) => `NEEDS COORDINATOR: the adjudication of DH-52 ended (run adj); hb run --check adj --as ${ACTOR} prints the proposal and its digest, and --digest confirms it; then groom DH-52 again or approve READY${why ? ` (not confirmed by the pump: ${why})` : ''}`;
+  const cases = [
+    // No effective setting in the brief, an opt-out, and an invalid setting all fail closed without a reason line.
+    [{}, ''],
+    [{ settings: { pumpConfirm: { value: false, source: 'stored' } } }, ''],
+    [{ settings: { pumpConfirm: { value: false, source: 'invalid', problem: 'hb.json pumpConfirm must be true or false' } } }, ''],
+    // On by default, but this pump's actor is the coordinator, not the task's PO: the existing restriction holds.
+    [{ settings: { pumpConfirm: { value: true, source: 'default' } } }, `${ACTOR} is neither the PO of DH-52 (human:po) nor a PO delegate it recorded`],
+  ];
+  for (const [brief, why] of cases) {
+    const p = fake({ runs: [run('groom', 'groom', 'DH-52', 'completed', 60), run('adj', 'adjudicate', 'DH-52', 'completed', 5)], recorded: { groom: 'passed' }, refining: ['DH-52'], brief });
+    await p.cycle(0, 2);
+    await p.cycle(0, 2);
+    assert.deepEqual(p.calls, ['check adj'], JSON.stringify(brief));
+    assert.deepEqual(p.needs(), [left(why)], JSON.stringify(brief));
+  }
 });
 
 test('integration, review and acceptance are named from the brief and never started', async () => {

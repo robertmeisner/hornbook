@@ -133,6 +133,31 @@ test('the owner sets admission to auto and declared; status --json carries the s
   assert.match(task(pr, ['help', 'set']), /set admission declared\|auto[^]*example: hb task set admission auto/);
 });
 
+// pumpConfirm is on when unset: reads show that and store nothing; only an authorized set stores a choice, even one equal to the default.
+test('an authorized set stores an explicit pumpConfirm choice, even when it equals the default', () => {
+  const { project: pr, remote } = project();
+  const tip = ledgerTip(remote);
+  const shown = () => task(pr, ['brief', '--json']).settings.pumpConfirm;
+  assert.deepEqual(shown(), { value: true, source: 'default' });
+  assert.equal(hb(remote).pumpConfirm, undefined);
+  assert.equal(ledgerTip(remote), tip, 'reads do not store the default');
+  for (const as of ['claude:coord', 'claude:po', 'codex:impl']) assert.match(task(pr, ['set', 'pumpConfirm', 'false', '--channel', 'chat: x'], { as, fail: true }), new RegExp(`${as} may not change pumpConfirm`), as);
+  assert.equal(ledgerTip(remote), tip, 'a refused set writes nothing');
+  task(pr, ['set', 'pumpConfirm', 'true', '--channel', 'chat: keep it on'], { as: OWNER });
+  assert.equal(hb(remote).pumpConfirm, true);
+  assert.match(message(remote), /Set pumpConfirm to true \(as the owner default; channel: chat: keep it on\)/);
+  assert.deepEqual(shown(), { value: true, source: 'stored' });
+  task(pr, ['set', 'pumpConfirm', 'false'], { as: 'human:robert' });
+  assert.equal(hb(remote).pumpConfirm, false);
+  assert.deepEqual(shown(), { value: false, source: 'stored' });
+  assert.match(task(pr, ['help', 'set']), /set pumpConfirm true\|false\s+on when unset[^]*opt out with hb task set pumpConfirm false/);
+  // An invalid stored value is repaired by an authorized set, never read as the default.
+  importCommits(remote, 'refs/heads/hb/backlog', [{ files: { 'hb.json': '{"pumpConfirm":"yes"}' } }]);
+  assert.equal(shown().source, 'invalid');
+  task(pr, ['set', 'pumpConfirm', 'true'], { as: 'human:robert' });
+  assert.deepEqual([hb(remote).pumpConfirm, shown()], [true, { value: true, source: 'stored' }]);
+});
+
 test('invalid or unreadable ledger settings never become the auto default', () => {
   const { project: pr, remote } = project();
   const ref = 'refs/heads/hb/backlog';

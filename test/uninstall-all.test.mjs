@@ -320,15 +320,17 @@ test('a local hb/ branch whose worktree cannot be removed does not hold the comm
 });
 
 // A tag is read from origin beside the branches; an annotated one is listed twice by ls-remote and named once.
-test('a tag whose commit the project lacks keeps the remote folder and the origin setting and is named, an annotated one once', () => {
+// DH-956: a lightweight tag lacks its commit, an annotated tag whose object the project does not have lacks that object.
+test('a tag whose commit the project lacks keeps the remote folder and the origin setting and is named, an annotated one once as a tag object', () => {
   const { p, bare, url } = fixture('own', { lacking: false });
   pushFromElsewhere(url, 'v1', { tag: true });
   pushFromElsewhere(url, 'v2', { annotated: true });
-  assert.equal(plan(p).stay, "the remote holds tag v1, tag v2, and this project's repository lacks those commits");
+  const reason = "the remote holds tag v1, and this project's repository lacks that commit; the remote holds annotated tag v2, and this project's repository lacks that tag object";
+  assert.equal(plan(p).stay, reason);
   const r = hb(p, ['uninstall', '--all', '--yes']);
   assert.equal(r.status, 0, r.stderr);
   const out = clean(r.stdout);
-  assert.match(out, /^--yes deletes these branches, but the local remote's folder and the project's origin setting stay: the remote holds tag v1, tag v2, and this project's repository lacks those commits$/m);
+  assert.match(out, new RegExp(`^--yes deletes these branches, but the local remote's folder and the project's origin setting stay: ${reason.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}$`, 'm'));
   assert.deepEqual(heads(bare), ['main']);
   assert.deepEqual(git(bare, 'tag', '--list').split('\n'), ['v1', 'v2'], 'the tags stay on the remote');
   assert.equal(git(p, 'remote', 'get-url', 'origin'), bare);
@@ -352,6 +354,69 @@ test('a lightweight tag and an annotated tag whose commit the project holds keep
   assert.equal(plan(p).stay, null);
   assert.equal(apply(p, plan(p)).failed, null);
   assert.equal(fs.existsSync(bare), false, 'the folder goes');
+});
+
+// DH-956: an annotated tag made in the remote only, on the commit of its main branch. The project holds that commit (its own
+// main branch reaches it) but has never had the tag object.
+function annotateOnRemote(p, bare, name) {
+  git(bare, '-c', 'user.name=other', '-c', 'user.email=other@example.com', 'tag', '-a', '-m', name, name, 'main');
+  git(p, 'cat-file', '-e', git(bare, 'rev-parse', 'main'));
+  assert.throws(() => git(p, 'cat-file', '-e', git(bare, 'rev-parse', `refs/tags/${name}`)), 'the project lacks the tag object');
+}
+
+test('an annotated tag object the project lacks, though it holds its commit, is named as a lacked tag object, and --yes keeps the remote folder and the origin setting', () => {
+  const { p, bare } = fixture('own', { lacking: false });
+  annotateOnRemote(p, bare, 'v5');
+  const first = plan(p);
+  const reason = "the remote holds annotated tag v5, and this project's repository lacks that tag object";
+  assert.equal(first.stay, reason);
+  assert.match(format(first), new RegExp(`^--yes deletes these branches, but the local remote's folder and the project's origin setting stay: ${reason}$`, 'm'));
+  const r = apply(p, first);
+  assert.equal(r.failed, null, r.failed?.reason);
+  assert.equal(fs.existsSync(bare), true, 'the remote folder stays');
+  assert.equal(git(p, 'remote', 'get-url', 'origin'), bare);
+  assert.deepEqual(heads(bare), ['main']);
+  assert.equal(git(bare, 'tag', '--list'), 'v5', 'the tag stays on the remote');
+  assert.equal(state(p), false, 'the project files and records still go');
+});
+
+test('a lacked annotated tag object next to a lacked branch outside hb/ and a lightweight tag is named with its own kind of lack', () => {
+  const { p, bare, url } = fixture('own', { lacking: false });
+  pushFromElsewhere(url, 'feature/x');
+  pushFromElsewhere(url, 'v1', { tag: true });
+  annotateOnRemote(p, bare, 'v5');
+  const commits = "the remote holds feature/x outside hb/ and tag v1, and this project's repository lacks those commits";
+  assert.equal(plan(p).stay, `${commits}; the remote holds annotated tag v5, and this project's repository lacks that tag object`);
+  pushFromElsewhere(url, 'v6', { annotated: true });
+  assert.equal(plan(p).stay, `${commits}; the remote holds annotated tag v5, annotated tag v6, and this project's repository lacks those tag objects`);
+});
+
+// R2 of the grill: having the tag object is not enough, a ref that outlives the uninstall must reach the commit it tags.
+test('an annotated tag object the project has, whose commit no ref reaches, is lacked as a commit and keeps the remote folder', () => {
+  const { p, bare } = fixture('own', { lacking: false });
+  const c = git(p, 'commit-tree', git(p, 'rev-parse', 'HEAD^{tree}'), '-p', 'HEAD', '-m', 'unreferenced');
+  git(p, 'tag', '-a', '-m', 'v7', 'v7', c);
+  const tagObject = git(p, 'rev-parse', 'refs/tags/v7');
+  git(p, 'push', '-q', 'origin', `${tagObject}:refs/tags/v7`);
+  git(p, 'tag', '-d', 'v7');
+  git(p, 'cat-file', '-e', tagObject);
+  assert.equal(git(p, 'for-each-ref', '--contains', c), '', 'no ref of the project reaches the tagged commit');
+  const first = plan(p);
+  assert.equal(first.stay, "the remote holds tag v7, and this project's repository lacks that commit");
+  assert.equal(apply(p, first).failed, null);
+  assert.equal(fs.existsSync(bare), true, 'the remote folder stays');
+  assert.equal(git(p, 'remote', 'get-url', 'origin'), bare);
+});
+
+// R1 of the grill: a git error is lacked, so the remote stays, but it is no proof that the tag object is absent.
+test('a git error while looking for an annotated tag object keeps the remote folder and does not call the tag object missing', () => {
+  const { p, bare } = fixture('own', { lacking: false });
+  annotateOnRemote(p, bare, 'v5');
+  // An object folder git cannot read makes every git call warn on stderr, and then an absent object proves nothing.
+  fs.writeFileSync(path.join(p, '.git', 'objects', 'info', 'alternates'), `${path.join(TEST_TMP, 'no-such-objects')}\n`);
+  const { stay } = plan(p);
+  assert.match(stay, /^the remote holds tag v5, /);
+  assert.doesNotMatch(stay, /tag object/);
 });
 
 // git push origin --delete pushes to every URL origin has, so a second fetch or push URL makes it another origin (B1).

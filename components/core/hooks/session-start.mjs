@@ -35,10 +35,10 @@ function assertSeparate(project, home) {
     return join(realpathSync(dir), ...tail);
   };
   const inside = (a, b) => { const rel = relative(b, a); return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)); };
-  const state = real(join(project, stateFolder(project)));
-  for (const store of [storePath(home), join(home, '.hornbook')]) {
-    const resolved = real(store);
-    if (inside(state, resolved) || inside(resolved, state)) throw new Error(`user store ${store} and project state overlap`);
+  const state = join(project, stateFolder(project)), store = storePath(home);
+  for (const [storeFile, stateFile] of [[store, state], [store, join(project, '.hornbook')], [join(home, '.hornbook'), state]]) {
+    const resolved = real(storeFile), projectState = real(stateFile);
+    if (inside(projectState, resolved) || inside(resolved, projectState)) throw new Error(`user store ${storeFile} and project state overlap`);
   }
 }
 

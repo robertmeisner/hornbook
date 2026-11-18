@@ -124,6 +124,13 @@ test('overlap and a prospective store switch are refused before use', () => {
   fs.mkdirSync(path.join(home, '.dev-harness'));
   assert.throws(() => assertStoreSeparate(home, home), /overlap/);
 
+  const legacyStateHome = path.join(TEST_TMP, 'legacy-state-home');
+  fs.mkdirSync(path.join(legacyStateHome, '.harness'), { recursive: true });
+  assert.throws(() => assertStoreSeparate(legacyStateHome, legacyStateHome), /overlap/);
+  assert.equal(fs.existsSync(path.join(legacyStateHome, '.hornbook')), false);
+  fs.mkdirSync(path.join(legacyStateHome, '.dev-harness'));
+  assert.doesNotThrow(() => assertStoreSeparate(legacyStateHome, legacyStateHome));
+
   const project = path.join(TEST_TMP, 'linked-project');
   fs.mkdirSync(project);
   fs.symlinkSync(path.join(home, '.dev-harness'), path.join(project, '.hornbook'), 'dir');
@@ -145,7 +152,8 @@ test('overlap and a prospective store switch are refused before use', () => {
 test('hb refuses prospective state and linked store before build or record deletion', () => {
   const home = path.join(TEST_TMP, 'cli-home');
   fs.mkdirSync(path.join(home, '.dev-harness'), { recursive: true });
-  fs.writeFileSync(path.join(home, 'hornbook.json'), JSON.stringify({ name: 'collision', version: '1.0.0', agents: [], components: {} }));
+  const policy = path.resolve(import.meta.dirname, '../components/policy');
+  fs.writeFileSync(path.join(home, 'hornbook.json'), JSON.stringify({ name: 'collision', version: '1.0.0', agents: [], components: { policy: { kind: 'policy', source: { type: 'local', path: policy } } } }));
   const env = { ...process.env, HB_HOME: home, HB_OLD_NAMES_NOTICED: '1' };
   const cli = path.resolve(import.meta.dirname, '../bin/hb.mjs');
   const run = (cwd, ...args) => spawnSync(process.execPath, [cli, ...args], { cwd, env, encoding: 'utf8', windowsHide: true });

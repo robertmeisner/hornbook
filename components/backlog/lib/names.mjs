@@ -55,11 +55,12 @@ const within = (child, parent) => {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 };
 export function assertStoreSeparate(project, home) {
-  const state = prospectiveRealpath(statePath(project));
-  const stores = [storePath(home), path.join(home, '.hornbook')];
-  for (const store of stores) {
-    const resolved = prospectiveRealpath(store);
-    if (within(state, resolved) || within(resolved, state)) throw new Error(`user store ${store} and project state ${statePath(project)} overlap; use a separate HB_HOME or project`);
+  const selected = statePath(project), store = storePath(home);
+  // A new store can create the current state name beside an existing legacy state folder.
+  const pairs = [[store, selected], [store, path.join(project, '.hornbook')], [path.join(home, '.hornbook'), selected]];
+  for (const [storeFile, stateFile] of pairs) {
+    const resolved = prospectiveRealpath(storeFile), state = prospectiveRealpath(stateFile);
+    if (within(state, resolved) || within(resolved, state)) throw new Error(`user store ${storeFile} and project state ${stateFile} overlap; use a separate HB_HOME or project`);
   }
 }
 // The same under the project, as a slash path for a git argument or a message; `rel` is a path under the folder.

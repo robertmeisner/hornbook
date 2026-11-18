@@ -138,7 +138,8 @@ function stepFor(v) {
       return wait(`${id} is being refined by its coordinator (${v.coordinator}); hb task status ${id} names what READY lacks`);
     case 'READY':
       if (v.waits) return wait(`${id} waits: ${v.waits}`);
-      if (solo(v)) return mine(deliver(v, as));
+      // A claim kept across a new version (a claimed groom) is renewed with hb task claim first; hb deliver claims only an unclaimed task.
+      if (solo(v) && !v.claimant) return mine(deliver(v, as));
       if (has('implementer')) return mine(`hb task claim ${id} --as ${as}`, ...build(v, as));
       return wait(`${id} is READY for its implementer (${v.implementer || 'none'}): hb task claim ${id} --as <an implementer>`);
     case 'IMPLEMENTING':

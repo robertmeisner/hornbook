@@ -160,6 +160,9 @@ const SOLO_TABLE = [
     ['hb task ready APP-1 --channel "<your words and where you said them>" --as human:pat', ...CLOSE('human:pat')]],
   ['READY, unclaimed', { ...SOLO, stage: 'READY' }, true, [DELIVER(), ...CLOSE('human:pat')]],
   ['READY, waiting on a dependency: today\'s line', { ...SOLO, stage: 'READY', waits: 'dependency APP-0 is REVIEW' }, false, ['APP-1 waits: dependency APP-0 is REVIEW', ...CLOSE('human:pat')]],
+  // A claim survives a new version (groom --claimed, then hb task ready); hb deliver claims only an unclaimed task, so the claim comes first.
+  ['READY, the actor still holds a claim from before the new version: claim again, then deliver', { ...SOLO, stage: 'READY', claimant: 'human:pat', roles: [...FOUR, 'claimant'] }, true, ['hb task claim APP-1 --as human:pat', DELIVER()]],
+  ['READY, another actor holds the claim: today\'s lines', { ...SOLO, stage: 'READY', claimant: 'codex:w1' }, true, ['hb task claim APP-1 --as human:pat', DELIVER()]],
   ['IMPLEMENTING, holding the claim', { ...SOLO, stage: 'IMPLEMENTING', claimant: 'human:pat', roles: [...FOUR, 'claimant'] }, true, [DELIVER()]],
   ['REVIEW with open code findings, holding the claim', { ...SOLO, stage: 'REVIEW', openCode: true, claimant: 'human:pat', roles: [...FOUR, 'claimant'] }, true, [DELIVER()]],
   ['REVIEW with open code findings, another actor holds the claim: the weighing lines', { ...SOLO, stage: 'REVIEW', openCode: true, claimant: 'codex:w1' }, true, ADJUDICATE('code').map((l) => l.replaceAll('claude:coord', 'human:pat'))],

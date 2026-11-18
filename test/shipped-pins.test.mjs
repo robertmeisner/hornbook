@@ -9,7 +9,7 @@ import { lockProject } from '../src/build.mjs';
 import { checkShippedPins, loadManifest, validate } from '../src/manifest.mjs';
 import { resolveComponent } from '../src/resolve.mjs';
 import { upgrade } from '../src/upgrade.mjs';
-import { readJson, writeFile, writeJson } from '../src/util.mjs';
+import { readJson, storeDir, writeFile, writeJson } from '../src/util.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const SHIPPED = path.join(repoRoot, 'profiles/default/harness.json');
@@ -519,7 +519,7 @@ test('locked upgrade reuses a cached pin and refuses missing or changed pins and
   releaseSums('a'.repeat(64));
   await lockProject(dir);
   // The cached Archon answers an empty run list, as an activation beside an installed Archon asks it (DH-663).
-  const cached = path.join(process.env.HB_HOME, '.dev-harness/tools/archon/1.0.0/archon');
+  const cached = path.join(storeDir(), 'tools/archon/1.0.0/archon');
   writeFile(cached, '#!/bin/sh\necho \'{"runs":[],"total":0}\'\n');
   fs.chmodSync(cached, 0o755);
   const original = bytes(dir);

@@ -173,7 +173,7 @@ function pgid(pid) {
 
 test('heavy check settings: default, machine.json, the override, invalid values, and zero disables the limit', async () => {
   const home = heavyHome('settings');
-  const machine = path.join(home, '.dev-harness/machine.json');
+  const machine = path.join(home, '.hornbook/machine.json');
   let settings = heavyCheckSettings({ HB_HOME: home });
   assert.deepEqual([settings.limit, settings.source, settings.notes], [2, 'default', []]);
   fs.mkdirSync(path.dirname(machine), { recursive: true });
@@ -199,6 +199,7 @@ test('heavy check settings: default, machine.json, the override, invalid values,
   const off = heavyHome('off');
   const holder = await acquireHeavyCheck({ project: '/work/p', run: 'r', env: { HB_HOME: off, HB_HEAVY_CHECKS: '0' }, log: () => {} });
   assert.deepEqual([holder.slot, holder.fallback], [null, false]);
+  assert.equal(fs.existsSync(path.join(off, '.hornbook')), false);
   assert.equal(fs.existsSync(path.join(off, '.dev-harness')), false);
   assert.equal(holder.releaseSync(), true);
 });
@@ -572,7 +573,7 @@ test("the heavy-check wait is outside the check's own time limit", async () => {
 
 test('unusable coordination storage is reported and the check runs without a slot', () => {
   const home = heavyHome('blocked');
-  fs.writeFileSync(path.join(home, '.dev-harness'), 'not a directory');
+  fs.writeFileSync(path.join(home, '.hornbook'), 'not a directory');
   const p = gateProject('blocked');
   p.write('checks.json', { ok: `"${process.execPath}" -e 0` });
   const res = runGate(p.repo, p.out, heavyEnv(home, 'run-b'));

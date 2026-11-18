@@ -4,9 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-
-// hb's own home folder. HB_HOME moves the profile (tests use it); the store keeps the same name inside it.
-export const STORE = '.dev-harness';
+import { assertStoreSeparate, storePath } from './names.mjs';
 export const SLOT_DIR = ['locks', 'heavy-checks-v1'];
 export const DEFAULT_HEAVY_CHECKS = 2;
 // A waiter that cannot get a slot reports once and runs without one, so one project can never block another forever.
@@ -15,7 +13,7 @@ export const POLL_MS = 200;
 // How long a release waits for the supervised check tree to be confirmed stopped before it keeps the slot.
 export const STOP_WAIT_MS = 5000;
 
-export const storeDir = (env = process.env) => path.join(env.HB_HOME ?? os.homedir(), STORE);
+export const storeDir = (env = process.env) => storePath(env.HB_HOME ?? os.homedir());
 export const lockDirectory = (env = process.env) => path.join(storeDir(env), ...SLOT_DIR);
 export const slotName = (n) => `slot-${n}.lock`;
 
@@ -39,12 +37,12 @@ export function heavyCheckSettings(env = process.env) {
     if (/^\d+$/.test(text)) return { limit: Number(text), source: 'HB_HEAVY_CHECKS', notes };
     notes.push(`HB_HEAVY_CHECKS "${text}" is not a non-negative integer; using the machine setting`);
   }
-  const file = path.join(storeDir(env), 'machine.json');
-  let machine;
+  let file, machine;
   try {
+    file = path.join(storeDir(env), 'machine.json');
     machine = JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch (e) {
-    if (e.code !== 'ENOENT') notes.push(`${file} is unreadable (${e.message}); using ${DEFAULT_HEAVY_CHECKS}`);
+    if (e.code !== 'ENOENT') notes.push(`${file ?? 'machine setting'} is unreadable (${e.message}); using ${DEFAULT_HEAVY_CHECKS}`);
   }
   if (machine && machine.heavyChecks !== undefined) {
     const value = machine.heavyChecks;
@@ -226,7 +224,7 @@ function settingsOf(options) {
   const log = options.log ?? defaultLog;
   const settings = heavyCheckSettings(env);
   for (const note of settings.notes) log(note);
-  return { env, log, settings, waitLimitMs: waitLimitOf(options, env), stopWaitMs: stopWaitOf(env), pollMs: options.pollMs ?? POLL_MS };
+  return { env, log, settings, project: options.project ?? process.cwd(), waitLimitMs: waitLimitOf(options, env), stopWaitMs: stopWaitOf(env), pollMs: options.pollMs ?? POLL_MS };
 }
 
 const identityOf = (meta) => ({ pid: meta.pid, start: meta.start });
@@ -332,12 +330,15 @@ function myIdentity(options) {
 }
 
 function openDirectory(context) {
-  const dir = lockDirectory(context.env);
+  let dir;
   try {
+    assertStoreSeparate(context.project, context.env.HB_HOME ?? os.homedir());
+    dir = lockDirectory(context.env);
     fs.mkdirSync(dir, { recursive: true });
     return { dir };
   } catch (e) {
-    context.log(`cannot use coordination storage ${dir}: ${e.message}; running without a slot`);
+    if (!e.code || e.code === 'HB_STORE_OVERLAP') throw e;
+    context.log(`cannot use coordination storage ${dir ?? context.env.HB_HOME ?? os.homedir()}: ${e.message}; running without a slot`);
     return { error: e };
   }
 }

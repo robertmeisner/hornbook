@@ -25,7 +25,7 @@ test('a step finds hb on PATH, ahead of another hb, and it is the installation t
   assert.equal(env.DISABLE_AUTOUPDATER, '1');
   // The folder follows the environment it was given, not this process's home.
   assert.notEqual(process.env.HB_HOME, base.HB_HOME);
-  assert.ok(env[key].startsWith(path.join(base.HB_HOME, '.dev-harness', 'run-bin') + path.sep), env[key]);
+  assert.ok(env[key].startsWith(path.join(base.HB_HOME, '.hornbook', 'run-bin') + path.sep), env[key]);
   assert.ok(fs.existsSync(path.join(env[key].split(path.delimiter)[0], 'hb')));
   assert.ok(env[key].endsWith(base[key]), 'the PATH the run had stays, after the hb folder');
   const r = spawnSync('hb task show "A 1"', { shell: true, env, encoding: 'utf8', windowsHide: true });

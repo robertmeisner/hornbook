@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -17,6 +17,43 @@ try { additionalContext = readFileSync(join(root, 'policy-core.md'), 'utf8'); } 
 // The session's orientation mark is removed, so the next hb command asks for hb start again. The agent session is the
 // first ancestor past shells whose program (argv[0], or the script node runs) is Claude Code or Codex, as in
 // src/session.mjs; the test seams count only under the test runner.
+function storePath(home) {
+  const current = join(home, '.hornbook'), old = join(home, '.dev-harness');
+  const has = (file) => { try { lstatSync(file); return true; } catch (e) { if (e.code === 'ENOENT') return false; throw e; } };
+  return has(current) || !has(old) ? current : old;
+}
+
+function assertSeparate(project, home) {
+  const real = (file) => {
+    try { return realpathSync.native(file); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    const absolute = resolve(file), root = parse(absolute).root;
+    const parts = (value) => value.split(process.platform === 'win32' ? /[\\/]+/ : /\/+/).filter(Boolean);
+    let dir = root, pending = parts(absolute.slice(root.length)), links = 0;
+    while (pending.length) {
+      const part = pending.shift();
+      if (part === '.') continue;
+      if (part === '..') { dir = dirname(dir); continue; }
+      const next = join(dir, part);
+      let stat;
+      try { stat = lstatSync(next); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+      if (!stat?.isSymbolicLink()) { dir = next; continue; }
+      if (++links > 40) throw new Error(`too many links resolving ${file}`);
+      const target = readlinkSync(next);
+      if (isAbsolute(target)) dir = parse(target).root;
+      pending = [...parts(isAbsolute(target) ? target.slice(parse(target).root.length) : target), ...pending];
+    }
+    return dir;
+  };
+  const inside = (a, b) => { const rel = relative(b, a); return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)); };
+  const state = join(project, stateFolder(project)), store = storePath(home), legacy = join(project, '.harness');
+  const pairs = [[store, state], [store, join(project, '.hornbook')], [join(home, '.hornbook'), state]];
+  try { lstatSync(legacy); pairs.push([store, legacy], [join(home, '.hornbook'), legacy]); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  for (const [storeFile, stateFile] of pairs) {
+    const resolved = real(storeFile), projectState = real(stateFile);
+    if (inside(projectState, resolved) || inside(resolved, projectState)) throw new Error(`user store ${storeFile} and project state overlap`);
+  }
+}
+
 function forgetOrientation() {
   const test = !!process.env.NODE_TEST_CONTEXT;
   const proc = (test && process.env.HB_PROC_ROOT) || '/proc';
@@ -31,7 +68,9 @@ function forgetOrientation() {
     } catch { return; }
     const program = /^node(?:\.exe)?$/.test(base(argv[0])) ? argv[1] ?? '' : argv[0] ?? '';
     if (/^(?:claude|codex)(?:\.exe)?$/.test(base(program)) || /[\\/]@anthropic-ai[\\/]claude-code[\\/]|[\\/]@openai[\\/]codex[\\/]/.test(program)) {
-      rmSync(join(process.env.HB_HOME ?? homedir(), '.dev-harness', 'sessions', `${pid}-${fields[19]}.json`), { force: true });
+      const home = process.env.HB_HOME ?? homedir();
+      assertSeparate(process.env.CLAUDE_PROJECT_DIR || process.cwd(), home);
+      rmSync(join(storePath(home), 'sessions', `${pid}-${fields[19]}.json`), { force: true });
       return;
     }
     if (!/^(?:bash|sh|dash|zsh|fish|env|timeout|rtk|sudo|nohup|xargs|script|pwsh|powershell)(?:\.exe)?$/.test(base(argv[0]))) return;
@@ -39,7 +78,7 @@ function forgetOrientation() {
   }
 }
 if (process.argv.includes('--forget')) {
-  try { forgetOrientation(); } catch { /* a hook never blocks a session */ }
+  try { forgetOrientation(); } catch (e) { console.error(`hb: session mark not cleared: ${e.message}`); }
   process.exit(0);
 }
 

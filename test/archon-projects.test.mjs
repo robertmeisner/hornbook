@@ -233,10 +233,16 @@ test('hb doctor lists the leftover projects in its text and in --json warnings, 
   const w = world();
   const osHome = path.join(TEST_TMP, 'os-home');
   const envRoot = path.join(TEST_TMP, 'env-test-tmp');
-  const hbRoot = path.join(HOME, '.dev-harness', 'test-tmp', 'probe');
+  const hbHome = path.join(TEST_TMP, 'selected-hb-home');
+  const hbRoot = path.join(hbHome, '.dev-harness', 'test-tmp', 'probe');
   const osRoot = path.join(osHome, '.dev-harness', 'test-tmp', 'probe');
+  const hbSelected = path.join(hbHome, '.hornbook', 'test-tmp', 'probe');
+  const osSelected = path.join(osHome, '.hornbook', 'test-tmp', 'probe');
   const envProbe = path.join(envRoot, 'probe');
-  for (const dir of [hbRoot, osRoot, envProbe]) fs.mkdirSync(dir, { recursive: true });
+  for (const dir of [hbRoot, osRoot, hbSelected, osSelected, envProbe]) fs.mkdirSync(dir, { recursive: true });
+  const selectedBin = path.join(hbHome, '.hornbook/tools/archon/test', path.basename(process.execPath));
+  fs.mkdirSync(path.dirname(selectedBin), { recursive: true });
+  fs.copyFileSync(BIN, selectedBin);
   // Every root the CLI reads is a folder of this test, so the checkout's own location does not matter: os.tmpdir() is
   // pointed at tmpDir, and the real project is a folder of the test that no root holds.
   const tmpDir = path.join(TEST_TMP, 'os-tmp');
@@ -250,6 +256,8 @@ test('hb doctor lists the leftover projects in its text and in --json warnings, 
     listed('env', 'env', envProbe, '10:02:00'),
     listed('os', 'os', osRoot, '10:02:00'),
     listed('hb', 'hb', hbRoot, '10:02:00'),
+    listed('hb-selected', 'hb-selected', hbSelected, '10:02:00'),
+    listed('os-selected', 'os-selected', osSelected, '10:02:00'),
   ] } });
   const expected = [
     `Archon project gone at ${missing} has no folder${ACTION}`,
@@ -257,9 +265,11 @@ test('hb doctor lists the leftover projects in its text and in --json warnings, 
     `Archon project env at ${envProbe} is in a temporary folder${ACTION}`,
     `Archon project os at ${osRoot} is in a temporary folder${ACTION}`,
     `Archon project hb at ${hbRoot} is in a temporary folder${ACTION}`,
+    `Archon project hb-selected at ${hbSelected} is in a temporary folder${ACTION}`,
+    `Archon project os-selected at ${osSelected} is in a temporary folder${ACTION}`,
   ];
   // The two homes are distinct, HB_TEST_TMP names a third root, and TMP, TEMP and TMPDIR make os.tmpdir() a fourth.
-  const env = { ...process.env, USERPROFILE: osHome, HOME: osHome, HB_TEST_TMP: envRoot, TMP: tmpDir, TEMP: tmpDir, TMPDIR: tmpDir };
+  const env = { ...process.env, HB_HOME: hbHome, USERPROFILE: osHome, HOME: osHome, HB_TEST_TMP: envRoot, TMP: tmpDir, TEMP: tmpDir, TMPDIR: tmpDir };
   // One CLI run, to keep the file within its time budget: the text output is printDoctor's, printed from the same report
   // that --json prints, so the text lines are checked against that report.
   const json = spawnSync(process.execPath, [CLI, 'doctor', '--project', w.p, '--json'], { encoding: 'utf8', env, windowsHide: true });

@@ -103,7 +103,7 @@ test('an unoriented session: a read gets the notice, a write refuses; hb start s
 
 test('an unwritable hb home neither crashes hb start nor leaves writes refused: the notice is said instead', () => {
   const home = tmp('home-file');
-  fs.writeFileSync(path.join(home, '.dev-harness'), 'a file where the folder should be');
+  fs.writeFileSync(path.join(home, '.hornbook'), 'a file where the folder should be');
   const env = seam(agentTree(), { HB_HOME: home });
   const s = { pid: 200, start: '777' };
   assert.match(markOriented(s, { project: '/p', hb: 'h', release: 'r', env }).error, /\S/);
@@ -620,7 +620,7 @@ test('hb projects lists every project with behind or current; the list is update
   touchProject(b, { env: { HB_HOME: home }, me });
   assert.deepEqual(projectsList({ env: { HB_HOME: home }, me }).map((p) => p.state), ['current', 'current']);
   const blocked = tmp('blocked');
-  fs.writeFileSync(path.join(blocked, '.dev-harness'), 'a file where the folder should be');
+  fs.writeFileSync(path.join(blocked, '.hornbook'), 'a file where the folder should be');
   assert.match(touchProject(a, { env: { HB_HOME: blocked }, me }), /^cannot record this project in /);
 });
 

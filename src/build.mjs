@@ -4,14 +4,14 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkLimitSeconds, loadManifest, readProjectManifest, writeProjectManifest } from './manifest.mjs';
-import { DIGEST_STATE, lockName, lockPath, manifestName, RELEASE_LOCK, statePath, stateRel } from './names.mjs';
+import { assertStoreSeparate, DIGEST_STATE, lockName, lockPath, manifestName, RELEASE_LOCK, statePath, stateRel } from './names.mjs';
 import { componentContent, diffLocks, lockFingerprint, resolveComponent, sourceKey } from './resolve.mjs';
 import { LIMITS_FILE, resolveLimits } from './limits.mjs';
 import { MODELS_FILE, applyModels, parseNodes, providerTable, readModelSet, readModels, resolveModels, writeEffortHints } from './models.mjs';
 import { JEV_MARKER, SETTINGS_FILE } from './project.mjs';
 import { GUIDE_DIR, readGuideSources, renderGuide, sameGuide } from './guide.mjs';
 import { LICENCE_DIR, LICENCE_MANIFEST, collectLicences, isLicenceFile, readOwnLicence, renderLicenseManifest } from './licences.mjs';
-import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, treeHash, walk, writeFile, writeJson } from './util.mjs';
+import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, treeHash, userHome, walk, writeFile, writeJson } from './util.mjs';
 
 // The builder's identity lives in identity.mjs, which every command asks cheaply; build and activation import it here.
 import { builderIdentity, builderRoot } from './identity.mjs';
@@ -635,6 +635,7 @@ function resolveWorkflowPlugins(manifest, plugins) {
 
 // guideSources is the test seam for renderGuide: when given, the skill and guide.md are built from its texts, not the builder's documents.
 export async function buildRelease(dir, options = {}) {
+  assertStoreSeparate(dir, userHome());
   const own = !options.recovery && fs.realpathSync(dir) === fs.realpathSync(builderRoot) && readProjectManifest(dir).name === 'hornbook';
   const files = [manifestName(dir), lockName(dir), stateRel(dir, '.gitignore'), ...(own ? ['package.json', 'package-lock.json'] : [])];
   const saved = Object.fromEntries(files.map((f) => [f, exists(path.join(dir, f)) ? fs.readFileSync(path.join(dir, f)) : null]));

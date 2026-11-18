@@ -7,7 +7,7 @@ import { LICENCE_MANIFEST, isLicenceFile } from './licences.mjs';
 import { toolInstalled, toolPath } from './tools.mjs';
 import { HARNESS_GITIGNORE, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson } from './util.mjs';
 import { builderIdentity, builderRoot, compareHb, hbId } from './identity.mjs';
-import { RELEASE_LOCK, stateName, statePath, stateRel } from './names.mjs';
+import { assertStoreSeparate, RELEASE_LOCK, stateName, statePath, stateRel } from './names.mjs';
 
 // The hb that activates: version, code fingerprint, commit and source; null when it cannot be told (a copy without
 // package.json).
@@ -566,6 +566,7 @@ export function uninstallCounts(project) {
 
 // Records stay unless removeRecords is set; the result names the top-level entries of the state folder that stayed or went.
 export function uninstall(project, { removeRecords = false } = {}) {
+  assertStoreSeparate(project, userHome(), { inspectStore: removeRecords });
   if (removeRecords && process.env.HB_READONLY) throw new Error('hb uninstall --remove-records cannot run inside a workflow run (HB_READONLY is set)');
   const state = stateName(project);
   const { removable, kept } = ownedFiles(project);

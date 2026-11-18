@@ -5,6 +5,7 @@ import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { makeProject, task, refine, writeJsonFile } from './backlog-helpers.mjs';
 import { buildRelease } from '../src/build.mjs';
+import { storeDir } from '../src/util.mjs';
 import { validateRelease } from '../src/validate.mjs';
 import { spawnSync } from 'node:child_process';
 
@@ -90,7 +91,7 @@ nodes:
   fs.writeFileSync(path.join(dir, 'harness.json'), JSON.stringify({ name: 'shop', version: '1.0.0', agents: ['claude'], archon: { provider: 'claude', model: 'm', effort: 'low', workflowSkills: [] }, components: { policy: { kind: 'policy', source: { type: 'local', path: path.resolve('components/policy') } }, shop: { kind: 'workflows', source: { type: 'local', path: path.join(dir, 'workflows') } } } }));
   const built = await buildRelease(dir, { outDir: path.join(dir, 'out') });
   // This offline validator accepts the one-node bash subset used by this fixture.
-  const stub = path.join(process.env.HB_HOME, '.dev-harness/tools/archon/trial/archon');
+  const stub = path.join(storeDir(), 'tools/archon/trial/archon');
   fs.mkdirSync(path.dirname(stub), { recursive: true });
   fs.writeFileSync(stub, `#!/usr/bin/env node
 const fs = require('node:fs');
@@ -189,7 +190,7 @@ process.exit(check.status === 0 ? 0 : 1);
   assert.ok(rejectedShell.results.some(r => r.name === 'archon validate echo' && !r.ok), JSON.stringify(rejectedShell.results));
   assert.deepEqual(validation.results.filter(r => r.name.startsWith('archon validate')), [{ name: 'archon validate echo', ok: true, detail: '' }]);
   const lock = JSON.parse(fs.readFileSync('harness.lock.json', 'utf8')).components.archon;
-  const archon = path.join(process.env.HB_TEST_REAL_HOME, '.dev-harness/tools/archon', lock.version, lock.assets[`${process.platform}-${process.arch}`]?.name ?? '');
+  const archon = path.join(storeDir({ HB_HOME: process.env.HB_TEST_REAL_HOME }), 'tools/archon', lock.version, lock.assets[`${process.platform}-${process.arch}`]?.name ?? '');
   if (fs.existsSync(archon) && fs.statSync(archon).isFile()) {
     const project = path.join(dir, 'project'); fs.mkdirSync(project);
     const init = spawnSync('git', ['init', '-q', project], { windowsHide: true });

@@ -15,7 +15,7 @@ import { printDoctor } from '../src/doctor.mjs';
 import { DEFAULT_LIMITS, LIMITS_FILE, ON_BRANCH, capStop, dayRefusal, daySpend, overLimit, resolveLimits, runSpend, spendGapLine, spendLine, spendStop, stopNext, stopNotice } from '../src/limits.mjs';
 import { parseNodes } from '../src/models.mjs';
 import { install } from '../src/project.mjs';
-import { readJson, writeFile, writeJson } from '../src/util.mjs';
+import { readJson, storeDir, writeFile, writeJson } from '../src/util.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { statePath } from '../src/names.mjs';
 
@@ -32,7 +32,7 @@ const repoArchon = readJson(path.join(ROOT, 'harness.lock.json')).components.arc
 
 // The stand-in under both tool versions the tests use: a hand-made release ('test') and a built one (the pinned version).
 for (const v of ['test', repoArchon.version]) {
-  const bin = path.join(home, '.dev-harness/tools/archon', v, NODE);
+  const bin = path.join(home, '.hornbook/tools/archon', v, NODE);
   fs.mkdirSync(path.dirname(bin), { recursive: true });
   try { fs.linkSync(process.execPath, bin); } catch { fs.copyFileSync(process.execPath, bin); }
 }
@@ -409,7 +409,7 @@ describe('builds beside runs', { concurrency: true }, () => {
       }
       assert.ok(renderedSteps(text(codex, 'harness-groom')).some((x) => /-fresh/.test(x.node)), 'harness-groom has fresh twins on codex');
 
-      const archon = path.join(process.env.HB_TEST_REAL_HOME, '.dev-harness/tools/archon', repoArchon.version, repoArchon.assets[plat]?.name ?? '');
+      const archon = path.join(storeDir({ HB_HOME: process.env.HB_TEST_REAL_HOME }), 'tools/archon', repoArchon.version, repoArchon.assets[plat]?.name ?? '');
       if (!fs.existsSync(archon)) { t.skip(`the pinned Archon is not installed at ${archon}`); return; }
       const project = fs.mkdtempSync(path.join(root, 'validate-'));
       spawnSync('git', ['init', '-q', project], { windowsHide: true });
@@ -636,7 +636,7 @@ describe('builds beside runs', { concurrency: true }, () => {
         const seen = readJson(path.join(STATE, 'run.env'));
         assert.equal(seen.DISABLE_AUTOUPDATER, '1');
         const first = seen.PATH.split(path.delimiter)[0];
-        assert.ok(first.startsWith(path.join(home, '.dev-harness', 'run-bin') + path.sep), first);
+        assert.ok(first.startsWith(path.join(home, '.hornbook', 'run-bin') + path.sep), first);
         assert.ok(fs.existsSync(path.join(first, 'hb')), first);
 
         // Over a limit of 10,000 as weighed: stopped while it goes, and the reason gives both counts.

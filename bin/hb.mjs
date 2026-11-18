@@ -67,10 +67,17 @@ const USAGE = `hb <command> [--project dir] [--help]
     replaced/ and the rest. hb itself deletes no run log or Archon artifact, apart from a saved release no run
     used, which hb apply rebuilds. --remove-records removes the kept records too; refused inside a workflow run
   uninstall --all [--yes]               list what hb keeps outside the project folder; --yes removes it
-    lists the project files and records --remove-records would remove and each hb/ branch on origin; changes nothing.
-    --yes deletes those branches, then the local remote hb init --local-remote made (its folder and the project's
-    origin setting) and does what --remove-records does. On any other origin it only prints the git push --delete
-    commands; the backlog/ worktree and its local hb/backlog branch stay. --yes is refused inside a workflow run
+    lists the project's run worktrees (under Archon's workspaces folder) and local hb/ branches, each with its size,
+    uncommitted changes and the commits no other branch holds; Archon's workspace folder for the project; the project
+    files and records --remove-records would remove; and each hb/ branch on origin. It changes nothing.
+    --yes is refused while a run of the project is running or paused, and removes nothing then. Otherwise it removes,
+    in this order: the clean run worktrees (git worktree remove, never forced), the local hb/ branches that are
+    checked out nowhere (not hb/backlog), the workspace folder when only empty folders are left in its worktrees/,
+    the hb/ branches on origin, the local remote hb init --local-remote made (its folder and the project's origin
+    setting), what --remove-records removes, and the project's entry in hb's list of projects. On any other origin
+    it only prints the git push --delete commands. It then prints what stays: Archon's registration of the project
+    (delete it in the Archon Web UI), the shared folders under the store, your own hooks, the backlog/ worktree and
+    its local hb/backlog branch. --yes is refused inside a workflow run
   doctor [--json]                       report components, drift and blockers
   probe [--only <id>[,<id>]] [--paid] [--json] [--list]
     re-check the Jev, DeepSeek and Archon findings; free probes unless --paid or --only
@@ -88,7 +95,8 @@ const USAGE = `hb <command> [--project dir] [--help]
   component remove|enable|disable <id>
   component set <id> <key> <json>
   host import [--path source] [--check run-id]  retain the recorded local host
-  deliver <task> --as host:name [--admission text]  resume or start delivery
+  deliver <task> --as host:name [--admission text] [--digest sha256]  groom a task nobody holds up to the PO's approval,
+    or resume or start delivery; confirms a weighing
   promote <task>... --to <branch>       print the pull request that carries accepted tasks from their integration branch
     to <branch>: its title and body, the gh command that opens it and the hb task landed line to record it once
     merged. It reads origin and the ledger and changes nothing; a task must be DONE and its commit on origin's
@@ -274,7 +282,7 @@ const HELP = {
   tools: 'hb tools',
   sync: 'hb sync',
   component: 'hb component add|remove|enable|disable|set ...',
-  deliver: 'hb deliver <task> --as host:name [--admission text]',
+  deliver: 'hb deliver <task> --as host:name [--admission text] [--digest sha256]',
   lane: 'hb lane prep <task>... | hb lane check | hb lane land --as host:name | hb lane status [--json] | hb lane drop [--give-up <task> --as host:name] | hb lane split [<task>...]',
   promote: 'hb promote <task>... --to <branch>',
   pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K]',
@@ -314,7 +322,7 @@ const EXAMPLE = {
   tools: 'hb tools',
   sync: 'hb sync',
   component: 'hb component add my-flows workflows --local components/my-flows',
-  deliver: 'hb deliver APP-3 --as claude:coordinator --admission "<the instruction you follow and your capacity decision>"',
+  deliver: 'hb deliver APP-3 --as claude:coordinator --admission "<the instruction you follow and your capacity decision>" (with findings open it weighs them and prints the proposal and one command to confirm it: hb deliver APP-3 --as claude:coordinator --digest <sha256>; on a task nobody has claimed at IDEA or REFINING it grooms the task and stops at approval-required with the hb task ready command)',
   lane: 'hb lane prep APP-3 APP-4, then hb lane check, then hb lane land --as claude:coordinator',
   promote: 'hb promote APP-3 APP-4 --to main',
   pump: 'hb pump --as claude:coordinator --builds 3 --grooms 1',
@@ -768,7 +776,7 @@ const commands = {
     await recoverRelease(project);
     const drift = verify(project).filter(inStateScripts);
     if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
-    const result = await deliver(project, args[0], opts.as ?? process.env.HB_ACTOR, { admission: opts.admission });
+    const result = await deliver(project, args[0], opts.as ?? process.env.HB_ACTOR, { admission: opts.admission, digest: opts.digest });
     show(result);
     if (result.outcome === 'blocked') {
       process.exitCode = 1;
@@ -1100,6 +1108,7 @@ if (asked) {
 } else {
   try {
     if (opts.admission !== undefined && cmd !== 'deliver') throw new Error('--admission applies only to hb deliver');
+    if (opts.digest !== undefined && cmd !== 'deliver' && cmd !== 'run') throw new Error('--digest applies only to hb deliver and hb run --check');
     // The message file is read before the release is recovered: a bad file refuses the run with nothing checked or started.
     if (cmd === 'run') readMessageFile();
     // The run guard itself is in activate() (src/project.mjs), which every activating command ends in.

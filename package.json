@@ -1,6 +1,6 @@
 {
   "name": "hornbook",
-  "version": "0.12.171",
+  "version": "0.12.174",
   "description": "Builds versioned, locally installable AI coding harnesses from remote and local components.",
   "type": "module",
   "bin": {
@@ -24,7 +24,8 @@
   },
   "scripts": {
     "test": "node test/run-suite.mjs",
-    "test:quick": "node test/run-suite.mjs --quick"
+    "test:quick": "node test/run-suite.mjs --quick",
+    "test:changed": "node test/run-suite.mjs --changed"
   },
   "license": "MIT"
 }

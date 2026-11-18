@@ -24,6 +24,16 @@ test('runs on three runners with Node 22, npm test and the smoke script; only of
   assert.deepEqual([...jobs.matchAll(/continue-on-error: (.*)$/gm)].map((m) => m[1]), ["${{ matrix.os != 'ubuntu-latest' }}"]);
 });
 
+// DH-846: a failed suite must not hide the smoke result on the non-gating runners, and a cancel must still stop the run.
+test('the smoke step runs after a failed suite but not after a cancel, and Linux still gates through the unconditional npm test step', () => {
+  const [job, ...steps] = block('jobs').split(/^ {6}- /m);
+  const stepRunning = (run) => steps.find((s) => s.includes(`run: ${run}`)) ?? assert.fail(`no step runs ${run}`);
+  assert.match(stepRunning('node scripts/ci-smoke.mjs'), /^ {8}if: \$\{\{ !cancelled\(\) \}\}$/m);
+  assert.doesNotMatch(stepRunning('npm test'), /^\s*if:/m);
+  assert.match(job, /^ {4}continue-on-error: \$\{\{ matrix\.os != 'ubuntu-latest' \}\}$/m);
+  assert.doesNotMatch(steps.join(''), /continue-on-error/);
+});
+
 test('the smoke script runs init, apply, doctor and run harness-selftest in order and names the failing step', () => {
   const lists = ["'init', '--local-remote'", "'apply'", "'doctor'", "'run', 'harness-selftest'"];
   const at = lists.map((l) => smoke.indexOf(`hb(${l}`));

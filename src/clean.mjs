@@ -51,7 +51,7 @@ function refs(project) {
   return { local, origin, defaultBranch };
 }
 
-function worktrees(project) {
+export function worktrees(project) {
   return must(project, ['worktree', 'list', '--porcelain'], 'git worktree list failed').split(/\r?\n\r?\n/).filter((b) => b.trim()).map((block) => {
     const f = Object.fromEntries(block.split(/\r?\n/).map((l) => [l.split(' ')[0], l.slice(l.indexOf(' ') + 1)]));
     return { path: f.worktree, sha: f.HEAD ?? null, branch: f.branch ? f.branch.replace(/^refs\/heads\//, '') : null, bare: 'bare' in f };
@@ -125,7 +125,7 @@ function baselineInUse(dir, runs) {
 }
 
 // A checkout with modified or untracked files is kept: hb clean removes nothing by force.
-function dirty(dir) {
+export function dirty(dir) {
   const st = git(dir, '--no-optional-locks', 'status', '--porcelain', '--untracked-files=all');
   return !st.ok ? `git status failed: ${tail(st)}` : st.stdout.trim() ? 'has uncommitted changes' : null;
 }

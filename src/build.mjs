@@ -7,7 +7,7 @@ import { checkLimitSeconds, loadManifest, readProjectManifest, writeProjectManif
 import { DIGEST_STATE, lockName, lockPath, manifestName, RELEASE_LOCK, statePath, stateRel } from './names.mjs';
 import { componentContent, diffLocks, lockFingerprint, resolveComponent, sourceKey } from './resolve.mjs';
 import { LIMITS_FILE, resolveLimits } from './limits.mjs';
-import { MODELS_FILE, applyModels, parseNodes, readModelSet, readModels, resolveModels, writeEffortHints } from './models.mjs';
+import { MODELS_FILE, applyModels, parseNodes, providerTable, readModelSet, readModels, resolveModels, writeEffortHints } from './models.mjs';
 import { JEV_MARKER, SETTINGS_FILE } from './project.mjs';
 import { GUIDE_DIR, readGuideSources, renderGuide, sameGuide } from './guide.mjs';
 import { LICENCE_DIR, LICENCE_MANIFEST, collectLicences, isLicenceFile, readOwnLicence, renderLicenseManifest } from './licences.mjs';
@@ -775,7 +775,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   let descriptions = {};
   if (workflows) {
     // A project's own workflow-models.yaml wins over the manifest's modelSet.
-    const file = readModels(dir);
+    const file = readModels(dir, providerTable(manifest));
     const set = manifest.modelSet ?? null;
     const mapping = file ?? (set ? readModelSet(set) : null);
     if (mapping) modelSource = file ? MODELS_FILE : `set:${set}`;

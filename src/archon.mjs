@@ -14,8 +14,8 @@ import { capStop, dayRefusal, daySpend, releaseLimits, runSpend, spendGapLine, s
 import { accounting, checkRunList, renderCosts } from './costs.mjs';
 import { readRuns } from './evidence.mjs';
 import { workflowPluginsProblem } from './workflow-plugins.mjs';
-import { HB_VAR, claudeConfig, claudeConfigLine, claudeConfigMismatch, claudeEnv, claudeLoginCommand, namedFolder } from './claude-config.mjs';
-import { DEEPSEEK, deepseekRelease, onDeepseek, parseNodes } from './models.mjs';
+import { HB_VAR, claudeConfig, claudeConfigLine, claudeConfigMismatch, claudeEnv, claudeLoginCommand, namedFolder, removedNote } from './claude-config.mjs';
+import { DEEPSEEK, PROVIDER_TABLE, deepseekRelease, keyNeeds, onDeepseek, parseNodes } from './models.mjs';
 import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, readRelease, releaseJev, releasePath, surfaceDrift, verifyReused, claudeSkillsRoot } from './project.mjs';
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
@@ -47,8 +47,13 @@ export function archonEnv() {
 // Archon 0.13.2 has no per-step base URL or key, so a DeepSeek release points the whole Archon process at DeepSeek.
 // An applying release whose HB_CLAUDE_CONFIG_DIR is set runs on that Claude config folder instead (src/claude-config.mjs);
 // a DeepSeek release is never an applying one, so it keeps its own path below.
+// A key variable a mapped step needs (a pick's `key`) must reach the run: it is judged in the environment the run gets, after
+// that folder's removals, whichever workflow is launched.
 export function runEnv(release, env) {
   const chosen = claudeEnv(claudeConfig(release.archon, env), env);
+  for (const name of keyNeeds(release.archon?.models).keys()) {
+    if (!(chosen.env[name] ?? '').trim()) throw new Error(`${name} is not set; this release runs AI steps that need it. Set it in your environment, not in a file${removedNote(name, chosen.removed)}`);
+  }
   if (chosen.env !== env) return chosen.env;
   if (!deepseekRelease(release.archon?.models)) return env;
   const token = (env[DEEPSEEK.key] ?? '').trim();
@@ -1208,18 +1213,26 @@ export function renderedSteps(text) {
 }
 
 // The AI steps the run would take, as the installed release renders them.
-export function workflowSteps(project, workflow) {
+// With the release, a step whose pick carries a key variable names it (the pick of a round node is its logical node's).
+export function workflowSteps(project, workflow, release) {
   if (!/^[A-Za-z0-9][\w-]*$/.test(workflow)) throw new Error(`invalid workflow name ${JSON.stringify(workflow)}`);
   const file = path.join(project, '.archon/workflows/harness', workflow, `${workflow}.yaml`);
   if (!exists(file)) throw new Error(`the active release has no workflow ${workflow}; hb apply installs the release's workflows`);
-  return renderedSteps(fs.readFileSync(file, 'utf8'));
+  const picks = release?.archon?.models?.[workflow] ?? {};
+  return renderedSteps(fs.readFileSync(file, 'utf8')).map((step) => {
+    const key = picks[step.node.replace(/-r\d+$/, '').replace(/-fresh$/, '')]?.key;
+    return key ? { ...step, key } : step;
+  });
 }
 
-// What a step needs before it can run: the DeepSeek key for a deepseek-* model (the release points the whole Archon
-// process at DeepSeek), otherwise the provider's own login. `auth` is injected: agentAuth from doctor.mjs in the CLI,
-// a fake in tests, because doctor.mjs already imports this module.
-// `named` is the Claude config folder of a run when it is not the default.
-function stepNeed(step, authState, env, named) {
+// What a step needs before it can run: the key variable its pick names (a Pi vendor), the DeepSeek key for a deepseek-*
+// model (the release points the whole Archon process at DeepSeek), otherwise the provider's own login. null: a provider
+// with vendors whose vendor needs no key. `auth` is injected: agentAuth from doctor.mjs in the CLI, a fake in tests,
+// because doctor.mjs already imports this module.
+// `env` is the environment the run gets; `named` is the Claude config folder of a run when it is not the default.
+function stepNeed(step, authState, env, named, removed) {
+  if (step.key) return { id: step.key, label: step.key, present: Boolean((env[step.key] ?? '').trim()), how: `set ${step.key} in the environment, not in a file${removedNote(step.key, removed)}` };
+  if (PROVIDER_TABLE[step.provider]?.keys) return null;
   if (onDeepseek(step)) return { id: 'deepseek', label: DEEPSEEK.key, present: Boolean((env[DEEPSEEK.key] ?? '').trim()), how: `set ${DEEPSEEK.key} in the environment, not in a file` };
   if (step.provider === 'claude') return { id: 'claude', label: 'Claude login', present: authState.claude === true, how: named ? `run ${claudeLoginCommand(named)}` : 'run claude auth login' };
   if (step.provider === 'codex') return { id: 'codex', label: 'Codex login', present: authState.codex === true, how: 'run codex login' };
@@ -1268,24 +1281,35 @@ export function launchEstimateLines(project, release, workflow, { task, deepseek
 // model call. Launch refusals are reported as unmet requirements. Returns { ok, lines }; the caller prints and exits.
 export function preflightReport(project, workflow, { task, actor, subject, head, branch, claimed, message = '', noWorktree = false, env = process.env, auth = () => ({}) } = {}) {
   const release = activeRelease(project);
-  const steps = workflowSteps(project, workflow);
+  const steps = workflowSteps(project, workflow, release);
   // The login is judged with the environment a run gets, so the folder a run uses is the one asked; an unusable
   // HB_CLAUDE_CONFIG_DIR is reported as the refusal a run would give, and the default folder is not asked instead.
-  let claude = { env, named: null };
+  let claude = { env, named: null, removed: [] };
   let refusal = null;
   try {
     const config = claudeConfig(release.archon, env);
-    claude = { env: claudeEnv(config, env).env, named: namedFolder(config) };
+    claude = { ...claudeEnv(config, env), named: namedFolder(config) };
   } catch (err) { refusal = err.message; }
   const authState = (refusal ? auth(env, null) : auth(env, claude.env)) ?? {};
   const lines = [`preflight ${workflow}${task ? ` for ${task}` : ''}`];
   const needs = new Map();
   for (const step of steps) {
-    const need = stepNeed(step, authState, env, claude.named);
+    const need = stepNeed(step, authState, claude.env, claude.named, claude.removed);
+    if (!need) { lines.push(`step ${step.node}: ${step.provider}/${step.model}; no key needed`); continue; }
     needs.set(need.id, need);
     lines.push(`step ${step.node}: ${step.provider}/${step.model}; ${need.label} ${need.present ? 'present' : 'missing'}`);
   }
   if (!steps.length) lines.push('steps: none; this workflow has no AI step that needs a sign-in or key');
+  // A launch asks for every key variable of the release, whichever workflow it runs, except a harness-integrate that maps no step
+  // (launchEnv skips it), so the variables no step of this workflow names are reported too.
+  if (workflow !== INTEGRATE || Object.keys(release.archon?.models?.[INTEGRATE] ?? {}).length) {
+    for (const [name, by] of keyNeeds(release.archon?.models)) {
+      if (needs.has(name)) continue;
+      const need = stepNeed({ key: name }, authState, claude.env, claude.named, claude.removed);
+      needs.set(name, need);
+      lines.push(`key ${name}: ${need.present ? 'present' : 'missing'} (needed by ${by})`);
+    }
+  }
   const deepseek = steps.some(onDeepseek);
   // Every launch of an applying release refuses an unusable folder, whatever the workflow's steps, so the preflight does too.
   if (refusal) lines.push(`unmet: ${refusal}`);

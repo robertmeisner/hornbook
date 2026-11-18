@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { archonProjects, todaySpend } from './archon.mjs';
-import { claudeConfig, claudeEnv, claudeLoginCommand, namedFolder, shellFolder } from './claude-config.mjs';
+import { claudeConfig, claudeEnv, claudeLoginCommand, namedFolder, removedNote, shellFolder } from './claude-config.mjs';
 import { POINTER_LINES, missingPointer, needsBlock, pointerAdvice } from './brief.mjs';
 import { partsOf, versionsOf } from './changes.mjs';
 
@@ -18,7 +18,7 @@ import { spendLine } from './limits.mjs';
 import { loadManifest } from './manifest.mjs';
 import { probeReminder, probeStatus } from './probe.mjs';
 import { PROVIDER_CLI } from './provider-cli.mjs';
-import { MODELS_FILE, deepseekRelease, modelSets, onDeepseek, readModelSet, readModels } from './models.mjs';
+import { MODELS_FILE, deepseekRelease, modelSets, onDeepseek, providerTable, readModelSet, readModels } from './models.mjs';
 import { JEV_MARKER, RTK_SKIP, isConfigBlockSkip, liveSkips, missingFromTree, missingText, readActive, readLedger, readLocal, releasePath, trackedCodexHook, verify } from './project.mjs';
 import { codexPolicyText, contextLines, ruleContexts } from './rule-contexts.mjs';
 import { builderTools, hostPlatform, pinnedRtk, platformRefusal, supportedPlatforms, toolInstalled, toolPath } from './tools.mjs';
@@ -413,7 +413,7 @@ function archonFacts(project) {
     const file = id && path.join(releasePath(project, id), 'release.json');
     if (file && exists(file)) return readJson(file).archon;
     const manifest = loadManifest(project);
-    const entries = (readModels(project) ?? (manifest.modelSet ? readModelSet(manifest.modelSet) : null))?.entries ?? [];
+    const entries = (readModels(project, providerTable(manifest)) ?? (manifest.modelSet ? readModelSet(manifest.modelSet) : null))?.entries ?? [];
     return { provider: manifest.archon?.provider, ...(entries.length && { models: { all: Object.fromEntries(entries.map((e, i) => [i, e])) } }) };
   } catch { return null; }
 }
@@ -437,7 +437,8 @@ export function doctorProbe(project, env = process.env, { home = userHome(env), 
   const claude = once(() => {
     try {
       const config = claudeConfig(archonFacts(project), env);
-      return { config, named: namedFolder(config), env: claudeEnv(config, env).env, dir: namedFolder(config) ?? path.join(home, '.claude') };
+      const chosen = claudeEnv(config, env);
+      return { config, named: namedFolder(config), env: chosen.env, removed: chosen.removed, dir: namedFolder(config) ?? path.join(home, '.claude') };
     } catch (e) { return { error: e.message }; }
   });
   return {
@@ -477,8 +478,9 @@ export function cliStep(running) {
   return nextStep('hb-cli', 'the hb on PATH is not the running builder', 'commands that use the hb on PATH run an older build, even when it reports the same version', 'person', `npm install -g "${builderRoot}"`, `hb --version shows hb ${running.version} revision ${running.revision ?? 'unknown'}`);
 }
 
-// Rules 1-5: the provider CLIs, their sign-ins and the DeepSeek key. Every source, release or manifest, emits these.
-function providerSteps({ providers, deepseek, probe, env }) {
+// Rules 1-5: the provider CLIs, their sign-ins, the DeepSeek key and the key of each mapped vendor ({ vendor, key } in `keys`).
+// Every source, release or manifest, emits these.
+function providerSteps({ providers, deepseek, keys = [], probe, env }) {
   const items = [];
   const has = (p) => providers.includes(p);
   if (has('claude') && !probe.onPath('claude')) items.push(nextStep('claude-cli', PROVIDER_CLI.claude.title, 'the project runs AI steps on Claude Code', 'person', PROVIDER_CLI.claude.install, 'claude --version'));
@@ -491,9 +493,17 @@ function providerSteps({ providers, deepseek, probe, env }) {
     ? nextStep('claude-login', `Claude Code is not signed in in ${folder.named}`, 'the project runs AI steps on Claude Code', 'person', claudeLoginCommand(folder.named), `claude auth status, run with CLAUDE_CONFIG_DIR=${shellFolder(folder.named)}, reports "loggedIn": true`)
     : nextStep('claude-login', 'Claude Code is not signed in', 'the project runs AI steps on Claude Code', 'person', 'claude auth login', 'claude auth status reports "loggedIn": true'));
   if (has('codex') && probe.onPath('codex') && !probe.auth().codex) items.push(nextStep('codex-login', 'Codex is not signed in', codexWhy, 'person', 'codex login', 'codex login status reports logged in'));
+  // A key is judged in the environment a run gets, which the Claude config folder may have stripped of it.
+  const gets = folder.env ? folder : { env };
+  for (const { vendor, key } of keys) {
+    if (!(gets.env[key] ?? '').trim()) items.push(nextStep(`${vendor}-key`, `${key} is not set`, `the project maps AI steps to ${vendor}`, 'person', `set ${key} in the shell profile or the system environment, not in a file${removedNote(key, gets.removed)}`, `hb doctor reports no ${vendor}-key`));
+  }
   if (deepseek && !(env.DEEPSEEK_API_KEY ?? '').trim()) items.push(nextStep('deepseek-key', 'DEEPSEEK_API_KEY is not set', 'every AI step is mapped to DeepSeek', 'person', 'set DEEPSEEK_API_KEY in the shell profile or the system environment, not in a file', 'hb doctor reports no deepseek-key'));
   return items;
 }
+
+// The { vendor, key } of each mapped vendor that has a key variable, once per vendor; a model is <vendor>/<model>.
+const vendorKeys = (pairs) => [...new Map(pairs.filter(([, key]) => key).map(([model, key]) => [model.split('/')[0], { vendor: model.split('/')[0], key }])).values()];
 
 function noteFor(providers, probe) {
   const required = providers.filter((p) => p === 'claude' || p === 'codex');
@@ -572,7 +582,7 @@ function releaseNextSteps(project, id, release, probe, env) {
   const tools = Object.entries(release.tools ?? {}).filter(([tid]) => release.components?.[tid]?.enabled !== false);
   const extras = { tools, codex: providers.includes('codex'), agents: release.agents ?? [], plugins: release.plugins ?? [], jev: exists(path.join(releasePath(project, id), JEV_MARKER)), probe, env };
   return {
-    items: [...providerSteps({ providers, deepseek: deepseekRelease(archon.models), probe, env }), ...releaseSteps(release, extras)],
+    items: [...providerSteps({ providers, deepseek: deepseekRelease(archon.models), keys: vendorKeys(Object.values(archon.models ?? {}).flatMap((w) => Object.values(w)).map((p) => [p.model, p.key])), probe, env }), ...releaseSteps(release, extras)],
     note: noteFor(providers, probe),
   };
 }
@@ -582,12 +592,12 @@ function manifestNextSteps(project, probe, env) {
   const platform = platformStep(builderTools(), probe);
   try {
     const manifest = loadManifest(project);
-    const mapping = readModels(project) ?? (manifest.modelSet ? readModelSet(manifest.modelSet) : null);
+    const mapping = readModels(project, providerTable(manifest)) ?? (manifest.modelSet ? readModelSet(manifest.modelSet) : null);
     const entries = mapping?.entries ?? [];
     // A model mapping names the provider of every step; the default provider counts only without one.
     const providers = [...new Set(entries.length ? entries.map((e) => e.provider) : (manifest.archon?.provider ? [manifest.archon.provider] : []))];
     const deepseek = entries.length > 0 && entries.every(onDeepseek);
-    const items = [...(platform ? [platform] : []), ...providerSteps({ providers, deepseek, probe, env })];
+    const items = [...(platform ? [platform] : []), ...providerSteps({ providers, deepseek, keys: vendorKeys(entries.map((e) => [e.model, e.variable])), probe, env })];
     const jevItem = jevStep(manifest.jev === true, probe);
     if (jevItem) items.push(jevItem);
     return { items, note: noteFor(providers, probe) };

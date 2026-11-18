@@ -93,9 +93,9 @@ function localPlan(project) {
   });
   const removed = new Set(items.filter((w) => !w.keep).map((w) => w.path));
   const held = new Map(all.filter((w) => w.branch && !removed.has(w.path)).map((w) => [w.branch, w.path]));
-  const heads = git(project, 'for-each-ref', '--format=%(refname:strip=2)%09%(objectname)', 'refs/heads/hb/');
+  const heads = git(project, 'for-each-ref', '--format=%(refname:strip=2)%09%(objectname)%09%(symref)', 'refs/heads/hb/');
   if (!heads.ok) throw new Error(`cannot read the local hb/ branches: ${tail(heads)}; nothing was changed`);
-  const branches = heads.stdout.split('\n').filter(Boolean).map((l) => l.split('\t')).map(([name, sha]) => ({ name, sha, unique: unique(project, sha, name), keep: keepBranch(name, held) }));
+  const branches = heads.stdout.split('\n').filter(Boolean).map((l) => l.split('\t')).map(([name, sha, symref]) => ({ name, sha, unique: unique(project, sha, name), keep: keepBranch(name, held, symref) }));
   const listed = new Set(all.slice(1).map((w) => real(w.path)));
   const gone = new Set(items.filter((w) => !w.keep).map((w) => real(w.path)));
   const workspaces = workspaceFolders(project).map((dir) => {
@@ -104,8 +104,8 @@ function localPlan(project) {
   });
   return { worktrees: items, localBranches: branches, workspaces, listed: listedProjects(project).length };
 }
-// Why a local hb/ branch stays, or null: a worktree that stays has it checked out, or it is the backlog's ledger branch.
-const keepBranch = (name, held) => (held.has(name) ? `checked out in ${held.get(name)}` : name === 'hb/backlog' ? 'it holds the task ledger the backlog/ worktree uses' : null);
+// Symbolic refs stay even if a worktree list reports their resolved target instead of the alias.
+const keepBranch = (name, held, symref) => (symref ? 'symbolic ref; not removed' : held.has(name) ? `checked out in ${held.get(name)}` : name === 'hb/backlog' ? 'it holds the task ledger the backlog/ worktree uses' : null);
 
 // What plan() reads from origin, and what apply() reads again before each origin step: the URL, whether origin is this
 // project's own local remote, its folder, its hb/ branches and why the folder stays. doomed: the local hb/ branches the plan
@@ -274,12 +274,15 @@ export function apply(project, p, { print = () => {}, list, recheck = readOrigin
       } });
   }
   if (localBranches.length) {
-    // The worktrees may have changed, so a branch is checked again against the list as it is when this step runs.
-    const now = () => localBranches.map((b) => ({ ...b, keep: keepBranch(b.name, new Map(worktrees(project).filter((w) => w.branch).map((w) => [w.branch, w.path]))) }));
-    local.push({ name: 'delete the local hb/ branches', skip: () => (now().some((b) => !b.keep) ? null : 'every listed branch is kept'),
+    local.push({ name: 'delete the local hb/ branches', skip: null,
       run() {
-        return now().map((b) => {
-          if (b.keep) return `kept branch ${b.name}: ${b.keep}`;
+        const held = new Map(worktrees(project).filter((w) => w.branch).map((w) => [w.branch, w.path]));
+        return localBranches.map((b) => {
+          // A direct ref may have become symbolic after the plan; never follow it or remove the alias.
+          const symref = git(project, 'symbolic-ref', '-q', '--no-recurse', `refs/heads/${b.name}`);
+          if (!symref.ok && symref.status !== 1) return `kept branch ${b.name}: cannot read ref: ${tail(symref)}`;
+          const keep = b.keep === 'symbolic ref; not removed' ? b.keep : keepBranch(b.name, held, symref.ok);
+          if (keep) return `kept branch ${b.name}: ${keep}`;
           const r = git(project, 'update-ref', '--no-deref', '-d', `refs/heads/${b.name}`, b.sha);
           return r.ok ? `deleted local branch ${b.name}` : `kept branch ${b.name}: ${tail(r)}`;
         });

@@ -165,15 +165,14 @@ test('--all --yes never deletes the outside target of a symbolic hb/ branch', ()
   const f = { root, p };
   const preview = hb(f);
   assert.equal(preview.status, 0, preview.stderr);
-  assert.match(clean(preview.stdout), /^  hb\/alias [0-9a-f]{8},/m);
+  assert.match(clean(preview.stdout), /^  hb\/alias [0-9a-f]{8}, .*; kept: symbolic ref; not removed$/m);
   const result = hb(f, { yes: true });
   assert.equal(result.status, 0, result.stderr + result.stdout);
   assert.equal(git(p, 'rev-parse', '--verify', 'refs/heads/feature'), sha, 'the outside branch stays at its original commit');
-  assert.match(clean(result.stdout), /^deleted local branch hb\/alias$/m);
-  assert.notEqual(spawnSync('git', ['symbolic-ref', '-q', 'refs/heads/hb/alias'], { cwd: p, windowsHide: true }).status, 0);
+  assert.match(clean(result.stdout), /^kept branch hb\/alias: symbolic ref; not removed$/m);
+  assert.equal(git(p, 'symbolic-ref', 'refs/heads/hb/alias'), 'refs/heads/feature');
 
   git(p, 'branch', 'hb/old', 'main');
-  git(p, 'symbolic-ref', 'refs/heads/hb/alias', 'refs/heads/feature');
   const first = plan(p);
   git(p, 'commit', '-q', '--allow-empty', '-m', 'new commit');
   const moved = git(p, 'rev-parse', 'HEAD');
@@ -186,6 +185,45 @@ test('--all --yes never deletes the outside target of a symbolic hb/ branch', ()
   assert.equal(git(p, 'symbolic-ref', 'refs/heads/hb/alias'), 'refs/heads/feature');
   assert.match(lines.join('\n'), /^kept branch hb\/old:/m);
   assert.match(lines.join('\n'), /^kept branch hb\/alias:/m);
+});
+
+test('a surviving worktree on a symbolic hb/ ref keeps its HEAD and target', () => {
+  const root = folder('checked-out-symbolic-hb');
+  const p = path.join(root, 'proj');
+  const wt = path.join(root, 'worktree');
+  repo(p);
+  git(p, 'branch', 'feature', 'main');
+  const sha = git(p, 'rev-parse', 'refs/heads/feature');
+  git(p, 'symbolic-ref', 'refs/heads/hb/alias', 'refs/heads/feature');
+  git(p, 'worktree', 'add', '-q', '--detach', wt, 'feature');
+  git(wt, 'symbolic-ref', 'HEAD', 'refs/heads/hb/alias');
+  assert.equal(git(wt, 'symbolic-ref', '--no-recurse', 'HEAD'), 'refs/heads/hb/alias');
+  const f = { root, p };
+  const preview = hb(f);
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.match(clean(preview.stdout), /^  hb\/alias [0-9a-f]{8}, .*; kept: symbolic ref; not removed$/m);
+  const result = hb(f, { yes: true });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.match(clean(result.stdout), /^kept branch hb\/alias: symbolic ref; not removed$/m);
+  assert.equal(git(wt, 'rev-parse', '--verify', 'HEAD'), sha);
+  assert.equal(git(p, 'symbolic-ref', 'refs/heads/hb/alias'), 'refs/heads/feature');
+  assert.equal(git(p, 'rev-parse', '--verify', 'refs/heads/feature'), sha);
+});
+
+test('a direct branch changed to a symbolic ref after planning is kept', () => {
+  const root = folder('changed-symbolic-hb');
+  const p = path.join(root, 'proj');
+  repo(p);
+  git(p, 'branch', 'feature', 'main');
+  git(p, 'branch', 'hb/alias', 'main');
+  const first = plan(p);
+  const sha = git(p, 'rev-parse', 'refs/heads/feature');
+  git(p, 'symbolic-ref', 'refs/heads/hb/alias', 'refs/heads/feature');
+  const lines = [];
+  assert.equal(apply(p, first, { print: (line) => lines.push(line) }).failed, null);
+  assert.match(lines.join('\n'), /^kept branch hb\/alias: symbolic ref; not removed$/m);
+  assert.equal(git(p, 'symbolic-ref', 'refs/heads/hb/alias'), 'refs/heads/feature');
+  assert.equal(git(p, 'rev-parse', '--verify', 'refs/heads/feature'), sha);
 });
 
 // Criterion 1.

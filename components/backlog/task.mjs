@@ -3027,8 +3027,8 @@ const commands = {
     }
     done.sort((a, b) => ((Date.parse(b.at) || 0) - (Date.parse(a.at) || 0)) || (b.order - a.order));
     for (const t of byOrdinal(model)) {
-      const c = model.derived(t.id).claim;
-      if (c) claims.push({ id: t.id, actor: c.actor.id, at: c.at });
+      const d = model.derived(t.id);
+      if (d.claim && d.stage !== 'DONE') claims.push({ id: t.id, actor: d.claim.actor.id, at: d.claim.at });
     }
     // AC #6: every READY task that is not paused, not waiting on a dependency and does not block an active claim or an earlier pick.
     const picked = [];
@@ -3121,8 +3121,8 @@ const commands = {
     if (model.errors.length) throw new Error(`path-ownership cannot determine all claims: ${model.errors.join('; ')}`);
     task(model, id);
     const holders = pathHolders(model);
-    const own = holders.find((h) => h.id === id);
-    if (!own) throw new Error(`path-ownership cannot find an active path claim for ${id}`);
+    const own = model.derived(id);
+    if (!holders.some((h) => h.id === id) && !(own.stage === 'VERIFY' && own.claim)) throw new Error(`path-ownership cannot find an active path claim for ${id}`);
     const { exclusive } = parallelSettings(model.hb);
     for (const p of [...keys, ...holders.flatMap((h) => h.paths), ...exclusive]) checkOwnershipPath(call.project, p);
     const rows = keys.map((p) => {
@@ -3230,7 +3230,7 @@ const commands = {
 
   who(opts) {
     const model = load(opts);
-    const claims = [...model.tasks.keys()].sort().map((id) => ({ id, d: model.derived(id), lease: model.lease(id) })).filter((x) => x.d.claim).map(({ id, d, lease }) => ({
+    const claims = [...model.tasks.keys()].sort().map((id) => ({ id, d: model.derived(id), lease: model.lease(id) })).filter((x) => x.d.claim && x.d.stage !== 'DONE').map(({ id, d, lease }) => ({
       task: id, actor: d.claim.actor, branch: d.claim.branch, paths: d.claim.paths, since: d.claim.at, lastActivity: lease?.lastActivity ?? null, expires: lease?.expires ?? null, expired: lease?.expired ?? false, legacy: d.claim.legacy,
     }));
     // Who holds each role: the names on open tasks and the defaults new tasks get.

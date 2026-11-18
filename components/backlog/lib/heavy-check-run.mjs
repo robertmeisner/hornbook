@@ -1,12 +1,12 @@
 // One host-integration check under the heavy-check slot its host holds (DH-636). The host starts this process detached,
 // so it leads the check's process group and the check and its descendants stay in that group; the supervisor identity
-// the slot records therefore also names the whole tree. A slot this run holds is never left without a supervisor: when
-// the record cannot be written, the slot is removed and the check runs without one, or no check starts. The host reads
+// the slot records therefore also names the whole tree. If registration fails, a version-2 check runs unmarked without
+// the slot; a version-1 check is refused if its slot cannot be removed. The host reads
 // the load sample and any note from the handoff file.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
-import { CUSTODY_ENV, loadAverage, processIdentity } from './heavy-checks.mjs';
+import { CUSTODY_ENV, loadAverage, processIdentity, withSlotGuard } from './heavy-checks.mjs';
 
 const [lockFile, heldJson, handoff, command] = process.argv.slice(2);
 if (typeof command !== 'string' || !handoff) process.exit(1);
@@ -16,10 +16,19 @@ const held = (() => {
 })();
 
 // Records this process as the check's supervisor before the check starts, so another contender can find the tree. A
-// write that cannot be made removes the slot this run still holds; a slot that cannot be removed either stops the
-// check, because a check must never run under a slot that does not name its supervisor.
+// failed write drops the slot or leaves it untouched; a version-2 check then runs without its custody marker.
 function claimLock() {
   if (!lockFile || !held) return null;
+  if (!held.custody) return registerLock();
+  try {
+    const result = withSlotGuard(lockFile, () => ({ note: registerLock() }));
+    return result === false ? `slot ${held.slot} is being reclaimed; the check runs without it` : result.note;
+  } catch (e) {
+    return `cannot register the check supervisor in slot ${held.slot} (${e.message}); the check runs without it`;
+  }
+}
+
+function registerLock() {
   const slot = held.slot ?? '?';
   let meta;
   try {
@@ -38,6 +47,7 @@ function claimLock() {
     try { fs.rmSync(tmp, { force: true }); } catch {}
     try { fs.rmSync(lockFile, { force: true }); } catch {}
     if (!fs.existsSync(lockFile)) return `cannot record the check supervisor in slot ${slot} (${e.message}); the slot was removed, so the check runs without one`;
+    if (held.custody) return `cannot record the check supervisor in slot ${slot} (${e.message}); the slot was kept, so the check runs without it`;
     throw new Error(`cannot record the check supervisor in slot ${slot} (${e.message}) and cannot remove the slot; the check was not started`);
   }
 }

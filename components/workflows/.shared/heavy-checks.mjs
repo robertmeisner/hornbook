@@ -114,15 +114,19 @@ function custodyState(token, env) {
   try { names = fs.readdirSync(root).filter((name) => /^\d+$/.test(name)).sort((a, b) => Number(b) - Number(a)); }
   catch { const result = { at: performance.now(), settled: false, live: [], why: 'process list unreadable' }; custodyCache.set(key, result); return result; }
   const full = !previous?.live?.length;
-  let incomplete = false;
+  let incomplete = false, newZombie = false;
+  const zombies = new Set();
   const candidates = full ? names : previous.live.map(({ pid }) => String(pid));
   const processes = new Map();
   for (const name of candidates) {
     const pid = Number(name);
-    let matches = false, unreadable = false;
-    try { matches = fs.readFileSync(path.join(root, name, 'environ')).toString().split('\0').includes(`${CUSTODY_ENV}=${token}`); }
-    catch (e) { if (e.code === 'ENOENT' || e.code === 'ESRCH') { incomplete = true; continue; } unreadable = true; }
-    if (!matches && !unreadable) continue;
+    let matches = false, unreadable = false, empty = false;
+    try {
+      const environment = fs.readFileSync(path.join(root, name, 'environ')).toString();
+      empty = environment.length === 0;
+      matches = environment.split('\0').includes(`${CUSTODY_ENV}=${token}`);
+    } catch (e) { if (e.code === 'ENOENT' || e.code === 'ESRCH') { incomplete = true; continue; } unreadable = true; }
+    if (!matches && !unreadable && !empty) continue;
     let fields;
     try {
       const stat = fs.readFileSync(path.join(root, name, 'stat'), 'utf8');
@@ -133,6 +137,14 @@ function custodyState(token, env) {
       const result = { at: performance.now(), settled: false, live: [], why: 'process identity unreadable' }; custodyCache.set(key, result); return result;
     }
     const start = Number(fields[19]);
+    // A newly observed zombie may have forked after enumeration; a previously observed one cannot fork again.
+    if (fields[0] === 'Z' || fields[0] === 'X') {
+      const identity = `${pid}:${start}`;
+      zombies.add(identity);
+      if (!previous?.zombies?.has(identity)) { incomplete = true; newZombie = true; }
+      continue;
+    }
+    if (!matches && !unreadable) continue;
     if (!full && !previous.live.some((p) => p.pid === pid && p.start === start)) continue;
     processes.set(pid, { pid, start, parent: Number(fields[1]), matches, unreadable });
   }
@@ -146,8 +158,8 @@ function custodyState(token, env) {
   // If the last known process went away, first take a full scan, not a clean cached scan.
   if (!full && !live.length) { custodyCache.set(key, { at: -Infinity, live: [] }); return custodyState(token, env); }
   const finished = performance.now();
-  const cleanAt = full && !live.length ? (previous?.cleanAt ?? (incomplete ? null : finished)) : null;
-  const result = { at: finished, live, cleanAt, settled: !incomplete && cleanAt !== null && finished - cleanAt >= 100, ...(!live.length && incomplete ? { why: 'process list changed during scan' } : {}) };
+  const cleanAt = full && !live.length && !newZombie ? (previous?.cleanAt ?? (incomplete ? null : finished)) : null;
+  const result = { at: finished, live, zombies, cleanAt, settled: !incomplete && cleanAt !== null && finished - cleanAt >= 100, ...(!live.length && incomplete ? { why: 'process list changed during scan' } : {}) };
   custodyCache.set(key, result);
   return result;
 }
@@ -195,9 +207,8 @@ function writeAtomic(file, meta) {
   }
 }
 
-// Claims one stale slot at a time. The reclaim marker is created exclusively, so two contenders never both remove the
-// same lock; the slot is read again under the marker, and only a lock still confirmed reclaimable is removed.
-function reclaim(file, slot, log, env) {
+// Registration and reclamation use the same marker, so a stale registration cannot replace a new holder.
+export function withSlotGuard(file, action) {
   const marker = `${file}.reclaim`;
   const take = () => {
     try { fs.writeFileSync(marker, JSON.stringify({ pid: process.pid, start: processStart(process.pid), at: new Date().toISOString() }), { flag: 'wx' }); return true; }
@@ -215,16 +226,20 @@ function reclaim(file, slot, log, env) {
     }
     if (!take()) return false;
   }
-  try {
+  try { return action(); }
+  finally { try { fs.rmSync(marker, { force: true }); } catch {} }
+}
+
+// The slot is read again under the marker; only a lock still confirmed reclaimable is removed.
+function reclaim(file, slot, log, env) {
+  return withSlotGuard(file, () => {
     const state = stateOf(file, slot, env);
     if (state.state !== 'reclaimable') return false;
     fs.rmSync(file, { force: true });
     if (state.meta.version === 2) custodyCache.delete(`${env.HB_TEST_PROC_ROOT || '/proc'}:${state.meta.custody}`);
     log(`reclaimed slot ${slot} from ${state.meta.project} (run ${state.meta.run})`);
     return true;
-  } finally {
-    try { fs.rmSync(marker, { force: true }); } catch {}
-  }
+  });
 }
 
 function create(file, slot, me) {
@@ -292,6 +307,7 @@ const identityOf = (meta) => ({ pid: meta.pid, start: meta.start });
 // The holder of one slot, or an idle holder when the limit is off, storage is unusable, or the wait bound ran out.
 function holderFor({ slot, file, meta, waitedMs, waitLimitMs, stopWaitMs, log, env }) {
   let own = { ...meta };
+  let abandoned = false;
   const stillMine = () => {
     if (!file) return null;
     let current;
@@ -311,14 +327,14 @@ function holderFor({ slot, file, meta, waitedMs, waitLimitMs, stopWaitMs, log, e
     get custody() { return own.custody ?? null; },
     env,
     // Records the supervisor's identity before the supervisor starts the check, so a killed gate leaves a slot whose
-    // check tree can still be found and confirmed stopped. A check never runs under a slot that does not name its
-    // supervisor: when the record cannot be written, this run's slot is removed and the check runs without one.
+    // check tree can still be found and confirmed stopped. On failure the check runs without custody, and an
+    // unremovable slot is left untouched for a later contender.
     supervise(identity) {
       if (!file) return true;
       const drop = (why) => {
         if (stillMine()) { try { fs.rmSync(file, { force: true }); } catch {} }
-        if (fs.existsSync(file)) throw new Error(`${why}; the slot could not be removed, so the check was not started`);
-        log(`${why}; the check runs without a slot`);
+        abandoned = fs.existsSync(file);
+        log(`${why}${abandoned ? '; the slot was kept' : ''}; the check runs without a slot`);
         return false;
       };
       if (!Number.isInteger(identity?.pid) || identity.pid <= 0) return drop(`no check supervisor identity to record in slot ${slot}`);
@@ -328,7 +344,7 @@ function holderFor({ slot, file, meta, waitedMs, waitLimitMs, stopWaitMs, log, e
       try { writeAtomic(file, own); return true; }
       catch (e) { return drop(`cannot record the check supervisor in slot ${slot}: ${e.message}`); }
     },
-    releaseSync() { return release(h, stillMine); },
+    releaseSync() { return abandoned ? false : release(h, stillMine); },
     // The same blocking sleep as releaseSync: awaiting a timer here would let the gate's other work run mid-release.
     async release() { return h.releaseSync(); },
   };
@@ -371,14 +387,15 @@ function release(h, stillMine) {
       stopped = treeStopped(supervisor, current, h.env);
     }
     if (!stopped) {
-      let live = [];
+      let live = [], why = '';
       if (current.version === 2) {
         const custody = custodyState(current.custody, h.env);
         live = custody.live.map((p) => p.pid);
+        why = custody.why ? `; ${custody.why}` : '';
         try { if (stillMine()) writeAtomic(h.file, { ...current, released: true }); }
         catch (e) { h.log?.(`slot ${h.slot} could not be marked released: ${e.message}`); }
       }
-      h.log?.(`slot ${h.slot} kept; the check tree of ${current.project} (run ${current.run}) is not confirmed stopped${live.length ? `; live: pid ${live.join(', ')}` : ''}`);
+      h.log?.(`slot ${h.slot} kept; the check tree of ${current.project} (run ${current.run}) is not confirmed stopped${live.length ? `; live: pid ${live.join(', ')}` : ''}${why}`);
       return false;
     }
   }

@@ -2097,7 +2097,7 @@ const commands = {
       const dispositions = first.proposal.findings.map((f) => ({ receipt: f.receipt, finding: f.finding, severity: f.severity, disposition: f.disposition, reason: f.reason, evidence: f.evidence }));
       // Under pumpConfirm alone, the PO or a PO delegate the PO recorded may confirm a task proposal that rejects every finding (hb pump).
       const coordinator = coordinatorFor(model, t, actor.id);
-      const po = !coordinator && model.pumpConfirm === true && subject === 'task' && rejectsAll({ dispositions }) && (roleFor(model, t, 'po', actor.id));
+      const po = !coordinator && model.hb.pumpConfirm === true && subject === 'task' && rejectsAll({ dispositions }) && (roleFor(model, t, 'po', actor.id));
       if (!coordinator && !po) throw new Error(`${actor.id} is not the coordinator (${t.meta.coordinator}) or a delegate; the PO may confirm only a task proposal that rejects every finding, under the setting pumpConfirm`);
       const { problems } = checkProposal(bytes, { run, task: id, subject, taskVersion: t.version, selection: selectionOf(d, subject) });
       if (problems.length) throw new Error(`stale or invalid proposal, nothing recorded: ${problems.join('; ')}`);
@@ -2448,9 +2448,10 @@ const commands = {
         return { message: `Set ${key}${note}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, fastLane: value }, null, 2)}\n`]] };
       }
       if (key === 'pumpConfirm') {
-        // On by default. The commit records even an explicit choice equal to that default.
+        // Off by default. On, hb pump run by a task's PO or PO delegate confirms an adjudication that rejects every
+        // finding and records READY; who switched it is the commit's Hb-Actor.
         if (typeof value !== 'boolean') throw new Error('pumpConfirm needs true or false');
-        if (model.hb.pumpConfirm === value) return null;
+        if ((model.hb.pumpConfirm === true) === value) return null;
         return { message: `Set ${key} to ${value}${note}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, pumpConfirm: value }, null, 2)}\n`]] };
       }
       const current = model.hb.parallel && typeof model.hb.parallel === 'object' && !Array.isArray(model.hb.parallel) ? model.hb.parallel : {};

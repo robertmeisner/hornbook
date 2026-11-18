@@ -7,7 +7,6 @@ import fs from 'node:fs';
 import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
 import { checkProposal } from '../components/backlog/lib/adjudicate.mjs';
-import { pumpCycle } from '../src/pump.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
@@ -214,42 +213,6 @@ function fakeArchon(p, root, run, prop, subject) {
 const err = (r) => r.stderr.toString();
 
 describe('hb run with harness-adjudicate', () => {
-  test('the pump uses the real run check and digest confirmation as a distinct PO on an unset ledger', async () => {
-    const { project: p, root } = fixtures.tasks(1);
-    grill(p, [{ id: 'F1', severity: 'blocker', text: 'a' }]);
-    const id = '11111111-2222-3333-4444-555555555555';
-    const prop = propose(p, 'task', id, () => ({ disposition: 'rejected', reason: 'already addressed', evidence: ['evidence/task.json'] }));
-    assert.equal(prop.res.status, 0, prop.res.stderr);
-    const { hb } = fakeArchon(p, root, id, prop, 'task');
-    const actor = 'human:robert', now = Date.parse('2026-11-11T12:00:00Z');
-    const ended = (run, workflow, age) => ({ id: run, workflow: `harness-${workflow}`, task: 'DH-1', status: 'completed', stale: false, live: false, started: now - age, ended: now - age });
-    const check = (...args) => {
-      const result = hb('--check', id, '--as', actor, '--json', ...args);
-      assert.equal(result.status, 0, err(result));
-      return JSON.parse(result.stdout);
-    };
-    const lines = [];
-    const io = {
-      runs: () => [ended('groom', 'groom', 60000), ended(id, 'adjudicate', 1000)],
-      recorded: () => new Map([['groom', 'passed'], [id, 'passed']]),
-      check: () => check(), confirm: (_id, digest) => check('--digest', digest),
-      brief: () => task(p, ['brief', '--json']),
-      refining: () => task(p, ['list', '--status', 'REFINING', '--json']).tasks,
-      roles: () => { const t = task(p, ['show', 'DH-1', '--json']); return { ...t.meta, version: t.version }; },
-      ready: (taskId, version, channel) => task(p, ['ready', taskId, '--expect-version', version, '--channel', channel], { as: actor }),
-      propose: () => ({ ids: [], free: 0 }), start: () => { throw new Error('unexpected launch'); }, claim: () => {},
-    };
-    await pumpCycle({ actor, builds: 0, grooms: 0, io, memo: { said: new Set(), tried: new Set() }, now, say: (line) => lines.push(line) });
-    assert.ok(lines.some((line) => line.startsWith('confirmed adjudication')), lines.join('\n'));
-    assert.equal(status(p).stage, 'READY');
-    const row = history(p).find((r) => r.type === 'adjudication');
-    const receipt = JSON.parse(blob(p, `origin/hb/backlog:${row.receipt}`));
-    assert.equal(receipt.actor.id, actor);
-    assert.equal(receipt.proposalDigest, prop.digest);
-    assert.equal(receipt.taskVersion, prop.selection.taskVersion);
-    assert.ok(!status(p).ignored.some((r) => r.receipt === row.receipt));
-  });
-
   test('inspection prints the exact bytes and records nothing; only a matching digest from the coordinator confirms', () => {
     const { project: p, root } = fixtures.tasks(1);
     grill(p, [{ id: 'F1', severity: 'blocker', text: 'a' }]);

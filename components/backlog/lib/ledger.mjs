@@ -1,6 +1,5 @@
 // The ledger branch: reads from one commit, writes by compare-and-swap push.
 import { spawnSync } from 'node:child_process';
-import { isUtf8 } from 'node:buffer';
 import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir, forgetFetch, recordFetch } from './cache.mjs';
@@ -170,9 +169,7 @@ export function readLedger(repo, commit, cache) {
   const wanted = [...new Set(entries.filter(([, , type]) => type !== 'tree').map(([, blob]) => blob).filter((b) => !known.has(b) || b === settings))];
   let settingsText;
   if (wanted.length) {
-    const res = spawnGit(['cat-file', '--batch'], { cwd: repo, input: `${wanted.join('\n')}\n`, maxBuffer: 1 << 28, env: callEnv, windowsHide: true });
-    if (res.status !== 0 || !res.stdout) throw new Error('cannot read ledger blobs');
-    const buf = res.stdout;
+    const buf = spawnGit(['cat-file', '--batch'], { cwd: repo, input: `${wanted.join('\n')}\n`, maxBuffer: 1 << 28, env: callEnv, windowsHide: true }).stdout;
     let pos = 0;
     for (const blob of wanted) {
       const nl = buf.indexOf(10, pos);

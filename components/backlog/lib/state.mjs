@@ -169,14 +169,6 @@ export function buildModel(files, order) {
       if (/^tasks\/[^/]+\.md$/.test(name)) taskErrors.push(diagnostic);
     }
   }
-  const hbDocumentReadable = hbReadable;
-  const stored = Object.hasOwn(hb, 'pumpConfirm');
-  if (hbReadable && stored && typeof hb.pumpConfirm !== 'boolean') {
-    errors.push('hb.json: pumpConfirm must be true or false');
-    hbReadable = false;
-  }
-  const pumpConfirm = hbReadable && (!stored || hb.pumpConfirm === true);
-  const pumpConfirmSource = !hbReadable ? 'invalid' : stored ? 'stored' : 'default';
   for (const list of receipts.values()) list.sort((a, b) => a.order - b.order);
   let defaults = {};
   try { defaults = roleDefaults(files); } catch { /* an invalid setting names nobody */ }
@@ -616,7 +608,7 @@ export function countedReceipts(model, id) {
     }
     return cached.get(key);
   };
-  const res = validReceipts(model.receipts.get(id) ?? [], withOwner(model, task), model.receipts.get('*') ?? [], { finished: (r) => classifyRelease(model, id, r), pumpConfirm: model.pumpConfirm === true, ownerAt, handoverSelection: (r) => handoverSelectionHolds(model, r) });
+  const res = validReceipts(model.receipts.get(id) ?? [], withOwner(model, task), model.receipts.get('*') ?? [], { finished: (r) => classifyRelease(model, id, r), pumpConfirm: model.hb?.pumpConfirm === true, ownerAt, handoverSelection: (r) => handoverSelectionHolds(model, r) });
   return { ...res, finished: new Set(res.valid.filter((r) => r.finished).map((r) => r.file)) };
 }
 

@@ -75,8 +75,9 @@ const USAGE = `hb <command> [--project dir] [--help]
     in this order: the clean run worktrees (git worktree remove, never forced), the local hb/ branches that are
     checked out nowhere (not hb/backlog), the workspace folder with its artifacts, logs and state when only empty
     folders are left in its worktrees/, the hb/ branches on origin, the local remote hb init --local-remote made (its folder and the project's origin
-    setting), what --remove-records removes, and the project's entry in hb's list of projects. On any other origin
-    it only prints the git push --delete commands. It then prints what stays: Archon's registration of the project
+    setting), what --remove-records removes, and the project's entry in hb's list of projects. The records sweep can
+    still delete a workspace nested inside the state folder even with a kept worktree. On any other origin it only
+    prints the git push --delete commands. It then prints what stays: Archon's registration of the project
     (delete it in the Archon Web UI), the shared folders under the store, your own hooks, the backlog/ worktree and
     its local hb/backlog branch. --yes is refused inside a workflow run
   doctor [--json]                       report components, drift and blockers

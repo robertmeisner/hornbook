@@ -150,7 +150,7 @@ test('uninstall documentation distinguishes kept records, record removal and wor
     assert.match(text, /`worktrees\/` scan protects only against the separate workspace-removal step/i, `${name} limits the scan's protection`);
     assert.match(text, /records sweep can still delete a workspace nested inside `\.hornbook\/` or legacy `\.harness\/`[^\n]*kept worktree/i, `${name} warns about nested workspaces`);
   }
-  assert.match(help, /records sweep can still delete a workspace nested inside the state folder[^\n]*kept worktree/i);
+  assert.match(help, /records sweep can\s+still delete a workspace nested inside the state folder[^\n]*kept worktree/i);
   assert.match(removing, /shared remote[^\n]*not[^\n]*workspace/i);
   assert.doesNotMatch(removing, /removes only the project's own files and records/);
   for (const part of [/hb clean/, /--remove-records/, /\.hornbook\//, /\.harness\//, /workspace outside (?:that|the) state folder/, /--all --yes/, /project-local run records[^\n]*workspace is kept/, /workspace[^\n]*artifacts and logs/, /records sweep[^\n]*workspace nested inside the state folder[^\n]*kept worktree/i]) assert.match(readme, part);

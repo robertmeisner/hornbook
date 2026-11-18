@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { buildProposal } from '../components/backlog/lib/adjudicate.mjs';
+import { pumpConfirmSetting } from '../components/backlog/lib/state.mjs';
 import { pumpCycle } from '../src/pump.mjs';
 import { git, importCommits, ledgerTip, setup, task, writeJsonFile, tmp } from './backlog-helpers.mjs';
 
@@ -114,6 +115,12 @@ test('pumpConfirm is on when unset and shown so, an authorized set stores a choi
   assert.match(task(project, ['ready', 'DH-1', '--channel', 'chat', '--expect-version', 'b'.repeat(64)], { as: PO, fail: true }), new RegExp(`DH-1 is at version ${version}, not the expected b{64}; nothing recorded`));
   task(project, ['ready', 'DH-1', '--channel', 'chat', '--expect-version', version], { as: PO });
   assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'READY');
+});
+
+test('a model that read no settings is not a default: pumpConfirm stays off', () => {
+  assert.deepEqual(pumpConfirmSetting({}), { value: false, source: 'invalid', problem: 'settings were not read' });
+  assert.deepEqual(pumpConfirmSetting({ hb: {} }), { value: true, source: 'default' });
+  assert.deepEqual(pumpConfirmSetting({ hb: {}, hbError: 'hb.json: unreadable blob' }), { value: false, source: 'invalid', problem: 'hb.json: unreadable blob' });
 });
 
 test('a damaged hb.json or an invalid stored value never turns pumpConfirm on; only a missing file or key is the default', () => {

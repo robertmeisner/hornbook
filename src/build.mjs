@@ -140,8 +140,12 @@ export function estimateFromCosts(text) {
 }
 
 // `hb update <component>` names components only, so it leaves every base at its pin.
-export async function lockProject(dir, { refresh = false, only, write = true, locked = false } = {}) {
-  const manifest = loadManifest(dir, { refresh: refresh && !only?.length, locked });
+export async function lockProject(dir, options = {}) {
+  const { refresh = false, only, locked = false } = options;
+  return lockManifest(dir, loadManifest(dir, { refresh: refresh && !only?.length, locked }), options);
+}
+
+async function lockManifest(dir, manifest, { refresh = false, only, write = true, locked = false } = {}) {
   const file = lockPath(dir);
   const saved = readJson(file, { components: {} });
   const before = saved.components ?? {};
@@ -641,16 +645,7 @@ export async function buildRelease(dir, options = {}) {
   const saved = saveReleaseFiles(dir, own);
   try {
     if (options.bump) { loadManifest(dir); bumpVersion(dir, options.bump); }
-    if (own) {
-      const manifest = readProjectManifest(dir);
-      const id = releaseId(manifest);
-      checkSourcePayload(path.resolve(options.outDir ?? statePath(dir, 'build'), id), id, manifest.version);
-      checkSourcePayload(statePath(dir, 'releases', id), id, manifest.version);
-      prepareSource(dir, manifest.version);
-    }
-    const built = await buildReleasePrepared(dir, options);
-    if (own) checkSourcePayload(built.dir, built.id, readProjectManifest(dir).version);
-    return built;
+    return await buildReleasePrepared(dir, options, own);
   } catch (err) {
     restoreReleaseFiles(dir, saved, err);
     throw err;
@@ -659,8 +654,17 @@ export async function buildRelease(dir, options = {}) {
 
 // Recovery-only layouts (recoverRelease's tries, never a new release): `noCore` is the current layout without claude/hb-core/policy-core.md,
 // as releases built from the settings-file change (2026-11-06) until DH-777 hold it; `legacy` is the older one, which has no core either.
-async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = false, noCore = false, guideSources } = {}) {
-  const { manifest, lock, diff } = await lockProject(dir, { write: !recovery });
+async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = false, noCore = false, guideSources } = {}, own = false) {
+  const resolved = own ? loadManifest(dir) : undefined;
+  if (own) {
+    const id = releaseId(resolved);
+    checkSourcePayload(path.resolve(outDir ?? statePath(dir, 'build'), id), id, resolved.version);
+    checkSourcePayload(statePath(dir, 'releases', id), id, resolved.version);
+    prepareSource(dir, resolved.version);
+  }
+  const { manifest, lock, diff } = resolved
+    ? await lockManifest(dir, resolved, { write: !recovery })
+    : await lockProject(dir, { write: !recovery });
   const limits = resolveLimits(manifest.limits, manifestName(dir));
   const id = releaseId(manifest);
   const out = path.resolve(outDir ?? statePath(dir, 'build'), id);
@@ -854,6 +858,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   }
   if (!recovery) writeFile(statePath(dir, '.gitignore'), HARNESS_GITIGNORE);
   fs.renameSync(tmp, out);
+  if (own) checkSourcePayload(out, id, manifest.version);
   return { id, dir: out, diff, unchanged: false, sessionFallbacks, ...source };
 }
 

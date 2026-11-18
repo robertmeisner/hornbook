@@ -6,7 +6,7 @@ import { exists, readJson, writeJson } from './util.mjs';
 
 // Identify the source layout independently of version records that may be missing or damaged.
 export function sourceCheckout(project) {
-  return ['.git', 'bin/hb.mjs', 'src/build.mjs', 'src/identity.mjs', 'components/policy/policy.md'].every((f) => exists(path.join(project, f)));
+  return ['.git', 'bin/hb.mjs', 'src/build.mjs', 'src/identity.mjs'].every((f) => exists(path.join(project, f)));
 }
 
 export function ownCheckout(project) {
@@ -30,6 +30,16 @@ function guideVersion(file) {
   return { text, version: match[1] };
 }
 
+function versionRecord(file, name) {
+  const data = readJson(file);
+  const object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  if (!object(data) || (name === 'package-lock.json' && Object.hasOwn(data, 'packages') &&
+    (!object(data.packages) || (Object.hasOwn(data.packages, '') && !object(data.packages['']))))) {
+    throw new Error(`${file}: expected an object with object packages and root package when present`);
+  }
+  return data;
+}
+
 export function prepareSource(project, version) {
   const guide = path.join(project, 'docs/guide.md');
   const current = guideVersion(guide);
@@ -37,12 +47,13 @@ export function prepareSource(project, version) {
   for (const name of ['package.json', 'package-lock.json']) {
     const file = path.join(project, name);
     if (!exists(file)) continue;
-    const data = readJson(file);
+    const data = versionRecord(file, name);
     if (data.version === version && (!data.packages?.[''] || data.packages[''].version === version)) continue;
     data.version = version;
     if (data.packages?.['']) data.packages[''].version = version;
     writeJson(file, data);
   }
+  if (!sourceAgrees(project, version)) throw new Error('source version records do not agree after preparation');
 }
 
 export function sourceAgrees(project, version) {
@@ -51,7 +62,7 @@ export function sourceAgrees(project, version) {
     for (const name of ['package.json', 'package-lock.json']) {
       const file = path.join(project, name);
       if (!exists(file)) { if (name === 'package.json') return false; continue; }
-      const data = readJson(file);
+      const data = versionRecord(file, name);
       if (data.version !== version || (data.packages?.[''] && data.packages[''].version !== version)) return false;
     }
     return true;

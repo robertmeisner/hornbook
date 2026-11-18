@@ -114,6 +114,22 @@ test('shared hb refuses each source route with the same target and mode before w
   assert.match(missing.stderr, /source checkout must use its own hb/);
   assert.deepEqual(records(p), before);
   assert.deepEqual(['build', 'releases'].map((dir) => treeHash(path.join(p, '.harness', dir))), payloads);
+  const sharedPolicy = json(p, 'harness.json');
+  sharedPolicy.components.policy.source.path = path.join(root, 'components/policy');
+  writeJson(p, 'harness.json', sharedPolicy);
+  const beforeMissingPolicy = records(p);
+  fs.rmSync(path.join(p, 'components/policy/policy.md'));
+  for (const args of [['build', '--bump', 'patch'], ['upgrade', '--bump', 'patch'], ['upgrade', '--no-activate'], ['apply']]) {
+    const cli = spawnSync(process.execPath, [path.join(root, 'bin/hb.mjs'), ...args, '--project', p], { cwd: tmp, encoding: 'utf8', windowsHide: true });
+    assert.notEqual(cli.status, 0);
+    assert.match(cli.stderr, /source checkout must use its own hb/);
+    assert.ok(cli.stderr.includes(path.join(p, 'bin/hb.mjs')));
+    assert.ok(cli.stderr.includes('--project'));
+    if (args.includes('--no-activate')) assert.ok(cli.stderr.includes('--no-activate'));
+  }
+  assert.deepEqual(records(p), beforeMissingPolicy);
+  assert.equal(read(p, '.harness/active.json'), activeBefore);
+  assert.deepEqual(['build', 'releases'].map((dir) => treeHash(path.join(p, '.harness', dir))), payloads);
 });
 
 test('shared refusal retry preserves parsed options when target is named upgrade', async () => {
@@ -174,7 +190,18 @@ test('same-ID candidates and active payloads with wrong versions are refused wit
   await assert.rejects(upgrade(p, { locked: true, validate: ok }), /inconsistent retained release/);
   await assert.rejects(buildRelease(p), /inconsistent retained release/);
   assert.notEqual(read(p, installed), payload);
+  const manifest = read(p, 'harness.json');
+  const inherited = JSON.parse(manifest); delete inherited.name;
+  writeJson(p, 'base.json', { name: 'hornbook' });
+  writeJson(p, 'harness.json', { ...inherited, extends: './base.json' });
+  const beforeInherited = records(p), corruptInstalled = read(p, installed);
+  await assert.rejects(buildRelease(p), /inconsistent retained release.*hornbook-1\.2\.3/);
+  assert.deepEqual(records(p), beforeInherited);
+  assert.equal(read(p, installed), corruptInstalled);
   put(p, installed, payload);
+  assert.equal((await buildRelease(p)).id, 'hornbook-1.2.3');
+  assert.equal(read(p, installed), payload);
+  put(p, 'harness.json', manifest);
   fs.appendFileSync(path.join(p, 'docs/guide.md'), '\nApplies to builder 1.2.3.\n');
   const before = records(p);
   await assert.rejects(buildRelease(p, { bump: 'patch' }), /exactly one valid Applies to builder line/);
@@ -186,7 +213,27 @@ test('same-ID candidates and active payloads with wrong versions are refused wit
 });
 
 test('no replacement failure restores prior bytes and optional lock absence', async () => {
-  const { p, applyProject } = await fixture();
+  const { p, buildRelease, upgrade, applyProject } = await fixture();
+  const validLock = read(p, 'package-lock.json');
+  const payloads = ['build', 'releases'].map((dir) => treeHash(path.join(p, '.harness', dir)));
+  for (const malformed of [[], null, { version: '1.2.3', packages: null }, { packages: [] }, { packages: { '': [] } }, { packages: { '': null } }]) {
+    writeJson(p, 'package-lock.json', malformed);
+    const before = records(p), oldActive = read(p, '.harness/active.json');
+    await assert.rejects(buildRelease(p, { bump: 'patch' }), /package-lock\.json.*object/);
+    assert.deepEqual(records(p), before);
+    assert.equal(read(p, '.harness/active.json'), oldActive);
+    assert.deepEqual(['build', 'releases'].map((dir) => treeHash(path.join(p, '.harness', dir))), payloads);
+  }
+  writeJson(p, 'package-lock.json', { version: '1.2.3', packages: { '': 0 } });
+  const malformedBefore = records(p);
+  await assert.rejects(upgrade(p, { locked: true, bump: 'patch', validate: ok }), /package-lock\.json.*object/);
+  await assert.rejects(applyProject(p, applyOptions), /package-lock\.json.*object/);
+  assert.deepEqual(records(p), malformedBefore);
+  writeJson(p, 'package-lock.json', { lockfileVersion: 3, packages: {} });
+  assert.equal((await buildRelease(p)).id, 'hornbook-1.2.3');
+  assert.equal(json(p, 'package-lock.json').version, '1.2.3');
+  assert.deepEqual(json(p, 'package-lock.json').packages, {});
+  put(p, 'package-lock.json', validLock);
   const pkg = json(p, 'package.json'); pkg.version = '0.0.1'; writeJson(p, 'package.json', pkg);
   fs.rmSync(path.join(p, 'package-lock.json'));
   const before = records(p), previous = read(p, '.harness/active.json');

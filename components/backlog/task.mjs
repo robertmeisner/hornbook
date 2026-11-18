@@ -14,7 +14,7 @@ import { BRANCH, RECOVERY, assertCheckoutFree, casWrite, checkLastSeen, checkout
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { GRILLS, childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
-import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, delegated, delegationHolds, effectiveRoles, handoverAuthority, holdsRole, roleHolder, deriveTask, directGaps, ended, guardInput, makeActor, matchesResponsibility, ownerOf, ownerWide, rejectsAll, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
+import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, delegated, delegationHolds, effectiveRoles, handoverAuthority, holdsRole, roleHolder, deriveTask, directGaps, ended, guardInput, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines } from './lib/next-step.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from './lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from './lib/recheck.mjs';
@@ -927,12 +927,13 @@ export function briefOf(model) {
     .map(({ task, r }) => ({ run: r.run, task: r.task ?? task, type: r.type, verdict: r.verdict ?? null, head: r.head ?? null }));
 
   const admission = admissionSetting(model);
+  const pumpConfirm = pumpConfirmSetting(model);
   const stagesShown = [...Object.entries(stages).filter(([, n]) => n > 0).map(([s, n]) => `${s} ${n}`), ...(closed ? [`${CLOSED} ${closed}`] : [])];
   const planCount = new Set([...plan.claim, ...plan.parallel, ...plan.refine]).size;
   const planText = `claim ${ids(plan.claim)}; parallel ${ids(plan.parallel)}; refine ${ids(plan.refine)}`;
   const shortLine = (part, entries, count = entries.length) => `${part}: ${count}${count ? ` — ${entries.slice(0, 3).join('; ')}` : ''}`;
   const text = [
-    'backlog', `  ledger ${String(model.commit).slice(0, 12)}`, `  admission: ${admission.value} (${admission.source})`,
+    'backlog', `  ledger ${String(model.commit).slice(0, 12)}`, `  admission: ${admission.value} (${admission.source})`, `  pumpConfirm: ${pumpConfirm.value} (${pumpConfirm.source}${pumpConfirm.problem ? `: ${pumpConfirm.problem}` : ''})`,
     'stages', ...(stagesShown.length ? stagesShown.map((s) => `  ${s}`) : ['  none']),
     ...(direct.length ? [`direct ${direct.length}, delivered outside the workflows: ${direct.join(', ')}`] : []),
     'claims', ...(claims.length ? claims.map((c) => `  ${c.task} ${c.actor.id} since ${c.since}${c.expired ? ' EXPIRED' : ''} last ${c.lastActivity ?? '-'} ${c.branch ?? ''}`) : ['  none']),
@@ -953,8 +954,8 @@ export function briefOf(model) {
     shortLine('claims', claims.map((c) => `${c.task} ${c.actor.id}${c.expired ? ' EXPIRED' : ''}`)),
     shortLine('delegations', delegations.map((d) => `${d.delegate} ${d.scope}`)),
   ].join('\n');
-  return { ledger: model.commit, now: model.now, settings: { admission }, stages, closed, claims, next, plan, ...(mismatches.length && { mismatches }), decisions, delegations, runs, text, short,
-    ...(model.hb.pumpConfirm === true && { pumpConfirm: true }), ...(direct.length && { direct }) };
+  return { ledger: model.commit, now: model.now, settings: { admission, pumpConfirm }, stages, closed, claims, next, plan, ...(mismatches.length && { mismatches }), decisions, delegations, runs, text, short,
+    ...(direct.length && { direct }) };
 }
 
 // --- the next step, for the actor who asks (lib/next-step.mjs holds the table) ---
@@ -2097,7 +2098,7 @@ const commands = {
       const dispositions = first.proposal.findings.map((f) => ({ receipt: f.receipt, finding: f.finding, severity: f.severity, disposition: f.disposition, reason: f.reason, evidence: f.evidence }));
       // Under pumpConfirm alone, the PO or a PO delegate the PO recorded may confirm a task proposal that rejects every finding (hb pump).
       const coordinator = coordinatorFor(model, t, actor.id);
-      const po = !coordinator && model.hb.pumpConfirm === true && subject === 'task' && rejectsAll({ dispositions }) && (roleFor(model, t, 'po', actor.id));
+      const po = !coordinator && pumpConfirmSetting(model).value && subject === 'task' && rejectsAll({ dispositions }) && (roleFor(model, t, 'po', actor.id));
       if (!coordinator && !po) throw new Error(`${actor.id} is not the coordinator (${t.meta.coordinator}) or a delegate; the PO may confirm only a task proposal that rejects every finding, under the setting pumpConfirm`);
       const { problems } = checkProposal(bytes, { run, task: id, subject, taskVersion: t.version, selection: selectionOf(d, subject) });
       if (problems.length) throw new Error(`stale or invalid proposal, nothing recorded: ${problems.join('; ')}`);
@@ -2448,10 +2449,10 @@ const commands = {
         return { message: `Set ${key}${note}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, fastLane: value }, null, 2)}\n`]] };
       }
       if (key === 'pumpConfirm') {
-        // Off by default. On, hb pump run by a task's PO or PO delegate confirms an adjudication that rejects every
-        // finding and records READY; who switched it is the commit's Hb-Actor.
+        // On unless stored false: hb pump run by a task's PO or PO delegate confirms an adjudication that rejects every
+        // finding and records READY; who switched it is the commit's Hb-Actor. A choice equal to the default is still stored.
         if (typeof value !== 'boolean') throw new Error('pumpConfirm needs true or false');
-        if ((model.hb.pumpConfirm === true) === value) return null;
+        if (model.hb.pumpConfirm === value) return null;
         return { message: `Set ${key} to ${value}${note}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, pumpConfirm: value }, null, 2)}\n`]] };
       }
       const current = model.hb.parallel && typeof model.hb.parallel === 'object' && !Array.isArray(model.hb.parallel) ? model.hb.parallel : {};
@@ -3668,8 +3669,10 @@ const HELP = `usage: task.mjs <command> [args]
                                        files that block any overlap; the list REPLACES the defaults (package.json,
                                        package-lock.json, and the settings and pin files under either name) and the command prints the list and the defaults it drops;
                                        who may: as parallel.additive
-  set pumpConfirm true|false           off by default; on, hb pump run by a task's PO confirms an adjudication that
-                                       rejects every finding and records READY (as the first line, or a ledger-wide PO delegate)
+  set pumpConfirm true|false           on when unset: hb pump run by a task's PO or a PO delegate confirms an adjudication that
+                                       rejects every finding and records READY; opt out with hb task set pumpConfirm false;
+                                       who may: as the set line above, or a ledger-wide PO delegate; hb brief shows whether
+                                       the value is defaulted or stored
   set admission declared|auto          auto (the default when unset): hb deliver admits launches below parallel.max, checking again
                                        for integration after VERIFY; declared: every new launch needs a typed --admission; opt out
                                        with hb task set admission declared; who may: as parallel.max

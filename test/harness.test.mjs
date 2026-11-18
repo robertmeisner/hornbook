@@ -815,6 +815,8 @@ test('own release prepares one version and remains current after its inputs are 
   assert.equal(release.builder.version, '1.2.3');
   assert.equal(readJson(path.join(own, 'package.json')).version, '1.2.3');
   assert.equal(readJson(path.join(own, 'package-lock.json')).packages[''].version, '1.2.3');
+  assert.match(fs.readFileSync(path.join(own, 'docs/guide.md'), 'utf8'), /^Applies to builder 1\.2\.3\.$/m);
+  assert.match(fs.readFileSync(path.join(built.dir, 'skills/hb-guide/guide.md'), 'utf8'), /^Applies to builder 1\.2\.3\.$/m);
   assert.match(execFileSync(process.execPath, [path.join(own, 'bin/hb.mjs'), '--version'], { cwd: own, encoding: 'utf8', windowsHide: true }), /^hb 1\.2\.3 /);
   const { importHost } = await import(new URL(`file://${own}/src/host.mjs`));
   const host = importHost(own, release.builder);
@@ -829,11 +831,13 @@ test('own release prepares one version and remains current after its inputs are 
   assert.equal(result.upToDate, true);
   assert.deepEqual(snapshot(own, Object.keys(before)), before);
   fs.appendFileSync(path.join(own, 'docs/guide.md'), '\nA new guide.\n');
+  const guideBeforeFailure = fs.readFileSync(path.join(own, 'docs/guide.md'), 'utf8');
   const failed = await upgrade(own, { locked: true, bump: 'patch', validate: () => ({ ok: false, results: [{ ok: false }] }) });
   assert.equal(failed.activated, false);
   assert.equal(failed.release, 'hornbook-1.2.4');
   assert.equal(readActive(own).release, 'hornbook-1.2.3');
   assert.deepEqual(snapshot(own, Object.keys(before)), before);
+  assert.equal(fs.readFileSync(path.join(own, 'docs/guide.md'), 'utf8'), guideBeforeFailure);
   const candidate = readJson(statePath(own, 'build/hornbook-1.2.4/release.json'));
   assert.equal(candidate.builder.version, '1.2.4');
   const updated = await upgrade(own, { locked: true, bump: 'patch', validate: () => ({ ok: true, results: [] }) });

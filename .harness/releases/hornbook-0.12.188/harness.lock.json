@@ -1,0 +1,212 @@
+{
+  "lockVersion": 1,
+  "name": "hornbook",
+  "fingerprint": "d2c7007162d8fdda3beeb1f3e7ea41eb86ff6c4426e3c2b93d017e3e11da7dc7",
+  "components": {
+    "archon": {
+      "kind": "tool",
+      "source": {
+        "type": "github-release",
+        "repo": "coleam00/Archon",
+        "constraint": "0.14.0"
+      },
+      "version": "0.14.0",
+      "tag": "v0.14.0",
+      "commit": "8def159a6b2c23e832a5283b4131cfffd9af9344",
+      "assets": {
+        "win32-x64": {
+          "name": "archon-windows-x64.exe",
+          "sha256": "aebc48ee8422ce9fbe426af730e17261f058923cd27293b46254d1cf9555744c"
+        },
+        "linux-x64": {
+          "name": "archon-linux-x64",
+          "sha256": "996d9989933bd7214645840723c48a803e781256435a0f0d22eb4fe645985bab"
+        },
+        "darwin-arm64": {
+          "name": "archon-darwin-arm64",
+          "sha256": "784cc0fc070edb046f410d1d5de6b30a925fb40ecf1f70a2de23731048c6d3a4"
+        }
+      },
+      "license": "MIT"
+    },
+    "rtk": {
+      "kind": "tool",
+      "source": {
+        "type": "github-release",
+        "repo": "rtk-ai/rtk",
+        "constraint": "1.1.0"
+      },
+      "version": "1.1.0",
+      "tag": "v1.1.0",
+      "commit": "753a3b0e939f2e4490fc24e3a1984010f40a103c",
+      "assets": {
+        "win32-x64": {
+          "name": "rtk-oss-x86_64-pc-windows-msvc.zip",
+          "sha256": "9b076379be9d86011ca3f3a0264d0be4851da5535453a47f67fa46b4e893fbb2"
+        },
+        "linux-x64": {
+          "name": "rtk-oss-x86_64-unknown-linux-musl.tar.gz",
+          "sha256": "4dec94a64035e08189ae82fd5408fe4ae9ae27a665fc07e3e3ec3c4c2d8e8a3e"
+        },
+        "darwin-arm64": {
+          "name": "rtk-oss-aarch64-apple-darwin.tar.gz",
+          "sha256": "1623590dd8d65374f61589c599c764c08ba9ce993ebe6b601312a89a3c874558"
+        }
+      },
+      "license": "Apache-2.0"
+    },
+    "ponytail": {
+      "kind": "plugin",
+      "source": {
+        "type": "git",
+        "repo": "DietrichGebert/ponytail",
+        "constraint": "5.3.3"
+      },
+      "include": [
+        ".claude-plugin/plugin.json",
+        "LICENSE",
+        "package.json",
+        "hooks/claude-codex-hooks.json",
+        "hooks/ponytail-activate.js",
+        "hooks/ponytail-config.js",
+        "hooks/ponytail-instructions.js",
+        "hooks/ponytail-mode-tracker.js",
+        "hooks/ponytail-runtime.js",
+        "hooks/ponytail-subagent.js",
+        "skills/ponytail",
+        "skills/ponytail-review"
+      ],
+      "version": "5.3.3",
+      "tag": "v5.3.3",
+      "commit": "7801d061243d7b753bad0e0b3c057cd250b11755",
+      "treeSha256": "6726d3df1276b2879010edd05116ad4208f88efd6eac2b3915cd6dc7f7d5e4d9",
+      "license": "MIT"
+    },
+    "egm": {
+      "kind": "plugin",
+      "source": {
+        "type": "git",
+        "repo": "google/elephant-goldfish-model",
+        "constraint": "0.1.1"
+      },
+      "include": [
+        ".claude-plugin/plugin.json",
+        ".claude-plugin/agents",
+        "LICENSE",
+        "agents",
+        "docs/claude.md",
+        "docs/harnesses.md",
+        "resources",
+        "skills"
+      ],
+      "version": "0.1.1",
+      "tag": "v0.1.1",
+      "commit": "dea7761de06ce5b51c177ebb9bba0469f24af5a4",
+      "treeSha256": "967b4dd68830f8e0718ed260f55dfe99b6d4a001d6839a56dfdbdd8626f9f498",
+      "license": "Apache-2.0"
+    },
+    "shunt": {
+      "kind": "plugin",
+      "source": {
+        "type": "git",
+        "repo": "spotify/portal-ai-plugins",
+        "path": "plugins/shunt",
+        "commit": "aa252eb21df5bbf32b0beb45f84a2c03341ccad8"
+      },
+      "include": null,
+      "version": "aa252eb21df5",
+      "tag": null,
+      "commit": "aa252eb21df5bbf32b0beb45f84a2c03341ccad8",
+      "treeSha256": "b7a49b70b74573affebbcd7050f6aadd3f7b18fa014c9a91b04064d36ef0413f",
+      "license": "Apache-2.0"
+    },
+    "core": {
+      "kind": "plugin",
+      "source": {
+        "type": "local",
+        "path": "../../components/core"
+      },
+      "version": "local-1513da6ccadf",
+      "snapshot": "content",
+      "treeSha256": "1513da6ccadfb2291545d728dcfc79f1ae5c15ec014023ce640cbf9d83015033",
+      "license": "project"
+    },
+    "read-guard": {
+      "kind": "plugin",
+      "source": {
+        "type": "local",
+        "path": "../../components/read-guard"
+      },
+      "version": "local-672e9871c072",
+      "snapshot": "content",
+      "treeSha256": "672e9871c072561821954555b00a326320591709af5a50b3849945ec449db6cd",
+      "license": "project"
+    },
+    "shell-guard": {
+      "kind": "plugin",
+      "source": {
+        "type": "local",
+        "path": "../../components/shell-guard"
+      },
+      "version": "local-48ccaefb3070",
+      "snapshot": "content",
+      "treeSha256": "48ccaefb3070d878eb05ef765993885fbc2d97ffbb0867788352886fade79cf4",
+      "license": "project"
+    },
+    "policy": {
+      "kind": "policy",
+      "source": {
+        "type": "local",
+        "path": "../../components/policy"
+      },
+      "version": "local-86bbc2c2a969",
+      "snapshot": "content",
+      "treeSha256": "86bbc2c2a969548fa96cd22b6cf330eae4f9d65a9642eff8eb46901c811518bb",
+      "license": "project"
+    },
+    "backlog": {
+      "kind": "backlog",
+      "source": {
+        "type": "local",
+        "path": "../../components/backlog"
+      },
+      "version": "local-af27aad47f3b",
+      "snapshot": "content",
+      "treeSha256": "af27aad47f3b92c1154006d876d67a41496986da43d6f90cd5f63df659c884e2",
+      "license": "project"
+    },
+    "delivery": {
+      "kind": "plugin",
+      "source": {
+        "type": "local",
+        "path": "../../components/delivery"
+      },
+      "version": "local-524b221aef2b",
+      "snapshot": "content",
+      "treeSha256": "524b221aef2b94327cd8da2783f92aa0347d77cb33ae422c863f79370e6ef5f9",
+      "license": "project"
+    },
+    "workflows": {
+      "kind": "workflows",
+      "source": {
+        "type": "local",
+        "path": "../../components/workflows"
+      },
+      "version": "local-e7d25a419b8c",
+      "snapshot": "content",
+      "treeSha256": "e7d25a419b8c20b2e47e658623b98789338fedaac1f462eed86013830edc812c",
+      "license": "project"
+    },
+    "authoring": {
+      "kind": "skills",
+      "source": {
+        "type": "local",
+        "path": "../../components/authoring"
+      },
+      "version": "local-8ea300eea427",
+      "snapshot": "content",
+      "treeSha256": "8ea300eea427b5ed73f8681e3a8cae2e074c5ce54138c5db3d7aac4c64a1a246",
+      "license": "project"
+    }
+  }
+}

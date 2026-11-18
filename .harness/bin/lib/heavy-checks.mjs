@@ -2,6 +2,7 @@
 // both read this file, so two copies are shipped byte-identical: components/workflows/.shared (gate.mjs) and
 // components/backlog/lib (src/integrate.mjs and its check supervisor). Node built-ins only.
 import fs from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -9,6 +10,7 @@ import path from 'node:path';
 export const STORE = '.dev-harness';
 export const SLOT_DIR = ['locks', 'heavy-checks-v1'];
 export const DEFAULT_HEAVY_CHECKS = 2;
+export const CUSTODY_ENV = 'HB_HEAVY_CUSTODY';
 // A waiter that cannot get a slot reports once and runs without one, so one project can never block another forever.
 export const WAIT_LIMIT_MS = 30 * 60 * 1000;
 export const POLL_MS = 200;
@@ -95,13 +97,86 @@ const ended = (identity) => {
   return Number.isFinite(identity.start) ? identityGone(identity) : !alive(identity.pid);
 };
 
-const complete = (meta, slot) => !!meta && typeof meta === 'object' && !Array.isArray(meta) && meta.version === 1 && meta.slot === slot
+const complete = (meta, slot) => !!meta && typeof meta === 'object' && !Array.isArray(meta) && (meta.version === 1 || (meta.version === 2 && typeof meta.custody === 'string' && /^[a-f0-9]{32}$/.test(meta.custody))) && meta.slot === slot
   && Number.isInteger(meta.pid) && meta.pid > 0 && (meta.start === null || Number.isFinite(meta.start))
   && typeof meta.project === 'string' && meta.project !== '' && typeof meta.run === 'string' && meta.run !== '';
 
+// Cache only counted identities; a full scan is needed again before declaring custody settled.
+const custodyCache = new Map();
+// A full scan that lost a listed process or met a new zombie proves nothing, and under heavy process churn most scans
+// do. While a release is waiting, such a scan is repeated at once, each repeat a whole new scan under the same rules, so
+// the wait is not spent on one attempt per poll. The two clean scans, 100 ms apart, are still needed.
+// shortcut: 8 repeats per poll, upgrade if custody still cannot settle under the machine's real churn.
+const MAX_RESCANS = 8;
+function custodyState(token, env, rescans = 0) {
+  const root = env.HB_TEST_PROC_ROOT || '/proc';
+  const key = `${root}:${token}`;
+  const previous = custodyCache.get(key);
+  if (previous && performance.now() - previous.at < 100) return previous;
+  let result = scanCustody(root, key, token, previous);
+  for (let n = 0; n < rescans && result.interrupted; n++) result = scanCustody(root, key, token, result);
+  return result;
+}
+
+function scanCustody(root, key, token, previous) {
+  let names;
+  // Read newer PIDs first to reduce interrupted scans during process churn.
+  try { names = fs.readdirSync(root).filter((name) => /^\d+$/.test(name)).sort((a, b) => Number(b) - Number(a)); }
+  catch { const result = { at: performance.now(), settled: false, live: [], why: 'process list unreadable' }; custodyCache.set(key, result); return result; }
+  const full = !previous?.live?.length;
+  let incomplete = false, newZombie = false;
+  const zombies = new Set();
+  const candidates = full ? names : previous.live.map(({ pid }) => String(pid));
+  const processes = new Map();
+  for (const name of candidates) {
+    const pid = Number(name);
+    let matches = false, unreadable = false, empty = false;
+    try {
+      const environment = fs.readFileSync(path.join(root, name, 'environ')).toString();
+      empty = environment.length === 0;
+      matches = environment.split('\0').includes(`${CUSTODY_ENV}=${token}`);
+    } catch (e) { if (e.code === 'ENOENT' || e.code === 'ESRCH') { incomplete = true; continue; } unreadable = true; }
+    if (!matches && !unreadable && !empty) continue;
+    let fields;
+    try {
+      const stat = fs.readFileSync(path.join(root, name, 'stat'), 'utf8');
+      fields = stat.slice(stat.lastIndexOf(')') + 2).trim().split(/\s+/);
+      if (fields.length < 20 || !Number.isSafeInteger(Number(fields[19])) || !Number.isInteger(Number(fields[1]))) throw new Error('invalid stat');
+    } catch (e) {
+      if (e.code === 'ENOENT' || e.code === 'ESRCH') { incomplete = true; continue; }
+      const result = { at: performance.now(), settled: false, live: [], why: 'process identity unreadable' }; custodyCache.set(key, result); return result;
+    }
+    const start = Number(fields[19]);
+    // A newly observed zombie may have forked after enumeration; a previously observed one cannot fork again.
+    if (fields[0] === 'Z' || fields[0] === 'X') {
+      const identity = `${pid}:${start}`;
+      zombies.add(identity);
+      if (!previous?.zombies?.has(identity)) { incomplete = true; newZombie = true; }
+      continue;
+    }
+    if (!matches && !unreadable) continue;
+    if (!full && !previous.live.some((p) => p.pid === pid && p.start === start)) continue;
+    processes.set(pid, { pid, start, parent: Number(fields[1]), matches, unreadable });
+  }
+  const counted = new Set([...processes.values()].filter((p) => p.matches).map((p) => p.pid));
+  let changed;
+  do {
+    changed = false;
+    for (const p of processes.values()) if (p.unreadable && !counted.has(p.pid) && counted.has(p.parent)) { counted.add(p.pid); changed = true; }
+  } while (changed);
+  const live = [...counted].sort((a, b) => a - b).map((pid) => ({ pid, start: processes.get(pid).start }));
+  // If the last known process went away, first take a full scan, not a clean cached scan.
+  if (!full && !live.length) return scanCustody(root, key, token, { at: -Infinity, live: [] });
+  const finished = performance.now();
+  const cleanAt = full && !live.length && !newZombie ? (previous?.cleanAt ?? (incomplete ? null : finished)) : null;
+  const result = { at: finished, live, zombies, cleanAt, interrupted: full && incomplete && !live.length, settled: !incomplete && cleanAt !== null && finished - cleanAt >= 100, ...(!live.length && incomplete ? { why: 'process list changed during scan' } : {}) };
+  custodyCache.set(key, result);
+  return result;
+}
+
 // What a slot file says now: free, held, reclaimable (its holder and supervisor are confirmed gone and cleanup has
 // finished), or unverifiable (incomplete metadata or no identity that can prove PID reuse). Only reclaimable is taken.
-function stateOf(file, slot) {
+function stateOf(file, slot, env) {
   let text;
   try {
     text = fs.readFileSync(file, 'utf8');
@@ -115,16 +190,20 @@ function stateOf(file, slot) {
     return { state: 'unverifiable', why: 'incomplete metadata' };
   }
   if (!complete(meta, slot)) return { state: 'unverifiable', why: 'incomplete metadata' };
-  if (meta.start === null) return alive(meta.pid) ? { state: 'held', meta } : { state: 'unverifiable', meta, why: 'no start time to distinguish PID reuse' };
-  if (!identityGone({ pid: meta.pid, start: meta.start })) return { state: 'held', meta };
+  if (!(meta.version === 2 && meta.released === true)) {
+    if (meta.start === null) return alive(meta.pid) ? { state: 'held', meta } : { state: 'unverifiable', meta, why: 'no start time to distinguish PID reuse' };
+    if (!identityGone({ pid: meta.pid, start: meta.start })) return { state: 'held', meta };
+  }
   const supervisor = meta.supervisor;
-  if (supervisor === null || supervisor === undefined) return { state: 'reclaimable', meta };
-  if (!supervisor || !Number.isInteger(supervisor.pid) || supervisor.pid <= 0 || !Number.isFinite(supervisor.start)) {
+  if ((supervisor === null || supervisor === undefined) && meta.version === 1) return { state: 'reclaimable', meta };
+  if (supervisor != null && (!Number.isInteger(supervisor.pid) || supervisor.pid <= 0 || !Number.isFinite(supervisor.start))) {
     return { state: 'unverifiable', meta, why: 'supervisor identity is unverifiable' };
   }
   // The check tree must be stopped before the slot is free again, including after its supervisor was killed.
-  if (!identityGone(supervisor)) return { state: 'held', meta };
-  if (!groupGone(supervisor.pid)) return { state: 'held', meta };
+  const custody = meta.version === 2 ? custodyState(meta.custody, env) : null;
+  if (custody?.why) return { state: 'unverifiable', meta, why: custody.why };
+  const live = custody?.live.map((p) => p.pid);
+  if ((supervisor && (!identityGone(supervisor) || !groupGone(supervisor.pid))) || (custody && !custody.settled)) return { state: 'held', meta, live };
   return { state: 'reclaimable', meta };
 }
 
@@ -138,40 +217,52 @@ function writeAtomic(file, meta) {
   }
 }
 
-// Claims one stale slot at a time. The reclaim marker is created exclusively, so two contenders never both remove the
-// same lock; the slot is read again under the marker, and only a lock still confirmed reclaimable is removed.
-function reclaim(file, slot, log) {
-  const marker = `${file}.reclaim`;
+// Version-2 guards are separate from the legacy reclaim marker, which old readers can remove after a stale read.
+export function withSlotGuard(file, action) {
+  return withGuard(`${file}.custody-reclaim`, action);
+}
+
+function withGuard(marker, action, depth = 0) {
   const take = () => {
     try { fs.writeFileSync(marker, JSON.stringify({ pid: process.pid, start: processStart(process.pid), at: new Date().toISOString() }), { flag: 'wx' }); return true; }
     catch (e) { if (e.code === 'EEXIST') return false; throw e; }
   };
   if (!take()) {
-    // A recoverer that died leaves its marker behind. Remove it only when that process is confirmed gone.
-    try {
-      const previous = JSON.parse(fs.readFileSync(marker, 'utf8'));
-      const identity = previous && Number.isInteger(previous.pid) ? { pid: previous.pid, start: previous.start } : null;
-      if (!identity || identity.start === null || !identityGone(identity)) return false;
-      fs.rmSync(marker, { force: true });
-    } catch {
-      return false;
-    }
-    if (!take()) return false;
+    // shortcut: 16 nested abandoned recovery guards are left for diagnosis, upgrade if this limit is reached.
+    if (depth >= 16) return false;
+    const recovered = withGuard(`${marker}.reclaim`, () => {
+      try {
+        const previous = JSON.parse(fs.readFileSync(marker, 'utf8'));
+        const identity = previous && Number.isInteger(previous.pid) ? { pid: previous.pid, start: previous.start } : null;
+        if (!identity || identity.start === null || !identityGone(identity)) return false;
+        fs.rmSync(marker, { force: true });
+        return take();
+      } catch {
+        return false;
+      }
+    }, depth + 1);
+    if (!recovered) return false;
   }
-  try {
-    const state = stateOf(file, slot);
-    if (state.state !== 'reclaimable') return false;
+  try { return action(); }
+  finally { try { fs.rmSync(marker, { force: true }); } catch {} }
+}
+
+// The slot is read again under the marker; only a lock still confirmed reclaimable is removed.
+function reclaim(file, slot, log, env, version) {
+  const marker = `${file}.${version === 2 ? 'custody-reclaim' : 'reclaim'}`;
+  return withGuard(marker, () => {
+    const state = stateOf(file, slot, env);
+    if (state.state !== 'reclaimable' || state.meta.version !== version) return false;
     fs.rmSync(file, { force: true });
+    if (state.meta.version === 2) custodyCache.delete(`${env.HB_TEST_PROC_ROOT || '/proc'}:${state.meta.custody}`);
     log(`reclaimed slot ${slot} from ${state.meta.project} (run ${state.meta.run})`);
     return true;
-  } finally {
-    try { fs.rmSync(marker, { force: true }); } catch {}
-  }
+  });
 }
 
 function create(file, slot, me) {
   try {
-    fs.writeFileSync(file, JSON.stringify({ version: 1, slot, ...me }), { flag: 'wx' });
+    fs.writeFileSync(file, JSON.stringify({ version: me.custody ? 2 : 1, slot, ...me }), { flag: 'wx' });
     return true;
   } catch (e) {
     if (e.code === 'EEXIST') return false;
@@ -181,23 +272,23 @@ function create(file, slot, me) {
 
 // Finds a free slot, reclaiming stale ones. Several passes let a contender retry a slot another contender took in the
 // same pass.
-function scan(dir, limit, me, log) {
+function scan(dir, limit, me, log, env) {
   for (let pass = 0; pass < 4; pass++) {
     for (let n = 1; n <= limit; n++) {
       const file = path.join(dir, slotName(n));
       if (create(file, n, me)) return { slot: n, file };
-      const state = stateOf(file, n);
-      if (state.state === 'reclaimable' && reclaim(file, n, log) && create(file, n, me)) return { slot: n, file };
+      const state = stateOf(file, n, env);
+      if (state.state === 'reclaimable' && reclaim(file, n, log, env, state.meta.version) && create(file, n, me)) return { slot: n, file };
     }
   }
   return null;
 }
 
-function holdersText(dir, limit) {
+function holdersText(dir, limit, env) {
   const held = [];
   for (let n = 1; n <= limit; n++) {
-    const state = stateOf(path.join(dir, slotName(n)), n);
-    if (state.state === 'held' && state.meta) held.push(`${state.meta.project} (run ${state.meta.run})`);
+    const state = stateOf(path.join(dir, slotName(n)), n, env);
+    if (state.state === 'held' && state.meta) held.push(`${state.meta.project} (run ${state.meta.run}${state.live?.length ? `; custody held by pid ${state.live.join(', ')}` : ''})`);
     else if (state.state === 'unverifiable') held.push(`slot ${n} (unverifiable: ${state.why})`);
   }
   return held.length ? `held by ${held.join(', ')}` : 'another contender holds the open slot';
@@ -232,14 +323,15 @@ function settingsOf(options) {
 const identityOf = (meta) => ({ pid: meta.pid, start: meta.start });
 
 // The holder of one slot, or an idle holder when the limit is off, storage is unusable, or the wait bound ran out.
-function holderFor({ slot, file, meta, waitedMs, waitLimitMs, stopWaitMs, log }) {
+function holderFor({ slot, file, meta, waitedMs, waitLimitMs, stopWaitMs, log, env }) {
   let own = { ...meta };
+  let abandoned = false;
   const stillMine = () => {
     if (!file) return null;
     let current;
     try { current = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
     if (!complete(current, slot)) return null;
-    return current.pid === own.pid && current.start === own.start ? current : null;
+    return current.pid === own.pid && current.start === own.start && current.custody === own.custody ? current : null;
   };
   const h = {
     slot,
@@ -250,14 +342,17 @@ function holderFor({ slot, file, meta, waitedMs, waitLimitMs, stopWaitMs, log })
     fallback: slot === null,
     get pid() { return own.pid; },
     get start() { return own.start; },
+    get custody() { return own.custody ?? null; },
+    env,
     // Records the supervisor's identity before the supervisor starts the check, so a killed gate leaves a slot whose
-    // check tree can still be found and confirmed stopped. A check never runs under a slot that does not name its
-    // supervisor: when the record cannot be written, this run's slot is removed and the check runs without one.
+    // check tree can still be found and confirmed stopped. On failure the check runs without custody, and an
+    // unremovable slot is left untouched for a later contender.
     supervise(identity) {
       if (!file) return true;
       const drop = (why) => {
         if (stillMine()) { try { fs.rmSync(file, { force: true }); } catch {} }
-        log(`${why}; the check runs without a slot`);
+        abandoned = fs.existsSync(file);
+        log(`${why}${abandoned ? '; the slot was kept' : ''}; the check runs without a slot`);
         return false;
       };
       if (!Number.isInteger(identity?.pid) || identity.pid <= 0) return drop(`no check supervisor identity to record in slot ${slot}`);
@@ -267,7 +362,7 @@ function holderFor({ slot, file, meta, waitedMs, waitLimitMs, stopWaitMs, log })
       try { writeAtomic(file, own); return true; }
       catch (e) { return drop(`cannot record the check supervisor in slot ${slot}: ${e.message}`); }
     },
-    releaseSync() { return release(h, stillMine); },
+    releaseSync() { return abandoned ? false : release(h, stillMine); },
     // The same blocking sleep as releaseSync: awaiting a timer here would let the gate's other work run mid-release.
     async release() { return h.releaseSync(); },
   };
@@ -276,7 +371,7 @@ function holderFor({ slot, file, meta, waitedMs, waitLimitMs, stopWaitMs, log })
 
 function idleHolder(waitedMs, fallback, log) {
   return {
-    slot: null, file: null, waitedMs, fallback,
+    slot: null, file: null, custody: null, waitedMs, fallback,
     supervise: () => true,
     releaseSync: () => true,
     release: async () => true,
@@ -285,10 +380,9 @@ function idleHolder(waitedMs, fallback, log) {
 
 // True once this run's supervisor and its process group are both confirmed gone. The wait is bounded: an unconfirmed
 // tree keeps the slot rather than freeing it while a check may still run.
-function treeStopped(supervisor) {
-  if (!supervisor) return true;
-  if (!ended(supervisor)) return false;
-  return groupGone(supervisor.pid);
+function treeStopped(supervisor, current, env, rescans) {
+  if (supervisor && (!ended(supervisor) || !groupGone(supervisor.pid))) return false;
+  return current.version !== 2 || custodyState(current.custody, env, rescans).settled;
 }
 
 const sleepSync = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
@@ -303,20 +397,29 @@ function release(h, stillMine) {
     return false;
   }
   const supervisor = current.supervisor ?? null;
-  if (supervisor) {
+  if (supervisor || current.version === 2) {
     const deadline = performance.now() + h.stopWaitMs;
-    let stopped = treeStopped(supervisor);
+    let stopped = treeStopped(supervisor, current, h.env);
     while (!stopped && performance.now() < deadline) {
       sleepSync(Math.min(POLL_MS, Math.max(deadline - performance.now(), 1)));
-      stopped = treeStopped(supervisor);
+      stopped = treeStopped(supervisor, current, h.env, MAX_RESCANS);
     }
     if (!stopped) {
-      h.log?.(`slot ${h.slot} kept; the check tree of ${current.project} (run ${current.run}) is not confirmed stopped`);
+      let live = [], why = '';
+      if (current.version === 2) {
+        const custody = custodyState(current.custody, h.env);
+        live = custody.live.map((p) => p.pid);
+        why = custody.why ? `; ${custody.why}` : '';
+        try { if (stillMine()) writeAtomic(h.file, { ...current, released: true }); }
+        catch (e) { h.log?.(`slot ${h.slot} could not be marked released: ${e.message}`); }
+      }
+      h.log?.(`slot ${h.slot} kept; the check tree of ${current.project} (run ${current.run}) is not confirmed stopped${live.length ? `; live: pid ${live.join(', ')}` : ''}${why}`);
       return false;
     }
   }
   if (!stillMine()) return false;
   fs.rmSync(h.file, { force: true });
+  if (current.version === 2) custodyCache.delete(`${h.env.HB_TEST_PROC_ROOT || '/proc'}:${current.custody}`);
   return true;
 }
 
@@ -328,6 +431,7 @@ function myIdentity(options) {
     project: String(options.project ?? process.cwd()),
     run: String(options.run ?? 'unknown'),
     at: new Date().toISOString(),
+    ...(process.platform === 'linux' ? { custody: randomBytes(16).toString('hex') } : {}),
   };
 }
 
@@ -354,7 +458,7 @@ export async function acquireHeavyCheck(options = {}) {
   for (;;) {
     let got;
     try {
-      got = scan(dir, settings.limit, me, log);
+      got = scan(dir, settings.limit, me, log, context.env);
     } catch (e) {
       log(`cannot use coordination storage ${dir}: ${e.message}; running without a slot`);
       return idleHolder(Math.round(performance.now() - started), true, log);
@@ -362,10 +466,10 @@ export async function acquireHeavyCheck(options = {}) {
     const waited = Math.round(performance.now() - started);
     if (got) {
       if (announced) log(`slot ${got.slot} admitted after ${seconds(waited)} s`);
-      return holderFor({ ...got, meta: me, waitedMs: waited, waitLimitMs, stopWaitMs, log });
+      return holderFor({ ...got, meta: me, waitedMs: waited, waitLimitMs, stopWaitMs, log, env: context.env });
     }
     if (!announced) {
-      log(`waiting for a slot; ${holdersText(dir, settings.limit)}; without one after ${span(waitLimitMs)}`);
+      log(`waiting for a slot; ${holdersText(dir, settings.limit, context.env)}; without one after ${span(waitLimitMs)}`);
       announced = true;
     }
     if (waited >= waitLimitMs) {
@@ -388,7 +492,7 @@ export function acquireHeavyCheckSync(options = {}) {
   for (;;) {
     let got;
     try {
-      got = scan(dir, settings.limit, me, log);
+      got = scan(dir, settings.limit, me, log, context.env);
     } catch (e) {
       log(`cannot use coordination storage ${dir}: ${e.message}; running without a slot`);
       return idleHolder(Math.round(performance.now() - started), true, log);
@@ -396,10 +500,10 @@ export function acquireHeavyCheckSync(options = {}) {
     const waited = Math.round(performance.now() - started);
     if (got) {
       if (announced) log(`slot ${got.slot} admitted after ${seconds(waited)} s`);
-      return holderFor({ ...got, meta: me, waitedMs: waited, waitLimitMs, stopWaitMs, log });
+      return holderFor({ ...got, meta: me, waitedMs: waited, waitLimitMs, stopWaitMs, log, env: context.env });
     }
     if (!announced) {
-      log(`waiting for a slot; ${holdersText(dir, settings.limit)}; without one after ${span(waitLimitMs)}`);
+      log(`waiting for a slot; ${holdersText(dir, settings.limit, context.env)}; without one after ${span(waitLimitMs)}`);
       announced = true;
     }
     if (waited >= waitLimitMs) {

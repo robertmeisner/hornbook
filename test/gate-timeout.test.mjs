@@ -155,7 +155,7 @@ describe('a check past its limit is ended and recorded as failed', () => {
     const began = performance.now();
     let r;
     try {
-      r = spawnSync(process.execPath, [GATE, 'checks', out, ...step], { cwd: repo, env: { ...process.env, HB_TEST_CHECK_READY: dir }, stdio: ['ignore', ...fds], windowsHide: true, timeout: GATE_MS });
+      r = spawnSync(process.execPath, [GATE, 'checks', out, ...step], { cwd: repo, env: { ...process.env, HB_TEST_CHECK_READY: dir, HB_HEAVY_CHECKS: '0' }, stdio: ['ignore', ...fds], windowsHide: true, timeout: GATE_MS });
     } finally {
       for (const fd of fds) fs.closeSync(fd);
     }

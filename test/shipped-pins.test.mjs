@@ -487,11 +487,14 @@ test('the guide, the README and AGENTS.md describe exact pins, the upgrade order
     assert.ok(found >= 0, `guide upgrade order is missing ${line}`);
     at += found + 1;
   }
-  const commands = ['hb build --bump patch', 'hb install .harness/build/<release> --no-activate', 'hb activate <release>', 'hb sync', 'hb doctor', 'hb validate .harness/build/<release>'];
+  const commands = ['node bin/hb.mjs build --bump patch', 'node bin/hb.mjs install .harness/build/<release> --no-activate', 'node bin/hb.mjs activate <release>', 'node bin/hb.mjs sync', 'node bin/hb.mjs doctor', 'node bin/hb.mjs validate .harness/build/<release>'];
   let pos = guide.indexOf('Upgrading one outside component on purpose');
+  assert.ok(pos >= 0, 'guide tool upgrade section is missing');
+  const end = guide.indexOf('\n4. **Run the project', pos);
+  assert.ok(end > pos, 'guide tool upgrade section has no end');
   for (const c of commands) {
     const found = guide.indexOf(c, pos);
-    assert.ok(found > pos, `guide tool order is missing ${c} after the previous step`);
+    assert.ok(found > pos && found < end, `guide tool order is missing ${c} after the previous step`);
     pos = found + 1;
   }
   assert.match(guide, /Why `hb sync` and not `hb tools`/);

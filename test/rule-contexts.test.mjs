@@ -116,6 +116,23 @@ test('AC 2: in a fixture shaped like harness-task the policy cell is advisory al
   assert.deepEqual([gap.state, gap.without], ['partial', ['harness-task.b', 'harness-task.c', 'harness-task.d']]);
 });
 
+// DH-936: a YAML comment line of a node never carries the policy, but a `#` line in a block scalar's content is prompt text.
+test('policy in steps: a YAML comment that names .shared/policy.md does not count, a # line inside a prompt block scalar does', () => {
+  const NAMES = '.archon/workflows/harness/.shared/policy.md';
+  const state = (...nodes) => row('policy', { workflows: { demo: file(nodes) } }).claudeStep.state;
+  // AC 1: at the node's key indent (no systemPrompt: key before it, whose lines the policy test skips anyway), and inside loop: before prompt: |.
+  assert.equal(state(loop('a', [`# follow ${NAMES}`])), 'absent');
+  assert.equal(state(`  - id: a\n    loop:\n      max_iterations: 3\n      # follow ${NAMES}\n      prompt: |\n        do it\n`), 'absent');
+  // After the block scalar's content ends, a comment is a comment again.
+  assert.equal(state(`${loop('a')}    # follow ${NAMES}\n`), 'absent');
+  // AC 2: a `#` line inside the content is prompt text, also after a blank line and under a header with a trailing comment.
+  assert.equal(state(loop('a', [], `# follow ${NAMES}`)), 'advisory');
+  assert.equal(state(loop('a', [], `do it\n\n        # follow ${NAMES}`)), 'advisory');
+  assert.equal(state(`  - id: a\n    loop:\n      prompt: | # note\n        # follow ${NAMES}\n`), 'advisory');
+  // A #hb-claude line is a Claude-only key that parseNodes reads, not a comment.
+  assert.equal(state(loop('a', [`#hb-claude systemPrompt: "follow ${NAMES}"`])), 'advisory');
+});
+
 test('Ponytail in steps: the inlined rules heading in a prompt counts, a mention or a systemPrompt does not, and a resumed node holds them', () => {
   const task = file([
     loop('implement', [], '# Ponytail'),
@@ -384,6 +401,22 @@ test('a project with no Codex provider keeps its policy row and gets no codex: t
   const dir = scratch();
   writeJson(path.join(dir, '.harness/releases/fixture-1.0.0/release.json'), { ...doctorRelease(), archon: { provider: 'claude', providers: ['claude'], models: {} } });
   assert.equal(policyRow(report(dir)), 'claude: session hook');
+});
+
+// DH-936: releaseProviders keeps a listed provider unless it is the default one and no mapped step uses it. The release is
+// written directly: a build lists its default and mapped providers, so these shapes come from a release without that list.
+test('a listed Codex that is not the default provider counts although every mapped step uses Claude: the codex: part and the Codex steps appear', () => {
+  const dir = scratch({ ...doctorRelease(), archon: { provider: 'claude', providers: ['claude', 'codex'], models: { 'harness-task': { implement: pick('claude') } } } });
+  const r = report(dir, { onPath: (b) => b !== 'codex' });
+  assert.equal(policyRow(r), 'claude: session hook, codex: config block');
+  assert.deepEqual(r.nextSteps.map((i) => i.id).filter((id) => id.startsWith('codex-')), ['codex-cli']);
+});
+
+test('a Codex that is only the default provider does not count while every mapped step uses Claude: no codex: part and no Codex step', () => {
+  const dir = scratch({ ...doctorRelease(), archon: { provider: 'codex', providers: ['codex', 'claude'], models: { 'harness-task': { implement: pick('claude') } } } });
+  const r = report(dir, { onPath: (b) => b !== 'codex', codexTrusted: () => false });
+  assert.equal(policyRow(r), 'claude: session hook');
+  assert.deepEqual(r.nextSteps.map((i) => i.id).filter((id) => id.startsWith('codex-')), []);
 });
 
 test('AC 1: with the Codex trust unknown, the policy row and cell say so, no codex-trust step is raised, and the step is raised when trust is known to be missing', () => {

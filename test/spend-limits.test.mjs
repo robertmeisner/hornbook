@@ -12,7 +12,7 @@ import { buildBatch, checkRun, checkSpend, renderedSteps, runWorkflow, todaySpen
 import { buildRelease, builderIdentity, capSteps } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { printDoctor } from '../src/doctor.mjs';
-import { DEFAULT_LIMITS, LIMITS_FILE, ON_BRANCH, capStop, dayRefusal, daySpend, overLimit, resolveLimits, runSpend, spendLine, spendStop, stopNext, stopNotice } from '../src/limits.mjs';
+import { DEFAULT_LIMITS, LIMITS_FILE, ON_BRANCH, capStop, dayRefusal, daySpend, overLimit, resolveLimits, runSpend, spendGapLine, spendLine, spendStop, stopNext, stopNotice } from '../src/limits.mjs';
 import { parseNodes } from '../src/models.mjs';
 import { install } from '../src/project.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
@@ -402,7 +402,12 @@ describe('builds beside runs', { concurrency: true }, () => {
         const steps = renderedSteps(text(codex, w));
         assert.ok(ai.length > 0 && steps.every((x) => x.provider === 'codex' && !x.capped), `${w} on codex`);
         assert.deepEqual(steps.map((x) => x.node), ai, `${w} on codex lists every AI step`);
+        // The line names a step once: the -r<n> rounds and the -fresh twins of a node stand for their source step.
+        const line = spendGapLine(steps, DEFAULT_LIMITS);
+        const named = line.slice(line.indexOf('step ') + 5, line.indexOf(';')).split(', ');
+        assert.ok(named.length > 0 && named.every((n) => !/-fresh|-r\d/.test(n)) && new Set(named).size === named.length, `${w} on codex names each step once: ${named}`);
       }
+      assert.ok(renderedSteps(text(codex, 'harness-groom')).some((x) => /-fresh/.test(x.node)), 'harness-groom has fresh twins on codex');
 
       const archon = path.join(process.env.HB_TEST_REAL_HOME, '.dev-harness/tools/archon', repoArchon.version, repoArchon.assets[plat]?.name ?? '');
       if (!fs.existsSync(archon)) { t.skip(`the pinned Archon is not installed at ${archon}`); return; }

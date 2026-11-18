@@ -85,7 +85,7 @@ function localPlan(project) {
   });
   const removed = new Set(items.filter((w) => !w.keep).map((w) => w.path));
   const held = new Map(all.filter((w) => w.branch && !removed.has(w.path)).map((w) => [w.branch, w.path]));
-  const heads = git(project, 'for-each-ref', '--format=%(refname:strip=2)%09%(objectname)', 'refs/heads/hb');
+  const heads = git(project, 'for-each-ref', '--format=%(refname:strip=2)%09%(objectname)', 'refs/heads/hb/');
   if (!heads.ok) throw new Error(`cannot read the local hb/ branches: ${tail(heads)}; nothing was changed`);
   const branches = heads.stdout.split('\n').filter(Boolean).map((l) => l.split('\t')).map(([name, sha]) => ({ name, sha, unique: unique(project, sha, name), keep: keepBranch(name, held) }));
   const listed = new Set(all.slice(1).map((w) => real(w.path)));

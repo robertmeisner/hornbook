@@ -124,3 +124,26 @@ test('implementation, review and repair follow the outcome and real boundaries',
     assert.doesNotMatch(text, /exclusive file outside this task's own claim/);
   }
 });
+
+// DH-976: the review prompt's resolved rule is the recorder's rule (repairsFrom, DH-883): the ancestor proof for every source
+// head, and for a dropped lane candidate also a proper descendant of the merge's second parent that origin's task branch holds.
+test('the review prompt marks a finding resolved by the recorder rule: the ancestor proof, and for a dropped lane candidate its second parent', () => {
+  const review = section(fs.readFileSync(YAML, 'utf8').replace(/\r\n/g, '\n'), '        - id: review\n', '        - id: save-review');
+  const ancestor = [
+    'accepted-repair notes of $ARTIFACTS_DIR/run-input.json',
+    "the `head` of that round's review in $ARTIFACTS_DIR/reviews/",
+    'Mark a finding resolved only when git proves it: `git merge-base --is-ancestor <source head> HEAD` succeeds and the source head is not equal to HEAD',
+    'For every other source head, including a merge that origin\'s task or integration branch contains, only the ancestor rule applies',
+  ];
+  const dropped = [
+    'a dropped lane candidate: a source head that is a merge with exactly two parents',
+    'neither `origin/hb/task/<task id>` nor `origin/<integration>` contains',
+    'although it is not an ancestor of HEAD',
+    "when HEAD differs from the merge's second parent (`<source head>^2`)",
+    '`origin/hb/task/<task id>` exists and contains that second parent',
+    'HEAD descends from it (`git merge-base --is-ancestor <source head>^2 HEAD`)',
+    'HEAD is a proper descendant of the reviewed head the merge held',
+  ];
+  for (const phrase of [...ancestor, ...dropped]) assert.ok(review.includes(phrase), `the review prompt holds "${phrase}"`);
+  assert.ok(!review.includes('A resolved result requires a newer descendant of the source head'), 'the stricter one-rule sentence is gone');
+});

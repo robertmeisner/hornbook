@@ -760,20 +760,42 @@ async function cleanupCustody(fixture) {
 
 const linuxCustody = { skip: process.platform !== 'linux' && 'Linux custody' };
 
+function startCustodyGate(p, env) {
+  const record = path.join(p.dir, 'gate-pid.json');
+  const wrapper = path.join(p.dir, 'gate-wrapper.mjs');
+  fs.writeFileSync(wrapper, `import fs from 'node:fs'; import { pathToFileURL } from 'node:url';
+const stat = fs.readFileSync('/proc/self/stat', 'utf8').split(') ').pop().split(' ');
+fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify({pid: process.pid, start: stat[19]}));
+const [gate, ...args] = process.argv.slice(2); process.argv = [process.argv[0], gate, ...args]; await import(pathToFileURL(gate));`);
+  const child = spawn(process.execPath, [wrapper, ...gateArgs(p.out)], { cwd: p.repo, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  let stdout = '', stderr = '';
+  child.stdout.on('data', (data) => { stdout += data; });
+  child.stderr.on('data', (data) => { stderr += data; });
+  const done = new Promise((resolve) => child.on('exit', (status, signal) => resolve({ status, signal, stdout, stderr })));
+  return { child, done, record, output: () => ({ stdout, stderr }) };
+}
+
+async function cleanupRecordedChild(child, record) {
+  try {
+    const identity = JSON.parse(fs.readFileSync(record, 'utf8'));
+    if (identity.pid === child.pid) await endRecordedPid(identity.pid, identity.start, { graceMs: 100 });
+  } catch (e) { if (e.code !== 'ENOENT') throw e; }
+}
+
 test('detached custody retains a slot for other gates and is reclaimed by the next check', linuxCustody, async () => {
   const home = heavyHome('custody-gate');
   const a = gateProject('custody-a'), b = gateProject('custody-b');
   const fixture = custodyFixture(a);
   a.write('checks.json', { leaves: fixture.command, next: `"${process.execPath}" -e 0` });
   b.write('checks.json', { quick: `"${process.execPath}" -e 0` });
-  const ga = startGate(a.repo, a.out, heavyEnv(home, 'custody-a', { HB_HEAVY_CUSTODY: 'outer-marker', HB_TEST_HEAVY_CHECK_STOP_WAIT_MS: '1500', HB_TEST_HEAVY_CHECK_WAIT_MS: '30000' }));
+  const ga = startCustodyGate(a, heavyEnv(home, 'custody-a', { HB_HEAVY_CUSTODY: 'outer-marker', HB_TEST_HEAVY_CHECK_STOP_WAIT_MS: '1500', HB_TEST_HEAVY_CHECK_WAIT_MS: '30000' }));
   let gb;
   try {
     const leaf = await waitFor(() => { try { return JSON.parse(fs.readFileSync(fixture.ready)); } catch { return null; } }, 'detached leaf');
     await waitFor(() => ga.output().stderr.includes(`live: pid ${leaf.pid}`) && ga.output().stderr.includes('waiting for a slot'), 'kept slot and next check wait');
     assert.match(leaf.custody, /^[0-9a-f]{32}$/);
     assert.equal(JSON.parse(fs.readFileSync(path.join(lockDir(home), slotName(1)))).custody, leaf.custody);
-    gb = startGate(b.repo, b.out, heavyEnv(home, 'custody-b', { HB_TEST_HEAVY_CHECK_WAIT_MS: '1000' }));
+    gb = startCustodyGate(b, heavyEnv(home, 'custody-b', { HB_TEST_HEAVY_CHECK_WAIT_MS: '1000' }));
     const rb = await gb.done;
     assert.equal(rb.status, 0, rb.stderr);
     assert.match(rb.stderr, new RegExp(`custody held by pid ${leaf.pid}`));
@@ -785,7 +807,7 @@ test('detached custody retains a slot for other gates and is reclaimed by the ne
     assert.equal(ra.status, 0, ra.stderr);
     assert.match(ra.stderr, /reclaimed slot 1/);
     assert.deepEqual(fs.readdirSync(lockDir(home)), []);
-  } finally { await cleanupCustody(fixture); if (gb) stop(gb.child); stop(ga.child); }
+  } finally { await cleanupCustody(fixture); if (gb) await cleanupRecordedChild(gb.child, gb.record); await cleanupRecordedChild(ga.child, ga.record); }
 });
 
 test('a killed gate cannot surrender the slot beside its detached descendant', linuxCustody, async () => {
@@ -794,9 +816,12 @@ test('a killed gate cannot surrender the slot beside its detached descendant', l
   const fixture = custodyFixture(a, true);
   a.write('checks.json', { leaves: fixture.command });
   b.write('checks.json', { quick: `"${process.execPath}" -e 0` });
-  const ga = startGate(a.repo, a.out, heavyEnv(home, 'killed'));
+  const ga = startCustodyGate(a, heavyEnv(home, 'killed'));
   try {
     const leaf = await waitFor(() => { try { return JSON.parse(fs.readFileSync(fixture.ready)); } catch { return null; } }, 'detached leaf');
+    const identity = JSON.parse(fs.readFileSync(ga.record, 'utf8'));
+    assert.equal(identity.pid, ga.child.pid);
+    assert.equal(startTimeOf(identity.pid), identity.start);
     ga.child.kill('SIGKILL');
     assert.equal((await ga.done).signal, 'SIGKILL');
     const rb = runGate(b.repo, b.out, heavyEnv(home, 'contender', { HB_TEST_HEAVY_CHECK_WAIT_MS: '1200' }));
@@ -810,7 +835,7 @@ test('a killed gate cannot surrender the slot beside its detached descendant', l
     assert.equal(rc.status, 0, rc.stderr);
     assert.match(rc.stderr, /reclaimed slot 1/);
     assert.deepEqual(fs.readdirSync(lockDir(home)), []);
-  } finally { await cleanupCustody(fixture); stop(ga.child); }
+  } finally { await cleanupCustody(fixture); await cleanupRecordedChild(ga.child, ga.record); }
 });
 
 test('host check retains custody for a detached descendant against a real gate', linuxCustody, async () => {
@@ -818,7 +843,11 @@ test('host check retains custody for a detached descendant against a real gate',
   const a = gateProject('custody-host-a'), b = gateProject('custody-host-b');
   const fixture = custodyFixture(a);
   const host = path.join(a.dir, 'host.mjs');
-  fs.writeFileSync(host, `import { runHostCheck } from ${JSON.stringify(path.join(root, 'src/integrate.mjs'))};
+  const record = path.join(a.dir, 'host-pid.json');
+  fs.writeFileSync(host, `import fs from 'node:fs';
+import { runHostCheck } from ${JSON.stringify(path.join(root, 'src/integrate.mjs'))};
+const stat = fs.readFileSync('/proc/self/stat', 'utf8').split(') ').pop().split(' ');
+fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify({pid: process.pid, start: stat[19]}));
 const r = runHostCheck(${JSON.stringify(fixture.command)}, {cwd: ${JSON.stringify(a.repo)}, project: ${JSON.stringify(a.repo)}, run: 'host', env: process.env});
 process.exitCode = r.exitCode;`);
   b.write('checks.json', { quick: `"${process.execPath}" -e 0` });
@@ -834,7 +863,7 @@ process.exitCode = r.exitCode;`);
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stderr, new RegExp(`custody held by pid ${leaf.pid}`));
     assert.doesNotMatch(r.stderr, /reclaimed slot 1/);
-  } finally { await cleanupCustody(fixture); stop(child); }
+  } finally { await cleanupCustody(fixture); await cleanupRecordedChild(child, record); }
 });
 
 test('version-1 readers and an unreadable process list retain version-2 custody', linuxCustody, async () => {

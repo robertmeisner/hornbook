@@ -190,11 +190,12 @@ async function superviseCheck(command) {
       try { process.send({ status: code ?? 1, ...(spawnError && { spawnError }) }, stop); } catch { stop(); }
     } else stop();
   };
-  const begin = () => {
+  const begin = (custody) => {
     if (started || finishing) return;
     started = true;
     child = spawn(Array.isArray(command) ? command[0] : command, Array.isArray(command) ? command.slice(1) : [], {
       shell: !Array.isArray(command), stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true,
+      env: custody ? { ...process.env, [CUSTODY_ENV]: custody } : process.env,
     });
     // A check that could not be started is reported as such, not as a check that ran and exited 1.
     child.on('error', (e) => finish(1, typeof e.code === 'string' ? e.code : 'error'));
@@ -202,7 +203,7 @@ async function superviseCheck(command) {
   };
   process.on('disconnect', () => finish(1));
   for (const signal of STOP_SIGNALS) process.on(signal, () => finish(128 + os.constants.signals[signal]));
-  process.on('message', (message) => { if (message?.start === true) begin(); });
+  process.on('message', (message) => { if (message?.start === true) begin(message.custody); });
   if (!process.connected) return finish(1);
   try { process.send({ ready: true, pid: process.pid }); } catch { finish(1); }
 }
@@ -214,8 +215,7 @@ async function superviseCheck(command) {
 function runCheck(name, command, env, seconds, options = {}) {
   if (process.platform === 'linux' && options.slot) {
     env = { ...env };
-    if (options.slot.custody) env[CUSTODY_ENV] = options.slot.custody;
-    else delete env[CUSTODY_ENV];
+    delete env[CUSTODY_ENV];
   }
   // Test seam (DH-224): with HB_TEST_CHECK_READY naming a folder, the limit starts once the check has written
   // <folder>/<name>.ready, so a check that is still starting under load is not ended before it has recorded itself.
@@ -288,10 +288,12 @@ function runCheck(name, command, env, seconds, options = {}) {
       supervisorRecorded = true;
       // The slot names the supervisor before the check starts, so a killed gate leaves a tree that can be found.
       const supervisor = processIdentity(message.pid) ?? (Number.isInteger(message.pid) && message.pid > 0 ? { pid: message.pid, start: null } : null);
-      if (supervisor && options.slot?.supervise) options.slot.supervise(supervisor);
+      let registered = false;
+      try { if (options.slot?.supervise) registered = options.slot.supervise(supervisor); }
+      catch (e) { supervisorError = e; console.error(`heavy checks: ${e.message}`); void requireEnd(); return; }
       if (stopped) return;
       try { postFixSupervisor(supervisor); } catch (e) { die('post-fix: cannot record check owner: ' + e.message); }
-      try { child.send({ start: true }); } catch { /* the supervisor is gone; its exit settles the result */ }
+      try { child.send({ start: true, custody: registered ? options.slot?.custody : null }); } catch { /* the supervisor is gone; its exit settles the result */ }
     });
     child.on('exit', (code) => settle(process.platform === 'linux' ? supervisorStatus : code, supervisorError));
   });

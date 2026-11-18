@@ -459,12 +459,11 @@ export function runHostCheck(command, { cwd, project, run, env = process.env }) 
   try {
     if (process.platform === 'linux') {
       env = { ...env };
-      if (holder.custody) env[CUSTODY_ENV] = holder.custody;
-      else delete env[CUSTODY_ENV];
+      delete env[CUSTODY_ENV];
     }
     const fd = fs.openSync(file, 'w');
     try {
-      const held = holder.file ? JSON.stringify({ pid: holder.pid, start: holder.start, slot: holder.slot }) : '';
+      const held = holder.file ? JSON.stringify({ pid: holder.pid, start: holder.start, slot: holder.slot, custody: holder.custody }) : '';
       // The supervisor leads the check's process group, so the identity the slot records names the whole tree even
       // after this host is killed (DH-636).
       const res = spawnSync(process.execPath, [HEAVY_RUN, holder.file ?? '', held, handoff, command], { cwd, stdio: ['ignore', fd, fd], windowsHide: true, detached: process.platform !== 'win32', env });

@@ -724,38 +724,77 @@ test('a host check is not started when its slot cannot record the supervisor', {
 });
 
 // DH-874: a bridge starts a separate-session grandchild with independent stdio. The leaf records its own identity.
-function custodyFixture(p, hold = false) {
+function custodyFixture(p, hold = false, failLeaf = false) {
   const ready = path.join(p.dir, 'leaf.json');
   const stopFile = path.join(p.dir, 'stop');
+  const records = ['leaf', 'bridge', 'main'].map((name) => path.join(p.dir, `${name}-pid.json`));
   const leaf = path.join(p.repo, 'leaf.mjs');
   const bridge = path.join(p.repo, 'bridge.mjs');
   const main = path.join(p.repo, 'custody.mjs');
   fs.writeFileSync(leaf, `import fs from 'node:fs';
 const stat = fs.readFileSync('/proc/self/stat', 'utf8').split(') ').pop().split(' ');
-fs.writeFileSync(${JSON.stringify(ready)}, JSON.stringify({pid: process.pid, start: stat[19], custody: process.env.HB_HEAVY_CUSTODY}));
+const identity = {pid: process.pid, start: stat[19], custody: process.env.HB_HEAVY_CUSTODY};
+fs.writeFileSync(${JSON.stringify(records[0])}, JSON.stringify(identity));
+${failLeaf ? 'process.exit(19);' : ''}
+fs.writeFileSync(${JSON.stringify(ready)}, JSON.stringify(identity));
 const deadline = Date.now() + 120000;
 while (!fs.existsSync(${JSON.stringify(stopFile)}) && Date.now() < deadline) await new Promise(r => setTimeout(r, 25));
 `);
   fs.writeFileSync(bridge, `import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+const stat = fs.readFileSync('/proc/self/stat', 'utf8').split(') ').pop().split(' ');
+fs.writeFileSync(${JSON.stringify(records[1])}, JSON.stringify({pid: process.pid, start: stat[19]}));
 const child = spawn(process.execPath, [${JSON.stringify(leaf)}], { detached: true, stdio: 'ignore', windowsHide: true });
-child.unref();
-while (!fs.existsSync(${JSON.stringify(ready)})) await new Promise(r => setTimeout(r, 25));
+let exited = false;
+child.on('exit', () => { exited = true; });
+child.on('error', () => { exited = true; });
+const deadline = Date.now() + 120000;
+while (!fs.existsSync(${JSON.stringify(ready)}) && !exited && !fs.existsSync(${JSON.stringify(stopFile)}) && Date.now() < deadline) await new Promise(r => setTimeout(r, 25));
+if (fs.existsSync(${JSON.stringify(ready)})) child.unref();
+else {
+  fs.writeFileSync(${JSON.stringify(stopFile)}, '');
+  const stopDeadline = Date.now() + 60000;
+  while (!exited && Date.now() < stopDeadline) await new Promise(r => setTimeout(r, 25));
+  if (!exited) {
+    try {
+      const { pid, start } = JSON.parse(fs.readFileSync(${JSON.stringify(records[0])}, 'utf8'));
+      const stat = fs.readFileSync('/proc/' + pid + '/stat', 'utf8').split(') ').pop().split(' ');
+      if (pid === child.pid && stat[19] === start) process.kill(pid, 'SIGKILL');
+    } catch {}
+  }
+  child.unref();
+  process.exitCode = 1;
+}
 `);
   fs.writeFileSync(main, `import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+const stat = fs.readFileSync('/proc/self/stat', 'utf8').split(') ').pop().split(' ');
+fs.writeFileSync(${JSON.stringify(records[2])}, JSON.stringify({pid: process.pid, start: stat[19]}));
 const child = spawn(process.execPath, [${JSON.stringify(bridge)}], { stdio: 'ignore', windowsHide: true });
-await new Promise(r => child.on('exit', r));
-${hold ? 'setInterval(() => {}, 1000);' : ''}
+const code = await new Promise(r => { child.on('exit', r); child.on('error', () => r(1)); });
+if (code !== 0) process.exit(1);
+${hold ? `while (!fs.existsSync(${JSON.stringify(stopFile)})) await new Promise(r => setTimeout(r, 25));` : ''}
 `);
-  return { command: withNode(main), ready, stopFile };
+  return { command: withNode(main), ready, stopFile, records };
 }
 
 async function cleanupCustody(fixture) {
   fs.writeFileSync(fixture.stopFile, '');
-  try {
-    const { pid, start } = JSON.parse(fs.readFileSync(fixture.ready, 'utf8'));
-    await endRecordedPid(pid, start, { graceMs: 100 });
-  } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  let failure = null;
+  for (const record of [fixture.records[2], fixture.records[1]]) {
+    try {
+      const { pid, start } = JSON.parse(fs.readFileSync(record, 'utf8'));
+      await waitFor(() => startTimeOf(pid) !== start, `fixture pid ${pid} to finish`);
+    } catch (e) { if (e.code !== 'ENOENT') failure ??= e; }
+  }
+  for (const record of fixture.records) {
+    try {
+      const { pid, start } = JSON.parse(fs.readFileSync(record, 'utf8'));
+      await endRecordedPid(pid, start, { graceMs: 100 });
+      await waitFor(() => startTimeOf(pid) !== start, `fixture pid ${pid} to end`);
+    } catch (e) { if (e.code !== 'ENOENT') failure ??= e; }
+  }
+  if (failure) throw failure;
 }
 
 const linuxCustody = { skip: process.platform !== 'linux' && 'Linux custody' };
@@ -786,9 +825,12 @@ test('detached custody retains a slot for other gates and is reclaimed by the ne
   const home = heavyHome('custody-gate');
   const a = gateProject('custody-a'), b = gateProject('custody-b');
   const fixture = custodyFixture(a);
+  const procLink = path.join(a.dir, 'proc-link'), emptyProc = path.join(a.dir, 'empty-proc');
+  fs.mkdirSync(emptyProc);
+  fs.symlinkSync('/proc', procLink);
   a.write('checks.json', { leaves: fixture.command, next: `"${process.execPath}" -e 0` });
   b.write('checks.json', { quick: `"${process.execPath}" -e 0` });
-  const ga = startCustodyGate(a, heavyEnv(home, 'custody-a', { HB_HEAVY_CUSTODY: 'outer-marker', HB_TEST_HEAVY_CHECK_STOP_WAIT_MS: '1500', HB_TEST_HEAVY_CHECK_WAIT_MS: '30000' }));
+  const ga = startCustodyGate(a, heavyEnv(home, 'custody-a', { HB_HEAVY_CUSTODY: 'outer-marker', HB_TEST_PROC_ROOT: procLink, HB_TEST_HEAVY_CHECK_STOP_WAIT_MS: '1500', HB_TEST_HEAVY_CHECK_WAIT_MS: '30000' }));
   let gb;
   try {
     const leaf = await waitFor(() => { try { return JSON.parse(fs.readFileSync(fixture.ready)); } catch { return null; } }, 'detached leaf');
@@ -803,10 +845,13 @@ test('detached custody retains a slot for other gates and is reclaimed by the ne
     assert.doesNotMatch(rb.stderr, /reclaimed slot 1/);
     fs.writeFileSync(fixture.stopFile, '');
     await waitFor(() => !startTimeOf(leaf.pid), 'leaf to end');
+    const nextLink = `${procLink}-empty`;
+    fs.symlinkSync(emptyProc, nextLink);
+    fs.renameSync(nextLink, procLink);
     const ra = await ga.done;
     assert.equal(ra.status, 0, ra.stderr);
     assert.match(ra.stderr, /reclaimed slot 1/);
-    assert.deepEqual(fs.readdirSync(lockDir(home)), []);
+    assert.deepEqual(fs.readdirSync(lockDir(home)), [], ra.stderr);
   } finally { await cleanupCustody(fixture); if (gb) await cleanupRecordedChild(gb.child, gb.record); await cleanupRecordedChild(ga.child, ga.record); }
 });
 
@@ -831,7 +876,9 @@ test('a killed gate cannot surrender the slot beside its detached descendant', l
     assert.ok(fs.existsSync(path.join(lockDir(home), slotName(1))));
     fs.writeFileSync(fixture.stopFile, '');
     await waitFor(() => !startTimeOf(leaf.pid), 'leaf to end');
-    const rc = runGate(b.repo, b.out, heavyEnv(home, 'reclaimer', { HB_TEST_HEAVY_CHECK_WAIT_MS: '15000' }));
+    const emptyProc = path.join(b.dir, 'empty-proc');
+    fs.mkdirSync(emptyProc);
+    const rc = runGate(b.repo, b.out, heavyEnv(home, 'reclaimer', { HB_TEST_PROC_ROOT: emptyProc, HB_TEST_HEAVY_CHECK_WAIT_MS: '15000' }));
     assert.equal(rc.status, 0, rc.stderr);
     assert.match(rc.stderr, /reclaimed slot 1/);
     assert.deepEqual(fs.readdirSync(lockDir(home)), []);
@@ -863,7 +910,14 @@ process.exitCode = r.exitCode;`);
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stderr, new RegExp(`custody held by pid ${leaf.pid}`));
     assert.doesNotMatch(r.stderr, /reclaimed slot 1/);
-  } finally { await cleanupCustody(fixture); await cleanupRecordedChild(child, record); }
+  } finally {
+    try {
+      await cleanupCustody(fixture);
+      await waitFor(() => child.exitCode !== null || child.signalCode !== null, 'host fixture to finish');
+      await done;
+      await cleanupCustody(fixture);
+    } finally { await cleanupRecordedChild(child, record); }
+  }
 });
 
 test('version-1 readers and an unreadable process list retain version-2 custody', linuxCustody, async () => {
@@ -961,4 +1015,145 @@ test('a nested heavy check without a slot does not inherit the outer custody', l
   const host = runHostCheck(command, { cwd: p.repo, project: p.repo, run: 'nested', env });
   assert.equal(host.exitCode, 0, host.output);
   assert.equal(fs.readFileSync(marker, 'utf8'), 'none');
+});
+
+test('a scan that loses a listed process cannot establish settled custody', linuxCustody, async () => {
+  for (const missing of ['stat', 'environ']) {
+    const home = heavyHome(`custody-race-${missing}`);
+    const proc = path.join(home, 'proc', '12345');
+    fs.mkdirSync(proc, { recursive: true });
+    const stat = '12345 (fixture) S 1 ' + Array(17).fill('0').join(' ') + ' 12345\n';
+    if (missing !== 'stat') fs.writeFileSync(path.join(proc, 'stat'), stat);
+    if (missing !== 'environ') fs.writeFileSync(path.join(proc, 'environ'), '');
+    const env = heavyEnv(home, 'race', { HB_TEST_PROC_ROOT: path.join(home, 'proc'), HB_TEST_HEAVY_CHECK_STOP_WAIT_MS: '300', HB_TEST_HEAVY_CHECK_WAIT_MS: '350' });
+    const holder = await acquireHeavyCheck({ env, log: () => {} });
+    if (missing === 'stat') fs.writeFileSync(path.join(proc, 'environ'), `HB_HEAVY_CUSTODY=${holder.custody}\0`);
+    assert.equal(holder.supervise({ pid: 2147483647, start: 1 }), true);
+    assert.equal(holder.releaseSync(), false, `${missing} vanished during both scans`);
+    const logs = [];
+    const blocked = await acquireHeavyCheck({ env, log: (s) => logs.push(s) });
+    assert.equal(blocked.fallback, true);
+    assert.match(logs.join('\n'), /process list changed during scan/);
+    assert.ok(fs.existsSync(holder.file));
+    fs.writeFileSync(path.join(proc, missing), missing === 'stat' ? stat : '');
+    fs.writeFileSync(path.join(proc, 'environ'), '');
+    const reclaimed = await acquireHeavyCheck({ env, waitLimitMs: 5000, log: (s) => logs.push(s) });
+    assert.equal(reclaimed.slot, 1);
+    assert.match(logs.join('\n'), /reclaimed slot 1/);
+    assert.equal(reclaimed.releaseSync(), true);
+  }
+});
+
+test('a failed supervisor registration bypasses custody without marking the supervisor or check', linuxCustody, async () => {
+  const { runHostCheck } = await import('../src/integrate.mjs');
+  for (const kind of ['gate', 'host', 'gate-unremovable']) {
+    const home = heavyHome(`custody-write-${kind}`);
+    const p = gateProject(`custody-write-${kind}`);
+    const probe = path.join(p.dir, 'probe.json');
+    const result = path.join(p.repo, 'marker.json');
+    const preload = path.join(p.dir, 'fail-rename.cjs');
+    const slotFile = path.join(lockDir(home), slotName(1));
+    fs.writeFileSync(preload, `const fs = require('node:fs');
+const rename = fs.renameSync, remove = fs.rmSync;
+fs.renameSync = function(from, to) {
+  if (to === ${JSON.stringify(slotFile)} && String(from).endsWith('.tmp')) {
+    const meta = JSON.parse(fs.readFileSync(from, 'utf8'));
+    const env = fs.readFileSync('/proc/' + meta.supervisor.pid + '/environ', 'utf8');
+    fs.writeFileSync(${JSON.stringify(probe)}, JSON.stringify({ marked: env.split('\\0').includes('HB_HEAVY_CUSTODY=' + meta.custody), supervisor: meta.supervisor }));
+    throw Object.assign(new Error('synthetic full disk'), {code: 'ENOSPC'});
+  }
+  return rename.apply(this, arguments);
+};
+fs.rmSync = function(file) {
+  if (${kind === 'gate-unremovable'} && file === ${JSON.stringify(slotFile)}) throw Object.assign(new Error('synthetic unlink failure'), {code: 'EACCES'});
+  return remove.apply(this, arguments);
+};`);
+    const script = path.join(p.repo, 'check.mjs');
+    fs.writeFileSync(script, `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(result)}, JSON.stringify({marker: process.env.HB_HEAVY_CUSTODY ?? null, slot: fs.existsSync(${JSON.stringify(slotFile)})}));`);
+    const command = withNode(script);
+    const env = heavyEnv(home, kind, { NODE_OPTIONS: [process.env.NODE_OPTIONS, `--require=${JSON.stringify(preload)}`].filter(Boolean).join(' ') });
+    if (kind === 'host') {
+      const r = runHostCheck(command, { cwd: p.repo, project: p.repo, run: kind, env });
+      assert.equal(r.exitCode, 0, r.output);
+    } else {
+      p.write('checks.json', { check: command });
+      const r = runGate(p.repo, p.out, env);
+      assert.equal(r.status, kind === 'gate-unremovable' ? 1 : 0, r.stderr);
+      if (kind === 'gate-unremovable') assert.match(r.stderr, /check was not started/);
+    }
+    const observed = JSON.parse(fs.readFileSync(probe));
+    assert.equal(observed.marked, false, kind);
+    assert.notEqual(startTimeOf(observed.supervisor.pid), String(observed.supervisor.start), 'the supervisor ended before the caller returned');
+    if (kind === 'gate-unremovable') {
+      assert.equal(fs.existsSync(result), false);
+      assert.equal(fs.existsSync(slotFile), true);
+    } else {
+      assert.deepEqual(JSON.parse(fs.readFileSync(result)), { marker: null, slot: false }, kind);
+    }
+  }
+});
+
+test('a leaf failing before readiness ends the host fixture and its bridge', linuxCustody, async () => {
+  const home = heavyHome('custody-leaf-failure');
+  const p = gateProject('custody-leaf-failure');
+  const fixture = custodyFixture(p, false, true);
+  const host = path.join(p.dir, 'host-failure.mjs');
+  const record = path.join(p.dir, 'host-failure-pid.json');
+  fs.writeFileSync(host, `import fs from 'node:fs';
+import { runHostCheck } from ${JSON.stringify(path.join(root, 'src/integrate.mjs'))};
+const stat = fs.readFileSync('/proc/self/stat', 'utf8').split(') ').pop().split(' ');
+fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify({pid: process.pid, start: stat[19]}));
+const r = runHostCheck(${JSON.stringify(fixture.command)}, {cwd: ${JSON.stringify(p.repo)}, project: ${JSON.stringify(p.repo)}, run: 'leaf-failure', env: process.env});
+process.exitCode = r.exitCode;`);
+  const child = spawn(process.execPath, [host], { cwd: p.repo, env: heavyEnv(home, 'leaf-failure'), stdio: 'ignore', windowsHide: true });
+  const done = new Promise((resolve) => child.on('exit', resolve));
+  try {
+    const status = await done;
+    assert.equal(status, 1);
+    assert.equal(fs.existsSync(fixture.ready), false);
+    for (const file of fixture.records) {
+      const { pid, start } = JSON.parse(fs.readFileSync(file));
+      assert.notEqual(startTimeOf(pid), start, `fixture pid ${pid} must have ended`);
+    }
+  } finally {
+    try {
+      await cleanupCustody(fixture);
+      await waitFor(() => child.exitCode !== null || child.signalCode !== null, 'failed host fixture to finish');
+      await done;
+      await cleanupCustody(fixture);
+    } finally { await cleanupRecordedChild(child, record); }
+  }
+});
+
+test('a slow custody scan is cached from completion and clean observations stay spaced', linuxCustody, async () => {
+  const home = heavyHome('custody-slow-scan');
+  const proc = path.join(home, 'proc', '12345');
+  fs.mkdirSync(proc, { recursive: true });
+  const environ = path.join(proc, 'environ');
+  fs.writeFileSync(environ, '');
+  fs.writeFileSync(path.join(proc, 'stat'), '12345 (fixture) S 1 ' + Array(17).fill('0').join(' ') + ' 12345\n');
+  const env = heavyEnv(home, 'slow-scan', { HB_TEST_PROC_ROOT: path.dirname(proc), HB_TEST_HEAVY_CHECK_STOP_WAIT_MS: '0' });
+  const holder = await acquireHeavyCheck({ env, log: () => {} });
+  assert.equal(holder.supervise({ pid: 2147483647, start: 1 }), true);
+  const descriptor = Object.getOwnPropertyDescriptor(performance, 'now');
+  const read = fs.readFileSync;
+  let clock = 1000, scans = 0;
+  try {
+    Object.defineProperty(performance, 'now', { configurable: true, value: () => clock });
+    fs.readFileSync = function(file, ...args) {
+      if (file === environ) { scans++; clock += 150; }
+      return read.call(this, file, ...args);
+    };
+    assert.equal(holder.releaseSync(), false);
+    assert.equal(scans, 1, 'one slow scan must be reused for the whole release');
+    assert.equal(holder.releaseSync(), false);
+    assert.equal(scans, 1, 'a completed scan younger than 100 ms is reused');
+    clock += 100;
+    assert.equal(holder.releaseSync(), true);
+    assert.equal(scans, 2);
+  } finally {
+    fs.readFileSync = read;
+    if (descriptor) Object.defineProperty(performance, 'now', descriptor);
+    else delete performance.now;
+  }
 });

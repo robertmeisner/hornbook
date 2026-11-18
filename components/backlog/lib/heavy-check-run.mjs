@@ -6,7 +6,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
-import { loadAverage, processIdentity } from './heavy-checks.mjs';
+import { CUSTODY_ENV, loadAverage, processIdentity } from './heavy-checks.mjs';
 
 const [lockFile, heldJson, handoff, command] = process.argv.slice(2);
 if (typeof command !== 'string' || !handoff) process.exit(1);
@@ -28,7 +28,7 @@ function claimLock() {
     if (e.code === 'ENOENT') return `slot ${slot} is no longer held by this run; the check runs without it`;
     throw new Error(`cannot read the heavy-check slot ${slot} (${e.message}); the check was not started`);
   }
-  if (meta.pid !== held.pid || meta.start !== held.start) return `slot ${slot} is no longer held by this run; the check runs without it`;
+  if (meta.pid !== held.pid || meta.start !== held.start || (held.custody && meta.custody !== held.custody)) return `slot ${slot} is no longer held by this run; the check runs without it`;
   const tmp = `${lockFile}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`;
   try {
     fs.writeFileSync(tmp, JSON.stringify({ ...meta, supervisor: processIdentity(process.pid) }, null, 2), { flag: 'wx' });
@@ -56,7 +56,8 @@ if (refused) process.exit(1);
 
 // The check joins this process's group (the host spawned this process detached), so the group led by the recorded
 // supervisor reaches the check and everything it starts.
-const child = spawn(command, { shell: true, cwd: process.cwd(), stdio: 'inherit', windowsHide: true });
+const env = !note && held?.custody ? { ...process.env, [CUSTODY_ENV]: held.custody } : process.env;
+const child = spawn(command, { shell: true, cwd: process.cwd(), stdio: 'inherit', windowsHide: true, env });
 let finishing = false;
 
 // The pids still in this process's group, other than this process; null when the platform cannot list them.

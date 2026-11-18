@@ -110,27 +110,30 @@ function custodyState(token, env) {
   const previous = custodyCache.get(key);
   if (previous && now - previous.at < 100) return previous;
   let names;
-  try { names = fs.readdirSync(root).filter((name) => /^\d+$/.test(name)); }
-  catch { const result = { at: now, settled: false, live: [], why: 'process list unreadable' }; custodyCache.set(key, result); return result; }
+  // Read newer PIDs first to reduce interrupted scans during process churn.
+  try { names = fs.readdirSync(root).filter((name) => /^\d+$/.test(name)).sort((a, b) => Number(b) - Number(a)); }
+  catch { const result = { at: performance.now(), settled: false, live: [], why: 'process list unreadable' }; custodyCache.set(key, result); return result; }
   const full = !previous?.live?.length;
+  let incomplete = false;
   const candidates = full ? names : previous.live.map(({ pid }) => String(pid));
   const processes = new Map();
   for (const name of candidates) {
     const pid = Number(name);
+    let matches = false, unreadable = false;
+    try { matches = fs.readFileSync(path.join(root, name, 'environ')).toString().split('\0').includes(`${CUSTODY_ENV}=${token}`); }
+    catch (e) { if (e.code === 'ENOENT' || e.code === 'ESRCH') { incomplete = true; continue; } unreadable = true; }
+    if (!matches && !unreadable) continue;
     let fields;
     try {
       const stat = fs.readFileSync(path.join(root, name, 'stat'), 'utf8');
       fields = stat.slice(stat.lastIndexOf(')') + 2).trim().split(/\s+/);
       if (fields.length < 20 || !Number.isSafeInteger(Number(fields[19])) || !Number.isInteger(Number(fields[1]))) throw new Error('invalid stat');
     } catch (e) {
-      if (e.code === 'ENOENT' || e.code === 'ESRCH') continue;
-      const result = { at: now, settled: false, live: [], why: 'process identity unreadable' }; custodyCache.set(key, result); return result;
+      if (e.code === 'ENOENT' || e.code === 'ESRCH') { incomplete = true; continue; }
+      const result = { at: performance.now(), settled: false, live: [], why: 'process identity unreadable' }; custodyCache.set(key, result); return result;
     }
     const start = Number(fields[19]);
     if (!full && !previous.live.some((p) => p.pid === pid && p.start === start)) continue;
-    let matches = false, unreadable = false;
-    try { matches = fs.readFileSync(path.join(root, name, 'environ')).toString().split('\0').includes(`${CUSTODY_ENV}=${token}`); }
-    catch (e) { if (e.code === 'ENOENT' || e.code === 'ESRCH') continue; unreadable = true; }
     processes.set(pid, { pid, start, parent: Number(fields[1]), matches, unreadable });
   }
   const counted = new Set([...processes.values()].filter((p) => p.matches).map((p) => p.pid));
@@ -141,9 +144,10 @@ function custodyState(token, env) {
   } while (changed);
   const live = [...counted].sort((a, b) => a - b).map((pid) => ({ pid, start: processes.get(pid).start }));
   // If the last known process went away, first take a full scan, not a clean cached scan.
-  if (!full && !live.length) { custodyCache.set(key, { at: 0, live: [] }); return custodyState(token, env); }
-  const cleanAt = full && !live.length ? (previous?.cleanAt ?? now) : null;
-  const result = { at: now, live, cleanAt, settled: cleanAt !== null && now - cleanAt >= 100 };
+  if (!full && !live.length) { custodyCache.set(key, { at: -Infinity, live: [] }); return custodyState(token, env); }
+  const finished = performance.now();
+  const cleanAt = full && !live.length ? (previous?.cleanAt ?? (incomplete ? null : finished)) : null;
+  const result = { at: finished, live, cleanAt, settled: !incomplete && cleanAt !== null && finished - cleanAt >= 100, ...(!live.length && incomplete ? { why: 'process list changed during scan' } : {}) };
   custodyCache.set(key, result);
   return result;
 }
@@ -313,6 +317,7 @@ function holderFor({ slot, file, meta, waitedMs, waitLimitMs, stopWaitMs, log, e
       if (!file) return true;
       const drop = (why) => {
         if (stillMine()) { try { fs.rmSync(file, { force: true }); } catch {} }
+        if (fs.existsSync(file)) throw new Error(`${why}; the slot could not be removed, so the check was not started`);
         log(`${why}; the check runs without a slot`);
         return false;
       };

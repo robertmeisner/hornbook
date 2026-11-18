@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { acquireHeavyCheck, groupGone, identityGone, loadAverage, processIdentity } from './heavy-checks.mjs';
+import { acquireHeavyCheck, CUSTODY_ENV, groupGone, identityGone, loadAverage, processIdentity } from './heavy-checks.mjs';
 import { DETACHED, STOP_SIGNALS, endTree, whenReady } from './process-tree.mjs';
 import { DIGEST_STATE, manifestName, stateName, statePath, stateRel } from './names.mjs';
 
@@ -172,7 +172,7 @@ const drained = (streams, ms) => new Promise((resolve) => {
 });
 
 // A check has a small owner outside the gate's process group. If the gate is killed, its IPC channel closes and this
-// owner still ends the check's group. It owns only the group it started; separately escaped descendants are not proven.
+// owner still ends the check's group. Detached descendants are tracked by the slot's inherited custody marker.
 // The owner waits for the gate's start message, so the gate can record the owner in the heavy-check slot before any
 // check runs; a gate that dies first leaves no check tree behind (DH-636).
 async function superviseCheck(command) {
@@ -212,6 +212,7 @@ async function superviseCheck(command) {
 // exit, not for its output to close. A check whose own process has already exited keeps its status, and the first exit
 // (or failure to start) settles the result; the limit owns the end once it starts.
 function runCheck(name, command, env, seconds, options = {}) {
+  if (options.slot?.custody) env = { ...env, [CUSTODY_ENV]: options.slot.custody };
   // Test seam (DH-224): with HB_TEST_CHECK_READY naming a folder, the limit starts once the check has written
   // <folder>/<name>.ready, so a check that is still starting under load is not ended before it has recorded itself.
   const readyFile = process.env.HB_TEST_CHECK_READY ? path.join(process.env.HB_TEST_CHECK_READY, `${name}.ready`) : '';

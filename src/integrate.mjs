@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { acquireHeavyCheckSync } from '../components/backlog/lib/heavy-checks.mjs';
+import { acquireHeavyCheckSync, CUSTODY_ENV } from '../components/backlog/lib/heavy-checks.mjs';
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
 import { actorOf, archonJson, checksKey, fetchBranch, gone, integrationFix, taskScript, verifyRun } from './archon.mjs';
 import { checkLimitSeconds } from './manifest.mjs';
@@ -457,6 +457,7 @@ export function runHostCheck(command, { cwd, project, run, env = process.env }) 
   const t = performance.now();
   let status = 1;
   try {
+    if (holder.custody) env = { ...env, [CUSTODY_ENV]: holder.custody };
     const fd = fs.openSync(file, 'w');
     try {
       const held = holder.file ? JSON.stringify({ pid: holder.pid, start: holder.start, slot: holder.slot }) : '';

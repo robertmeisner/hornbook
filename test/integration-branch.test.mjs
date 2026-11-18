@@ -24,7 +24,7 @@ const newHead = (project) => git(git(project, 'remote', 'get-url', 'origin'), '-
 
 test('list exposes optional integration settings and no retirement keeps existing setting behavior', () => {
   const { project, remote } = fixtures.tasks(2);
-  assert.deepEqual(task(project, ['list', '--json']).settings, { integration: 'main', legacyIntegration: null });
+  assert.deepEqual(task(project, ['list', '--json']).settings, { integration: 'main', legacyIntegration: null, legacyRetiredHead: null });
   // With no retirement, integration can still name a not-yet-published branch.
   set(project, 'integration', 'other/landing');
   assert.equal(settings(remote).integration, 'other/landing');
@@ -54,7 +54,7 @@ test('a ledger-wide owner delegate can retire a generic branch, permanently, wit
   const before = ledgerTip(remote);
   assert.match(task(project, ['set', 'legacyIntegration', 'archive/other'], { ...human, fail: true }), /already retired|cannot change/);
   assert.equal(ledgerTip(remote), before);
-  assert.deepEqual(task(project, ['list', '--json']).settings, { integration: 'main', legacyIntegration: 'archive/original' });
+  assert.deepEqual(task(project, ['list', '--json']).settings, { integration: 'main', legacyIntegration: 'archive/original', legacyRetiredHead: null });
 });
 
 test('retirement refuses an unreleased own-branch claim and succeeds after its supported release', () => {
@@ -170,7 +170,7 @@ test('doctor reads configured origin afresh before its no-release return and lea
   withRemoteReads((calls) => {
     const report = reports.doctor(project);
     assert.equal(report.active, null);
-    assert.deepEqual(report.backlog.settings, { integration: 'main', legacyIntegration: LEGACY });
+    assert.deepEqual(report.backlog.settings, { integration: 'main', legacyIntegration: LEGACY, legacyRetiredHead: null });
     assert.ok(report.warnings.some((w) => w.includes(moved.slice(0, 12)) && w.includes(LEGACY)));
     assert.equal(calls.length, 1);
     assert.deepEqual(calls[0], ['ls-remote', '--heads', 'origin']);
@@ -188,7 +188,148 @@ test('doctor skips ls-remote when retirement is unset or an older list omits set
     const responses = { list: { ledger: 'old', tasks: [] }, who: { ledger: 'old', claims: [] }, verify: { ledger: 'old', ok: true, problems: [], warnings: [] } };
     fs.writeFileSync(path.join(project, '.harness/bin/task.mjs'), `console.log(JSON.stringify((${JSON.stringify(responses)})[process.argv[2]]));`);
     const report = reports.doctor(project);
-    assert.deepEqual(report.backlog.settings, { integration: null, legacyIntegration: null });
+    assert.deepEqual(report.backlog.settings, { integration: null, legacyIntegration: null, legacyRetiredHead: null });
     assert.equal(calls.length, 0);
   });
+});
+
+const active = (project, release) => fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release }));
+const retire = (project, head, options = human, min = 'hornbook-1.2.0') => task(project, ['set', 'legacyRetiredHead', head, ...(min === null ? [] : ['--min-release', min])], options);
+
+test('frozen head admission, task and writer fences are atomic and write once', () => {
+  const { project, remote } = retiredProject();
+  const head = remoteHead(project, 'main');
+  const refused = (value, pattern, min = 'hornbook-1.2.0', who = human) => {
+    const before = ledgerTip(remote);
+    assert.match(retire(project, value, { ...who, fail: true }, min), pattern);
+    assert.equal(ledgerTip(remote), before);
+  };
+  refused('ABC', /full.*(hex|commit)|lowercase/i);
+  refused(head, /may not change/, 'hornbook-1.2.0', { as: 'codex:worker' });
+  refused(head, /min-release/, null);
+  refused(head, /min-release/, 'latest');
+  refused(head, /active|running.*release/i);
+  active(project, 'hornbook-1.1.0');
+  refused(head, /active|running.*release/i);
+  active(project, 'hornbook-1.2.0');
+  refused(head, /ledger.*(release|commit)|compatible.*commit/i);
+  set(project, 'maxRunChars', '100'); // First compatible writer.
+  refine(project, 'DH-1', 'claude:coord', { baseline: LEGACY, integration: 'main' });
+  refine(project, 'DH-2', 'claude:coord', { baseline: 'main', integration: LEGACY });
+  refused(head, /DH-1.*DH-2|DH-2.*DH-1/s);
+  task(project, ['close', 'DH-1', '--kind', 'obsolete', '--reason', 'fixture drain'], human);
+  refine(project, 'DH-2', 'claude:coord', { baseline: 'main', integration: 'main' });
+  const moved = newHead(project);
+  git(remote, 'update-ref', `refs/heads/${LEGACY}`, moved);
+  refused(head, /head|equal|match/i);
+  git(remote, 'update-ref', `refs/heads/${LEGACY}`, head);
+  active(project, 'hornbook-1.1.0');
+  set(project, 'maxRunChars', '101');
+  active(project, 'unknown');
+  set(project, 'maxRunChars', '102');
+  active(project, 'hornbook-1.2.0');
+  refused(head, /human:robert.*hornbook-1\.1\.0.*human:robert.*unknown/s);
+  active(project, 'hornbook-1.3.0');
+  set(project, 'maxRunChars', '103');
+  const before = ledgerTip(remote);
+  const refs = git(remote, 'show-ref').split('\n').filter((line) => !line.endsWith('refs/heads/hb/backlog'));
+  retire(project, head, human, 'hornbook-1.3.0');
+  assert.equal(settings(remote).legacyRetiredHead, head);
+  assert.deepEqual(git(remote, 'diff-tree', '--no-commit-id', '--name-only', '-r', `${before}..${ledgerTip(remote)}`).split('\n'), ['hb.json']);
+  assert.deepEqual(git(remote, 'show-ref').split('\n').filter((line) => !line.endsWith('refs/heads/hb/backlog')), refs);
+  assert.match(task(project, ['claim', 'DH-2'], { as: 'codex:worker', fail: true }), /retired/);
+  const recorded = ledgerTip(remote);
+  active(project, 'unknown');
+  retire(project, head, human, null);
+  assert.equal(ledgerTip(remote), recorded);
+  refused(moved, /already|cannot change|write.once/i, null);
+  assert.equal(task(project, ['list', '--json']).settings.legacyRetiredHead, head);
+});
+
+test('frozen head checks both origin branches on every attempt and doctor distinguishes retained history', () => {
+  const { project, remote } = retiredProject();
+  const head = remoteHead(project, 'main');
+  active(project, 'hornbook-1.2.0');
+  set(project, 'maxRunChars', '104');
+  const before = ledgerTip(remote);
+  git(remote, 'update-ref', '-d', `refs/heads/${LEGACY}`);
+  assert.match(retire(project, head, { ...human, fail: true }), /origin.*no|missing/i);
+  assert.equal(ledgerTip(remote), before);
+  git(remote, 'update-ref', `refs/heads/${LEGACY}`, head);
+  setGitSpawn({ spawn: (command, args, options) => args[0] === 'ls-remote'
+    ? { status: 128, stdout: '', stderr: 'fixture origin unavailable', signal: null }
+    : cp.spawnSync(command, args, { ...options, windowsHide: true }) });
+  try { assert.match(retire(project, head, { ...human, fail: true }), /unavailable|cannot read origin/i); } finally { setGitSpawn(); }
+  assert.equal(ledgerTip(remote), before);
+  retire(project, head);
+  const warnings = () => reports.doctor(project).warnings.filter((w) => /integration comparison|integration branches differ|legacy.*head/i.test(w));
+  assert.deepEqual(warnings(), []);
+  const moved = newHead(project);
+  git(remote, 'update-ref', 'refs/heads/main', moved);
+  assert.deepEqual(warnings(), []);
+  assert.match(task(project, ['set', 'integration', 'main'], { ...human, fail: true }), /differ|equal/);
+  git(remote, 'update-ref', `refs/heads/${LEGACY}`, moved);
+  assert.match(warnings().join('\n'), /legacy.*head|head.*legacy/i);
+  git(remote, 'update-ref', '-d', `refs/heads/${LEGACY}`);
+  assert.deepEqual(warnings(), []);
+  git(remote, 'update-ref', '-d', 'refs/heads/main');
+  assert.match(warnings().join('\n'), /origin has no main/);
+  assert.equal(reports.doctor(project).backlog.settings.legacyRetiredHead, head);
+  assert.match(reports.integrationWarnings({ integration: 'main', legacyIntegration: LEGACY, legacyRetiredHead: head }, { ok: false }).join('\n'), /unavailable/);
+});
+
+test('retirement requires distinct settings and resolves empty task branches like claim', () => {
+  const { project, remote } = fixtures.tasks(2);
+  const head = remoteHead(project, 'main');
+  const before = ledgerTip(remote);
+  assert.match(retire(project, head, { ...human, fail: true }), /distinct.*integration/i);
+  assert.equal(ledgerTip(remote), before);
+  git(project, 'push', '-q', 'origin', 'HEAD:refs/heads/landing');
+  set(project, 'integration', 'landing');
+  set(project, 'legacyIntegration', 'main');
+  refine(project, 'DH-1', 'claude:coord', { baseline: '', integration: '' });
+  active(project, 'hornbook-1.2.0');
+  set(project, 'maxRunChars', '105');
+  const tip = ledgerTip(remote);
+  assert.match(retire(project, head, { ...human, fail: true }), /DH-1/);
+  assert.equal(ledgerTip(remote), tip);
+});
+
+test('retirement repeats its origin and writer checks after a real ledger race', () => {
+  const { project, remote, root } = retiredProject();
+  const head = remoteHead(project, 'main');
+  active(project, 'hornbook-1.2.0');
+  set(project, 'maxRunChars', '106');
+  const other = clone(root, remote, 'retirement-rival');
+  const moved = newHead(project);
+  let first = true, reads = 0, rival;
+  setGitSpawn({ spawn: (command, args, options) => {
+    if (args[0] === 'ls-remote') reads++;
+    const spec = ledgerPush(command, args);
+    if (spec && first && options.cwd === project) {
+      first = false;
+      git(remote, 'update-ref', `refs/heads/${LEGACY}`, moved);
+      const result = lostLock(other, spec);
+      rival = result.moved;
+      return result;
+    }
+    return cp.spawnSync(command, args, { ...options, windowsHide: true });
+  } });
+  try { assert.match(retire(project, head, { ...human, fail: true }), /not|equal|head/i); } finally { setGitSpawn(); }
+  assert.equal(first, false);
+  assert.equal(reads, 2);
+  assert.equal(ledgerTip(remote), rival);
+  assert.equal(settings(remote).legacyRetiredHead, undefined);
+});
+
+test('ledger-wide owner delegate records retirement with its reason', () => {
+  const { project, remote } = retiredProject();
+  const head = remoteHead(project, 'main');
+  task(project, ['delegate', '*', '--role', 'owner', '--delegate', 'codex:deputy', '--channel', 'owner delegation'], human);
+  active(project, 'hornbook-1.2.0');
+  set(project, 'maxRunChars', '107');
+  assert.match(retire(project, head, { as: 'codex:deputy', fail: true }), /add --channel/);
+  task(project, ['set', 'legacyRetiredHead', head, '--min-release', 'hornbook-1.2.0', '--channel', 'drain complete'], { as: 'codex:deputy' });
+  assert.equal(settings(remote).legacyRetiredHead, head);
+  assert.match(git(remote, 'log', '-1', '--format=%B', 'refs/heads/hb/backlog'), /delegation.*channel: drain complete/);
 });

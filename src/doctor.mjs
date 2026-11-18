@@ -55,20 +55,22 @@ function backlogReport(project) {
   for (const task of leaves) counts.set(task.stage, (counts.get(task.stage) ?? 0) + 1);
   const stages = Object.fromEntries(counts);
   const claims = who.claims.map((c) => ({ task: c.task, actor: c.actor.id, expires: c.expires, expired: c.expired }));
-  return { state: 'ok', ledger: list.ledger, stages, parents: list.tasks.length - leaves.length, claims, settings: { integration: list.settings?.integration ?? null, legacyIntegration: list.settings?.legacyIntegration ?? null }, mismatches: list.mismatches ?? [], verify: verifyResult };
+  return { state: 'ok', ledger: list.ledger, stages, parents: list.tasks.length - leaves.length, claims, settings: { integration: list.settings?.integration ?? null, legacyIntegration: list.settings?.legacyIntegration ?? null, legacyRetiredHead: list.settings?.legacyRetiredHead ?? null }, mismatches: list.mismatches ?? [], verify: verifyResult };
 }
 
 // The caller supplies a fresh origin read; this diagnostic never fetches or changes a ref.
-export function integrationWarnings({ integration, legacyIntegration } = {}, compared) {
+export function integrationWarnings({ integration, legacyIntegration, legacyRetiredHead } = {}, compared) {
   if (!legacyIntegration) return [];
   const warnings = [];
   if (!integration || integration === legacyIntegration) warnings.push(`integration transition unfinished: integration ${integration ?? '(unset)'}; legacyIntegration ${legacyIntegration}; choose a different integration branch`);
   if (!compared?.ok) return [...warnings, `integration comparison unavailable for ${integration ?? '(unset)'} and ${legacyIntegration}: cannot read origin`];
   const heads = new Map(compared.stdout.trim().split(/\r?\n/).map((line) => line.split(/\s+/)).filter(([head, ref]) => /^[a-f0-9]{40,64}$/.test(head) && ref).map(([head, ref]) => [ref, head]));
-  const branches = [...new Set([integration, legacyIntegration].filter(Boolean))];
+  const branches = [...new Set([integration, ...(!legacyRetiredHead ? [legacyIntegration] : [])].filter(Boolean))];
   for (const branch of branches) if (!heads.has(`refs/heads/${branch}`)) warnings.push(`integration comparison: origin has no ${branch}`);
   const target = heads.get(`refs/heads/${integration}`), legacy = heads.get(`refs/heads/${legacyIntegration}`);
-  if (target && legacy && target !== legacy) warnings.push(`integration branches differ: ${integration} ${target.slice(0, 12)}; ${legacyIntegration} ${legacy.slice(0, 12)}; the temporary legacy drain needs the coordinator's attention`);
+  if (legacyRetiredHead) {
+    if (legacy && legacy !== legacyRetiredHead) warnings.push(`legacy branch ${legacyIntegration} head ${legacy.slice(0, 12)} differs from recorded retired head ${legacyRetiredHead.slice(0, 12)}; the coordinator must investigate`);
+  } else if (target && legacy && target !== legacy) warnings.push(`integration branches differ: ${integration} ${target.slice(0, 12)}; ${legacyIntegration} ${legacy.slice(0, 12)}; the temporary legacy drain needs the coordinator's attention`);
   return warnings;
 }
 

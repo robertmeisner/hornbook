@@ -2401,9 +2401,10 @@ const commands = {
     if (raw === undefined) throw new Error('usage: set <key> <value> [--channel "<why>"] --as <actor> (who may change which key: hb task help set)');
     const actor = makeActor(opts, call.env);
     let value;
-    if (['integration', 'legacyIntegration', 'goalFit', 'admission'].includes(key) && !raw.startsWith('"')) value = raw;
+    if (['integration', 'legacyIntegration', 'legacyRetiredHead', 'goalFit', 'admission'].includes(key) && !raw.startsWith('"')) value = raw;
     else try { value = JSON.parse(raw); } catch { throw new Error(`${key} needs a JSON value, not ${raw}`); }
     if (['integration', 'legacyIntegration'].includes(key) && (typeof value !== 'string' || !value || value.startsWith('-') || !git(call.project, ['check-ref-format', '--branch', value], { allowFail: true }).ok || !git(call.project, ['check-ref-format', `refs/heads/${value}`], { allowFail: true }).ok)) throw new Error(`${key} needs a valid nonempty Git branch name`);
+    if (key === 'legacyRetiredHead' && (typeof value !== 'string' || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value))) throw new Error('legacyRetiredHead needs a full lowercase hex commit id (40 or 64 digits)');
     if (key === 'goalFit' && !['warn', 'required'].includes(value)) throw new Error('goalFit must be warn or required');
     if (key === 'admission' && !['declared', 'auto'].includes(value)) throw new Error('admission must be declared or auto');
     if (key === 'maxRunChars' && (!Number.isInteger(value) || value <= 0)) throw new Error('maxRunChars needs a positive integer');
@@ -2417,6 +2418,46 @@ const commands = {
       if (key === 'maxRunChars') {
         if (model.hb.maxRunChars === value) return null;
         return { message: `Set ${key}${note}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, maxRunChars: value }, null, 2)}\n`]] };
+      }
+      if (key === 'legacyRetiredHead') {
+        if (model.hb.legacyRetiredHead === value) return null;
+        if (model.hb.legacyRetiredHead != null) throw refuse(`legacyRetiredHead is already recorded as ${model.hb.legacyRetiredHead}; it cannot change`);
+        const { integration, legacyIntegration } = model.hb;
+        if (!integration || !legacyIntegration || integration === legacyIntegration) throw refuse('set distinct integration and legacyIntegration branches before recording legacyRetiredHead');
+        const remote = git(call.project, ['ls-remote', '--heads', 'origin', `refs/heads/${integration}`, `refs/heads/${legacyIntegration}`], { allowFail: true });
+        if (!remote.ok) throw refuse(`integration comparison unavailable: cannot read origin; restore access to origin (${remote.err || 'Git returned no heads'})`);
+        const heads = new Map(remote.out.split(/\r?\n/).map((line) => line.split(/\s+/)).filter(([head, ref]) => /^[a-f0-9]{40,64}$/.test(head) && ref).map(([head, ref]) => [ref, head]));
+        for (const branch of [integration, legacyIntegration]) {
+          const head = heads.get(`refs/heads/${branch}`);
+          if (!head) throw refuse(`origin has no ${branch}; restore the branch before retirement`);
+          if (head !== value) throw refuse(`origin ${branch} is at ${head}, not ${value}; make both heads equal to the recorded head before retirement`);
+        }
+        if (model.taskErrors.length) throw refuse(`cannot check unfinished tasks: ${model.taskErrors.join('; ')}; repair the ledger first`);
+        const unfinished = byOrdinal(model).filter((t) => {
+          const target = t.meta.integration || 'main', baseline = t.meta.baseline || target;
+          return !ended(model.derived(t.id).stage) && (target === legacyIntegration || baseline === legacyIntegration);
+        }).map((t) => t.id);
+        if (unfinished.length) throw refuse(`unfinished tasks target ${legacyIntegration}: ${unfinished.join(', ')}; finish, retarget or close them first`);
+        const min = opts.minRelease;
+        if (typeof min !== 'string' || releaseVersion(min).length !== 3) throw refuse('supply --min-release with an x.y.z tail, at or above the first release carrying retirement reads');
+        const running = activeRelease();
+        if (!running || releaseVersion(running).length !== 3 || compareReleases(running, min) < 0) throw refuse(`active release ${running ?? '(unreadable)'} is unreadable or older than ${min}; activate a compatible release first`);
+        const log = git(call.project, ['log', '--reverse', '--format=%B%x00', model.commit], { allowFail: true });
+        if (!log.ok) throw refuse('cannot read ledger writer history; restore access to the ledger and retry');
+        let anchored = false;
+        const older = [];
+        for (const body of log.out.split('\0')) {
+          const release = body.match(/^Hb-Release:[ \t]*(.*)$/m)?.[1]?.trim();
+          if (release === undefined) continue;
+          if (!anchored) {
+            if (releaseVersion(release).length === 3 && compareReleases(release, min) >= 0) anchored = true;
+          } else if (releaseVersion(release).length !== 3 || compareReleases(release, min) < 0) {
+            older.push(`${body.match(/^Hb-Actor:[ \t]*(.*)$/m)?.[1]?.trim() || '(unknown actor)'}: ${release || '(unreadable)'}`);
+          }
+        }
+        if (!anchored) throw refuse(`no ledger commit carries a compatible release at least ${min}; make a ledger write on that release first`);
+        if (older.length) throw refuse(`incompatible later writers: ${older.join(', ')}; stop older writers, activate a newer compatible release, make a ledger write on it and pass that release as --min-release`);
+        return { message: `Set ${key}${note}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, [key]: value }, null, 2)}\n`]] };
       }
       if (key === 'legacyIntegration') {
         const retired = model.hb.legacyIntegration;
@@ -2970,7 +3011,7 @@ const commands = {
     const rows = (opts.status ? byOrdinal(model).map((t) => row(t, 0)).filter((r) => !r.children.length && r.stage === opts.status)
       : byOrdinal(model).filter((t) => !model.parents.has(t.id)).flatMap((t) => tree(t, 0))).filter(shown);
     const line = (r) => `${'  '.repeat(r.depth)}${r.id.padEnd(8)} ${r.stage.padEnd(12)} ${r.claimant ?? ''} ${r.title}${r.children.length ? ` (parent, ${r.done}/${r.children.length} children DONE)` : ''}${r.route === 'direct' ? ' (direct)' : ''}`;
-    print(opts, { ledger: model.commit, settings: { integration: model.hb.integration ?? null, legacyIntegration: model.hb.legacyIntegration ?? null }, mismatches: byOrdinal(model).filter((t) => { const d = model.derived(t.id); return !ended(d.stage) && d.condition !== 'SUPERSEDED'; }).flatMap((t) => branchMismatches(model, t)), tasks: rows.map(({ depth, done, ...r }) => r) }, () => rows.map(line).join('\n') || 'no tasks');
+    print(opts, { ledger: model.commit, settings: { integration: model.hb.integration ?? null, legacyIntegration: model.hb.legacyIntegration ?? null, legacyRetiredHead: model.hb.legacyRetiredHead ?? null }, mismatches: byOrdinal(model).filter((t) => { const d = model.derived(t.id); return !ended(d.stage) && d.condition !== 'SUPERSEDED'; }).flatMap((t) => branchMismatches(model, t)), tasks: rows.map(({ depth, done, ...r }) => r) }, () => rows.map(line).join('\n') || 'no tasks');
   },
 
   // Read only: the estimate of each finished task and what its last verified range delivered, with its rounds.
@@ -3464,7 +3505,7 @@ function control(opts, type, fields, receiptTask, check) {
   print(opts, { id, type }, `recorded ${type} for ${id}`);
 }
 
-const SETTINGS = ['parallel.max', 'parallel.exclusive', 'parallel.additive', 'integration', 'legacyIntegration', 'fastLane', 'goalFit', 'maxRunChars', 'pumpConfirm', 'admission'];
+const SETTINGS = ['parallel.max', 'parallel.exclusive', 'parallel.additive', 'integration', 'legacyIntegration', 'fastLane', 'goalFit', 'maxRunChars', 'pumpConfirm', 'admission', 'legacyRetiredHead'];
 
 // One stderr note per other task a successful claim shares exact files with.
 function sharedNotes(id, shared) {
@@ -3657,6 +3698,8 @@ const HELP = `usage: task.mjs <command> [args]
                                        backlog-wide settings in the ledger's hb.json; a person, the owner (an agent owner
                                        default) or a ledger-wide owner delegate changes every setting; an agent passes --channel
                                        and the commit names its role or delegation; any other agent is refused
+  set legacyIntegration <branch>       fence the branch's own task from new claims (same authority as above)
+  set legacyRetiredHead <head> --min-release <release>  record the drained legacy branch's full frozen head, once
   set goalFit warn|required            whether ready warns about or refuses a task without a goal-fit line (as above)
   set parallel.additive '["CHANGELOG.md","locales/"]'
                                        files and folders many tasks add lines to: claims that overlap only there never block;

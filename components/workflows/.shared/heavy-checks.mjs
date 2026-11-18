@@ -97,7 +97,7 @@ const ended = (identity) => {
   return Number.isFinite(identity.start) ? identityGone(identity) : !alive(identity.pid);
 };
 
-const complete = (meta, slot) => !!meta && typeof meta === 'object' && !Array.isArray(meta) && (meta.version === 1 || (meta.version === 2 && /^[a-f0-9]{32}$/.test(meta.custody))) && meta.slot === slot
+const complete = (meta, slot) => !!meta && typeof meta === 'object' && !Array.isArray(meta) && (meta.version === 1 || (meta.version === 2 && typeof meta.custody === 'string' && /^[a-f0-9]{32}$/.test(meta.custody))) && meta.slot === slot
   && Number.isInteger(meta.pid) && meta.pid > 0 && (meta.start === null || Number.isFinite(meta.start))
   && typeof meta.project === 'string' && meta.project !== '' && typeof meta.run === 'string' && meta.run !== '';
 
@@ -169,15 +169,15 @@ function stateOf(file, slot, env) {
     if (!identityGone({ pid: meta.pid, start: meta.start })) return { state: 'held', meta };
   }
   const supervisor = meta.supervisor;
-  if (supervisor === null || supervisor === undefined) return { state: 'reclaimable', meta };
-  if (!supervisor || !Number.isInteger(supervisor.pid) || supervisor.pid <= 0 || !Number.isFinite(supervisor.start)) {
+  if ((supervisor === null || supervisor === undefined) && meta.version === 1) return { state: 'reclaimable', meta };
+  if (supervisor != null && (!Number.isInteger(supervisor.pid) || supervisor.pid <= 0 || !Number.isFinite(supervisor.start))) {
     return { state: 'unverifiable', meta, why: 'supervisor identity is unverifiable' };
   }
   // The check tree must be stopped before the slot is free again, including after its supervisor was killed.
   const custody = meta.version === 2 ? custodyState(meta.custody, env) : null;
   if (custody?.why) return { state: 'unverifiable', meta, why: custody.why };
   const live = custody?.live.map((p) => p.pid);
-  if (!identityGone(supervisor) || !groupGone(supervisor.pid) || (custody && !custody.settled)) return { state: 'held', meta, live };
+  if ((supervisor && (!identityGone(supervisor) || !groupGone(supervisor.pid))) || (custody && !custody.settled)) return { state: 'held', meta, live };
   return { state: 'reclaimable', meta };
 }
 
@@ -342,8 +342,7 @@ function idleHolder(waitedMs, fallback, log) {
 // True once this run's supervisor and its process group are both confirmed gone. The wait is bounded: an unconfirmed
 // tree keeps the slot rather than freeing it while a check may still run.
 function treeStopped(supervisor, current, env) {
-  if (!supervisor) return true;
-  if (!ended(supervisor) || !groupGone(supervisor.pid)) return false;
+  if (supervisor && (!ended(supervisor) || !groupGone(supervisor.pid))) return false;
   return current.version !== 2 || custodyState(current.custody, env).settled;
 }
 
@@ -359,7 +358,7 @@ function release(h, stillMine) {
     return false;
   }
   const supervisor = current.supervisor ?? null;
-  if (supervisor) {
+  if (supervisor || current.version === 2) {
     const deadline = performance.now() + h.stopWaitMs;
     let stopped = treeStopped(supervisor, current, h.env);
     while (!stopped && performance.now() < deadline) {

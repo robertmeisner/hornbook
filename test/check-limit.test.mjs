@@ -861,11 +861,25 @@ test('version-1 readers and an unreadable process list retain version-2 custody'
   assert.match(logs.join('\n'), /process list unreadable/);
   assert.deepEqual(JSON.parse(fs.readFileSync(file)), record);
   delete env.HB_TEST_PROC_ROOT;
+  env.HB_TEST_HEAVY_CHECK_STOP_WAIT_MS = '5000';
   const reclaimed = await acquireHeavyCheck({ project: '/work/new', run: 'new', env, waitLimitMs: 5000, log: (s) => logs.push(s) });
   assert.equal(reclaimed.slot, 1);
   assert.match(logs.join('\n'), /reclaimed slot 1/);
   assert.equal(reclaimed.releaseSync(), true);
   assert.deepEqual(fs.readdirSync(lockDir(home)), []);
+
+  // Even an unrecorded supervisor must not let an unreadable process list free a version-2 slot.
+  const unrecordedEnv = { ...env, HB_HOME: heavyHome('custody-no-supervisor'), HB_TEST_PROC_ROOT: path.join(home, 'missing'), HB_TEST_HEAVY_CHECK_STOP_WAIT_MS: '0' };
+  const unrecorded = await acquireHeavyCheck({ env: unrecordedEnv, log: () => {} });
+  assert.equal(unrecorded.releaseSync(), false);
+  assert.equal(JSON.parse(fs.readFileSync(unrecorded.file)).released, true);
+  const noProof = await acquireHeavyCheck({ env: unrecordedEnv, log: () => {} });
+  assert.equal(noProof.fallback, true);
+  delete unrecordedEnv.HB_TEST_PROC_ROOT;
+  unrecordedEnv.HB_TEST_HEAVY_CHECK_STOP_WAIT_MS = '5000';
+  const recovered = await acquireHeavyCheck({ env: unrecordedEnv, waitLimitMs: 5000, log: () => {} });
+  assert.equal(recovered.slot, 1);
+  assert.equal(recovered.releaseSync(), true);
 });
 
 test('unreadable processes count only through a counted parent, including a cached orphan', linuxCustody, async () => {

@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import * as reports from '../src/doctor.mjs';
 import { setGitSpawn } from '../components/backlog/lib/ledger.mjs';
-import { clone, fixtures, git, ledgerTip, makeReady, refine, task } from './backlog-helpers.mjs';
+import { clone, fixtures, git, importCommits, ledgerTip, makeReady, refine, task } from './backlog-helpers.mjs';
 import { ledgerPush, lostLock } from './lock-race.mjs';
 
 const LEGACY = 'hb/task/DH-2';
@@ -321,6 +321,47 @@ test('retirement requires distinct settings and resolves empty task branches lik
   const tip = ledgerTip(remote);
   assert.match(retire(project, head, { ...human, fail: true }), /DH-1/);
   assert.equal(ledgerTip(remote), tip);
+});
+
+for (const kind of ['duplicate', 'unreadable', 'baseline', 'integration', 'completed baseline']) {
+  test(`retirement refuses unsafe task entry: ${kind}`, () => {
+    const { project, remote } = retiredProject();
+    const head = remoteHead(project, 'main');
+    active(project, 'hornbook-1.2.0');
+    set(project, 'maxRunChars', '111');
+    if (kind === 'completed baseline') task(project, ['close', 'DH-1', '--kind', 'obsolete', '--reason', 'fixture'], human);
+    const ref = 'refs/heads/hb/backlog';
+    const file = git(remote, 'ls-tree', '-r', '--name-only', ref).split('\n').find((f) => f.startsWith('tasks/dh-1 - '));
+    const original = git(remote, 'show', `${ref}:${file}`);
+    let files;
+    if (kind === 'duplicate') files = { 'tasks/zz-hidden.md': original.replace(/^integration:.*$/m, `integration: ${LEGACY}`) };
+    else if (kind === 'unreadable') files = { 'tasks/zz-broken.md': 'not a task\n' };
+    else {
+      const field = kind.includes('baseline') ? 'baseline' : 'integration';
+      files = { [file]: original.replace(new RegExp(`^${field}:.*$`, 'm'), `${field}: [${LEGACY}]`) };
+    }
+    importCommits(remote, ref, [{ files, message: 'unsafe task fixture' }]);
+    const before = ledgerTip(remote);
+    const error = retire(project, head, { ...human, fail: true });
+    assert.match(error, kind === 'duplicate' ? /duplicate id DH-1/i : kind === 'unreadable' ? /zz-broken\.md/i : /DH-1.*(baseline|integration)/i);
+    assert.equal(ledgerTip(remote), before);
+    assert.equal(settings(remote).legacyRetiredHead, undefined);
+  });
+}
+
+test('retirement accepts absent and empty task branch fields with their defaults', () => {
+  const { project, remote } = retiredProject();
+  const head = remoteHead(project, 'main');
+  active(project, 'hornbook-1.2.0');
+  set(project, 'maxRunChars', '112');
+  const ref = 'refs/heads/hb/backlog';
+  const files = git(remote, 'ls-tree', '-r', '--name-only', ref).split('\n').filter((f) => /^tasks\/dh-[12] - /.test(f));
+  const changes = Object.fromEntries(files.map((file, i) => [file, git(remote, 'show', `${ref}:${file}`)
+    .replace(/^baseline:.*\n/m, i ? 'baseline: ""\n' : '')
+    .replace(/^integration:.*\n/m, i ? 'integration: ""\n' : '')]));
+  importCommits(remote, ref, [{ files: changes, message: 'default branch fixture' }]);
+  retire(project, head);
+  assert.equal(settings(remote).legacyRetiredHead, head);
 });
 
 test('retirement repeats its origin check after a real ledger race', () => {

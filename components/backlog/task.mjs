@@ -2432,7 +2432,11 @@ const commands = {
           if (!head) throw refuse(`origin has no ${branch}; restore the branch before retirement`);
           if (head !== value) throw refuse(`origin ${branch} is at ${head}, not ${value}; make both heads equal to the recorded head before retirement`);
         }
-        if (model.taskErrors.length) throw refuse(`cannot check unfinished tasks: ${model.taskErrors.join('; ')}; repair the ledger first`);
+        const taskErrors = [...model.taskErrors, ...model.errors.filter((error) => error.startsWith('duplicate id '))];
+        for (const t of model.tasks.values()) for (const field of ['baseline', 'integration']) {
+          if (Object.hasOwn(t.meta, field) && typeof t.meta[field] !== 'string') taskErrors.push(`${t.id}: ${field} must be a string`);
+        }
+        if (taskErrors.length) throw refuse(`cannot check unfinished tasks: ${taskErrors.join('; ')}; repair the ledger first`);
         const unfinished = byOrdinal(model).filter((t) => {
           const target = t.meta.integration || 'main', baseline = t.meta.baseline || target;
           return !ended(model.derived(t.id).stage) && (target === legacyIntegration || baseline === legacyIntegration);

@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease } from '../src/build.mjs';
+import { doctor, printDoctor } from '../src/doctor.mjs';
 import { loadManifest } from '../src/manifest.mjs';
 import { SETS_DIR, applyModels, modelSets, readModelSet, resolveModels } from '../src/models.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
@@ -53,15 +54,24 @@ const every = (pick) => ({ 'fixture-flow': Object.fromEntries(FLOW_NODES.map((n)
 const lineOf = (name, key) => read(path.join(SETS_DIR, `${name}.yaml`)).split('\n').findIndex((l) => l.startsWith(`${key}:`)) + 1;
 const body = (name) => read(path.join(SETS_DIR, `${name}.yaml`)).split('\n').filter((l) => l && !l.startsWith('#'));
 
-test('the builder ships claude-only, deepseek-only, mix, openai-only, sonnet-only and terra-haiku, each with one comment line', () => {
-  assert.deepEqual(fs.readdirSync(SETS_DIR).sort(), ['claude-only.yaml', 'deepseek-only.yaml', 'mix.yaml', 'openai-only.yaml', 'sonnet-only.yaml', 'terra-haiku.yaml']);
-  assert.deepEqual(modelSets(), ['claude-only', 'deepseek-only', 'mix', 'openai-only', 'sonnet-only', 'terra-haiku']);
+test('the builder ships seven model sets, each with one comment line', () => {
+  assert.deepEqual(fs.readdirSync(SETS_DIR).sort(), ['claude-only.yaml', 'deepseek-only.yaml', 'mix.yaml', 'openai-only.yaml', 'sonnet-only.yaml', 'terra-haiku.yaml', 'terra-sol-api.yaml']);
+  assert.deepEqual(modelSets(), ['claude-only', 'deepseek-only', 'mix', 'openai-only', 'sonnet-only', 'terra-haiku', 'terra-sol-api']);
   assert.deepEqual(body('sonnet-only'), ['default: claude/sonnet high']);
   for (const name of modelSets()) assert.match(read(path.join(SETS_DIR, `${name}.yaml`)), /^# [^\n]+\n[^#]/, name);
+  assert.equal(read(path.join(SETS_DIR, 'terra-sol-api.yaml')).split('\n').filter((line) => line.startsWith('#')).length, 1);
   assert.deepEqual(body('claude-only'), ['default: claude/opus']);
   assert.deepEqual(body('openai-only'), ['default: codex/gpt-6.1-sol']);
   assert.deepEqual(body('deepseek-only'), ['default: claude/deepseek-flash']);
   assert.deepEqual(body('terra-haiku'), ['default: codex/gpt-6.1-terra', 'harness-groom.draft: claude/haiku medium']);
+  assert.deepEqual(body('terra-sol-api'), [
+    'default: pi/openai/gpt-6.1-terra',
+    'harness-task.review: pi/openai/gpt-6.2-sol xhigh',
+    'harness-groom.grill-risk: pi/openai/gpt-6.2-sol xhigh',
+    'harness-groom.grill-structure: pi/openai/gpt-6.2-sol xhigh',
+    'harness-adjudicate.propose: pi/openai/gpt-6.2-sol xhigh',
+    'harness-recheck.review: pi/openai/gpt-6.2-sol xhigh',
+  ]);
   assert.deepEqual(body('mix'), [
     'default: claude/opus',
     'harness-task.review: codex/gpt-6.1-sol high',
@@ -92,6 +102,79 @@ test("each set resolves against this repository's workflows; mix gives the mix s
     assert.equal((text.match(/^\s+provider: codex$/gm) ?? []).length, Object.keys(openai[w]).length, w);
     assert.doesNotMatch(text, /^\s+provider: claude$/m, w);
   }
+});
+
+// Independent file mapping, not read from the set under test.
+const TERRA_SOL = `default: pi/openai/gpt-6.1-terra
+harness-task.review: pi/openai/gpt-6.2-sol xhigh
+harness-groom.grill-risk: pi/openai/gpt-6.2-sol xhigh
+harness-groom.grill-structure: pi/openai/gpt-6.2-sol xhigh
+harness-adjudicate.propose: pi/openai/gpt-6.2-sol xhigh
+harness-recheck.review: pi/openai/gpt-6.2-sol xhigh
+`;
+
+// Build the real shipped workflows with local components, never network or a real provider.
+function shippedProject(agents, modelSet, models) {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'shipped-models-'));
+  const ponytail = path.join(dir, 'ponytail');
+  writeJson(path.join(ponytail, '.claude-plugin/plugin.json'), { name: 'ponytail', version: '0.0.1' });
+  writeFile(path.join(ponytail, 'skills/ponytail/SKILL.md'), read(path.join(REPO, '.claude/skills/hb-ponytail/skills/ponytail/SKILL.md')));
+  const local = (p) => ({ type: 'local', path: p });
+  const component = (p) => local(path.join(REPO, 'components', p));
+  writeJson(path.join(dir, 'harness.json'), {
+    name: 'shipped-models', version: '1.0.0', agents, ...(modelSet && { modelSet }),
+    archon: { provider: 'claude', model: 'opus', effort: 'high', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing'] },
+    components: {
+      core: { kind: 'plugin', source: component('core') },
+      policy: { kind: 'policy', source: component('policy') },
+      backlog: { kind: 'backlog', source: component('backlog') },
+      delivery: { kind: 'plugin', source: component('delivery'), codexSkills: ['hb-testing', 'hb-engineering'] },
+      ponytail: { kind: 'plugin', source: local(ponytail), codexSkills: ['ponytail'] },
+      workflows: { kind: 'workflows', source: component('workflows') },
+    },
+  });
+  if (models) writeFile(path.join(dir, 'workflow-models.yaml'), models);
+  return dir;
+}
+
+test('terra-sol-api builds shipped workflows like an independent file and records exact picks', async () => {
+  const agents = ['claude', 'codex', 'pi'];
+  const fromSet = await build(shippedProject(agents, 'terra-sol-api'));
+  const fromFile = await build(shippedProject(agents, undefined, TERRA_SOL));
+  const set = releaseOf(fromSet.dir).archon;
+  const file = releaseOf(fromFile.dir).archon;
+  assert.equal(set.modelSource, 'set:terra-sol-api');
+  assert.equal(file.modelSource, 'workflow-models.yaml');
+  assert.deepEqual(set.models, file.models);
+  assert.deepEqual(set.providers, file.providers);
+  assert.deepEqual(set.providers, ['claude', 'pi']);
+  const pi = (model, effort) => ({ provider: 'pi', model: `openai/gpt-${model}`, effort, key: 'OPENAI_API_KEY' });
+  const terra = (effort = 'high') => pi('6.1-terra', effort);
+  const sol = pi('6.2-sol', 'xhigh');
+  assert.deepEqual(set.models, {
+    'harness-adjudicate': { propose: sol },
+    'harness-groom': { draft: terra(), 'grill-structure': sol, 'grill-risk': sol, synthesize: terra('medium') },
+    'harness-integrate': {},
+    'harness-recheck': { review: sol },
+    'harness-selftest': {},
+    'harness-task': { implement: terra(), review: sol, fix: terra() },
+  });
+  await assert.rejects(build(shippedProject(['claude', 'codex'], 'terra-sol-api')), /model set terra-sol-api:2: default: provider pi is not in the manifest's agents/);
+});
+
+test('doctor models line lists terra-sol-api', () => {
+  const dir = path.join(TEST_TMP, 'doctor-set');
+  writeJson(path.join(dir, 'harness.json'), { name: 'fixture', version: '1.0.0', archon: { provider: 'claude' } });
+  writeJson(path.join(dir, '.harness/active.json'), { release: 'fixture-1.0.0' });
+  writeJson(path.join(dir, '.harness/releases/fixture-1.0.0/release.json'), { id: 'fixture-1.0.0', components: {}, plugins: [], skills: {}, tools: {}, agents: ['claude'], archon: { provider: 'claude' } });
+  const probe = { onPath: () => true, cli: () => ({ state: 'same' }), auth: () => ({ claude: true, codex: true }), plugins: () => [], codexTrusted: () => true, claudeHook: () => null, local: () => ({ entries: [], skipped: [] }), toolInstalled: () => true, jevLauncher: () => null };
+  const external = { spend: () => ({ usd: 0, tokens: 0, runs: 0, dayUsd: 0, dayTokens: 0 }), projects: () => [] };
+  const report = doctor(dir, { probe, external, env: { ...process.env, HB_HOME: HOME, HB_JEV_LAUNCHER: '', DEEPSEEK_API_KEY: '', OPENAI_API_KEY: '' } });
+  const lines = [];
+  const log = console.log;
+  console.log = (...args) => lines.push(args.join(' '));
+  try { printDoctor(report); } finally { console.log = log; }
+  assert.match(lines.find((line) => line.startsWith('models:')) ?? '', /\bterra-sol-api\b/);
 });
 
 test('a modelSet maps every fixture AI node and records set:<name> as the source', async () => {
@@ -153,7 +236,7 @@ test('a set that cannot be applied is refused naming the set and its line', asyn
 });
 
 test('harness.json modelSet must name a shipped set or be null', () => {
-  assert.throws(() => loadManifest(project({ modelSet: 'gemini-only' })), { message: 'harness.json: modelSet gemini-only is not a model set; use one of claude-only, deepseek-only, mix, openai-only, sonnet-only, terra-haiku' });
+  assert.throws(() => loadManifest(project({ modelSet: 'gemini-only' })), { message: 'harness.json: modelSet gemini-only is not a model set; use one of claude-only, deepseek-only, mix, openai-only, sonnet-only, terra-haiku, terra-sol-api' });
   for (const value of [1, ['mix'], { name: 'mix' }]) {
     assert.throws(() => loadManifest(project({ modelSet: value })), { message: 'harness.json: modelSet must be a set name or null' }, JSON.stringify(value));
   }
@@ -166,6 +249,19 @@ test('switching from an equal file to a set changes the content hash', async () 
   const m = readJson(path.join(dir, 'harness.json'));
   writeJson(path.join(dir, 'harness.json'), { ...m, modelSet: 'claude-only' });
   await assert.rejects(build(dir), /already exists with different content; bump the version/);
+});
+
+test('the Terra Sol API documentation covers setup and Pi safeguards', () => {
+  for (const f of ['README.md', 'docs/guide.md', 'docs/readme-reference.md']) {
+    const text = read(path.join(REPO, f)).replace(/\s+/g, ' ');
+    for (const phrase of [/terra-sol-api/, /hb doctor/, /OPENAI_API_KEY/, /no per-step USD cap/, /read guard/, /shell can see `OPENAI_API_KEY`/, /What guards a Pi step/]) assert.match(text, phrase, `${f}: ${phrase}`);
+  }
+  for (const f of ['docs/guide.md', 'docs/readme-reference.md']) {
+    const text = read(path.join(REPO, f)).replace(/\s+/g, ' ');
+    for (const phrase of [/both models.*Pi's catalog with prices/, /workflow-models\.yaml.*wins/, /hb build --bump patch/, /hb apply/, /implement loop takes `archon\.effort`/, /The Pi route/]) assert.match(text, phrase, `${f}: ${phrase}`);
+    const switchInstructions = text.match(/(?:To switch to|For) `terra-sol-api`,[^]*?(?= `hb doctor` prints| `HB_CLAUDE_CONFIG_DIR` runs)/)?.[0] ?? '';
+    assert.match(switchInstructions, /existing project manifest \(`hornbook\.json`, or legacy `harness\.json`\)/, f);
+  }
 });
 
 test('the guide, README and docs/workflows.md describe the model sets', () => {

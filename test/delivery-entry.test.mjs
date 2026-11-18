@@ -1594,6 +1594,15 @@ test('the weighing is launched for the subject the stop names: task findings whe
   assert.equal(subject, 'task');
 });
 
+test('the weighing launch carries the five-minute bound on the wait for Archon to name its run (DH-938)', async () => {
+  const f = weighingFixture();
+  const seen = [];
+  const launch = f.deps.launch;
+  f.deps.launch = (project, workflow, message, opts) => { seen.push([workflow, opts.namingMs]); return launch(project, workflow, message, opts); };
+  assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'confirmation-required');
+  assert.deepEqual(seen, [['harness-adjudicate', 300000]]);
+});
+
 test('a repeat call shows the proposal of the weighing that passed and launches no second one, until the task version moves', async () => {
   const f = weighingFixture();
   const first = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
@@ -2163,6 +2172,7 @@ test('an unclaimed IDEA or REFINING task with much missing gets one groom under 
     assert.equal(result.outcome, 'approval-required', `${stage} ${JSON.stringify(result)}`);
     assert.deepEqual(f.calls, ['harness-groom']);
     assert.deepEqual(f.launched.map((o) => [o.task, o.actor, typeof o.onNamed]), [['DH-1', 'codex:worker', 'function']]);
+    assert.deepEqual(f.launched.map((o) => o.namingMs), [300000], 'the groom holds the project lock until named, so it is bounded (DH-938)');
     assert.deepEqual(f.entries.map((e) => [e.workflow, e.basis]), [['harness-groom', 'coordinator confirmed the project instruction and capacity']]);
     assert.deepEqual(f.writes, [], 'delivery approves and claims nothing');
   }

@@ -70,7 +70,13 @@ if (process.argv.includes('--supervise')) {
     if (has('status.hang')) hang();
     out({ runs: state().runs.filter((r) => ['running', 'paused'].includes(r.status)) });
   }
-  if (sub === 'runs') { const rs = state().runs; out({ runs: rs, total: rs.length }); }
+  if (sub === 'runs') {
+    const rs = state().runs;
+    const at = process.argv.indexOf('--limit');
+    const limit = has('runs.cap') || at < 0 ? 20 : Number(process.argv[at + 1]);
+    const rows = has('runs.limit') ? rs.slice().reverse().slice(0, limit) : rs;
+    out({ runs: rows, total: rs.length });
+  }
   // spend.hang and spend.grandchild act on the spend reads only (--verbose): the read hangs, and spend.grandchild starts a
   // descendant that inherits its output, so the output stays open until the descendant ends.
   if (sub === 'get') {

@@ -183,6 +183,17 @@ export function admissionSetting(model) {
   return { value, source: 'stored' };
 }
 
+// pumpConfirm is on when absent from a readable hb.json (or when the ledger has none). It never throws, since receipts
+// are counted on every read: a damaged hb.json, a model that read no settings, or a stored value that is not a boolean
+// reports a problem and stays off.
+export function pumpConfirmSetting(model) {
+  if (model.hbError || !model.hb) return { value: false, source: 'invalid', problem: model.hbError ?? 'settings were not read' };
+  const value = model.hb.pumpConfirm;
+  if (value === undefined) return { value: true, source: 'default' };
+  if (typeof value !== 'boolean') return { value: false, source: 'invalid', problem: 'hb.json pumpConfirm must be true or false' };
+  return { value, source: 'stored' };
+}
+
 // Why a task at ACCEPTANCE cannot be accepted yet: no person is named to accept it.
 export const NO_OWNER = 'no owner is named yet: the coordinator asks the person "Under what name do you accept the work?" and records it once: hb task role-default owner=human:<name> --channel "<their words and where>" --as <the coordinator>';
 
@@ -608,7 +619,7 @@ export function countedReceipts(model, id) {
     }
     return cached.get(key);
   };
-  const res = validReceipts(model.receipts.get(id) ?? [], withOwner(model, task), model.receipts.get('*') ?? [], { finished: (r) => classifyRelease(model, id, r), pumpConfirm: model.hb?.pumpConfirm === true, ownerAt, handoverSelection: (r) => handoverSelectionHolds(model, r) });
+  const res = validReceipts(model.receipts.get(id) ?? [], withOwner(model, task), model.receipts.get('*') ?? [], { finished: (r) => classifyRelease(model, id, r), pumpConfirm: pumpConfirmSetting(model).value, ownerAt, handoverSelection: (r) => handoverSelectionHolds(model, r) });
   return { ...res, finished: new Set(res.valid.filter((r) => r.finished).map((r) => r.file)) };
 }
 

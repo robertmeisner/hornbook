@@ -216,11 +216,12 @@ function orientationGate(projectDir, name, rest, flags, called = process.argv.sl
 // A drift entry (`modified: <path>`) for the task script or a rule: a path under either state folder.
 const inStateScripts = (p) => STATE_DIRS.some((d) => p.includes(`${d}/bin/`) || p.includes(`${d}/rules/`));
 
-// A global command in an ordinary home has no project state to protect.
+// A global command in a home that holds no hb project (a settings file or state contents) has no project state to
+// protect: a bare .git does not make the folder a project.
 function guardProject(project, required = true, inspectStore = false) {
   try {
     const present = (file) => { try { fs.lstatSync(file); return true; } catch (e) { if (e.code === 'ENOENT') return false; throw e; } };
-    const projectFiles = [...MANIFEST_NAMES, '.git', STATE_DIRS[1]].some((name) => present(path.join(project, name)));
+    const projectFiles = [...MANIFEST_NAMES, STATE_DIRS[1]].some((name) => present(path.join(project, name)));
     const stateFiles = ['active.json', 'ledger.json', 'releases', 'build'].some((name) => present(path.join(project, STATE_DIRS[0], name)));
     if (required || projectFiles || stateFiles) assertStoreSeparate(project, userHome(), { inspectStore });
     const line = oldNamesNotice(project); if (line) console.error(line);

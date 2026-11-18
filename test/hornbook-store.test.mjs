@@ -70,6 +70,36 @@ test('the session hook clears the selected store and leaves the other one untouc
   }
 });
 
+test('the session hook clears its mark when the session folder is the home and holds no hb project', () => {
+  const proc = path.join(TEST_TMP, 'home-proc', '200');
+  fs.mkdirSync(proc, { recursive: true });
+  fs.writeFileSync(path.join(proc, 'cmdline'), 'claude\0');
+  fs.writeFileSync(path.join(proc, 'stat'), `200 (claude) ${['S', '1', ...Array(17).fill('0'), '777'].join(' ')} 0 0`);
+  const hook = path.resolve(import.meta.dirname, '../components/core/hooks/session-start.mjs');
+  const forget = (home) => {
+    const env = { ...process.env, HB_HOME: home, CLAUDE_PROJECT_DIR: home, NODE_TEST_CONTEXT: 'child', HB_PROC_ROOT: path.dirname(proc), HB_PROC_START: '200' };
+    return spawnSync(process.execPath, [hook, '--forget'], { env, cwd: home, encoding: 'utf8', windowsHide: true });
+  };
+  for (const store of ['.dev-harness', '.hornbook']) {
+    const home = path.join(TEST_TMP, `home-session${store}`), mark = path.join(home, store, 'sessions', '200-777.json');
+    fs.mkdirSync(path.dirname(mark), { recursive: true });
+    fs.writeFileSync(mark, 'mark');
+    const run = forget(home);
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stderr, '');
+    assert.equal(fs.existsSync(mark), false);
+  }
+  // The same folder holding a project's settings file is a project: the mark stays and the refusal is shown.
+  const home = path.join(TEST_TMP, 'home-session-project'), mark = path.join(home, '.dev-harness', 'sessions', '200-777.json');
+  fs.mkdirSync(path.dirname(mark), { recursive: true });
+  fs.writeFileSync(mark, 'mark');
+  fs.writeFileSync(path.join(home, 'hornbook.json'), '{}');
+  const run = forget(home);
+  assert.equal(run.status, 0);
+  assert.match(run.stderr, /overlap/);
+  assert.equal(fs.readFileSync(mark, 'utf8'), 'mark');
+});
+
 test('heavy-check slots use the selected store and leave the other intact', () => {
   const project = path.join(TEST_TMP, 'slot-project');
   fs.mkdirSync(project);
@@ -346,6 +376,27 @@ test('hb guards the parsed project and permits global commands in an ordinary ho
   const version = run('--version');
   assert.notEqual(version.status, 0);
   assert.match(version.stderr, /overlap/);
+});
+
+test('global commands run in a home that is a git repository but holds no hb project', () => {
+  const cli = path.resolve(import.meta.dirname, '../bin/hb.mjs');
+  for (const [label, store] of [['old', '.dev-harness'], ['current', '.hornbook']]) {
+    const home = path.join(TEST_TMP, `git-home-${label}`);
+    fs.mkdirSync(path.join(home, '.git'), { recursive: true });
+    fs.mkdirSync(path.join(home, store));
+    const env = { ...process.env, HB_HOME: home };
+    delete env.HB_OLD_NAMES_NOTICED;
+    for (const args of [['--version'], ['version'], ['projects', '--json'], ['suggestions', '--json']]) {
+      const result = spawnSync(process.execPath, [cli, ...args], { cwd: home, env, encoding: 'utf8', windowsHide: true });
+      assert.equal(result.status, 0, `${label} ${args}: ${result.stderr}`);
+      assert.doesNotMatch(result.stderr, /overlap/);
+    }
+    assert.deepEqual(fs.readdirSync(home).sort(), ['.git', store].sort());
+    // A command that writes state is still refused: the home would become the project.
+    const build = spawnSync(process.execPath, [cli, 'build'], { cwd: home, env, encoding: 'utf8', windowsHide: true });
+    assert.notEqual(build.status, 0);
+    assert.match(build.stderr, /overlap/);
+  }
 });
 
 test('bare help stays read-only even in an overlapping project', () => {

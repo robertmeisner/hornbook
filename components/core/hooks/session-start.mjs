@@ -17,33 +17,38 @@ try { additionalContext = readFileSync(join(root, 'policy-core.md'), 'utf8'); } 
 // The session's orientation mark is removed, so the next hb command asks for hb start again. The agent session is the
 // first ancestor past shells whose program (argv[0], or the script node runs) is Claude Code or Codex, as in
 // src/session.mjs; the test seams count only under the test runner.
+const has = (file) => { try { lstatSync(file); return true; } catch (e) { if (e.code === 'ENOENT') return false; throw e; } };
 function storePath(home) {
   const current = join(home, '.hornbook'), old = join(home, '.dev-harness');
-  const has = (file) => { try { lstatSync(file); return true; } catch (e) { if (e.code === 'ENOENT') return false; throw e; } };
   return has(current) || !has(old) ? current : old;
 }
 
+// Links are resolved before their '..' components, also when the target does not exist yet.
+function real(file) {
+  try { return realpathSync.native(file); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  const absolute = resolve(file), root = parse(absolute).root;
+  const parts = (value) => value.split(process.platform === 'win32' ? /[\\/]+/ : /\/+/).filter(Boolean);
+  let dir = root, pending = parts(absolute.slice(root.length)), links = 0;
+  while (pending.length) {
+    const part = pending.shift();
+    if (part === '.') continue;
+    if (part === '..') { dir = dirname(dir); continue; }
+    const next = join(dir, part);
+    let stat;
+    try { stat = lstatSync(next); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    if (!stat?.isSymbolicLink()) { dir = next; continue; }
+    if (++links > 40) throw new Error(`too many links resolving ${file}`);
+    const target = readlinkSync(next);
+    if (isAbsolute(target)) dir = parse(target).root;
+    pending = [...parts(isAbsolute(target) ? target.slice(parse(target).root.length) : target), ...pending];
+  }
+  return dir;
+}
+
+// An hb project holds a settings file or state contents, as guardProject in bin/hb.mjs counts them.
+const holdsProject = (project) => ['hornbook.json', 'harness.json', '.harness', ...['active.json', 'ledger.json', 'releases', 'build'].map((name) => join('.hornbook', name))].some((name) => has(join(project, name)));
+
 function assertSeparate(project, home) {
-  const real = (file) => {
-    try { return realpathSync.native(file); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-    const absolute = resolve(file), root = parse(absolute).root;
-    const parts = (value) => value.split(process.platform === 'win32' ? /[\\/]+/ : /\/+/).filter(Boolean);
-    let dir = root, pending = parts(absolute.slice(root.length)), links = 0;
-    while (pending.length) {
-      const part = pending.shift();
-      if (part === '.') continue;
-      if (part === '..') { dir = dirname(dir); continue; }
-      const next = join(dir, part);
-      let stat;
-      try { stat = lstatSync(next); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-      if (!stat?.isSymbolicLink()) { dir = next; continue; }
-      if (++links > 40) throw new Error(`too many links resolving ${file}`);
-      const target = readlinkSync(next);
-      if (isAbsolute(target)) dir = parse(target).root;
-      pending = [...parts(isAbsolute(target) ? target.slice(parse(target).root.length) : target), ...pending];
-    }
-    return dir;
-  };
   const inside = (a, b) => { const rel = relative(b, a); return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)); };
   const state = join(project, stateFolder(project)), store = storePath(home), legacy = join(project, '.harness');
   const pairs = [[store, state], [store, join(project, '.hornbook')], [join(home, '.hornbook'), state]];
@@ -68,8 +73,9 @@ function forgetOrientation() {
     } catch { return; }
     const program = /^node(?:\.exe)?$/.test(base(argv[0])) ? argv[1] ?? '' : argv[0] ?? '';
     if (/^(?:claude|codex)(?:\.exe)?$/.test(base(program)) || /[\\/]@anthropic-ai[\\/]claude-code[\\/]|[\\/]@openai[\\/]codex[\\/]/.test(program)) {
-      const home = process.env.HB_HOME ?? homedir();
-      assertSeparate(process.env.CLAUDE_PROJECT_DIR || process.cwd(), home);
+      const home = process.env.HB_HOME ?? homedir(), project = process.env.CLAUDE_PROJECT_DIR || process.cwd();
+      // Removing the session's own mark writes no project state: the home folder itself, holding no hb project, has none to protect.
+      if (real(project) !== real(home) || holdsProject(project)) assertSeparate(project, home);
       rmSync(join(storePath(home), 'sessions', `${pid}-${fields[19]}.json`), { force: true });
       return;
     }

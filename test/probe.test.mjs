@@ -438,8 +438,8 @@ test('the recorded requests are the claim-baseline fixtures, and their answers n
 
 // --- CLI -------------------------------------------------------------------------------------------
 
-const cli = (args, env = {}) => spawnSync(process.execPath, [path.join(repoRoot, 'bin/hb.mjs'), ...args], {
-  cwd: repoRoot, encoding: 'utf8', env: { ...process.env, ...env }, windowsHide: true, timeout: 120_000,
+const cli = (args, env = {}, dir = project('cli')) => spawnSync(process.execPath, [path.join(repoRoot, 'bin/hb.mjs'), '--project', dir, ...args], {
+  cwd: dir, encoding: 'utf8', env: { ...process.env, ...env }, windowsHide: true, timeout: 120_000,
 });
 
 test('hb probe --list prints every probe with its service, free or paid, findings and expected observation', () => {
@@ -485,11 +485,11 @@ test('an unknown --only is refused naming it, and --paid with no paid probe name
 test('no flag runs exactly the four free Archon probes, isolated under the probe root, and writes four history lines', () => {
   const dir = project('cli-free');
   const root = path.join(TEST_TMP, 'probe-cli-root');
-  const res = cli(['--project', dir, 'probe', '--json'], {
+  const res = cli(['probe', '--json'], {
     HB_TEST_ARCHON: archonStub,
     HB_PROBE_ROOT: root,
     ANTHROPIC_BASE_URL: 'https://probe.invalid/base',
-  });
+  }, dir);
   assert.equal(res.status, 0, res.stderr);
   const records = JSON.parse(res.stdout);
   assert.deepEqual(records.map((r) => r.probe).sort(), PROBES.filter((p) => !p.paid).map((p) => p.id).sort());

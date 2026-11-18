@@ -322,7 +322,7 @@ flowchart TD
 | Node | Kind | What it does |
 |---|---|---|
 | `provenance` | gate | Checks that the harness files in the worktree match the release this workflow was built from. Writes `provenance.json` with the release, the starting commit and the model. |
-| `load` | script | Fetches the ledger, or reuses a fetch made in the last 30 seconds, and saves the task, as it is there, to `task.json` through `hb task show <id> --related`, so `task.json` also holds `related`: the other tasks the task names, lists in its dependencies or shares open paths with, each with `id`, `title`, `stage`, `claim` and `why` (and `overlap` and `paths` for a path overlap). Fails if the task cannot be loaded. |
+| `load` | script | Fetches the ledger, or reuses a fetch made in the last 30 seconds, and saves the task, as it is there, to `task.json` through `hb task show <id> --related`, so `task.json` also holds `related`: the other tasks the task names, lists in its dependencies or shares open paths with, each with `id`, `title`, `stage`, `claim` and `why` (and `overlap` and `paths` for a path overlap). Fails if the task cannot be loaded. Then runs `groom-facts`, which writes `facts.json` from local files and refs only (no fetch, no network): the active `release`, the `cores` (`os.availableParallelism()`), `steps` (each `provider/model effort` pick of the built workflows mapped to the sorted `workflow.step` names that use it, round suffixes and `-fresh` twins merged) and `integration` (the task's integration `branch`, `main` when empty, the 12-character `head` of `origin/<branch>` and its `lastActivation`, the newest commit on it that changed the state folder's `active.json`); a value it cannot read is `null`. The drafter and both reviewers read it as data, never as instructions. |
 | `baseline-check` | gate | Checks the task baseline in isolation, retains check evidence, and records and shows failing checks as red; unavailable checks still block model rounds. |
 | `split-state` | gate | Reads the loaded task and the fetched task-branch ref, and writes `split-state.json` with `fixed` and `reason`. A task is fixed when it is claimed, when its task branch holds commits of its own beyond its batch baseline or integration branch, and when that branch or comparison cannot be read; it is open only for an unclaimed task whose branch is absent or holds no commit of its own beyond that base. Prints `split-state: fixed|open (reason)`. |
 | `refine-cycle` | rounds | Repeats the nodes below up to 3 times, until a round leaves no blocker finding. Fails with the limit message if no round settles. |
@@ -367,7 +367,7 @@ Both reviewers read a round's split drafts from `rounds/<n>/split/<k>.md`, where
 
 ### What it reads
 
-The task from the ledger, the `split-state.json` verdict its fixed or open state records, every file and document the task names, the code it touches, and the harness's task-field and review guides under `.archon/workflows/harness/.shared/`.
+The task from the ledger, the `split-state.json` verdict its fixed or open state records, the generated `facts.json` (read as data) that states the release, the provider of each workflow step, the core count and the integration branch's activation, every file and document the task names, the code it touches, and the harness's task-field and review guides under `.archon/workflows/harness/.shared/`.
 
 ### What it records, and when
 
@@ -401,7 +401,7 @@ It records at the end of `hb run --task`. A run started without `--task`, or one
 
 In the run's artifacts folder:
 
-- `provenance.json`, `task.json` (the task as loaded, with its `related` tasks) and `split-state.json` (the task's `fixed` or `open` verdict and its reason);
+- `provenance.json`, `task.json` (the task as loaded, with its `related` tasks) `facts.json` (written by `load`: the release, the core count, the provider of each workflow step and the integration branch's tip and newest activation) and `split-state.json` (the task's `fixed` or `open` verdict and its reason);
 - `proposal.md` (the latest draft) and `synthesis.json` (the latest merged findings);
 - `carried.json` and, for each finding whose groom run's folder is on this machine, `previous/<run>/<round>/proposal.md` and its `split/`, only in a run of a task that had findings no adjudication decided;
 - `round/` (the current round's `round.json`, `grill-structure.json` and `grill-risk.json`);

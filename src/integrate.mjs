@@ -457,7 +457,11 @@ export function runHostCheck(command, { cwd, project, run, env = process.env }) 
   const t = performance.now();
   let status = 1;
   try {
-    if (holder.custody) env = { ...env, [CUSTODY_ENV]: holder.custody };
+    if (process.platform === 'linux') {
+      env = { ...env };
+      if (holder.custody) env[CUSTODY_ENV] = holder.custody;
+      else delete env[CUSTODY_ENV];
+    }
     const fd = fs.openSync(file, 'w');
     try {
       const held = holder.file ? JSON.stringify({ pid: holder.pid, start: holder.start, slot: holder.slot }) : '';

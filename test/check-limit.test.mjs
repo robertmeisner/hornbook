@@ -914,3 +914,22 @@ test('unreadable processes count only through a counted parent, including a cach
   assert.match(log.join('\n'), /reclaimed slot 1/);
   assert.equal(reclaimed.releaseSync(), true);
 });
+
+test('a nested heavy check without a slot does not inherit the outer custody', linuxCustody, async () => {
+  const { runHostCheck } = await import('../src/integrate.mjs');
+  const home = heavyHome('custody-nested-off');
+  const p = gateProject('custody-nested-off');
+  const marker = path.join(p.repo, 'marker.txt');
+  const script = path.join(p.repo, 'marker.mjs');
+  fs.writeFileSync(script, `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(marker)}, process.env.HB_HEAVY_CUSTODY ?? 'none');`);
+  const command = withNode(script);
+  const env = heavyEnv(home, 'nested', { HB_HEAVY_CHECKS: '0', HB_HEAVY_CUSTODY: 'outer-marker' });
+  p.write('checks.json', { nested: command });
+  const gate = runGate(p.repo, p.out, env);
+  assert.equal(gate.status, 0, gate.stderr);
+  assert.equal(fs.readFileSync(marker, 'utf8'), 'none');
+  fs.writeFileSync(marker, 'not-run');
+  const host = runHostCheck(command, { cwd: p.repo, project: p.repo, run: 'nested', env });
+  assert.equal(host.exitCode, 0, host.output);
+  assert.equal(fs.readFileSync(marker, 'utf8'), 'none');
+});

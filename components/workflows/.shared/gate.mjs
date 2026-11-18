@@ -212,7 +212,11 @@ async function superviseCheck(command) {
 // exit, not for its output to close. A check whose own process has already exited keeps its status, and the first exit
 // (or failure to start) settles the result; the limit owns the end once it starts.
 function runCheck(name, command, env, seconds, options = {}) {
-  if (options.slot?.custody) env = { ...env, [CUSTODY_ENV]: options.slot.custody };
+  if (process.platform === 'linux' && options.slot) {
+    env = { ...env };
+    if (options.slot.custody) env[CUSTODY_ENV] = options.slot.custody;
+    else delete env[CUSTODY_ENV];
+  }
   // Test seam (DH-224): with HB_TEST_CHECK_READY naming a folder, the limit starts once the check has written
   // <folder>/<name>.ready, so a check that is still starting under load is not ended before it has recorded itself.
   const readyFile = process.env.HB_TEST_CHECK_READY ? path.join(process.env.HB_TEST_CHECK_READY, `${name}.ready`) : '';

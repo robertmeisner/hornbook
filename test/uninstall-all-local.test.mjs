@@ -12,6 +12,7 @@ import { runsHolding } from '../src/activation.mjs';
 import { projectsFile } from '../src/changes.mjs';
 import { initProject, localRemotePath } from '../src/edit.mjs';
 import { statePath } from '../src/names.mjs';
+import { apply, plan } from '../src/uninstall-all.mjs';
 import { hashFile, storeDir, walk, writeFile, writeJson } from '../src/util.mjs';
 import { task } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -154,6 +155,37 @@ test('--all --yes succeeds and leaves an exact hb branch at its original commit'
   assert.equal(git(f.p, 'rev-parse', 'refs/heads/hb'), f.sha);
 });
 
+test('--all --yes never deletes the outside target of a symbolic hb/ branch', () => {
+  const root = folder('symbolic-hb');
+  const p = path.join(root, 'proj');
+  repo(p);
+  git(p, 'branch', 'feature', 'main');
+  const sha = git(p, 'rev-parse', 'refs/heads/feature');
+  git(p, 'symbolic-ref', 'refs/heads/hb/alias', 'refs/heads/feature');
+  const f = { root, p };
+  const preview = hb(f);
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.match(clean(preview.stdout), /^  hb\/alias [0-9a-f]{8},/m);
+  const result = hb(f, { yes: true });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.equal(git(p, 'rev-parse', '--verify', 'refs/heads/feature'), sha, 'the outside branch stays at its original commit');
+});
+
+test('local branch deletion keeps a branch that moved after the plan', () => {
+  const root = folder('moved-hb');
+  const p = path.join(root, 'proj');
+  repo(p);
+  git(p, 'branch', 'hb/old', 'main');
+  const first = plan(p);
+  git(p, 'commit', '-q', '--allow-empty', '-m', 'new commit');
+  const sha = git(p, 'rev-parse', 'HEAD');
+  git(p, 'update-ref', 'refs/heads/hb/old', sha);
+  const lines = [];
+  assert.equal(apply(p, first, { print: (line) => lines.push(line) }).failed, null);
+  assert.equal(git(p, 'rev-parse', '--verify', 'refs/heads/hb/old'), sha);
+  assert.match(lines.join('\n'), /^kept branch hb\/old:/m);
+});
+
 // Criterion 1.
 test('plan lists each run worktree and local hb/ branch with size, uncommitted changes and commits no other branch holds, and the workspace folder with its size, and changes nothing', () => {
   const f = fixture();
@@ -171,7 +203,7 @@ test('plan lists each run worktree and local hb/ branch with size, uncommitted c
   assert.match(out, /^  hb\/task\/DH-1 [0-9a-f]{8}, 0 commits no other branch holds$/m);
   assert.match(out, /^  hb\/backlog [0-9a-f]{8}, 0 commits no other branch holds; kept: /m);
   assert.doesNotMatch(out, /feature\/x/, 'a branch outside hb/ is not listed');
-  assert.match(out, new RegExp(`^Archon workspace folder: ${esc(f.ws)}, \\d+(\\.\\d)? (KB|MB); --yes keeps it: the worktree ${esc(f.wt.W2)} is kept$`, 'm'));
+  assert.match(out, new RegExp(`^Archon workspace folder: ${esc(f.ws)}, \\d+(\\.\\d)? (KB|MB); --yes skips workspace removal: the worktree ${esc(f.wt.W2)} is kept; the records sweep can still delete it if nested inside the project state folder$`, 'm'));
   assert.doesNotMatch(out, new RegExp(esc(f.ows)), 'the other workspace is not listed');
   assert.match(out, /^--yes first checks that no run of this project is running or paused/m);
   // projects.json is not part of the snapshot: the command records the project in it as every command does.
@@ -276,7 +308,7 @@ test('an entry under worktrees/ this repository does not list keeps the workspac
   const stray = path.join(f.ws, 'worktrees/stray');
   writeFile(path.join(stray, 'notes.txt'), 'mine\n');
   const planned = clean(hb(f).stdout);
-  assert.match(planned, new RegExp(`^Archon workspace folder: ${esc(f.ws)}, .*; --yes keeps it: ${esc(stray)} is not a worktree this repository lists$`, 'm'));
+  assert.match(planned, new RegExp(`^Archon workspace folder: ${esc(f.ws)}, .*; --yes skips workspace removal: ${esc(stray)} is not a worktree this repository lists; the records sweep can still delete it if nested inside the project state folder$`, 'm'));
   const r = hb(f, { yes: true });
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(Object.values(f.wt).map((w) => fs.existsSync(w)), [false, false, false]);

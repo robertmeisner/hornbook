@@ -36,6 +36,13 @@ export const firstTask = (as) => ['no task yet; the first one:', '  write the pr
   `  hb task goal-fit <id> yes "<the goals it serves>" --as ${as}`, `  hb run harness-groom --task <id> --as ${as}`];
 export const roleTableMarkdown = () => ['| Role | Decides | Who may hold it |', '| --- | --- | --- |', ...ROLES.map((r) => `| ${r.join(' | ')} |`)].join('\n');
 
+// The one delivery command. Under the ledger setting `admission auto` hb deliver admits a launch itself, so the typed argument is left out.
+const deliver = (v, as) => `hb deliver ${v.id} --as ${as}${v.admission === 'auto' ? '' : ` ${ADMISSION}`}`;
+
+// An actor who holds every role of the task decides all of it, so one hb deliver does the steps between its stops (DH-896).
+// It needs the task's own coordinator or PO field too, as hb deliver does (lead).
+const solo = (v) => v.lead && ['po', 'owner', 'coordinator', 'implementer'].every((r) => v.roles.has(r));
+
 // The commands a delegate may not run, said plainly with the names that may.
 const leadOnly = (v, what) => `as a delegate you may not ${what}: it needs ${v.id}'s own coordinator (${v.coordinator || 'none'}) or PO (${v.po || 'none'})`;
 
@@ -43,7 +50,7 @@ const leadOnly = (v, what) => `as a delegate you may not ${what}: it needs ${v.i
 // After a failed run, the same command starts over in a fresh worktree; hb run --resume <run id> continues the failed
 // run in its own (docs/guide.md, "Continuing a stopped task run").
 const build = (v, as) => (v.lead
-  ? [`hb deliver ${v.id} --as ${as} ${ADMISSION}`]
+  ? [deliver(v, as)]
   : [`hb run harness-task --task ${v.id} --as ${as}`, `hb run --wait <the run id it printed> --as ${as}`,
     ...(v.roles.has('coordinator') || v.roles.has('po') ? [leadOnly(v, 'drive it with hb deliver')] : [])]);
 
@@ -113,6 +120,8 @@ function stepFor(v) {
       // No role holds the task yet: whoever created it names them; the start screen offers it to nobody.
       // The first setup only where nothing names a role yet; otherwise the task's empty fields take the project's roles.
       if (!v.coordinator) return wait(...(v.unroled && !v.po && !v.owner ? noRoles(v, as) : fillRoles(v)));
+      // Where only the PO's approval is missing the PO's own line stays; hb deliver stops there too.
+      if (solo(v) && (v.openTask || !v.onlyPo)) return mine(deliver(v, as));
       if (v.openTask) {
         return has('coordinator') ? mine(...adjudicate(id, 'task', as))
           : wait(`${id} has open grill findings; its coordinator (${v.coordinator}) weighs them`);
@@ -129,6 +138,7 @@ function stepFor(v) {
       return wait(`${id} is being refined by its coordinator (${v.coordinator}); hb task status ${id} names what READY lacks`);
     case 'READY':
       if (v.waits) return wait(`${id} waits: ${v.waits}`);
+      if (solo(v)) return mine(deliver(v, as));
       if (has('implementer')) return mine(`hb task claim ${id} --as ${as}`, ...build(v, as));
       return wait(`${id} is READY for its implementer (${v.implementer || 'none'}): hb task claim ${id} --as <an implementer>`);
     case 'IMPLEMENTING':
@@ -140,6 +150,8 @@ function stepFor(v) {
       return wait(`${id} is being built by ${v.claimant}`);
     case 'REVIEW':
       if (v.openCode) {
+        // hb deliver weighs the findings for the claimant only; another actor keeps the weighing lines.
+        if (solo(v) && has('claimant')) return mine(deliver(v, as));
         return has('coordinator') ? mine(...adjudicate(id, 'code', as))
           : wait(`${id} has open review findings; its coordinator (${v.coordinator || 'none'}) weighs them`);
       }
@@ -150,7 +162,7 @@ function stepFor(v) {
       if (!has('coordinator', 'po')) return wait(`${id} waits for its coordinator (${v.coordinator || 'none'}) to integrate it`);
       if (!v.lead) return wait(leadOnly(v, 'integrate it'));
       // hb deliver needs the claim; without it, the lane lands one task or several (harness-integrate is the other route).
-      if (has('claimant') && !v.peers?.length) return mine(`hb deliver ${id} --as ${as} ${ADMISSION}`);
+      if (has('claimant') && !v.peers?.length) return mine(deliver(v, as));
       return mine(`hb lane prep ${[id, ...(v.peers ?? [])].join(' ')}`, 'hb lane check', `hb lane land --as ${as}`);
     case 'ACCEPTANCE': {
       const accept = `hb task accept ${id} --expect-version ${v.version} --expect-verify ${v.verify ?? '<verify receipt>'}${v.integrated ? ` --expect-integrated ${v.integrated}` : ''} --channel "<the decision and where it was said>" --as ${has('owner') ? as : v.owner || '<owner>'}`;

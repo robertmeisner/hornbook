@@ -1,0 +1,173 @@
+// DH-969: the stop check's verify phase and the first verify run a project's afterFix tier, owe the whole suite to the lane check,
+// and the final gate accepts that evidence. Its own file, so the fixtures are built once per concern and the time stays within budget.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { checksExpected, checksKey, checksProblems } from '../src/archon.mjs';
+import { integrationReuse } from '../src/integrate.mjs';
+import { EXECUTION, GATE, SHARED, postFixAt, tieredRepo } from './check-reuse-fixture.mjs';
+
+test('afterFix: the stop check\'s verify phase and the first verify run that tier, owe the whole suite and take no full-tier result (DH-969)', () => {
+  const r = tieredRepo();
+  assert.equal(r.gate('implement').status, 0);
+  fs.rmSync(path.join(r.out, 'checks.json'));
+  const stop = r.gate('verify');
+  assert.equal(stop.status, 0, stop.stderr);
+  assert.equal(r.letters(), 'QA', 'the full tier ran at the stop check');
+  const [entry] = r.entries();
+  assert.deepEqual([entry.step, entry.reused, entry.exitCode, entry.key, entry.wholeSuiteOwed], ['verify', false, 0, r.key('afterFix'), true]);
+  assert.notEqual(entry.key, r.key('full'));
+  // The first verify reuses the stop check's passing result (its command wrote a valid results report) and keeps the debt.
+  const res = r.gate('verify', '--reuse');
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(r.letters(), 'QA', 'verify ran a tier again');
+  assert.match(res.stdout, new RegExp(`^checks key ${r.key('afterFix')} reused from verify$`, 'm'));
+  const entries = r.entries();
+  assert.deepEqual(entries.map((e) => [e.reused, e.wholeSuiteOwed, e.step]), [[true, true, 'verify']]);
+  // The host reports no mismatch for this record, which is for the afterFix key and not the final commit's full key.
+  const nodes = [{ nodeId: 'verify', state: 'completed', outputPreview: res.stdout.slice(0, 200) }];
+  assert.notEqual(checksExpected(r.repo, 'r1', r.repo), r.key('afterFix'));
+  assert.deepEqual(checksProblems(nodes, entries, checksExpected(r.repo, 'r1', r.repo)), []);
+  assert.equal(checksProblems(nodes, entries.map(({ wholeSuiteOwed, ...e }) => e), checksExpected(r.repo, 'r1', r.repo)).length, 1, 'without the debt the same entry is a reused full result for the wrong key');
+  // Landing takes it for no full-check proof, even when its key, output line and every other field look like a full result's.
+  const tree = r.git('rev-parse', 'HEAD^{tree}'), head = r.git('rev-parse', 'HEAD');
+  const options = { tree, head, release: 'r1', checks: r.tiers.full, tiers: r.tiers, execution: EXECUTION, readable: () => true };
+  const full = { name: 'test', command: r.tiers.full.test, exitCode: 0, reused: true, head, tree, key: r.key('full'), execution: EXECUTION, log: 'readable' };
+  const record = (c) => ({ verdict: 'passed', provenance: { release: 'r1' }, nodes: { 'final-gate': 'completed' }, outputs: { 'final-gate': `checks key ${r.key('full')} reused from verify` }, checks: [c] });
+  assert.equal(integrationReuse(record(full), options)?.length, 1);
+  assert.equal(integrationReuse(record({ ...full, wholeSuiteOwed: true }), options), null);
+  assert.equal(integrationReuse(record(entries[0]), options), null);
+});
+
+test('afterFix: the final gate accepts the first verify\'s passing result for the exact clean commit and runs the full tier for any other (DH-969)', () => {
+  const r = tieredRepo({ second: true });
+  assert.equal(r.gate('implement').status, 0);
+  assert.equal(r.gate('verify').status, 0);
+  assert.equal(r.gate('verify', '--reuse').status, 0);
+  const res = r.gate('final-gate', '--reuse');
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(r.letters(), 'QA', 'the full tier ran at the final gate');
+  assert.match(res.stdout, new RegExp(`^checks key ${r.key('afterFix')} accepted from verify \\(afterFix tier\\): the whole suite is owed to the lane check$`, 'm'));
+  const entries = r.entries();
+  assert.equal(entries.length, 2);
+  assert.ok(entries.every((e) => e.wholeSuiteOwed === true && e.exitCode === 0 && fs.existsSync(e.log)));
+  // The record the host reads for the finished run holds no false mismatch.
+  const nodes = [{ nodeId: 'final-gate', state: 'completed', outputPreview: res.stdout.slice(0, 200) }];
+  assert.deepEqual(checksProblems(nodes, entries, checksExpected(r.repo, 'r1', r.repo)), []);
+  // Another commit, with or without the same tree, a dirty tree, a failed entry and a partial list each leave it nothing to accept.
+  const ranFull = (label, prepare, undo) => {
+    assert.equal(r.gate('verify').status, 0, label);
+    prepare();
+    const before = r.letters();
+    const got = r.gate('final-gate', '--reuse');
+    assert.equal(got.status, 0, `${label}: ${got.stderr}`);
+    assert.equal(r.letters(), `${before}F`, `${label}: the full tier did not run`);
+    assert.doesNotMatch(got.stdout, /owed to the lane check/, label);
+    assert.ok(r.entries().every((e) => e.wholeSuiteOwed === undefined && e.reused === false && e.step === 'final-gate'), label);
+    undo?.();
+  };
+  ranFull('another HEAD, same tree', () => r.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'same tree'), () => r.git('reset', '-q', '--hard', 'HEAD~1'));
+  ranFull('another tree', () => r.commit('later.txt'), () => r.git('reset', '-q', '--hard', 'HEAD~1'));
+  ranFull('dirty tree', () => fs.writeFileSync(path.join(r.repo, 'scratch.txt'), 'x'), () => fs.rmSync(path.join(r.repo, 'scratch.txt')));
+  ranFull('failed entry', () => fs.writeFileSync(path.join(r.out, 'checks.json'), JSON.stringify(r.entries().map((e, i) => ({ ...e, exitCode: i ? 1 : 0 })))));
+  ranFull('partial list', () => fs.writeFileSync(path.join(r.out, 'checks.json'), JSON.stringify(r.entries().slice(0, 1))));
+});
+
+test('afterFix: a passing result whose command wrote no results report is not reusable: verify runs the tier again and the final gate runs the full tier (DH-969)', () => {
+  const r = tieredRepo({ report: false });
+  assert.equal(r.gate('implement').status, 0);
+  const stop = r.gate('verify');
+  assert.equal(stop.status, 0, stop.stderr);
+  assert.match(stop.stdout, /test evidence unavailable for test/);
+  assert.deepEqual([r.entries()[0].exitCode, r.entries()[0].testEvidenceAvailable, r.entries()[0].wholeSuiteOwed], [0, false, true]);
+  const again = r.gate('verify', '--reuse');
+  assert.equal(again.status, 0, again.stderr);
+  assert.equal(r.letters(), 'QAA', 'verify did not run the tier again');
+  assert.doesNotMatch(again.stdout, /reused from/);
+  const final = r.gate('final-gate', '--reuse');
+  assert.equal(final.status, 0, final.stderr);
+  assert.equal(r.letters(), 'QAAF', 'the final gate did not run the full tier');
+  assert.doesNotMatch(final.stdout, /owed to the lane check/);
+  assert.ok(r.entries().every((e) => e.wholeSuiteOwed === undefined && e.step === 'final-gate'));
+});
+
+test('afterFix: a failing afterFix result at verify fails the gate and is not owed (DH-969)', () => {
+  const r = tieredRepo({ exit: 3 });
+  const res = r.gate('verify');
+  assert.equal(res.status, 1, res.stderr);
+  assert.match(res.stdout, /FAIL test/);
+  assert.deepEqual([r.entries()[0].exitCode, r.entries()[0].wholeSuiteOwed], [3, undefined]);
+  assert.equal(r.letters(), 'A', 'the full tier stood in for the failing afterFix tier');
+  // A failed result is never reused, and nothing at the final gate accepts it.
+  assert.equal(r.gate('verify', '--reuse').status, 1);
+  assert.equal(r.gate('final-gate', '--reuse').status, 0);
+  assert.equal(r.letters(), 'AAF');
+});
+
+// AC2 of DH-969 on the gate's side: what the changed tier is told to start from.
+test('afterFix: the changed base is the claim baseline only where provenance and the host\'s launch record agree on an ancestor, and never a value the caller gave (DH-969)', () => {
+  const r = tieredRepo();
+  const claim = r.git('rev-parse', 'HEAD');
+  r.commit('work.txt');
+  const stray = { HB_CHANGED_BASE: 'stray', HB_FULL_PASS_HEAD: 'stray' };
+  const verifyWith = (extra = {}) => {
+    const env = { ...process.env, WORKFLOW_ID: 'run', ...extra };
+    delete env.ARCHON_NODE_EXECUTION;
+    const res = spawnSync(process.execPath, [GATE, 'checks', r.out, 'verify'], { cwd: r.repo, env, encoding: 'utf8', windowsHide: true });
+    assert.equal(res.status, 0, res.stderr);
+    return [r.base(), r.seen()];
+  };
+  const head = r.git('rev-parse', 'HEAD'), elsewhere = r.git('commit-tree', 'HEAD^{tree}', '-m', 'elsewhere');
+  for (const [label, pin, expected] of [
+    ['provenance and launch record agree', { base: claim }, claim],
+    ['no launch record row for this run', { base: claim, row: 'another-run' }, 'unset'],
+    ['the launch record names another commit', { base: claim, recorded: head }, 'unset'],
+    ['provenance names another commit than the launch record', { base: head, recorded: claim }, 'unset'],
+    ['provenance belongs to another run', { base: claim, run: 'another-run' }, 'unset'],
+    ['no claim baseline', { base: null, recorded: null }, 'unset'],
+    ['not a commit of this repository', { base: 'f'.repeat(40) }, 'unset'],
+    ['not 40 hex characters', { base: claim.slice(0, 12) }, 'unset'],
+    ['a commit that is not an ancestor of HEAD', { base: elsewhere }, 'unset'],
+  ]) {
+    r.pin(pin);
+    assert.deepEqual(verifyWith(stray), [expected, 'unset'], label);
+  }
+  fs.rmSync(path.join(r.out, 'provenance.json'));
+  fs.rmSync(path.join(r.repo, '.harness/runs.jsonl'));
+  assert.deepEqual(verifyWith(stray), ['unset', 'unset'], 'no provenance and no launch record');
+  // The base is the same claim baseline at the first verify and in every fix round, so the work of each earlier round counts.
+  r.pin({ base: claim });
+  r.commit('fix1.txt');
+  postFixAt(r, 1, stray);
+  assert.deepEqual([r.base(), r.seen()], [claim, 'unset']);
+  r.commit('fix2.txt');
+  postFixAt(r, 2);
+  assert.deepEqual([r.base(), r.seen()], [claim, 'unset']);
+  // A later proven whole-suite pass is the base instead, and the claim baseline is not offered beside it.
+  assert.equal(r.gate('final-gate').status, 0);
+  const pass = r.git('rev-parse', 'HEAD');
+  r.commit('fix3.txt');
+  postFixAt(r, 3, stray);
+  assert.deepEqual([r.base(), r.seen()], ['unset', pass]);
+});
+
+test('without an afterFix tier the stop check\'s verify phase and the first verify run the full tier and owe nothing (DH-969)', () => {
+  const r = tieredRepo();
+  const tiers = { ...r.tiers };
+  delete tiers.afterFix;
+  r.write(`${SHARED}/check-tiers.json`, tiers);
+  assert.equal(r.gate('implement').status, 0);
+  fs.rmSync(path.join(r.out, 'checks.json'));
+  assert.equal(r.gate('verify').status, 0);
+  assert.equal(r.letters(), 'QF');
+  const res = r.gate('verify', '--reuse');
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(r.letters(), 'QF');
+  assert.match(res.stdout, /reused from verify/);
+  const [entry] = r.entries();
+  assert.deepEqual([entry.key, entry.reused, entry.wholeSuiteOwed], [checksKey(r.git('rev-parse', 'HEAD^{tree}'), { tier: 'full', contract: tiers }, 'r1'), true, undefined]);
+  assert.equal(r.gate('final-gate', '--reuse').status, 0);
+  assert.equal(r.letters(), 'QF');
+});

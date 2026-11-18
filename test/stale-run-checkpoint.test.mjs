@@ -83,7 +83,7 @@ const PRELUDE = `(() => {
   if (sub === 'get' && process.argv.includes('--verbose') && has('get.fail-verbose')) process.exit(1);
   if (sub === 'abandon' && !has('abandon.keep')) {
     const run = JSON.parse(fs.readFileSync(path.join(${JSON.stringify(STATE)}, 'state.json'), 'utf8')).runs.find((r) => r.id === id);
-    if (run?.working_path) require('child_process').spawnSync('git', ['worktree', 'remove', '--force', run.working_path], { cwd: ${JSON.stringify(repo)} });
+    if (run?.working_path) require('child_process').spawnSync('git', ['worktree', 'remove', '--force', run.working_path], { cwd: ${JSON.stringify(repo)}, windowsHide: true });
   }
 })();
 `;

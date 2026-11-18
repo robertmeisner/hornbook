@@ -5,6 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test, { after, before } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
+import { treeHash } from '../src/util.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 let tmp, template, count = 0;
@@ -83,6 +84,7 @@ test('shared hb refuses each source route with the same target and mode before w
   const { p } = await fixture();
   const before = records(p);
   const activeBefore = read(p, '.harness/active.json');
+  const payloads = ['build', 'releases'].map((dir) => treeHash(path.join(p, '.harness', dir)));
   for (const args of [['build', '--bump', 'patch'], ['upgrade', '--bump', 'patch'], ['upgrade', '--no-activate'], ['apply']]) {
     const cli = spawnSync(process.execPath, [path.join(root, 'bin/hb.mjs'), ...args, '--project', p], { cwd: tmp, encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_HOME: path.join(tmp, 'home') } });
     assert.notEqual(cli.status, 0);
@@ -93,6 +95,12 @@ test('shared hb refuses each source route with the same target and mode before w
   }
   assert.deepEqual(records(p), before);
   assert.equal(read(p, '.harness/active.json'), activeBefore);
+  assert.deepEqual(['build', 'releases'].map((dir) => treeHash(path.join(p, '.harness', dir))), payloads);
+  fs.rmSync(path.join(p, 'docs/guide.md'));
+  const broken = spawnSync(process.execPath, [path.join(root, 'bin/hb.mjs'), 'build', '--project', p], { cwd: tmp, encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_HOME: path.join(tmp, 'home') } });
+  assert.notEqual(broken.status, 0);
+  assert.match(broken.stderr, /source checkout must use its own hb/);
+  assert.deepEqual(['build', 'releases'].map((dir) => treeHash(path.join(p, '.harness', dir))), payloads);
 });
 
 test('same-ID candidates and active payloads with wrong versions are refused without rewriting', async () => {

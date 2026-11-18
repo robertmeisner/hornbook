@@ -45,8 +45,8 @@ function real(file) {
   return dir;
 }
 
-// An hb project holds a settings file or state contents, as guardProject in bin/hb.mjs counts them.
-const holdsProject = (project) => ['hornbook.json', 'harness.json', '.harness', ...['active.json', 'ledger.json', 'releases', 'build'].map((name) => join('.hornbook', name))].some((name) => has(join(project, name)));
+// Project state, as guardProject in bin/hb.mjs counts it. Removing a mark creates nothing, so a settings file alone puts nothing at risk.
+const holdsProject = (project) => ['.harness', ...['active.json', 'ledger.json', 'releases', 'build'].map((name) => join('.hornbook', name))].some((name) => has(join(project, name)));
 
 function assertSeparate(project, home) {
   const inside = (a, b) => { const rel = relative(b, a); return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)); };

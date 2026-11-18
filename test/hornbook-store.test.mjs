@@ -89,11 +89,11 @@ test('the session hook clears its mark when the session folder is the home and h
     assert.equal(run.stderr, '');
     assert.equal(fs.existsSync(mark), false);
   }
-  // The same folder holding a project's settings file is a project: the mark stays and the refusal is shown.
-  const home = path.join(TEST_TMP, 'home-session-project'), mark = path.join(home, '.dev-harness', 'sessions', '200-777.json');
+  // The same folder holding project state, here an active release in the folder that is also the store: the mark stays and the refusal is shown.
+  const home = path.join(TEST_TMP, 'home-session-project'), mark = path.join(home, '.hornbook', 'sessions', '200-777.json');
   fs.mkdirSync(path.dirname(mark), { recursive: true });
   fs.writeFileSync(mark, 'mark');
-  fs.writeFileSync(path.join(home, 'hornbook.json'), '{}');
+  fs.writeFileSync(path.join(home, '.hornbook', 'active.json'), '{}');
   const run = forget(home);
   assert.equal(run.status, 0);
   assert.match(run.stderr, /overlap/);

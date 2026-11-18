@@ -932,6 +932,7 @@ export function briefOf(model) {
   const shortLine = (part, entries, count = entries.length) => `${part}: ${count}${count ? ` — ${entries.slice(0, 3).join('; ')}` : ''}`;
   const text = [
     'backlog', `  ledger ${String(model.commit).slice(0, 12)}`,
+    `  pumpConfirm: ${model.pumpConfirm === true} (${model.pumpConfirmSource ?? 'invalid'})${model.pumpConfirmSource === 'invalid' ? `: ${model.errors.filter((e) => e.startsWith('hb.json')).join('; ')}` : ''}`,
     'stages', ...(stagesShown.length ? stagesShown.map((s) => `  ${s}`) : ['  none']),
     ...(direct.length ? [`direct ${direct.length}, delivered outside the workflows: ${direct.join(', ')}`] : []),
     'claims', ...(claims.length ? claims.map((c) => `  ${c.task} ${c.actor.id} since ${c.since}${c.expired ? ' EXPIRED' : ''} last ${c.lastActivity ?? '-'} ${c.branch ?? ''}`) : ['  none']),
@@ -953,7 +954,8 @@ export function briefOf(model) {
     shortLine('delegations', delegations.map((d) => `${d.delegate} ${d.scope}`)),
   ].join('\n');
   return { ledger: model.commit, now: model.now, stages, closed, claims, next, plan, ...(mismatches.length && { mismatches }), decisions, delegations, runs, text, short,
-    ...(model.hb.pumpConfirm === true && { pumpConfirm: true }), ...(direct.length && { direct }) };
+    pumpConfirm: model.pumpConfirm === true, pumpConfirmSource: model.pumpConfirmSource ?? 'invalid',
+    ...(model.pumpConfirmSource === 'invalid' && { pumpConfirmProblem: model.errors.filter((e) => e.startsWith('hb.json')).join('; ') }), ...(direct.length && { direct }) };
 }
 
 // --- the next step, for the actor who asks (lib/next-step.mjs holds the table) ---
@@ -2096,7 +2098,7 @@ const commands = {
       const dispositions = first.proposal.findings.map((f) => ({ receipt: f.receipt, finding: f.finding, severity: f.severity, disposition: f.disposition, reason: f.reason, evidence: f.evidence }));
       // Under pumpConfirm alone, the PO or a PO delegate the PO recorded may confirm a task proposal that rejects every finding (hb pump).
       const coordinator = coordinatorFor(model, t, actor.id);
-      const po = !coordinator && model.hb.pumpConfirm === true && subject === 'task' && rejectsAll({ dispositions }) && (roleFor(model, t, 'po', actor.id));
+      const po = !coordinator && model.pumpConfirm === true && subject === 'task' && rejectsAll({ dispositions }) && (roleFor(model, t, 'po', actor.id));
       if (!coordinator && !po) throw new Error(`${actor.id} is not the coordinator (${t.meta.coordinator}) or a delegate; the PO may confirm only a task proposal that rejects every finding, under the setting pumpConfirm`);
       const { problems } = checkProposal(bytes, { run, task: id, subject, taskVersion: t.version, selection: selectionOf(d, subject) });
       if (problems.length) throw new Error(`stale or invalid proposal, nothing recorded: ${problems.join('; ')}`);
@@ -2414,6 +2416,7 @@ const commands = {
       const admitted = settingVia(model, defaults, actor, key);
       if (!admitted) throw settingRefusal(defaults, actor, key);
       const note = settingNote(opts, actor, key, admitted);
+      if (!model.hbDocumentReadable) throw new Error('hb.json is unreadable or not an object; settings were not changed');
       if (key === 'maxRunChars') {
         if (model.hb.maxRunChars === value) return null;
         return { message: `Set ${key}${note}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, maxRunChars: value }, null, 2)}\n`]] };
@@ -2446,10 +2449,9 @@ const commands = {
         return { message: `Set ${key}${note}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, fastLane: value }, null, 2)}\n`]] };
       }
       if (key === 'pumpConfirm') {
-        // Off by default. On, hb pump run by a task's PO or PO delegate confirms an adjudication that rejects every
-        // finding and records READY; who switched it is the commit's Hb-Actor.
+        // On by default. The commit records even an explicit choice equal to that default.
         if (typeof value !== 'boolean') throw new Error('pumpConfirm needs true or false');
-        if ((model.hb.pumpConfirm === true) === value) return null;
+        if (model.hb.pumpConfirm === value) return null;
         return { message: `Set ${key} to ${value}${note}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, pumpConfirm: value }, null, 2)}\n`]] };
       }
       const current = model.hb.parallel && typeof model.hb.parallel === 'object' && !Array.isArray(model.hb.parallel) ? model.hb.parallel : {};
@@ -3665,8 +3667,10 @@ const HELP = `usage: task.mjs <command> [args]
                                        files that block any overlap; the list REPLACES the defaults (package.json,
                                        package-lock.json, and the settings and pin files under either name) and the command prints the list and the defaults it drops;
                                        who may: as parallel.additive
-  set pumpConfirm true|false           off by default; on, hb pump run by a task's PO confirms an adjudication that
-                                       rejects every finding and records READY (as the first line, or a ledger-wide PO delegate)
+  set pumpConfirm true|false           on by default; set false to opt out (a person, the owner, or a ledger-wide
+                                       owner or PO delegate; an agent passes --channel). A task's PO or its PO delegate
+                                       may use hb pump to confirm a passed all-rejected task adjudication by digest and
+                                       record READY on the unchanged version.
   set admission declared|auto          declared (the default): every new launch by hb deliver needs a typed --admission; auto: hb
                                        deliver admits a launch itself while fewer runs are active than parallel.max, and follows a
                                        build that reached VERIFY with the integration in the same call; who may: as parallel.max

@@ -2,7 +2,7 @@
 // runs that ended, starts the adjudication of a groom that passed, starts builds of READY tasks and grooms of tasks in
 // refining, and prints one line per action. What only a coordinator may decide (confirming an adjudication, approving
 // READY, integrating, accepting) is never done here: each is printed once as a line beginning NEEDS COORDINATOR. The one
-// exception is opt-in: under the ledger setting pumpConfirm, the task's PO confirms an adjudication that rejects every
+// exception is on by default: under the ledger setting pumpConfirm, the task's PO confirms an adjudication that rejects every
 // finding and records READY.
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';

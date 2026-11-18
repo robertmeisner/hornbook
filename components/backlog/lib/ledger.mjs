@@ -156,18 +156,24 @@ export function readLedger(repo, commit, cache) {
   const hit = cache?.snapshot(commit);
   if (hit) return hit;
   // -z keeps non-ASCII names unquoted, as pushedSnapshot() keys them.
-  const entries = git(repo, ['ls-tree', '-r', '-z', commit]).out.split('\0').filter(Boolean).map((line) => {
+  const entries = git(repo, ['ls-tree', '-r', '-t', '-z', commit]).out.split('\0').filter(Boolean).flatMap((line) => {
     const tab = line.indexOf('\t');
-    return [line.slice(tab + 1), line.slice(0, tab).split(' ')[2]];
+    const name = line.slice(tab + 1), [, type, blob] = line.slice(0, tab).split(' ');
+    if (type === 'tree' && name === 'hb.json') throw new Error('hb.json is a directory, not a settings file');
+    return type === 'tree' ? [] : [[name, blob]];
   });
   const known = cache?.blobs(commit) ?? new Map();
   const wanted = [...new Set(entries.map(([, blob]) => blob).filter((b) => !known.has(b)))];
   if (wanted.length) {
-    const buf = spawnGit(['cat-file', '--batch'], { cwd: repo, input: `${wanted.join('\n')}\n`, maxBuffer: 1 << 28, env: callEnv, windowsHide: true }).stdout;
+    const res = spawnGit(['cat-file', '--batch'], { cwd: repo, input: `${wanted.join('\n')}\n`, maxBuffer: 1 << 28, env: callEnv, windowsHide: true });
+    if (res.status !== 0 || !res.stdout) throw new Error('cannot read ledger blobs');
+    const buf = res.stdout;
     let pos = 0;
     for (const blob of wanted) {
       const nl = buf.indexOf(10, pos);
-      const size = Number(buf.subarray(pos, nl).toString().split(' ')[2]);
+      const header = nl < 0 ? null : buf.subarray(pos, nl).toString().match(/^([0-9a-f]+) blob (\d+)$/);
+      const size = header ? Number(header[2]) : NaN;
+      if (!header || header[1] !== blob || !Number.isSafeInteger(size) || nl + 1 + size >= buf.length || buf[nl + 1 + size] !== 10) throw new Error(`cannot read ledger blob ${blob}`);
       known.set(blob, buf.subarray(nl + 1, nl + 1 + size).toString('utf8'));
       pos = nl + 1 + size + 1;
     }

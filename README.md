@@ -47,6 +47,8 @@ If doctor cannot choose among fetched branches, it names the ledger integration 
 
 Use `--local-remote` only if the project has no remote. Follow the setup commands printed by apply to save the release, then configure your real remote and push. For existing projects, installation choices, trust, accounts and next steps, see [Start here](docs/readme-reference.md#start-here) and the [guide](docs/guide.md).
 
+To remove the harness, ordinary `hb uninstall` keeps project run records, and `hb clean` leaves run records and Archon artifacts and logs alone. `hb uninstall --remove-records` also removes the kept records under `.hornbook/` or legacy `.harness/`; it does not separately target an Archon workspace outside the state folder. A successful `hb uninstall --all --yes` removes project-local run records even when the workspace is kept by the workspace-removal step, and can remove an eligible workspace with its artifacts and logs. The records sweep can also delete a workspace nested inside the state folder, including a kept worktree's files. Local symbolic refs under `hb/` are kept. Preview with `hb uninstall --all` and see [Removing it](docs/guide.md#removing-it).
+
 ![Tasks move through grooming, implementation, review and acceptance](docs/assets/readme-workflow.svg)
 
 ## Glossary

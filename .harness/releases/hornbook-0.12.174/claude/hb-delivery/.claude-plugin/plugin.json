@@ -1,0 +1,7 @@
+{
+  "name": "hb-delivery",
+  "version": "0.1.0",
+  "description": "Managed backlog work through the Hornbook backlog: find, create, edit, split and groom tasks; refine, grill, READY, claim, review, verify, accept; keep the backlog healthy and view it on a scratch board.",
+  "author": { "name": "Hornbook" },
+  "license": "project"
+}

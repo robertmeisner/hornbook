@@ -171,3 +171,41 @@ test('without an afterFix tier the stop check\'s verify phase and the first veri
   assert.equal(r.gate('final-gate', '--reuse').status, 0);
   assert.equal(r.letters(), 'QF');
 });
+// The YAML runs rounds-ok before the final check, so a malformed post-fix record stops there and the fallback below is only reached by
+// a record that cleared it: a passing one without a usable results report is no evidence for the final gate, which then runs the full tier.
+test('afterFix: a malformed post-fix record stops rounds-ok before the final check; one without a results report clears it and the final gate runs the full tier (DH-969)', () => {
+  const r = tieredRepo({ second: true });
+  const env = { ...process.env, WORKFLOW_ID: 'run', ARCHON_NODE_EXECUTION: JSON.stringify({ runId: 'run', path: 'fix-check-r1' }) };
+  const gate = (...args) => spawnSync(process.execPath, [GATE, ...args], { cwd: r.repo, env, encoding: 'utf8', windowsHide: true });
+  const receipt = (dir, n, data) => { fs.mkdirSync(path.join(r.out, dir), { recursive: true }); fs.writeFileSync(path.join(r.out, dir, `${String(n).padStart(2, '0')}.json`), JSON.stringify({ n, ...data })); };
+  const at = () => ({ head: r.git('rev-parse', 'HEAD'), tree: r.git('rev-parse', 'HEAD^{tree}') });
+  const first = at();
+  receipt('reviews', 1, { ...first, verdict: 'changes', findings: [] });
+  receipt('review-heads', 1, first);
+  r.commit('fix1.txt');
+  const fixed = at();
+  receipt('fixes', 1, { reviewed: first.head, ...fixed });
+  receipt('reviews', 2, { ...fixed, verdict: 'approve', findings: [] });
+  receipt('review-heads', 2, fixed);
+  const post = gate('post-fix', r.out, '1', '1');
+  assert.equal(post.status, 0, post.stderr);
+  const file = path.join(r.out, 'post-fix', '1', 'checks.json');
+  const saved = fs.readFileSync(file, 'utf8');
+  assert.equal(gate('rounds-ok', r.out).status, 0);
+  const accepted = gate('checks', r.out, 'final-gate', '--reuse');
+  assert.match(accepted.stdout, /accepted from post-fix \(afterFix tier\): the whole suite is owed to the lane check/);
+  assert.equal(r.letters(), 'A', 'the final gate ran a tier');
+  // A partial record stops the gate before any final check.
+  fs.writeFileSync(file, JSON.stringify(JSON.parse(saved).slice(0, 1)));
+  const stopped = gate('rounds-ok', r.out);
+  assert.equal(stopped.status, 1);
+  assert.match(stopped.stderr, /post-fix 1: invalid check evidence/);
+  // A passing record whose results report is gone clears rounds-ok, but cannot be accepted: the full tier runs.
+  fs.writeFileSync(file, JSON.stringify(JSON.parse(saved).map((e) => ({ ...e, testResults: path.join(r.out, 'missing-results.json') }))));
+  assert.equal(gate('rounds-ok', r.out).status, 0);
+  fs.rmSync(path.join(r.out, 'checks.json'));
+  const full = gate('checks', r.out, 'final-gate', '--reuse');
+  assert.equal(full.status, 0, full.stderr);
+  assert.equal(r.letters(), 'AF', 'the final gate did not run the full tier');
+  assert.doesNotMatch(full.stdout, /owed to the lane check/);
+});

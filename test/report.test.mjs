@@ -102,7 +102,7 @@ function buildReportFixture() {
     checks: [{ name: 'test', exitCode: 0, source: '123 tests, 120 pass' }], harness: { release: 'rel-ds' },
   })], { as: 'claude:coord' });
   task(project, ['accept', 'DH-1', '--channel', 'chat: accepted'], { as: 'human:robert' });
-  task(project, ['release', 'DH-1', '--reason', 'accepted'], { as: 'codex:w1' });
+  // Keep the DONE claim to prove it is absent from Running without releasing its evidence.
 
   // DH-2, ACCEPTANCE, with a verify that names no test count.
   makeReady(project, 'DH-2');
@@ -264,6 +264,9 @@ test('done: a parsed count with no release names the release as not recorded', a
 test('running: runs in flight for this checkout newest first, then claims with elapsed time', async () => {
   const { project } = fixture();
   const { running } = await panel(project);
+  assert.ok(task(project, ['status', 'DH-1', '--json']).claim);
+  assert.deepEqual(task(project, ['report', '--json']).claims.map((c) => c.id), ['DH-5']);
+  assert.doesNotMatch(task(project, ['report']), /claim DH-1 /);
   const claim = task(project, ['status', 'DH-5', '--json', '--no-fetch', '--now', NOW()]).claim;
   assert.deepEqual(running, [
     { id: 'DH-7', outcome: 'groom', result: 'pending, 5m' },

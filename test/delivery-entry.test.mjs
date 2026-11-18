@@ -18,6 +18,7 @@ import { hashFile, treeHash } from '../src/util.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
 import { clearRefs, fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { DEAD_PID } from './dead-pid.mjs';
+import { importCommits, run as runTask, setup, task as ledgerTask } from './backlog-helpers.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -1528,6 +1529,11 @@ test('the CLI exposes admission only for delivery', () => {
   const usage = spawnSync(process.execPath, [cli], { encoding: 'utf8', windowsHide: true });
   assert.equal(usage.status, 0, usage.stderr);
   assert.match(usage.stdout, /--admission/);
+  assert.match(usage.stdout, /Admission defaults to auto below parallel\.max/);
+  assert.match(usage.stdout, /hb task set admission declared/);
+  const help = spawnSync(process.execPath, [cli, 'help', 'deliver'], { encoding: 'utf8', windowsHide: true });
+  assert.match(help.stdout, /admission defaults to auto below parallel\.max/);
+  assert.match(help.stdout, /hb task set admission declared/);
   const other = spawnSync(process.execPath, [cli, 'version', '--admission', 'basis'], { encoding: 'utf8', windowsHide: true });
   assert.equal(other.status, 1);
   assert.match(other.stderr, /--admission applies only to hb deliver/);
@@ -2175,6 +2181,71 @@ test('acceptance packet uses the reviewed run interpretations, not a later decis
   });
   const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.deepEqual(result.packet.interpretations, pinned);
+});
+
+test('delivery uses real ledger settings and fails closed on damaged settings', async () => {
+  const { project, remote } = setup(1);
+  const ref = 'refs/heads/hb/backlog';
+  for (const [content, automatic] of [[null, true], ['{}', true], ['{"admission":"declared"}', false], ['{"admission":"auto"}', true], ['{', false], ['null', false], ['[]', false], ['{"admission":"bad"}', false], ['{"parallel":{"max":0}}', false]]) {
+    importCommits(remote, ref, [{ files: { 'hb.json': content } }]);
+    const f = fixture({ admission: null });
+    const stub = f.deps.task;
+    f.deps.task = (p, args, opts) => {
+      const result = stub(p, args, opts);
+      if (args[0] === 'status') {
+        const status = runTask(project, ['status', 'DH-1', '--json']);
+        if (status.status !== 0) throw new Error(status.stderr);
+        Object.assign(result, (({ admission, admissionError, parallelMax }) => ({ admission, admissionError, parallelMax }))(JSON.parse(status.stdout)));
+      }
+      return result;
+    };
+    let result;
+    try { result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps); }
+    catch (e) { assert.match(e.message, /hb\.json/); }
+    assert.equal(f.calls.includes('harness-task'), automatic, `${content}: ${JSON.stringify(result)}`);
+  }
+  ledgerTask(project, ['set', 'parallel.max', '3'], { as: 'human:robert' });
+  ledgerTask(project, ['set', 'admission', 'declared'], { as: 'human:robert' });
+  const status = ledgerTask(project, ['status', 'DH-1', '--json']);
+  const f = fixture({ admission: null, status: { admission: status.admission, parallelMax: status.parallelMax } });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.match(result.reason, /needs --admission/);
+  assert.deepEqual(f.calls, []);
+});
+
+test('an admission error prevents automatic launches, but does not prevent resuming an existing run', async () => {
+  const status = { admission: 'auto', admissionError: 'hb.json admission must be declared or auto', parallelMax: 3 };
+  const f = fixture({ admission: null, status });
+  const blocked = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.match(blocked.reason, /hb\.json admission/);
+  assert.deepEqual(f.calls, []);
+  const typed = fixture({ admission: 'reviewed instruction and capacity', status: { ...status, admission: null } });
+  await deliver(typed.project, 'DH-1', 'codex:worker', typed.deps);
+  assert.deepEqual(typed.calls, ['harness-task']);
+
+  const resume = fixture({ admission: null, status: { ...status, admission: null },
+    deliveryRuns: [{ run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }],
+    resume: { run: 'run-8', status: 'running', verdict: 'running' } });
+  await deliver(resume.project, 'DH-1', 'codex:worker', resume.deps);
+  assert.deepEqual(resume.calls, []);
+  assert.deepEqual(resume.resumed, ['run-8']);
+});
+
+test('automatic delivery follow-up for newly open findings has no typed admission', async () => {
+  for (const mode of ['auto', 'declared']) {
+    let launched = false;
+    const f = fixture({ status: { admission: mode, parallelMax: 3 } });
+    const stub = f.deps.task, launch = f.deps.launch;
+    f.deps.launch = async (...args) => { const result = await launch(...args); launched = true; return result; };
+    f.deps.task = (...args) => {
+      const result = stub(...args);
+      if (launched && args[1][0] === 'status') result.open = { task: [], code: [finding()], owed: [] };
+      return result;
+    };
+    const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+    assert.equal(result.nextAction.includes('--admission'), mode === 'declared');
+    assert.deepEqual(f.calls, ['harness-task']);
+  }
 });
 
 // DH-892: the ledger setting `admission` auto. status --json carries the setting and the limit parallel.max; the default

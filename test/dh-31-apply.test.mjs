@@ -477,3 +477,40 @@ test('apply prints no skipped section when there are no skips or no local field'
     assert.ok(!text.includes('Skipped'), text);
   }
 });
+
+test('apply tells a person to restart any running Archon UI server when it registers a provider and no live console is recorded', async () => {
+  const dir = stagingFixture('restart-warning');
+  const options = { installTools: fakeTools, doctor: fakeDoctor, actor: 'human:test' };
+  const providers = statePath(dir, 'providers.json');
+  const ui = statePath(dir, 'ui.json');
+  const anyServer = /^Restart any running Archon UI server \(hb ui, archon serve or a service\) to load newly registered providers \(codex, claude\): it keeps the list it loaded at start\.$/;
+  // No console recorded: the line names the providers, says to restart any server, and is printed once.
+  const first = await applyProject(dir, options);
+  assert.match(first.restartWarning, anyServer);
+  assert.equal(applyLines(first).split('\n').filter((line) => line === first.restartWarning).length, 1);
+  // Nothing newly registered: no warning, with none recorded and with a live console.
+  assert.equal((await applyProject(dir, options)).restartWarning, null);
+  writeJson(ui, { pid: process.pid, port: 3090 });
+  assert.equal((await applyProject(dir, options)).restartWarning, null);
+  // A console whose pid is gone is no console; a live one keeps its own line.
+  fs.rmSync(providers);
+  writeJson(ui, { pid: 2147483647, port: 3091 });
+  assert.match((await applyProject(dir, options)).restartWarning, anyServer);
+  fs.rmSync(providers);
+  writeJson(ui, { pid: process.pid, port: 3090 });
+  const live = await applyProject(dir, options);
+  assert.equal(live.restartWarning, `Restart hb ui server pid ${process.pid} on port 3090 to load newly registered providers.`);
+  assert.equal(applyLines(live).split('\n').filter((line) => line === live.restartWarning).length, 1);
+  // installTools fails after a provider was registered and no console is recorded: the warning goes to stderr, the error is rethrown.
+  fs.rmSync(providers);
+  fs.rmSync(ui);
+  const failure = new Error('later provider failed');
+  const errors = [];
+  const say = console.error;
+  console.error = (...a) => errors.push(a.join(' '));
+  try {
+    await assert.rejects(applyProject(dir, { ...options, installTools: async (_p, { onProvider }) => { onProvider('codex'); throw failure; } }), (err) => err === failure);
+  } finally { console.error = say; }
+  assert.equal(errors.length, 1, errors.join('\n'));
+  assert.match(errors[0], /^Restart any running Archon UI server \(hb ui, archon serve or a service\) to load newly registered providers \(codex\)/);
+});

@@ -6,6 +6,7 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { preflightRun, preflightReport, prepareRun } from '../src/archon.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
+import { workflowPluginsProblem } from '../src/workflow-plugins.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
 const cli = path.resolve(import.meta.dirname, '../bin/hb.mjs');
@@ -34,6 +35,7 @@ function fixture({ list = ['read-guard'], provider = 'claude' } = {}) {
     "import fs from 'node:fs';",
     'const args = process.argv.slice(2);',
     'fs.appendFileSync(process.env.PLUGIN_CALLS, JSON.stringify({args,cwd:process.cwd(),config:process.env.CLAUDE_CONFIG_DIR,hasConfig:"CLAUDE_CONFIG_DIR" in process.env,routing:process.env.ANTHROPIC_BASE_URL}) + "\\n");',
+    "if (process.env.PLUGIN_STALL_MS && args[0] === 'plugin') await new Promise((resolve) => setTimeout(resolve, Number(process.env.PLUGIN_STALL_MS)));",
     "process.stdout.write(args[0] === 'auth' ? '{\"loggedIn\":true}' : fs.readFileSync(process.env.PLUGIN_RESPONSE, 'utf8'));",
   ].join('\n'));
   if (process.platform === 'win32') writeFile(path.join(bin, 'claude.cmd'), '@"' + process.execPath + '" "' + script + '" %*\r\n');
@@ -181,4 +183,30 @@ test('preflight report and real CLI print unmet and stop before Archon; prepareR
     Object.assign(process.env, old);
   }
   assert.ok(!fs.existsSync(path.join(f.project, '.harness/runs.jsonl')));
+});
+
+test('the plugin list call ends after a fixed limit and a timeout is an unreadable list that names it', () => {
+  const f = fixture();
+  f.push();
+  const steps = [{ provider: 'claude' }];
+  const problem = (options) => workflowPluginsProblem(f.project, f.release, steps, { base: 'main', env: f.env, ...options });
+  // The refusal names the 30 s limit when the list result reports a timeout, as run() does for a call that was ended.
+  const timedOut = () => ({ ok: false, status: null, stdout: '', stderr: '', error: Object.assign(new Error('spawnSync claude ETIMEDOUT'), { code: 'ETIMEDOUT' }) });
+  assert.match(problem({ list: timedOut }), /^Workflow plugins are not ready: claude plugin list --json is unreadable: timed out after 30 s;/);
+  assert.throws(() => preflightRun(f.project, 'demo', '', { env: f.env, pluginList: timedOut }), (err) => err.refusal === 'workflow-plugins' && err.message.includes('timed out after 30 s'));
+  // A Claude CLI that never answers is ended at the limit instead of blocking, and nothing listed counts as ready.
+  const message = problem({ env: { ...f.env, PLUGIN_STALL_MS: '20000' }, timeoutMs: 300 });
+  assert.match(message, /claude plugin list --json is unreadable: timed out after 0\.3 s;/);
+  assert.match(message, /read-guard \(read-guard@skills-dir\) is missing, disabled or reports errors/);
+});
+
+test('an unusable Claude config folder is printed once by the preflight', () => {
+  const f = fixture();
+  f.push();
+  const missing = path.join(f.root, 'no such Claude folder');
+  const report = preflightReport(f.project, 'demo', { env: { ...f.env, HB_CLAUDE_CONFIG_DIR: missing }, auth: () => ({ claude: true }) });
+  assert.equal(report.ok, false);
+  const unmet = report.lines.join('\n').split('\n').filter((line) => line.startsWith('unmet:'));
+  assert.equal(unmet.length, 1, unmet.join('\n'));
+  assert.ok(unmet[0].includes('HB_CLAUDE_CONFIG_DIR is ' + missing + ', which does not exist'), unmet[0]);
 });

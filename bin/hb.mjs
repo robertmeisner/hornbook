@@ -95,7 +95,8 @@ const USAGE = `hb <command> [--project dir] [--help]
   component remove|enable|disable <id>
   component set <id> <key> <json>
   host import [--path source] [--check run-id]  retain the recorded local host
-  deliver <task> --as host:name [--admission text] [--digest sha256]  resume or start delivery; confirms a weighing
+  deliver <task> --as host:name [--admission text] [--digest sha256]  groom a task nobody holds up to the PO's approval,
+    or resume or start delivery; confirms a weighing
   promote <task>... --to <branch>       print the pull request that carries accepted tasks from their integration branch
     to <branch>: its title and body, the gh command that opens it and the hb task landed line to record it once
     merged. It reads origin and the ledger and changes nothing; a task must be DONE and its commit on origin's
@@ -321,7 +322,7 @@ const EXAMPLE = {
   tools: 'hb tools',
   sync: 'hb sync',
   component: 'hb component add my-flows workflows --local components/my-flows',
-  deliver: 'hb deliver APP-3 --as claude:coordinator --admission "<the instruction you follow and your capacity decision>" (with findings open it weighs them and prints the proposal and one command to confirm it: hb deliver APP-3 --as claude:coordinator --digest <sha256>)',
+  deliver: 'hb deliver APP-3 --as claude:coordinator --admission "<the instruction you follow and your capacity decision>" (with findings open it weighs them and prints the proposal and one command to confirm it: hb deliver APP-3 --as claude:coordinator --digest <sha256>; on a task nobody has claimed at IDEA or REFINING it grooms the task and stops at approval-required with the hb task ready command)',
   lane: 'hb lane prep APP-3 APP-4, then hb lane check, then hb lane land --as claude:coordinator',
   promote: 'hb promote APP-3 APP-4 --to main',
   pump: 'hb pump --as claude:coordinator --builds 3 --grooms 1',
@@ -571,6 +572,7 @@ function retire(r) {
 // DH-897: what the record says beside its verdict, only when it has it: a groom Archon failed for a refused proposal that a later round repaired
 // is recorded passed, and these keys show Archon's own status and the refused rounds.
 const recordNotes = (r) => ({ ...(r.outcome && { outcome: r.outcome }), ...(r.archonStatus && { archonStatus: r.archonStatus }), ...(r.refusals && { refusals: r.refusals }) });
+const taskRecordFailure = (r) => { if (r.taskRecord?.error) console.error(`task record: failed: ${r.taskRecord.error}`); };
 const READ_ONLY = (run) => `recorded verdict shown as it stands; nothing was checked or written (the worktree was given back after the pass); verify it again with: hb run --check ${run} --reverify --as <you>`;
 // After a groom: the check that shows it again (read-only only once its worktree is gone), and where its proposal and split drafts are (the final round's folder in the run's artifacts).
 function groomNext(r, actor) {
@@ -911,9 +913,11 @@ const commands = {
         ...(r.spend !== undefined && { spend: r.spend && { usd: r.spend.usd, tokens: r.spend.tokens } }),
         stopped: r.stopped, recorded: r.recorded, retrospective: r.retrospective ? { line: r.retrospective.line, findings: r.retrospective.findings, filed: r.retrospective.filed, alreadyOpen: r.retrospective.alreadyOpen, upstream: r.retrospective.upstream } : null,
         suggestions: r.suggestions ?? null,
+        taskRecord: r.taskRecord ?? null,
         ...(r.proposal && { proposal: { text: r.proposal.bytes.toString('utf8'), digest: r.proposal.digest, ...(r.proposal.by && { by: r.proposal.by }) } }),
         actionable: { blockers, next_action, references } };
       show(summary);
+      taskRecordFailure(r);
       if (stopNotice(r)) console.error(stopNotice(r));
       if (r.readOnly) return console.error(READ_ONLY(r.run));
       if (r.verdict !== 'running' && r.tokens) {
@@ -945,6 +949,8 @@ const commands = {
       retrospective: r.retrospective ? { line: r.retrospective.line, findings: r.retrospective.findings, filed: r.retrospective.filed, alreadyOpen: r.retrospective.alreadyOpen, upstream: r.retrospective.upstream } : null,
       // What the run's steps suggested; its failure never changes the exit code either.
       suggestions: r.suggestions ?? null,
+      // The build's record noted on the run's task; a failed note never changes the exit code either.
+      taskRecord: r.taskRecord ?? null,
     };
     if (r.spend?.unmetered.length) console.error(`unmetered steps: ${r.spend.unmetered.join(', ')}`);
     // A collection failure goes to stderr; a line goes to stdout, unless stdout already carries the proposal bytes.
@@ -972,6 +978,7 @@ const commands = {
       return;
     }
     show(summary);
+    taskRecordFailure(r);
     if (stopNotice(r)) console.error(stopNotice(r));
     if (r.readOnly) { console.error(READ_ONLY(r.run)); return groomNext(r, actor); }
     suggestionsTo((line) => console.log(line));

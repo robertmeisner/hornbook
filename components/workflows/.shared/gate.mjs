@@ -1977,6 +1977,63 @@ function splitStateCommand(outDir) {
   console.log(`split-state: ${state.fixed ? 'fixed' : 'open'} (${state.reason})`);
 }
 
+// Which provider/model effort pick runs each workflow step of the active release, from a line scan of the built
+// workflows (DH-929). A node starts at `  - id:`, its keys sit at four spaces; the `-r<k>` round suffix and the
+// `-fresh` twin merge into one step name. shortcut: a line scan, not a YAML parse; upgrade when a built workflow
+// nests a node's provider deeper than four spaces.
+function stepPicks() {
+  const root = '.archon/workflows/harness';
+  const picks = {};
+  for (const e of fs.readdirSync(root, { withFileTypes: true })) {
+    const file = path.join(root, e.name, `${e.name}.yaml`);
+    if (!e.isDirectory() || e.name.startsWith('.') || !fs.existsSync(file)) continue;
+    let node = null;
+    const flush = () => {
+      if (!node?.provider) return;
+      const pick = `${[node.provider, node.model].filter(Boolean).join('/')}${node.effort ? ` ${node.effort}` : ''}`;
+      (picks[pick] ??= new Set()).add(`${e.name}.${node.id.replace(/-r\d+$/, '').replace(/-fresh$/, '')}`);
+    };
+    for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+      const id = /^ {2}- id: *(\S+)/.exec(line);
+      if (id) { flush(); node = { id: id[1] }; continue; }
+      const key = node && /^ {4}(provider|model|effort): *(\S+)/.exec(line);
+      if (key) node[key[1]] = key[2].replace(/^["']|["']$/g, '');
+    }
+    flush();
+  }
+  return Object.fromEntries(Object.keys(picks).sort().map((k) => [k, [...picks[k]].sort()]));
+}
+
+// The integration branch's tip and the newest commit on it that changed the state folder's active.json, from local
+// refs only. A part git cannot answer is null.
+function integrationFacts(task) {
+  const branch = task.meta?.integration || 'main';
+  const ref = `refs/remotes/origin/${branch}`;
+  const tip = gitOut('rev-parse', '--verify', '--quiet', `${ref}^{commit}`);
+  const last = tip ? gitOut('log', '-1', '--format=%H %s', ref, '--', stateRel('.', 'active.json')) : null;
+  const [hash, ...subject] = (last ?? '').split(' ');
+  return { branch, head: tip ? tip.slice(0, 12) : null, lastActivation: last ? `${hash.slice(0, 12)} ${subject.join(' ').slice(0, 100)}` : null };
+}
+
+// facts.json: generated facts about the real release and machine that a drafter and reviewers check a task's claims
+// against. Read-only data: nothing checks a draft against it, and it reads no network and no load (DH-929).
+function groomFacts(outDir) {
+  const file = path.join(outDir, 'task.json');
+  if (!fs.existsSync(file)) die(`no ${file}; run the load node first`);
+  let task;
+  try { task = readJson(file); } catch (e) { die(`${file} is unreadable: ${e.message}`); }
+  const attempt = (f) => { try { return f(); } catch { return null; } };
+  const facts = {
+    release: attempt(() => readJson(`${SHARED}/identity.json`).release ?? null),
+    cores: os.availableParallelism(),
+    steps: attempt(stepPicks),
+    integration: integrationFacts(task),
+  };
+  writeJson(path.join(outDir, 'facts.json'), facts);
+  const n = Object.values(facts.steps ?? {}).reduce((s, names) => s + names.length, 0);
+  console.log(`groom-facts: release ${facts.release}, ${facts.cores} cores, ${n} step(s), origin/${facts.integration.branch} ${facts.integration.head ?? 'unreadable'}`);
+}
+
 const format = () => import(pathToFileURL(path.resolve(statePath('.', 'bin/lib/format.mjs'))).href);
 const byNumber = (a, b) => parseInt(a, 10) - parseInt(b, 10) || (a < b ? -1 : 1);
 const draftNames = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir).sort(byNumber) : []);
@@ -2791,6 +2848,7 @@ else if (cmd === 'rounds-ok') roundsOk(...args);
 else if (cmd === 'approved') approved(...args);
 else if (cmd === 'load-task') await loadTask(args[0], args.slice(1).join(' '));
 else if (cmd === 'split-state') splitStateCommand(...args);
+else if (cmd === 'groom-facts') groomFacts(...args);
 else if (cmd === 'proposal') await proposal(...args);
 else if (cmd === 'save-grill') await saveGrill(...args);
 else if (cmd === 'resume-route') resumeRoute(...args);

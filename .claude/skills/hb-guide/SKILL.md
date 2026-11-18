@@ -23,7 +23,7 @@ By default the agent that sets the harness up is the coordinator and the product
 Every write names you with `--as <host>:<name>`, the name the task's `coordinator`, `po`, `owner` or `implementer` field gives your role. Names: a person is human:<name>; an agent is <host>:<name>, its host its own program (claude, codex) and its name given by the person or the project (a pool builder's name by whoever starts it); never pick your own name or role. A person changes any role with one command, as themselves and in their own words: hb task role-default po=<value> coordinator=<value> implementer=<value> --channel "<their words and where>" --as human:<name>; the owner changes hands only by the owner's own command or words, and a person who takes the product owner role back gets every task created after it, while approvals already given stay as they were. An agent never runs a command under a person's name, never invents a person's words and never names an owner the person did not state: it records the roles of the first setup for itself, once the owner a person names, and an agent as owner whenever a person says so, each with that person's words, under its own name. A recorded delegate acts for the person under its own name, with its delegation, never under the person's. While no owner is named, the coordinator asks the person "Under what name do you accept the work?" and records the answer once, with their words, under its own name: `hb task role-default owner=human:<name> --channel "<their words and where>" --as <you>`; `hb start` prints it. Until then everything up to acceptance goes on, and acceptance waits for the owner.
 
 1. **Look.** A coordinating session, or one a person works with directly, starts with `hb brief --as <you>`: the whole state, your role here and your next step; `hb start --as <you>` puts the goal, your roles and your next command on one screen. A bounded step (workflow step, subagent, reviewer) runs neither. `hb task next` proposes work; `hb task show <id>` and `hb task status <id>` give the task, its roles and stage, and what the next gate still needs. With no task yet, the first one: write the project's goal at the head of `docs/goals.md`, `hb task new "<title>" --as <you>`, `hb task goal-fit <id> yes "<the goals it serves>" --as <you>`, then the groom (step 2).
-2. **Refine.** `hb run harness-groom --task <id> --as <you>` drafts the task and has independent reviewers grill and recheck it; it prints a run id, and `hb run --wait <run-id> --as <you>` records the result. `hb task status <id>` then names what READY still lacks. Do not simulate a reviewer or start another provider.
+2. **Refine.** `hb deliver <id> --as <you> --admission "<capacity decision>"` on an unclaimed task runs one `harness-groom`, waits, records it, stops at `approval-required`: the groomed sections and the step 3 command (`hb task goal-fit` first if `goalFit` is `required`). Do not simulate a reviewer or start another provider.
 3. **Approve.** The PO or a recorded PO delegate runs `hb task ready <id> --channel "<their words and where they said them>" --as <you>`, under its own name.
 4. **Build and integrate.** The coordinator or PO, as an allowed implementer, runs `hb deliver <id> --as <actor> --admission "<instruction and capacity decision>"`: the instruction you follow and your judgement that there is room for one more run. It claims a READY task nobody holds first. The ID is positional; the actor needs integration authority. Each call starts at most one workflow (two under the owner's `hb task set admission auto`: no `--admission` below `parallel.max`), on `hb/task/<id>` in its own worktree, and prints the next action. After a stop, rerun without `--admission` to resume; on `admission-required`, rerun with a fresh one. With open findings the call weighs them: read the proposal in `confirmation-required`, then run the `--digest` command shown. Run one delivery at a time. Respect pauses; never retry a coordinator-blocked task unchanged. Any other claimant runs `hb run harness-task --task <id> --as <you>`, then `hb run --wait <run-id> --as <you>`.
 5. **Accept.** `acceptance-required` returns an evidence packet for a checked remote integration candidate, not owner acceptance or an updated checkout. Run the checks the task's Acceptance Criteria and Definition of Done name on that exact result. The owner or existing authorized delegate then checks its exact revision and evidence and records `hb task accept <id> --expect-version <version> --expect-verify <receipt> --channel "<decision>" --as <you>` under its own name, refused if either moved. Before operator or release work, fetch the target; fast-forward only a clean checkout on the correct branch whose HEAD is its ancestor, and preserve dirty, diverged or differently checked-out work.
@@ -71,9 +71,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.173`.
-- Lock fingerprint: `95dc77110023334299167c4976ca049934a61a0db17c9813522d8f47e934fb7a`.
-- Builder version: `0.12.173`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.177`.
+- Lock fingerprint: `49efd86a882249584c440b05483dea7b7e9b030d1258aacf354cdca1562208fc`.
+- Builder version: `0.12.177`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
@@ -86,9 +86,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `read-guard`: plugin, version local-672e9871c072, enabled.
 - `shell-guard`: plugin, version local-48ccaefb3070, disabled.
 - `policy`: policy, version local-86bbc2c2a969, enabled.
-- `backlog`: backlog, version local-749e0390fbb9, enabled.
-- `delivery`: plugin, version local-b8bcebc90604, enabled.
-- `workflows`: workflows, version local-190209012df4, enabled.
+- `backlog`: backlog, version local-ca7eb7ae3b67, enabled.
+- `delivery`: plugin, version local-bed98daf4003, enabled.
+- `workflows`: workflows, version local-8a3be0f06c5a, enabled.
 - `authoring`: skills, version local-8ea300eea427, enabled.
 
 ### Workflows

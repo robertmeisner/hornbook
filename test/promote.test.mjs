@@ -9,7 +9,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { promote } from '../src/promote.mjs';
 import { readsOnly } from '../src/session.mjs';
-import { advance, git, makeReady, setup, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, git, importCommits, makeReady, receiptFile, setup, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { statePath } from '../src/names.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const COORD = 'claude:coord';
@@ -181,6 +182,50 @@ describe('hb promote', () => {
     git(p.project, 'push', '-q', 'origin', ':refs/heads/staging');
     assert.ok(causes(p, ['DH-1'], 'main').includes('origin has no branch staging'));
     assert.deepEqual(causes(p, ['DH-1'], 'nowhere').filter((c) => c.startsWith('origin has no')), ['origin has no branch nowhere', 'origin has no branch staging']);
+  });
+
+  test('reads the verify the owner accepted, not a later direct receipt the ledger does not count', () => {
+    const p = built();
+    // A direct receipt by a stranger that is valid but for its actor, which names another integrated commit and a branch origin lacks.
+    // hb task record refuses the type, so it is added to origin's ledger by hand, on top of what is there.
+    const ref = 'refs/remotes/origin/hb/backlog';
+    git(p.project, 'fetch', '-q', 'origin', `+refs/heads/hb/backlog:${ref}`);
+    const [file, text] = receiptFile('DH-1', 'direct', 'claude:stranger', 900, {
+      route: 'direct', taskVersion: task(p.project, ['show', 'DH-1', '--json']).version, integrated: p.integrated['DH-2'], integration: 'elsewhere',
+      range: { base: git(p.project, 'rev-parse', 'origin/main'), head: p.integrated['DH-2'] }, files: ['a.txt'], implementers: ['codex:w1'],
+      review: { receipt: 'receipts/DH-1/none.json', reviewer: 'claude:reviewer' }, checksCommit: p.integrated['DH-2'], checks: [{ name: 'test', command: 'npm test', exitCode: 0 }], channel: 'chat: stray',
+    }, 'owner');
+    importCommits(p.project, ref, [{ files: { [file]: text }, message: 'a stray direct record' }]);
+    git(p.project, 'push', '-q', 'origin', `${ref}:refs/heads/hb/backlog`);
+    // The premise: it is the last verify or direct row of the history, and `show` still names the accepted verify.
+    const history = task(p.project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'verify' || r.type === 'direct');
+    assert.deepEqual(history.map((r) => r.type), ['verify', 'direct']);
+    assert.equal(task(p.project, ['show', 'DH-1', '--json']).accepted, history[0].receipt);
+
+    const out = lines(p, ['DH-1']);
+    assert.ok(out.includes(`- DH-1 Task 1 (integrated ${p.integrated['DH-1']})`), out.join('\n'));
+    assert.ok(!out.join('\n').includes('elsewhere'));
+  });
+
+  test('hb task show --json has `accepted`: the path of the owner\'s verify receipt once accepted, null before', () => {
+    const p = built();
+    const accepted = (id) => task(p.project, ['show', id, '--json']).accepted;
+    const verify = (id) => task(p.project, ['history', '--task', id, '--json']).history.findLast((r) => r.type === 'verify').receipt;
+    assert.equal(accepted('DH-3'), null);
+    integrate(p, 'DH-3', 'staging');
+    assert.equal(accepted('DH-3'), null);
+    accept(p, 'DH-3');
+    assert.equal(accepted('DH-3'), verify('DH-3'));
+    assert.equal(accepted('DH-1'), verify('DH-1'));
+  });
+
+  test('refuses, naming no commit, when the installed task script does not report `accepted`', () => {
+    const p = built();
+    const script = statePath(p.project, 'bin/task.mjs');
+    const source = fs.readFileSync(script, 'utf8');
+    assert.ok(source.includes('accepted: accepted ?? null, '));
+    fs.writeFileSync(script, source.replace('accepted: accepted ?? null, ', ''));
+    assert.deepEqual(causes(p, ['DH-1']), ['DH-1: the task script installed here does not report the receipt its owner accepted; run hb apply']);
   });
 
   test('rejects arguments that are not task ids or branch names before reading anything', () => {

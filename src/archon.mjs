@@ -10,7 +10,7 @@ import { canonical, parseTask, runMessage, taskVersion } from '../components/bac
 import { harnessGitConfig, personalFiles, precheck } from './archon-gitconfig.mjs';
 import { timeoutFrom } from '../components/backlog/lib/jev.mjs';
 import { DETACHED, STOP_SIGNALS, endTree } from '../components/backlog/lib/process-tree.mjs';
-import { capStop, dayRefusal, daySpend, releaseLimits, runSpend, spendStop, weighedRunTokens } from './limits.mjs';
+import { capStop, dayRefusal, daySpend, releaseLimits, runSpend, spendGapLine, spendStop, weighedRunTokens } from './limits.mjs';
 import { accounting, checkRunList, renderCosts } from './costs.mjs';
 import { readRuns } from './evidence.mjs';
 import { workflowPluginsProblem } from './workflow-plugins.mjs';
@@ -19,7 +19,8 @@ import { DEEPSEEK, PROVIDER_TABLE, deepseekRelease, keyNeeds, onDeepseek, parseN
 import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, readRelease, releaseJev, releasePath, surfaceDrift, verifyReused, claudeSkillsRoot } from './project.mjs';
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
-import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, settleLaunch } from './integrate.mjs';
+import { noteTaskRecord } from './task-record.mjs';
+import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, protectedTarget, settleLaunch } from './integrate.mjs';
 import { installTool, pinnedRtk, toolDownload, toolInstalled, toolPath, toolSize } from './tools.mjs';
 import { agentCliProblem, stepEnv } from './node-env.mjs';
 import { exists, git, hashFile, readJson, run, writeJson, writeJsonAtomic } from './util.mjs';
@@ -1048,7 +1049,17 @@ export function checkRunMessage(workflow, route, message) {
 }
 
 // A task's integration is part of its approved text, so the fix for a wrong one is a scope change, not the ledger default.
-const originMissing = (branch, id) => `origin has no ${branch}. Branch (literal JSON data): ${JSON.stringify(branch)}. Fetch refspec (literal JSON data): ${JSON.stringify(`refs/heads/${branch}:refs/remotes/origin/${branch}`)}. Push that exact branch if it exists locally, only under existing authority. If it is restored remotely, fetch the exact refspec from origin to populate the tracking ref, including in single-branch clones. If ${id}'s integration names the wrong branch, correct it: hb task scope-change ${id} --reason <reason> --regrill --as <po-or-delegate>. Only the task's PO or recorded delegate changes its target. Then edit the integration field in ${id}'s task file and save: hb task save ${id} --as <po-or-delegate>. Re-groom: hb run harness-groom --task ${id} --as <coordinator-or-po>; while a current claim makes it applicable, its authorized coordinator or PO adds --claimed. Scope-change clears the counted claim. Wait for and check the groom, resolve its findings, then have the PO or delegate approve that exact new version: hb task ready ${id} --channel "<approval and where>" --as <po-or-delegate>. After this READY, the original claimant should claim again: hb task claim ${id} --as <original-claimant>. Existing claim rules preserve own commits and the original baseline of a branch with its own commits; a branch fully contained in the corrected integration may fast-forward and use that integration as its new baseline. Do not release unnecessarily. Then retry the task run as its claimant.`;
+export const integrationFix = (id) => `If ${id}'s integration names the wrong branch, correct it: hb task scope-change ${id} --reason <reason> --regrill --as <po-or-delegate>. Only the task's PO or recorded delegate changes its target. Then edit the integration field in ${id}'s task file and save: hb task save ${id} --as <po-or-delegate>. Re-groom: hb run harness-groom --task ${id} --as <coordinator-or-po>; while a current claim makes it applicable, its authorized coordinator or PO adds --claimed. Scope-change clears the counted claim. Wait for and check the groom, resolve its findings, then have the PO or delegate approve that exact new version: hb task ready ${id} --channel "<approval and where>" --as <po-or-delegate>. After this READY, the original claimant should claim again: hb task claim ${id} --as <original-claimant>. Existing claim rules preserve own commits and the original baseline of a branch with its own commits; a branch fully contained in the corrected integration may fast-forward and use that integration as its new baseline. Do not release unnecessarily.`;
+const originMissing = (branch, id) => `origin has no ${branch}. Branch (literal JSON data): ${JSON.stringify(branch)}. Fetch refspec (literal JSON data): ${JSON.stringify(`refs/heads/${branch}:refs/remotes/origin/${branch}`)}. Push that exact branch if it exists locally, only under existing authority. If it is restored remotely, fetch the exact refspec from origin to populate the tracking ref, including in single-branch clones. ${integrationFix(id)} Then retry the task run as its claimant.`;
+
+// The task's integration branch must exist on origin and not be declared protected there (integration.protected, read
+// at the ref the fetch just made), so both are refused before any paid step. An unreachable origin adds no refusal.
+function refuseOrigin(project, branch, id) {
+  const fetched = fetchBranch(project, branch);
+  if (fetched.missing) throw new Error(originMissing(branch, id));
+  const guarded = fetched.ref ? protectedTarget(project, fetched.ref, branch, id) : { ok: true };
+  if (!guarded.ok) throw refused(guarded.reason, 'protected-target');
+}
 
 // A worktree run is cut from a tree; a release file that tree lacks fails the run at its provenance step (DH-829).
 function refuseUnsaved(project, ref) {
@@ -1084,7 +1095,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     integration = show.meta.integration || 'main';
     sourceFacts = { version: show.version, claimBaseline: status.claim.baseline ?? null, claimReceipt: status.claim.receipt ?? null };
     // The run's gate resolves origin/<integration>, so a missing branch is refused here, before any Archon call.
-    if (fetchBranch(project, integration).missing) throw new Error(originMissing(integration, task));
+    refuseOrigin(project, integration, task);
     // A managed run (no --branch, no --no-worktree) alone records the host launch proof delivery needs and cuts a fresh
     // worktree from the task branch, so the two warnings name what such a run would otherwise discover after it started.
     if (noWorktree) warnings.push(`hb: warning: a --no-worktree run cannot deliver its task branch automatically: delivery needs a host launch proof that only a managed run records. The run still starts; rerun it as a managed run (hb run harness-task --task ${task} --as ${actor}) to deliver.`);
@@ -1136,7 +1147,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     // The admission travels in the run message, which hb alone writes for a --task run; recording checks it again.
     // The groom's task is later claimed on its integration branch, so a missing one is refused before any paid step.
     const groomBranch = shown.meta?.integration || 'main';
-    if (fetchBranch(project, groomBranch).missing) throw new Error(originMissing(groomBranch, task));
+    refuseOrigin(project, groomBranch, task);
     message = `${task}${claimant ? `\n${CLAIMED_LINE} ${actor}` : ''}\n${runInputLine([originalMessage].filter(Boolean))}`;
   } else if (workflow === 'harness-groom') {
     // A groom whose message names a task records on that task, so its claim is checked here as well. Only hb writes
@@ -1185,15 +1196,11 @@ const scalar = (text) => {
   return quoted ? quoted[2] : value;
 };
 
-// The AI steps the run would take, as the installed release renders them. A mapped release writes provider/model next
-// to each AI node; an unmapped one has only the file's top level, filled from the manifest's archon, which applies to
-// every step. The per-node line wins, exactly as Archon reads it.
-// With the release, a step whose pick carries a key variable names it (the pick of a round node is its logical node's).
-export function workflowSteps(project, workflow, release) {
-  if (!/^[A-Za-z0-9][\w-]*$/.test(workflow)) throw new Error(`invalid workflow name ${JSON.stringify(workflow)}`);
-  const file = path.join(project, '.archon/workflows/harness', workflow, `${workflow}.yaml`);
-  if (!exists(file)) throw new Error(`the active release has no workflow ${workflow}; hb apply installs the release's workflows`);
-  const text = fs.readFileSync(file, 'utf8');
+// The AI steps of a rendered workflow file. A mapped release writes provider/model next to each AI node; an unmapped one
+// has only the file's top level, filled from the manifest's archon, which applies to every step. The per-node line wins,
+// exactly as Archon reads it. `capped` is true for a Claude step that is not a loop and carries its own maxBudgetUsd:
+// the only step Archon stops inside the step at a dollar cap.
+export function renderedSteps(text) {
   const { lines, nodes } = parseNodes(text);
   const top = {};
   for (const line of lines) {
@@ -1204,15 +1211,28 @@ export function workflowSteps(project, workflow, release) {
     const key = node.keys.find((k) => k.name === name);
     return key ? scalar((lines[key.line].match(/:\s*(.*)$/) ?? [])[1]) : undefined;
   };
-  const picks = release?.archon?.models?.[workflow] ?? {};
   return nodes.filter((n) => n.ai).map((node) => {
-    const key = picks[node.id.replace(/-r\d+$/, '').replace(/-fresh$/, '')]?.key;
+    const provider = own(node, 'provider') ?? top.provider ?? 'unknown';
     return {
       node: node.id,
-      provider: own(node, 'provider') ?? top.provider ?? 'unknown',
+      provider,
       model: own(node, 'model') ?? top.model ?? 'unknown',
-      ...(key && { key }),
+      loop: node.loop,
+      capped: provider === 'claude' && !node.loop && node.keys.some((k) => k.name === 'maxBudgetUsd' && !k.claudeOnly),
     };
+  });
+}
+
+// The AI steps the run would take, as the installed release renders them.
+// With the release, a step whose pick carries a key variable names it (the pick of a round node is its logical node's).
+export function workflowSteps(project, workflow, release) {
+  if (!/^[A-Za-z0-9][\w-]*$/.test(workflow)) throw new Error(`invalid workflow name ${JSON.stringify(workflow)}`);
+  const file = path.join(project, '.archon/workflows/harness', workflow, `${workflow}.yaml`);
+  if (!exists(file)) throw new Error(`the active release has no workflow ${workflow}; hb apply installs the release's workflows`);
+  const picks = release?.archon?.models?.[workflow] ?? {};
+  return renderedSteps(fs.readFileSync(file, 'utf8')).map((step) => {
+    const key = picks[step.node.replace(/-r\d+$/, '').replace(/-fresh$/, '')]?.key;
+    return key ? { ...step, key } : step;
   });
 }
 
@@ -1306,6 +1326,9 @@ export function preflightReport(project, workflow, { task, actor, subject, head,
   if (refusal) lines.push(`unmet: ${refusal}`);
   for (const need of needs.values()) if (!need.present && !(refusal && need.id === 'claude')) lines.push(`unmet: ${need.label} is missing; ${need.how}`);
   lines.push(...estimateText(release.estimate, { workflow, sizeClass: taskSizeClass(project, task), deepseek }));
+  // A DeepSeek step is left out as the estimate leaves out DeepSeek dollar figures: its reported cost is not its price (docs/findings.md F-DS-3).
+  const gap = spendGapLine(steps.filter((s) => !onDeepseek(s)), releaseLimits(releasePath(project, release.id)));
+  if (gap) lines.push(gap);
   lines.push(noWorktree
     ? 'worktree: --no-worktree was requested; the run works in the current checkout, which it may change'
     : 'worktree: the run uses its own git worktree; the current checkout is left unchanged');
@@ -1978,19 +2001,21 @@ async function recordPieces(project, runId, workflow, { actor, trustedId, messag
     const stepsError = stepRows(project, record);
     recovery?.verify();
     return { result: { ...record, recorded }, record, retro: true, stepsError,
-        suggestions: finalRun(record) ? fileSuggestions(project, record, { runTask: filer(project, filingExec) }) : null };
+        suggestions: finalRun(record) ? fileSuggestions(project, record, { runTask: filer(project, filingExec) }) : null,
+        taskRecord: finalRun(record) ? noteTaskRecord(record, { runTask: filer(project, filingExec) }) : null };
   }, lock);
 }
 
 // The retrospective runs after release, including for confirmed adjudications but not inspections. A step row that could
 // not be written is the retrospective's failure; the verdict and receipts above stand. Suggestions follow the same rule:
 // only a final run is read, and their failure never changes the verdict.
-function finishRecord(project, { result, record, retro, stepsError, suggestions }, filingExec, recovery) {
+function finishRecord(project, { result, record, retro, stepsError, suggestions, taskRecord }, filingExec, recovery) {
   recovery?.verify();
   return retro ? {
     ...result,
     retrospective: stepsError ? failedRetrospective(stepsError) : afterRun(project, { record, runTask: filer(project, filingExec) }),
     suggestions,
+    taskRecord,
   } : result;
 }
 
@@ -2046,7 +2071,10 @@ export async function checkRun(project, runId, actor, { digest, reconcile, close
     if (!reverify && digest === undefined && !reconcile && detail.workflow_name !== ADJUDICATE && detail.workflow_name !== RECHECK) {
       const artifacts = runArtifacts(query(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS), runId);
       const stored = readJson(path.join(artifacts, 'run-record.json'), null);
-      if (stored?.verdict === 'passed' && !stored.unfinished && stored.run === runId && stored.workingPath && !exists(stored.workingPath)) return { result: { ...stored, recorded: null, readOnly: true } };
+      if (stored?.verdict === 'passed' && !stored.unfinished && stored.run === runId && stored.workingPath && !exists(stored.workingPath)) {
+        // Only a build record whose note failed is tried again here; everything else is shown as it stands.
+        return { result: { ...stored, recorded: null, readOnly: true, taskRecord: finalRun(stored) ? noteTaskRecord(stored, { runTask: filer(project, filingExec) }) : null } };
+      }
     }
     // The task to deliver comes from Archon's record of the run message hb built, not from a file inside the run.
     const trustedId = String(detail.user_message ?? '').trim().match(/^Backlog task (\S+) /)?.[1] ?? null;

@@ -25,7 +25,15 @@ export const tail = (r) => {
 };
 // git's refusal is its first line; the lines after it advise --force, which hb never uses.
 const refusal = (r) => ((r.stderr || r.stdout).trim().split('\n')[0] || `exited ${r.status}`).replace(/^fatal: /, '').replace(/;$/, '');
-const holds = (project, sha) => git(project, 'cat-file', '-e', `${sha}^{commit}`).ok;
+// Whether a ref that outlives the uninstall reaches sha: a tag, a local branch that is not in doomed (the local hb/ branches
+// --yes deletes before the origin steps), or a remote-tracking ref of a remote other than origin (`git remote remove origin`
+// deletes origin's). An unreferenced commit, refs/hb/integrate/*, refs/stash, a commit the repository lacks and any git error are lacked.
+const holds = (project, sha, doomed) => {
+  const r = git(project, 'for-each-ref', '--contains', sha, '--format=%(refname)', 'refs/heads', 'refs/tags', 'refs/remotes');
+  return r.ok && r.stdout.split('\n').some((ref) => ref.startsWith('refs/tags/') || (ref.startsWith('refs/heads/') ? !doomed.has(ref.slice('refs/heads/'.length)) : ref.startsWith('refs/remotes/') && !ref.startsWith('refs/remotes/origin/')));
+};
+// The local hb/ branches the plan deletes (those with no keep reason); the plan and the re-read before each origin step both use this set.
+const doomedBranches = ({ localBranches = [] }) => new Set(localBranches.filter((b) => !b.keep).map((b) => b.name));
 const sizeOf = (dir) => {
   try {
     const bytes = walk(dir, new Set()).reduce((n, f) => n + fs.lstatSync(path.join(dir, f)).size, 0);
@@ -100,9 +108,10 @@ function localPlan(project) {
 const keepBranch = (name, held) => (held.has(name) ? `checked out in ${held.get(name)}` : name === 'hb/backlog' ? 'it holds the task ledger the backlog/ worktree uses' : null);
 
 // What plan() reads from origin, and what apply() reads again before each origin step: the URL, whether origin is this
-// project's own local remote, its folder, its hb/ branches and why the folder stays. Reads git and origin only; changes nothing.
+// project's own local remote, its folder, its hb/ branches and why the folder stays. doomed: the local hb/ branches the plan
+// deletes, which do not hold a commit. Reads git and origin only; changes nothing.
 // An origin that cannot be read throws an error whose `why` is git's cause.
-export function readOrigin(project) {
+export function readOrigin(project, doomed = new Set()) {
   // git push origin --delete reaches every push target of origin, so every fetch URL and push URL must be the one folder.
   const urls = (...flags) => { const r = git(project, 'remote', 'get-url', ...flags, 'origin'); return r.ok ? r.stdout.split('\n').map((l) => l.trim()).filter(Boolean) : []; };
   const fetchUrls = urls('--all');
@@ -116,15 +125,21 @@ export function readOrigin(project) {
   const own = url !== null && all.every(mine);
   const present = own && exists(folder);
   let heads = [];
+  let tags = [];
   // An own remote whose folder is gone (an earlier run stopped after deleting it) has nothing to read.
   if (url !== null && (!own || present)) {
-    const r = git(project, 'ls-remote', '--heads', 'origin', ...(own ? [] : ['refs/heads/hb/*']));
+    const r = git(project, 'ls-remote', '--heads', ...(own ? ['--tags', 'origin'] : ['origin', 'refs/heads/hb/*']));
     if (!r.ok) throw Object.assign(new Error(`cannot read origin ${url}: ${tail(r)}`), { why: tail(r) });
-    heads = r.stdout.split('\n').filter(Boolean).map((l) => { const [sha, ref] = l.split('\t'); return { sha, name: ref.replace(/^refs\/heads\//, '') }; });
+    const refs = r.stdout.split('\n').filter(Boolean).map((l) => l.split('\t'));
+    heads = refs.filter(([, ref]) => ref.startsWith('refs/heads/')).map(([sha, ref]) => ({ sha, name: ref.slice('refs/heads/'.length) }));
+    // An annotated tag is listed twice: by its tag object, and by the commit under `^{}`, which is skipped.
+    tags = refs.filter(([, ref]) => ref.startsWith('refs/tags/') && !ref.endsWith('^{}')).map(([sha, ref]) => ({ sha, name: ref.slice('refs/tags/'.length) }));
   }
-  const branches = heads.filter((h) => h.name.startsWith('hb/')).map((h) => ({ ...h, held: holds(project, h.sha) }));
-  // The only content deleting the remote's folder could lose: a branch of the person's own that this repository lacks.
-  const lacking = own ? heads.filter((h) => !h.name.startsWith('hb/') && !holds(project, h.sha)).map((h) => h.name) : [];
+  const branches = heads.filter((h) => h.name.startsWith('hb/')).map((h) => ({ ...h, held: holds(project, h.sha, doomed) }));
+  // The only content deleting the remote's folder could lose: a branch or tag of the person's own that this repository lacks.
+  const lackedBranches = own ? heads.filter((h) => !h.name.startsWith('hb/') && !holds(project, h.sha, doomed)).map((h) => h.name) : [];
+  const lackedTags = own ? tags.filter((t) => !holds(project, t.sha, doomed)).map((t) => `tag ${t.name}`) : [];
+  const lacking = [lackedBranches.length ? `${lackedBranches.join(', ')} outside hb/` : '', lackedTags.join(', ')].filter(Boolean);
   return {
     url, own, branches,
     reason: url === null ? 'the project has no origin remote'
@@ -133,15 +148,16 @@ export function readOrigin(project) {
           : !isPath(url) ? `origin ${url} is a URL, not a folder`
             : `origin ${folder} is not ${derived}, the folder hb init --local-remote makes for this project`,
     folder: present ? folder : null,
-    stay: lacking.length ? `the remote holds ${lacking.join(', ')} outside hb/, and this project's repository lacks that commit` : null,
+    stay: lacking.length ? `the remote holds ${lacking.join(' and ')}, and this project's repository lacks ${lackedTags.length && lackedBranches.length + lackedTags.length > 1 ? 'those commits' : 'that commit'}` : null,
   };
 }
 
 // Reads origin with git ls-remote and the project's own repository; changes nothing.
 export function plan(project) {
+  const local = localPlan(project);
   let origin;
-  try { origin = readOrigin(project); } catch (e) { throw new Error(`${e.message}; nothing was changed (hb uninstall --remove-records removes the project's files without reading origin)`); }
-  return { ...localPlan(project), counts: uninstallCounts(project), ...origin, size: origin.folder ? sizeOf(origin.folder) : null };
+  try { origin = readOrigin(project, doomedBranches(local)); } catch (e) { throw new Error(`${e.message}; nothing was changed (hb uninstall --remove-records removes the project's files without reading origin)`); }
+  return { ...local, counts: uninstallCounts(project), ...origin, size: origin.folder ? sizeOf(origin.folder) : null };
 }
 
 // The local part of the plan: what --yes removes first, before it reaches origin.
@@ -286,7 +302,7 @@ export function apply(project, p, { print = () => {}, list, recheck = readOrigin
   // Reads origin again and stops the step, before it removes anything, when it differs from what the step expects.
   const unchanged = (expected) => {
     let now;
-    try { now = recheck(project); } catch (e) { throw new Error(`origin could not be read again: ${e.why ?? e.message}; nothing more was removed in this step`); }
+    try { now = recheck(project, doomedBranches(p)); } catch (e) { throw new Error(`origin could not be read again: ${e.why ?? e.message}; nothing more was removed in this step`); }
     const changed = differences(expected, now);
     if (changed.length) throw new Error(`origin changed since the list: ${changed.join('; ')}; nothing more was removed in this step`);
   };

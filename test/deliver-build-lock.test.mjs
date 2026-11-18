@@ -65,6 +65,17 @@ test('while a build runs, another task integrates through hb deliver and the bui
   assert.deepEqual(locks(), []);
 });
 
+test('a new build is launched with the five-minute bound on the wait for Archon to name its run (DH-938)', async () => {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-lock-'));
+  fs.mkdirSync(path.join(project, '.git'));
+  const seen = [];
+  const deps = parts('DH-1', 'IMPLEMENTING', async (workflow, at) => { at.stage = 'VERIFY'; return { verdict: 'passed', recorded: { delivery: { outcome: 'pushed' } } }; });
+  const launch = deps.launch;
+  deps.launch = (_project, workflow, message, options) => { seen.push([workflow, options.namingMs]); return launch(_project, workflow, message, options); };
+  await deliver(project, 'DH-1', ACTOR, deps);
+  assert.deepEqual(seen, [['harness-task', 300000]]);
+});
+
 test('when taking the project-wide lock throws, the task\'s own lock is given back', async () => {
   const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-lock-'));
   // A stale project-wide lock whose takeover fails with an error.

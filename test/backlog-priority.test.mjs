@@ -14,7 +14,9 @@ test('priority creation, status and grooming', () => {
     const bad = run(project, ['new', 'invalid', '--priority', 'urgent'], { as });
     assert.equal(bad.status, 1);
     assert.match(bad.stderr, /task: --priority must be high, medium or low, not urgent/);
-    assert.equal(task(project, ['list', '--json']).tasks.length, 4);
+    const rows = task(project, ['list', '--json']).tasks;
+    assert.equal(rows.length, 4);
+    assert.deepEqual(rows.map((r) => r.priority), ['high', 'medium', 'low', null]);
     for (const [i, value] of ['high', 'medium', 'low', null].entries()) {
       const id = `DH-${i + 1}`;
       assert.equal(task(project, ['status', id, '--json']).priority, value);

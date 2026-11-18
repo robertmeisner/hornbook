@@ -73,10 +73,19 @@ describe('backlog authority and pauses', () => {
     assert.equal(s.stage, 'READY');
   });
 
-  test('a regrill scope change drops the Grill too', () => {
+  test('a regrill scope change drops the Grill too, and its time is on the list row until a later scope change without --regrill', () => {
     const { project } = fixtures.ready();
+    const regrill = () => task(project, ['list', '--json']).tasks.find((t) => t.id === 'DH-1').regrill;
+    const scopeChange = () => git(project, 'ls-tree', '--name-only', 'origin/hb/backlog', 'receipts/DH-1/').split('\n').filter((f) => f.includes('-scope-change-')).at(-1);
+    assert.equal(regrill(), null);
+    // A scope change that does not count, because its actor is not the PO, asks for nothing.
+    task(project, ['scope-change', 'DH-1', '--reason', 'rethink', '--regrill', '--channel', 'x'], { as: 'codex:w1' });
+    assert.equal(regrill(), null);
     task(project, ['scope-change', 'DH-1', '--reason', 'rethink', '--regrill', '--channel', 'x'], { as: 'human:robert' });
     assert.match(gate(project, 'DH-1', 'READY').reasons.join(), /no grill receipt/);
+    assert.equal(regrill(), JSON.parse(git(project, 'show', `origin/hb/backlog:${scopeChange()}`)).at);
+    task(project, ['scope-change', 'DH-1', '--reason', 'wider', '--channel', 'x'], { as: 'human:robert' });
+    assert.equal(regrill(), null);
   });
 
   // A process: the read-only guard and the script-differs check are the program's own, on its .harness/bin copy.

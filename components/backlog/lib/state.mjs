@@ -122,12 +122,16 @@ export function buildModel(files, order) {
   // Snapshot text, kept by version and parsed only when a path-change receipt needs values for a version no task file
   // holds any more. A large ledger reads with the same cost as before.
   const versionRaw = new Map();
-  let config = {}, hb = {};
+  let config = {}, hb = {}, hbError = [...files.keys()].some((name) => name.startsWith('hb.json/')) ? 'hb.json must be a file containing an object' : null;
   let seq = order.size;
   for (const [name, text] of [...files].sort(([a], [b]) => (a < b ? -1 : 1))) {
     try {
       if (name === 'config.yml') config = parseYaml(text.replace(/\r\n/g, '\n'));
-      else if (name === 'hb.json') hb = JSON.parse(text);
+      else if (name === 'hb.json') {
+        const value = JSON.parse(text);
+        if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('must contain an object');
+        hb = value;
+      }
       else if (/^versions\/[0-9a-f]{64}\.json$/.test(name)) {
         const version = name.slice(9, -5);
         versions.add(version);
@@ -160,13 +164,22 @@ export function buildModel(files, order) {
     } catch (e) {
       const diagnostic = `${name}: ${e.message}`;
       errors.push(diagnostic);
+      if (name === 'hb.json') hbError = diagnostic;
       if (/^tasks\/[^/]+\.md$/.test(name)) taskErrors.push(diagnostic);
     }
   }
   for (const list of receipts.values()) list.sort((a, b) => a.order - b.order);
   let defaults = {};
   try { defaults = roleDefaults(files); } catch { /* an invalid setting names nobody */ }
-  return { tasks, receipts, errors, taskErrors, newer, versions, versionRaw, config, hb, defaults, pointState: newPointState(receipts), ...linkTasks(tasks) };
+  return { tasks, receipts, errors, taskErrors, newer, versions, versionRaw, config, hb, hbError, defaults, pointState: newPointState(receipts), ...linkTasks(tasks) };
+}
+
+export function admissionSetting(model) {
+  if (model.hbError) throw new Error(model.hbError);
+  const value = model.hb.admission;
+  if (value === undefined) return { value: 'auto', source: 'default' };
+  if (!['auto', 'declared'].includes(value)) throw new Error('hb.json admission must be declared or auto');
+  return { value, source: 'stored' };
 }
 
 // Why a task at ACCEPTANCE cannot be accepted yet: no person is named to accept it.

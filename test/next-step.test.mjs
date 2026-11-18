@@ -233,7 +233,7 @@ test('the start screen gives the coordinator the foreground route, and an unname
   const { project } = fixtures.ready();
   const coord = start(project, 'claude:coord').stdout;
   assert.match(coord, /\nyou: claude:coord: coordinator of 1 open task\(s\); may claim 1 READY task\(s\)\n/);
-  assert.match(coord, new RegExp(`\n {2}hb task claim DH-1 --as claude:coord\n {2}hb deliver DH-1 --as claude:coord ${ADMISSION.replace(/[()]/g, '\\$&')}\n`));
+  assert.match(coord, /\n {2}hb task claim DH-1 --as claude:coord\n {2}hb deliver DH-1 --as claude:coord\n/);
   assert.match(coord, /\nload \(required for your role\): hb-guide, hb-coordinator, hb-implementer; also hb-delivery \(the stages and gates\); hb-batch/);
   const nobody = start(project).stdout;
   assert.match(nobody, /\nyou: not named yet\./);
@@ -272,12 +272,12 @@ test('a person made every role by hb task role-default gets the one hb deliver l
   const next = lines(run(project, ['next-step', 'DH-1'], { as: me }).stdout);
   const screen = run(project, ['start', '--as', me]).stdout.split('\n');
   // The one line first, then the PO's two close lines; none of the separate steps.
-  for (const l of [created, next]) assert.deepEqual([l[0], l.length], [single(false), 3]);
-  assert.equal(screen[screen.indexOf('next, for DH-1 at IDEA:') + 1], `  ${single(false)}`);
+  for (const l of [created, next]) assert.deepEqual([l[0], l.length], [single(true), 3]);
+  assert.equal(screen[screen.indexOf('next, for DH-1 at IDEA:') + 1], `  ${single(true)}`);
   assert.ok(!screen.some((l) => /hb run harness-groom|hb task goal-fit|hb run --wait/.test(l)), screen.join('\n'));
-  // Under admission auto the argument is left out of the same line, as of the next write.
-  task(project, ['set', 'admission', 'auto', '--channel', 'chat: "one delivery call builds and integrates"'], { as: me });
-  assert.equal(lines(run(project, ['next-step', 'DH-1'], { as: me }).stdout)[0], single(true));
+  // The explicit opt-out restores the typed declaration.
+  task(project, ['set', 'admission', 'declared', '--channel', 'chat: "require a declaration"'], { as: me });
+  assert.equal(lines(run(project, ['next-step', 'DH-1'], { as: me }).stdout)[0], single(false));
   // The owner is part of the setup: where nobody is named owner the same person keeps today's lines.
   const unowned = fixtures.tasks(0).project;
   task(unowned, roles(false), { as: me });

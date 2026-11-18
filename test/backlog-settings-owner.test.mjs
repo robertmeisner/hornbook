@@ -1,11 +1,12 @@
 // DH-714: the owner (a person, an agent made the owner, or a ledger-wide owner delegate) changes every harness setting;
 // the coordinator and PO defaults also list the shared files. An agent passes --channel and the commit names its basis.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { git, ledgerTip, run, setup, task } from './backlog-helpers.mjs';
+import { git, importCommits, ledgerTip, run, setup, task } from './backlog-helpers.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const message = (remote) => git(remote, 'log', '-1', '--format=%B', 'refs/heads/hb/backlog');
@@ -110,20 +111,54 @@ test('the help, the guide, the README and the skills do not say a person alone c
   assert.match(helpText, /parallel\.exclusive.*REPLACES the defaults/s);
 });
 
-// DH-892: the setting admission (declared, the default, or auto) is the owner's, like the other settings; hb deliver reads
+// The setting admission (auto by default, or declared) is the owner's, like the other settings; hb deliver reads
 // it and the limit parallel.max from status --json.
 test('the owner sets admission to auto and declared; status --json carries the setting and the limit', () => {
   const { project: pr, remote } = project();
   const status = () => task(pr, ['status', 'DH-1', '--json']);
-  assert.deepEqual([status().admission, status().parallelMax], ['declared', 3], 'a ledger without the setting behaves as declared');
+  const tip = ledgerTip(remote);
+  assert.deepEqual([status().admission, status().parallelMax], ['auto', 3]);
+  assert.deepEqual(task(pr, ['brief', '--json']).settings.admission, { value: 'auto', source: 'default' });
+  assert.match(task(pr, ['brief']), /admission: auto \(default\)/);
+  assert.equal(ledgerTip(remote), tip, 'reads do not store the default');
   task(pr, ['set', 'admission', 'auto', '--channel', 'chat: one call builds and integrates'], { as: OWNER });
   assert.equal(hb(remote).admission, 'auto');
+  assert.deepEqual(task(pr, ['brief', '--json']).settings.admission, { value: 'auto', source: 'stored' });
   assert.match(message(remote), /Set admission \(as the owner default; channel: chat: one call builds and integrates\)/);
   task(pr, ['set', 'parallel.max', '5'], { as: 'human:robert' });
   assert.deepEqual([status().admission, status().parallelMax], ['auto', 5]);
   assert.match(task(pr, ['set', 'admission', 'declared'], { as: 'human:robert' }), /set admission to "declared"/);
   assert.deepEqual([hb(remote).admission, status().admission], ['declared', 'declared']);
+  assert.deepEqual(task(pr, ['brief', '--json']).settings.admission, { value: 'declared', source: 'stored' });
   assert.match(task(pr, ['help', 'set']), /set admission declared\|auto[^]*example: hb task set admission auto/);
+});
+
+test('invalid or unreadable ledger settings never become the auto default', () => {
+  const { project: pr, remote } = project();
+  const ref = 'refs/heads/hb/backlog';
+  for (const value of ['{', 'null', '[]', '"auto"', '{"admission":null}', '{"admission":"other"}', '{"parallel":{"max":null}}', '{"parallel":{"max":0}}']) {
+    importCommits(remote, ref, [{ files: { 'hb.json': value } }]);
+    const tip = ledgerTip(remote);
+    const res = run(pr, ['status', 'DH-1', '--json']);
+    if (res.status === 0) assert.equal(JSON.parse(res.stdout).parallelMax, null, value);
+    else assert.match(res.stderr, /hb\.json/, value);
+    assert.equal(ledgerTip(remote), tip);
+  }
+});
+
+test('an unreadable hb.json blob in a ledger snapshot is reported, not defaulted', () => {
+  const { project: pr } = project();
+  const env = { ...process.env, GIT_INDEX_FILE: path.join(pr, '.git', 'hb-missing-index') };
+  const runGit = (...args) => execFileSync('git', args, { cwd: pr, env, encoding: 'utf8' }).trim();
+  const ref = 'refs/remotes/origin/hb/backlog', tip = runGit('rev-parse', ref);
+  runGit('read-tree', tip);
+  runGit('update-index', '--add', '--cacheinfo', `100644,${'f'.repeat(40)},hb.json`);
+  const tree = runGit('write-tree', '--missing-ok');
+  const commit = runGit('commit-tree', tree, '-p', tip, '-m', 'unreadable settings fixture');
+  runGit('update-ref', ref, commit);
+  const res = run(pr, ['status', 'DH-1', '--json', '--no-fetch']);
+  assert.notEqual(res.status, 0);
+  assert.match(res.stderr, /hb\.json/);
 });
 
 test('an unknown admission value or a non-owner changes nothing', () => {

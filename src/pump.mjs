@@ -2,8 +2,8 @@
 // runs that ended, starts the adjudication of a groom that passed, starts builds of READY tasks and grooms of tasks in
 // refining, and prints one line per action. What only a coordinator may decide (confirming an adjudication, approving
 // READY, integrating, accepting) is never done here: each is printed once as a line beginning NEEDS COORDINATOR. The one
-// exception is opt-in: under the ledger setting pumpConfirm, the task's PO confirms an adjudication that rejects every
-// finding and records READY.
+// exception is on unless the ledger opts out: under the setting pumpConfirm, the task's PO confirms an adjudication that
+// rejects every finding and records READY.
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -150,7 +150,7 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
   // records READY on the version the adjudication weighed. True when done; otherwise why not, or false when the setting
   // is off or this adjudication was tried before. Both writes refuse on their own if the task version moved.
   const confirmed = async (id, run) => {
-    if (brief.pumpConfirm !== true) return false;
+    if (brief.settings?.pumpConfirm?.value !== true) return false;
     if (memo.tried.has(`confirmed:${run.id}`)) return true;
     if (!once(`confirm:${run.id}`)) return false;
     let roles;

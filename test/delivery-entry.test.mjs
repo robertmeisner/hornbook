@@ -54,6 +54,7 @@ function fixture({
     task: (_project, args) => {
       if (args[0] === 'show') return { ledger: LEDGER, version: 'v', meta: { coordinator, po: 'human:po', owner }, sections: { acceptance: 'criteria' } };
       if (args[0] === 'history') return { ledger: LEDGER, history: args[args.indexOf('--task') + 1] === '*' ? globalRows : rows };
+      if (args[0] === 'findings') return { id: 'DH-1', ledger: LEDGER, taskVersion: 'v', subject: args[args.indexOf('--subject') + 1], findings: [finding()] };
       const status = { ledger: LEDGER, version: 'v', stage: current, fastLane, claim: claim && { actor: { id: claim } }, open: { task: [], code: [] }, children: [], ...derived };
       return adjudicated ? { ...status, open: leftOpen } : status;
     },
@@ -106,10 +107,14 @@ function fixture({
   return { deps, calls, resumed, recovered, project, weighed, confirmations };
 }
 
+function finding(over = {}) {
+  return { receipt: 'receipts/DH-1/review/01.json', finding: 'A1', severity: 'should', hash: null, text: null, head: null, ...over };
+}
+
 // The proposal a passing weighing run leaves: the exact bytes, and the sha256 a confirmation must name.
 function proposalOf(run, subject, over = {}) {
   const bytes = Buffer.from(`${JSON.stringify({ run, task: 'DH-1', subject, taskVersion: 'v', ledger: LEDGER,
-    findings: [{ receipt: 'receipts/DH-1/review/01.json', finding: 'A1', severity: 'should', disposition: 'accepted', reason: 'the defect is real', evidence: ['e'] }], ...over }, null, 2)}\n`);
+    findings: [{ ...finding(), disposition: 'accepted', reason: 'the defect is real', evidence: ['e'] }], ...over }, null, 2)}\n`);
   return { bytes, digest: createHash('sha256').update(bytes).digest('hex') };
 }
 
@@ -156,6 +161,55 @@ test('delivery continues an answered coordinator stop through the same run befor
   assert.deepEqual(continued, [{ mode: 'resume', runId: 'stopped', actor: 'codex:worker' }]);
   assert.deepEqual(f.resumed, ['stopped']);
   assert.deepEqual(f.calls, [], 'no fresh implementation or integration run starts');
+});
+
+test('recorded non-passing resumed reviews hand open findings to delivery, not a new build', async () => {
+  for (const continuation of [false, true]) {
+    for (const verdict of ['failed', 'running', 'unavailable']) {
+      let recorded = false;
+      const f = fixture({ stage: 'REVIEW', status: reviewStatus(),
+        deliveryRuns: [{ run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }],
+        resume: (run) => { recorded = true; return { run, status: verdict === 'running' ? 'running' : 'completed', verdict,
+          recorded: verdict === 'failed' ? { task: 'DH-1', receipts: 2, delivery: { outcome: 'unchanged' } } : null }; } });
+      const task = f.deps.task;
+      f.deps.task = (project, args, opts) => {
+        const result = task(project, args, opts);
+        if (recorded && args[0] === 'status') result.open = { task: [], code: [finding()], owed: [] };
+        return result;
+      };
+      if (continuation) {
+        f.deps.continuation = () => ({ action: 'resume', run: 'run-8' });
+        f.deps.continueRun = async () => ({});
+      }
+      const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+      if (verdict === 'failed') {
+        assert.match(result.nextAction, /^hb deliver DH-1 --as codex:worker --admission/);
+        assert.match(result.reason, /findings need coordinator adjudication/);
+      } else assert.doesNotMatch(result.nextAction, /--admission/);
+      assert.deepEqual(f.calls, []);
+    }
+  }
+});
+
+test('resumed findings do not bypass recording or coordinator authority', async () => {
+  for (const mode of ['unrecorded', 'refused', 'po']) {
+    let done = false;
+    const f = fixture({ stage: 'REVIEW', status: reviewStatus(), ...(mode === 'po' && { coordinator: 'codex:other' }),
+      deliveryRuns: [{ run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }],
+      resume: (run) => { done = true; return { run, status: 'failed', verdict: 'failed', recorded: mode === 'unrecorded' ? null
+        : { task: 'DH-1', receipts: 2, delivery: { outcome: mode === 'refused' ? 'refused' : 'unchanged' } } }; } });
+    const task = f.deps.task;
+    f.deps.task = (project, args, opts) => {
+      const result = task(project, args, opts);
+      if (args[0] === 'show' && mode === 'po') result.meta.po = 'codex:worker';
+      if (done && args[0] === 'status') result.open = { task: [], code: [finding()], owed: [] };
+      return result;
+    };
+    const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+    if (mode === 'po') assert.equal(result.nextAction, 'hb run harness-adjudicate --task DH-1 --subject code --as codex:other');
+    else assert.doesNotMatch(result.nextAction, /--admission/);
+    assert.deepEqual(f.calls, []);
+  }
 });
 
 test('an unavailable continuation never turns into a misleading fresh build command', async () => {
@@ -1562,7 +1616,7 @@ const weighingFixture = (config = {}) => {
   const f = fixture({ status: OPEN_CODE, ...config });
   const writes = [];
   const task = f.deps.task;
-  f.deps.task = (project, args) => { if (!['show', 'status', 'history'].includes(args[0])) writes.push(args[0]); return task(project, args); };
+  f.deps.task = (project, args, opts) => { if (!['show', 'status', 'history', 'findings'].includes(args[0])) writes.push(args[0]); return task(project, args, opts); };
   return Object.assign(f, { writes });
 };
 
@@ -1614,7 +1668,7 @@ test('a repeat call shows the proposal of the weighing that passed and launches 
   assert.deepEqual(entries, []);
   // The proposal weighed an older version: it is not shown, and a new weighing needs an admission again.
   const task = f.deps.task;
-  f.deps.task = (project, args) => ({ ...task(project, args), version: 'v2' });
+  f.deps.task = (project, args, opts) => ({ ...task(project, args, opts), ...(args[0] === 'findings' ? { taskVersion: 'v2' } : { version: 'v2' }) });
   const moved = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.equal(moved.outcome, 'blocked');
   assert.match(moved.reason, /needs --admission/);
@@ -1623,6 +1677,94 @@ test('a repeat call shows the proposal of the weighing that passed and launches 
   assert.equal(weighedAgain.outcome, 'blocked');
   assert.match(weighedAgain.reason, /weighed an older version of DH-1/);
   assert.deepEqual(f.calls, ['harness-adjudicate', 'harness-adjudicate']);
+});
+
+test('proposal reuse follows the whole current selection, including owed code findings', async () => {
+  for (const subject of ['task', 'code']) {
+    for (const mutation of ['add', 'remove', 'receipt', 'finding', 'hash', 'severity', 'text', 'head']) {
+      const a = finding(), b = finding({ finding: 'B', text: 'owed' });
+      let selected = [a, b];
+      const open = subject === 'code' ? { task: [], code: [a], owed: [b] } : { task: [a, b], code: [], owed: [] };
+      const f = weighingFixture({ status: { open } });
+      const task = f.deps.task;
+      f.deps.task = (project, args, opts) => args[0] === 'findings'
+        ? { id: 'DH-1', ledger: LEDGER, taskVersion: 'v', subject, findings: selected }
+        : task(project, args, opts);
+      const launch = f.deps.launch;
+      f.deps.launch = async (...args) => {
+        const result = await launch(...args);
+        result.proposal = proposalOf(result.run, subject, { findings: selected.map((entry) => ({ ...entry, disposition: 'accepted', reason: 'real', evidence: ['e'] })) });
+        return result;
+      };
+      const first = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+      assert.equal(first.outcome, 'confirmation-required', `${subject} ${mutation}`);
+      assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).run, first.run);
+      if (mutation === 'add') selected = [...selected, finding({ finding: 'C' })];
+      else if (mutation === 'remove') selected = [a];
+      else selected = [a, { ...b, [mutation]: `changed ${mutation}` }];
+      f.deps.admission = '';
+      assert.match((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).reason, /needs --admission/);
+      f.deps.admission = 'capacity';
+      const replacement = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+      assert.equal(replacement.outcome, 'confirmation-required', `${subject} ${mutation}`);
+      assert.notEqual(replacement.run, first.run);
+      assert.equal(f.calls.length, 2);
+    }
+  }
+});
+
+test('a change during a wait or launch never offers a stale proposal', async () => {
+  for (const waiting of [false, true]) {
+    const f = weighingFixture();
+    let changed = false;
+    const task = f.deps.task;
+    f.deps.task = (project, args, opts) => args[0] === 'findings'
+      ? { id: 'DH-1', ledger: LEDGER, taskVersion: 'v', subject: 'code', findings: changed ? [finding(), finding({ finding: 'B' })] : [finding()] }
+      : task(project, args, opts);
+    if (waiting) {
+      const run = { id: 'live', workflow_name: 'harness-adjudicate', status: 'running', user_message: 'DH-1 code' };
+      f.deps.runs = () => ({ runs: [run], total: 1 });
+      f.deps.resume = async () => { changed = true; return { run: 'live', verdict: 'passed', proposal: proposalOf('live', 'code') }; };
+    } else {
+      const launch = f.deps.launch;
+      f.deps.launch = async (...args) => { const result = await launch(...args); changed = true; return result; };
+    }
+    const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+    assert.equal(result.outcome, 'blocked');
+    assert.match(result.reason, /selection.*changed/);
+    assert.equal(f.confirmations.length, 0);
+  }
+  // The ledger remains authoritative if the selection changes after a fresh proposal is shown.
+  const f = weighingFixture();
+  const first = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  f.deps.confirm = async () => { throw new Error('selection changed; nothing recorded'); };
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', { ...f.deps, digest: first.proposal.digest });
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /selection changed; nothing recorded/);
+  assert.deepEqual(f.calls, ['harness-adjudicate']);
+});
+
+test('refresh refuses unreadable selections and no longer eligible subjects without a new weighing', async () => {
+  for (const mode of ['unreadable', 'owed-only', 'different-subject']) {
+    const f = weighingFixture();
+    const task = f.deps.task;
+    let changed = false;
+    f.deps.task = (project, args, opts) => {
+      if (opts) assert.equal(opts.env.HB_FETCH_WINDOW, '0');
+      if (changed && args[0] === 'findings' && mode === 'unreadable') throw new Error('offline');
+      const result = task(project, args, opts);
+      if (changed && args[0] === 'status' && mode !== 'unreadable') result.open = mode === 'owed-only'
+        ? { task: [], code: [], owed: [finding()] } : { task: [finding()], code: [], owed: [finding()] };
+      return result;
+    };
+    const launch = f.deps.launch;
+    f.deps.launch = async (...args) => { const result = await launch(...args); changed = true; return result; };
+    const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+    assert.equal(result.outcome, 'blocked');
+    assert.match(result.reason, mode === 'unreadable' ? /cannot refresh/ : /subject or eligibility changed/);
+    assert.deepEqual(f.calls, ['harness-adjudicate']);
+    assert.deepEqual(f.confirmations, []);
+  }
 });
 
 test('a weighing that is still running is waited for, never launched beside', async () => {
@@ -2140,9 +2282,9 @@ function unready({ stage = 'REFINING', reasons = MUCH_MISSING, runs = [], journa
   let patch = { gates: [{ into: 'READY', ok: false, reasons }], ...setting };
   const writes = [], launched = [];
   const read = f.deps.task, launch = f.deps.launch, resume = f.deps.resume;
-  f.deps.task = (project, args) => {
-    if (!['show', 'status', 'history'].includes(args[0])) writes.push(args);
-    const res = read(project, args);
+  f.deps.task = (project, args, opts) => {
+    if (!['show', 'status', 'history', 'findings'].includes(args[0])) writes.push(args);
+    const res = read(project, args, opts);
     if (args[0] === 'show') return { ...res, sections: SECTIONS };
     return args[0] === 'status' ? { ...res, ...patch } : res;
   };

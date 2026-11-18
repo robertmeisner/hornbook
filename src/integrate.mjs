@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { acquireHeavyCheckSync } from '../components/backlog/lib/heavy-checks.mjs';
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
-import { actorOf, archonJson, checksKey, fetchBranch, gone, taskScript, verifyRun } from './archon.mjs';
+import { actorOf, archonJson, checksKey, fetchBranch, gone, integrationFix, taskScript, verifyRun } from './archon.mjs';
 import { checkLimitSeconds } from './manifest.mjs';
 import { MANIFEST_NAMES, stateName, statePath, stateRel } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
@@ -27,7 +27,7 @@ export const REFUSALS = {
   'fast-forward': 'final', 'already-integrated': 'final', 'candidate-parents': 'final', 'candidate-tree': 'final', 'candidate-dirty': 'final',
   'candidate-changed': 'final', 'evidence-missing': 'final', 'checks-altered': 'final', 'check-failed': 'retry', 'release-changed': 'final',
   'task-changed': 'final', 'target-moved': 'final', 'range-differs': 'retry', permission: 'retry', 'lock-held': 'retry', 'push-failed': 'retry',
-  'bad-merge-suffix': 'final',
+  'bad-merge-suffix': 'final', 'protected-target': 'final',
   'ambiguous-update': 'hold', 'not-contained': 'hold', 'receipt-refused': 'hold', 'reconciled-already': 'final', 'no-reconcile-window': 'retry',
   'acceptance-blocked': 'retry', 'ledger-unreadable': 'retry', 'run-active': 'retry', 'digest-refused': 'final', 'already-finished': 'final', 'close-refused': 'final',
   closed: 'final',
@@ -157,6 +157,24 @@ export function mergeSuffix(project, commit) {
   return { ok: true, suffix: value };
 }
 
+// Whether the manifest at `commit` declares `branch` protected: a list of exact branch names in integration.protected,
+// read from the same commit as integration.allow, so a task branch cannot declare or undeclare it for itself. Absent or
+// empty means none; a missing or unparsable file yields none too, so an unreadable manifest adds no refusal. A listed
+// branch takes no push of finished work, so the reason names the pull-request route and the correction of task `id`.
+export function protectedTarget(project, commit, branch, id) {
+  const shown = manifestAt(project, commit);
+  if (!shown.ok) return { ok: true };
+  let list;
+  try { list = JSON.parse(shown.stdout)?.integration?.protected; } catch { return { ok: true }; }
+  if (list === undefined) return { ok: true };
+  if (!Array.isArray(list) || list.some((b) => typeof b !== 'string' || !b || /[*?[\]]/.test(b))) {
+    return { ok: false, reason: `integration.protected in ${shown.name} at origin's ${branch} is malformed: expected a list of exact branch names such as ["main"], with no * ? [ or ]` };
+  }
+  const plain = (b) => (b.startsWith('refs/heads/') ? b.slice(11) : b);
+  if (!list.some((b) => plain(b) === plain(branch))) return { ok: true };
+  return { ok: false, reason: `${branch} is declared protected by integration.protected in ${shown.name} at origin's ${branch}, so only a reviewed pull request changes it and a push of ${id}'s finished work would be refused after the paid steps. Integrate on another branch and land through a pull request: hb promote <task>... --to ${branch} (see "Landing on a protected branch" in docs/guide.md). ${integrationFix(id)}` };
+}
+
 // The task facts a launch pins and a finish requires unchanged.
 function facts(show) {
   const d = show.derived;
@@ -221,6 +239,8 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns, pr
     if (!Object.keys(checks).length) throw new Refusal('no-checks', `release ${release} configures no checks; the host has nothing to re-run before it updates ${meta.integration}`);
     const suffix = mergeSuffix(project, target);
     if (!suffix.ok) throw new Refusal('bad-merge-suffix', suffix.reason);
+    const guarded = protectedTarget(project, target, meta.integration, task);
+    if (!guarded.ok) throw new Refusal('protected-target', guarded.reason);
     if (preflight) return null;
     const launch = `${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
     const j = {

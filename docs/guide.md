@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s harness-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.173.
+Applies to builder 0.12.175.
 
 The Hornbook builder repository keeps its [logo](assets/logo.png), [hero](assets/hero.png), [social preview](assets/social-preview.png) and [image prompts](assets/prompts.md) under `docs/assets/`. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -873,7 +873,19 @@ It only records what already happened: it pushes, merges and opens no pull reque
 
 ### Landing on a protected branch
 
-A project whose `main` takes changes only by pull request integrates its tasks on another branch, such as `staging`, and then needs a pull request from that branch to `main`. The route, in order:
+A project whose `main` takes changes only by pull request integrates its tasks on another branch, such as `staging`, and then needs a pull request from that branch to `main`. Hornbook pushes finished work straight to a task's integration branch, so on a protected branch that push would be refused only after the paid work of preparing and building the task is done. The project therefore declares its protected branches, and hb refuses early.
+
+**The declaration.** `integration.protected` in `harness.json`, beside `integration.allow`:
+
+```json
+{ "integration": { "protected": ["main"] } }
+```
+
+It is a list of exact branch names (`main` or `refs/heads/main`; no `*`, `?`, `[` or `]`). Absent or empty means none. It is read at origin's tip of the task's integration branch, as `integration.allow` is, so a task branch cannot declare or undeclare a protection for itself. The declaration is the project's word: hb does not ask a hosting service whether a branch is protected, and this repository declares nothing.
+
+**The refusal.** A task whose `integration` is listed is refused before any paid step, by `hb run harness-groom --task <id>`, by `hb run harness-task --task <id> --as <claimant>` (both start no Archon process, and under `--preflight` print the refusal as an `unmet:` line) and at the launch of `harness-integrate`, which refuses with the code `protected-target` and writes no journal (`hb run harness-integrate --preflight` and `hb deliver` show it too). The message names the branch, `integration.protected`, the correction of the task's integration (`hb task scope-change <id> --reason <reason> --regrill`, then the steps of [Correcting a task's integration target](#correcting-a-tasks-integration-target)) and `hb promote <task>... --to <branch>`. A value that is not a list of exact branch names is refused with the same code and a message naming `integration.protected`. A project that declares nothing sees no change: no new refusal, no new fetch, and an unreachable origin or an unreadable manifest adds no refusal. `hb lane prep`, `hb lane land`, `hb task new` and `hb task set integration` do not check it; a lane's push failure stays as it is.
+
+The route, in order:
 
 1. **Integrate on the named branch.** Make `staging` the integration target of the tasks (their `integration` field; see "Where work goes: branches and releases"), so that every verify records `staging` as its integration branch.
 2. **Accept.** The owner accepts each task as usual; it is then DONE.

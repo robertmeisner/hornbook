@@ -56,7 +56,8 @@ describe('finished releases', () => {
     const base = git(project, 'rev-parse', 'HEAD');
     task(project, ['migrate', md, '--stage', 'DH-1=DONE', '--stage', 'DH-2=IMPLEMENTING', '--claim', `DH-1=claude:old,hb/task/DH-1,${base}`,
       '--claim', `DH-2=claude:old,hb/task/DH-2,${base}`, '--po', 'human:robert', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
-    assert.equal(task(project, ['who', '--json']).claims.length, 2);
+    assert.deepEqual(task(project, ['who', '--json']).claims.map((c) => c.task), ['DH-2']);
+    assert.ok(task(project, ['status', 'DH-1', '--json']).claim);
     assert.match(release(project, 'DH-1').stdout, /stays DONE/);
     assert.match(release(project, 'DH-2').stdout, /needs a new PO decision/);
     const s = status(project);

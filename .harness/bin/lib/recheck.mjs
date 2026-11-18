@@ -23,12 +23,18 @@ export function sources(proposal) {
   return [...files.values()].sort((a, b) => (a.receipt < b.receipt ? -1 : a.receipt > b.receipt ? 1 : 0));
 }
 
-// The material findings the reviewer has to answer: the latest disposition of each is accepted, and that
-// adjudication is newer than the latest recheck of the subject. The same finding id in two receipts is two findings.
+// The material findings the reviewer has to answer: the latest disposition of each is accepted, and no later recheck
+// has consumed it. A task recheck consumes every finding accepted before it; a code recheck consumes only the findings
+// it holds a coverage entry for, resolved or not, so one that records none leaves the finding listed (DH-884).
+// The same finding id in two receipts is two findings.
 export function selection(valid, subject) {
   const sources = valid.filter((r) => isSource(r, subject));
   const adjudications = valid.filter((r) => r.type === 'adjudication' && r.subject === subject);
-  const latestRecheck = last([...valid.filter((r) => r.type === 'recheck' && r.subject === subject)].sort(byOrder))?.order ?? null;
+  const rechecks = [...valid.filter((r) => r.type === 'recheck' && r.subject === subject)].sort(byOrder);
+  const latestRecheck = last(rechecks)?.order ?? null;
+  const consumed = (k, d) => (subject === 'task'
+    ? latestRecheck !== null && d.order <= latestRecheck
+    : rechecks.some((x) => x.order > d.order && (x.coverage ?? []).some((c) => `${c.receipt}#${c.finding}` === k)));
   const dispositions = new Map();
   for (const a of [...adjudications].sort(byOrder)) {
     for (const d of a.dispositions ?? []) dispositions.set(`${d.receipt}#${d.finding}`, { disposition: d.disposition, order: a.order, receipt: a.file, hash: a.hash });
@@ -43,7 +49,7 @@ export function selection(valid, subject) {
       if (seen.has(k)) continue;
       seen.add(k);
       const d = dispositions.get(k);
-      if (d?.disposition !== 'accepted' || (latestRecheck !== null && d.order <= latestRecheck)) continue;
+      if (d?.disposition !== 'accepted' || consumed(k, d)) continue;
       findings.push({ receipt: r.file, finding: f.id, hash: r.hash, severity: f.severity, text: f.text ?? '', head: r.head ?? null, taskVersion: r.taskVersion ?? null, disposition: { receipt: d.receipt, hash: d.hash } });
     }
   }

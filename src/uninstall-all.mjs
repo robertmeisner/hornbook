@@ -3,6 +3,7 @@
 // origin steps) its hb branches on origin, the local remote and the project's files and records. Origin is deleted from
 // only when it is exactly the folder hb init --local-remote derives for this project.
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { runsHolding } from './activation.mjs';
@@ -25,12 +26,48 @@ export const tail = (r) => {
 };
 // git's refusal is its first line; the lines after it advise --force, which hb never uses.
 const refusal = (r) => ((r.stderr || r.stdout).trim().split('\n')[0] || `exited ${r.status}`).replace(/^fatal: /, '').replace(/;$/, '');
+
+// Hold Git's ref lock while checking the type: an OID alone also matches a symbolic ref's target.
+const DELETE_DIRECT = `
+const { spawn, spawnSync } = require('node:child_process');
+const readline = require('node:readline');
+const [project, ref, sha] = process.argv.slice(1);
+const child = spawn('git', ['update-ref', '--stdin'], { cwd: project, windowsHide: true });
+let error = '', reason = '', checked = false;
+child.stderr.setEncoding('utf8');
+child.stderr.on('data', (s) => { error += s; });
+child.stdin.on('error', (e) => { reason ||= e.message; });
+child.on('error', (e) => { reason ||= e.message; });
+readline.createInterface({ input: child.stdout }).on('line', (line) => {
+  if (line !== 'prepare: ok' || checked) return;
+  checked = true;
+  // Keep trace output out of stderr so a real ref-read error still aborts the transaction.
+  const env = { ...process.env, GIT_TRACE2: '0', GIT_TRACE2_EVENT: '0', GIT_TRACE2_PERF: '0' };
+  for (const key of Object.keys(env)) if (key.startsWith('GIT_TRACE')) env[key] = '0';
+  const r = spawnSync('git', ['symbolic-ref', '-q', '--no-recurse', ref], { cwd: project, env, encoding: 'utf8', windowsHide: true });
+  if (r.status === 0) reason = 'symbolic ref; not removed';
+  else if (r.status !== 1 || r.stderr) reason = 'cannot read ref: ' + (r.error?.message || r.stderr?.trim() || 'git failed');
+  child.stdin.end(reason ? 'abort\\n' : 'commit\\n');
+});
+child.on('close', (status) => {
+  console.log(JSON.stringify({ ok: status === 0 && checked && !reason, reason: reason || error.trim() || 'git did not prepare the deletion' }));
+});
+child.stdin.write('start\\noption no-deref\\ndelete ' + ref + ' ' + sha + '\\nprepare\\n');
+`;
+const deleteDirect = (project, name, sha) => {
+  const r = spawnSync(process.execPath, ['--input-type=commonjs', '-e', DELETE_DIRECT, project, `refs/heads/${name}`, sha], { encoding: 'utf8', windowsHide: true });
+  if (r.status !== 0) return { ok: false, reason: r.error?.message || (r.stderr || '').trim() || `exited ${r.status}` };
+  try { return JSON.parse(r.stdout); } catch { return { ok: false, reason: 'could not read Git transaction result' }; }
+};
 // Whether a ref that outlives the uninstall reaches sha: a tag, a local branch that is not in doomed (the local hb/ branches
 // --yes deletes before the origin steps), or a remote-tracking ref of a remote other than origin (`git remote remove origin`
 // deletes origin's). An unreferenced commit, refs/hb/integrate/*, refs/stash, a commit the repository lacks and any git error are lacked.
 const holds = (project, sha, doomed) => {
-  const r = git(project, 'for-each-ref', '--contains', sha, '--format=%(refname)', 'refs/heads', 'refs/tags', 'refs/remotes');
-  return r.ok && r.stdout.split('\n').some((ref) => ref.startsWith('refs/tags/') || (ref.startsWith('refs/heads/') ? !doomed.has(ref.slice('refs/heads/'.length)) : ref.startsWith('refs/remotes/') && !ref.startsWith('refs/remotes/origin/')));
+  const r = git(project, 'for-each-ref', '--contains', sha, '--format=%(refname)%09%(symref)', 'refs/heads', 'refs/tags', 'refs/remotes');
+  return r.ok && r.stdout.split('\n').some((line) => {
+    const [ref, symref] = line.split('\t');
+    return !symref && (ref.startsWith('refs/tags/') || (ref.startsWith('refs/heads/') ? !doomed.has(ref.slice('refs/heads/'.length)) : ref.startsWith('refs/remotes/') && !ref.startsWith('refs/remotes/origin/')));
+  });
 };
 // The local hb/ branches the plan deletes (those with no keep reason); the plan and the re-read before each origin step both use this set.
 const doomedBranches = ({ localBranches = [] }) => new Set(localBranches.filter((b) => !b.keep).map((b) => b.name));
@@ -93,9 +130,9 @@ function localPlan(project) {
   });
   const removed = new Set(items.filter((w) => !w.keep).map((w) => w.path));
   const held = new Map(all.filter((w) => w.branch && !removed.has(w.path)).map((w) => [w.branch, w.path]));
-  const heads = git(project, 'for-each-ref', '--format=%(refname:strip=2)%09%(objectname)', 'refs/heads/hb');
+  const heads = git(project, 'for-each-ref', '--format=%(refname:strip=2)%09%(objectname)%09%(symref)', 'refs/heads/hb/');
   if (!heads.ok) throw new Error(`cannot read the local hb/ branches: ${tail(heads)}; nothing was changed`);
-  const branches = heads.stdout.split('\n').filter(Boolean).map((l) => l.split('\t')).map(([name, sha]) => ({ name, sha, unique: unique(project, sha, name), keep: keepBranch(name, held) }));
+  const branches = heads.stdout.split('\n').filter(Boolean).map((l) => l.split('\t')).map(([name, sha, symref]) => ({ name, sha, unique: unique(project, sha, name), keep: keepBranch(name, held, symref) }));
   const listed = new Set(all.slice(1).map((w) => real(w.path)));
   const gone = new Set(items.filter((w) => !w.keep).map((w) => real(w.path)));
   const workspaces = workspaceFolders(project).map((dir) => {
@@ -104,8 +141,8 @@ function localPlan(project) {
   });
   return { worktrees: items, localBranches: branches, workspaces, listed: listedProjects(project).length };
 }
-// Why a local hb/ branch stays, or null: a worktree that stays has it checked out, or it is the backlog's ledger branch.
-const keepBranch = (name, held) => (held.has(name) ? `checked out in ${held.get(name)}` : name === 'hb/backlog' ? 'it holds the task ledger the backlog/ worktree uses' : null);
+// Symbolic refs stay even if a worktree list reports their resolved target instead of the alias.
+const keepBranch = (name, held, symref) => (symref ? 'symbolic ref; not removed' : held.has(name) ? `checked out in ${held.get(name)}` : name === 'hb/backlog' ? 'it holds the task ledger the backlog/ worktree uses' : null);
 
 // What plan() reads from origin, and what apply() reads again before each origin step: the URL, whether origin is this
 // project's own local remote, its folder, its hb/ branches and why the folder stays. doomed: the local hb/ branches the plan
@@ -167,7 +204,7 @@ function formatLocal({ worktrees: wts = [], localBranches = [], workspaces = [],
     ...(wts.length ? [`run worktrees of this repository under Archon's workspaces folder (git worktree remove, never forced):`,
       ...wts.map((w) => `  ${w.path} on ${w.branch ?? 'no branch'}, ${w.size}, ${w.changes ? 'uncommitted changes' : 'no uncommitted changes'}, ${commits(w.unique)}${kept(w)}`)] : ['run worktrees of this repository under Archon\'s workspaces folder: none']),
     ...(localBranches.length ? ['local hb/ branches:', ...localBranches.map((b) => `  ${b.name} ${b.sha.slice(0, 8)}, ${commits(b.unique)}${kept(b)}`)] : ['local hb/ branches: none']),
-    ...(workspaces.length ? workspaces.map((w) => `Archon workspace folder: ${w.dir}, ${w.size}; ${w.stays ? `--yes keeps it: ${w.stays}` : '--yes removes it with its artifacts, logs and state'}`)
+    ...(workspaces.length ? workspaces.map((w) => `Archon workspace folder: ${w.dir}, ${w.size}; ${w.stays ? `--yes skips workspace removal: ${w.stays}; the records sweep can still delete it if nested inside the project state folder` : '--yes removes it with its artifacts, logs and state'}`)
       : [`Archon workspace folder: none; no folder under ${path.join(archonHome(), 'workspaces')} links to this project, so no folder is removed`]),
     ...(listed ? [`hb's list of projects ${projectsFile()} holds this project; --yes drops its entry last`] : []),
     '--yes first checks that no run of this project is running or paused, and refuses before it removes anything while one is',
@@ -274,14 +311,14 @@ export function apply(project, p, { print = () => {}, list, recheck = readOrigin
       } });
   }
   if (localBranches.length) {
-    // The worktrees may have changed, so a branch is checked again against the list as it is when this step runs.
-    const now = () => localBranches.map((b) => ({ ...b, keep: keepBranch(b.name, new Map(worktrees(project).filter((w) => w.branch).map((w) => [w.branch, w.path]))) }));
-    local.push({ name: 'delete the local hb/ branches', skip: () => (now().some((b) => !b.keep) ? null : 'every listed branch is kept'),
+    local.push({ name: 'delete the local hb/ branches', skip: null,
       run() {
-        return now().map((b) => {
-          if (b.keep) return `kept branch ${b.name}: ${b.keep}`;
-          const r = git(project, 'update-ref', '-d', `refs/heads/${b.name}`, b.sha);
-          return r.ok ? `deleted local branch ${b.name}` : `kept branch ${b.name}: ${tail(r)}`;
+        const held = new Map(worktrees(project).filter((w) => w.branch).map((w) => [w.branch, w.path]));
+        return localBranches.map((b) => {
+          const keep = b.keep === 'symbolic ref; not removed' ? b.keep : keepBranch(b.name, held);
+          if (keep) return `kept branch ${b.name}: ${keep}`;
+          const r = deleteDirect(project, b.name, b.sha);
+          return r.ok ? `deleted local branch ${b.name}` : `kept branch ${b.name}: ${r.reason}`;
         });
       } });
   }
@@ -289,10 +326,10 @@ export function apply(project, p, { print = () => {}, list, recheck = readOrigin
     // What is left under worktrees/ is read when this step runs, after the worktrees are gone; a workspace is removed only
     // while its source link still resolves to this project.
     const found = () => workspaceFolders(project).map((dir) => ({ dir, left: leftOver(path.join(dir, 'worktrees'), new Set(worktrees(project).slice(1).map((w) => real(w.path)))) }));
-    local.push({ name: "remove the project's Archon workspace folder", skip: () => { const f = found(); return f.some((w) => !w.left) ? null : f.length ? `${stays(f[0].left)}, so the workspace folder stays` : 'no workspace folder links to this project'; },
+    local.push({ name: "remove the project's Archon workspace folder", skip: () => { const f = found(); return f.some((w) => !w.left) ? null : f.length ? `${stays(f[0].left)}; the records sweep can still delete the workspace if nested inside the project state folder` : 'no workspace folder links to this project'; },
       run() {
         return found().map(({ dir, left }) => {
-          if (left) return `kept ${dir}: ${stays(left)}`;
+          if (left) return `skipped workspace removal for ${dir}: ${stays(left)}; the records sweep can still delete it if nested inside the project state folder`;
           fs.rmSync(dir, { recursive: true, force: true });
           if (exists(dir)) throw new Error(`${dir} is still present after removal`);
           return `deleted ${dir}`;

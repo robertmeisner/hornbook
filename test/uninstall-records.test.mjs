@@ -132,14 +132,26 @@ test('the command names the option, keeps the records and refuses --remove-recor
   assert.equal(fs.existsSync(statePath(p)), false);
 });
 
-// Criterion 5: the usage text and the two documents each say what stays, where, that hb deletes none of it itself, and name the option.
-test('the usage line, the guide and the readme reference say what a default uninstall keeps', () => {
+test('uninstall documentation distinguishes kept records, record removal and workspace removal', () => {
   const help = spawnSync(process.execPath, [path.join(repoRoot, 'bin/hb.mjs'), 'uninstall', '--help'], { encoding: 'utf8', windowsHide: true }).stdout;
   const guide = fs.readFileSync(path.join(repoRoot, 'docs/guide.md'), 'utf8');
   const reference = fs.readFileSync(path.join(repoRoot, 'docs/readme-reference.md'), 'utf8');
+  const readme = fs.readFileSync(path.join(repoRoot, 'README.md'), 'utf8');
   const removing = guide.slice(guide.indexOf('### Removing it'), guide.indexOf('## Making it yours'));
-  assert.ok(removing.length > 100);
-  for (const [name, text] of [['usage', help], ['guide', removing], ['reference', reference.slice(reference.indexOf('`hb uninstall` removes'))]]) {
-    for (const part of [/--remove-records/, /\.harness\//, /runs\.jsonl/, /last-run\*\.log/, /releases\//, /build\//, /replaced\//, /no run log or Archon artifact/, /no run\s+used/, /hb apply/]) assert.match(text, part, `${name} says ${part}`);
+  const uninstall = reference.slice(reference.indexOf('`hb uninstall` removes'), reference.indexOf('`hb doctor` also reports'));
+  assert.ok(removing.length > 100 && uninstall.length > 100);
+  for (const [name, text] of [['usage', help], ['guide', removing], ['reference', uninstall]]) {
+    for (const part of [/--remove-records/, /\.hornbook\//, /\.harness\//, /runs\.jsonl/, /last-run\*\.log/, /releases\//, /build\//, /replaced\//, /no run\s+used/, /hb apply/, /hb clean/, /workspace outside (?:that|the) state folder/, /artifacts, logs/]) assert.match(text, part, `${name} says ${part}`);
+    assert.doesNotMatch(text, /hb itself deletes no run log or Archon artifact/);
   }
+  for (const [name, text] of [['guide', removing], ['reference', uninstall]]) {
+    assert.match(text, /under (?:its |the )`worktrees\/`/i, `${name} describes the scan boundary`);
+    assert.match(text, /(?:sibling |outside `worktrees\/`)[^\n]*artifacts[^\n]*logs[^\n]*(?:do not|does not) (?:keep|protect)/i, `${name} does not count sibling records as worktrees`);
+    assert.match(text, /`worktrees\/` scan protects only against the separate workspace-removal step/i, `${name} limits the scan's protection`);
+    assert.match(text, /records sweep can still delete a workspace nested inside `\.hornbook\/` or legacy `\.harness\/`[^\n]*kept worktree/i, `${name} warns about nested workspaces`);
+  }
+  assert.match(help, /records sweep can\s+still delete a workspace nested inside the state folder[^\n]*kept worktree/i);
+  assert.match(removing, /shared remote[^\n]*not[^\n]*workspace/i);
+  assert.doesNotMatch(removing, /removes only the project's own files and records/);
+  for (const part of [/hb clean/, /--remove-records/, /\.hornbook\//, /\.harness\//, /workspace outside (?:that|the) state folder/, /--all --yes/, /project-local run records[^\n]*workspace is kept/, /workspace[^\n]*artifacts and logs/, /records sweep[^\n]*workspace nested inside the state folder[^\n]*kept worktree/i]) assert.match(readme, part);
 });

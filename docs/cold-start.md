@@ -42,7 +42,7 @@ hb run harness-task --task DH-1 --as codex:w1
 hb run --wait <the run id it printed> --as codex:w1
 ```
 
-As claude:coord instead, the last three are `hb task claim DH-1 --as claude:coord` and `hb deliver DH-1 --as claude:coord --admission "<the instruction you follow and your capacity decision>"`.
+As claude:coord instead, the last three are `hb task claim DH-1 --as claude:coord` and `hb deliver DH-1 --as claude:coord`. Admission defaults to auto below `parallel.max`; an authorized owner can require a typed declaration with `hb task set admission declared --channel "<why>" --as <owner>`.
 
 ## Situation 2: a builder whose check fails
 

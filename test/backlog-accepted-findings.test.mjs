@@ -654,6 +654,10 @@ test('a dropped lane candidate keeps its accepted finding owed until a descendan
     assert.deepEqual(state.open.owed.map((f) => `${f.receipt}#${f.finding}`), [`${source}#F1`]);
     assert.equal(state.repairs.find((r) => r.finding === 'F1').repair, null);
   }
+  const ledgerBeforeQuery = git(project, 'rev-parse', 'origin/hb/backlog');
+  assert.equal(task(project, ['path-ownership', 'DH-1', 'repair.txt', '--json'], { cli: true }).paths[0].status, 'clear');
+  assert.equal(task(project, ['path-ownership', 'DH-1', 'repair.txt'], { cli: true }), 'repair.txt: clear\n');
+  assert.equal(git(project, 'rev-parse', 'origin/hb/backlog'), ledgerBeforeQuery);
   // A new candidate containing the reviewed head lists it as well.
   const second = laneCandidate(project, 'second candidate');
   const listed = check(second);

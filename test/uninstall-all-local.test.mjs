@@ -12,6 +12,7 @@ import { runsHolding } from '../src/activation.mjs';
 import { projectsFile } from '../src/changes.mjs';
 import { initProject, localRemotePath } from '../src/edit.mjs';
 import { statePath } from '../src/names.mjs';
+import { apply, plan } from '../src/uninstall-all.mjs';
 import { hashFile, storeDir, walk, writeFile, writeJson } from '../src/util.mjs';
 import { task } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -124,6 +125,203 @@ const runs = (f, list) => writeFile(path.join(f.root, 'runs.json'), JSON.stringi
 // What the command could change: the project folder (not .git, read through git instead), its branches and worktree list, the remote, the Archon home.
 const state = (f) => [snap(f.p, new Set(['.git'])), refs(f.p), trees(f.p), refs(f.bare), snap(ARCHON_HOME), fs.existsSync(f.p)];
 
+// Git cannot have both hb and hb/... refs, so this project is separate from the main fixture.
+function exactHbFixture() {
+  const root = folder('exact-hb');
+  const p = path.join(root, 'proj');
+  repo(p);
+  git(p, 'branch', 'hb', 'main');
+  const sha = git(p, 'rev-parse', 'refs/heads/hb');
+  writeJson(statePath(p, 'active.json'), { release: 'test' });
+  writeJson(statePath(p, 'releases/test/release.json'), { id: 'test', tools: { archon: { version: 'test', bin: { [`${process.platform}-${process.arch}`]: EXE } } } });
+  writeJson(path.join(root, 'runs.json'), { runs: [], total: 0, scopeFallback: false });
+  writeJson(path.join(root, 'projects.json'), { projects: [] });
+  return { root, p, sha };
+}
+
+test('plan succeeds without listing an exact hb branch as a local hb/ branch', () => {
+  const f = exactHbFixture();
+  const r = hb(f);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(clean(r.stdout), /^local hb\/ branches: none$/m);
+  assert.equal(git(f.p, 'rev-parse', 'refs/heads/hb'), f.sha);
+});
+
+test('--all --yes succeeds and leaves an exact hb branch at its original commit', () => {
+  const f = exactHbFixture();
+  const r = hb(f, { yes: true });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.doesNotMatch(clean(r.stdout), /^deleted local branch hb$/m);
+  assert.equal(git(f.p, 'rev-parse', 'refs/heads/hb'), f.sha);
+});
+
+test('--all --yes never deletes the outside target of a symbolic hb/ branch', () => {
+  const root = folder('symbolic-hb');
+  const p = path.join(root, 'proj');
+  repo(p);
+  git(p, 'branch', 'feature', 'main');
+  const sha = git(p, 'rev-parse', 'refs/heads/feature');
+  git(p, 'symbolic-ref', 'refs/heads/hb/alias', 'refs/heads/feature');
+  const f = { root, p };
+  const preview = hb(f);
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.match(clean(preview.stdout), /^  hb\/alias [0-9a-f]{8}, .*; kept: symbolic ref; not removed$/m);
+  const result = hb(f, { yes: true });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.equal(git(p, 'rev-parse', '--verify', 'refs/heads/feature'), sha, 'the outside branch stays at its original commit');
+  assert.match(clean(result.stdout), /^kept branch hb\/alias: symbolic ref; not removed$/m);
+  assert.equal(git(p, 'symbolic-ref', 'refs/heads/hb/alias'), 'refs/heads/feature');
+
+  git(p, 'branch', 'hb/old', 'main');
+  const first = plan(p);
+  git(p, 'commit', '-q', '--allow-empty', '-m', 'new commit');
+  const moved = git(p, 'rev-parse', 'HEAD');
+  git(p, 'update-ref', 'refs/heads/hb/old', moved);
+  git(p, 'update-ref', 'refs/heads/feature', moved);
+  const lines = [];
+  assert.equal(apply(p, first, { print: (line) => lines.push(line) }).failed, null);
+  assert.equal(git(p, 'rev-parse', '--verify', 'refs/heads/hb/old'), moved);
+  assert.equal(git(p, 'rev-parse', '--verify', 'refs/heads/feature'), moved);
+  assert.equal(git(p, 'symbolic-ref', 'refs/heads/hb/alias'), 'refs/heads/feature');
+  assert.match(lines.join('\n'), /^kept branch hb\/old:/m);
+  assert.match(lines.join('\n'), /^kept branch hb\/alias:/m);
+});
+
+test('a surviving worktree on a symbolic hb/ ref keeps its HEAD and target', () => {
+  const root = folder('checked-out-symbolic-hb');
+  const p = path.join(root, 'proj');
+  const wt = path.join(root, 'worktree');
+  repo(p);
+  git(p, 'branch', 'feature', 'main');
+  const sha = git(p, 'rev-parse', 'refs/heads/feature');
+  git(p, 'symbolic-ref', 'refs/heads/hb/alias', 'refs/heads/feature');
+  git(p, 'worktree', 'add', '-q', '--detach', wt, 'feature');
+  git(wt, 'symbolic-ref', 'HEAD', 'refs/heads/hb/alias');
+  assert.equal(git(wt, 'symbolic-ref', '--no-recurse', 'HEAD'), 'refs/heads/hb/alias');
+  const f = { root, p };
+  const preview = hb(f);
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.match(clean(preview.stdout), /^  hb\/alias [0-9a-f]{8}, .*; kept: symbolic ref; not removed$/m);
+  const result = hb(f, { yes: true });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.match(clean(result.stdout), /^kept branch hb\/alias: symbolic ref; not removed$/m);
+  assert.equal(git(wt, 'rev-parse', '--verify', 'HEAD'), sha);
+  assert.equal(git(p, 'symbolic-ref', 'refs/heads/hb/alias'), 'refs/heads/feature');
+  assert.equal(git(p, 'rev-parse', '--verify', 'refs/heads/feature'), sha);
+});
+
+test('a direct branch changed to a symbolic ref after planning is kept', () => {
+  const root = folder('changed-symbolic-hb');
+  const p = path.join(root, 'proj');
+  repo(p);
+  git(p, 'branch', 'feature', 'main');
+  git(p, 'branch', 'hb/alias', 'main');
+  const first = plan(p);
+  const sha = git(p, 'rev-parse', 'refs/heads/feature');
+  git(p, 'symbolic-ref', 'refs/heads/hb/alias', 'refs/heads/feature');
+  const lines = [];
+  assert.equal(apply(p, first, { print: (line) => lines.push(line) }).failed, null);
+  assert.match(lines.join('\n'), /^kept branch hb\/alias: symbolic ref; not removed$/m);
+  assert.equal(git(p, 'symbolic-ref', 'refs/heads/hb/alias'), 'refs/heads/feature');
+  assert.equal(git(p, 'rev-parse', '--verify', 'refs/heads/feature'), sha);
+});
+
+test('--all --yes deletes direct hb/ branches with Git tracing enabled', () => {
+  const root = folder('traced-hb');
+  const p = path.join(root, 'proj');
+  repo(p);
+  git(p, 'branch', 'hb/direct', 'main');
+  git(p, 'branch', 'feature', 'main');
+  git(p, 'symbolic-ref', 'refs/heads/hb/alias', 'refs/heads/feature');
+  const sha = git(p, 'rev-parse', 'refs/heads/feature');
+  writeJson(statePath(p, 'active.json'), { release: 'test' });
+  writeJson(statePath(p, 'releases/test/release.json'), { id: 'test', tools: { archon: { version: 'test', bin: { [`${process.platform}-${process.arch}`]: EXE } } } });
+  writeJson(path.join(root, 'runs.json'), { runs: [], total: 0, scopeFallback: false });
+  writeJson(path.join(root, 'projects.json'), { projects: [] });
+  const result = hb({ root, p }, { yes: true, env: { GIT_TRACE: '1', GIT_TRACE_SETUP: '1', GIT_TRACE2: '1' } });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.match(clean(result.stdout), /^deleted local branch hb\/direct$/m);
+  assert.match(clean(result.stdout), /^kept branch hb\/alias: symbolic ref; not removed$/m);
+  assert.deepEqual(branches(p), ['feature', 'hb/alias', 'main']);
+  assert.equal(git(p, 'symbolic-ref', 'refs/heads/hb/alias'), 'refs/heads/feature');
+  assert.equal(git(p, 'rev-parse', 'refs/heads/feature'), sha);
+});
+
+for (const mode of ['before-lock', 'while-locked', 'read-error']) test(`symbolic-ref ${mode} cannot break branch deletion safety`, () => {
+  const root = folder('racing-symbolic-hb');
+  const p = path.join(root, 'proj');
+  repo(p);
+  git(p, 'branch', 'feature', 'main');
+  git(p, 'branch', 'hb/alias', 'main');
+  const sha = git(p, 'rev-parse', 'refs/heads/feature');
+  const name = process.platform === 'win32' ? 'git.exe' : 'git';
+  const realGit = process.env.PATH.split(path.delimiter).map((d) => path.join(d, name)).find((f) => fs.existsSync(f));
+  assert.ok(realGit, 'git is on PATH');
+  const bin = path.join(root, 'bin');
+  fs.mkdirSync(bin);
+  try { fs.linkSync(process.execPath, path.join(bin, name)); } catch { fs.copyFileSync(process.execPath, path.join(bin, name)); }
+  const shim = path.join(root, 'git-shim.cjs');
+  writeFile(shim, `const path = require('node:path'), fs = require('node:fs'), cp = require('node:child_process');
+if (path.basename(process.execPath).toLowerCase() === ${JSON.stringify(name)}) {
+  const args = [path.basename(process.argv[1]), ...process.argv.slice(2)], real = process.env.REAL_GIT;
+  if (!fs.existsSync(process.env.RACE_MARKER) && (process.env.RACE_MODE === 'before-lock' ? args[0] === 'update-ref' : args[0] === 'symbolic-ref' && args[1] === '-q')) {
+    if (process.env.RACE_MODE === 'read-error') {
+      fs.writeFileSync(process.env.RACE_MARKER, 'read-error');
+      process.stderr.write('fatal: cannot read ref\\n');
+      process.exit(1);
+    }
+    const race = cp.spawnSync(real, ['symbolic-ref', 'refs/heads/hb/alias', 'refs/heads/feature'], { encoding: 'utf8', windowsHide: true });
+    fs.writeFileSync(process.env.RACE_MARKER, String(race.status));
+  }
+  const child = cp.spawnSync(real, args, { stdio: 'inherit', windowsHide: true });
+  process.exit(child.status ?? 1);
+}
+`);
+  const marker = path.join(root, 'raced');
+  const result = hb({ root, p }, { yes: true, env: {
+    PATH: `${bin}${path.delimiter}${process.env.PATH}`, REAL_GIT: realGit, RACE_MARKER: marker, RACE_MODE: mode, GIT_TRACE: '1',
+    NODE_OPTIONS: `--require="${SHIM.replaceAll('\\', '/')}" --require="${shim.replaceAll('\\', '/')}"`,
+  } });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.equal(fs.existsSync(marker), true, 'the concurrent rewrite was attempted');
+  if (mode === 'before-lock') {
+    assert.equal(fs.readFileSync(marker, 'utf8'), '0');
+    assert.match(clean(result.stdout), /^kept branch hb\/alias: symbolic ref; not removed$/m);
+    assert.equal(git(p, 'symbolic-ref', 'refs/heads/hb/alias'), 'refs/heads/feature');
+  } else if (mode === 'while-locked') {
+    assert.notEqual(fs.readFileSync(marker, 'utf8'), '0', 'Git refuses the rewrite while the deletion holds the ref lock');
+    assert.match(clean(result.stdout), /^deleted local branch hb\/alias$/m);
+  } else {
+    assert.equal(fs.readFileSync(marker, 'utf8'), 'read-error');
+    assert.match(clean(result.stdout), /^kept branch hb\/alias: cannot read ref: fatal: cannot read ref$/m);
+    assert.equal(git(p, 'rev-parse', 'refs/heads/hb/alias'), sha);
+  }
+  assert.equal(git(p, 'rev-parse', 'refs/heads/feature'), sha);
+});
+
+test('an alias to origin tracking does not make an otherwise unheld remote tip safe to delete', () => {
+  const root = folder('origin-symbolic-hb');
+  const p = path.join(root, 'proj');
+  repo(p);
+  const bare = initProject(p, { localRemote: true, probe: () => ({}) }).remote;
+  git(p, 'checkout', '-qb', 'feature');
+  git(p, 'commit', '-q', '--allow-empty', '-m', 'remote-only commit');
+  const sha = git(p, 'rev-parse', 'HEAD');
+  git(p, 'push', '-q', 'origin', 'feature');
+  git(p, 'checkout', '-q', 'main');
+  git(p, 'branch', '-D', 'feature');
+  git(p, 'symbolic-ref', 'refs/heads/hb/alias', 'refs/remotes/origin/feature');
+  const first = plan(p);
+  assert.match(first.stay, /feature outside hb\//);
+  assert.equal(first.localBranches.find((b) => b.name === 'hb/alias').keep, 'symbolic ref; not removed');
+  const lines = [];
+  assert.equal(apply(p, first, { print: (line) => lines.push(line) }).failed, null);
+  assert.equal(fs.existsSync(bare), true);
+  assert.equal(git(bare, 'rev-parse', 'refs/heads/feature'), sha);
+  assert.equal(git(p, 'symbolic-ref', 'refs/heads/hb/alias'), 'refs/remotes/origin/feature');
+  assert.equal(git(p, 'rev-parse', 'refs/heads/hb/alias'), sha);
+});
+
 // Criterion 1.
 test('plan lists each run worktree and local hb/ branch with size, uncommitted changes and commits no other branch holds, and the workspace folder with its size, and changes nothing', () => {
   const f = fixture();
@@ -141,7 +339,7 @@ test('plan lists each run worktree and local hb/ branch with size, uncommitted c
   assert.match(out, /^  hb\/task\/DH-1 [0-9a-f]{8}, 0 commits no other branch holds$/m);
   assert.match(out, /^  hb\/backlog [0-9a-f]{8}, 0 commits no other branch holds; kept: /m);
   assert.doesNotMatch(out, /feature\/x/, 'a branch outside hb/ is not listed');
-  assert.match(out, new RegExp(`^Archon workspace folder: ${esc(f.ws)}, \\d+(\\.\\d)? (KB|MB); --yes keeps it: the worktree ${esc(f.wt.W2)} is kept$`, 'm'));
+  assert.match(out, new RegExp(`^Archon workspace folder: ${esc(f.ws)}, \\d+(\\.\\d)? (KB|MB); --yes skips workspace removal: the worktree ${esc(f.wt.W2)} is kept; the records sweep can still delete it if nested inside the project state folder$`, 'm'));
   assert.doesNotMatch(out, new RegExp(esc(f.ows)), 'the other workspace is not listed');
   assert.match(out, /^--yes first checks that no run of this project is running or paused/m);
   // projects.json is not part of the snapshot: the command records the project in it as every command does.
@@ -236,7 +434,7 @@ test('a worktree with uncommitted changes keeps itself, its branch and the works
   assert.match(out, new RegExp(`^kept worktree ${esc(f.wt.W2)}: has uncommitted changes$`, 'm'));
   assert.match(out, /^kept branch hb\/harness-task-1002: checked out in .*proj-w2$/m);
   assert.deepEqual(branches(f.p), ['feature/x', 'hb/backlog', 'hb/harness-task-1002', 'main']);
-  assert.match(out, new RegExp(`^skipped remove the project's Archon workspace folder: the worktree ${esc(f.wt.W2)} is kept, so the workspace folder stays$`, 'm'));
+  assert.match(out, new RegExp(`^skipped remove the project's Archon workspace folder: the worktree ${esc(f.wt.W2)} is kept; the records sweep can still delete the workspace if nested inside the project state folder$`, 'm'));
   assert.equal(fs.existsSync(path.join(f.ws, 'artifacts/runs/x/plan.md')), true, 'its artifacts stay');
   assert.equal(fs.existsSync(f.bare), false, 'the later steps ran');
 });
@@ -246,12 +444,21 @@ test('an entry under worktrees/ this repository does not list keeps the workspac
   const stray = path.join(f.ws, 'worktrees/stray');
   writeFile(path.join(stray, 'notes.txt'), 'mine\n');
   const planned = clean(hb(f).stdout);
-  assert.match(planned, new RegExp(`^Archon workspace folder: ${esc(f.ws)}, .*; --yes keeps it: ${esc(stray)} is not a worktree this repository lists$`, 'm'));
+  assert.match(planned, new RegExp(`^Archon workspace folder: ${esc(f.ws)}, .*; --yes skips workspace removal: ${esc(stray)} is not a worktree this repository lists; the records sweep can still delete it if nested inside the project state folder$`, 'm'));
   const r = hb(f, { yes: true });
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(Object.values(f.wt).map((w) => fs.existsSync(w)), [false, false, false]);
-  assert.match(clean(r.stdout), new RegExp(`^skipped remove the project's Archon workspace folder: ${esc(stray)} is not a worktree this repository lists, so the workspace folder stays$`, 'm'));
+  assert.match(clean(r.stdout), new RegExp(`^skipped remove the project's Archon workspace folder: ${esc(stray)} is not a worktree this repository lists; the records sweep can still delete the workspace if nested inside the project state folder$`, 'm'));
   assert.equal(fs.readFileSync(path.join(stray, 'notes.txt'), 'utf8'), 'mine\n');
+
+  const mixed = fixture();
+  const extra = path.join(ARCHON_HOME, 'workspaces/acme', `extra${n}`);
+  link(mixed.p, path.join(extra, 'source'));
+  writeFile(path.join(mixed.wt.W2, 'new.txt'), 'untracked\n');
+  const applied = hb(mixed, { yes: true });
+  assert.equal(applied.status, 0, applied.stderr);
+  assert.match(clean(applied.stdout), new RegExp(`^skipped workspace removal for ${esc(mixed.ws)}: the worktree ${esc(mixed.wt.W2)} is kept; the records sweep can still delete it if nested inside the project state folder$`, 'm'));
+  assert.equal(fs.existsSync(extra), false, 'the eligible workspace is removed');
 });
 
 test('with no workspace folder linking to the project the plan says so and removes no folder, though the worktrees it lists go', () => {

@@ -14,7 +14,7 @@ import { BRANCH, RECOVERY, assertCheckoutFree, casWrite, checkLastSeen, checkout
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { GRILLS, childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
-import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, STAGE, activeClaim, approves, asker, buildModel, countedReceipts, delegated, delegationHolds, effectiveRoles, handoverAuthority, holdsRole, roleHolder, deriveTask, directGaps, ended, guardInput, makeActor, matchesResponsibility, ownerOf, ownerWide, rejectsAll, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
+import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, delegated, delegationHolds, effectiveRoles, handoverAuthority, holdsRole, roleHolder, deriveTask, directGaps, ended, guardInput, makeActor, matchesResponsibility, ownerOf, ownerWide, rejectsAll, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines } from './lib/next-step.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from './lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from './lib/recheck.mjs';
@@ -926,13 +926,13 @@ export function briefOf(model) {
   const runs = rows.filter(({ r }) => r.run !== undefined)
     .map(({ task, r }) => ({ run: r.run, task: r.task ?? task, type: r.type, verdict: r.verdict ?? null, head: r.head ?? null }));
 
+  const admission = admissionSetting(model);
   const stagesShown = [...Object.entries(stages).filter(([, n]) => n > 0).map(([s, n]) => `${s} ${n}`), ...(closed ? [`${CLOSED} ${closed}`] : [])];
   const planCount = new Set([...plan.claim, ...plan.parallel, ...plan.refine]).size;
   const planText = `claim ${ids(plan.claim)}; parallel ${ids(plan.parallel)}; refine ${ids(plan.refine)}`;
   const shortLine = (part, entries, count = entries.length) => `${part}: ${count}${count ? ` — ${entries.slice(0, 3).join('; ')}` : ''}`;
   const text = [
-    'backlog', `  ledger ${String(model.commit).slice(0, 12)}`,
-    `  pumpConfirm: ${model.pumpConfirm === true} (${model.pumpConfirmSource ?? 'invalid'})${model.pumpConfirmSource === 'invalid' ? `: ${model.errors.filter((e) => e.startsWith('hb.json')).join('; ')}` : ''}`,
+    'backlog', `  ledger ${String(model.commit).slice(0, 12)}`, `  admission: ${admission.value} (${admission.source})`,
     'stages', ...(stagesShown.length ? stagesShown.map((s) => `  ${s}`) : ['  none']),
     ...(direct.length ? [`direct ${direct.length}, delivered outside the workflows: ${direct.join(', ')}`] : []),
     'claims', ...(claims.length ? claims.map((c) => `  ${c.task} ${c.actor.id} since ${c.since}${c.expired ? ' EXPIRED' : ''} last ${c.lastActivity ?? '-'} ${c.branch ?? ''}`) : ['  none']),
@@ -953,9 +953,8 @@ export function briefOf(model) {
     shortLine('claims', claims.map((c) => `${c.task} ${c.actor.id}${c.expired ? ' EXPIRED' : ''}`)),
     shortLine('delegations', delegations.map((d) => `${d.delegate} ${d.scope}`)),
   ].join('\n');
-  return { ledger: model.commit, now: model.now, stages, closed, claims, next, plan, ...(mismatches.length && { mismatches }), decisions, delegations, runs, text, short,
-    pumpConfirm: model.pumpConfirm === true, pumpConfirmSource: model.pumpConfirmSource ?? 'invalid',
-    ...(model.pumpConfirmSource === 'invalid' && { pumpConfirmProblem: model.errors.filter((e) => e.startsWith('hb.json')).join('; ') }), ...(direct.length && { direct }) };
+  return { ledger: model.commit, now: model.now, settings: { admission }, stages, closed, claims, next, plan, ...(mismatches.length && { mismatches }), decisions, delegations, runs, text, short,
+    ...(model.hb.pumpConfirm === true && { pumpConfirm: true }), ...(direct.length && { direct }) };
 }
 
 // --- the next step, for the actor who asks (lib/next-step.mjs holds the table) ---
@@ -996,7 +995,7 @@ function stepView(model, id, actor) {
     unroled: model.unroled ??= !Object.keys(model.defaults ?? {}).length && ![...model.tasks.values()].some((x) => x.meta.po || x.meta.owner || x.meta.coordinator),
     waits: gate('IMPLEMENTING')?.reasons.find((r) => r.startsWith('dependency')) ?? null, openTask: d.open.task.length > 0, advice: d.advice?.length ?? 0, openCode: d.open.code.length > 0,
     onlyPo: gate('READY')?.reasons.length === 1 && gate('READY').reasons[0] === 'no PO approval for the current version',
-    goalFit: hasGoalFit(model, id), reviewNeed: gate('VERIFY')?.reasons[0] ?? null, admission: model.hb.admission === 'auto' ? 'auto' : 'declared', integration, version: d.version,
+    goalFit: hasGoalFit(model, id), reviewNeed: gate('VERIFY')?.reasons[0] ?? null, admission: admissionSetting(model).value, integration, version: d.version,
     verify: verify?.file ?? null, integrated: verify?.integrated ?? null, peers, nextReady, file: t.file ? `backlog/${t.file}` : null,
     continuation: ['IMPLEMENTING', 'REVIEW'].includes(d.stage) && d.claim
       ? stoppedContinuation(call.project, { id, version: t.version, claim: d.claim, decisions: valid.filter((r) => r.type === 'interpretation') }) : null,
@@ -2416,7 +2415,7 @@ const commands = {
       const admitted = settingVia(model, defaults, actor, key);
       if (!admitted) throw settingRefusal(defaults, actor, key);
       const note = settingNote(opts, actor, key, admitted);
-      if (!model.hbDocumentReadable) throw new Error('hb.json is unreadable or not an object; settings were not changed');
+      if (model.hbError) throw new Error(model.hbError);
       if (key === 'maxRunChars') {
         if (model.hb.maxRunChars === value) return null;
         return { message: `Set ${key}${note}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, maxRunChars: value }, null, 2)}\n`]] };
@@ -3029,8 +3028,8 @@ const commands = {
     }
     done.sort((a, b) => ((Date.parse(b.at) || 0) - (Date.parse(a.at) || 0)) || (b.order - a.order));
     for (const t of byOrdinal(model)) {
-      const c = model.derived(t.id).claim;
-      if (c) claims.push({ id: t.id, actor: c.actor.id, at: c.at });
+      const d = model.derived(t.id);
+      if (d.claim && d.stage !== 'DONE') claims.push({ id: t.id, actor: d.claim.actor.id, at: d.claim.at });
     }
     // AC #6: every READY task that is not paused, not waiting on a dependency and does not block an active claim or an earlier pick.
     const picked = [];
@@ -3123,8 +3122,8 @@ const commands = {
     if (model.errors.length) throw new Error(`path-ownership cannot determine all claims: ${model.errors.join('; ')}`);
     task(model, id);
     const holders = pathHolders(model);
-    const own = holders.find((h) => h.id === id);
-    if (!own) throw new Error(`path-ownership cannot find an active path claim for ${id}`);
+    const own = model.derived(id);
+    if (!holders.some((h) => h.id === id) && !(own.stage === 'VERIFY' && own.claim)) throw new Error(`path-ownership cannot find an active path claim for ${id}`);
     const { exclusive } = parallelSettings(model.hb);
     for (const p of [...keys, ...holders.flatMap((h) => h.paths), ...exclusive]) checkOwnershipPath(call.project, p);
     const rows = keys.map((p) => {
@@ -3225,14 +3224,15 @@ const commands = {
     const priority = priorityOf(task(model, d.id));
     // What hb deliver reads to admit its own launches: the setting, and the limit it compares the active runs with; and the goal-fit
     // setting with whether this task has the coordinator's goal-fit record, which ready needs under goalFit required.
-    let parallelMax = null;
-    try { parallelMax = parallelSettings(model.hb).max; } catch { /* an invalid parallel setting leaves no limit, so auto admits nothing */ }
-    print(opts, { ledger: model.commit, now: model.now, ...d, priority, lease: model.lease(d.id), actionable: actionableTask(model, d), admission: model.hb.admission === 'auto' ? 'auto' : 'declared', parallelMax, goalFit: model.hb.goalFit === 'required' ? 'required' : 'warn', goalFitRecorded: hasGoalFit(model, d.id) }, () => `${d.id} ${d.stage}${d.condition ? ` (${d.condition})` : ''}\npriority: ${priority ?? 'none'}\n${linkText(d)}${gateText(d)}${d.advice?.length ? `\n  advice, does not block: ${d.advice.map((f) => `${f.receipt}#${f.id}`).join(', ')}` : ''}`);
+    let admission = null, admissionError = null, parallelMax = null, parallelError = null;
+    try { admission = admissionSetting(model).value; } catch (e) { admissionError = e.message; }
+    try { parallelMax = parallelSettings(model.hb).max; } catch (e) { parallelError = e.message; }
+    print(opts, { ledger: model.commit, now: model.now, ...d, priority, lease: model.lease(d.id), actionable: actionableTask(model, d), admission, ...(admissionError && { admissionError }), parallelMax, ...(parallelError && { parallelError }), goalFit: model.hb.goalFit === 'required' ? 'required' : 'warn', goalFitRecorded: hasGoalFit(model, d.id) }, () => `${d.id} ${d.stage}${d.condition ? ` (${d.condition})` : ''}\npriority: ${priority ?? 'none'}${admissionError ? `\nadmission error: ${admissionError}` : ''}${parallelError ? `\n${parallelError}` : ''}\n${linkText(d)}${gateText(d)}${d.advice?.length ? `\n  advice, does not block: ${d.advice.map((f) => `${f.receipt}#${f.id}`).join(', ')}` : ''}`);
   },
 
   who(opts) {
     const model = load(opts);
-    const claims = [...model.tasks.keys()].sort().map((id) => ({ id, d: model.derived(id), lease: model.lease(id) })).filter((x) => x.d.claim).map(({ id, d, lease }) => ({
+    const claims = [...model.tasks.keys()].sort().map((id) => ({ id, d: model.derived(id), lease: model.lease(id) })).filter((x) => x.d.claim && x.d.stage !== 'DONE').map(({ id, d, lease }) => ({
       task: id, actor: d.claim.actor, branch: d.claim.branch, paths: d.claim.paths, since: d.claim.at, lastActivity: lease?.lastActivity ?? null, expires: lease?.expires ?? null, expired: lease?.expired ?? false, legacy: d.claim.legacy,
     }));
     // Who holds each role: the names on open tasks and the defaults new tasks get.
@@ -3667,13 +3667,11 @@ const HELP = `usage: task.mjs <command> [args]
                                        files that block any overlap; the list REPLACES the defaults (package.json,
                                        package-lock.json, and the settings and pin files under either name) and the command prints the list and the defaults it drops;
                                        who may: as parallel.additive
-  set pumpConfirm true|false           on by default; set false to opt out (a person, the owner, or a ledger-wide
-                                       owner or PO delegate; an agent passes --channel). A task's PO or its PO delegate
-                                       may use hb pump to confirm a passed all-rejected task adjudication by digest and
-                                       record READY on the unchanged version.
-  set admission declared|auto          declared (the default): every new launch by hb deliver needs a typed --admission; auto: hb
-                                       deliver admits a launch itself while fewer runs are active than parallel.max, and follows a
-                                       build that reached VERIFY with the integration in the same call; who may: as parallel.max
+  set pumpConfirm true|false           off by default; on, hb pump run by a task's PO confirms an adjudication that
+                                       rejects every finding and records READY (as the first line, or a ledger-wide PO delegate)
+  set admission declared|auto          auto (the default when unset): hb deliver admits launches below parallel.max, checking again
+                                       for integration after VERIFY; declared: every new launch needs a typed --admission; opt out
+                                       with hb task set admission declared; who may: as parallel.max
   role-default <role>=<value> --channel  the owner agent (or a ledger-wide owner delegate) changes and clears po, coordinator and implementer
   accept <id> --channel C [--expect-version V --expect-verify FILE|SHA [--expect-integrated SHA]]
     --expect-verify takes the current receipt path or its full integrated commit; use the path if the commit is ambiguous.

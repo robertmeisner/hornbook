@@ -149,3 +149,73 @@ The new provenance binds the activation baseline above, release content `629edff
 Recorded on DH-8 (groom run `93cf95d4`, 2026-11-04) and again on DH-93. The method is a static reading of the installed Archon Codex provider (`~/.archon/plugins/archon-provider-codex.exe`, the one Archon 0.13.2 uses): it reads a node's `systemPrompt` and prepends it, followed by a blank line, to the turn's input text. It is a reading of the provider, not a run: no Codex step was started to see the policy act, and no model's compliance was measured. It was read on Archon 0.13.2 and has not been re-checked on the pinned 0.14.0, which needs a read of the installed provider file outside the repository (a follow-up task with its own permission). The same reading found that Archon runs no hooks for Codex steps and that loop nodes ignore `systemPrompt`.
 
 `hb doctor`'s `rules by context` block follows this record: its Codex-step policy cell is `advisory` only when the release pins Archon 0.13.2 (`CODEX_SYSTEM_PROMPT_OBSERVED` in `src/rule-contexts.mjs`) and the Codex AI nodes carry the policy, and `unmeasured` on any other pinned version while a Codex AI node exists; with no Codex AI node it is `absent`.
+
+## DH-948: offline Claude plugin-list locations
+
+2026-11-18 UTC; Linux 6.18.33.2-microsoft-standard-WSL2 x86_64; Git 2.56.0; Claude Code 2.1.325. This is a plugin-list experiment, not a live Archon provider step. No prompt, sign-in, model call or network request was made. The dialog-written entry was **not** measured; seeded entries do not establish what a person's dialog writes.
+
+**Isolation and fixtures.** All paths below are real paths under the task-created `/tmp/hb-dh948-8gFeeh` (`T` below); none is a person's configuration. The probe ran in `unshare --user --map-root-user --net`: `/proc/net/dev` showed only `lo`, its interface flags showed it down, `/proc/net/route` had no routes, and a socket connect to `192.0.2.1:443` returned 101 (network unreachable). The first isolation check inspected host-mounted `/sys/class/net` and stopped before any list because it showed host interfaces; the successful check used namespace-aware `/proc/net/dev` and the interface ioctl. The namespace remained in force for every command below. Each list had a fresh HOME, XDG config and cache and CLAUDE_CONFIG_DIR, no inherited environment or credentials, and stdin was `/dev/null`. System Git config was disabled and global Git config set to `/dev/null`.
+
+The source had a committed minimal `.claude/skills/probe/.claude-plugin/plugin.json` (`{"name":"probe","version":"1.0.0","description":"Offline fixture"}`) and `.claude/skills/probe/skills/hello/SKILL.md` (front matter `name: hello`, `description: Offline fixture skill`, body `Hello.`). `git ls-files .claude/skills/probe` showed both files in each linked worktree. The table gives absolute real paths relative to `T`:
+
+| Layout | Main working tree | Common Git directory | Parent / preflight folder | Linked worktree | Superproject |
+|---|---|---|---|---|---|
+| ordinary clone | `checkouts/ordinary` | `checkouts/ordinary/.git` | `checkouts/ordinary` | `worktrees/ordinary` | — |
+| separate git dir | `checkouts/separate` | `gitdata/separate.git` | `gitdata` | `worktrees/separate` | — |
+| submodule | `checkouts/super/module` | `checkouts/super/.git/modules/module` | `checkouts/super/.git/modules` | `worktrees/submodule` | `checkouts/super` |
+
+The ordinary main and parent candidates coincide; all other candidates within each layout are distinct and accessible. In each layout the worktree is outside every non-self candidate's tree. In the ordinary clone, common is inside main; in the separate layout common is inside its parent; in the submodule, main, parent and common are inside superproject and common is inside parent. The preflight folder equals the main checkout only in the ordinary clone. The plugin files are present in every linked worktree and in the ordinary preflight folder; they are absent at both special-layout preflight folders.
+
+**Commands.** The sanitized command templates use `T=/tmp/hb-dh948-8gFeeh`, `M` for the named main tree and `W` for its linked worktree. `CLAUDE_BIN` replaces the installed Claude executable's home-directory path, and `FIXTURE_EMAIL` replaces the non-personal fixture commit address; the other arguments and the fixture content above are unchanged:
+
+```sh
+unshare --user --map-root-user --net -- /usr/bin/env -i PATH="/usr/bin:/bin:$CLAUDE_BIN" HOME="$T/basehome" /usr/bin/python3 "$T/probe.py"
+# Inside that namespace the script used only this environment for Git:
+PATH="/usr/bin:/bin:$CLAUDE_BIN" HOME="$T/basehome" XDG_CONFIG_HOME="$T/basehome/xdg" XDG_CACHE_HOME="$T/basehome/cache" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 LANG=C.UTF-8
+claude --version
+git -C "$T/source" init -q -b main
+git -C "$T/source" config user.name Fixture
+git -C "$T/source" config user.email "$FIXTURE_EMAIL"
+git -C "$T/source" add .claude
+git -C "$T/source" commit -qm fixture
+git clone -q "$T/source" "$T/checkouts/ordinary"
+git clone -q --separate-git-dir "$T/gitdata/separate.git" "$T/source" "$T/checkouts/separate"
+git -C "$T/checkouts/super" init -q -b main
+git -C "$T/checkouts/super" config user.name Fixture
+git -C "$T/checkouts/super" config user.email "$FIXTURE_EMAIL"
+git -C "$T/checkouts/super" -c protocol.file.allow=always submodule add -q "$T/source" module
+git -C "$T/checkouts/super" commit -qam submodule
+git -C "$M" worktree add -q --detach "$W" HEAD
+git -C "$M" rev-parse --path-format=absolute --git-common-dir
+git -C "$W" ls-files .claude/skills/probe
+```
+
+The last three commands ran for each row. All setup commands and `claude --version` exited 0. For each table cell below the script made a new `$T/trials/<n>/{home,xdg,cache,config}` and used the same Git environment above, replacing HOME and XDG with those fresh folders and adding `CLAUDE_CONFIG_DIR=$T/trials/<n>/config`. It wrote `config/.claude.json` as `{"projects":{}}` for no seed, or `{"projects":{"<absolute real seed path>":{"hasTrustDialogAccepted":true}}}` for exactly one seed, checked those trust entries before and after, then used Python `subprocess.run(['claude','plugin','list','--json'], cwd=<listing location>, env=<fresh environment>, stdin=DEVNULL, capture_output=True, text=True, timeout=30)`. Every trial exited 0, stderr was empty, no timeout occurred, JSON was a readable array and the trust entries were unchanged. Each paired list used separate fresh configs. The criterion is the unchanged `src/workflow-plugins.mjs` list predicate: exact `probe@skills-dir`, enabled `true`, no errors. This does not test the separate `origin/<base>` base-tree check.
+
+**Results.** Each cell gives trial number and result: `S` is a suppressed row (predicate fails), `P` is the enabled probe row (passes), `E` is `[]` (fails). All exits were 0 as above; no unreadable list was counted as a negative. Full relevant JSON shapes (the only variable is the absolute listing directory in `<cwd>`):
+
+```json
+S: [{"id":"(suppressed)@skills-dir","version":"unknown","scope":"project","enabled":false,"installPath":"","notes":["1 project-scope directory under ./.claude/skills/ that may load as a plugin was skipped because this workspace was not trusted when plugins were scanned. After accepting the trust dialog, run /reload-plugins (or relaunch) to load what qualifies."],"noteDetails":[{"type":"project-scope-suppressed-untrusted"}]}]
+P: [{"id":"probe@skills-dir","version":"1.0.0","scope":"project","enabled":true,"installPath":"<cwd>/.claude/skills/probe"}]
+E: []
+```
+
+| Layout | Single seed (`none` is the untrusted control) | Worktree list | Preflight-folder list |
+|---|---|---|---|
+| ordinary | none | 1 S | 5 S |
+| ordinary | main = parent | 4 P | 6 P |
+| ordinary | common | 7 S | 8 S |
+| ordinary | worktree | 9 S | 10 S |
+| separate | none | 2 S | 11 E |
+| separate | main | 12 S | 13 E |
+| separate | common | 14 P | 15 E |
+| separate | parent | 16 S | 17 E |
+| separate | worktree | 18 S | 19 E |
+| submodule | none | 3 S | 20 E |
+| submodule | main | 21 S | 22 E |
+| submodule | common | 23 P | 24 E |
+| submodule | parent | 25 S | 26 E |
+| submodule | worktree | 27 S | 28 E |
+| submodule | superproject | 29 S | 30 E |
+
+The ordinary main entry was sufficient for both lists; in each special fixture only the common-Git-directory entry was sufficient for the linked-worktree list. No tested entry made the special preflight-folder list pass, where the fixture plugin was absent; the absence itself can explain those failures independently of trust. These observations do not identify Claude's internal lookup, prove a trust fix or generalize to other layouts or versions. Hornbook's unchanged preflight lists from the parent of the common Git directory; its base-tree check is separate. No dialog acceptance, live provider step, Windows or macOS trial was measured.

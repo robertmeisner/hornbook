@@ -8,12 +8,12 @@ import { setupSandbox, cleanupSandbox } from '../src/trial-sandbox.mjs';
 import { statePath } from '../src/names.mjs';
 
 // A complete offline project: local policy and backlog components and no remote pins, so a build never reaches the network.
-async function offlineProject(dir, { checks } = {}) {
+async function offlineProject(dir, { checks, version = '1.0.0' } = {}) {
   await fs.mkdir(dir, { recursive: true });
   await fs.cp(path.resolve('components/policy'), path.join(dir, 'policy'), { recursive: true });
   await fs.cp(path.resolve('components/backlog'), path.join(dir, 'backlog-component'), { recursive: true });
   await fs.writeFile(path.join(dir, 'harness.json'), JSON.stringify({
-    extends: 'hb:default', name: 'shop', version: '1.0.0', agents: ['claude', 'codex'], ...(checks && { checks }),
+    extends: 'hb:default', name: 'shop', version, agents: ['claude', 'codex'], ...(checks && { checks }),
     components: {
       archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, core: null, 'read-guard': null, 'shell-guard': null, authoring: null, delivery: null, workflows: null,
       policy: { kind: 'policy', source: { type: 'local', path: 'policy' } },
@@ -33,13 +33,16 @@ async function externalCandidate(inputs, { checks } = {}) {
   // bin as well as src, so an uncommitted change to either is copied.
   await fs.cp(path.resolve('src'), path.join(source, 'src'), { recursive: true });
   await fs.cp(path.resolve('bin'), path.join(source, 'bin'), { recursive: true });
-  await offlineProject(source, { checks });
+  // The clone is a source checkout, so its own build records the release version in its package.json, which the builder identity covers.
+  // Releasing at the builder's version leaves that file as the running builder has it.
+  const version = JSON.parse(await fs.readFile(path.join(source, 'package.json'), 'utf8')).version;
+  await offlineProject(source, { checks, version });
   await fs.rm(path.join(source, 'workflow-models.yaml'), { force: true });
   const script = "import { buildRelease } from './src/build.mjs'; await buildRelease(process.cwd())";
   execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: source, env: process.env, stdio: 'pipe', windowsHide: true });
   const candidate = path.join(inputs, 'external-release');
-  await fs.cp(statePath(source, 'build/shop-1.0.0'), candidate, { recursive: true });
-  return { source, candidate };
+  await fs.cp(statePath(source, `build/shop-${version}`), candidate, { recursive: true });
+  return { source, candidate, version };
 }
 
 function taskJson(project, env, ...args) {
@@ -133,7 +136,7 @@ test('setup refuses a candidate without its original project manifest', async ()
 
 test('external candidate uses the matching source manifest and lock', async () => {
   const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'external-'));
-  const { source, candidate } = await externalCandidate(inputs, { checks: { first: 'one', second: 'two' } });
+  const { source, candidate, version } = await externalCandidate(inputs, { checks: { first: 'one', second: 'two' } });
   const fixture = path.resolve('fixtures/shop-api');
   const args = () => ({ candidate, source, fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs });
 
@@ -147,8 +150,8 @@ test('external candidate uses the matching source manifest and lock', async () =
   const sandbox = await setupSandbox(args());
   try {
     assert.notEqual(sandbox.parent.id, sandbox.derived.id);
-    assert.equal(sandbox.parent.id, 'shop-1.0.0');
-    assert.equal(sandbox.derived.id, 'shop-trial-1.0.0');
+    assert.equal(sandbox.parent.id, `shop-${version}`);
+    assert.equal(sandbox.derived.id, `shop-trial-${version}`);
     assert.ok(sandbox.parent.content && sandbox.parent.builder?.version);
     assert.ok(sandbox.derived.content && sandbox.derived.builder?.version);
     assert.equal((await fs.stat(sandbox.project)).isDirectory(), true);

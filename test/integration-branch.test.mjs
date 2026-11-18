@@ -240,9 +240,14 @@ test('frozen head admission, task and writer fences are atomic and write once', 
   assert.match(task(project, ['claim', 'DH-2'], { as: 'codex:worker', fail: true }), /retired/);
   const recorded = ledgerTip(remote);
   active(project, 'unknown');
-  retire(project, head, human, null);
-  assert.equal(ledgerTip(remote), recorded);
-  refused(moved, /already|cannot change|write.once/i, null);
+  setGitSpawn({ spawn: (command, args, options) => args[0] === 'ls-remote'
+    ? { status: 128, stdout: '', stderr: 'fixture origin unavailable', signal: null }
+    : cp.spawnSync(command, args, { ...options, windowsHide: true }) });
+  try {
+    retire(project, head, human, null);
+    assert.equal(ledgerTip(remote), recorded);
+    refused(moved, /already|cannot change|write.once/i, null);
+  } finally { setGitSpawn(); }
   assert.equal(task(project, ['list', '--json']).settings.legacyRetiredHead, head);
 });
 

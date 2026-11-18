@@ -179,6 +179,17 @@ test('an inherited default list never breaks a project that removed read-guard; 
   await assert.rejects(build(make({ archon: { workflowPlugins: ['read-guard'] } }, { 'read-guard': null })), /"read-guard" is not a component of kind plugin/);
 });
 
+test('an inherited id that is no plugin and that the project did not remove fails the build and names it', async () => {
+  // A local base lists a mistyped id beside read-guard. The project removes read-guard, so only the mistyped id stays and is refused.
+  const withBase = (drop) => {
+    const dir = make({ extends: './base' }, drop);
+    writeJson(path.join(dir, 'base/harness.json'), { name: 'wp-base', version: '1.0.0', extends: 'hb:default', archon: { workflowPlugins: ['read-guard', 'mistyped-guard'] } });
+    return dir;
+  };
+  await assert.rejects(build(withBase({ 'read-guard': null })), /"mistyped-guard" is not a component of kind plugin/);
+  assert.deepEqual(released(await build(withBase({ 'read-guard': null, 'mistyped-guard': null }))).archon.workflowPlugins, [], 'an id the project removes with null is still dropped');
+});
+
 // --- hb doctor ---
 
 // A project with a bare origin whose main has one commit, as test/backlog-builder.test.mjs makes one.
@@ -197,7 +208,7 @@ function repo() {
 }
 
 test('doctor warns while a listed plugin folder is missing from the origin base branch', () => {
-  const release = { archon: { workflowPlugins: ['read-guard'] }, plugins: [{ id: 'read-guard', dir: 'hb-read-guard', name: 'read-guard' }] };
+  const release = { archon: { provider: 'claude', workflowPlugins: ['read-guard'] }, plugins: [{ id: 'read-guard', dir: 'hb-read-guard', name: 'read-guard' }] };
   const p = repo();
   const dir = '.claude/skills/hb-read-guard';
   const warning = 'workflow plugin read-guard is not on origin/main: commit and push .claude/skills/hb-read-guard; Claude workflow steps run in worktrees made from origin/main, whose own .claude/skills Claude Code reads, and a step naming a plugin missing there fails with "Claude plugin not installed: read-guard"';
@@ -212,7 +223,7 @@ test('doctor warns while a listed plugin folder is missing from the origin base 
 });
 
 test('doctor workflow plugin warnings follow the current origin upstream and sole-branch lookup', () => {
-  const release = { archon: { workflowPlugins: ['read-guard'] }, plugins: [{ id: 'read-guard', dir: 'hb-read-guard' }] };
+  const release = { archon: { provider: 'claude', workflowPlugins: ['read-guard'] }, plugins: [{ id: 'read-guard', dir: 'hb-read-guard' }] };
   const p = repo();
   git(p, 'branch', '-m', 'integration');
   git(p, 'push', '-qu', 'origin', 'integration');
@@ -227,11 +238,24 @@ test('doctor workflow plugin warnings follow the current origin upstream and sol
 });
 
 test('doctor says nothing about workflow plugins outside a git repository or without a base branch', () => {
-  const release = { archon: { workflowPlugins: ['read-guard'] }, plugins: [{ id: 'read-guard', dir: 'hb-read-guard', name: 'read-guard' }] };
+  const release = { archon: { provider: 'claude', workflowPlugins: ['read-guard'] }, plugins: [{ id: 'read-guard', dir: 'hb-read-guard', name: 'read-guard' }] };
   assert.deepEqual(workflowPluginWarnings(fs.mkdtempSync(path.join(TEST_TMP, 'hb-wp-plain-')), release), []);
   const local = fs.mkdtempSync(path.join(TEST_TMP, 'hb-wp-local-'));
   git(local, 'init', '-q');
   assert.deepEqual(workflowPluginWarnings(local, release), []);
+});
+
+test('doctor warns about a plugin folder only for a release with a Claude step', () => {
+  const p = repo();
+  const release = (archon) => ({ archon: { workflowPlugins: ['read-guard'], ...archon }, plugins: [{ id: 'read-guard', dir: 'hb-read-guard', name: 'read-guard' }] });
+  const step = (provider, model) => ({ provider, model });
+  const warns = (archon) => workflowPluginWarnings(p, release(archon)).length;
+  // The folder is not on origin/main, so a release with a Claude step warns and one without says nothing.
+  assert.equal(warns({ provider: 'codex' }), 0, 'no mapping and provider codex');
+  assert.equal(warns({ provider: 'codex', models: { 'harness-task': { implement: step('codex', 'gpt-5'), review: step('codex', 'gpt-5') } } }), 0, 'every mapped step on Codex');
+  assert.equal(warns({ provider: 'claude' }), 1, 'no mapping and provider claude');
+  assert.equal(warns({ provider: 'codex', models: { 'harness-task': { implement: step('codex', 'gpt-5'), review: step('claude', 'opus') } } }), 1, 'one mapped Claude step');
+  assert.equal(warns({ provider: 'claude', models: { 'harness-task': { implement: step('claude', 'deepseek-pro'), review: step('claude', 'deepseek-flash') } } }), 1, 'an all-DeepSeek release runs Claude steps');
 });
 
 // --- Archon ---

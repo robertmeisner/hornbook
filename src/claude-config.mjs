@@ -15,12 +15,14 @@ export const CLAUDE_STRIPPED = ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'A
 const set = (v) => (typeof v === 'string' && v.trim() ? v : null);
 
 // archon: a release's `archon` or the manifest's facts, { provider, models? }. True when the release has a Claude AI
-// step (mapped steps include provider claude, or no mapping and archon.provider is claude) and is not a DeepSeek release.
-export function appliesToClaude(archon) {
-  if (deepseekRelease(archon?.models)) return false;
+// step: mapped steps include provider claude (a DeepSeek step runs as one), or no mapping and archon.provider is claude.
+export function hasClaudeStep(archon) {
   const picks = Object.values(archon?.models ?? {}).flatMap((w) => Object.values(w));
   return picks.length ? picks.some((p) => p.provider === 'claude') : archon?.provider === 'claude';
 }
+
+// True when the release has a Claude AI step and is not a DeepSeek release.
+export const appliesToClaude = (archon) => !deepseekRelease(archon?.models) && hasClaudeStep(archon);
 
 // { dir, source } for an applying release, else null. Throws when HB_CLAUDE_CONFIG_DIR is set to something unusable.
 export function claudeConfig(archon, env) {

@@ -193,8 +193,8 @@ export function loadManifest(projectDir, { refresh = false, locked = false, offl
       else components[id] = { ...components[id], ...c };
     }
     const archon = { ...base.archon, ...own.archon };
-    // An inherited plugin list names only plugins the project still has, so removing one never breaks the build; a project's own list stays strict (the build refuses an id that is no plugin).
-    if (Array.isArray(base.archon?.workflowPlugins) && !('workflowPlugins' in (own.archon ?? {}))) archon.workflowPlugins = base.archon.workflowPlugins.filter((id) => components[id]?.kind === 'plugin');
+    // An inherited plugin list drops only the ids this layer removes (`"<id>": null`), so removing a plugin never breaks the build; any other id that is no plugin stays, and the build refuses it by name, as for a project's own list.
+    if (Array.isArray(base.archon?.workflowPlugins) && !('workflowPlugins' in (own.archon ?? {}))) archon.workflowPlugins = base.archon.workflowPlugins.filter((id) => own.components[id] !== null);
     return {
       ...base,
       ...own,

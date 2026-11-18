@@ -1354,7 +1354,8 @@ export function preflightReport(project, workflow, { task, actor, subject, head,
     }
   } catch (err) {
     launchOk = false;
-    lines.push(`unmet: ${err.message}`);
+    // The unusable-folder refusal is printed above; the launch check throws the same text with the brief pointer after it.
+    if (!(refusal && err.message.startsWith(refusal))) lines.push(`unmet: ${err.message}`);
   }
   return { ok: launchOk && !refusal && [...needs.values()].every((n) => n.present), lines };
 }

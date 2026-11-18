@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { validateReceipt } from '../components/backlog/lib/state.mjs';
-import { advance, clone, git, ledgerTip, makeReady, setup, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, clone, git, importCommits, ledgerTip, makeReady, setup, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const COORD = 'claude:coord';
 const OWNER = 'human:robert';
@@ -36,6 +36,8 @@ const built = () => snapshot('landed', () => {
 });
 
 const landed = (p, ids, extra = [], { as = COORD, ...opts } = {}) => task(p.project, ['landed', ...ids, '--on', 'main', '--commit', p.merged, '--channel', CHANNEL, ...extra], { as, ...opts });
+// The same landing on `staging`, the branch the tests delete or rewrite, since origin's HEAD is `main`.
+const onStaging = (p, ids, opts = {}) => task(p.project, ['landed', ...ids, '--on', 'staging', '--commit', p.stagingOnly, '--channel', CHANNEL], { as: COORD, ...opts });
 const show = (p, id = 'DH-1') => task(p.project, ['show', id, '--json']);
 const status = (p, id = 'DH-1') => task(p.project, ['status', id, '--json']);
 const ledgerCount = (p) => { git(p.project, 'fetch', '-q', 'origin'); return Number(git(p.project, 'rev-list', '--count', 'origin/hb/backlog')); };
@@ -131,6 +133,63 @@ describe('hb task landed', () => {
     assert.equal(ledgerCount(p), count + 3);
   });
 
+  test('a landing receipt file with no commit is skipped as invalid, and one with a full commit is still listed', () => {
+    const p = built();
+    landed(p, ['DH-1']);
+    const [{ receipt: file }] = show(p).landings;
+    const { commit, ...without } = receipt(p, file);
+    // The same landing as a later file that names no commit: the ledger commit that wrote it must not stand in for one.
+    importCommits(p.remote, 'refs/heads/hb/backlog', [{ files: { [file.replace(/\.json$/, '-nocommit.json')]: `${JSON.stringify(without)}\n` } }]);
+    assert.equal(commit, p.merged);
+    assert.deepEqual(show(p).landings.map((l) => [l.receipt, l.commit]), [[file, p.merged]]);
+  });
+
+  test('repeating a recorded landing after origin\'s branch was deleted exits 0, says it is recorded and writes nothing', () => {
+    const p = built();
+    onStaging(p, ['DH-1']);
+    git(p.project, 'push', '-q', 'origin', ':refs/heads/staging');
+    const tip = ledgerTip(p.remote);
+    assert.match(onStaging(p, ['DH-1']), /nothing written: DH-1 already recorded/);
+    assert.equal(ledgerTip(p.remote), tip);
+  });
+
+  test('repeating a recorded landing after origin\'s branch was rewritten off the commit exits 0, says it is recorded and writes nothing', () => {
+    const p = built();
+    onStaging(p, ['DH-1']);
+    // `merged` does not hold the staging-only commit, so staging no longer contains what the landing names.
+    git(p.project, 'push', '-q', '-f', 'origin', `${p.merged}:refs/heads/staging`);
+    const tip = ledgerTip(p.remote);
+    assert.match(onStaging(p, ['DH-1']), /nothing written: DH-1 already recorded/);
+    assert.equal(ledgerTip(p.remote), tip);
+  });
+
+  test('with one id recorded and one not, a missing origin branch still refuses naming it and writes nothing', () => {
+    const p = built();
+    onStaging(p, ['DH-1']);
+    git(p.project, 'push', '-q', 'origin', ':refs/heads/staging');
+    const tip = ledgerTip(p.remote);
+    assert.match(onStaging(p, ['DH-1', 'DH-2'], { fail: true }), /nothing recorded:\n {2}origin has no staging/);
+    assert.equal(ledgerTip(p.remote), tip);
+    assert.deepEqual(show(p, 'DH-2').landings, []);
+  });
+
+  test('a process that may only read the backlog is refused before the fetch moves origin\'s remote-tracking ref', () => {
+    const p = built();
+    // Another clone advances origin's main, so a fetch would move this checkout's origin/main.
+    const other = clone(p.root, p.remote, 'other');
+    git(other, 'checkout', '-q', 'main');
+    fs.writeFileSync(path.join(other, 'later.txt'), 'later\n');
+    git(other, 'add', 'later.txt');
+    git(other, 'commit', '-qm', 'merged later');
+    git(other, 'push', '-q', 'origin', 'main');
+    const before = git(p.project, 'rev-parse', 'refs/remotes/origin/main');
+    assert.notEqual(git(other, 'rev-parse', 'HEAD'), before);
+    const tip = ledgerTip(p.remote);
+    assert.match(landed(p, ['DH-1'], [], { env: { HB_READONLY: '1' }, fail: true }), /this process may only read the backlog \(HB_READONLY is set/);
+    assert.equal(git(p.project, 'rev-parse', 'refs/remotes/origin/main'), before);
+    assert.equal(ledgerTip(p.remote), tip);
+  });
+
   test('help lists landed with its flags, record refuses the landing type and the guide describes the command', () => {
     const p = built();
     const help = task(p.project, ['help', 'landed']);
@@ -149,6 +208,9 @@ describe('hb task landed', () => {
     assert.deepEqual(validateReceipt(base), []);
     assert.deepEqual(validateReceipt({ ...base, pr: PR }), []);
     assert.match(validateReceipt({ ...base, commit: 'a'.repeat(12) }).join(), /full 40-character/);
+    // A model entry carries the ledger commit in `commit` and the receipt's own in `landed`, empty when it names none.
+    assert.deepEqual(validateReceipt({ ...base, commit: 'c'.repeat(40), landed: 'a'.repeat(40) }), []);
+    assert.match(validateReceipt({ ...base, commit: 'c'.repeat(40), landed: '' }).join(), /full 40-character/);
     assert.match(validateReceipt({ ...base, integrated: undefined }).join(), /missing integrated/);
     assert.match(validateReceipt({ ...base, pr: 'ftp://example.com/1' }).join(), /http or https/);
     assert.match(validateReceipt({ ...base, branch: ' ' }).join(), /branch, verify and channel/);

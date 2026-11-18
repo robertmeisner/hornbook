@@ -2724,7 +2724,8 @@ const commands = {
   // Where an accepted task's change later arrived, such as a staging branch merged to main by pull request: one `landing`
   // receipt per task in one write, by its coordinator or PO. It records what happened and proves only that the commit is on
   // origin's freshly fetched branch; a squash or rebase merge makes new commits, so the actor names the one on that branch.
-  // The stage, version, claim and acceptance stay as they were. Repeating a record (task, branch, commit) writes nothing.
+  // The stage, version, claim and acceptance stay as they were. Repeating a record (task, branch, commit) writes nothing,
+  // also when origin's branch was deleted or rewritten since.
   landed(opts) {
     const ids = [...new Set(opts._)];
     const [branch, commit, channel] = [opts.on, opts.commit, opts.channel].map((v) => String(v ?? '').trim());
@@ -2735,6 +2736,8 @@ const commands = {
     if (opts.pr !== undefined && !/^https?:\/\/\S+$/.test(opts.pr)) bad.push(`--pr is an http or https URL, not ${opts.pr}`);
     if (!git(call.project, ['check-ref-format', `refs/heads/${branch}`], { allowFail: true }).ok) bad.push(`--on is a branch name, not ${branch}`);
     if (bad.length) throw refuse(`nothing recorded:\n  ${bad.join('\n  ')}`);
+    // A read-only process is refused before the fetch moves a remote-tracking ref.
+    guardWrite();
     // The proof is origin's branch as just fetched, never a local copy of it.
     const remote = fetchBranch(branch);
     if (remote.error) throw new Error(`${remote.error}; nothing recorded`);
@@ -2743,7 +2746,7 @@ const commands = {
     let fresh = [];
     let repeated = [];
     const res = write(opts, actor, (model) => {
-      const problems = [...cause];
+      const problems = [];
       fresh = [];
       repeated = [];
       for (const id of ids) {
@@ -2763,6 +2766,8 @@ const commands = {
         if (valid.some((r) => r.type === 'landing' && r.verify === verify.file && r.branch === branch && r.landed === commit)) { repeated.push(id); continue; }
         fresh.push({ id, change: newReceipt('landing', id, { branch, commit, verify: verify.file, integrated: verify.integrated, channel, ...(opts.pr !== undefined && { pr: opts.pr }) }, actor, role) });
       }
+      // Origin's branch matters only to a task not yet recorded: an identical repeat stays a no-op whatever the branch became.
+      if (repeated.length < ids.length) problems.unshift(...cause);
       if (problems.length) throw refuse(`nothing recorded:\n  ${problems.join('\n  ')}`);
       if (!fresh.length) return null;
       // A receipt the model would not count is refused here, not written and ignored.

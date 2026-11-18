@@ -244,7 +244,7 @@ for (const mode of ['before-lock', 'while-locked']) test(`symbolic-ref rewrite $
 if (path.basename(process.execPath).toLowerCase() === ${JSON.stringify(name)}) {
   const args = [path.basename(process.argv[1]), ...process.argv.slice(2)], real = process.env.REAL_GIT;
   if (!fs.existsSync(process.env.RACE_MARKER) && (process.env.RACE_MODE === 'before-lock' ? args[0] === 'update-ref' : args[0] === 'symbolic-ref' && args[1] === '-q')) {
-    const race = cp.spawnSync(real, ['symbolic-ref', 'refs/heads/hb/alias', 'refs/heads/feature'], { encoding: 'utf8' });
+    const race = cp.spawnSync(real, ['symbolic-ref', 'refs/heads/hb/alias', 'refs/heads/feature'], { encoding: 'utf8', windowsHide: true });
     fs.writeFileSync(process.env.RACE_MARKER, String(race.status));
   }
   const child = cp.spawnSync(real, args, { stdio: 'inherit', windowsHide: true });

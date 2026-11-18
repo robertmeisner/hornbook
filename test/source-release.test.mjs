@@ -101,6 +101,11 @@ test('shared hb refuses each source route with the same target and mode before w
   assert.notEqual(broken.status, 0);
   assert.match(broken.stderr, /source checkout must use its own hb/);
   assert.deepEqual(['build', 'releases'].map((dir) => treeHash(path.join(p, '.harness', dir))), payloads);
+  fs.renameSync(path.join(p, 'profiles/default/harness.json'), path.join(p, 'profiles/default/hornbook.json'));
+  const renamed = spawnSync(process.execPath, [path.join(root, 'bin/hb.mjs'), 'build', '--project', p], { cwd: tmp, encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_HOME: path.join(tmp, 'home') } });
+  assert.notEqual(renamed.status, 0);
+  assert.match(renamed.stderr, /source checkout must use its own hb/);
+  assert.deepEqual(['build', 'releases'].map((dir) => treeHash(path.join(p, '.harness', dir))), payloads);
 });
 
 test('same-ID candidates and active payloads with wrong versions are refused without rewriting', async () => {

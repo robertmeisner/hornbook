@@ -1,12 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { builderRoot } from './identity.mjs';
-import { lockName, manifestName, stateRel } from './names.mjs';
+import { baseManifestPath, lockName, manifestName, stateRel } from './names.mjs';
 import { exists, readJson, writeJson } from './util.mjs';
 
 // Identify the source layout independently of version records that may be missing or damaged.
 export function sourceCheckout(project) {
-  return ['.git', 'bin/hb.mjs', 'src/build.mjs', 'src/identity.mjs', 'components/policy/policy.md', 'profiles/default/harness.json'].every((f) => exists(path.join(project, f)));
+  return ['.git', 'bin/hb.mjs', 'src/build.mjs', 'src/identity.mjs', 'components/policy/policy.md'].every((f) => exists(path.join(project, f))) && baseManifestPath(path.join(project, 'profiles/default')) !== null;
 }
 
 export function ownCheckout(project) {

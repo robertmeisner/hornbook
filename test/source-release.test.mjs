@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test, { after, before } from 'node:test';
+import { parseArgs } from 'node:util';
 import { TEST_TMP } from './temp-root.mjs';
 import { treeHash } from '../src/util.mjs';
 
@@ -27,8 +28,9 @@ before(() => {
 });
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
-async function fixture() {
-  const p = path.join(tmp, `own-${++count}`);
+async function fixture(name = `own-${++count}`) {
+  const p = path.join(tmp, name);
+  fs.mkdirSync(path.dirname(p), { recursive: true });
   fs.cpSync(template, p, { recursive: true });
   put(p, 'mine/skill/SKILL.md', '---\nname: skill\ndescription: test\n---\ntest\n');
   writeJson(p, 'harness.json', { name: 'hornbook', version: '1.2.3', agents: ['codex'], checks: { ok: 'node -e 0' }, components: { mine: { kind: 'skills', source: { type: 'local', path: 'mine' } }, policy: { kind: 'policy', source: { type: 'local', path: 'components/policy' } } } });
@@ -81,7 +83,7 @@ test('source no-op, lock drift, no-activate and apply select consistent records'
 });
 
 test('shared hb refuses each source route with the same target and mode before writes', async () => {
-  const { p } = await fixture();
+  const { p } = await fixture('upgrade');
   const before = records(p);
   const activeBefore = read(p, '.harness/active.json');
   const payloads = ['build', 'releases'].map((dir) => treeHash(path.join(p, '.harness', dir)));
@@ -105,7 +107,55 @@ test('shared hb refuses each source route with the same target and mode before w
   const renamed = spawnSync(process.execPath, [path.join(root, 'bin/hb.mjs'), 'build', '--project', p], { cwd: tmp, encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_HOME: path.join(tmp, 'home') } });
   assert.notEqual(renamed.status, 0);
   assert.match(renamed.stderr, /source checkout must use its own hb/);
+  put(p, 'docs/guide.md', before['docs/guide.md']);
+  fs.rmSync(path.join(p, 'profiles/default/hornbook.json'));
+  const missing = spawnSync(process.execPath, [path.join(root, 'bin/hb.mjs'), 'build', '--bump', 'patch', '--project', p], { cwd: tmp, encoding: 'utf8', windowsHide: true });
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /source checkout must use its own hb/);
+  assert.deepEqual(records(p), before);
   assert.deepEqual(['build', 'releases'].map((dir) => treeHash(path.join(p, '.harness', dir))), payloads);
+});
+
+test('shared refusal retry preserves parsed options when target is named upgrade', async () => {
+  const { p } = await fixture('retry/upgrade');
+  const retry = spawnSync(process.execPath, [path.join(root, 'bin/hb.mjs'), '--project', 'upgrade', '--no-activate', 'upgrade', '--bump', 'patch', '--no-probe'], { cwd: path.dirname(p), encoding: 'utf8', windowsHide: true });
+  const printed = retry.stderr.split('Run: ')[1].trim();
+  const tokens = [...printed.matchAll(/'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2]);
+  assert.equal(tokens[0], 'node');
+  assert.equal(tokens[1], path.join(p, 'bin/hb.mjs'));
+  const parsed = parseArgs({ args: tokens.slice(2), allowPositionals: true, options: { project: { type: 'string' }, bump: { type: 'string' }, 'no-activate': { type: 'boolean' }, 'no-probe': { type: 'boolean' } } });
+  assert.deepEqual(parsed.positionals, ['upgrade']);
+  assert.equal(parsed.values.project, p);
+  assert.equal(parsed.values.bump, 'patch');
+  assert.equal(parsed.values['no-activate'], true);
+  assert.equal(parsed.values['no-probe'], true);
+});
+
+test('consistent upgrade does not rewrite unchanged guide', async () => {
+  const { p, upgrade } = await fixture();
+  const write = fs.writeFileSync;
+  try {
+    fs.writeFileSync = (file, data, ...args) => {
+      if (String(file) === path.join(p, 'docs/guide.md')) throw new Error('guide is read-only');
+      return write(file, data, ...args);
+    };
+    assert.equal((await upgrade(p, { locked: true, validate: ok })).upToDate, true);
+  } finally { fs.writeFileSync = write; }
+});
+
+test('validation failure and one failed restoration retain the diagnosis', async () => {
+  const { p, upgrade } = await fixture();
+  const lock = json(p, 'package-lock.json'); lock.version = '0.0.1'; writeJson(p, 'package-lock.json', lock);
+  const write = fs.writeFileSync;
+  let attempts = 0;
+  try {
+    fs.writeFileSync = (file, data, ...args) => {
+      if (String(file) === path.join(p, 'docs/guide.md') && Buffer.isBuffer(data)) { attempts++; throw new Error('restore denied'); }
+      return write(file, data, ...args);
+    };
+    await assert.rejects(upgrade(p, { locked: true, bump: 'patch', validate: () => ({ ok: false, results: [{ name: 'claude validate', ok: false, detail: 'Claude Code could not start' }] }) }), /failed validation.*claude validate.*Claude Code could not start.*incomplete restoration.*docs\/guide.md.*restore denied/);
+    assert.equal(attempts, 1);
+  } finally { fs.writeFileSync = write; }
 });
 
 test('same-ID candidates and active payloads with wrong versions are refused without rewriting', async () => {

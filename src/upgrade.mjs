@@ -71,8 +71,8 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
   const active = readActive(project);
   const own = ownCheckout(project);
   const saved = saveReleaseFiles(project, own);
-  let switched = false, switchedId = null;
-  const restore = (err) => restoreReleaseFiles(project, saved, err);
+  let switched = false, switchedId = null, restorationAttempted = false;
+  const restore = (err) => { restorationAttempted = true; restoreReleaseFiles(project, saved, err); };
   try {
     const { diff } = await lockProject(project, { refresh: !locked, only, locked });
     // Up to date means a release built now, under the active version number, would hold exactly the active content.
@@ -105,7 +105,8 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
     const validation = validate(built.dir);
     const failed = validation.results?.filter((r) => !r.ok) ?? [];
     if (!validation.ok) {
-      restore(new Error(`${built.id} failed validation`));
+      const diagnostics = failed.map((f) => `${f.name}: ${[f.detail, f.cause].filter((s, i, all) => s && all.indexOf(s) === i).join('; ') || 'failed'}`).join('; ');
+      restore(new Error(`${built.id} failed validation${diagnostics ? `: ${diagnostics}` : ''}`));
       const ui = await observeUi(project, { health });
       return { release: built.id, lockDiff: diff, activated: false, failed, active: ui.active, pin: ui.pin, ui,
         message: `${built.id} failed validation; nothing was activated, ${active.release ?? 'no release'} stays active, and the original manifest, lock and package metadata are unchanged; the candidate remains built` };
@@ -127,6 +128,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
     if (!activateNow) out.planned = { status: 'planned', release: built.id, pin: builtPin, activated: false };
     return out;
   } catch (err) {
+    if (restorationAttempted) throw err;
     releaseFailure(project, saved, switched, switchedId, err);
   }
 }

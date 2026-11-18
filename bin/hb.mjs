@@ -374,6 +374,10 @@ try {
 }
 const [cmd, ...args] = positionals;
 const project = path.resolve(opts.project ?? '.');
+const retryArgs = () => [
+  ...Object.entries(opts).filter(([key]) => key !== 'project').map(([key, value]) => value === true ? `--${key}` : `--${key}=${value}`),
+  ...(args.length ? ['--', ...args] : []),
+];
 // --message-file replaces the message words: its UTF-8 text, without the leading byte-order mark and trailing carriage
 // returns and newlines. It is read and checked here, before the release is recovered and before any Archon process
 // starts, so a bad file or a conflicting command line refuses the run with nothing done.
@@ -622,7 +626,7 @@ const commands = {
     toStderr('next: hb apply --as <host>:<name> (your own name; a person at a terminal gives human:<their name>)');
   },
   async apply() {
-    refuseShared(project, 'apply', process.argv.slice(2).filter((arg, i, all) => i !== all.indexOf('apply')));
+    refuseShared(project, 'apply', retryArgs());
     const result = await applyProject(project, { force: opts.force, actor: opts.as, ignoreUnreadableRuns: unreadOk });
     const write = opts.json ? toStderr : (line) => console.log(line);
     if (opts.json) { show(result); printNextSteps(result.nextSteps, result.nextStepsNote, toStderr); } else printApply(result);
@@ -630,14 +634,14 @@ const commands = {
     for (const line of applyNext(result)) write(line);
   },
   async build() {
-    refuseShared(project, 'build', process.argv.slice(2).filter((arg, i, all) => i !== all.indexOf('build')));
+    refuseShared(project, 'build', retryArgs());
     const b = await buildRelease(project, { bump: opts.bump });
     if (b.modelSetIgnored) console.error(`modelSet ${b.modelSetIgnored} ignored: ${MODELS_FILE} takes precedence`);
     if (b.guideDiffers) console.error(`hb: ${b.id} is already built and keeps its guide; its guide documents differ. Bump the version (hb build --bump patch) to ship them.`);
     show({ release: b.id, dir: b.dir, unchanged: b.unchanged, modelSource: b.modelSource, sessionFallbacks: b.sessionFallbacks, lockDiff: b.diff });
   },
   async upgrade() {
-    refuseShared(project, 'upgrade', process.argv.slice(2).filter((arg, i, all) => i !== all.indexOf('upgrade')));
+    refuseShared(project, 'upgrade', retryArgs());
     const r = await upgrade(project, { only: args, bump: opts.bump ?? 'minor', activateNow: !opts['no-activate'], locked: opts.locked, ignoreUnreadableRuns: unreadOk });
     if (opts.json) show(r);
     else console.log(formatUpgrade(r));

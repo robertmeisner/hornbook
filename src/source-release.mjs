@@ -1,12 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { builderRoot } from './identity.mjs';
-import { baseManifestPath, lockName, manifestName, stateRel } from './names.mjs';
+import { lockName, manifestName, stateRel } from './names.mjs';
 import { exists, readJson, writeJson } from './util.mjs';
 
 // Identify the source layout independently of version records that may be missing or damaged.
 export function sourceCheckout(project) {
-  return ['.git', 'bin/hb.mjs', 'src/build.mjs', 'src/identity.mjs', 'components/policy/policy.md'].every((f) => exists(path.join(project, f))) && baseManifestPath(path.join(project, 'profiles/default')) !== null;
+  return ['.git', 'bin/hb.mjs', 'src/build.mjs', 'src/identity.mjs', 'components/policy/policy.md'].every((f) => exists(path.join(project, f)));
 }
 
 export function ownCheckout(project) {
@@ -78,8 +78,9 @@ export function restoreReleaseFiles(project, saved, original) {
   for (const [name, data] of Object.entries(saved)) {
     try {
       const file = path.join(project, name);
-      if (data !== null) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, data); }
-      else fs.rmSync(file, { force: true });
+      const present = exists(file);
+      if (data !== null && (!present || !fs.readFileSync(file).equals(data))) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, data); }
+      else if (data === null && present) fs.rmSync(file, { force: true });
     } catch (err) { failures.push(`${name}: ${err.message}`); }
   }
   if (failures.length) throw new Error(`${original?.message ?? 'release preparation failed'}; incomplete restoration: ${failures.join('; ')}`, { cause: original });

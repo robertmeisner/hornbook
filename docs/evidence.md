@@ -166,23 +166,23 @@ The source had a committed minimal `.claude/skills/probe/.claude-plugin/plugin.j
 
 The ordinary main and parent candidates coincide; all other candidates within each layout are distinct and accessible. In each layout the worktree is outside every non-self candidate's tree. In the ordinary clone, common is inside main; in the separate layout common is inside its parent; in the submodule, main, parent and common are inside superproject and common is inside parent. The preflight folder equals the main checkout only in the ordinary clone. The plugin files are present in every linked worktree and in the ordinary preflight folder; they are absent at both special-layout preflight folders.
 
-**Commands.** The exact command templates, with `T=/tmp/hb-dh948-8gFeeh`, `M` the named main tree, `W` its linked worktree, and the fixture content above, were:
+**Commands.** The sanitized command templates use `T=/tmp/hb-dh948-8gFeeh`, `M` for the named main tree and `W` for its linked worktree. `CLAUDE_BIN` replaces the installed Claude executable's home-directory path, and `FIXTURE_EMAIL` replaces the non-personal fixture commit address; the other arguments and the fixture content above are unchanged:
 
 ```sh
-unshare --user --map-root-user --net -- /usr/bin/env -i PATH=/usr/bin:/bin:/home/user/.npm-global/bin HOME="$T/basehome" /usr/bin/python3 "$T/probe.py"
+unshare --user --map-root-user --net -- /usr/bin/env -i PATH="/usr/bin:/bin:$CLAUDE_BIN" HOME="$T/basehome" /usr/bin/python3 "$T/probe.py"
 # Inside that namespace the script used only this environment for Git:
-PATH=/usr/bin:/bin:/home/user/.npm-global/bin HOME="$T/basehome" XDG_CONFIG_HOME="$T/basehome/xdg" XDG_CACHE_HOME="$T/basehome/cache" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 LANG=C.UTF-8
+PATH="/usr/bin:/bin:$CLAUDE_BIN" HOME="$T/basehome" XDG_CONFIG_HOME="$T/basehome/xdg" XDG_CACHE_HOME="$T/basehome/cache" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 LANG=C.UTF-8
 claude --version
 git -C "$T/source" init -q -b main
 git -C "$T/source" config user.name Fixture
-git -C "$T/source" config user.email fixture@example.invalid
+git -C "$T/source" config user.email "$FIXTURE_EMAIL"
 git -C "$T/source" add .claude
 git -C "$T/source" commit -qm fixture
 git clone -q "$T/source" "$T/checkouts/ordinary"
 git clone -q --separate-git-dir "$T/gitdata/separate.git" "$T/source" "$T/checkouts/separate"
 git -C "$T/checkouts/super" init -q -b main
 git -C "$T/checkouts/super" config user.name Fixture
-git -C "$T/checkouts/super" config user.email fixture@example.invalid
+git -C "$T/checkouts/super" config user.email "$FIXTURE_EMAIL"
 git -C "$T/checkouts/super" -c protocol.file.allow=always submodule add -q "$T/source" module
 git -C "$T/checkouts/super" commit -qam submodule
 git -C "$M" worktree add -q --detach "$W" HEAD

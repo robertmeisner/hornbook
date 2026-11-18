@@ -124,6 +124,10 @@ test('same-ID candidates and active payloads with wrong versions are refused wit
   const before = records(p);
   await assert.rejects(buildRelease(p, { bump: 'patch' }), /exactly one valid Applies to builder line/);
   assert.deepEqual(records(p), before);
+  put(p, 'docs/guide.md', before['docs/guide.md'].replace(/\nApplies to builder 1\.2\.3\.\n$/, '\n'));
+  const clean = records(p);
+  await assert.rejects(buildRelease(p, { bump: 'patch', guideSources: { agent: '---\nname: hb-guide\ndescription: test\n---\n{{map}}\n', guide: 'Applies to builder 1.2.0.\n' } }), /inconsistent retained release/);
+  assert.deepEqual(records(p), clean);
 });
 
 test('no replacement failure restores prior bytes and optional lock absence', async () => {

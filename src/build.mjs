@@ -4,7 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkLimitSeconds, loadManifest, readProjectManifest, writeProjectManifest } from './manifest.mjs';
-import { DIGEST_STATE, lockName, lockPath, manifestName, RELEASE_LOCK, statePath, stateRel } from './names.mjs';
+import { DIGEST_STATE, lockPath, manifestName, RELEASE_LOCK, statePath } from './names.mjs';
 import { componentContent, diffLocks, lockFingerprint, resolveComponent, sourceKey } from './resolve.mjs';
 import { LIMITS_FILE, resolveLimits } from './limits.mjs';
 import { MODELS_FILE, applyModels, parseNodes, providerTable, readModelSet, readModels, resolveModels, writeEffortHints } from './models.mjs';
@@ -648,7 +648,9 @@ export async function buildRelease(dir, options = {}) {
       checkSourcePayload(statePath(dir, 'releases', id), id, manifest.version);
       prepareSource(dir, manifest.version);
     }
-    return await buildReleasePrepared(dir, options);
+    const built = await buildReleasePrepared(dir, options);
+    if (own) checkSourcePayload(built.dir, built.id, readProjectManifest(dir).version);
+    return built;
   } catch (err) {
     restoreReleaseFiles(dir, saved, err);
     throw err;

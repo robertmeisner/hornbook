@@ -155,25 +155,40 @@ export function readLedger(repo, commit, cache) {
   if (!commit) return { commit, files: [], order: [] };
   const hit = cache?.snapshot(commit);
   if (hit) return hit;
-  // -z keeps non-ASCII names unquoted, as pushedSnapshot() keys them.
-  const entries = git(repo, ['ls-tree', '-r', '-z', commit]).out.split('\0').filter(Boolean).map((line) => {
+  // -t includes even an empty hb.json tree; -z keeps non-ASCII names unquoted.
+  const entries = git(repo, ['ls-tree', '-r', '-t', '-z', commit]).out.split('\0').filter(Boolean).map((line) => {
     const tab = line.indexOf('\t');
-    return [line.slice(tab + 1), line.slice(0, tab).split(' ')[2]];
-  });
+    const [mode, type, blob] = line.slice(0, tab).split(' ');
+    return [line.slice(tab + 1), blob, type, mode];
+  }).filter(([p, , type]) => type !== 'tree' || p === 'hb.json');
   const known = cache?.blobs(commit) ?? new Map();
-  const wanted = [...new Set(entries.map(([, blob]) => blob).filter((b) => !known.has(b)))];
+  // Diagnostic placeholders in a settings snapshot are not the underlying bytes of a shared blob.
+  for (const [blob, text] of known) if (text.startsWith('\0hb.json:')) known.delete(blob);
+  const settings = entries.find(([p, , type, mode]) => p === 'hb.json' && type === 'blob' && ['100644', '100755'].includes(mode))?.[1];
+  // A cached blob may have been decoded for a different path, so always validate settings bytes on a cache miss.
+  const wanted = [...new Set(entries.filter(([, , type]) => type !== 'tree').map(([, blob]) => blob).filter((b) => !known.has(b) || b === settings))];
+  let settingsText;
   if (wanted.length) {
     const buf = spawnGit(['cat-file', '--batch'], { cwd: repo, input: `${wanted.join('\n')}\n`, maxBuffer: 1 << 28, env: callEnv, windowsHide: true }).stdout;
     let pos = 0;
     for (const blob of wanted) {
       const nl = buf.indexOf(10, pos);
       const size = Number(buf.subarray(pos, nl).toString().split(' ')[2]);
-      known.set(blob, buf.subarray(nl + 1, nl + 1 + size).toString('utf8'));
+      if (!Number.isSafeInteger(size) || size < 0 || nl < 0 || nl + 1 + size >= buf.length) {
+        known.set(blob, '');
+        if (blob === settings) settingsText = '\0hb.json: unreadable blob';
+        pos = nl < 0 ? buf.length : nl + 1;
+        continue;
+      }
+      const bytes = buf.subarray(nl + 1, nl + 1 + size);
+      const text = bytes.toString('utf8');
+      known.set(blob, text);
+      if (blob === settings) settingsText = Buffer.from(text, 'utf8').equals(bytes) ? text : '\0hb.json: invalid UTF-8';
       pos = nl + 1 + size + 1;
     }
   }
   const order = [...addedOrder(repo, commit)].map(([p, o]) => [p, o.index, o.commit]);
-  const snap = { commit, files: entries.map(([p, blob]) => [p, blob, known.get(blob)]), order };
+  const snap = { commit, files: entries.map(([p, blob]) => [p, blob, p === 'hb.json' ? (blob === settings ? settingsText : '\0hb.json: must be a file') : known.get(blob)]), order };
   cache?.putSnapshot(snap);
   return snap;
 }

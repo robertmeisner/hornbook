@@ -65,18 +65,20 @@ const USAGE = `hb <command> [--project dir] [--help]
   uninstall [--remove-records]          remove harness-owned content; the run records stay
     removes the files hb installed and its state files (ledger, active, pending, local, ui and providers .json)
     and keeps every other file under ${STATE_DIRS[0]}/ (${STATE_DIRS[1]}/ in a project on the old name): runs.jsonl, last-run*.log, releases/, build/,
-    replaced/ and the rest. hb itself deletes no run log or Archon artifact, apart from a saved release no run
-    used, which hb apply rebuilds. --remove-records removes the kept records too; refused inside a workflow run
+    replaced/ and the rest. hb clean also leaves run records and Archon artifacts and logs. A saved release no run
+    used may be rebuilt by hb apply. --remove-records removes the kept records under the state folder too; it does not
+    separately target an Archon workspace outside the state folder. It is refused inside a workflow run
   uninstall --all [--yes]               list what hb keeps outside the project folder; --yes removes it
     lists the project's run worktrees (under Archon's workspaces folder) and local hb/ branches, each with its size,
     uncommitted changes and the commits no other branch holds; Archon's workspace folder for the project; the project
     files and records --remove-records would remove; and each hb/ branch on origin. It changes nothing.
     --yes is refused while a run of the project is running or paused, and removes nothing then. Otherwise it removes,
     in this order: the clean run worktrees (git worktree remove, never forced), the local hb/ branches that are
-    checked out nowhere (not hb/backlog), the workspace folder when only empty folders are left in its worktrees/,
-    the hb/ branches on origin, the local remote hb init --local-remote made (its folder and the project's origin
-    setting), what --remove-records removes, and the project's entry in hb's list of projects. On any other origin
-    it only prints the git push --delete commands. It then prints what stays: Archon's registration of the project
+    checked out nowhere (not hb/backlog or symbolic refs), the workspace folder with its artifacts, logs and state when only empty
+    folders are left in its worktrees/, the hb/ branches on origin, the local remote hb init --local-remote made (its folder and the project's origin
+    setting), what --remove-records removes, and the project's entry in hb's list of projects. The records sweep can
+    still delete a workspace nested inside the state folder even with a kept worktree. On any other origin it only
+    prints the git push --delete commands. It then prints what stays: Archon's registration of the project
     (delete it in the Archon Web UI), the shared folders under the store, your own hooks, the backlog/ worktree and
     its local hb/backlog branch. --yes is refused inside a workflow run
   doctor [--json]                       report components, drift and blockers
@@ -97,7 +99,8 @@ const USAGE = `hb <command> [--project dir] [--help]
   component set <id> <key> <json>
   host import [--path source] [--check run-id]  retain the recorded local host
   deliver <task> --as host:name [--admission text] [--digest sha256]  groom a task nobody holds up to the PO's approval,
-    or resume or start delivery; confirms a weighing
+    or resume or start delivery; confirms a weighing. Admission defaults to auto below parallel.max; the owner can
+    require typed declarations with hb task set admission declared
   promote <task>... --to <branch>       print the pull request that carries accepted tasks from their integration branch
     to <branch>: its title and body, the gh command that opens it and the hb task landed line to record it once
     merged. It reads origin and the ledger and changes nothing; a task must be DONE and its commit on origin's
@@ -324,7 +327,7 @@ const EXAMPLE = {
   tools: 'hb tools',
   sync: 'hb sync',
   component: 'hb component add my-flows workflows --local components/my-flows',
-  deliver: 'hb deliver APP-3 --as claude:coordinator --admission "<the instruction you follow and your capacity decision>" (with findings open it weighs them and prints the proposal and one command to confirm it: hb deliver APP-3 --as claude:coordinator --digest <sha256>; on a task nobody has claimed at IDEA or REFINING it grooms the task and stops at approval-required with the hb task ready command)',
+  deliver: 'hb deliver APP-3 --as claude:coordinator (admission defaults to auto below parallel.max; an authorized owner can require --admission for each launch with hb task set admission declared --channel "<why>" --as <owner>; with findings open delivery weighs them and prints the proposal and one command to confirm it: hb deliver APP-3 --as claude:coordinator --digest <sha256>; on an unclaimed IDEA or REFINING task it grooms and stops at approval-required with the hb task ready command)',
   lane: 'hb lane prep APP-3 APP-4, then hb lane check, then hb lane land --as claude:coordinator',
   promote: 'hb promote APP-3 APP-4 --to main',
   pump: 'hb pump --as claude:coordinator --builds 3 --grooms 1',

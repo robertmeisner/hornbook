@@ -2442,17 +2442,18 @@ const commands = {
         if (typeof min !== 'string' || releaseVersion(min).length !== 3) throw refuse('supply --min-release with an x.y.z tail, at or above the first release carrying retirement reads');
         const running = activeRelease();
         if (!running || releaseVersion(running).length !== 3 || compareReleases(running, min) < 0) throw refuse(`active release ${running ?? '(unreadable)'} is unreadable or older than ${min}; activate a compatible release first`);
-        const log = git(call.project, ['log', '--reverse', '--format=%B%x00', model.commit], { allowFail: true });
+        const log = git(call.project, ['log', '--reverse', '--format=%(trailers:unfold)%x00', model.commit], { allowFail: true });
         if (!log.ok) throw refuse('cannot read ledger writer history; restore access to the ledger and retry');
         let anchored = false;
         const older = [];
-        for (const body of log.out.split('\0')) {
-          const release = body.match(/^Hb-Release:[ \t]*(.*)$/m)?.[1]?.trim();
+        for (const trailers of log.out.split('\0')) {
+          const release = [...trailers.matchAll(/^Hb-Release:[ \t]*(.*)$/gmi)].at(-1)?.[1]?.trim();
           if (release === undefined) continue;
           if (!anchored) {
             if (releaseVersion(release).length === 3 && compareReleases(release, min) >= 0) anchored = true;
           } else if (releaseVersion(release).length !== 3 || compareReleases(release, min) < 0) {
-            older.push(`${body.match(/^Hb-Actor:[ \t]*(.*)$/m)?.[1]?.trim() || '(unknown actor)'}: ${release || '(unreadable)'}`);
+            const actor = [...trailers.matchAll(/^Hb-Actor:[ \t]*(.*)$/gmi)].at(-1)?.[1]?.trim();
+            older.push(`${actor || '(unknown actor)'}: ${release || '(unreadable)'}`);
           }
         }
         if (!anchored) throw refuse(`no ledger commit carries a compatible release at least ${min}; make a ledger write on that release first`);

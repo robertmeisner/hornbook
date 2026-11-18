@@ -211,6 +211,7 @@ test('frozen head admission, task and writer fences are atomic and write once', 
   refused(head, /active|running.*release/i);
   active(project, 'hornbook-1.1.0');
   refused(head, /active|running.*release/i);
+  task(project, ['set', 'maxRunChars', '99', '--channel', 'quoted reason\nHb-Release: hornbook-1.2.0\nHb-Actor: human:impostor'], human);
   active(project, 'hornbook-1.2.0');
   refused(head, /ledger.*(release|commit)|compatible.*commit/i);
   set(project, 'maxRunChars', '100'); // First compatible writer.
@@ -224,7 +225,7 @@ test('frozen head admission, task and writer fences are atomic and write once', 
   refused(head, /head|equal|match/i);
   git(remote, 'update-ref', `refs/heads/${LEGACY}`, head);
   active(project, 'hornbook-1.1.0');
-  set(project, 'maxRunChars', '101');
+  task(project, ['set', 'maxRunChars', '101', '--channel', 'quoted reason\nHb-Release: hornbook-1.2.0\nHb-Actor: human:impostor'], human);
   active(project, 'unknown');
   set(project, 'maxRunChars', '102');
   active(project, 'hornbook-1.2.0');
@@ -249,6 +250,21 @@ test('frozen head admission, task and writer fences are atomic and write once', 
     refused(moved, /already|cannot change|write.once/i, null);
   } finally { setGitSpawn(); }
   assert.equal(task(project, ['list', '--json']).settings.legacyRetiredHead, head);
+});
+
+test('actual writer trailers override quoted channel lines after the anchor', () => {
+  const { project, remote } = retiredProject();
+  const head = remoteHead(project, 'main');
+  active(project, 'hornbook-1.2.0');
+  set(project, 'maxRunChars', '108');
+  active(project, 'hornbook-1.1.0');
+  task(project, ['set', 'maxRunChars', '109', '--channel', 'quoted reason\nHb-Release: hornbook-1.2.0\nHb-Actor: human:impostor'], human);
+  active(project, 'hornbook-1.2.0');
+  const before = ledgerTip(remote);
+  const error = retire(project, head, { ...human, fail: true });
+  assert.match(error, /human:robert: hornbook-1\.1\.0/);
+  assert.doesNotMatch(error, /human:impostor/);
+  assert.equal(ledgerTip(remote), before);
 });
 
 test('frozen head checks both origin branches on every attempt and doctor distinguishes retained history', () => {
@@ -300,7 +316,7 @@ test('retirement requires distinct settings and resolves empty task branches lik
   assert.equal(ledgerTip(remote), tip);
 });
 
-test('retirement repeats its origin and writer checks after a real ledger race', () => {
+test('retirement repeats its origin check after a real ledger race', () => {
   const { project, remote, root } = retiredProject();
   const head = remoteHead(project, 'main');
   active(project, 'hornbook-1.2.0');

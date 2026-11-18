@@ -73,8 +73,8 @@ test('user-owned instructions and tracked config stay unchanged and report the s
   assert.equal(fs.readFileSync(file, 'utf8'), 'model = "mine"\n');
 });
 
-test('storeDir keeps its original folder', () => {
-  assert.equal(storeDir({ HB_HOME: TEST_TMP }), path.join(TEST_TMP, '.dev-harness'));
+test('storeDir defaults to the new folder in an empty home', () => {
+  assert.equal(storeDir({ HB_HOME: TEST_TMP }), path.join(TEST_TMP, '.hornbook'));
 });
 
 test('baseline release remains installed, activates, rolls back and verifies run provenance', () => {

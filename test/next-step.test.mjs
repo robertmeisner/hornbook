@@ -146,6 +146,55 @@ for (const [label, o, mine, lines] of TABLE) {
   test(`next step: ${label}`, () => assert.deepEqual(nextStep(view(o)), { mine, lines }));
 }
 
+// An actor who holds the PO, owner, coordinator and implementer roles of the task (DH-896): the one hb deliver line,
+// with the typed admission unless the ledger setting admission is auto. The existing rows above keep their lines.
+const FOUR = ['po', 'owner', 'coordinator', 'implementer'];
+const SOLO = { actor: 'human:pat', coordinator: 'human:pat', roles: FOUR };
+const DELIVER = (admission = true, as = 'human:pat') => `hb deliver APP-1 --as ${as}${admission ? ` ${ADMISSION}` : ''}`;
+const ADVICE = (n) => `${n} should finding(s) are advice and do not block READY: hb task findings APP-1`;
+const SOLO_TABLE = [
+  ['IDEA, no goal fit: the one line replaces the goal-fit and groom lines', { ...SOLO, stage: 'IDEA', goalFit: false }, true, [DELIVER(), ...CLOSE('human:pat')]],
+  ['REFINING with more than the approval missing', { ...SOLO, stage: 'REFINING' }, true, [DELIVER(), ...CLOSE('human:pat')]],
+  ['REFINING with open grill findings, and the advice line stays', { ...SOLO, stage: 'REFINING', openTask: true, advice: 2 }, true, [DELIVER(), ...CLOSE('human:pat'), ADVICE(2)]],
+  ['REFINING, only the PO approval missing: today\'s line', { ...SOLO, stage: 'REFINING', onlyPo: true }, true,
+    ['hb task ready APP-1 --channel "<your words and where you said them>" --as human:pat', ...CLOSE('human:pat')]],
+  ['READY, unclaimed', { ...SOLO, stage: 'READY' }, true, [DELIVER(), ...CLOSE('human:pat')]],
+  ['READY, waiting on a dependency: today\'s line', { ...SOLO, stage: 'READY', waits: 'dependency APP-0 is REVIEW' }, false, ['APP-1 waits: dependency APP-0 is REVIEW', ...CLOSE('human:pat')]],
+  // A claim survives a new version (groom --claimed, then hb task ready); hb deliver claims only an unclaimed task, so the claim comes first.
+  ['READY, the actor still holds a claim from before the new version: claim again, then deliver', { ...SOLO, stage: 'READY', claimant: 'human:pat', roles: [...FOUR, 'claimant'] }, true, ['hb task claim APP-1 --as human:pat', DELIVER()]],
+  ['READY, another actor holds the claim: today\'s lines', { ...SOLO, stage: 'READY', claimant: 'codex:w1' }, true, ['hb task claim APP-1 --as human:pat', DELIVER()]],
+  ['IMPLEMENTING, holding the claim', { ...SOLO, stage: 'IMPLEMENTING', claimant: 'human:pat', roles: [...FOUR, 'claimant'] }, true, [DELIVER()]],
+  ['REVIEW with open code findings, holding the claim', { ...SOLO, stage: 'REVIEW', openCode: true, claimant: 'human:pat', roles: [...FOUR, 'claimant'] }, true, [DELIVER()]],
+  ['REVIEW with open code findings, another actor holds the claim: the weighing lines', { ...SOLO, stage: 'REVIEW', openCode: true, claimant: 'codex:w1' }, true, ADJUDICATE('code').map((l) => l.replaceAll('claude:coord', 'human:pat'))],
+  ['VERIFY alone, holding the claim', { ...SOLO, stage: 'VERIFY', claimant: 'human:pat', roles: [...FOUR, 'claimant'] }, true, [DELIVER()]],
+  ['ACCEPTANCE: the owner\'s lines', { ...SOLO, stage: 'ACCEPTANCE' }, true, [
+    'check the integrated result on main against the acceptance criteria (hb task show APP-1), then:',
+    `hb task accept APP-1 --expect-version ${V} --expect-verify ${R} --expect-integrated ${I} --channel "<the decision and where it was said>" --as human:pat`,
+    'or, to send it back instead:', 'hb task reject APP-1 --to <STAGE> --reason "<why>" --channel "<your words>" --as human:pat']],
+  // Under admission auto the argument is left out of the new lines and of the IMPLEMENTING and VERIFY lines.
+  ['IDEA, admission auto', { ...SOLO, stage: 'IDEA', admission: 'auto' }, true, [DELIVER(false), ...CLOSE('human:pat')]],
+  ['REFINING, admission auto', { ...SOLO, stage: 'REFINING', openTask: true, admission: 'auto' }, true, [DELIVER(false), ...CLOSE('human:pat')]],
+  ['READY, admission auto', { ...SOLO, stage: 'READY', admission: 'auto' }, true, [DELIVER(false), ...CLOSE('human:pat')]],
+  ['REVIEW with open code findings, holding the claim, admission auto', { ...SOLO, stage: 'REVIEW', openCode: true, claimant: 'human:pat', roles: [...FOUR, 'claimant'], admission: 'auto' }, true, [DELIVER(false)]],
+  ['IMPLEMENTING, admission auto', { ...SOLO, stage: 'IMPLEMENTING', claimant: 'human:pat', roles: [...FOUR, 'claimant'], admission: 'auto' }, true, [DELIVER(false)]],
+  ['VERIFY alone, admission auto', { ...SOLO, stage: 'VERIFY', claimant: 'human:pat', roles: [...FOUR, 'claimant'], admission: 'auto' }, true, [DELIVER(false)]],
+  ['IMPLEMENTING for a coordinator who lacks a role, admission auto', { stage: 'IMPLEMENTING', claimant: 'claude:coord', roles: ['coordinator', 'claimant', 'implementer'], admission: 'auto' }, true, ['hb deliver APP-1 --as claude:coord']],
+  ['READY, admission declared names the argument', { ...SOLO, stage: 'READY', admission: 'declared' }, true, [DELIVER(), ...CLOSE('human:pat')]],
+  // An actor who lacks any one of the four roles keeps today's lines.
+  ['READY without the owner role', { ...SOLO, roles: ['po', 'coordinator', 'implementer'] }, true, ['hb task claim APP-1 --as human:pat', DELIVER(), ...CLOSE('human:pat')]],
+  ['READY without the PO role', { ...SOLO, roles: ['owner', 'coordinator', 'implementer'] }, true, ['hb task claim APP-1 --as human:pat', DELIVER()]],
+  ['READY without the coordinator role', { ...SOLO, roles: ['po', 'owner', 'implementer'] }, true, ['hb task claim APP-1 --as human:pat', DELIVER(), ...CLOSE('human:pat')]],
+  ['READY without the implementer role', { ...SOLO, roles: ['po', 'owner', 'coordinator'] }, false,
+    ['APP-1 is READY for its implementer (pool:agents): hb task claim APP-1 --as <an implementer>', ...CLOSE('human:pat')]],
+  ['REFINING without the owner role', { ...SOLO, stage: 'REFINING', roles: ['po', 'coordinator', 'implementer'] }, true, [
+    'hb run harness-groom --task APP-1 --as human:pat', 'hb run --wait <the run id it printed> --as human:pat', 'hb task status APP-1', ...CLOSE('human:pat')]],
+  ['REVIEW with open code findings without the owner role, holding the claim', { ...SOLO, stage: 'REVIEW', openCode: true, claimant: 'human:pat', roles: ['po', 'coordinator', 'implementer', 'claimant'] }, true,
+    ADJUDICATE('code').map((l) => l.replaceAll('claude:coord', 'human:pat'))],
+];
+for (const [label, o, mine, lines] of SOLO_TABLE) {
+  test(`next step, one actor holding every role: ${label}`, () => assert.deepEqual(nextStep(view(o)), { mine, lines }));
+}
+
 // Two READY tasks for a project's start screen; two tasks at VERIFY for its coordinator.
 const twoAtVerify = () => snapshot('next-step two at verify', () => {
   const p = setup(2);
@@ -210,6 +259,31 @@ test('a write ends with its next step in text, and its --json output is as it wa
   const json = JSON.parse(run(other, ['claim', 'DH-1', '--json'], { as: 'codex:w1' }).stdout);
   assert.deepEqual(Object.keys(json), ['id', 'ledger', 'branch']);
   assert.equal(run(other, ['next-step', 'DH-1'], { as: 'codex:w1' }).stdout, 'next: hb run harness-task --task DH-1 --as codex:w1\nnext: hb run --wait <the run id it printed> --as codex:w1\n');
+});
+
+test('a person made every role by hb task role-default gets the one hb deliver line from hb task new, hb task next-step and hb start', () => {
+  const me = 'human:pat';
+  const roles = (owner) => ['role-default', `po=${me}`, `coordinator=${me}`, `implementer=${me}`, ...(owner ? [`owner=${me}`] : []), '--channel', 'chat: "I hold every role"'];
+  const lines = (text) => text.split('\n').filter((l) => l.startsWith('next: ')).map((l) => l.slice(6));
+  const single = (auto) => `hb deliver DH-1 --as ${me}${auto ? '' : ` ${ADMISSION}`}`;
+  const { project } = fixtures.tasks(0);
+  task(project, roles(true), { as: me });
+  const created = lines(run(project, ['new', 'Solo'], { as: me }).stdout);
+  const next = lines(run(project, ['next-step', 'DH-1'], { as: me }).stdout);
+  const screen = run(project, ['start', '--as', me]).stdout.split('\n');
+  // The one line first, then the PO's two close lines; none of the separate steps.
+  for (const l of [created, next]) assert.deepEqual([l[0], l.length], [single(false), 3]);
+  assert.equal(screen[screen.indexOf('next, for DH-1 at IDEA:') + 1], `  ${single(false)}`);
+  assert.ok(!screen.some((l) => /hb run harness-groom|hb task goal-fit|hb run --wait/.test(l)), screen.join('\n'));
+  // Under admission auto the argument is left out of the same line, as of the next write.
+  task(project, ['set', 'admission', 'auto', '--channel', 'chat: "one delivery call builds and integrates"'], { as: me });
+  assert.equal(lines(run(project, ['next-step', 'DH-1'], { as: me }).stdout)[0], single(true));
+  // The owner is part of the setup: where nobody is named owner the same person keeps today's lines.
+  const unowned = fixtures.tasks(0).project;
+  task(unowned, roles(false), { as: me });
+  const roleless = lines(run(unowned, ['new', 'Solo'], { as: me }).stdout);
+  assert.equal(roleless[0], `hb task goal-fit DH-1 yes|partly|no "<the goals it serves and why>" --as ${me}`);
+  assert.equal(roleless[1], `hb run harness-groom --task DH-1 --as ${me}`);
 });
 
 test('the start screen names hb-guide and the required skill of every role the actor holds', () => {

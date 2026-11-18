@@ -816,6 +816,30 @@ When the supervisor's proven answer is a run that had ended under another name (
 
 **Starting an unfinished run again.** A managed `harness-task --task` rerun reads the latest prior run for the same task and task branch. When that run ended unfinished — the implementation did not finish, a limit was reached, the run was stopped, or it stopped on a `coordinator:` item that has since been answered — and its provider, model and task version match this rerun, and the harness supports continuing its session, the rerun continues that run's implement session instead of re-reading the work. Only the latest prior run is ever considered. Otherwise the rerun starts fresh, and its `run-record.json` gains a `recovery` object whose `code` says why: `no-prior-run`, `prior-completed`, `prior-paused`, `prior-active`, `evidence-unavailable`, `branch-unavailable`, `branch-changed`, `task-version-changed`, `provider-changed`, `model-changed`, `binding-unavailable`, `session-unavailable` or `unsupported`; `unsupported` names the pinned Archon, which has no supported way to continue a session across runs, so it is the ordinary outcome today. A `coordinator:` stop that nothing has answered refuses the rerun before Archon starts, before any paid work: record the decision in the task's Implementation Notes or pass it as the rerun's message, then run again. For a resumed run, doctor evidence counts only the records the new run added, reading the source run's own worktree and transcript; when that source cannot be read it reports `boundary unknown` rather than counting copied records.
 
+### One actor who holds every role
+
+A person who is the product owner, owner, coordinator and implementer of their tasks needs no long chain of separate commands. For that actor the `next:` lines at IDEA, at REFINING (when more than the PO's approval is missing, open task findings included), at an unclaimed READY and, for the actor who holds the claim, at REVIEW with open code findings are the one command `hb deliver <id> --as <actor>`, followed by `--admission "<the instruction you follow and your capacity decision>"` unless the ledger setting `admission` is `auto`. The PO's close lines and the advice line stay; so do today's lines where only the PO's approval is missing, at ACCEPTANCE, and for an actor who lacks any one of the four roles. The route, with each stop:
+
+1. **Hold every role.** A person records it once, as themselves and in their own words:
+
+   ```bash
+   hb task role-default po=human:<name> coordinator=human:<name> implementer=human:<name> --channel "<their words and where>" --as human:<name>
+   ```
+
+   It applies to tasks created afterwards: an existing task keeps the roles its file names, its `implementer` too, until the file is edited and saved with `hb task save <id> --as human:<name>`. The single line also needs the owner role, which this command does not name, so run `hb task who` first. Where the owner is empty or is you, add `owner=human:<name>` to the same command (an empty `owner` field on an existing task follows the default). Where another person is the owner, that person records the change as themselves, because the owner role changes hands only by the owner's own command. Without the owner role you keep the separate lines.
+
+2. **Create.** `hb task new "Title" --description "<what you want and why>" --as human:<name>` prints the single `hb deliver` line, then the close lines.
+
+3. **Deliver to the approval.** `hb deliver <id> --as human:<name> --admission "<...>"` grooms, waits for the run, records it and stops at `approval-required` with the groomed sections and the approval command. It also stops where you must act: `confirmation-required` when open findings were weighed (read each disposition, then run the `--digest` command it prints), the `hb task goal-fit` command that `approval-required` names first under `goalFit required`, and `blocked` for a launch without an admission or a groom that failed, was blocked or split the task (read the text and the run it names).
+
+4. **Approve.** `hb task ready <id> --channel "<your words and where you said them>" --as human:<name>` is your decision as product owner; delivery never records it.
+
+5. **Deliver to acceptance.** The same `hb deliver <id> --as human:<name> --admission "<...>"` claims the READY task, builds it, has the change reviewed and integrates it. Its stops are `confirmation-required` for findings, `admission-required` once the build reaches VERIFY (supply a fresh `--admission` for the integration), `blocked`, and `acceptance-required`, the evidence packet.
+
+6. **Accept.** `hb task accept <id> --expect-version <version> --expect-verify <receipt> --expect-integrated <commit> --channel "<your decision and where>" --as human:<name>`, the form the packet printed, is the owner's decision after checking the result against the criteria.
+
+Two settings remove typed stops. `hb task set admission auto --channel "<why>" --as human:<name>` (the owner's) lets `hb deliver` admit its launches itself while fewer runs are active than `parallel.max` and go on from the build into the integration in one call, so the `--admission` argument leaves the `hb deliver` lines of steps 3 and 5 and of the `next:` lines (see [Admission auto](#trial-driver)). `hb task set pumpConfirm true --channel "<why>" --as human:<name>` lets `hb pump --as human:<name>` confirm an adjudication whose proposal rejects every task finding and record READY for it (see [Keeping the places full](#keeping-the-places-full)); it does not change the stops of `hb deliver`. No setting removes the two decisions that are yours: `hb task ready` and `hb task accept`, each in your own words.
+
 ### Closing an idea
 
 A backlog collects ideas nobody will build: duplicates, suggestions a workflow step filed, proposals the product owner turned down. The PO closes them, one or many in one command:

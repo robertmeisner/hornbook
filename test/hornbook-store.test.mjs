@@ -6,6 +6,7 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { storeDir } from '../src/util.mjs';
 import { projectsFile } from '../src/changes.mjs';
+import { markOriented, readSession } from '../src/session.mjs';
 import { acquireHeavyCheckSync, storeDir as heavyStore } from '../components/workflows/.shared/heavy-checks.mjs';
 import { assertStoreSeparate } from '../src/names.mjs';
 
@@ -63,6 +64,24 @@ test('the session hook clears the selected store and leaves the other one untouc
     assert.equal(run.stderr, '');
     assert.equal(fs.existsSync(old), both);
     assert.equal(fs.existsSync(current), false);
+    if (!both) assert.equal(fs.existsSync(path.join(home, '.hornbook')), false);
+  }
+});
+
+test('orientation marks use only the selected store', () => {
+  const project = path.join(TEST_TMP, 'mark-project');
+  fs.mkdirSync(project);
+  for (const both of [false, true]) {
+    const home = path.join(TEST_TMP, both ? 'mark-both' : 'mark-old');
+    const old = path.join(home, '.dev-harness');
+    fs.mkdirSync(old, { recursive: true });
+    if (both) fs.mkdirSync(path.join(home, '.hornbook'));
+    const env = { HB_HOME: home };
+    const session = { pseudo: true };
+    const result = markOriented(session, { project, hb: 'h', release: 'r', env });
+    assert.equal(result.error, null);
+    assert.ok(Object.keys(readSession(session, project, env).projects).length);
+    assert.equal(fs.existsSync(path.join(old, 'sessions')), !both);
     if (!both) assert.equal(fs.existsSync(path.join(home, '.hornbook')), false);
   }
 });

@@ -145,6 +145,7 @@ test('overlap and a prospective store switch are refused before use', () => {
 test('hb refuses prospective state and linked store before build or record deletion', () => {
   const home = path.join(TEST_TMP, 'cli-home');
   fs.mkdirSync(path.join(home, '.dev-harness'), { recursive: true });
+  fs.writeFileSync(path.join(home, 'hornbook.json'), JSON.stringify({ name: 'collision', version: '1.0.0', agents: [], components: {} }));
   const env = { ...process.env, HB_HOME: home, HB_OLD_NAMES_NOTICED: '1' };
   const cli = path.resolve(import.meta.dirname, '../bin/hb.mjs');
   const run = (cwd, ...args) => spawnSync(process.execPath, [cli, ...args], { cwd, env, encoding: 'utf8', windowsHide: true });
@@ -160,5 +161,15 @@ test('hb refuses prospective state and linked store before build or record delet
   const uninstall = run(project, 'uninstall', '--remove-records');
   assert.notEqual(uninstall.status, 0);
   assert.match(uninstall.stderr, /overlap/);
+  assert.equal(fs.readFileSync(path.join(home, '.dev-harness', 'keep'), 'utf8'), 'shared');
+
+  const task = path.resolve(import.meta.dirname, '../components/backlog/task.mjs');
+  const taskResult = spawnSync(process.execPath, [task, 'list'], { cwd: project, env: { ...env, HB_PROJECT: project }, encoding: 'utf8', windowsHide: true });
+  assert.notEqual(taskResult.status, 0);
+  assert.match(taskResult.stderr, /overlap/);
+  const gate = path.resolve(import.meta.dirname, '../components/workflows/.shared/gate.mjs');
+  const gateResult = spawnSync(process.execPath, [gate, 'head'], { cwd: project, env, encoding: 'utf8', windowsHide: true });
+  assert.notEqual(gateResult.status, 0);
+  assert.match(gateResult.stderr, /overlap/);
   assert.equal(fs.readFileSync(path.join(home, '.dev-harness', 'keep'), 'utf8'), 'shared');
 });

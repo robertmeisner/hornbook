@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { NODE_CORE_MARK } from '../src/build.mjs';
+import { NODE_CORE_MARK, buildRelease } from '../src/build.mjs';
 import { doctor, doctorProbe, printDoctor } from '../src/doctor.mjs';
 import { CODEX_SYSTEM_PROMPT_OBSERVED, CONTEXTS, RULES, STATES, codexPolicyText, ruleContexts } from '../src/rule-contexts.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
@@ -244,18 +244,40 @@ test('AC 4: the Codex-session policy cell and the policy row text agree, trusted
   }
 });
 
-test('the installed workflow files of this repository give the Claude-step states they gave before the detection was tightened', () => {
-  const root = path.join(import.meta.dirname, '..', '.archon/workflows/harness');
-  const files = fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory() && fs.existsSync(path.join(root, d.name, `${d.name}.yaml`)));
-  const workflows = Object.fromEntries(files.map((d) => [d.name, fs.readFileSync(path.join(root, d.name, `${d.name}.yaml`), 'utf8')]));
+// DH-945: the workflow sources of this repository, built into a scratch release the way hb build renders them. The installed copy under
+// .archon/workflows/harness changes only when a release is activated, so a test that read it broke on main at the next activation.
+// Ponytail is a git source that tests cannot reach offline, so its skill is a stand-in with the heading the build inlines.
+// shortcut: no model mapping and no external component is built; the steps keep the provider of harness.json, which is Claude.
+async function renderedWorkflows() {
+  const root = path.join(import.meta.dirname, '..');
+  const skills = path.join(TEST_TMP, 'skills');
+  for (const name of ['hb-engineering', 'hb-testing']) writeFile(path.join(skills, name, 'SKILL.md'), fs.readFileSync(path.join(root, 'components/delivery/skills', name, 'SKILL.md'), 'utf8'));
+  writeFile(path.join(skills, 'ponytail/SKILL.md'), '---\nname: ponytail\ndescription: stand-in\n---\n\n# Ponytail\nYou are a lazy senior developer.\n');
+  const local = (dir, kind) => ({ kind, source: { type: 'local', path: dir } });
+  const project = path.join(TEST_TMP, 'project');
+  writeJson(path.join(project, 'harness.json'), {
+    name: 'fixture', version: '1.0.0', agents: ['claude'],
+    archon: { provider: 'claude', model: 'm', effort: 'low', workflowSkills: ['ponytail', 'hb-engineering', 'hb-testing'], workflowPlugins: ['read-guard'] },
+    components: {
+      skills: local(skills, 'skills'), 'read-guard': local(path.join(root, 'components/read-guard'), 'plugin'),
+      policy: local(path.join(root, 'components/policy'), 'policy'), workflows: local(path.join(root, 'components/workflows'), 'workflows'),
+    },
+  });
+  const dir = path.join((await buildRelease(project)).dir, 'archon/harness');
+  const names = fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory() && fs.existsSync(path.join(dir, d.name, `${d.name}.yaml`))).map((d) => d.name);
+  return Object.fromEntries(names.map((name) => [name, fs.readFileSync(path.join(dir, name, `${name}.yaml`), 'utf8')]));
+}
+
+test('the current workflow sources of this repository, rendered by the build, give the Claude-step states they gave before the detection was tightened', async () => {
+  const workflows = await renderedWorkflows();
   assert.ok(workflows['harness-task'] && workflows['harness-recheck'], Object.keys(workflows).join(', '));
   const cells = Object.fromEntries(ruleContexts(facts({ workflows })).map((r) => [r.rule, r.claudeStep]));
   assert.equal(cells.policy.state, 'advisory');
   assert.deepEqual([cells['read-guard'].state, cells['read-guard'].without], ['partial', ['harness-recheck.review', 'harness-task.implement']]);
-  // implement carries the inlined rules, and every fix round resumes it; the fresh review rounds do not.
+  // implement carries the inlined rules, every fix round resumes it, and since DH-779 the review rounds carry them as well.
   assert.equal(cells.ponytail.state, 'partial');
   assert.ok(!cells.ponytail.without.includes('harness-task.implement') && !cells.ponytail.without.some((id) => id.startsWith('harness-task.fix-')), cells.ponytail.without.join(', '));
-  assert.ok(cells.ponytail.without.includes('harness-task.review-r1'));
+  assert.ok(!cells.ponytail.without.some((id) => id.startsWith('harness-task.review-')), cells.ponytail.without.join(', '));
   assert.equal(cells['shell-guard'].state, 'absent');
 });
 

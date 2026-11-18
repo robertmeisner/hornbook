@@ -49,6 +49,9 @@ export function claudeEnv(config, env) {
   return { env: out, removed };
 }
 
+// What to add to a missing-variable message when the Claude config folder removed the variable (claudeEnv's `removed`).
+export const removedNote = (name, removed) => (removed?.includes(name) ? ` (${HB_VAR} removes ${name} from the run's environment; use a variable it keeps, or unset ${HB_VAR})` : '');
+
 // The one launch line. Names variables only, never their values.
 export const claudeConfigLine = (config, removed) =>
   `hb: Claude config folder ${config.dir} (from ${config.source}); removed from the run environment: ${removed.length ? removed.join(', ') : 'nothing, none was set'}`;

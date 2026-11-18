@@ -47,6 +47,8 @@ const QUICK_NAMES = [
   'backlog-history-upgrade', 'backlog-improvement', 'backlog-manifest', 'backlog-newer-receipt', 'backlog-next-order',
   'backlog-optimisation-race', 'backlog-optimisation-release', 'backlog-optimisation', 'backlog-path-ownership',
   'backlog-priority', 'backlog-readjudicate', 'backlog-ready', 'backlog-record-example', 'backlog-split-parent', 'backlog', 'check-tier-quick',
+  // DH-846 requires the CI workflow text test in quick; it reads two files with fs and ran in about 0.1 s solo on 2026-11-17.
+  'ci-workflow',
   'cli-help', 'continuation', 'costs', 'deliver-build-lock', 'dh-161-coordinator-playbook', 'dh-17-git-start-retry', 'dh-227-guide-discovery',
   // DH-829's DoD requires its new regression and the changed apply expectations in quick.
   'dh-31-apply', 'dh-829-untracked-release-files',
@@ -80,6 +82,20 @@ export function resultsReporters(env) {
 
 const FORM = 'npm test -- test/<file>.test.mjs';
 const QUICK_OPTION = '--quick';
+const CHANGED_OPTION = '--changed';
+const TIERS = { [QUICK_OPTION]: 'the quick tier', [CHANGED_OPTION]: 'the quick tier and the changed test files' };
+
+// The test files the whole suite runs (PATTERN, none in a hidden folder or with a hidden name) that changed between base and HEAD,
+// for npm run test:changed (DH-931). null, which runs the whole suite, when base is not a commit or git cannot list the change.
+// Not every .test.mjs file: this repository keeps some outside test/ that the whole suite never runs.
+export function changedTests(base, cwd = process.cwd()) {
+  const git = (...args) => spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
+  if (!base || git('rev-parse', '--verify', '--quiet', `${base}^{commit}`).status !== 0) return null;
+  const diff = git('diff', '--name-only', '-z', '--diff-filter=ACMR', base, 'HEAD', '--');
+  if (diff.status !== 0) return null;
+  return diff.stdout.split('\0').filter((f) => f.startsWith('test/') && f.endsWith('.test.mjs') && !f.split('/').some((x) => x.startsWith('.')) && fs.statSync(path.join(cwd, f), { throwIfNoEntry: false })?.isFile());
+}
+
 // The most test files a model step may name in one run: naming every file one by one is the whole suite again.
 export const MAX_NAMED = 12;
 export const REFUSAL = `npm test did not run: this is a model step of a workflow run. The workflow gate runs the whole suite once after your step, in a shared full-check slot, and names each failing test to you.\nRun only the test files of your change, at most ${MAX_NAMED} in one run, for example: ${FORM}`;
@@ -87,8 +103,9 @@ export const REFUSAL = `npm test did not run: this is a model step of a workflow
 // Why these arguments are not a named run, or null when they are one (DH-364). A named run is existing test files only:
 // an option, a pattern, a folder or another file could start the whole suite again, so none of them reaches node --test.
 export function argumentProblem(args) {
-  if (args.includes(QUICK_OPTION) && args.length > 1) return `npm test did not run: ${QUICK_OPTION} runs the quick tier alone and takes no other argument. Name test files like this: ${FORM}`;
-  if (args[0] === QUICK_OPTION) return null;
+  const tier = Object.keys(TIERS).find((o) => args.includes(o));
+  if (tier && args.length > 1) return `npm test did not run: ${tier} runs ${TIERS[tier]} alone and takes no other argument. Name test files like this: ${FORM}`;
+  if (tier) return null;
   const option = args.find((a) => a.startsWith('-'));
   if (option !== undefined) return `npm test takes test files only: ${option} is an option, and none is passed on. Name test files like this: ${FORM}`;
   // An extended glob can sit in a folder part too, so a path holding any of these characters anywhere is refused.
@@ -207,7 +224,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // npm test -- test/<file>.test.mjs runs only the files it names (DH-364); with no argument it runs the whole suite.
   const args = process.argv.slice(2);
   const quick = args[0] === QUICK_OPTION;
-  const files = quick ? QUICK : args;
+  // --changed: the quick tier plus the changed test files in one run, or the whole suite (no files) when no base is usable.
+  const changed = args.length === 1 && args[0] === CHANGED_OPTION ? changedTests(process.env.HB_FULL_PASS_HEAD) : undefined;
+  if (changed !== undefined) console.log(changed ? `${CHANGED_OPTION}: the quick tier and ${changed.length} test file(s) changed since ${process.env.HB_FULL_PASS_HEAD}` : `${CHANGED_OPTION}: HB_FULL_PASS_HEAD is unset, not a commit or has no readable diff, so the whole suite runs`);
+  const files = quick ? QUICK : changed === undefined ? args : changed ? [...new Set([...QUICK, ...changed])] : [];
   const problem = argumentProblem(args);
   if (problem || agentOwnRun({ env: process.env, ancestors: ancestorCommands(), files })) {
     console.error(problem ?? REFUSAL);

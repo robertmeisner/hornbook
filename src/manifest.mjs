@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { resolveLimits } from './limits.mjs';
-import { modelSets } from './models.mjs';
+import { PROVIDER_TABLE, modelSets } from './models.mjs';
 import { ALLOWED } from './retrospect.mjs';
 import { COMMIT, EXACT, pinRemote, snapshotComplete, snapshotDir, snapshotGit } from './resolve.mjs';
 import { baseManifestPath, lockPath, manifestName, manifestPath } from './names.mjs';
@@ -28,6 +28,36 @@ function checkOptimisation(o, MANIFEST) {
     if (k !== 'halfLifeDays') throw new Error(`${MANIFEST}: optimisation.${k} is not a setting`);
     if (!(Number.isFinite(v) && v > 0)) throw new Error(`${MANIFEST}: optimisation.halfLifeDays must be a positive number`);
   }
+}
+
+// A project adds vendors to a shipped provider that has `keys`, such as pi, and sets nothing else: a new provider id is a hb
+// table entry (the pinned Archon registers a fixed few), and `unsupported` and `nodeLines` stay hb's. Checked per layer, like the others.
+const VENDOR = /^[a-z][a-z0-9-]*$/;
+const VARIABLE = /^[A-Z][A-Z0-9_]*$/;
+function checkProviders(p, MANIFEST) {
+  const object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  const fail = (msg) => { throw new Error(`${MANIFEST}: ${msg}`); };
+  if (!object(p)) fail('providers must be an object');
+  const open = Object.keys(PROVIDER_TABLE).filter((id) => PROVIDER_TABLE[id].keys);
+  for (const [id, entry] of Object.entries(p)) {
+    if (!open.includes(id)) fail(`providers.${id} is not a provider that takes vendors; use ${open.join(' or ')}`);
+    if (!object(entry)) fail(`providers.${id} must be an object with keys`);
+    for (const field of Object.keys(entry)) if (field !== 'keys') fail(`providers.${id}.${field} is not a setting; a project sets only providers.${id}.keys`);
+    if (!object(entry.keys)) fail(`providers.${id}.keys must be an object of vendor: variable`);
+    for (const [vendor, variable] of Object.entries(entry.keys)) {
+      const at = `providers.${id}.keys.${vendor}`;
+      if (!VENDOR.test(vendor)) fail(`${at}: vendor name must match ${VENDOR}`);
+      const shipped = PROVIDER_TABLE[id].keys;
+      if (Object.hasOwn(shipped, vendor)) {
+        if (variable !== shipped[vendor]) fail(`${at}: ${vendor} is shipped with ${shipped[vendor]}; a project cannot give it another variable`);
+      } else if (variable !== null && !(typeof variable === 'string' && VARIABLE.test(variable))) fail(`${at}: the variable must be null or a name matching ${VARIABLE}`);
+    }
+  }
+}
+
+// By provider, then by vendor; both layers passed checkProviders.
+function mergeProviders(base = {}, own = {}) {
+  return Object.fromEntries([...new Set([...Object.keys(base), ...Object.keys(own)])].map((id) => [id, { keys: { ...base[id]?.keys, ...own[id]?.keys } }]));
 }
 
 // The shipped profiles pin every outside component, so an update is an edit of its pin. Checked per file, before
@@ -136,6 +166,7 @@ export function loadManifest(projectDir, { refresh = false, locked = false, offl
     const tb = raw.testBudget;
     if ('testBudget' in raw && (tb === null || typeof tb !== 'object' || Array.isArray(tb))) throw new Error(`${MANIFEST}: testBudget must be an object`);
     if ('optimisation' in raw) checkOptimisation(raw.optimisation, MANIFEST);
+    if ('providers' in raw) checkProviders(raw.providers, MANIFEST);
     const lim = raw.limits;
     if ('limits' in raw && (lim === null || typeof lim !== 'object' || Array.isArray(lim))) throw new Error(`${MANIFEST}: limits must be an object`);
     const imp = raw.improvement;
@@ -174,6 +205,7 @@ export function loadManifest(projectDir, { refresh = false, locked = false, offl
       optimisation: { ...base.optimisation, ...own.optimisation },
       limits: { ...base.limits, ...own.limits },
       ...((base.improvement || own.improvement) && { improvement: { ...base.improvement, ...own.improvement } }),
+      ...((base.providers || own.providers) && { providers: mergeProviders(base.providers, own.providers) }),
       policy: { append: [...(base.policy?.append ?? []), ...(own.policy?.append ?? [])] },
     };
   };
@@ -230,9 +262,10 @@ export function validate(m, MANIFEST = 'the manifest') {
     const tiers = m.checkTiers;
     const object = (v) => v && typeof v === 'object' && !Array.isArray(v);
     const argv = (v) => Array.isArray(v) && v.length && v.every((x) => typeof x === 'string' && x.trim());
-    if (!object(tiers) || Object.keys(tiers).some((k) => !['quick', 'full', 'singleTest', 'baselineSetup'].includes(k))) fail('checkTiers must contain quick, full, singleTest and optional baselineSetup');
-    for (const tier of ['quick', 'full']) {
+    if (!object(tiers) || Object.keys(tiers).some((k) => !['quick', 'full', 'singleTest', 'baselineSetup', 'afterFix'].includes(k))) fail('checkTiers must contain quick, full, singleTest and optional baselineSetup and afterFix');
+    for (const tier of ['quick', 'full', 'afterFix']) {
       const checks = tiers[tier];
+      if (tier === 'afterFix' && checks === undefined) continue;
       if (!object(checks) || !Object.keys(checks).length || Object.entries(checks).some(([k, v]) => !k.trim() || typeof v !== 'string' || !v.trim())) fail(`checkTiers.${tier} must be a nonempty map of commands`);
     }
     if (!argv(tiers.singleTest) || tiers.singleTest.filter((x) => x === '{test}').length !== 1 || tiers.singleTest.some((x) => x !== '{test}' && x.includes('{test}'))) fail('checkTiers.singleTest must contain exactly one whole-argument {test}');

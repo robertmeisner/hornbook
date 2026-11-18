@@ -3,6 +3,7 @@
 // origin steps) its hb branches on origin, the local remote and the project's files and records. Origin is deleted from
 // only when it is exactly the folder hb init --local-remote derives for this project.
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { runsHolding } from './activation.mjs';
@@ -25,6 +26,36 @@ export const tail = (r) => {
 };
 // git's refusal is its first line; the lines after it advise --force, which hb never uses.
 const refusal = (r) => ((r.stderr || r.stdout).trim().split('\n')[0] || `exited ${r.status}`).replace(/^fatal: /, '').replace(/;$/, '');
+
+// Hold Git's ref lock while checking the type: an OID alone also matches a symbolic ref's target.
+const DELETE_DIRECT = `
+const { spawn, spawnSync } = require('node:child_process');
+const readline = require('node:readline');
+const [project, ref, sha] = process.argv.slice(1);
+const child = spawn('git', ['update-ref', '--stdin'], { cwd: project, windowsHide: true });
+let error = '', reason = '', checked = false;
+child.stderr.setEncoding('utf8');
+child.stderr.on('data', (s) => { error += s; });
+child.stdin.on('error', (e) => { reason ||= e.message; });
+child.on('error', (e) => { reason ||= e.message; });
+readline.createInterface({ input: child.stdout }).on('line', (line) => {
+  if (line !== 'prepare: ok' || checked) return;
+  checked = true;
+  const r = spawnSync('git', ['symbolic-ref', '-q', '--no-recurse', ref], { cwd: project, encoding: 'utf8', windowsHide: true });
+  if (r.status === 0) reason = 'symbolic ref; not removed';
+  else if (r.status !== 1 || r.stderr) reason = 'cannot read ref: ' + (r.error?.message || r.stderr?.trim() || 'git failed');
+  child.stdin.end(reason ? 'abort\\n' : 'commit\\n');
+});
+child.on('close', (status) => {
+  console.log(JSON.stringify({ ok: status === 0 && checked && !reason, reason: reason || error.trim() || 'git did not prepare the deletion' }));
+});
+child.stdin.write('start\\noption no-deref\\ndelete ' + ref + ' ' + sha + '\\nprepare\\n');
+`;
+const deleteDirect = (project, name, sha) => {
+  const r = spawnSync(process.execPath, ['--input-type=commonjs', '-e', DELETE_DIRECT, project, `refs/heads/${name}`, sha], { encoding: 'utf8', windowsHide: true });
+  if (r.status !== 0) return { ok: false, reason: r.error?.message || (r.stderr || '').trim() || `exited ${r.status}` };
+  try { return JSON.parse(r.stdout); } catch { return { ok: false, reason: 'could not read Git transaction result' }; }
+};
 // Whether a ref that outlives the uninstall reaches sha: a tag, a local branch that is not in doomed (the local hb/ branches
 // --yes deletes before the origin steps), or a remote-tracking ref of a remote other than origin (`git remote remove origin`
 // deletes origin's). An unreferenced commit, refs/hb/integrate/*, refs/stash, a commit the repository lacks and any git error are lacked.
@@ -281,13 +312,10 @@ export function apply(project, p, { print = () => {}, list, recheck = readOrigin
       run() {
         const held = new Map(worktrees(project).filter((w) => w.branch).map((w) => [w.branch, w.path]));
         return localBranches.map((b) => {
-          // A direct ref may have become symbolic after the plan; never follow it or remove the alias.
-          const symref = git(project, 'symbolic-ref', '-q', '--no-recurse', `refs/heads/${b.name}`);
-          if (!symref.ok && symref.status !== 1) return `kept branch ${b.name}: cannot read ref: ${tail(symref)}`;
-          const keep = b.keep === 'symbolic ref; not removed' ? b.keep : keepBranch(b.name, held, symref.ok);
+          const keep = b.keep === 'symbolic ref; not removed' ? b.keep : keepBranch(b.name, held);
           if (keep) return `kept branch ${b.name}: ${keep}`;
-          const r = git(project, 'update-ref', '--no-deref', '-d', `refs/heads/${b.name}`, b.sha);
-          return r.ok ? `deleted local branch ${b.name}` : `kept branch ${b.name}: ${tail(r)}`;
+          const r = deleteDirect(project, b.name, b.sha);
+          return r.ok ? `deleted local branch ${b.name}` : `kept branch ${b.name}: ${r.reason}`;
         });
       } });
   }

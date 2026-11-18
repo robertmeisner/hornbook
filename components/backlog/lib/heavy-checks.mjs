@@ -207,34 +207,42 @@ function writeAtomic(file, meta) {
   }
 }
 
-// Registration and reclamation use the same marker, so a stale registration cannot replace a new holder.
+// Version-2 guards are separate from the legacy reclaim marker, which old readers can remove after a stale read.
 export function withSlotGuard(file, action) {
-  const marker = `${file}.reclaim`;
+  return withGuard(`${file}.custody-reclaim`, action);
+}
+
+function withGuard(marker, action, depth = 0) {
   const take = () => {
     try { fs.writeFileSync(marker, JSON.stringify({ pid: process.pid, start: processStart(process.pid), at: new Date().toISOString() }), { flag: 'wx' }); return true; }
     catch (e) { if (e.code === 'EEXIST') return false; throw e; }
   };
   if (!take()) {
-    // A recoverer that died leaves its marker behind. Remove it only when that process is confirmed gone.
-    try {
-      const previous = JSON.parse(fs.readFileSync(marker, 'utf8'));
-      const identity = previous && Number.isInteger(previous.pid) ? { pid: previous.pid, start: previous.start } : null;
-      if (!identity || identity.start === null || !identityGone(identity)) return false;
-      fs.rmSync(marker, { force: true });
-    } catch {
-      return false;
-    }
-    if (!take()) return false;
+    // shortcut: 16 nested abandoned recovery guards are left for diagnosis, upgrade if this limit is reached.
+    if (depth >= 16) return false;
+    const recovered = withGuard(`${marker}.reclaim`, () => {
+      try {
+        const previous = JSON.parse(fs.readFileSync(marker, 'utf8'));
+        const identity = previous && Number.isInteger(previous.pid) ? { pid: previous.pid, start: previous.start } : null;
+        if (!identity || identity.start === null || !identityGone(identity)) return false;
+        fs.rmSync(marker, { force: true });
+        return take();
+      } catch {
+        return false;
+      }
+    }, depth + 1);
+    if (!recovered) return false;
   }
   try { return action(); }
   finally { try { fs.rmSync(marker, { force: true }); } catch {} }
 }
 
 // The slot is read again under the marker; only a lock still confirmed reclaimable is removed.
-function reclaim(file, slot, log, env) {
-  return withSlotGuard(file, () => {
+function reclaim(file, slot, log, env, version) {
+  const marker = `${file}.${version === 2 ? 'custody-reclaim' : 'reclaim'}`;
+  return withGuard(marker, () => {
     const state = stateOf(file, slot, env);
-    if (state.state !== 'reclaimable') return false;
+    if (state.state !== 'reclaimable' || state.meta.version !== version) return false;
     fs.rmSync(file, { force: true });
     if (state.meta.version === 2) custodyCache.delete(`${env.HB_TEST_PROC_ROOT || '/proc'}:${state.meta.custody}`);
     log(`reclaimed slot ${slot} from ${state.meta.project} (run ${state.meta.run})`);
@@ -260,7 +268,7 @@ function scan(dir, limit, me, log, env) {
       const file = path.join(dir, slotName(n));
       if (create(file, n, me)) return { slot: n, file };
       const state = stateOf(file, n, env);
-      if (state.state === 'reclaimable' && reclaim(file, n, log, env) && create(file, n, me)) return { slot: n, file };
+      if (state.state === 'reclaimable' && reclaim(file, n, log, env, state.meta.version) && create(file, n, me)) return { slot: n, file };
     }
   }
   return null;

@@ -13,7 +13,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { endRecordedPid, startTimeOf } from './started-pid.mjs';
 import { acquireHeavyCheck as acquireV1 } from './fixtures/heavy-checks-v1.mjs';
 import { checkLimitSeconds, loadManifest } from '../src/manifest.mjs';
-import { acquireHeavyCheck, groupGone, heavyCheckSettings, identityGone, loadAverage, lockDirectory, processStart, slotName, WAIT_LIMIT_MS } from '../components/workflows/.shared/heavy-checks.mjs';
+import { acquireHeavyCheck, groupGone, heavyCheckSettings, identityGone, loadAverage, lockDirectory, processStart, slotName, WAIT_LIMIT_MS, withSlotGuard } from '../components/workflows/.shared/heavy-checks.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const GATE = path.join(root, 'components/workflows/.shared/gate.mjs');
@@ -1223,4 +1223,85 @@ fs.renameSync = function(from, to) {
     await cleanupRecordedChild(child, ready);
     await done;
   }
+});
+
+test('stale guard recovery excludes a concurrent registration or reclaim', linuxCustody, async () => {
+  const home = heavyHome('guard-recovery');
+  const file = path.join(home, 'slot-1.lock');
+  const marker = `${file}.custody-reclaim`;
+  const ready = path.join(home, 'ready'), record = path.join(home, 'child.json'), proceed = path.join(home, 'proceed'), result = path.join(home, 'result');
+  fs.writeFileSync(marker, JSON.stringify({ pid: 2147483647, start: 1 }));
+  const helper = path.join(home, 'recovery.mjs');
+  fs.writeFileSync(helper, `import fs from 'node:fs';
+import { withSlotGuard } from ${JSON.stringify(pathToFileURL(path.join(root, 'components/workflows/.shared/heavy-checks.mjs')).href)};
+const read = fs.readFileSync; let paused = false;
+const stat = read.call(fs, '/proc/self/stat', 'utf8').split(') ').pop().split(' ');
+fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify({pid: process.pid, start: stat[19]}));
+fs.readFileSync = function(file, ...args) {
+  const value = read.call(this, file, ...args);
+  if (file === ${JSON.stringify(marker)} && !paused) {
+    paused = true;
+    fs.writeFileSync(${JSON.stringify(ready)}, '');
+    const deadline = performance.now() + 60000;
+    while (!fs.existsSync(${JSON.stringify(proceed)}) && performance.now() < deadline) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+  }
+  return value;
+};
+const acquired = withSlotGuard(${JSON.stringify(file)}, () => true);
+fs.writeFileSync(${JSON.stringify(result)}, JSON.stringify(acquired));`);
+  const child = spawn(process.execPath, [helper], { env: heavyEnv(home, 'recovery'), stdio: 'ignore', windowsHide: true });
+  const done = new Promise((resolve) => child.on('close', resolve));
+  try {
+    await waitFor(() => fs.existsSync(ready), 'recovery to read the stale marker');
+    assert.equal(withSlotGuard(file, () => true), false, 'another client cannot replace the marker while recovery is in progress');
+    fs.writeFileSync(proceed, '');
+    assert.equal(await done, 0);
+    assert.equal(JSON.parse(fs.readFileSync(result)), true);
+    assert.equal(fs.existsSync(marker), false);
+    assert.equal(withSlotGuard(file, () => true), true);
+    fs.writeFileSync(marker, JSON.stringify({ pid: 2147483647, start: 1 }));
+    fs.writeFileSync(`${marker}.reclaim`, JSON.stringify({ pid: 2147483647, start: 1 }));
+    assert.equal(withSlotGuard(file, () => true), true, 'an abandoned recovery guard is itself recovered');
+    assert.equal(fs.existsSync(marker), false);
+    assert.equal(fs.existsSync(`${marker}.reclaim`), false);
+  } finally {
+    fs.writeFileSync(proceed, '');
+    await cleanupRecordedChild(child, record);
+    await done;
+  }
+});
+
+test('a version-1 host releases its slot after transient registration and unlink failures', linuxCustody, async () => {
+  const { runHostCheck } = await import('../src/integrate.mjs');
+  const home = heavyHome('host-v1-transient');
+  const p = gateProject('host-v1-transient');
+  const slot = path.join(lockDir(home), slotName(1));
+  const preload = path.join(p.dir, 'fail-registration.cjs');
+  const ran = path.join(p.repo, 'ran');
+  fs.writeFileSync(preload, `const fs = require('node:fs'); const rename = fs.renameSync, remove = fs.rmSync;
+fs.renameSync = function(from, to) { if (to === ${JSON.stringify(slot)}) throw Object.assign(new Error('transient rename'), {code: 'EACCES'}); return rename.apply(this, arguments); };
+fs.rmSync = function(file) { if (file === ${JSON.stringify(slot)}) throw Object.assign(new Error('transient unlink'), {code: 'EACCES'}); return remove.apply(this, arguments); };`);
+  const script = path.join(p.repo, 'check.mjs');
+  fs.writeFileSync(script, `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(ran)}, '');`);
+  const env = heavyEnv(home, 'v1', { NODE_OPTIONS: [process.env.NODE_OPTIONS, `--require=${JSON.stringify(preload)}`].filter(Boolean).join(' ') });
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  try {
+    Object.defineProperty(process, 'platform', { configurable: true, value: 'darwin' });
+    const r = runHostCheck(withNode(script), { cwd: p.repo, project: p.repo, run: 'v1', env });
+    assert.equal(r.exitCode, 1);
+    assert.equal(fs.existsSync(ran), false, 'a version-1 check is not started when its slot cannot be removed');
+    assert.equal(fs.existsSync(slot), false, 'the holder releases after storage recovers');
+  } finally { Object.defineProperty(process, 'platform', platform); }
+});
+
+test('a legacy reclaim marker cannot dislodge a version-2 registration guard', linuxCustody, () => {
+  const home = heavyHome('guard-legacy');
+  const file = path.join(home, 'slot-1.lock');
+  const oldMarker = `${file}.reclaim`;
+  assert.equal(withSlotGuard(file, () => {
+    fs.writeFileSync(oldMarker, JSON.stringify({ pid: 2147483647, start: 1 }));
+    fs.rmSync(oldMarker);
+    assert.equal(withSlotGuard(file, () => true), false);
+    return true;
+  }), true);
 });

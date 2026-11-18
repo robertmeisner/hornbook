@@ -486,8 +486,8 @@ export function runHostCheck(command, { cwd, project, run, env = process.env }) 
   } catch { /* no sample: null, as when the platform reports none */ }
   fs.rmSync(file, { force: true });
   fs.rmSync(handoff, { force: true });
-  // A failed registration ran unmarked; leave any retained slot for a contender to verify.
-  if (!note) holder.releaseSync();
+  // A failed version-2 registration ran unmarked; leave any retained slot for a contender to verify.
+  if (!note || !holder.custody) holder.releaseSync();
   if (note) console.error(`heavy checks: ${note}`);
   return { exitCode: status, durationMs, loadAverage, outputSha256: sha256(bytes), output: bytes.toString('utf8'), outputBytes: bytes };
 }

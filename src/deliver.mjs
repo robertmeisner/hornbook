@@ -167,7 +167,8 @@ export async function deliver(project, id, actor, {
   resume = waitRun, recover = recoverLaunch, readReceipt = receiptAt, deliveryRuns = deliveryLines, journal = journalLines, active = readActive,
   continuation = stoppedContinuation, continueRun = recoverRun,
   admission, digest, confirm = checkRun, recordAdmission = writeDeliveryLine, sayAdmission = (entry) => console.error(`hb: admission ${JSON.stringify(entry)}`),
-  refreshRefs = (p) => git(p, 'fetch', '-q', 'origin', '+refs/heads/*:refs/remotes/origin/*'),
+  // The task script's ledger fetch must see the old tip to audit rewrites.
+  refreshRefs = (p) => git(p, 'fetch', '-q', 'origin', '+refs/heads/*:refs/remotes/origin/*', '^refs/heads/hb/backlog'),
   sayLock = (line) => console.error(line), now = () => new Date().toISOString(), beforeTakeover = null, countLeftovers = leftovers, readLockProcess = lockProcess,
 } = {}) {
   if (!id || !/^[a-z]+:\S+$/.test(actor ?? '')) throw new Error('deliver needs a task id and --as <host>:<name>');

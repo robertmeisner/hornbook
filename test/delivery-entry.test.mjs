@@ -16,6 +16,7 @@ import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { hashFile, treeHash } from '../src/util.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
+import { clearRefs, fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { DEAD_PID } from './dead-pid.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -1812,6 +1813,53 @@ test('a ref-only integration change refreshes the selection before reuse or conf
   assert.equal(stopped.outcome, 'blocked');
   assert.match(stopped.reason, /cannot refresh the adjudication selection/);
   assert.deepEqual(offline.confirmations, []);
+});
+
+test('a ledger rewrite during proposal inspection remains visible to the audit-aware fetch', async () => {
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'ledger-rewrite-'));
+  const remote = path.join(root, 'origin.git'), seed = path.join(root, 'seed'), project = path.join(root, 'project');
+  const git = (cwd, ...args) => {
+    const result = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
+    assert.equal(result.status, 0, `git ${args.join(' ')}: ${result.stderr}`);
+    return result.stdout.trim();
+  };
+  git(root, 'init', '--bare', '--initial-branch=main', remote);
+  git(root, 'clone', remote, seed);
+  git(seed, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-m', 'initial');
+  git(seed, 'push', 'origin', 'main');
+  const old = git(seed, 'rev-parse', 'HEAD');
+  git(root, `--git-dir=${remote}`, 'update-ref', 'refs/heads/hb/backlog', old);
+  git(root, 'clone', remote, project);
+  const f = weighingFixture();
+  delete f.deps.refreshRefs;
+  const task = f.deps.task, before = [];
+  f.deps.task = (p, args, opts) => {
+    if (opts && args[0] === 'show') {
+      before.push(git(p, 'rev-parse', 'refs/remotes/origin/hb/backlog'));
+      clearRefs();
+      fetchLedger(p);
+    }
+    return task(p, args, opts);
+  };
+  assert.equal((await deliver(project, 'DH-1', 'codex:worker', f.deps)).outcome, 'confirmation-required');
+  const tree = git(seed, 'rev-parse', 'HEAD^{tree}');
+  const rewritten = git(seed, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit-tree', tree, '-m', 'replacement');
+  git(seed, 'push', 'origin', `${rewritten}:refs/heads/fixture-rewrite`);
+  const resume = f.deps.resume;
+  let updateError;
+  f.deps.resume = async (...args) => {
+    const result = await resume(...args);
+    try { git(root, `--git-dir=${remote}`, 'update-ref', 'refs/heads/hb/backlog', rewritten, old); } catch (e) { updateError = e; throw e; }
+    return result;
+  };
+  const repeated = await deliver(project, 'DH-1', 'codex:worker', f.deps);
+  assert.ifError(updateError);
+  assert.equal(repeated.outcome, 'confirmation-required');
+  assert.equal(repeated.run, 'weigh-1');
+  assert.deepEqual(f.resumed, ['weigh-1']);
+  assert.deepEqual(before, [old, old, rewritten]);
+  assert.equal(git(project, 'rev-parse', 'refs/remotes/origin/hb/backlog'), rewritten);
+  assert.match(fs.readFileSync(path.join(project, '.git', 'hb', 'ledger-rewrites'), 'utf8'), new RegExp(`${old} replaced by ${rewritten}`));
 });
 
 test('a proposal confirmed during inspection is not reused even if its finding stays open', async () => {

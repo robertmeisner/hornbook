@@ -19,6 +19,7 @@ import { DEEPSEEK, PROVIDER_TABLE, deepseekRelease, keyNeeds, onDeepseek, parseN
 import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, readRelease, releaseJev, releasePath, surfaceDrift, verifyReused, claudeSkillsRoot } from './project.mjs';
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
+import { noteTaskRecord } from './task-record.mjs';
 import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, protectedTarget, settleLaunch } from './integrate.mjs';
 import { installTool, pinnedRtk, toolDownload, toolInstalled, toolPath, toolSize } from './tools.mjs';
 import { agentCliProblem, stepEnv } from './node-env.mjs';
@@ -1988,19 +1989,21 @@ async function recordPieces(project, runId, workflow, { actor, trustedId, messag
     const stepsError = stepRows(project, record);
     recovery?.verify();
     return { result: { ...record, recorded }, record, retro: true, stepsError,
-        suggestions: finalRun(record) ? fileSuggestions(project, record, { runTask: filer(project, filingExec) }) : null };
+        suggestions: finalRun(record) ? fileSuggestions(project, record, { runTask: filer(project, filingExec) }) : null,
+        taskRecord: finalRun(record) ? noteTaskRecord(record, { runTask: filer(project, filingExec) }) : null };
   }, lock);
 }
 
 // The retrospective runs after release, including for confirmed adjudications but not inspections. A step row that could
 // not be written is the retrospective's failure; the verdict and receipts above stand. Suggestions follow the same rule:
 // only a final run is read, and their failure never changes the verdict.
-function finishRecord(project, { result, record, retro, stepsError, suggestions }, filingExec, recovery) {
+function finishRecord(project, { result, record, retro, stepsError, suggestions, taskRecord }, filingExec, recovery) {
   recovery?.verify();
   return retro ? {
     ...result,
     retrospective: stepsError ? failedRetrospective(stepsError) : afterRun(project, { record, runTask: filer(project, filingExec) }),
     suggestions,
+    taskRecord,
   } : result;
 }
 
@@ -2056,7 +2059,10 @@ export async function checkRun(project, runId, actor, { digest, reconcile, close
     if (!reverify && digest === undefined && !reconcile && detail.workflow_name !== ADJUDICATE && detail.workflow_name !== RECHECK) {
       const artifacts = runArtifacts(query(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS), runId);
       const stored = readJson(path.join(artifacts, 'run-record.json'), null);
-      if (stored?.verdict === 'passed' && !stored.unfinished && stored.run === runId && stored.workingPath && !exists(stored.workingPath)) return { result: { ...stored, recorded: null, readOnly: true } };
+      if (stored?.verdict === 'passed' && !stored.unfinished && stored.run === runId && stored.workingPath && !exists(stored.workingPath)) {
+        // Only a build record whose note failed is tried again here; everything else is shown as it stands.
+        return { result: { ...stored, recorded: null, readOnly: true, taskRecord: finalRun(stored) ? noteTaskRecord(stored, { runTask: filer(project, filingExec) }) : null } };
+      }
     }
     // The task to deliver comes from Archon's record of the run message hb built, not from a file inside the run.
     const trustedId = String(detail.user_message ?? '').trim().match(/^Backlog task (\S+) /)?.[1] ?? null;

@@ -15,7 +15,7 @@ const MAX_CHARS = 600;
 const done = (s) => typeof s === 'string' && (s === 'filed' || s === 'alreadyOpen' || s === 'kept' || s === 'skipped');
 const oneLine = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 // One line, and no comment opener that could start a ledger marker.
-const normalize = (s) => String(s).replace(/\s+/g, ' ').trim().replaceAll('<!--', '< !--');
+export const normalize = (s) => String(s).replace(/\s+/g, ' ').trim().replaceAll('<!--', '< !--');
 
 // [{ kind, change, evidence }] from a step's file, plus the count of items dropped as invalid or beyond the first 3.
 export function parseSuggestions(text) {

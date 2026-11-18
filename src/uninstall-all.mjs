@@ -29,8 +29,11 @@ const refusal = (r) => ((r.stderr || r.stdout).trim().split('\n')[0] || `exited 
 // --yes deletes before the origin steps), or a remote-tracking ref of a remote other than origin (`git remote remove origin`
 // deletes origin's). An unreferenced commit, refs/hb/integrate/*, refs/stash, a commit the repository lacks and any git error are lacked.
 const holds = (project, sha, doomed) => {
-  const r = git(project, 'for-each-ref', '--contains', sha, '--format=%(refname)', 'refs/heads', 'refs/tags', 'refs/remotes');
-  return r.ok && r.stdout.split('\n').some((ref) => ref.startsWith('refs/tags/') || (ref.startsWith('refs/heads/') ? !doomed.has(ref.slice('refs/heads/'.length)) : ref.startsWith('refs/remotes/') && !ref.startsWith('refs/remotes/origin/')));
+  const r = git(project, 'for-each-ref', '--contains', sha, '--format=%(refname)%09%(symref)', 'refs/heads', 'refs/tags', 'refs/remotes');
+  return r.ok && r.stdout.split('\n').some((line) => {
+    const [ref, symref] = line.split('\t');
+    return !symref && (ref.startsWith('refs/tags/') || (ref.startsWith('refs/heads/') ? !doomed.has(ref.slice('refs/heads/'.length)) : ref.startsWith('refs/remotes/') && !ref.startsWith('refs/remotes/origin/')));
+  });
 };
 // The local hb/ branches the plan deletes (those with no keep reason); the plan and the re-read before each origin step both use this set.
 const doomedBranches = ({ localBranches = [] }) => new Set(localBranches.filter((b) => !b.keep).map((b) => b.name));

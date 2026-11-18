@@ -226,6 +226,29 @@ test('a direct branch changed to a symbolic ref after planning is kept', () => {
   assert.equal(git(p, 'rev-parse', '--verify', 'refs/heads/feature'), sha);
 });
 
+test('an alias to origin tracking does not make an otherwise unheld remote tip safe to delete', () => {
+  const root = folder('origin-symbolic-hb');
+  const p = path.join(root, 'proj');
+  repo(p);
+  const bare = initProject(p, { localRemote: true, probe: () => ({}) }).remote;
+  git(p, 'checkout', '-qb', 'feature');
+  git(p, 'commit', '-q', '--allow-empty', '-m', 'remote-only commit');
+  const sha = git(p, 'rev-parse', 'HEAD');
+  git(p, 'push', '-q', 'origin', 'feature');
+  git(p, 'checkout', '-q', 'main');
+  git(p, 'branch', '-D', 'feature');
+  git(p, 'symbolic-ref', 'refs/heads/hb/alias', 'refs/remotes/origin/feature');
+  const first = plan(p);
+  assert.match(first.stay, /feature outside hb\//);
+  assert.equal(first.localBranches.find((b) => b.name === 'hb/alias').keep, 'symbolic ref; not removed');
+  const lines = [];
+  assert.equal(apply(p, first, { print: (line) => lines.push(line) }).failed, null);
+  assert.equal(fs.existsSync(bare), true);
+  assert.equal(git(bare, 'rev-parse', 'refs/heads/feature'), sha);
+  assert.equal(git(p, 'symbolic-ref', 'refs/heads/hb/alias'), 'refs/remotes/origin/feature');
+  assert.equal(git(p, 'rev-parse', 'refs/heads/hb/alias'), sha);
+});
+
 // Criterion 1.
 test('plan lists each run worktree and local hb/ branch with size, uncommitted changes and commits no other branch holds, and the workspace folder with its size, and changes nothing', () => {
   const f = fixture();

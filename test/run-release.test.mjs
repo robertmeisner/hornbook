@@ -1,4 +1,4 @@
-import { GROOM_SURFACE_PROOF_COMMAND, GROOM_SURFACE_PROOF_BOOTSTRAP, GROOM_SURFACE_PROOF_COMMANDS, GROOM_SURFACE_PROOF_PREVIOUS_COMMAND } from '../src/groom-proof-command.mjs';
+import { GROOM_SURFACE_PROOF_COMMAND, GROOM_SURFACE_PROOF_BOOTSTRAP, GROOM_SURFACE_PROOF_COMMANDS, GROOM_SURFACE_PROOF_PREVIOUS_COMMAND, GROOM_SURFACE_PROOF_RECENT_COMMAND } from '../src/groom-proof-command.mjs';
 import { builderIdentity, builderRoot } from '../src/identity.mjs';
 import { hostPath, importHost } from '../src/host.mjs';
 // A run is checked against the release it started on (its provenance.json), not the active one.
@@ -11,7 +11,7 @@ import test, { before } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { checksKey, verifyRun } from '../src/archon.mjs';
 import { activate, install, releasePath } from '../src/project.mjs';
-import { hashFile, readJson, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
+import { hashFile, readJson, storeDir, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
 
 const A = 'rel-a-1.0.0';
 const B = 'rel-b-1.0.0';
@@ -22,6 +22,7 @@ const OTHER_COMMAND = `echo "groom surface proof ${'0'.repeat(64)}"`;
 let base;
 let baseline;
 let previous; // a baseline whose active release ends its groom final gate with the previous proof command (same content as A otherwise)
+let recent;
 let other; // the same with a command the recorder does not trust
 let n = 0;
 
@@ -85,10 +86,11 @@ before(() => {
     return { base: dir, baseline: commit, release: id };
   };
   previous = variant('rel-previous-1.0.0', GROOM_SURFACE_PROOF_PREVIOUS_COMMAND);
+  recent = variant('rel-recent-1.0.0', GROOM_SURFACE_PROOF_RECENT_COMMAND);
   other = variant('rel-other-1.0.0', OTHER_COMMAND);
   // The stand-in Archon comes after the fixture's activations: it answers no run list, and an activation beside an
   // installed Archon asks it for the runs in progress (DH-663).
-  const bin = path.join(process.env.HB_HOME, '.dev-harness/tools/archon/test', path.basename(process.execPath));
+  const bin = path.join(storeDir(), 'tools/archon/test', path.basename(process.execPath));
   fs.mkdirSync(path.dirname(bin), { recursive: true });
   try { fs.linkSync(process.execPath, bin); } catch { fs.copyFileSync(process.execPath, bin); }
 });
@@ -275,17 +277,20 @@ test('a completed groom with a bound clean surface proof can be recorded after i
 
 // The release hornbook-0.12.163 ended its groom final gate with this command: pinned here, because the recorder must go on
 // trusting that text however the bootstrap is built later (a change of STATE_DIRS changes the built text, not this hash).
-test('the recorder trusts the current proof command and the previous one of hornbook-0.12.163, in that order', () => {
+test('the recorder trusts the current and both exact historical proof commands', () => {
   assert.equal(digest(GROOM_SURFACE_PROOF_PREVIOUS_COMMAND), 'd8ecda9f186bceedd6f708616b146917c335247c16f2effeef6c17d94954ac05');
+  assert.equal(digest(GROOM_SURFACE_PROOF_RECENT_COMMAND), '97b1ec2df603b18daeff9f57c47cb8a6f57649e59635fc495941b272d21e52b0');
   assert.notEqual(GROOM_SURFACE_PROOF_COMMAND, GROOM_SURFACE_PROOF_PREVIOUS_COMMAND);
-  assert.deepEqual(GROOM_SURFACE_PROOF_COMMANDS, [GROOM_SURFACE_PROOF_COMMAND, GROOM_SURFACE_PROOF_PREVIOUS_COMMAND]);
+  assert.deepEqual(GROOM_SURFACE_PROOF_COMMANDS, [GROOM_SURFACE_PROOF_COMMAND, GROOM_SURFACE_PROOF_RECENT_COMMAND, GROOM_SURFACE_PROOF_PREVIOUS_COMMAND]);
 });
 
 test('a groom started on the release with the previous proof command is recorded after its checkout disappears', () => {
-  const w = missingGroom(previous);
-  const r = w.check();
-  assert.equal(r.verdict, 'passed', r.problems.join('\n'));
-  assert.equal(w.lastRun().release, previous.release);
+  for (const old of [previous, recent]) {
+    const w = missingGroom(old);
+    const r = w.check();
+    assert.equal(r.verdict, 'passed', r.problems.join('\n'));
+    assert.equal(w.lastRun().release, old.release);
+  }
 });
 
 test('missing groom checkout fails closed for tampered or untrusted surface proof', () => {
@@ -357,6 +362,26 @@ function captureGroom(w, overrides = {}) {
       WORKFLOW_ID: w.runId, ARCHON_NODE_EXECUTION: JSON.stringify({ runId: w.runId, path: 'final-gate' }), ...overrides },
   });
 }
+
+test('bootstrap selects the legacy host alone and the current host when both exist', () => {
+  const source = hostPath(builderIdentity());
+  for (const both of [false, true]) {
+    const home = path.join(TEST_TMP, both ? 'proof-both' : 'proof-legacy');
+    const legacy = path.join(home, '.dev-harness', 'hosts', path.basename(source));
+    fs.mkdirSync(path.dirname(legacy), { recursive: true });
+    fs.cpSync(source, legacy, { recursive: true });
+    const selected = both ? path.join(home, '.hornbook', 'hosts', path.basename(source)) : legacy;
+    if (both) {
+      fs.mkdirSync(path.dirname(selected), { recursive: true });
+      fs.cpSync(source, selected, { recursive: true });
+    }
+    const w = world();
+    const capture = captureGroom(w, { HB_HOME: home, HB_CLI: path.join(selected, 'bin/hb.mjs') });
+    assert.equal(capture.status, 0, capture.stderr);
+    assert.equal(fs.existsSync(path.join(home, '.hornbook')), both);
+    assert.equal(fs.existsSync(legacy), true);
+  }
+});
 
 test('bootstrap refuses a redirected CLI and changed host bytes before loading producer code', () => {
   const wrong = world();

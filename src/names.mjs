@@ -38,6 +38,30 @@ function nameIn(dir, kind) {
 // The folder that holds the project's release, run records and scripts, as a bare name: .hornbook, or .harness when only that exists.
 export const stateName = (dir) => nameIn(dir, 'state');
 export const statePath = (dir, ...rel) => path.join(dir, stateName(dir), ...rel);
+
+// Resolve existing ancestors too, so a not-yet-created state or store cannot hide behind a symlink.
+function prospectiveRealpath(file) {
+  let dir = path.resolve(file), tail = [];
+  while (!storeExists(dir)) {
+    const parent = path.dirname(dir);
+    if (parent === dir) throw new Error(`cannot resolve ${file}`);
+    tail.unshift(path.basename(dir));
+    dir = parent;
+  }
+  return path.join(fs.realpathSync(dir), ...tail);
+}
+const within = (child, parent) => {
+  const rel = path.relative(parent, child);
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+};
+export function assertStoreSeparate(project, home) {
+  const state = prospectiveRealpath(statePath(project));
+  const stores = [storePath(home), path.join(home, '.hornbook')];
+  for (const store of stores) {
+    const resolved = prospectiveRealpath(store);
+    if (within(state, resolved) || within(resolved, state)) throw new Error(`user store ${store} and project state ${statePath(project)} overlap; use a separate HB_HOME or project`);
+  }
+}
 // The same under the project, as a slash path for a git argument or a message; `rel` is a path under the folder.
 export const stateRel = (dir, rel) => (rel ? `${stateName(dir)}/${rel}` : stateName(dir));
 // Both folder names, the new one first, for a git ref or a history that can hold either.

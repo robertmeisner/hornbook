@@ -7,6 +7,9 @@ const PREVIOUS_BOOTSTRAP = "import fs from \"node:fs\";import path from \"node:p
 export const GROOM_SURFACE_PROOF_BOOTSTRAP = PREVIOUS_BOOTSTRAP.replace(
   'const host=path.join(process.env.HB_HOME??os.homedir(),".dev-harness","hosts",fingerprint)',
   'const home=process.env.HB_HOME??os.homedir(),current=path.join(home,".hornbook"),old=path.join(home,".dev-harness"),has=(f)=>{try{fs.lstatSync(f);return true}catch(e){if(e.code==="ENOENT")return false;throw e}},host=path.join(has(current)||!has(old)?current:old,"hosts",fingerprint)',
+).replace(
+  'const mod=await import(pathToFileURL(path.join(realHost,"src/groom-surface-proof.mjs")).href);',
+  'const names=await import(pathToFileURL(path.join(realHost,"src/names.mjs")).href);names.assertStoreSeparate(process.cwd(),home);const mod=await import(pathToFileURL(path.join(realHost,"src/groom-surface-proof.mjs")).href);',
 );
 
 const command = (text) => "node --input-type=module -e " + String.fromCharCode(39) + text + String.fromCharCode(39) + ' "$ARTIFACTS_DIR" "$WORKFLOW_ID"';

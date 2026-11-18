@@ -36,8 +36,8 @@ import { formatOutdated, outdatedReport } from '../src/outdated.mjs';
 import { createContext, printRecord, probeAfterUpgrade, probeExit, registry, runProbes, selectProbes } from '../src/probe.mjs';
 import { readQueue } from '../src/suggestions.mjs';
 import { report as buildReport, render as renderReport, flowOf, flowText } from '../src/report.mjs';
-import { manifestName, oldNamesNotice, STATE_DIRS, stateName, statePath, stateRel } from '../src/names.mjs';
-import { exists, run } from '../src/util.mjs';
+import { assertStoreSeparate, manifestName, oldNamesNotice, STATE_DIRS, stateName, statePath, stateRel } from '../src/names.mjs';
+import { exists, run, userHome } from '../src/util.mjs';
 import { formatUpgrade, updateReport, upgrade } from '../src/upgrade.mjs';
 import { validateRelease } from '../src/validate.mjs';
 
@@ -218,7 +218,10 @@ const inStateScripts = (p) => STATE_DIRS.some((d) => p.includes(`${d}/bin/`) || 
 {
   const at = process.argv.findIndex((a) => a === '--project' || a.startsWith('--project='));
   const value = at < 0 ? '.' : process.argv[at] === '--project' ? process.argv[at + 1] ?? '.' : process.argv[at].slice(10);
-  try { const line = oldNamesNotice(path.resolve(value)); if (line) console.error(line); }
+  try {
+    if (!process.argv.includes('--help') && process.argv[2] !== 'help') assertStoreSeparate(path.resolve(value), userHome());
+    const line = oldNamesNotice(path.resolve(value)); if (line) console.error(line);
+  }
   catch (e) { console.error(`hb: ${e.message}`); process.exit(1); }
 }
 

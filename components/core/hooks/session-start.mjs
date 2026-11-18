@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -23,6 +23,25 @@ function storePath(home) {
   return has(current) || !has(old) ? current : old;
 }
 
+function assertSeparate(project, home) {
+  const real = (file) => {
+    let dir = resolve(file), tail = [];
+    for (;;) {
+      try { lstatSync(dir); break; } catch (e) { if (e.code !== 'ENOENT') throw e; }
+      const parent = dirname(dir);
+      if (parent === dir) throw new Error(`cannot resolve ${file}`);
+      tail.unshift(basename(dir)); dir = parent;
+    }
+    return join(realpathSync(dir), ...tail);
+  };
+  const inside = (a, b) => { const rel = relative(b, a); return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)); };
+  const state = real(join(project, stateFolder(project)));
+  for (const store of [storePath(home), join(home, '.hornbook')]) {
+    const resolved = real(store);
+    if (inside(state, resolved) || inside(resolved, state)) throw new Error(`user store ${store} and project state overlap`);
+  }
+}
+
 function forgetOrientation() {
   const test = !!process.env.NODE_TEST_CONTEXT;
   const proc = (test && process.env.HB_PROC_ROOT) || '/proc';
@@ -37,7 +56,9 @@ function forgetOrientation() {
     } catch { return; }
     const program = /^node(?:\.exe)?$/.test(base(argv[0])) ? argv[1] ?? '' : argv[0] ?? '';
     if (/^(?:claude|codex)(?:\.exe)?$/.test(base(program)) || /[\\/]@anthropic-ai[\\/]claude-code[\\/]|[\\/]@openai[\\/]codex[\\/]/.test(program)) {
-      rmSync(join(storePath(process.env.HB_HOME ?? homedir()), 'sessions', `${pid}-${fields[19]}.json`), { force: true });
+      const home = process.env.HB_HOME ?? homedir();
+      assertSeparate(process.env.CLAUDE_PROJECT_DIR || process.cwd(), home);
+      rmSync(join(storePath(home), 'sessions', `${pid}-${fields[19]}.json`), { force: true });
       return;
     }
     if (!/^(?:bash|sh|dash|zsh|fish|env|timeout|rtk|sudo|nohup|xargs|script|pwsh|powershell)(?:\.exe)?$/.test(base(argv[0]))) return;
@@ -45,7 +66,7 @@ function forgetOrientation() {
   }
 }
 if (process.argv.includes('--forget')) {
-  try { forgetOrientation(); } catch { /* a hook never blocks a session */ }
+  try { forgetOrientation(); } catch (e) { console.error(`hb: session mark not cleared: ${e.message}`); }
   process.exit(0);
 }
 

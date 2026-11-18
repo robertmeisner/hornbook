@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { storePath } from './names.mjs';
+import { assertStoreSeparate, storePath } from './names.mjs';
 export const SLOT_DIR = ['locks', 'heavy-checks-v1'];
 export const DEFAULT_HEAVY_CHECKS = 2;
 // A waiter that cannot get a slot reports once and runs without one, so one project can never block another forever.
@@ -224,7 +224,7 @@ function settingsOf(options) {
   const log = options.log ?? defaultLog;
   const settings = heavyCheckSettings(env);
   for (const note of settings.notes) log(note);
-  return { env, log, settings, waitLimitMs: waitLimitOf(options, env), stopWaitMs: stopWaitOf(env), pollMs: options.pollMs ?? POLL_MS };
+  return { env, log, settings, project: options.project ?? process.cwd(), waitLimitMs: waitLimitOf(options, env), stopWaitMs: stopWaitOf(env), pollMs: options.pollMs ?? POLL_MS };
 }
 
 const identityOf = (meta) => ({ pid: meta.pid, start: meta.start });
@@ -330,6 +330,7 @@ function myIdentity(options) {
 }
 
 function openDirectory(context) {
+  assertStoreSeparate(context.project, context.env.HB_HOME ?? os.homedir());
   const dir = lockDirectory(context.env);
   try {
     fs.mkdirSync(dir, { recursive: true });

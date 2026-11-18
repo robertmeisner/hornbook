@@ -321,7 +321,7 @@ export async function deliver(project, id, actor, {
     // limit them, and hb clean removes what is safe. A count that cannot be read is left out and blocks nothing.
     const left = () => { try { const n = countLeftovers(project); return n && { leftovers: n }; } catch { return null; } };
     // The effective ledger setting, carried by status --json with the limit it compares against.
-    const auto = (state) => state.status.admission === 'auto';
+    const auto = (state) => !state.status.admissionError && state.status.admission === 'auto';
     // One typed admission covers one launch: the first new launch of the call. The integration that follows a build
     // under auto is admitted by the count, never by the build's typed text.
     let typed = typeof admission === 'string' ? admission.trim() : '';
@@ -335,7 +335,7 @@ export async function deliver(project, id, actor, {
         if (Number.isInteger(max) && activeRuns.length < max) basis = `automatic (admission auto): active runs ${activeRuns.length}, fewer than parallel.max ${max}`;
         else limit = `; admission auto does not admit it: ${activeRuns.length} runs are active and parallel.max is ${max ?? 'unreadable'}`;
       }
-      if (!basis) return stop(`new ${workflow} launch needs --admission with the applicable instruction and coordinator's capacity decision; inspect activeRuns and confirm the instruction before retrying${limit}`, state, { activeRuns, ...left() });
+      if (!basis) return stop(`new ${workflow} launch needs --admission with the applicable instruction and coordinator's capacity decision; inspect activeRuns and confirm the instruction before retrying${state.status.admissionError ? `; admission error: ${state.status.admissionError}` : ''}${limit}`, state, { activeRuns, ...left() });
       const entry = { admission: { task: id, actor, workflow, basis, activeRuns, ...left(), at: now() } };
       sayAdmission(entry.admission);
       recordAdmission(project, entry);

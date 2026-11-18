@@ -128,6 +128,7 @@ export function buildModel(files, order) {
     try {
       if (name === 'config.yml') config = parseYaml(text.replace(/\r\n/g, '\n'));
       else if (name === 'hb.json') {
+        if (text.startsWith('\0hb.json: ')) throw new Error(text.slice('\0hb.json: '.length));
         const value = JSON.parse(text);
         if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('must contain an object');
         hb = value;

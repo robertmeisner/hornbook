@@ -140,8 +140,10 @@ test('invalid or unreadable ledger settings never become the auto default', () =
     importCommits(remote, ref, [{ files: { 'hb.json': value } }]);
     const tip = ledgerTip(remote);
     const res = run(pr, ['status', 'DH-1', '--json']);
-    if (res.status === 0) assert.equal(JSON.parse(res.stdout).parallelMax, null, value);
-    else assert.match(res.stderr, /hb\.json/, value);
+    assert.equal(res.status, 0, `${value}: ${res.stderr}`);
+    const status = JSON.parse(res.stdout);
+    if (value.includes('parallel')) assert.equal(status.parallelMax, null, value);
+    else { assert.equal(status.admission, null, value); assert.match(status.admissionError, /hb\.json/, value); }
     assert.equal(ledgerTip(remote), tip);
   }
 });
@@ -157,8 +159,40 @@ test('an unreadable hb.json blob in a ledger snapshot is reported, not defaulted
   const commit = runGit('commit-tree', tree, '-p', tip, '-m', 'unreadable settings fixture');
   runGit('update-ref', ref, commit);
   const res = run(pr, ['status', 'DH-1', '--json', '--no-fetch']);
-  assert.notEqual(res.status, 0);
-  assert.match(res.stderr, /hb\.json/);
+  assert.equal(res.status, 0, res.stderr);
+  const status = JSON.parse(res.stdout);
+  assert.equal(status.admission, null);
+  assert.match(status.admissionError, /hb\.json/);
+});
+
+for (const kind of ['empty tree', 'invalid UTF-8']) test(`ledger status rejects an hb.json ${kind} without hiding the task`, () => {
+  const { project: pr, remote } = project();
+  const ref = 'refs/remotes/origin/hb/backlog';
+  const runGit = (args, input) => execFileSync('git', args, { cwd: pr, input, encoding: 'utf8', windowsHide: true }).trim();
+  const tip = runGit(['rev-parse', ref]);
+  const root = runGit(['ls-tree', tip]).split('\n').filter((line) => !line.endsWith('\thb.json'));
+  const emptyTree = runGit(['mktree'], '');
+  const badBlob = runGit(['hash-object', '-w', '--stdin'], Buffer.concat([Buffer.from('{"admiss'), Buffer.from([0xff]), Buffer.from('on":"declared"}')]));
+  const entry = kind === 'empty tree' ? `040000 tree ${emptyTree}\thb.json` : `100644 blob ${badBlob}\thb.json`;
+  const tree = runGit(['mktree'], `${[...root, entry].join('\n')}\n`);
+  const commit = runGit(['commit-tree', tree, '-p', tip, '-m', 'damaged settings fixture']);
+  const before = ledgerTip(remote);
+  for (let i = 0; i < 2; i++) { // also exercise a cached snapshot
+    const status = task(pr, ['status', 'DH-1', '--json', '--ref', commit]);
+    assert.equal(status.id, 'DH-1');
+    assert.equal(status.admission, null, entry);
+    assert.match(status.admissionError, /hb\.json/, entry);
+    assert.match(task(pr, ['status', 'DH-1', '--ref', commit]), /hb\.json/);
+  }
+  assert.equal(ledgerTip(remote), before);
+});
+
+test('a valid UTF-8 replacement character in settings is not mistaken for invalid bytes', () => {
+  const { project: pr, remote } = project();
+  importCommits(remote, 'refs/heads/hb/backlog', [{ files: { 'hb.json': '{"note":"�"}' } }]);
+  const status = task(pr, ['status', 'DH-1', '--json']);
+  assert.equal(status.admission, 'auto');
+  assert.equal(status.admissionError, undefined);
 });
 
 test('an unknown admission value or a non-owner changes nothing', () => {

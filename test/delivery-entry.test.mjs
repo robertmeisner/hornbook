@@ -2195,7 +2195,7 @@ test('delivery uses real ledger settings and fails closed on damaged settings', 
       if (args[0] === 'status') {
         const status = runTask(project, ['status', 'DH-1', '--json']);
         if (status.status !== 0) throw new Error(status.stderr);
-        Object.assign(result, (({ admission, parallelMax }) => ({ admission, parallelMax }))(JSON.parse(status.stdout)));
+        Object.assign(result, (({ admission, admissionError, parallelMax }) => ({ admission, admissionError, parallelMax }))(JSON.parse(status.stdout)));
       }
       return result;
     };
@@ -2211,6 +2211,24 @@ test('delivery uses real ledger settings and fails closed on damaged settings', 
   const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.match(result.reason, /needs --admission/);
   assert.deepEqual(f.calls, []);
+});
+
+test('an admission error prevents automatic launches, but does not prevent resuming an existing run', async () => {
+  const status = { admission: 'auto', admissionError: 'hb.json admission must be declared or auto', parallelMax: 3 };
+  const f = fixture({ admission: null, status });
+  const blocked = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.match(blocked.reason, /hb\.json admission/);
+  assert.deepEqual(f.calls, []);
+  const typed = fixture({ admission: 'reviewed instruction and capacity', status: { ...status, admission: null } });
+  await deliver(typed.project, 'DH-1', 'codex:worker', typed.deps);
+  assert.deepEqual(typed.calls, ['harness-task']);
+
+  const resume = fixture({ admission: null, status: { ...status, admission: null },
+    deliveryRuns: [{ run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }],
+    resume: { run: 'run-8', status: 'running', verdict: 'running' } });
+  await deliver(resume.project, 'DH-1', 'codex:worker', resume.deps);
+  assert.deepEqual(resume.calls, []);
+  assert.deepEqual(resume.resumed, ['run-8']);
 });
 
 test('automatic delivery follow-up for newly open findings has no typed admission', async () => {

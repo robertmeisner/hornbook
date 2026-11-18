@@ -59,7 +59,7 @@ test('without --apply it prints the heads and the plan and changes no ref and ta
     ['equal', (r) => r, /plan: equal/, 0],
     ['main ahead', (r) => commitOn(r, MAIN, 'ahead'), new RegExp(`plan: fast-forward ${LEGACY} from `), 1],
     ['legacy ahead', (r) => commitOn(r, LEGACY, 'ahead'), /plan: fast-forward main from /, 1],
-    ['divergent', (r) => { commitOn(r, MAIN, 'a'); commitOn(r, LEGACY, 'b'); }, /diverged/, 1],
+    ['divergent', (r) => { commitOn(r, MAIN, 'a'); commitOn(r, LEGACY, 'b'); }, /^plan: divergent.*\nfinal state: unequal; plan only, nothing was changed$/m, 1],
   ];
   for (const [name, setup, plan, status] of plans) {
     const { project, remote } = drainProject();
@@ -68,6 +68,7 @@ test('without --apply it prints the heads and the plan and changes no ref and ta
     const r = sync(project);
     assert.equal(r.status, status, `${name}: ${r.all}`);
     assert.match(r.all, plan, name);
+    assert.doesNotMatch(r.all, /stopped:/, `${name}: a plan is not a stop`);
     assert.ok(r.out.includes(tip(remote, MAIN)) && r.out.includes(tip(remote, LEGACY)), `${name}: both heads are printed`);
     assert.equal(originRefs(remote), originBefore, `${name}: origin`);
     assert.equal(localRefs(project), localBefore, `${name}: local refs outside refs/remotes/origin/hb/`);
@@ -224,6 +225,37 @@ test('--apply stops when a setting changes from a second clone during the run', 
   assert.equal(r.status, 1, r.all);
   assert.match(r.err, /the settings changed during the run: integration main -> third/);
   assert.equal(tip(remote, LEGACY), head, 'the first push stands and no second one follows');
+});
+
+// Replaces the ledger's task script with one that logs each call to `task-calls` in the remote and reports `integration: third` from its second call on.
+const replaceTaskScript = (project, remote) => {
+  const file = path.join(project, '.harness/bin/task.mjs');
+  const calls = JSON.stringify(path.join(remote, 'task-calls'));
+  fs.rmSync(file);
+  fs.writeFileSync(file, `import fs from 'node:fs';\nfs.appendFileSync(${calls}, 'call\\n');\nconst n = fs.readFileSync(${calls}, 'utf8').split('\\n').filter(Boolean).length;\nconsole.log(JSON.stringify({ settings: { integration: n < 2 ? ${JSON.stringify(MAIN)} : 'third', legacyIntegration: ${JSON.stringify(LEGACY)} } }));\n`);
+};
+
+test('--apply reads the settings again after both locks are held and stops before the first comparison when they differ', () => {
+  const { project, remote } = drainProject();
+  commitOn(remote, MAIN, 'ahead');
+  replaceTaskScript(project, remote);
+  const before = originRefs(remote);
+  const r = apply(project);
+  assert.equal(r.status, 1, r.all);
+  assert.match(r.err, /the settings changed during the run: integration main -> third/);
+  assert.doesNotMatch(r.all, /comparison 1/);
+  assert.equal(count(remote, 'task-calls'), 2, 'one read before the locks, one after');
+  assert.equal(originRefs(remote), before);
+  assert.deepEqual(fs.readdirSync(lockDirOf(project)), [], 'both locks are released');
+});
+
+test('without --apply the settings are read once', () => {
+  const { project, remote } = drainProject();
+  replaceTaskScript(project, remote);
+  const r = sync(project);
+  assert.equal(r.status, 0, r.all);
+  assert.match(r.out, /plan: equal/);
+  assert.equal(count(remote, 'task-calls'), 1);
 });
 
 test('--apply stops after a push is refused and tries no second push', () => {

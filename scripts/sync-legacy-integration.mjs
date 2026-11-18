@@ -83,14 +83,19 @@ function advance(project, { lead, lag }, actor, branches) {
 function drain(project, first, { apply, actor }) {
   const branches = [first.integration, first.legacyIntegration];
   for (let n = 1; n <= MAX_COMPARISONS; n++) {
-    const now = n === 1 ? first : settings(project);
+    // Apply mode reads the settings again at every comparison, the first included, which runs after both locks are held; plan mode takes no lock and keeps its one read.
+    const now = apply ? settings(project) : first;
     if (now.integration !== first.integration || now.legacyIntegration !== first.legacyIntegration) {
       stop(`the settings changed during the run: integration ${first.integration} -> ${now.integration}, legacyIntegration ${first.legacyIntegration} -> ${now.legacyIntegration}`);
     }
     const c = compare(project, branches);
     console.log(`comparison ${n} of ${MAX_COMPARISONS}: ${c.a.branch} ${c.a.head}, ${c.b.branch} ${c.b.head}`);
     if (c.state === 'equal') { console.log('plan: equal\nfinal state: equal'); return 0; }
-    if (c.state === 'divergent') stop(`${c.a.branch} and ${c.b.branch} have diverged; neither is an ancestor of the other`);
+    if (c.state === 'divergent') {
+      if (apply) stop(`${c.a.branch} and ${c.b.branch} have diverged; neither is an ancestor of the other`);
+      console.log(`plan: divergent; ${c.a.branch} and ${c.b.branch} have diverged and neither is an ancestor of the other\nfinal state: unequal; plan only, nothing was changed`);
+      return 1;
+    }
     console.log(`plan: fast-forward ${c.lag.branch} from ${c.lag.head} to ${c.lead.head}`);
     if (!apply) { console.log('final state: unequal; plan only, nothing was changed'); return 1; }
     if (n === MAX_COMPARISONS) stop(`the heads are still unequal after comparison ${n}`);

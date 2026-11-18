@@ -86,7 +86,10 @@ export function checkSourcePayload(dir, id, version) {
     const release = readJson(path.join(dir, 'release.json'));
     if (release.id !== id || release.version !== version || release.builder?.version !== version || guideVersion(path.join(dir, 'skills/hb-guide/guide.md')).version !== version) throw new Error('version records disagree');
   } catch (err) {
-    throw new Error(`${dir}: inconsistent retained release ${id} (${err.message}); preserve it for investigation and bump the version to build a new release (node bin/hb.mjs build --bump patch, then node bin/hb.mjs apply)`);
+    // The refusal restores the settings file, so the same bump would reach this ID and refuse again: name a version past it.
+    const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
+    const next = m ? `, for example ${m[1]}.${m[2]}.${Number(m[3]) + 1}` : '';
+    throw new Error(`${dir}: inconsistent retained release ${id} (${err.message}); it is preserved for investigation and its ID stays taken, so repeating the same bump refuses again. Set "version" in the settings file (harness.json or hornbook.json) to a later one${next}, then run node bin/hb.mjs build and node bin/hb.mjs apply`);
   }
 }
 

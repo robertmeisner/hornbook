@@ -232,7 +232,7 @@ test('same-ID candidates and active payloads with wrong versions are refused wit
   const original = read(p, candidate);
   put(p, candidate, original.replace('Applies to builder 1.2.3.', 'Applies to builder 1.2.2.'));
   const corrupt = read(p, candidate);
-  await assert.rejects(buildRelease(p), /inconsistent retained release.*bump the version/);
+  await assert.rejects(buildRelease(p), /inconsistent retained release.*Set "version"/);
   await assert.rejects(upgrade(p, { locked: true, validate: ok }), /inconsistent retained release/);
   assert.equal(read(p, candidate), corrupt);
   put(p, candidate, original);
@@ -262,6 +262,33 @@ test('same-ID candidates and active payloads with wrong versions are refused wit
   const clean = records(p);
   await assert.rejects(buildRelease(p, { bump: 'patch', guideSources: { agent: '---\nname: hb-guide\ndescription: test\n---\n{{map}}\n', guide: 'Applies to builder 1.2.0.\n' } }), /inconsistent retained release/);
   assert.deepEqual(records(p), clean);
+});
+
+test('a retained candidate at the bumped ID is refused with advice that gets past it', async () => {
+  const { p, buildRelease, upgrade, applyProject } = await fixture();
+  const taken = path.join(p, '.harness/build/hornbook-1.2.4');
+  fs.cpSync(path.join(p, '.harness/build/hornbook-1.2.3'), taken, { recursive: true });
+  // Drifted lock records make the upgrade build instead of returning the up-to-date no-op.
+  const lock = json(p, 'package-lock.json'); lock.packages[''].version = '0.0.1'; writeJson(p, 'package-lock.json', lock);
+  const retained = treeHash(taken), before = records(p);
+  let advice;
+  for (const refuse of [() => buildRelease(p, { bump: 'patch' }), () => upgrade(p, { locked: true, bump: 'patch', validate: ok }), () => buildRelease(p, { bump: 'patch' })]) {
+    advice = await refuse().then(() => assert.fail('expected a refusal'), (err) => err.message);
+    assert.match(advice, /inconsistent retained release hornbook-1\.2\.4/);
+    assert.deepEqual(records(p), before);
+    assert.equal(treeHash(taken), retained);
+  }
+  // The refused ID stays taken, so the advice must not send the person back to the same bump.
+  assert.doesNotMatch(advice, /--bump patch/);
+  const next = /Set "version".*for example (\d+\.\d+\.\d+)/.exec(advice)?.[1];
+  assert.equal(next, '1.2.5');
+  writeJson(p, 'harness.json', { ...json(p, 'harness.json'), version: next });
+  assert.equal((await buildRelease(p)).id, 'hornbook-1.2.5');
+  await applyProject(p, applyOptions);
+  assert.equal(active(p), 'hornbook-1.2.5');
+  guide(p, 'docs/guide.md', '1.2.5');
+  assert.equal(json(p, 'package.json').version, '1.2.5');
+  assert.equal(treeHash(taken), retained);
 });
 
 test('no replacement failure restores prior bytes and optional lock absence', async () => {

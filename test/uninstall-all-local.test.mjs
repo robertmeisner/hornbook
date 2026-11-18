@@ -226,6 +226,49 @@ test('a direct branch changed to a symbolic ref after planning is kept', () => {
   assert.equal(git(p, 'rev-parse', '--verify', 'refs/heads/feature'), sha);
 });
 
+for (const mode of ['before-lock', 'while-locked']) test(`symbolic-ref rewrite ${mode} cannot break branch deletion safety`, () => {
+  const root = folder('racing-symbolic-hb');
+  const p = path.join(root, 'proj');
+  repo(p);
+  git(p, 'branch', 'feature', 'main');
+  git(p, 'branch', 'hb/alias', 'main');
+  const sha = git(p, 'rev-parse', 'refs/heads/feature');
+  const name = process.platform === 'win32' ? 'git.exe' : 'git';
+  const realGit = process.env.PATH.split(path.delimiter).map((d) => path.join(d, name)).find((f) => fs.existsSync(f));
+  assert.ok(realGit, 'git is on PATH');
+  const bin = path.join(root, 'bin');
+  fs.mkdirSync(bin);
+  try { fs.linkSync(process.execPath, path.join(bin, name)); } catch { fs.copyFileSync(process.execPath, path.join(bin, name)); }
+  const shim = path.join(root, 'git-shim.cjs');
+  writeFile(shim, `const path = require('node:path'), fs = require('node:fs'), cp = require('node:child_process');
+if (path.basename(process.execPath).toLowerCase() === ${JSON.stringify(name)}) {
+  const args = [path.basename(process.argv[1]), ...process.argv.slice(2)], real = process.env.REAL_GIT;
+  if (!fs.existsSync(process.env.RACE_MARKER) && (process.env.RACE_MODE === 'before-lock' ? args[0] === 'update-ref' : args[0] === 'symbolic-ref' && args[1] === '-q')) {
+    const race = cp.spawnSync(real, ['symbolic-ref', 'refs/heads/hb/alias', 'refs/heads/feature'], { encoding: 'utf8' });
+    fs.writeFileSync(process.env.RACE_MARKER, String(race.status));
+  }
+  const child = cp.spawnSync(real, args, { stdio: 'inherit', windowsHide: true });
+  process.exit(child.status ?? 1);
+}
+`);
+  const marker = path.join(root, 'raced');
+  const result = hb({ root, p }, { yes: true, env: {
+    PATH: `${bin}${path.delimiter}${process.env.PATH}`, REAL_GIT: realGit, RACE_MARKER: marker, RACE_MODE: mode,
+    NODE_OPTIONS: `--require="${SHIM.replaceAll('\\', '/')}" --require="${shim.replaceAll('\\', '/')}"`,
+  } });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.equal(fs.existsSync(marker), true, 'the concurrent rewrite was attempted');
+  if (mode === 'before-lock') {
+    assert.equal(fs.readFileSync(marker, 'utf8'), '0');
+    assert.match(clean(result.stdout), /^kept branch hb\/alias: symbolic ref; not removed$/m);
+    assert.equal(git(p, 'symbolic-ref', 'refs/heads/hb/alias'), 'refs/heads/feature');
+  } else {
+    assert.notEqual(fs.readFileSync(marker, 'utf8'), '0', 'Git refuses the rewrite while the deletion holds the ref lock');
+    assert.match(clean(result.stdout), /^deleted local branch hb\/alias$/m);
+  }
+  assert.equal(git(p, 'rev-parse', 'refs/heads/feature'), sha);
+});
+
 test('an alias to origin tracking does not make an otherwise unheld remote tip safe to delete', () => {
   const root = folder('origin-symbolic-hb');
   const p = path.join(root, 'proj');

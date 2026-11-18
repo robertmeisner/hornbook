@@ -4,13 +4,9 @@ import { builderRoot } from './identity.mjs';
 import { lockName, manifestName, stateRel } from './names.mjs';
 import { exists, readJson, writeJson } from './util.mjs';
 
-// A source checkout has the builder's package and source layout, not just its project name.
+// Identify the source layout independently of version records that may be missing or damaged.
 export function sourceCheckout(project) {
-  try {
-    const pkg = readJson(path.join(project, 'package.json'));
-    return pkg.name === 'hornbook' && pkg.bin?.hb === 'bin/hb.mjs' &&
-      ['.git', 'bin/hb.mjs', 'src/build.mjs', 'src/identity.mjs', 'components/policy/policy.md', 'docs/guide.md'].every((f) => exists(path.join(project, f)));
-  } catch { return false; }
+  return ['.git', 'bin/hb.mjs', 'src/build.mjs', 'src/identity.mjs', 'components/policy/policy.md', 'profiles/default/harness.json'].every((f) => exists(path.join(project, f)));
 }
 
 export function ownCheckout(project) {
@@ -68,7 +64,7 @@ export function checkSourcePayload(dir, id, version) {
     const release = readJson(path.join(dir, 'release.json'));
     if (release.id !== id || release.version !== version || release.builder?.version !== version || guideVersion(path.join(dir, 'skills/hb-guide/guide.md')).version !== version) throw new Error('version records disagree');
   } catch (err) {
-    throw new Error(`${dir}: inconsistent retained release ${id} (${err.message}); preserve it for investigation and bump the version to build a new release`);
+    throw new Error(`${dir}: inconsistent retained release ${id} (${err.message}); preserve it for investigation and bump the version to build a new release (node bin/hb.mjs build --bump patch, then node bin/hb.mjs apply)`);
   }
 }
 

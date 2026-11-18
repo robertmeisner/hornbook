@@ -286,6 +286,33 @@ test('record deletion refuses store links into project state', () => {
   assert.equal(fs.readFileSync(path.join(shared, 'keep'), 'utf8'), 'tools');
 });
 
+test('the record-deletion store scan checks links without entering them and refuses what it cannot read', () => {
+  const root = path.join(TEST_TMP, 'scan-bounds'), home = path.join(root, 'home'), store = path.join(home, '.hornbook');
+  const project = path.join(root, 'project'), state = path.join(project, '.hornbook'), outside = path.join(root, 'outside');
+  fs.mkdirSync(path.join(state, 'data'), { recursive: true }); fs.mkdirSync(path.join(store, 'real', 'deep'), { recursive: true }); fs.mkdirSync(outside);
+  fs.writeFileSync(path.join(state, 'data', 'keep'), 'records');
+  const scan = () => assertStoreSeparate(project, home, { inspectStore: true });
+  // A link back to its own parent ends the walk at once; a link out to a folder holding a link into state is judged
+  // by its own target, so the folder it names is not entered.
+  linkDir(store, path.join(store, 'real', 'up'));
+  linkDir(path.join(state, 'data'), path.join(outside, 'inner'));
+  linkDir(outside, path.join(store, 'out'));
+  scan();
+  // A folder that cannot be read is a refusal that names it, not a bare system error.
+  const read = fs.readdirSync, deep = path.join(store, 'real', 'deep');
+  fs.readdirSync = (dir, ...rest) => { if (String(dir) === deep) throw Object.assign(new Error('denied'), { code: 'EACCES' }); return read(dir, ...rest); };
+  try { assert.throws(scan, (e) => e.code === 'HB_STORE_UNREADABLE' && e.message.includes(`cannot read user store folder ${deep} (EACCES)`)); } finally { fs.readdirSync = read; }
+  if (process.platform === 'win32') return; // a file link needs a privilege there
+  // A link cycle cannot be resolved: hb says so and deletes nothing.
+  fs.symlinkSync('cycle-b', path.join(store, 'cycle-a')); fs.symlinkSync('cycle-a', path.join(store, 'cycle-b'));
+  assert.throws(scan, (e) => e.code === 'HB_STORE_UNREADABLE' && /^cannot resolve user store link \S+cycle-[ab] \(ELOOP\)/.test(e.message));
+  const cli = path.resolve(import.meta.dirname, '../bin/hb.mjs');
+  const result = spawnSync(process.execPath, [cli, 'uninstall', '--remove-records', '--project', project], { env: { ...process.env, HB_HOME: home }, encoding: 'utf8', windowsHide: true });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /^hb: cannot resolve user store link \S+cycle-[ab] \(ELOOP\)/);
+  assert.equal(fs.readFileSync(path.join(state, 'data', 'keep'), 'utf8'), 'records');
+});
+
 test('unusable heavy-check storage warns without switching stores', async () => {
   const project = path.join(TEST_TMP, 'broken-slot-project');
   fs.mkdirSync(project);

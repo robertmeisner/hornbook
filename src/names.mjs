@@ -79,19 +79,23 @@ export function assertStoreSeparate(project, home, { inspectStore = false } = {}
     }
   }
   if (inspectStore && storeExists(store)) {
-    const state = prospectiveRealpath(selected), seen = new Set();
-    const scan = (file) => {
-      const real = prospectiveRealpath(file);
-      if (within(real, state) || within(state, real)) {
-        const error = new Error(`user store ${file} and project state ${selected} overlap; use a separate HB_HOME or project`);
-        error.code = 'HB_STORE_OVERLAP';
-        throw error;
+    // Below the roots checked above only a link can put store data inside project state, so each link's target is
+    // checked once and never entered: no loop, and nothing outside the store is read. Real folders are walked as they are.
+    // shortcut: the walk reads every folder of the store, so a very large store makes record deletion slow; add an index if that bites.
+    const state = prospectiveRealpath(selected);
+    const refuse = (code, message) => Object.assign(new Error(message), { code });
+    const unreadable = (what, file, e) => refuse('HB_STORE_UNREADABLE', `cannot ${what} ${file} (${e.code ?? e.message}), so hb cannot tell whether the user store overlaps project state ${selected}; fix it or use a separate HB_HOME or project`);
+    const scan = (dir) => {
+      let entries;
+      try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { throw unreadable('read user store folder', dir, e); }
+      for (const entry of entries) {
+        const file = path.join(dir, entry.name);
+        if (entry.isDirectory()) { scan(file); continue; }
+        if (!entry.isSymbolicLink()) continue;
+        let target;
+        try { target = prospectiveRealpath(file); } catch (e) { throw unreadable('resolve user store link', file, e); }
+        if (within(target, state) || within(state, target)) throw refuse('HB_STORE_OVERLAP', `user store ${file} and project state ${selected} overlap; use a separate HB_HOME or project`);
       }
-      if (seen.has(real)) return;
-      seen.add(real);
-      let stat;
-      try { stat = fs.statSync(file); } catch (e) { if (e.code === 'ENOENT') return; throw e; }
-      if (stat.isDirectory()) for (const entry of fs.readdirSync(file)) scan(path.join(file, entry));
     };
     scan(store);
   }

@@ -460,7 +460,7 @@ function afterActivation(write) {
   if (n > 0) write(finishingLine(n, readActive(project).release));
 }
 
-const invocationGate = plainHelp ? undefined : orientationGate(project, cmd, args, opts, process.argv.slice(2), !cmd || opts.version || noHarnessProject(project));
+const invocationGate = orientationGate(project, cmd, args, opts, process.argv.slice(2), !cmd || opts.version || noHarnessProject(project));
 
 // The written parts must be the parsed ones, so a rolled-over date (Feb 30) is refused.
 const ISO = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})?)?$/;

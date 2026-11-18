@@ -9,7 +9,7 @@ import { activeRelease, archonBin, runWorkflow, workflowSteps } from './archon.m
 import { callJev, MAX_REQUEST_CHARS, requestSize } from '../components/backlog/lib/jev.mjs';
 import { parseNodes } from './models.mjs';
 import { lockPath, manifestPath, statePath } from './names.mjs';
-import { copyTree, exists, readJson, userHome, writeJson } from './util.mjs';
+import { copyTree, exists, readJson, storeDir, userHome, writeJson } from './util.mjs';
 
 export const HISTORY_FILE = 'probe-history.jsonl';
 export const DEEPSEEK_MODEL = 'deepseek-flash';
@@ -346,7 +346,7 @@ export function createContext(project, options = {}) {
   const env = options.env ?? process.env;
   const now = options.now ?? (() => new Date());
   const print = options.print ?? ((line) => console.log(line));
-  const root = options.probeRoot ?? env.HB_PROBE_ROOT ?? path.join(userHome(env), '.dev-harness', 'probe');
+  const root = options.probeRoot ?? env.HB_PROBE_ROOT ?? path.join(storeDir(env), 'probe');
   const runDir = options.runDir ?? path.join(root, stampOf(now()));
   const fixtures = options.fixtureRoot ?? fixtureRoot(project);
   const overrides = options.services ?? {};

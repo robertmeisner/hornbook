@@ -14,6 +14,16 @@ export const RELEASE_LOCK = 'harness.lock.json';
 
 const has = (dir, f) => fs.existsSync(path.join(dir, f));
 
+// A broken link is still a selected store: let its consumer report the error instead of falling back.
+const storeExists = (file) => {
+  try { fs.lstatSync(file); return true; } catch (e) { if (e.code === 'ENOENT') return false; throw e; }
+};
+export function storePath(home) {
+  const current = path.join(home, '.hornbook');
+  const old = path.join(home, '.dev-harness');
+  return storeExists(current) || !storeExists(old) ? current : old;
+}
+
 // The name a project uses for `kind`: the new name when present, the old one when only it exists, else the new name.
 // A pin file not written yet follows the settings file, so a project with the old settings file never gets a second
 // naming beside it. Both of a pair present is refused, because two files would disagree about one project. Nothing is

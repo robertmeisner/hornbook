@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +17,12 @@ try { additionalContext = readFileSync(join(root, 'policy-core.md'), 'utf8'); } 
 // The session's orientation mark is removed, so the next hb command asks for hb start again. The agent session is the
 // first ancestor past shells whose program (argv[0], or the script node runs) is Claude Code or Codex, as in
 // src/session.mjs; the test seams count only under the test runner.
+function storePath(home) {
+  const current = join(home, '.hornbook'), old = join(home, '.dev-harness');
+  const has = (file) => { try { lstatSync(file); return true; } catch (e) { if (e.code === 'ENOENT') return false; throw e; } };
+  return has(current) || !has(old) ? current : old;
+}
+
 function forgetOrientation() {
   const test = !!process.env.NODE_TEST_CONTEXT;
   const proc = (test && process.env.HB_PROC_ROOT) || '/proc';
@@ -31,7 +37,7 @@ function forgetOrientation() {
     } catch { return; }
     const program = /^node(?:\.exe)?$/.test(base(argv[0])) ? argv[1] ?? '' : argv[0] ?? '';
     if (/^(?:claude|codex)(?:\.exe)?$/.test(base(program)) || /[\\/]@anthropic-ai[\\/]claude-code[\\/]|[\\/]@openai[\\/]codex[\\/]/.test(program)) {
-      rmSync(join(process.env.HB_HOME ?? homedir(), '.dev-harness', 'sessions', `${pid}-${fields[19]}.json`), { force: true });
+      rmSync(join(storePath(process.env.HB_HOME ?? homedir()), 'sessions', `${pid}-${fields[19]}.json`), { force: true });
       return;
     }
     if (!/^(?:bash|sh|dash|zsh|fish|env|timeout|rtk|sudo|nohup|xargs|script|pwsh|powershell)(?:\.exe)?$/.test(base(argv[0]))) return;

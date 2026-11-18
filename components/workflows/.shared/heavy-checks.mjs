@@ -4,9 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-
-// hb's own home folder. HB_HOME moves the profile (tests use it); the store keeps the same name inside it.
-export const STORE = '.dev-harness';
+import { storePath } from './names.mjs';
 export const SLOT_DIR = ['locks', 'heavy-checks-v1'];
 export const DEFAULT_HEAVY_CHECKS = 2;
 // A waiter that cannot get a slot reports once and runs without one, so one project can never block another forever.
@@ -15,7 +13,7 @@ export const POLL_MS = 200;
 // How long a release waits for the supervised check tree to be confirmed stopped before it keeps the slot.
 export const STOP_WAIT_MS = 5000;
 
-export const storeDir = (env = process.env) => path.join(env.HB_HOME ?? os.homedir(), STORE);
+export const storeDir = (env = process.env) => storePath(env.HB_HOME ?? os.homedir());
 export const lockDirectory = (env = process.env) => path.join(storeDir(env), ...SLOT_DIR);
 export const slotName = (n) => `slot-${n}.lock`;
 

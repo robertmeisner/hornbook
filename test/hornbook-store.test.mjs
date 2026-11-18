@@ -68,6 +68,25 @@ test('the session hook clears the selected store and leaves the other one untouc
   }
 });
 
+test('heavy-check slots use the selected store and leave the other intact', () => {
+  const project = path.join(TEST_TMP, 'slot-project');
+  fs.mkdirSync(project);
+  for (const both of [false, true]) {
+    const home = path.join(TEST_TMP, both ? 'slot-both' : 'slot-old');
+    const old = path.join(home, '.dev-harness');
+    fs.mkdirSync(old, { recursive: true });
+    fs.writeFileSync(path.join(old, 'keep'), 'old');
+    if (both) fs.mkdirSync(path.join(home, '.hornbook'));
+    const holder = acquireHeavyCheckSync({ project, run: 'r', env: { HB_HOME: home }, log: () => {} });
+    assert.equal(holder.slot, 1);
+    assert.ok(holder.file.startsWith(path.join(home, both ? '.hornbook' : '.dev-harness') + path.sep));
+    assert.equal(holder.releaseSync(), true);
+    assert.equal(fs.readFileSync(path.join(old, 'keep'), 'utf8'), 'old');
+    if (!both) assert.equal(fs.existsSync(path.join(home, '.hornbook')), false);
+    else assert.equal(fs.existsSync(path.join(old, 'locks')), false);
+  }
+});
+
 test('orientation marks use only the selected store', () => {
   const project = path.join(TEST_TMP, 'mark-project');
   fs.mkdirSync(project);

@@ -994,7 +994,7 @@ function stepView(model, id, actor) {
     unroled: model.unroled ??= !Object.keys(model.defaults ?? {}).length && ![...model.tasks.values()].some((x) => x.meta.po || x.meta.owner || x.meta.coordinator),
     waits: gate('IMPLEMENTING')?.reasons.find((r) => r.startsWith('dependency')) ?? null, openTask: d.open.task.length > 0, advice: d.advice?.length ?? 0, openCode: d.open.code.length > 0,
     onlyPo: gate('READY')?.reasons.length === 1 && gate('READY').reasons[0] === 'no PO approval for the current version',
-    goalFit: hasGoalFit(model, id), reviewNeed: gate('VERIFY')?.reasons[0] ?? null, integration, version: d.version,
+    goalFit: hasGoalFit(model, id), reviewNeed: gate('VERIFY')?.reasons[0] ?? null, admission: model.hb.admission === 'auto' ? 'auto' : 'declared', integration, version: d.version,
     verify: verify?.file ?? null, integrated: verify?.integrated ?? null, peers, nextReady, file: t.file ? `backlog/${t.file}` : null,
     continuation: ['IMPLEMENTING', 'REVIEW'].includes(d.stage) && d.claim
       ? stoppedContinuation(call.project, { id, version: t.version, claim: d.claim, decisions: valid.filter((r) => r.type === 'interpretation') }) : null,
@@ -2592,8 +2592,9 @@ const commands = {
   },
 
   // The PO closes one task or several for good, with one kind and one reason, in one ledger write: the tasks leave
-  // list, next and the brief's open counts, and their files and receipts stay. Only a task before implementation with
-  // no claim is closed; work in progress is released or finished first.
+  // list, next and the brief's open counts, and their files and receipts stay. A task with no claim is closed at any
+  // stage before ACCEPTANCE, paused or not (the ledger counts the receipt while a task is paused); a claimed task is
+  // released first, and a task at ACCEPTANCE or DONE has its work integrated and is left to its owner.
   close(opts) {
     const ids = [...new Set(opts._)];
     const actor = makeActor(opts, call.env);
@@ -2604,7 +2605,9 @@ const commands = {
       for (const id of ids) {
         const d = poDecides(model, id, actor, 'close');
         if (d.stage === CLOSED) throw refuse(`${id} is already closed (${d.closed.kind})`);
-        if (d.claim || STAGE[d.stage] >= STAGE.IMPLEMENTING) throw refuse(`${id} is ${d.stage}${d.claim ? `, claimed by ${d.claim.actor.id}` : ''}; only a task before implementation with no claim is closed: release its claim or finish it first`);
+        // ACCEPTANCE and DONE come first: a DONE task still shows its claim.
+        if (STAGE[d.stage] >= STAGE.ACCEPTANCE) throw refuse(d.stage === 'DONE' ? `${id} is DONE; finished work is not closed` : `${id} is ${d.stage}; its work is integrated and its owner accepts or rejects it (hb task accept or hb task reject)`);
+        if (d.claim) throw refuse(`${id} is ${d.stage}, claimed by ${d.claim.actor.id}; only a task with no claim is closed: release its claim first (hb task release ${id} --reason "<why>")`);
       }
       const fields = { kind: opts.kind, reason: String(opts.reason).trim(), ...(opts.of !== undefined && { duplicateOf: opts.of }) };
       // An older ledger's board settings do not list the status yet; they get it with the first close.

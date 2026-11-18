@@ -17,7 +17,7 @@ For owner acceptance, compare evidence with the goal and convey conclusions and 
 
 - Approve the current version as READY: `hb task ready <id> --channel "<your words and where you said them>" --as <you>`
 - Decline this version for redrafting: `hb task ready <id> --channel "<your words>" --decline --as <you>`
-- Close a task the project will not do (CLOSED): `hb task close <id>... --kind declined|duplicate|obsolete|not-a-fit --reason "<one sentence>" [--of <id>] --as <you>` (`--of` names the task a duplicate repeats; only a task before implementation with no claim)
+- Close a task the project will not do (CLOSED): `hb task close <id>... --kind declined|duplicate|obsolete|not-a-fit --reason "<one sentence>" [--of <id>] --as <you>` (`--of` names the task a duplicate repeats; an unclaimed task at any stage before ACCEPTANCE, paused or not; ACCEPTANCE is left to its owner)
 - Reopen a closed task: `hb task reopen <id>... --channel "<your words>" --as <you>`
 - Change approved scope: `hb task scope-change <id> --reason "<why>" [--regrill] --as <you>`
 - Delegate the role, for one task or all (`*`): `hb task delegate <id|*> --role po --delegate <actor> --channel "<your words>" --as <you>`

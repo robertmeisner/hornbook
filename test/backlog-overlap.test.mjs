@@ -54,6 +54,9 @@ describe('backlog overlap by stage', () => {
       ['DH-4', 'codex:w1', ['lib'], true], ['DH-5', 'codex:w2', ['lib'], true], ['DH-6', 'codex:w3', ['other/u'], true],
     ]);
     assert.doesNotMatch(task(project, ['who']), /DH-3\s/);
+    const report = task(project, ['report', '--json']).claims.map((c) => c.id);
+    assert.deepEqual(report, ['DH-1', 'DH-2', 'DH-4', 'DH-5', 'DH-6']);
+    assert.doesNotMatch(task(project, ['report']), /claim DH-3 /);
     const claim = task(project, ['status', 'DH-3', '--json']).claim;
     assert.equal(claim.actor.id, 'codex:h3');
     assert.ok(task(project, ['history', '--task', 'DH-3', '--json']).history.some((r) => r.type === 'claim' && r.actor.id === 'codex:h3'));
@@ -61,6 +64,7 @@ describe('backlog overlap by stage', () => {
     assert.equal(task(project, ['status', 'DH-3', '--json']).stage, 'REVIEW');
     assert.deepEqual(task(project, ['status', 'DH-3', '--json']).claim, claim);
     assert.ok(task(project, ['who', '--json']).claims.some((c) => c.task === 'DH-3'));
+    assert.ok(task(project, ['report', '--json']).claims.some((c) => c.id === 'DH-3'));
     task(project, ['new', 'DH-7'], { as: 'claude:coord' });
     refine(project, 'DH-7', 'claude:coord', { path: 'lib/d' });
     makeReady(project, 'DH-7');

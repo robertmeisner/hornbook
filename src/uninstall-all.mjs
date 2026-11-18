@@ -93,7 +93,7 @@ function localPlan(project) {
   });
   const removed = new Set(items.filter((w) => !w.keep).map((w) => w.path));
   const held = new Map(all.filter((w) => w.branch && !removed.has(w.path)).map((w) => [w.branch, w.path]));
-  const heads = git(project, 'for-each-ref', '--format=%(refname:strip=2)%09%(objectname)', 'refs/heads/hb');
+  const heads = git(project, 'for-each-ref', '--format=%(refname:strip=2)%09%(objectname)', 'refs/heads/hb/');
   if (!heads.ok) throw new Error(`cannot read the local hb/ branches: ${tail(heads)}; nothing was changed`);
   const branches = heads.stdout.split('\n').filter(Boolean).map((l) => l.split('\t')).map(([name, sha]) => ({ name, sha, unique: unique(project, sha, name), keep: keepBranch(name, held) }));
   const listed = new Set(all.slice(1).map((w) => real(w.path)));
@@ -167,7 +167,7 @@ function formatLocal({ worktrees: wts = [], localBranches = [], workspaces = [],
     ...(wts.length ? [`run worktrees of this repository under Archon's workspaces folder (git worktree remove, never forced):`,
       ...wts.map((w) => `  ${w.path} on ${w.branch ?? 'no branch'}, ${w.size}, ${w.changes ? 'uncommitted changes' : 'no uncommitted changes'}, ${commits(w.unique)}${kept(w)}`)] : ['run worktrees of this repository under Archon\'s workspaces folder: none']),
     ...(localBranches.length ? ['local hb/ branches:', ...localBranches.map((b) => `  ${b.name} ${b.sha.slice(0, 8)}, ${commits(b.unique)}${kept(b)}`)] : ['local hb/ branches: none']),
-    ...(workspaces.length ? workspaces.map((w) => `Archon workspace folder: ${w.dir}, ${w.size}; ${w.stays ? `--yes keeps it: ${w.stays}` : '--yes removes it with its artifacts, logs and state'}`)
+    ...(workspaces.length ? workspaces.map((w) => `Archon workspace folder: ${w.dir}, ${w.size}; ${w.stays ? `--yes skips workspace removal: ${w.stays}; the records sweep can still delete it if nested inside the project state folder` : '--yes removes it with its artifacts, logs and state'}`)
       : [`Archon workspace folder: none; no folder under ${path.join(archonHome(), 'workspaces')} links to this project, so no folder is removed`]),
     ...(listed ? [`hb's list of projects ${projectsFile()} holds this project; --yes drops its entry last`] : []),
     '--yes first checks that no run of this project is running or paused, and refuses before it removes anything while one is',
@@ -280,7 +280,7 @@ export function apply(project, p, { print = () => {}, list, recheck = readOrigin
       run() {
         return now().map((b) => {
           if (b.keep) return `kept branch ${b.name}: ${b.keep}`;
-          const r = git(project, 'update-ref', '-d', `refs/heads/${b.name}`, b.sha);
+          const r = git(project, 'update-ref', '--no-deref', '-d', `refs/heads/${b.name}`, b.sha);
           return r.ok ? `deleted local branch ${b.name}` : `kept branch ${b.name}: ${tail(r)}`;
         });
       } });
@@ -289,10 +289,10 @@ export function apply(project, p, { print = () => {}, list, recheck = readOrigin
     // What is left under worktrees/ is read when this step runs, after the worktrees are gone; a workspace is removed only
     // while its source link still resolves to this project.
     const found = () => workspaceFolders(project).map((dir) => ({ dir, left: leftOver(path.join(dir, 'worktrees'), new Set(worktrees(project).slice(1).map((w) => real(w.path)))) }));
-    local.push({ name: "remove the project's Archon workspace folder", skip: () => { const f = found(); return f.some((w) => !w.left) ? null : f.length ? `${stays(f[0].left)}, so the workspace folder stays` : 'no workspace folder links to this project'; },
+    local.push({ name: "remove the project's Archon workspace folder", skip: () => { const f = found(); return f.some((w) => !w.left) ? null : f.length ? `${stays(f[0].left)}; the records sweep can still delete the workspace if nested inside the project state folder` : 'no workspace folder links to this project'; },
       run() {
         return found().map(({ dir, left }) => {
-          if (left) return `kept ${dir}: ${stays(left)}`;
+          if (left) return `skipped workspace removal for ${dir}: ${stays(left)}; the records sweep can still delete it if nested inside the project state folder`;
           fs.rmSync(dir, { recursive: true, force: true });
           if (exists(dir)) throw new Error(`${dir} is still present after removal`);
           return `deleted ${dir}`;

@@ -2083,12 +2083,10 @@ test('an actor that is neither the coordinator nor the PO claims nothing and get
   }
 });
 
-test('a paused, parent or not yet READY task is not claimed by delivery and keeps its refusal', async () => {
+test('a paused or parent task is not claimed by delivery and keeps its refusal', async () => {
   for (const [config, reason] of [
     [{ status: { condition: 'PAUSED' } }, 'task is paused'],
     [{ status: { children: ['DH-2'] } }, 'parent task: deliver its children separately'],
-    [{ stage: 'REFINING' }, 'actor does not hold the task claim'],
-    [{ stage: 'IDEA' }, 'actor does not hold the task claim'],
   ]) {
     const f = unclaimed(config);
     const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
@@ -2107,4 +2105,249 @@ test('a claim made by delivery is kept when the admission stops the build, and t
   f.deps.admission = 'typed instruction and capacity';
   assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'admission-required');
   assert.deepEqual(f.order, ['claim', 'launch harness-task']);
+});
+
+// DH-895: an unclaimed IDEA or REFINING task. Delivery drafts it with one groom and stops at the PO's approval, which it never records.
+// The fixture wraps the task script (what the READY gate says, the groomed sections, the goalFit setting), the run list, the journal of
+// recorded runs and the groom launch, whose result `after` applies to the task the way a recorded groom would.
+const NEEDS_APPROVAL = ['no PO approval for the current version'];
+const MUCH_MISSING = ['no Acceptance Criteria', 'no grill of the current version'];
+const SECTIONS = { description: 'the groomed description', scope: 'the groomed scope', excluded: 'the groomed exclusions', acceptance: '- [ ] #1 the groomed criterion' };
+const groomArtifacts = ({ version = 'v', drafts = 0 } = {}) => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'groom-'));
+  fs.writeFileSync(path.join(dir, 'task.json'), JSON.stringify({ id: 'DH-1', version }));
+  if (drafts) {
+    fs.mkdirSync(path.join(dir, 'rounds', '1', 'split'), { recursive: true });
+    for (let i = 1; i <= drafts; i++) fs.writeFileSync(path.join(dir, 'rounds', '1', 'split', `${i}.md`), 'a child draft');
+  }
+  return dir;
+};
+const groomRun = (id, status, started = '2026-01-01T00:00:00.000Z') => ({ id, workflow_name: 'harness-groom', status, started_at: started, user_message: 'DH-1\nRun input: none' });
+const recordedRun = (run, verdict, artifacts) => ({ run, workflow: 'harness-groom', verdict, at: '2026-01-01T00:10:00.000Z', artifacts });
+const draftOf = (run, taskVersion = 'v') => ({ history: [{ task: 'DH-1', type: 'draft', receipt: `receipts/DH-1/draft/${run}.json` }], receipts: { [`receipts/DH-1/draft/${run}.json`]: { type: 'draft', run, taskVersion } } });
+
+function unready({ stage = 'REFINING', reasons = MUCH_MISSING, runs = [], journal = [], after = {}, groom = {}, setting = {}, ...config } = {}) {
+  const f = fixture({ stage, claim: null, active: runs, ...config });
+  let patch = { gates: [{ into: 'READY', ok: false, reasons }], ...setting };
+  const writes = [], launched = [];
+  const read = f.deps.task, launch = f.deps.launch, resume = f.deps.resume;
+  f.deps.task = (project, args) => {
+    if (!['show', 'status', 'history'].includes(args[0])) writes.push(args);
+    const res = read(project, args);
+    if (args[0] === 'show') return { ...res, sections: SECTIONS };
+    return args[0] === 'status' ? { ...res, ...patch } : res;
+  };
+  f.deps.journal = () => journal;
+  f.deps.launch = async (project, workflow, message, opts) => {
+    if (workflow !== 'harness-groom') return launch(project, workflow, message, opts);
+    f.calls.push(workflow);
+    launched.push(opts);
+    patch = { ...patch, ...after };
+    runs.push(groomRun('groom-new', 'completed'));
+    return { run: 'groom-new', status: 'completed', verdict: 'passed', problems: [], recorded: { proposalApplied: true, status: 'REFINING' }, artifacts: groomArtifacts(), ...groom };
+  };
+  f.deps.resume = async (project, runId) => {
+    if (!runId.startsWith('groom')) return resume(project, runId);
+    f.resumed.push(runId);
+    patch = { ...patch, ...after };
+    return { run: runId, status: 'completed', verdict: 'passed', problems: [], recorded: { proposalApplied: true, status: 'REFINING' }, artifacts: groomArtifacts(), ...groom };
+  };
+  return { ...f, writes, launched, entries: entriesOf(f), setPatch: (more) => { patch = { ...patch, ...more }; } };
+}
+const unreadyCall = (f, actor = 'codex:worker', extra = {}) => deliver(f.project, 'DH-1', actor, { ...f.deps, ...extra });
+
+test('an unclaimed IDEA or REFINING task with much missing gets one groom under one admission, waited for and recorded, and the call ends at the PO\'s approval (AC 1, 3)', async () => {
+  for (const stage of ['IDEA', 'REFINING']) {
+    const f = unready({ stage, after: { gates: [{ into: 'READY', ok: false, reasons: NEEDS_APPROVAL }] } });
+    const result = await unreadyCall(f);
+    assert.equal(result.outcome, 'approval-required', `${stage} ${JSON.stringify(result)}`);
+    assert.deepEqual(f.calls, ['harness-groom']);
+    assert.deepEqual(f.launched.map((o) => [o.task, o.actor, typeof o.onNamed]), [['DH-1', 'codex:worker', 'function']]);
+    assert.deepEqual(f.entries.map((e) => [e.workflow, e.basis]), [['harness-groom', 'coordinator confirmed the project instruction and capacity']]);
+    assert.deepEqual(f.writes, [], 'delivery approves and claims nothing');
+  }
+});
+
+test('the groom launch needs the typed admission like every launch, and a refused admission launches nothing', async () => {
+  const f = unready({ admission: null });
+  const result = await unreadyCall(f);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /new harness-groom launch needs --admission/);
+  assert.deepEqual([f.calls, f.entries, f.writes], [[], [], []]);
+});
+
+test('approval-required carries the groomed sections and the exact hb task ready command, on a repeat call with no launch (AC 3)', async () => {
+  const f = unready({ reasons: NEEDS_APPROVAL });
+  f.deps.admission = '';
+  for (let call = 0; call < 2; call++) {
+    const result = await unreadyCall(f);
+    assert.equal(result.outcome, 'approval-required');
+    assert.deepEqual(result.sections, SECTIONS);
+    assert.equal(result.version, 'v');
+    assert.equal(result.command, 'hb task ready DH-1 --channel "<your words and where>" --as human:po');
+    assert.ok(result.nextAction.endsWith(result.command));
+    assert.equal(result.goalFitCommand, undefined);
+  }
+  assert.deepEqual([f.calls, f.entries, f.writes, f.resumed], [[], [], [], []]);
+});
+
+test('with goalFit required and no goal fit recorded, approval-required names the goal-fit command before hb task ready (AC 4)', async () => {
+  const goalFit = 'hb task goal-fit DH-1 yes|partly|no "<reason>" --as codex:worker';
+  const required = await unreadyCall(unready({ reasons: NEEDS_APPROVAL, setting: { goalFit: 'required', goalFitRecorded: false } }));
+  assert.equal(required.outcome, 'approval-required');
+  assert.equal(required.goalFitCommand, goalFit);
+  assert.ok(required.nextAction.includes(goalFit) && required.nextAction.indexOf(goalFit) < required.nextAction.indexOf(required.command), required.nextAction);
+  // Recorded, or only a warning: the one approval command.
+  for (const setting of [{ goalFit: 'required', goalFitRecorded: true }, { goalFit: 'warn', goalFitRecorded: false }]) {
+    const result = await unreadyCall(unready({ reasons: NEEDS_APPROVAL, setting }));
+    assert.deepEqual([result.outcome, result.goalFitCommand], ['approval-required', undefined], JSON.stringify(setting));
+  }
+});
+
+test('a groom that is running, or finished and not recorded, is waited for and recorded, and no second groom is launched beside it (AC 2)', async () => {
+  for (const [run, expected] of [[groomRun('groom-live', 'running'), 'groom-live'], [groomRun('groom-paused', 'paused'), 'groom-paused'], [groomRun('groom-done', 'completed'), 'groom-done'], [groomRun('groom-failed', 'failed'), 'groom-failed']]) {
+    const f = unready({ runs: [run], after: { gates: [{ into: 'READY', ok: false, reasons: NEEDS_APPROVAL }] } });
+    const result = await unreadyCall(f);
+    assert.equal(result.outcome, 'approval-required', `${expected} ${JSON.stringify(result)}`);
+    assert.deepEqual([f.resumed, f.calls, f.entries], [[expected], [], []]);
+  }
+  // A recorded groom, a cancelled one and another task's are none of the three.
+  const f = unready({ reasons: NEEDS_APPROVAL, runs: [groomRun('groom-old', 'completed'), groomRun('groom-cancelled', 'cancelled'), { ...groomRun('other', 'running'), user_message: 'DH-2' }], journal: [recordedRun('groom-old', 'passed', null)] });
+  assert.equal((await unreadyCall(f)).outcome, 'approval-required');
+  assert.deepEqual([f.resumed, f.calls], [[], []]);
+});
+
+test('open task findings at the start of a call are weighed, never groomed over; confirming them goes on to the PO\'s approval (AC 5)', async () => {
+  const f = unready({ reasons: NEEDS_APPROVAL, status: { open: { task: [{ finding: 'T1' }], code: [] } } });
+  const shown = await unreadyCall(f);
+  assert.equal(shown.outcome, 'confirmation-required', JSON.stringify(shown));
+  assert.deepEqual(f.calls, ['harness-adjudicate']);
+  const confirmed = await unreadyCall(f, 'codex:worker', { digest: shown.proposal.digest });
+  assert.deepEqual(f.confirmations.map((c) => c.digest), [shown.proposal.digest]);
+  assert.equal(confirmed.outcome, 'approval-required', JSON.stringify(confirmed));
+  assert.deepEqual(f.calls, ['harness-adjudicate']);
+  assert.deepEqual(f.writes, []);
+  // A task with much missing is weighed, not groomed, while a finding is open.
+  const more = unready({ status: { open: { task: [{ finding: 'T1' }], code: [] } } });
+  assert.equal((await unreadyCall(more)).outcome, 'confirmation-required');
+  assert.deepEqual(more.calls, ['harness-adjudicate']);
+});
+
+test('a PO who is not the coordinator gets the adjudication instruction, and nothing is launched (AC 5)', async () => {
+  const f = unready({ coordinator: 'codex:other', status: { open: { task: [{ finding: 'T1' }], code: [] } } });
+  const result = await unreadyCall(f, 'human:po');
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /findings need coordinator adjudication; run hb run harness-adjudicate --task DH-1 --subject task --as human:po/);
+  assert.deepEqual([f.calls, f.entries], [[], []]);
+});
+
+test('findings the groom just recorded end the call at a stop naming hb deliver, with no weighing or second launch (AC 5)', async () => {
+  for (const waiting of [false, true]) {
+    const f = unready({ runs: waiting ? [groomRun('groom-live', 'running')] : [], after: { open: { task: [{ finding: 'T1' }], code: [] } } });
+    const result = await unreadyCall(f);
+    assert.equal(result.outcome, 'blocked', JSON.stringify(result));
+    assert.match(result.nextAction, /^hb deliver DH-1 --as codex:worker --admission /);
+    assert.deepEqual(f.calls, waiting ? [] : ['harness-groom']);
+    assert.deepEqual(f.entries.map((e) => e.workflow), waiting ? [] : ['harness-groom']);
+  }
+});
+
+test('a groom that failed, was blocked, left the task unsettled or applied nothing ends blocked naming the run and hb run --check, launching nothing more (AC 6)', async () => {
+  const check = 'hb run --check groom-new --as codex:worker';
+  for (const [groom, cause] of [
+    [{ verdict: 'blocked', problems: ['gate final-gate is failed'] }, /did not pass \(blocked\): gate final-gate is failed/],
+    [{ verdict: 'failed', message: 'node draft failed' }, /did not pass \(failed\): node draft failed/],
+    [{ verdict: 'paused' }, /did not pass \(paused\)/],
+    [{ outcome: 'limit-reached', limit: 3 }, /left DH-1 unsettled: it reached its round limit of 3 rounds/],
+    [{ recorded: { refused: 'round 2 evidence is missing' } }, /applied no proposal \(round 2 evidence is missing\)/],
+    [{ recorded: { proposalApplied: false } }, /applied no proposal/],
+  ]) {
+    const f = unready({ groom, after: { gates: [{ into: 'READY', ok: false, reasons: NEEDS_APPROVAL }] } });
+    const result = await unreadyCall(f);
+    assert.equal(result.outcome, 'blocked', JSON.stringify(groom));
+    assert.match(result.reason, cause);
+    assert.equal(result.run, 'groom-new');
+    assert.equal(result.nextAction, check);
+    assert.deepEqual(f.calls, ['harness-groom']);
+  }
+});
+
+test('a groom that split the task ends blocked with the child-drafts handoff, also on a repeat call (AC 6)', async () => {
+  const f = unready({ groom: { artifacts: groomArtifacts({ drafts: 2 }) }, after: { gates: [{ into: 'READY', ok: false, reasons: NEEDS_APPROVAL }] } });
+  const result = await unreadyCall(f);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /groom run groom-new split DH-1 into child drafts/);
+  assert.equal(result.nextAction, 'hb task split DH-1 --run groom-new --as codex:worker');
+  assert.deepEqual(f.calls, ['harness-groom']);
+  // The version came from that recorded groom: a repeat call reads its drafts again and launches nothing.
+  const again = unready({ reasons: NEEDS_APPROVAL, ...draftOf('groom-split'), journal: [recordedRun('groom-split', 'passed', groomArtifacts({ drafts: 2 }))], runs: [groomRun('groom-split', 'completed')] });
+  const repeat = await unreadyCall(again);
+  assert.equal(repeat.outcome, 'blocked');
+  assert.equal(repeat.nextAction, 'hb task split DH-1 --run groom-split --as codex:worker');
+  assert.deepEqual(again.calls, []);
+});
+
+test('a version a recorded groom produced, with a reason other than the PO\'s approval, ends blocked with the gate\'s reasons and launches nothing (AC 6)', async () => {
+  const reasons = ['no grill of the current version', 'no PO approval for the current version'];
+  const f = unready({ reasons, ...draftOf('groom-old'), runs: [groomRun('groom-old', 'completed')], journal: [recordedRun('groom-old', 'passed', groomArtifacts())] });
+  f.deps.admission = '';
+  const result = await unreadyCall(f);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /DH-1 is not READY: no grill of the current version; no PO approval for the current version \(its current version came from groom run groom-old\)/);
+  assert.match(result.nextAction, /hb task status DH-1 --json/);
+  assert.deepEqual([f.calls, f.entries, f.resumed], [[], [], []]);
+  // The same after a groom of this call: the READY gate names more than the approval.
+  const after = unready({ after: { gates: [{ into: 'READY', ok: false, reasons }] } });
+  const ended = await unreadyCall(after);
+  assert.equal(ended.outcome, 'blocked');
+  assert.match(ended.reason, /DH-1 is not READY after groom run groom-new: no grill of the current version; no PO approval/);
+  assert.deepEqual(after.calls, ['harness-groom']);
+});
+
+test('a recorded groom that failed on this very version stops with its run named, and a changed version may be groomed again', async () => {
+  for (const verdict of ['blocked', 'unsettled']) {
+    const f = unready({ runs: [groomRun('groom-bad', 'failed')], journal: [recordedRun('groom-bad', verdict, groomArtifacts({ version: 'v' }))] });
+    const result = await unreadyCall(f);
+    assert.equal(result.outcome, 'blocked', verdict);
+    assert.match(result.reason, new RegExp(`groom run groom-bad of this version of DH-1 was recorded ${verdict}; delivery starts no second groom`));
+    assert.equal(result.nextAction, 'hb run --check groom-bad --as codex:worker');
+    assert.deepEqual([f.calls, f.entries], [[], []]);
+  }
+  // The task was edited after that groom, or the run's evidence cannot be read: it names another version, so one new groom runs.
+  for (const artifacts of [groomArtifacts({ version: 'older' }), null]) {
+    const f = unready({ runs: [groomRun('groom-bad', 'failed')], journal: [recordedRun('groom-bad', 'blocked', artifacts)], after: { gates: [{ into: 'READY', ok: false, reasons: NEEDS_APPROVAL }] } });
+    assert.equal((await unreadyCall(f)).outcome, 'approval-required');
+    assert.deepEqual(f.calls, ['harness-groom']);
+  }
+  // A retired run is no failure of the version.
+  const retired = unready({ runs: [groomRun('groom-gone', 'failed')], journal: [{ run: 'groom-gone', retired: true, reason: 'no artifacts', by: 'codex:worker', retiredAt: '2026-01-01T00:00:00.000Z' }], after: { gates: [{ into: 'READY', ok: false, reasons: NEEDS_APPROVAL }] } });
+  assert.equal((await unreadyCall(retired)).outcome, 'approval-required');
+  assert.deepEqual(retired.calls, ['harness-groom']);
+});
+
+test('--digest confirms only a weighing: with no open findings or an unrecorded groom it confirms nothing and launches nothing', async () => {
+  const none = unready({ reasons: NEEDS_APPROVAL });
+  const idle = await unreadyCall(none, 'codex:worker', { digest: 'a'.repeat(64) });
+  assert.equal(idle.outcome, 'blocked');
+  assert.match(idle.reason, /has none open; nothing confirmed/);
+  const waiting = unready({ runs: [groomRun('groom-live', 'running')] });
+  const held = await unreadyCall(waiting, 'codex:worker', { digest: 'a'.repeat(64) });
+  assert.equal(held.outcome, 'blocked');
+  assert.match(held.reason, /groom run groom-live of DH-1 is not recorded yet/);
+  assert.deepEqual([none.calls, none.confirmations, waiting.calls, waiting.resumed, waiting.confirmations], [[], [], [], [], []]);
+});
+
+test('an actor that is neither the coordinator nor the PO, a task claimed by another actor, and pool:agents keep today\'s refusals (DoD 2)', async () => {
+  for (const [config, actor, reason] of [
+    [{ coordinator: 'codex:other' }, 'codex:worker', 'actor does not hold the task claim'],
+    [{ coordinator: 'pool:agents' }, 'pool:agents', 'actor does not hold the task claim'],
+    [{ claim: 'codex:other' }, 'codex:worker', 'actor does not hold the task claim'],
+    [{ status: { condition: 'PAUSED' } }, 'codex:worker', 'task is paused'],
+    [{ status: { children: ['DH-2'] } }, 'codex:worker', 'parent task: deliver its children separately'],
+  ]) {
+    const f = unready(config);
+    const result = await unreadyCall(f, actor);
+    assert.equal(result.reason, reason, JSON.stringify(config));
+    assert.deepEqual([f.calls, f.entries, f.resumed, f.writes], [[], [], [], []]);
+  }
 });

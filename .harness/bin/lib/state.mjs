@@ -65,7 +65,9 @@ export function validateReceipt(r) {
   if (r.type === 'interpretation' && (!/^[0-9a-f]{64}$/.test(r.taskVersion ?? '') || !['run', 'question'].every((k) => typeof r[k] === 'string' && r[k].trim()) || !(Number.isInteger(r.criterion) && r.criterion > 0 && typeof r.answer === 'string' && r.answer.trim() && r.done === undefined || r.criterion === undefined && r.answer === undefined && typeof r.done === 'string' && r.done.trim()))) problems.push('invalid interpretation');
   if (r.type === 'answer' && [r.receipt, r.finding].some((x) => typeof x !== 'string' || !x.trim())) problems.push('an answer names the finding receipt and id');
   if (r.type === 'landing') {
-    if (!/^[0-9a-f]{40}$/.test(r.landed ?? r.commit ?? '') || !/^[0-9a-f]{40}$/.test(r.integrated ?? '')) problems.push('commit and integrated must be full 40-character commit ids');
+    // A model entry's `commit` is the ledger commit that wrote it, so the entry is judged by `landed`, the receipt's own commit
+    // (always present on an entry, empty when the receipt names none); a raw receipt by its `commit`.
+    if (!/^[0-9a-f]{40}$/.test(('landed' in r ? r.landed : r.commit) ?? '') || !/^[0-9a-f]{40}$/.test(r.integrated ?? '')) problems.push('commit and integrated must be full 40-character commit ids');
     if (['branch', 'verify', 'channel'].some((k) => typeof r[k] !== 'string' || !r[k].trim())) problems.push('branch, verify and channel must be text');
     if (r.pr !== undefined && !/^https?:\/\/\S+$/.test(r.pr)) problems.push('pr must be an http or https URL');
   }
@@ -150,8 +152,9 @@ export function buildModel(files, order) {
         const pos = order.get(name) ?? { index: seq++, commit: null };
         const list = receipts.get(data.task) ?? [];
         // hash is the sha256 of the receipt blob, so an adjudication can bind the exact findings it weighed.
-        // `commit` of an entry is the ledger commit that wrote the receipt, so the commit a landing names is kept as `landed`.
-        list.push({ ...data, ...(data.type === 'landing' && { landed: data.commit }), file: name, order: pos.index, commit: pos.commit, hash: sha256(text) });
+        // `commit` of an entry is the ledger commit that wrote the receipt, so the commit a landing names is kept as `landed`
+        // (empty when it names none, so the ledger commit is never taken for it).
+        list.push({ ...data, ...(data.type === 'landing' && { landed: data.commit ?? '' }), file: name, order: pos.index, commit: pos.commit, hash: sha256(text) });
         receipts.set(data.task, list);
       }
     } catch (e) {

@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
-import { ACTIVE, archonJson, checkRun, deliveryLines, runWorkflow, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
+import { ACTIVE, archonJson, checkRun, deliveryLines, journalLines, runWorkflow, settledRunLine, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
 import { leftovers } from './clean.mjs';
 import { recoverRun } from './detach.mjs';
 import { ON_BRANCH } from './limits.mjs';
@@ -30,6 +30,18 @@ const proposalOf = (res) => {
     const p = JSON.parse(res.proposal.bytes.toString('utf8'));
     return Array.isArray(p?.findings) ? { ...p, digest: res.proposal.digest } : null;
   } catch { return null; }
+};
+
+// The version a groom run loaded, from its artifacts' task.json; null when it cannot be read.
+const groomVersion = (artifacts) => {
+  try { return JSON.parse(fs.readFileSync(path.join(artifacts, 'task.json'), 'utf8')).version ?? null; } catch { return null; }
+};
+// How many child drafts the last round of a groom run left under rounds/<last>/split/; none when they cannot be read.
+const splitDrafts = (artifacts) => {
+  try {
+    const rounds = fs.readdirSync(path.join(artifacts, 'rounds')).filter((n) => /^[1-9]\d*$/.test(n)).map(Number).sort((a, b) => a - b);
+    return rounds.length ? fs.readdirSync(path.join(artifacts, 'rounds', String(rounds.at(-1)), 'split')).filter((f) => /^[1-9]\d*\.md$/.test(f)).length : 0;
+  } catch { return 0; }
 };
 
 // True only when this process cannot check the holder. A valid pid is live on success or EPERM and gone on ESRCH;
@@ -142,11 +154,12 @@ function acquireDeliveryLock(lock, id, actor, body, { current, readProcess, befo
   return { blocked: manual(`the delivery lock ${lock} kept changing while it was being acquired`) };
 }
 
-// One task through the real workflows: claim a READY task nobody holds, implement and review, integrate and verify, then either
-// resume a known attempt of this delivery or start the next one. It never repeats an unrecorded attempt, guesses an identity, or decides acceptance.
+// One task through the real workflows: groom a task nobody holds until it needs the PO's approval, claim a READY task nobody holds,
+// implement and review, integrate and verify, then either resume a known attempt of this delivery or start the next one. It never
+// repeats an unrecorded attempt, guesses an identity, approves READY or decides acceptance.
 export async function deliver(project, id, actor, {
   task = taskScript, runs = archonJson, launch = runWorkflow, readJournals = journals,
-  resume = waitRun, recover = recoverLaunch, readReceipt = receiptAt, deliveryRuns = deliveryLines, active = readActive,
+  resume = waitRun, recover = recoverLaunch, readReceipt = receiptAt, deliveryRuns = deliveryLines, journal = journalLines, active = readActive,
   continuation = stoppedContinuation, continueRun = recoverRun,
   admission, digest, confirm = checkRun, recordAdmission = writeDeliveryLine, sayAdmission = (entry) => console.error(`hb: admission ${JSON.stringify(entry)}`),
   sayLock = (line) => console.error(line), now = () => new Date().toISOString(), beforeTakeover = null, countLeftovers = leftovers, readLockProcess = lockProcess,
@@ -381,6 +394,77 @@ export async function deliver(project, id, actor, {
         command, nextAction: `Read each proposed disposition and its reason; if you agree, confirm exactly this proposal with ${command}` };
     };
 
+    // An unclaimed task at IDEA or REFINING (DH-895) is groomed and stopped at the PO's approval, which delivery never records.
+    // The order: a groom still running or not yet recorded is waited for and recorded; open findings are weighed; a task that lacks
+    // only the PO's approval gives approval-required; a version no recorded groom produced gets one groom. A call that waited for or
+    // launched a groom ends at its result (afterGroom): it weighs and launches nothing more.
+    const hasOpen = (st) => (st.status.open?.task?.length ?? 0) + (st.status.open?.code?.length ?? 0) > 0;
+    const notReady = (st) => st.status.gates?.find((g) => g.into === 'READY')?.reasons ?? [];
+    const onlyApproval = (st) => notReady(st).length === 1 && notReady(st)[0] === 'no PO approval for the current version';
+    // This task's groom runs, newest first, with the verdict and artifacts of the ones hb recorded (a retirement counts as recorded).
+    const groomRuns = () => {
+      const done = new Map();
+      for (const row of journal(project)) { const settled = settledRunLine(row); if (settled) done.set(row.run, { verdict: settled.verdict, artifacts: row.artifacts ?? null }); }
+      return listing().filter((r) => r.workflow_name === 'harness-groom' && String(r.user_message ?? '').trim().split(/\s/, 1)[0] === id)
+        .sort((a, b) => (Date.parse(b.started_at) || 0) - (Date.parse(a.started_at) || 0)).map((r) => ({ id: r.id, status: r.status, ...done.get(r.id) }));
+    };
+    // The recorded groom run that produced the current version: its draft receipt names that version.
+    const producedBy = () => {
+      const h = history();
+      return h.history.filter((r) => r.type === 'draft').map((r) => receipt(h.ledger, r)).filter((r) => r.taskVersion === state.show.version).at(-1)?.run ?? null;
+    };
+    const splitStop = (run, artifacts) => (splitDrafts(artifacts) > 0
+      ? stop(`groom run ${run} split ${id} into child drafts that are not tasks yet; create them from the run's drafts, then groom each child`, state, { run, nextAction: `hb task split ${id} --run ${run} --as ${actor}` })
+      : null);
+    // What PO approval needs from the person: the groomed text that would be approved and the command that approves it. Delivery
+    // approves nothing and records no goal fit; under goalFit required the coordinator's goal-fit command comes first.
+    const approval = () => {
+      const { sections = {}, meta = {}, roles } = state.show;
+      const as = (role) => roles?.[role]?.holder || meta[role] || `<${role}>`;
+      const command = `hb task ready ${id} --channel "<your words and where>" --as ${as('po')}`;
+      const fit = state.status.goalFit === 'required' && state.status.goalFitRecorded !== true ? `hb task goal-fit ${id} yes|partly|no "<reason>" --as ${as('coordinator')}` : null;
+      return { outcome: 'approval-required', task: id, version: state.show.version, status: state.status,
+        sections: { description: sections.description ?? '', scope: sections.scope ?? '', excluded: sections.excluded ?? '', acceptance: sections.acceptance ?? '' },
+        command, ...(fit && { goalFitCommand: fit }),
+        nextAction: `${fit ? `The coordinator records the goal fit first, because hb task ready refuses without it: ${fit}. Then ` : ''}Read the sections of version ${state.show.version.slice(0, 12)}; if you approve exactly them, the product owner records the approval with: ${command}` };
+    };
+    const afterGroom = (res) => {
+      state = read();
+      const run = res?.run;
+      const check = run ? `hb run --check ${run} --as ${actor}` : `hb task status ${id} --json`;
+      const blocked = (why) => stop(`groom run ${run ?? '(not named)'} ${why}`, state, { ...(run && { run }), nextAction: check });
+      if (res?.verdict !== 'passed') return blocked(`${res?.verdict === 'running' ? 'is still running' : `did not pass (${res?.verdict ?? 'no verdict'})`}${res?.problems?.length ? `: ${res.problems.join('; ')}` : res?.message ? `: ${res.message}` : ''}; read it with ${check}; delivery starts no second groom for this version of ${id}`);
+      if (res.outcome === 'limit-reached') return blocked(`left ${id} unsettled: it reached its round limit${res.limit ? ` of ${res.limit} rounds` : ''}; read it with ${check}`);
+      if (res.recorded?.refused || !res.recorded?.proposalApplied) return blocked(`applied no proposal${res.recorded?.refused ? ` (${res.recorded.refused})` : ''}; read it with ${check}`);
+      const split = splitStop(run, res.artifacts);
+      if (split) return split;
+      if (hasOpen(state)) return stop(`findings need coordinator adjudication; the weighing starts at the start of the next call: ${weighNext}`, state, { run, nextAction: weighNext });
+      return onlyApproval(state) ? approval() : stop(`${id} is not READY after groom run ${run}: ${notReady(state).join('; ')}`, state, { run });
+    };
+    // The unfinished groom of the task, if any: waited for and recorded, and never another launched beside it.
+    const inFlight = async (rows) => {
+      const run = rows.find((r) => [...ACTIVE, 'paused'].includes(r.status)) ?? rows.find((r) => ['completed', 'failed'].includes(r.status) && !r.verdict);
+      if (!run) return null;
+      if (digest !== undefined) return stop(`groom run ${run.id} of ${id} is not recorded yet, so there is no weighing to confirm; run hb deliver ${id} --as ${actor} without --digest to record it`, state);
+      building();
+      return afterGroom(await resumeRun(run.id, 'groom run'));
+    };
+    const refine = async (rows) => {
+      let made;
+      try { made = producedBy(); } catch (e) { return stop(`cannot read the draft receipts of ${id}: ${e.message}; nothing launched`, state); }
+      const by = made && rows.find((r) => r.id === made);
+      if (onlyApproval(state)) return (by && splitStop(made, by.artifacts)) || approval();
+      // The version came from a recorded groom: the groom cannot say more, so the READY gate's own reasons stop the call.
+      if (made) return stop(`${id} is not READY: ${notReady(state).join('; ') || 'the gate names no reason'} (its current version came from groom run ${made})`, state, { run: made });
+      // A recorded groom that failed or was blocked on this very version: another groom would repeat it.
+      const failed = rows.find((r) => r.verdict && !['passed', 'retired'].includes(r.verdict) && groomVersion(r.artifacts) === state.show.version);
+      if (failed) return stop(`groom run ${failed.id} of this version of ${id} was recorded ${failed.verdict}; delivery starts no second groom for an unchanged version: read the run with hb run --check ${failed.id} --as ${actor}, then edit the task or start the groom by hand`, state, { run: failed.id, nextAction: `hb run --check ${failed.id} --as ${actor}` });
+      const denied = admit('harness-groom', state);
+      if (denied) return denied;
+      // The lock stays held through the launch until Archon names the run, so another delivery's count sees it.
+      return afterGroom(await launch(project, 'harness-groom', '', { task: id, actor, onNamed: building }));
+    };
+
     let state = read();
     // The source run of this call, once it reached VERIFY: under admission auto the call goes on into the integration.
     let source = null;
@@ -393,14 +477,22 @@ export async function deliver(project, id, actor, {
       try { task(project, ['claim', id, '--as', actor]); } catch (e) { return stop(`cannot claim ${id} for ${actor}: ${e.message}`, state); }
       state = read();
     }
-    if (state.status.claim?.actor?.id !== actor) return stop('actor does not hold the task claim', state);
-    if (actor === 'pool:agents' || !(taskRole(state.show, 'coordinator', actor) || taskRole(state.show, 'po', actor))) return stop('actor is not the task coordinator or PO', state);
-    const hasOpen = (st) => (st.status.open?.task?.length ?? 0) + (st.status.open?.code?.length ?? 0) > 0;
+    // An unclaimed IDEA or REFINING task is the coordinator's or PO's to groom here; every other task is held by its claimant.
+    const unready = ['IDEA', 'REFINING'].includes(state.status.stage) && !state.status.claim && actor !== 'pool:agents' && (taskRole(state.show, 'coordinator', actor) || taskRole(state.show, 'po', actor));
+    let rows = [];
+    if (unready) {
+      try { rows = groomRuns(); } catch (e) { return stop(`cannot read the groom runs of ${id}: ${e.message}; nothing launched`, state); }
+      const waited = await inFlight(rows);
+      if (waited) return waited;
+    } else {
+      if (state.status.claim?.actor?.id !== actor) return stop('actor does not hold the task claim', state);
+      if (actor === 'pool:agents' || !(taskRole(state.show, 'coordinator', actor) || taskRole(state.show, 'po', actor))) return stop('actor is not the task coordinator or PO', state);
+    }
     let confirmed = false;
     if (hasOpen(state)) {
       const subject = state.status.open.code?.length ? 'code' : 'task';
       // A stage after VERIFY, or an actor that is not the coordinator or a delegate it recorded, weighs nothing here.
-      if (!['IMPLEMENTING', 'REVIEW', 'VERIFY'].includes(state.status.stage) || !taskRole(state.show, 'coordinator', actor)) return stop(`findings need coordinator adjudication; run hb run harness-adjudicate --task ${id} --subject ${subject} --as ${actor}`, state);
+      if (!(unready || ['IMPLEMENTING', 'REVIEW', 'VERIFY'].includes(state.status.stage)) || !taskRole(state.show, 'coordinator', actor)) return stop(`findings need coordinator adjudication; run hb run harness-adjudicate --task ${id} --subject ${subject} --as ${actor}`, state);
       const weighing = await weigh(subject);
       if (weighing) return weighing;
       state = read();
@@ -408,6 +500,7 @@ export async function deliver(project, id, actor, {
       if (hasOpen(state)) return stop(`the confirmed weighing leaves findings open (a deferred finding stays open); this call weighs nothing again; run ${weighNext} to weigh them again`, state, { nextAction: weighNext });
     }
     if (digest !== undefined && !confirmed) return stop(`--digest confirms the weighing of open findings, and ${id} has none open; nothing confirmed; run hb deliver ${id} --as ${actor} without --digest`, state);
+    if (unready) return refine(rows);
     if (state.status.stage === 'DONE') return { outcome: 'complete', task: id, reason: `task ${id} is already complete`, status: state.status };
     if (['IMPLEMENTING', 'REVIEW'].includes(state.status.stage)) {
       const continued = continuation(project, { id, version: state.show.version, claim: state.status.claim, decisions: state.show.interpretations ?? [] });

@@ -2724,7 +2724,8 @@ const commands = {
   // Where an accepted task's change later arrived, such as a staging branch merged to main by pull request: one `landing`
   // receipt per task in one write, by its coordinator or PO. It records what happened and proves only that the commit is on
   // origin's freshly fetched branch; a squash or rebase merge makes new commits, so the actor names the one on that branch.
-  // The stage, version, claim and acceptance stay as they were. Repeating a record (task, branch, commit) writes nothing.
+  // The stage, version, claim and acceptance stay as they were. Repeating a record (task, branch, commit) writes nothing,
+  // also when origin's branch was deleted or rewritten since.
   landed(opts) {
     const ids = [...new Set(opts._)];
     const [branch, commit, channel] = [opts.on, opts.commit, opts.channel].map((v) => String(v ?? '').trim());
@@ -2735,6 +2736,8 @@ const commands = {
     if (opts.pr !== undefined && !/^https?:\/\/\S+$/.test(opts.pr)) bad.push(`--pr is an http or https URL, not ${opts.pr}`);
     if (!git(call.project, ['check-ref-format', `refs/heads/${branch}`], { allowFail: true }).ok) bad.push(`--on is a branch name, not ${branch}`);
     if (bad.length) throw refuse(`nothing recorded:\n  ${bad.join('\n  ')}`);
+    // A read-only process is refused before the fetch moves a remote-tracking ref.
+    guardWrite();
     // The proof is origin's branch as just fetched, never a local copy of it.
     const remote = fetchBranch(branch);
     if (remote.error) throw new Error(`${remote.error}; nothing recorded`);
@@ -2743,7 +2746,7 @@ const commands = {
     let fresh = [];
     let repeated = [];
     const res = write(opts, actor, (model) => {
-      const problems = [...cause];
+      const problems = [];
       fresh = [];
       repeated = [];
       for (const id of ids) {
@@ -2763,6 +2766,8 @@ const commands = {
         if (valid.some((r) => r.type === 'landing' && r.verify === verify.file && r.branch === branch && r.landed === commit)) { repeated.push(id); continue; }
         fresh.push({ id, change: newReceipt('landing', id, { branch, commit, verify: verify.file, integrated: verify.integrated, channel, ...(opts.pr !== undefined && { pr: opts.pr }) }, actor, role) });
       }
+      // Origin's branch matters only to a task not yet recorded: an identical repeat stays a no-op whatever the branch became.
+      if (repeated.length < ids.length) problems.unshift(...cause);
       if (problems.length) throw refuse(`nothing recorded:\n  ${problems.join('\n  ')}`);
       if (!fresh.length) return null;
       // A receipt the model would not count is refused here, not written and ignored.
@@ -3062,7 +3067,7 @@ const commands = {
     const d = model.derived(t.id);
     const size = sizeOf(t, model.hb);
     const roles = effectiveRoles(model, t);
-    // The counted landings of the verify its owner accepted (hb task landed), oldest first.
+    // The counted landings of the verify its owner accepted (hb task landed), oldest first; `accepted` is that verify's ledger path.
     const accepted = decisionOf(model, t.id)?.verify;
     const landings = countedReceipts(model, t.id).valid.filter((r) => r.type === 'landing' && r.verify === accepted)
       .map((r) => ({ branch: r.branch, commit: r.landed, pr: r.pr ?? null, actor: r.actor.id, at: r.at, receipt: r.file }));
@@ -3070,7 +3075,7 @@ const commands = {
     const related = opts.related ? relatedTasks(model, t) : null;
     const relatedLines = (related ?? []).map((r) => `related ${r.id} ${r.stage}${r.claim ? ` (claimed by ${r.claim})` : ''}: ${r.title} [${r.why.join(', ')}${r.overlap ? `: ${r.overlap} ${r.paths.join(', ')}` : ''}]`);
     // Keep the original contract beside the current, receipt-derived authority.
-    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, owner: roles.owner.holder || null, roles, coordinators: roles.coordinator.actors.filter((id) => id !== t.meta.coordinator || roles.coordinator.via[id]), sections: t.sections, derived: d, size, raw: t.raw, landings, ...((decisions) => decisions.length ? { interpretations: decisions } : {})(countedReceipts(model, t.id).valid.filter((r) => r.type === 'interpretation' && r.taskVersion === t.version)), ...(related ? { related } : {}) }, () => `${t.raw}\n${t.id} ${d.stage}\n${linkText(d)}${gateText(d)}${relatedLines.map((l) => `\n${l}`).join('')}`);
+    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, owner: roles.owner.holder || null, roles, coordinators: roles.coordinator.actors.filter((id) => id !== t.meta.coordinator || roles.coordinator.via[id]), sections: t.sections, derived: d, size, raw: t.raw, landings, accepted: accepted ?? null, ...((decisions) => decisions.length ? { interpretations: decisions } : {})(countedReceipts(model, t.id).valid.filter((r) => r.type === 'interpretation' && r.taskVersion === t.version)), ...(related ? { related } : {}) }, () => `${t.raw}\n${t.id} ${d.stage}\n${linkText(d)}${gateText(d)}${relatedLines.map((l) => `\n${l}`).join('')}`);
   },
 
   // Prepare an object only; the host pushes it together with the integration ref under leases.
@@ -3213,10 +3218,11 @@ const commands = {
     const model = load(opts);
     const d = model.derived(opts._[0]);
     const priority = priorityOf(task(model, d.id));
-    // What hb deliver reads to admit its own launches: the setting, and the limit it compares the active runs with.
+    // What hb deliver reads to admit its own launches: the setting, and the limit it compares the active runs with; and the goal-fit
+    // setting with whether this task has the coordinator's goal-fit record, which ready needs under goalFit required.
     let parallelMax = null;
     try { parallelMax = parallelSettings(model.hb).max; } catch { /* an invalid parallel setting leaves no limit, so auto admits nothing */ }
-    print(opts, { ledger: model.commit, now: model.now, ...d, priority, lease: model.lease(d.id), actionable: actionableTask(model, d), admission: model.hb.admission === 'auto' ? 'auto' : 'declared', parallelMax }, () => `${d.id} ${d.stage}${d.condition ? ` (${d.condition})` : ''}\npriority: ${priority ?? 'none'}\n${linkText(d)}${gateText(d)}${d.advice?.length ? `\n  advice, does not block: ${d.advice.map((f) => `${f.receipt}#${f.id}`).join(', ')}` : ''}`);
+    print(opts, { ledger: model.commit, now: model.now, ...d, priority, lease: model.lease(d.id), actionable: actionableTask(model, d), admission: model.hb.admission === 'auto' ? 'auto' : 'declared', parallelMax, goalFit: model.hb.goalFit === 'required' ? 'required' : 'warn', goalFitRecorded: hasGoalFit(model, d.id) }, () => `${d.id} ${d.stage}${d.condition ? ` (${d.condition})` : ''}\npriority: ${priority ?? 'none'}\n${linkText(d)}${gateText(d)}${d.advice?.length ? `\n  advice, does not block: ${d.advice.map((f) => `${f.receipt}#${f.id}`).join(', ')}` : ''}`);
   },
 
   who(opts) {

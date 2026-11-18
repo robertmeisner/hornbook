@@ -17,19 +17,17 @@ function holds(project, ref, commit) {
   return r.status <= 1 ? r.status === 0 : r.stderr.trim() || `git exited ${r.status}`;
 }
 
-// The accepted verify or direct receipt of a task: the last one on the ledger, which hb task accept takes and the owner's
-// decision names: null when there is none, and an error when it is not readable.
-function acceptedReceipt(project, id, ledger) {
+// Every verify or direct receipt the ledger lists for a task, each as { receipt, v }: v is the receipt, or null when it cannot
+// be read. Which of them the owner accepted is the task script's to say (`accepted` of its `show`), not the last one's.
+function receiptsOf(project, id, ledger) {
   const { history } = taskScript(project, ['history', '--task', id, '--json', '--ref', ledger]);
-  const row = history.findLast((r) => r.type === 'verify' || r.type === 'direct');
-  if (!row) return null;
-  const shown = git(project, 'show', `${ledger}:${row.receipt}`);
-  let v;
-  try { v = shown.ok ? JSON.parse(shown.stdout) : null; } catch { v = null; }
-  if (!v || typeof v.integration !== 'string' || !/^[0-9a-f]{40,64}$/.test(v.integrated) || !/^[0-9a-f]{40,64}$/.test(v.range?.base) || !/^[0-9a-f]{40,64}$/.test(v.range?.head)) {
-    throw new Error(`its accepted receipt ${row.receipt} cannot be read`);
-  }
-  return v;
+  return history.filter((r) => r.type === 'verify' || r.type === 'direct').map(({ receipt }) => {
+    const shown = git(project, 'show', `${ledger}:${receipt}`);
+    let v;
+    try { v = shown.ok ? JSON.parse(shown.stdout) : null; } catch { v = null; }
+    const readable = v && typeof v.integration === 'string' && /^[0-9a-f]{40,64}$/.test(v.integrated) && /^[0-9a-f]{40,64}$/.test(v.range?.base) && /^[0-9a-f]{40,64}$/.test(v.range?.head);
+    return { receipt, v: readable ? v : null };
+  });
 }
 
 // { ok: true, lines } for a pull request that can be opened, or { ok: false, causes } naming every reason it cannot.
@@ -45,37 +43,53 @@ export function promote(project, { tasks, to }) {
   const { ledger } = taskScript(project, ['history', '--task', '*', '--json'], { env: { ...process.env, HB_FETCH_WINDOW: '0' } });
   const causes = [];
   const reason = (e) => e.message.replace(/^(task( \w+)?: )+/, '').split('\n')[0];
-  // Each task's accepted receipt; a task that has none is reported by its stage below, and one the ledger lacks by name.
+  // Each task's verify and direct receipts; a task the ledger lacks is reported by name here.
   const read = ids.map((id) => {
-    try { return { id, v: acceptedReceipt(project, id, ledger) }; } catch (e) { causes.push(`${id}: ${reason(e)}`); return null; }
+    try { return { id, rows: receiptsOf(project, id, ledger) }; } catch (e) { causes.push(`${id}: ${reason(e)}`); return null; }
   }).filter(Boolean);
 
-  // The branches are fetched before any stage is read: whether a task is DONE depends on origin's copy of its integration branch.
+  // Every branch a receipt names is fetched before any `show`: whether a task is DONE, and so which receipt its owner accepted,
+  // depends on origin's copy of its integration branch. A failed fetch is a cause only once `need` says the branch matters.
   const refs = new Map();
   const fetched = (b) => {
     if (!refs.has(b)) {
       const f = validBranch(b) ? fetchBranch(project, b) : { invalid: true };
-      refs.set(b, f.ref ?? null);
-      if (!f.ref) causes.push(f.missing ? `origin has no branch ${b}` : f.invalid ? `${b} is not a branch name` : `cannot fetch ${b} from origin: ${f.error}`);
+      refs.set(b, { ref: f.ref ?? null, cause: f.ref ? null : f.missing ? `origin has no branch ${b}` : f.invalid ? `${b} is not a branch name` : `cannot fetch ${b} from origin: ${f.error}` });
     }
     return refs.get(b);
   };
-  const toRef = fetched(to);
-  for (const { v } of read) if (v) fetched(v.integration);
+  const need = (b) => { const f = fetched(b); if (f.cause) { causes.push(f.cause); f.cause = null; } return f.ref; };
+  const toRef = need(to);
+  for (const { rows } of read) for (const { v } of rows) if (v) fetched(v.integration);
+
+  // The one `show` of each task names the receipt the counted owner acceptance names, or null. A branch named only by a receipt
+  // that no acceptance names is no cause; a task with no accepted receipt is reported by its stage below.
+  for (const k of read) {
+    const no = (why) => causes.push(`${k.id}: ${why}`);
+    let shown;
+    try { shown = taskScript(project, ['show', k.id, '--json', '--ref', ledger]); } catch (e) { no(reason(e)); continue; }
+    if (!('accepted' in shown)) { no('the task script installed here does not report the receipt its owner accepted; run hb apply'); continue; }
+    if (shown.accepted === null) k.rows.forEach(({ v }) => v && need(v.integration));
+    else {
+      const row = k.rows.find((r) => r.receipt === shown.accepted);
+      if (!row?.v) { no(`its accepted receipt ${shown.accepted} cannot be read`); continue; }
+      k.v = row.v;
+      need(k.v.integration);
+    }
+    k.shown = shown;
+  }
 
   const known = read.filter((k) => k.v);
   const froms = [...new Set(known.map(({ v }) => v.integration))];
   if (froms.length > 1) causes.push(`the accepted verifies name different integration branches (${known.map(({ id, v }) => `${id} ${v.integration}`).join(', ')}); promote the tasks of one branch at a time`);
-  for (const k of read) {
-    const { id, v } = k;
+  for (const k of read.filter((x) => x.shown)) {
+    const { id, v, shown } = k;
     const no = (why) => causes.push(`${id}: ${why}`);
-    let shown;
-    try { shown = taskScript(project, ['show', id, '--json', '--ref', ledger]); } catch (e) { no(reason(e)); continue; }
     k.title = shown.meta.title;
     if (shown.derived.stage !== 'DONE') no(`it is ${shown.derived.stage}, not DONE; a task is promoted after its owner accepted it`);
-    if (!v) { if (shown.derived.stage === 'DONE') no('it has no verify or direct receipt'); continue; }
+    if (!v) { if (shown.derived.stage === 'DONE') no('no owner acceptance names a verify or direct receipt'); continue; }
     if (v.integration === to) no(`its accepted verify names ${to} as its integration branch, the same as --to; there is nothing to promote`);
-    const fromRef = refs.get(v.integration);
+    const fromRef = fetched(v.integration).ref;
     const onFrom = fromRef ? holds(project, fromRef, v.integrated) : null;
     if (fromRef && onFrom !== true) no(onFrom === false ? `its integrated commit ${v.integrated} is not on origin/${v.integration}` : `cannot compare its integrated commit ${v.integrated} with origin/${v.integration}: ${onFrom}`);
     if (onFrom === true && toRef && v.integration !== to && holds(project, toRef, v.integrated) === true) no(`its integrated commit ${v.integrated} is already on origin/${to}`);
@@ -92,7 +106,7 @@ export function promote(project, { tasks, to }) {
       if (r.ok) r.stdout.split('\n').filter(Boolean).forEach((c) => covered.add(c));
       else causes.push(`${id}: cannot read its recorded range ${short(v.range.base)}..${short(v.range.head)}: ${r.stderr.trim() || `git exited ${r.status}`}`);
     }
-    const log = git(project, 'log', '--first-parent', '--reverse', '--format=%H%x1f%s', `${toRef}..${refs.get(from)}`);
+    const log = git(project, 'log', '--first-parent', '--reverse', '--format=%H%x1f%s', `${toRef}..${fetched(from).ref}`);
     if (!log.ok) causes.push(`cannot list the commits of origin/${from} beyond origin/${to}: ${log.stderr.trim() || `git exited ${log.status}`}`);
     for (const l of log.stdout.split('\n').filter(Boolean)) {
       const [sha, subject] = l.split('\x1f');

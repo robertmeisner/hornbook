@@ -71,9 +71,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.194`.
-- Lock fingerprint: `7efd067321dfdab07ae5ccda00cefd4f35f63b6d36d8f6fcac16cccd50589037`.
-- Builder version: `0.12.194`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.195`.
+- Lock fingerprint: `7b00a1902e42f5f5e8626330bee89de6756491ab6687943823893065921eeabc`.
+- Builder version: `0.12.195`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
@@ -88,7 +88,7 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `policy`: policy, version local-00027d1120c7, enabled.
 - `backlog`: backlog, version local-559a1d0f0643, enabled.
 - `delivery`: plugin, version local-d3d4a5b8029e, enabled.
-- `workflows`: workflows, version local-cd2df01ad3cf, enabled.
+- `workflows`: workflows, version local-88d082fb028a, enabled.
 - `authoring`: skills, version local-676e3b70444c, enabled.
 
 ### Workflows
@@ -126,5 +126,5 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 ## Where to read more
 
 - `hb guide` prints this skill; `hb task help` lists every backlog command, and `hb` with no arguments the top-level commands.
-- `guide.md`: the full user guide, copied unchanged from the builder's `docs/guide.md` source document; its relative links resolve in the harness source repository, not this project.
+- `guide.md`: the full user guide, an index with topic files under `guide/`, copied unchanged from the builder's `docs/guide.md` source document; its links resolve in the harness source repository.
 - For coordinator delivery and recovery, open `hb-delivery` and follow its coordinator playbook link.

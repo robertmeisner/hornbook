@@ -25,6 +25,7 @@ import { installTool, pinnedRtk, toolDownload, toolInstalled, toolPath, toolSize
 import { agentCliProblem, stepEnv } from './node-env.mjs';
 import { exists, git, hashFile, readJson, run, writeJson, writeJsonAtomic } from './util.mjs';
 import { showState, STATE_DIRS, statePath, stateRel } from './names.mjs';
+import { stillWorking, withProgress } from './progress.mjs';
 
 export function activeRelease(project) {
   const { release } = readActive(project);
@@ -785,6 +786,7 @@ export function latestAttemptOf(project, runId) {
 }
 
 export const taskScript = (project, args, { exec = run, ...opts } = {}) => {
+  stillWorking(`task ${args[0]}`);
   const res = exec(process.execPath, [statePath(project, 'bin/task.mjs'), ...args], { cwd: project, allowFail: true, ...opts });
   if (!res.ok) throw new Error(`task ${args[0]}: ${res.stderr.trim() || (res.status === null ? 'stopped before it finished' : `exited ${res.status}`)}`);
   return args.includes('--json') ? JSON.parse(res.stdout) : res.stdout;
@@ -816,13 +818,18 @@ function ledgerChanges(project, before) {
 }
 
 // Fetches origin's <branch> into its remote-tracking ref, the ref Archon cuts a run from. { missing } | { error } | { ref }.
+// One network trip when the branch is there; only a failed fetch asks ls-remote, to tell a missing branch from an
+// unreachable origin (DH-995). git's own fetch text may be translated, so only ls-remote's status 2 says missing.
 export function fetchBranch(project, branch) {
+  const ref = `refs/remotes/origin/${branch}`;
+  stillWorking(`fetch ${branch} from origin`);
+  const fetched = git(project, 'fetch', '-q', 'origin', `+refs/heads/${branch}:${ref}`);
+  if (fetched.ok) return { ref };
+  stillWorking(`ask origin whether ${branch} exists`);
   const listed = git(project, 'ls-remote', '--exit-code', 'origin', `refs/heads/${branch}`);
   if (listed.status === 2) return { missing: true };
-  const ref = `refs/remotes/origin/${branch}`;
-  const fetched = listed.ok ? git(project, 'fetch', '-q', 'origin', `+refs/heads/${branch}:${ref}`) : listed;
-  if (!fetched.ok) return { error: fetched.stderr.trim() || `git exited ${fetched.status}` };
-  return { ref };
+  const failed = listed.ok ? fetched : listed;
+  return { error: failed.stderr.trim() || `git exited ${failed.status}` };
 }
 
 // Fetches origin's <branch> and reads the release its ledger names.
@@ -1292,7 +1299,11 @@ export function launchEstimateLines(project, release, workflow, { task, deepseek
 
 // `hb run --preflight`: read what the run would need, print it, and stop before any Archon process, run record or
 // model call. Launch refusals are reported as unmet requirements. Returns { ok, lines }; the caller prints and exits.
-export function preflightReport(project, workflow, { task, actor, subject, head, branch, claimed, message = '', noWorktree = false, env = process.env, auth = () => ({}) } = {}) {
+export function preflightReport(project, workflow, options) {
+  return withProgress(() => preflightReportBody(project, workflow, options));
+}
+
+function preflightReportBody(project, workflow, { task, actor, subject, head, branch, claimed, message = '', noWorktree = false, env = process.env, auth = () => ({}) } = {}) {
   const release = activeRelease(project);
   const steps = workflowSteps(project, workflow, release);
   // The login is judged with the environment a run gets, so the folder a run uses is the one asked; an unusable
@@ -1436,7 +1447,11 @@ function selectRecheckTarget(project, task, subject, head) {
   return sel;
 }
 
-export function prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout = 180000, namingMs } = {}) {
+export function prepareRun(project, workflow, message, options) {
+  return withProgress(() => prepareRunBody(project, workflow, message, options));
+}
+
+function prepareRunBody(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout = 180000, namingMs } = {}) {
   validateRunTargetOptions(workflow, { task, subject, head });
   if (workflow === RECHECK) {
     // Capture the task version or the task branch head at launch: fetch both before the selection reads them.
@@ -2149,7 +2164,11 @@ async function settle(project, runId, ms = 60000) {
 // record lock, the lock recovery also takes: a check cannot record a run while a continuation is starting, and a
 // continuation cannot start under a check that is recording. The retrospective runs after the lock is released, so its
 // filing call never holds up a recovery.
-export async function checkRun(project, runId, actor, { digest, reconcile, close, reverify, lock, filingExec, recovery } = {}) {
+export async function checkRun(project, runId, actor, options) {
+  return withProgress(() => checkRunBody(project, runId, actor, options));
+}
+
+async function checkRunBody(project, runId, actor, { digest, reconcile, close, reverify, lock, filingExec, recovery } = {}) {
   const query = recovery ? (_project, args, timeout) => recovery.read(args, timeout) : archonJson;
   recovery?.verify();
   const settled = await withRecordLock(project, runId, async () => {

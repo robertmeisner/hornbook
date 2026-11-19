@@ -13,7 +13,7 @@ import { preflightReport } from '../src/archon.mjs';
 import { agentAuth, claudeRtk, doctor, doctorProbe, nextSteps, skillWarnings } from '../src/doctor.mjs';
 import { transcriptFolder, workflowEvidence } from '../src/evidence.mjs';
 import { claudeSkillsRoot, install, verifyReused } from '../src/project.mjs';
-import { claudeLoginCommand, shellFolder } from '../src/claude-config.mjs';
+import { claudeConfig, claudeLoginCommand, shellFolder } from '../src/claude-config.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { treeHash, writeFile, writeJson } from '../src/util.mjs';
 import { statePath } from '../src/names.mjs';
@@ -339,6 +339,29 @@ test('AC 5: transcript evidence reads the folder the record names, and the defau
   transcript(DEFAULT, 'S1', 'ls');
   transcript(DEFAULT, 'S1', 'ls && pwd');
   assert.equal(evidence({})?.boundary, 'known');
+});
+
+// DH-1010: a DeepSeek release's steps run as Claude steps, so Claude Code writes their transcripts into the ambient folder
+// (or the default one); a run record naming that folder must have its step evidence read there, which is what hb doctor and
+// its rtk row read.
+test('AC 5: a DeepSeek run records the ambient folder, and its step evidence is read there', () => {
+  const deepseek = { archon: { provider: 'claude', models: { 'harness-task': { implement: { provider: 'claude', model: 'deepseek-flash', effort: 'high' } } } } };
+  const resolved = claudeConfig(deepseek.archon, env({ CLAUDE_CONFIG_DIR: AMBIENT, DEEPSEEK_API_KEY: 'd' }));
+  assert.deepEqual(resolved, { dir: AMBIENT, source: 'CLAUDE_CONFIG_DIR' });
+  const WT = path.join(ROOT, 'wt-deepseek');
+  const ENC = (p) => p.replace(/[^A-Za-z0-9]/g, '-');
+  const rows = [
+    { type: 'assistant', uuid: 'u1', message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'git status' } }] } },
+    { type: 'attachment', uuid: 'u2', attachment: { type: 'hook_success', hookEvent: 'PreToolUse', toolUseID: 't1', stdout: JSON.stringify({ hookSpecificOutput: { permissionDecisionReason: 'RTK auto-rewrite', updatedInput: { command: 'rtk git status' } } }) } },
+  ];
+  writeFile(path.join(AMBIENT, 'projects', ENC(WT), 'S1.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  const artifacts = path.join(ROOT, `art-deepseek-${++n}`);
+  writeJson(path.join(artifacts, 'run-record.json'), { run: 'r1', verdict: 'passed', workingPath: WT, claudeConfig: resolved, steps: { implement: { sessionIds: ['S1'], provider: 'claude', origin: 'fresh', state: 'completed' } } });
+  const lines = [{ run: 'r1', workflow: 'harness-task', release: 'rel', verdict: 'passed', claudeConfig: resolved, artifacts, at: '2026-11-14T00:00:00Z' }];
+  const read = workflowEvidence({ workflow: 'harness-task', release: 'rel', lines, malformed: 0, home: HOME }).steps?.[0];
+  assert.notEqual(read?.code, 'transcript-missing', JSON.stringify(read));
+  assert.equal(read?.boundary, 'known');
+  assert.equal(read.counts.rewritten, 1, 'the rtk row reads the rewrites of that folder');
 });
 
 test('AC 2: a folder whose path holds a space is quoted as one word in every command the fix texts print, and the settings path is shown plain', () => {

@@ -83,10 +83,11 @@ describe('the folder resolver and the run environment', () => {
     assert.equal(applied.env.CLAUDE_CONFIG_DIR, WORK);
     assert.match(applied.claude.line, /removed from the run environment: .*ANTHROPIC_API_KEY/);
     assert.deepEqual(launchEnv(claudeRelease, ENV, true).claude.config, { dir: AMBIENT, source: 'CLAUDE_CONFIG_DIR' });
-    // A DeepSeek release with no model for the launch would refuse for want of its key; the plain environment is kept.
+    // A DeepSeek release with no model for the launch would refuse for want of its key; the plain environment is kept,
+    // and the folder in force is the ambient one or the default, not HB_CLAUDE_CONFIG_DIR (DH-1010).
     const plain = { PATH: '/bin', [HB]: WORK };
     assert.equal(launchEnv(deepseek, plain, true).env, plain);
-    assert.equal(launchEnv(deepseek, plain, true).claude.config, null);
+    assert.deepEqual(launchEnv(deepseek, plain, true).claude.config, { dir: path.join(os.homedir(), '.claude'), source: 'default' });
     assert.equal(launchEnv(codexOnly, env, true).env, env);
   });
 
@@ -104,7 +105,31 @@ describe('the folder resolver and the run environment', () => {
     assert.deepEqual(plain, { PATH: '/bin', DEEPSEEK_API_KEY: 'd', CLAUDE_CONFIG_DIR: AMBIENT, ANTHROPIC_BASE_URL: 'https://api.deepseek.com/anthropic', ANTHROPIC_AUTH_TOKEN: 'd',
       ANTHROPIC_DEFAULT_OPUS_MODEL: 'deepseek-flash', ANTHROPIC_DEFAULT_SONNET_MODEL: 'deepseek-flash', ANTHROPIC_DEFAULT_HAIKU_MODEL: 'deepseek-flash', ANTHROPIC_SMALL_FAST_MODEL: 'deepseek-flash', CLAUDE_CODE_SUBAGENT_MODEL: 'deepseek-flash' });
     for (const value of [WORK, 'relative']) assert.deepEqual(runEnv(deepseek, { ...base, [HB]: value }), { ...plain, [HB]: value });
-    assert.equal(claudeConfig(deepseek.archon, { ...base, [HB]: WORK }), null);
+    assert.deepEqual(claudeConfig(deepseek.archon, { ...base, [HB]: WORK }), { dir: AMBIENT, source: 'CLAUDE_CONFIG_DIR' });
+  });
+
+  test('a DeepSeek release resolves the ambient folder, else the default, and never HB_CLAUDE_CONFIG_DIR', () => {
+    const home = { dir: path.join(os.homedir(), '.claude'), source: 'default' };
+    for (const [env, expected] of [
+      [{ CLAUDE_CONFIG_DIR: AMBIENT }, { dir: AMBIENT, source: 'CLAUDE_CONFIG_DIR' }],
+      [{}, home],
+      // HB_CLAUDE_CONFIG_DIR is ignored for a DeepSeek release, usable or unusable, next to an ambient folder or without one.
+      [{ CLAUDE_CONFIG_DIR: AMBIENT, [HB]: WORK }, { dir: AMBIENT, source: 'CLAUDE_CONFIG_DIR' }],
+      [{ [HB]: WORK }, home],
+      [{ CLAUDE_CONFIG_DIR: AMBIENT, [HB]: 'relative' }, { dir: AMBIENT, source: 'CLAUDE_CONFIG_DIR' }],
+      [{ [HB]: 'relative' }, home],
+      [{ CLAUDE_CONFIG_DIR: 'relative/missing' }, { dir: 'relative/missing', source: 'CLAUDE_CONFIG_DIR' }],
+    ]) assert.deepEqual(claudeConfig(deepseek.archon, env), expected, JSON.stringify(env));
+  });
+
+  test('a DeepSeek launch resolves the ambient folder it did not choose and prints no folder line', () => {
+    const env = { PATH: '/bin', CLAUDE_CONFIG_DIR: AMBIENT, DEEPSEEK_API_KEY: 'd', ANTHROPIC_API_KEY: 'k', [HB]: WORK };
+    const launch = launchEnv(deepseek, env, false);
+    assert.deepEqual(launch.claude.config, { dir: AMBIENT, source: 'CLAUDE_CONFIG_DIR' });
+    assert.equal(launch.claude.line, null, 'hb chose no folder, so no folder line is printed');
+    assert.equal(launch.env.CLAUDE_CONFIG_DIR, AMBIENT, 'the ambient folder reaches the run unchanged');
+    assert.equal(launch.env.DEEPSEEK_API_KEY, 'd');
+    assert.equal('ANTHROPIC_API_KEY' in launch.env, false, 'the Anthropic credentials are replaced or removed as today');
   });
 
   test('a relative path, a missing folder and a file are refused, naming the variable and the fix', () => {
@@ -145,10 +170,10 @@ fs.writeFileSync(shim, standInSource({ STATE, PIPE, UUID, HELLO_GRANDCHILD: '', 
 const sockets = [];
 const server = net.createServer((sock) => { sockets.push(sock); sock.on('error', () => {}); });
 server.listen(PIPE);
-const TOUCHED = ['HB_HOME', 'NODE_OPTIONS', HB, 'CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY'];
+const TOUCHED = ['HB_HOME', 'NODE_OPTIONS', HB, 'CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY'];
 const previous = Object.fromEntries(TOUCHED.map((k) => [k, process.env[k]]));
 Object.assign(process.env, { HB_HOME: home, NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` });
-const restore = () => { for (const k of [HB, 'CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY']) delete process.env[k]; };
+const restore = () => { for (const k of [HB, 'CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY']) delete process.env[k]; };
 restore();
 after(async () => {
   for (const sock of sockets) sock.destroy();
@@ -273,6 +298,31 @@ describe('the launch', () => {
       assert.equal(lines.filter((l) => l.includes(WORK)).length, 1, lines.join('\n'));
     });
   }
+
+  // DH-1010: a DeepSeek release's steps write their transcripts into the ambient folder, so the launch records that
+  // folder (hb chose none, so no folder line) and the value reaches every line of runs.jsonl for the run.
+  test('a DeepSeek launch records the ambient folder and prints no folder line', async () => {
+    fresh();
+    flag('run.completes');
+    // release.json is outside the release content hash, so the active release can map a DeepSeek step for this test only.
+    const file = path.join(relDir, 'release.json');
+    const original = fs.readFileSync(file, 'utf8');
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(original), archon: { provider: 'claude', models: { 'harness-selftest': { x: pick('claude', 'deepseek-flash') } } } }));
+    const lines = [];
+    const write = console.error;
+    console.error = (...a) => lines.push(a.join(' '));
+    let result;
+    try {
+      result = await withEnv({ CLAUDE_CONFIG_DIR: AMBIENT, DEEPSEEK_API_KEY: 'd', [HB]: WORK }, () => runWorkflow(p, 'harness-selftest', 'x', { noWorktree: true, pollMs: 20, queryTimeout: 30000 })).catch((e) => e);
+    } finally {
+      console.error = write;
+      fs.writeFileSync(file, original);
+    }
+    const rows = fs.readFileSync(journalFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((l) => l.run === UUID);
+    assert.deepEqual(rows.map((l) => l.claudeConfig), rows.map(() => ({ dir: AMBIENT, source: 'CLAUDE_CONFIG_DIR' })), `${rows.length} lines; ${result?.message ?? ''}`);
+    assert.ok(rows.length >= 2, `a launch line and a verdict line; ${result?.message ?? ''}`);
+    assert.equal(lines.some((l) => l.includes('Claude config folder')), false, lines.join('\n'));
+  });
 
   for (const [name, env, expected] of [
     ['HB_CLAUDE_CONFIG_DIR', { [HB]: WORK, CLAUDE_CONFIG_DIR: AMBIENT }, { dir: WORK, source: HB }],

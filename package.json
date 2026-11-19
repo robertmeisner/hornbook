@@ -13,6 +13,7 @@
     "profiles",
     "model-sets",
     "docs/guide.md",
+    "docs/guide",
     "docs/agent-guide.md",
     "docs/model-guidance.json",
     "LICENSE",

@@ -2966,7 +2966,7 @@ const commands = {
     const model = load(opts);
     const row = (t, depth) => {
       const d = model.derived(t.id);
-      return { id: t.id, title: t.meta.title, stage: d.stage, condition: d.condition, ordinal: t.meta.ordinal ?? null, claimant: d.claim?.actor.id ?? null,
+      return { id: t.id, title: t.meta.title, stage: d.stage, condition: d.condition, priority: priorityOf(t), regrill: d.regrill ?? null, ordinal: t.meta.ordinal ?? null, claimant: d.claim?.actor.id ?? null,
         parent: d.parent, children: d.children.map((c) => c.id), goalFit: hasGoalFit(model, t.id), depth, done: d.children.filter((c) => c.stage === 'DONE').length, ...(d.route && { route: d.route }) };
     };
     // Without --status: top-level tasks by ordinal, each parent followed by its children. With it: leaf tasks only, flat.

@@ -219,7 +219,7 @@ test('grooms never pass their limit: the grooms that run are counted first', asy
   assert.deepEqual(p.calls, ['start harness-groom DH-22']);
 });
 
-test('grooms follow the ledger order and stay below the builds while a READY task waits', async () => {
+test('grooms follow priority, then the ledger order, and stay below the builds while a READY task waits', async () => {
   // One build runs and the build places are full, so a READY task may still wait: one groom, not two.
   const waiting = fake({ runs: [run('b1', 'task', 'DH-1')], refining: ['DH-30', 'DH-31'] });
   assert.deepEqual(await waiting.cycle(1, 2), { builds: 1, grooms: 1 });
@@ -231,6 +231,15 @@ test('grooms follow the ledger order and stay below the builds while a READY tas
   // No build place at all: the grooms are not held back.
   const groomsOnly = fake({ refining: ['DH-30'] });
   assert.deepEqual(await groomsOnly.cycle(0, 1), { builds: 0, grooms: 1 });
+  // High first, then medium with a missing or other value, then low, each in the ledger's order: a low task that comes
+  // first in the ledger waits while the high ones are groomed.
+  const rows = () => [{ id: 'DH-30', priority: 'low' }, { id: 'DH-31' }, { id: 'DH-32', priority: 'high' }, { id: 'DH-33', priority: 'weird' }, { id: 'DH-34', priority: 'high' }, { id: 'DH-35', priority: null }, { id: 'DH-36', priority: 'medium' }];
+  const limited = fake({ refining: rows() });
+  assert.deepEqual(await limited.cycle(0, 2), { builds: 0, grooms: 2 });
+  assert.deepEqual(limited.calls, ['start harness-groom DH-32', 'start harness-groom DH-34']);
+  const all = fake({ refining: rows() });
+  await all.cycle(0, 7);
+  assert.deepEqual(all.calls.map((c) => c.slice('start harness-groom '.length)), ['DH-32', 'DH-34', 'DH-31', 'DH-33', 'DH-35', 'DH-36', 'DH-30']);
 });
 
 test('a task is not groomed when it is paused, waits for a decision, runs already or was groomed before', async () => {
@@ -359,6 +368,63 @@ test('the pump acts only on tasks whose coordinator or PO its actor is, and name
   assert.deepEqual(p.calls, ['check my-run', 'claim DH-75', 'start harness-task DH-75', 'start harness-groom DH-76']);
   const left = (id, what) => `NEEDS COORDINATOR: ${id} has coordinator claude:other and PO human:other; ${ACTOR} is neither, so this pump leaves ${what} to them`;
   assert.deepEqual(p.needs(), [left('DH-70', 'run their-run'), left('DH-71', 'its adjudication'), left('DH-72', 'its build'), left('DH-73', 'its groom')]);
+});
+
+test('a task left alone for its roles is looked at again in every cycle: its run is recorded, its groom adjudicated and its groom started once the roles name the actor', async () => {
+  const theirs = { coordinator: 'claude:other', po: 'human:other' };
+  const roles = { 'DH-80': theirs, 'DH-81': theirs, 'DH-82': theirs };
+  const p = fake({ runs: [run('ended-build', 'task', 'DH-80', 'completed'), run('ended-groom', 'groom', 'DH-81', 'completed')], refining: ['DH-81', 'DH-82'], roles });
+  await p.cycle(0, 2);
+  await p.cycle(0, 2);
+  assert.deepEqual(p.calls, []);
+  assert.equal(p.needs().length, 3);
+  // The ledger names the actor as coordinator; the next cycle reads the roles afresh and does all of it.
+  for (const id of Object.keys(roles)) roles[id] = { coordinator: ACTOR, po: 'human:other' };
+  assert.deepEqual(await p.cycle(0, 2), { builds: 0, grooms: 1 });
+  assert.deepEqual(p.calls, ['check ended-build', 'check ended-groom', 'start harness-adjudicate DH-81', 'start harness-groom DH-82']);
+  assert.equal(p.needs().length, 3);
+  // Each of them is done once.
+  await p.cycle(0, 2);
+  assert.equal(p.calls.length, 4);
+});
+
+test('the line for a task left alone for its roles is said once for the roles it shows, and again when its coordinator or PO changes', async () => {
+  const roles = { 'DH-85': { coordinator: 'claude:a', po: 'human:p' } };
+  const p = fake({ refining: ['DH-85'], roles });
+  const count = async () => { await p.cycle(0, 1); return p.needs().length; };
+  assert.equal(await count(), 1);
+  assert.equal(await count(), 1);
+  roles['DH-85'] = { coordinator: 'claude:b', po: 'human:p' };
+  assert.equal(await count(), 2);
+  assert.equal(await count(), 2);
+  roles['DH-85'] = { coordinator: 'claude:b', po: 'human:q' };
+  assert.equal(await count(), 3);
+  assert.match(p.needs()[2], /DH-85 has coordinator claude:b and PO human:q;/);
+  assert.deepEqual(p.calls, []);
+});
+
+test('a regrill is groomed like a new task after ten minutes, once, and a groom begun after it ends the request', async () => {
+  const old = () => [run('old-groom', 'groom', 'DH-90', 'completed', 60), run('old-adj', 'adjudicate', 'DH-90', 'completed', 50)];
+  // Younger than ten minutes: nothing starts, although the task has an earlier groom run and a task never groomed waits too; the earlier groom is not adjudicated or named.
+  const young = fake({ runs: old(), recorded: { 'old-groom': 'passed', 'old-adj': 'passed' }, refining: [{ id: 'DH-90', regrill: at(5) }, { id: 'DH-91', regrill: at(9) }] });
+  assert.deepEqual(await young.cycle(0, 2), { builds: 0, grooms: 0 });
+  assert.deepEqual([young.calls, young.needs()], [[], []]);
+  // Older: one groom although the task was groomed before, and no second one in the cycles after it.
+  const due = fake({ runs: old(), recorded: { 'old-groom': 'blocked', 'old-adj': 'passed' }, refining: [{ id: 'DH-90', regrill: at(11) }] });
+  assert.deepEqual(await due.cycle(0, 2), { builds: 0, grooms: 1 });
+  await due.cycle(0, 2);
+  assert.deepEqual(due.calls, ['start harness-groom DH-90']);
+  assert.deepEqual(due.needs(), []);
+  // A groom that began after the regrill, here one that ended blocked, is named and not repeated.
+  const after = fake({ runs: [...old(), run('new-groom', 'groom', 'DH-90', 'completed', 20)], recorded: { 'old-groom': 'passed', 'old-adj': 'passed', 'new-groom': 'blocked' }, refining: [{ id: 'DH-90', regrill: at(30) }] });
+  await after.cycle(0, 2);
+  await after.cycle(0, 2);
+  assert.deepEqual(after.calls, []);
+  assert.deepEqual(after.needs(), [`NEEDS COORDINATOR: the groom of DH-90 did not pass (run new-groom); read it with hb run --check new-groom --as ${ACTOR}, fix the cause, then start it again with hb run harness-groom --task DH-90 --as ${ACTOR}`]);
+  // A running groom of the earlier text is waited for, not doubled.
+  const running = fake({ runs: [run('live-groom', 'groom', 'DH-90', 'running', 60)], refining: [{ id: 'DH-90', regrill: at(30) }] });
+  await running.cycle(0, 2);
+  assert.deepEqual(running.calls, []);
 });
 
 test('a second pump for the same project is refused while the first runs, and admitted after it ends', async () => {

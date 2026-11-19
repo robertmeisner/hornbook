@@ -12,6 +12,7 @@ import { runSync } from '../components/backlog/task.mjs';
 import {
   NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, markerGaps, parseTask, proposalProblems, renderTask, taskVersion,
 } from '../components/backlog/lib/format.mjs';
+import { guideText } from './guide-text.mjs';
 
 const repo = path.resolve(import.meta.dirname, '..');
 const read = (file) => readFileSync(path.join(repo, file), 'utf8');
@@ -74,7 +75,7 @@ test('AC1: both hosts ship hb-delivery with every reference unchanged', async ()
       assert.equal(shipped, read(`components/delivery/skills/hb-delivery/${name}`), `${surface}/${name}`);
     }
   }
-  const guide = read('docs/guide.md');
+  const guide = guideText();
   for (const [projectPath, releasePath] of [
     ['.agents/skills/hb-delivery/board.md', 'skills/hb-delivery/board.md'],
     ['.claude/skills/hb-delivery/skills/hb-delivery/board.md', 'claude/hb-delivery/skills/hb-delivery/board.md'],
@@ -353,7 +354,7 @@ test('AC4: the playbook and receipt examples are kept intact and their entry poi
 
 test('AC4: README and guide point to the usable scratch board route', () => {
   const readme = read('docs/readme-reference.md');
-  const guide = read('docs/guide.md');
+  const guide = guideText();
   const section = guide.match(/### Viewing the backlog on a scratch board\n([\s\S]*?)(?=\n### )/)?.[1];
   assert.ok(section, 'guide includes the scratch board section');
   for (const [file, text] of [['docs/readme-reference.md', readme], ['docs/guide.md', section]]) {

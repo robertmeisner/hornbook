@@ -7,6 +7,7 @@ import { buildRelease } from '../src/build.mjs';
 import { loadManifest } from '../src/manifest.mjs';
 import { readModelSet, readModels, resolveModels } from '../src/models.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
+import { guideText } from './guide-text.mjs';
 
 const FIXTURE = path.join(import.meta.dirname, 'fixtures/models');
 const GOLDEN = path.join(FIXTURE, 'golden');
@@ -204,7 +205,7 @@ test('the mix set maps half of the AI nodes to Codex', () => {
 
 test('the README, the guide and docs/workflows.md describe the mapping file, bindings and the new problems', () => {
   const repo = path.resolve(import.meta.dirname, '..');
-  const text = (f) => read(path.join(repo, f)).replace(/\s+/g, ' ');
+  const text = (f) => (f === 'docs/guide.md' ? guideText() : read(path.join(repo, f))).replace(/\s+/g, ' ');
   for (const f of ['docs/readme-reference.md', 'docs/guide.md']) {
     for (const phrase of [/workflow-models\.yaml/, /`default` is required/, /exact key wins over a wildcard/, /nearest/, /`hb tools` registers/, /bindings/, /the release maps it to/, /new (release )?content hash/, /full file access/]) assert.match(text(f), phrase, `${f}: ${phrase}`);
   }

@@ -70,7 +70,7 @@ export function journals(project) {
 const finished = (j) => j.phase === 'done' || (j.phase === 'refused' && REFUSALS[j.refusal?.code] === 'final');
 // Any journal that is not finished blocks a new launch: a retryable refusal leaves a run that hb run --check may still
 // finish, and two open integrations of one task would compete for the same target.
-const blocking = (j) => !finished(j);
+export const blocking = (j) => !finished(j);
 // The unfinished harness-integrate journal of a task, if any: a lane leaves such a task to its own run.
 export const openIntegration = (project, task) => journals(project).find((x) => x.j.task === task && blocking(x.j)) ?? null;
 

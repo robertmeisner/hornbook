@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { guideText } from './guide-text.mjs';
 
 const root = path.join(import.meta.dirname, '..');
 const indent = (l) => l.match(/^ */)[0].length;
@@ -122,7 +123,7 @@ const real = () => {
   const dir = path.join(root, 'components/workflows');
   const yamls = Object.fromEntries(fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith('.'))
     .map((e) => [e.name, fs.readFileSync(path.join(dir, e.name, `${e.name}.yaml`), 'utf8')]));
-  return { page: read('docs/workflows.md'), yamls, readme: read('README.md'), guide: read('docs/guide.md') };
+  return { page: read('docs/workflows.md'), yamls, readme: read('README.md'), guide: guideText() };
 };
 
 test('docs/workflows.md has a section, a diagram and a matching node table for every workflow', () => {

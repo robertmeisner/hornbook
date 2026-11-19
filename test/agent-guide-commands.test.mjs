@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { runSync } from '../components/backlog/task.mjs';
 import { usageBlock } from '../src/guide.mjs';
+import { guideText } from './guide-text.mjs';
 
 const REPO = path.resolve(import.meta.dirname, '..');
 const guide = fs.readFileSync(path.join(REPO, 'docs/agent-guide.md'), 'utf8');
@@ -33,7 +34,7 @@ test('every hb command the agent guide names is in the hb usage, with the flags 
 
 // The first-run route in the README must not fail in an empty folder or commit a path from the person's machine.
 const readme = fs.readFileSync(path.join(REPO, 'docs/readme-reference.md'), 'utf8');
-const guideDoc = fs.readFileSync(path.join(REPO, 'docs/guide.md'), 'utf8');
+const guideDoc = guideText();
 
 test('the README route runs git init before hb init, and the first commit works in an empty folder', () => {
   const step = readme.split('\n').find((l) => l.startsWith('   - `git init` unless'));

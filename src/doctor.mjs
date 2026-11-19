@@ -11,7 +11,7 @@ import { partsOf, versionsOf } from './changes.mjs';
 // What is shared and what the project pins, said where the versions are shown.
 export const SPLIT = 'hb itself (bin/hb.mjs and src/: init, apply, doctor, run, brief, start, help) is one program, shared on the machine or kept per project; the parts below (skills, workflows, policy, hooks, the task script that runs every hb task command, the lock) were installed into this project by its active release and are pinned by it, so a newer hb can meet an older release. While they are older than this hb, hb refuses new runs, hb lane commands other than land, hb deliver, hb pump and every hb task command that writes except the ledger decisions accept, reject, ready, close, reopen, lesson, goal-fit, claim, release, heartbeat, interpret, delegate, role-default, set, save and new (the reads of hb task run too), which still run through the installed task script of the project; hb lane land can finish a checked lane through the verified active-release host, subject to orientation and landing checks; the way out (apply, upgrade, install, activate, rollback, build, validate, diff, sync, doctor, changes, help, start, --version, projects and the hb run forms that wait for, check, resume or cancel a run) runs too, and an update can run while runs finish on the release they started on:';
 import { harnessEntries, personalFiles, staleSafeDirectories } from './archon-gitconfig.mjs';
-import { builderIdentity, builderRoot } from './build.mjs';
+import { POLICY_PARTS_FILE, builderIdentity, builderRoot } from './build.mjs';
 import { compareVersions } from './identity.mjs';
 import { readRuns, rtkExercised, workflowEvidence } from './evidence.mjs';
 import { launcher } from '../components/backlog/lib/jev.mjs';
@@ -707,6 +707,9 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
     return report;
   }
   const release = readJson(path.join(releasePath(project, active.release), 'release.json'));
+  // A release built before DH-1011 has no plan; one whose plan leaves appended lines out says how many the session does not receive.
+  const parts = readJson(path.join(releasePath(project, active.release), 'claude/hb-core', POLICY_PARTS_FILE), null);
+  if (parts?.omitted > 0) report.warnings.push(`the session hook leaves out ${parts.omitted} appended policy line${parts.omitted === 1 ? '' : 's'}: shorten policy.append, or move rules into AGENTS.md, which CLAUDE.md loads`);
   report.warnings.push(...workflowPluginWarnings(project, release));
   const checks = readJson(path.join(releasePath(project, active.release), 'archon/harness/.shared/checks.json'), {});
   if (!Object.keys(checks).length) report.warnings.push(`set checks in ${manifestName(project)}`);

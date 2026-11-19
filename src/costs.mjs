@@ -131,7 +131,9 @@ function runRow(r, stoppedUsd) {
   const partial = Number.isFinite(known) && known > 0;
   return {
     id, started: Number.isFinite(started) ? started : Infinity, workflow: String(r.workflow_name ?? ''),
-    task: taskOf(r.user_message), status: r.status, time: Number.isFinite(time) && time >= 0 ? time : null,
+    // A cancelled run's completed_at is when someone cancelled it, hours after it may have stopped working, and the run list
+    // holds no step times: its time is unknown, so it is a dash and counts in no total or mean.
+    task: taskOf(r.user_message), status: r.status, time: r.status !== 'cancelled' && Number.isFinite(time) && time >= 0 ? time : null,
     ...t, ...(partial && { costUsd: known, partial }), nonCached: t.input !== null && t.cacheRead !== null ? t.input - t.cacheRead : null,
   };
 }
@@ -201,6 +203,9 @@ function sizeTables(tasks, byTask) {
     + `## Size per class\n\n${table(['Class', 'Tasks', 'Run text', 'Files', 'Lines', 'Runs', 'Time', 'Non-cached', 'USD'], perClass)}\n\n`;
 }
 
+// The headers stay `USD`: estimateFromCosts (build.mjs) and spendOf (brief.mjs) read the page by them.
+const LEGEND = 'USD in every table below is the list-price estimate the AI client reports, not a bill; – means none was reported.';
+
 // The generated part of docs/costs.md, from `archon workflow runs --json` and, when given, the task sizes (`task.mjs sizes`)
 // and a Map from run id to the known spend of a run Archon has no total for. A run that takes it has `partial` in its own
 // Per run USD cell; Per task, Total and the size tables add the value in the plain form.
@@ -218,6 +223,6 @@ export function renderCosts(list, sizes = null, stoppedUsd = null) {
   ]);
   const values = ['Time', 'Input, all', 'Cached', 'Non-cached', 'Output', 'USD'];
   const sized = Array.isArray(sizes?.tasks) ? `${sizeTables(sizes.tasks, byTask)}` : '';
-  const text = `\n## Per task\n\n${table(['Task', 'Runs', 'Workflows', ...values], perTask)}\n\n${sized}## Per run\n\n${table(['Run', 'Started (UTC)', 'Workflow', 'Task', 'Status', ...values], perRun)}\n\n`;
+  const text = `\n## Per task\n\n${LEGEND}\n\n${table(['Task', 'Runs', 'Workflows', ...values], perTask)}\n\n${sized}## Per run\n\n${table(['Run', 'Started (UTC)', 'Workflow', 'Task', 'Status', ...values], perRun)}\n\n`;
   return { text, runs: runs.length };
 }

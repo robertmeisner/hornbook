@@ -2202,15 +2202,17 @@ const commands = {
   'recheck-target'(opts) {
     const id = opts._[0];
     const subject = opts.subject;
-    if (!id) throw new Error('usage: recheck-target <id> --subject task|code [--head SHA] [--expect-version V] [--json]');
+    if (!id) throw new Error('usage: recheck-target <id> --subject task|code [--head SHA] [--covered RECEIPT] [--expect-version V] [--json]');
     if (!['task', 'code'].includes(subject)) throw new Error('--subject must be task or code');
     if (opts.head !== undefined && subject !== 'code') throw new Error('--head is only for --subject code');
+    if (opts.covered !== undefined && subject !== 'code') throw new Error('--covered is only for --subject code');
     const model = load(opts);
     const t = task(model, id);
-    const wanted = recheckTarget(model, t, subject, { head: opts.head, expectVersion: opts.expectVersion, repo: call.project });
+    const wanted = recheckTarget(model, t, subject, { head: opts.head, expectVersion: opts.expectVersion, repo: call.project, covered: opts.covered });
     print(opts, wanted, (x) => [
       `${x.id} ${x.subject}${x.condition ? ` (${x.condition})` : ''}`,
       `target ${x.target}`,
+      ...(x.subject === 'code' ? [`covered: ${x.coveredReason}`] : []),
       x.findings.length ? `${x.findings.length} selected finding(s):` : 'no selected findings',
       ...x.findings.map((f) => `${f.severity.padEnd(8)} ${f.receipt}#${f.finding} ${f.text}`),
       `${x.uncovered ? 'needs a recheck' : 'covered'}: ${x.reason}`,
@@ -2251,7 +2253,9 @@ const commands = {
       const { valid } = countedReceipts(model, id);
       const prior = valid.find((r) => r.type === 'recheck' && r.run === run);
       const coverage = subject === 'code' ? recheckCoverage(model, id, loaded.findings, first.proposal.selected, target) : [];
-      const fields = { subject, ...(subject === 'task' ? { taskVersion: target } : { head: target }), findings: receiptFindings(first.proposal), ...(coverage.length ? { coverage } : {}), run, proposalDigest: digest, confirmedBy: actor.id, sources: recheckSources(first.proposal) };
+      // The range the run captured is proof of a full read only when its reviewer said so (DH-985).
+      const proven = subject === 'code' && first.proposal.wholeChangeRead === true && loaded.batchBaseline && Array.isArray(loaded.merges);
+      const fields = { subject, ...(subject === 'task' ? { taskVersion: target } : { head: target }), findings: receiptFindings(first.proposal), ...(coverage.length ? { coverage } : {}), ...(proven ? { reviewedRange: { base: loaded.batchBaseline, head: target, merges: loaded.merges } } : {}), run, proposalDigest: digest, confirmedBy: actor.id, sources: recheckSources(first.proposal) };
       if (prior) {
         const same = prior.actor.id === reviewer.id && ['subject', 'proposalDigest', 'confirmedBy'].every((k) => prior[k] === fields[k])
           && prior.taskVersion === fields.taskVersion && prior.head === fields.head
@@ -2265,7 +2269,7 @@ const commands = {
       if (!coordinatorFor(model, t, actor.id)) throw new Error(`${actor.id} is not the coordinator (${t.meta.coordinator}) or a delegate`);
       // A code commit does not change; resolving it again refuses only a commit that is gone.
       if (subject === 'code') resolveCommit(call.project, target);
-      const current = recheckTarget(model, t, subject, { head: subject === 'code' ? target : undefined, expectVersion: subject === 'task' ? target : undefined, repo: call.project });
+      const current = recheckTarget(model, t, subject, { head: subject === 'code' ? target : undefined, expectVersion: subject === 'task' ? target : undefined, repo: call.project, covered: subject === 'code' ? loaded.covered?.receipt : undefined });
       const stale = freshnessProblems(loaded, current);
       if (stale.length) throw new Error(`stale recheck, nothing recorded: ${stale.join('; ')}; run harness-recheck again and confirm the new proposal`);
       const { problems } = checkRecheckProposal(bytes, { ...boundTo, selection: current.findings });
@@ -3637,8 +3641,9 @@ const HELP = `usage: task.mjs <command> [args]
                                        ask Jev for a second opinion; writes nothing (read only)
   adjudicate <id> --run R --subject S --proposal F --digest D --artifacts DIR
                                        record a confirmed harness-adjudicate proposal (coordinator)
-  recheck-target <id> --subject task|code [--head SHA] [--expect-version V]
-                                       the selected findings and coverage a harness-recheck run captures (read only)
+  recheck-target <id> --subject task|code [--head SHA] [--covered RECEIPT] [--expect-version V]
+                                       the selected findings and coverage a harness-recheck run captures (read only);
+                                       a code target adds its merges and the latest proof of a full read (--covered revalidates one)
   confirm-recheck <id> --run R --subject task|code --target V|SHA --proposal F --digest D --artifacts DIR
                                        record a confirmed harness-recheck proposal (coordinator)
   ready <id> --channel "<PO words>" [--decline]

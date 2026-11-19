@@ -128,10 +128,11 @@ test('activation owns .hornbook/LICENSES.md: it equals the release manifest, ver
 test('the package holds only its closed list, and its archive builds a minimal project', () => {
   const run = (cmd, args, options) => execFileSync(cmd, args, { encoding: 'utf8', stdio: 'pipe', shell: process.platform === 'win32', ...options, windowsHide: true });
   const [{ files }] = JSON.parse(run('npm', ['pack', '--dry-run', '--json'], { cwd: builderRoot }));
-  const listed = ['bin', 'src', 'components', 'profiles', 'model-sets', 'docs/guide.md', 'docs/agent-guide.md', 'docs/model-guidance.json', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'TRADEMARKS.md', 'package.json', 'README.md'];
+  const listed = ['bin', 'src', 'components', 'profiles', 'model-sets', 'docs/guide.md', 'docs/guide', 'docs/agent-guide.md', 'docs/model-guidance.json', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'TRADEMARKS.md', 'package.json', 'README.md'];
   const outside = files.map((f) => f.path).filter((f) => !listed.some((p) => f === p || f.startsWith(`${p}/`)));
   assert.deepEqual(outside, []);
-  for (const f of listed.filter((p) => !p.endsWith('/') && p !== 'bin' && p !== 'src')) assert.ok(files.some((x) => x.path === f || x.path.startsWith(`${f}/`)), `${f} is packed`);
+  // docs/guide/ (the guide's topic files) is packed when it exists, and may not exist yet.
+  for (const f of listed.filter((p) => !p.endsWith('/') && p !== 'bin' && p !== 'src' && (p !== 'docs/guide' || fs.existsSync(path.join(builderRoot, p))))) assert.ok(files.some((x) => x.path === f || x.path.startsWith(`${f}/`)), `${f} is packed`);
   assert.ok(!files.some((f) => /^(\.claude|\.agents|\.archon|\.harness|\.hornbook|tasks|test|fixtures|backlog)\//.test(f.path)));
 
   const out = path.join(TEST_TMP, 'pack');

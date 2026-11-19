@@ -552,14 +552,16 @@ function branchMismatches(model, t) {
 }
 const mismatchText = (m) => `${m.task} ${m.field} is ${m.actual}; configured default is ${m.configured}. If genuinely wrong, have the PO or delegate use scope-change --regrill, change and save the task, run grooming and obtain READY approval again.`;
 
-// A new IDEA task with the next id and ordinal: { id, change: [file, content] }.
+// A new IDEA task with the next id and ordinal: { id, change: [file, content] }. Its four roles are the project's role
+// defaults, as `new` gives them, because hb pump acts only on a task whose coordinator or PO is its actor.
 function newIdea(model, { title, description = '', labels = [], ordinal, sourceTask }) {
   const prefix = model.config.task_prefix ?? 'TASK';
   const ids = [...model.tasks.keys()].map((id) => Number(id.split('-').pop())).filter(Number.isFinite);
   const id = `${prefix}-${Math.max(0, ...ids) + 1}`;
   const ordinals = [...model.tasks.values()].map((t) => t.meta.ordinal).filter(Number.isFinite);
+  const { po = '', owner = '', coordinator = '', implementer = '' } = model.defaults;
   const meta = { id, title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels, dependencies: [],
-    ordinal: ordinal ? Number(ordinal) : Math.max(0, ...ordinals) + 1, po: '', owner: '', coordinator: '', implementer: '', ...creationBranches(model, sourceTask), environment: '', paths: [], permissions: '' };
+    ordinal: ordinal ? Number(ordinal) : Math.max(0, ...ordinals) + 1, po, owner, coordinator, implementer, ...creationBranches(model, sourceTask), environment: '', paths: [], permissions: '' };
   return { id, change: [`tasks/${taskFileName(id, title)}`, renderTask(meta, { description, acceptance: [], dod: [] })] };
 }
 
@@ -2571,6 +2573,7 @@ const commands = {
     if (!merged.ok) {
       const files = git(dir, ['diff', '--name-only', '--diff-filter=U'], { allowFail: true }).out.split('\n').filter(Boolean);
       drop();
+      // hb pump matches the words "conflicts in" to skip this one task: keep them.
       if (files.length) throw new Error(`merging origin/${integration} into ${branch} conflicts in ${files.join(', ')}; nothing was pushed and ${branch} is unchanged. Resolve it by hand:\n${refreshRoute(id, integration, dir)}`);
       throw new Error(`merging origin/${integration} into ${branch} failed: ${merged.err || `git exited ${merged.status}`}; nothing was pushed and ${branch} is unchanged.`);
     }
@@ -2963,7 +2966,7 @@ const commands = {
     const model = load(opts);
     const row = (t, depth) => {
       const d = model.derived(t.id);
-      return { id: t.id, title: t.meta.title, stage: d.stage, condition: d.condition, ordinal: t.meta.ordinal ?? null, claimant: d.claim?.actor.id ?? null,
+      return { id: t.id, title: t.meta.title, stage: d.stage, condition: d.condition, priority: priorityOf(t), regrill: d.regrill ?? null, ordinal: t.meta.ordinal ?? null, claimant: d.claim?.actor.id ?? null,
         parent: d.parent, children: d.children.map((c) => c.id), goalFit: hasGoalFit(model, t.id), depth, done: d.children.filter((c) => c.stage === 'DONE').length, ...(d.route && { route: d.route }) };
     };
     // Without --status: top-level tasks by ordinal, each parent followed by its children. With it: leaf tasks only, flat.
@@ -3594,7 +3597,7 @@ const HELP = `usage: task.mjs <command> [args]
                                        create the child tasks of a settled groom run's last-round split drafts in one write
   role-default <role> <value> | <role> --clear  set or clear a default as a human
   lesson <text> [--task ID] [--source-task ID] add a dated line to a task's Implementation Notes (version and stage stay),
-                                       or, without --task, create an IDEA labelled improvement
+                                       or, without --task, create an IDEA labelled improvement, with the project's role defaults
   lesson <text> --task ID --answers <finding ref> --as <po>
                                        the PO's (or a delegate's) answer to an open task finding: a "PO answer to <ref>:" line
                                        and an answer receipt that settles the finding; the builder reads it as binding guidance

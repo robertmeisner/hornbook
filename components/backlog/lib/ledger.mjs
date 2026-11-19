@@ -150,11 +150,44 @@ export function checkoutHead(repo, dir) {
 }
 
 // Every file of the ledger at one commit as [path, blob, content] in ls-tree order, and the receipt order as
-// [path, index, commit] in addedOrder order. A cached snapshot starts no git process; a miss reads only new blobs.
+// [path, index, commit] in addedOrder order. A cached snapshot starts no git process. A miss whose ancestor has a stored
+// snapshot builds from it and the commits between (DH-994); any other miss reads the whole tree, only new blobs.
 export function readLedger(repo, commit, cache) {
   if (!commit) return { commit, files: [], order: [] };
   const hit = cache?.snapshot(commit);
   if (hit) return hit;
+  const snap = (cache && fromAncestor(repo, commit, cache)) || readWhole(repo, commit, cache);
+  cache?.putSnapshot(snap);
+  return snap;
+}
+
+// The text of each blob in `blobs` into `known`, by one cat-file --batch; returns what `settings` (a blob id or undefined)
+// holds as hb.json, a diagnostic placeholder when it is not valid UTF-8 or cannot be read.
+function catBlobs(repo, blobs, settings, known) {
+  let settingsText;
+  if (!blobs.length) return settingsText;
+  const buf = spawnGit(['cat-file', '--batch'], { cwd: repo, input: `${blobs.join('\n')}\n`, maxBuffer: 1 << 28, env: callEnv, windowsHide: true }).stdout;
+  let pos = 0;
+  for (const blob of blobs) {
+    const nl = buf.indexOf(10, pos);
+    const size = Number(buf.subarray(pos, nl).toString().split(' ')[2]);
+    if (!Number.isSafeInteger(size) || size < 0 || nl < 0 || nl + 1 + size >= buf.length) {
+      known.set(blob, '');
+      if (blob === settings) settingsText = '\0hb.json: unreadable blob';
+      pos = nl < 0 ? buf.length : nl + 1;
+      continue;
+    }
+    const bytes = buf.subarray(nl + 1, nl + 1 + size);
+    const text = bytes.toString('utf8');
+    known.set(blob, text);
+    if (blob === settings) settingsText = Buffer.from(text, 'utf8').equals(bytes) ? text : '\0hb.json: invalid UTF-8';
+    pos = nl + 1 + size + 1;
+  }
+  return settingsText;
+}
+
+// The reference: the whole tree and the whole receipt history of one commit.
+function readWhole(repo, commit, cache) {
   // -t includes even an empty hb.json tree; -z keeps non-ASCII names unquoted.
   const entries = git(repo, ['ls-tree', '-r', '-t', '-z', commit]).out.split('\0').filter(Boolean).map((line) => {
     const tab = line.indexOf('\t');
@@ -167,30 +200,61 @@ export function readLedger(repo, commit, cache) {
   const settings = entries.find(([p, , type, mode]) => p === 'hb.json' && type === 'blob' && ['100644', '100755'].includes(mode))?.[1];
   // A cached blob may have been decoded for a different path, so always validate settings bytes on a cache miss.
   const wanted = [...new Set(entries.filter(([, , type]) => type !== 'tree').map(([, blob]) => blob).filter((b) => !known.has(b) || b === settings))];
-  let settingsText;
-  if (wanted.length) {
-    const buf = spawnGit(['cat-file', '--batch'], { cwd: repo, input: `${wanted.join('\n')}\n`, maxBuffer: 1 << 28, env: callEnv, windowsHide: true }).stdout;
-    let pos = 0;
-    for (const blob of wanted) {
-      const nl = buf.indexOf(10, pos);
-      const size = Number(buf.subarray(pos, nl).toString().split(' ')[2]);
-      if (!Number.isSafeInteger(size) || size < 0 || nl < 0 || nl + 1 + size >= buf.length) {
-        known.set(blob, '');
-        if (blob === settings) settingsText = '\0hb.json: unreadable blob';
-        pos = nl < 0 ? buf.length : nl + 1;
-        continue;
-      }
-      const bytes = buf.subarray(nl + 1, nl + 1 + size);
-      const text = bytes.toString('utf8');
-      known.set(blob, text);
-      if (blob === settings) settingsText = Buffer.from(text, 'utf8').equals(bytes) ? text : '\0hb.json: invalid UTF-8';
-      pos = nl + 1 + size + 1;
-    }
-  }
+  const settingsText = catBlobs(repo, wanted, settings, known);
   const order = [...addedOrder(repo, commit)].map(([p, o]) => [p, o.index, o.commit]);
-  const snap = { commit, files: entries.map(([p, blob]) => [p, blob, p === 'hb.json' ? (blob === settings ? settingsText : '\0hb.json: must be a file') : known.get(blob)]), order };
-  cache?.putSnapshot(snap);
-  return snap;
+  return { commit, files: entries.map(([p, blob]) => [p, blob, p === 'hb.json' ? (blob === settings ? settingsText : '\0hb.json: must be a file') : known.get(blob)]), order };
+}
+
+// Whether `old` lies on the first-parent chain of `commit`, which receipt order follows: the first-parent walk from `commit`
+// down to `old` ends at a commit whose first parent is `old`. A commit git does not know, or not an ancestor, is no.
+function onFirstParentChain(repo, old, commit) {
+  const res = git(repo, ['rev-list', '--first-parent', '--parents', `${old}..${commit}`], { allowFail: true });
+  return res.ok && res.out.split('\n').pop().split(' ')[1] === old;
+}
+
+const ORDINARY = '(?:000000|100644|100755)';
+const FILE_CHANGE = new RegExp(`^:${ORDINARY} ${ORDINARY} (?:[0-9a-f]{40}|[0-9a-f]{64}) ([0-9a-f]{40}|[0-9a-f]{64}) ([ADM])$`);
+const FOLDER_CHANGE = /^:(?:000000|040000) (?:000000|040000) /;
+const byPath = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b));
+
+// DH-994: the snapshot of `commit` from the newest stored snapshot of an ancestor, or null for the whole read: no such
+// snapshot, a change to hb.json or to anything but an ordinary file, or an ancestor whose hb.json is not a file (whose
+// place in ls-tree order differs). The result is what readWhole gives: files in path byte order with the changed blobs
+// read, the receipts added since in first-parent order after the stored ones. Only the ancestor's id is judged before
+// its file is parsed.
+function fromAncestor(repo, commit, cache) {
+  const old = cache.nearest(commit, (id) => onFirstParentChain(repo, id, commit));
+  if (!old || old.files.some(([p, , c]) => p === 'hb.json' && c.startsWith('\0hb.json: must be a file'))) return null;
+  // -t also lists the folders that changed, so a folder named hb.json shows.
+  const gone = new Set();
+  const put = new Map();
+  const records = git(repo, ['diff-tree', '-r', '-t', '--no-renames', '-z', old.commit, commit]).out.split('\0').filter(Boolean);
+  for (let i = 0; i + 1 < records.length; i += 2) {
+    const [header, p] = [records[i], records[i + 1]];
+    if (p === 'hb.json' || p.startsWith('hb.json/')) return null;
+    if (FOLDER_CHANGE.test(header)) continue;
+    const m = FILE_CHANGE.exec(header);
+    if (!m) return null;
+    if (m[2] === 'D') gone.add(p); else put.set(p, m[1]);
+  }
+  const texts = new Map();
+  catBlobs(repo, [...new Set(put.values())], undefined, texts);
+  const files = old.files.filter(([p]) => !gone.has(p) && !put.has(p));
+  for (const [p, blob] of put) {
+    let lo = 0, hi = files.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (byPath(files[mid][0], p) < 0) lo = mid + 1; else hi = mid; }
+    files.splice(lo, 0, [p, blob, texts.get(blob)]);
+  }
+  const adds = addedIn(repo, `${old.commit}..${commit}`);
+  let order = old.order;
+  if (adds.length) {
+    // The next index is one more than the largest stored one, as pushedSnapshot has it; a path added again keeps its place.
+    const placed = new Map(order.map((o) => [o[0], o]));
+    let next = order.reduce((m, o) => Math.max(m, o[1]), -1) + 1;
+    for (const [p, c] of adds) placed.set(p, [p, next++, c]);
+    order = [...placed.values()];
+  }
+  return { commit, files, order };
 }
 
 // A point reader answers "what did the ledger hold at this commit?" for one task: the parsed task file and the text of
@@ -300,16 +364,23 @@ export function pointReader(repo) {
 
 export const readTree = (repo, commit) => new Map(readLedger(repo, commit).files.map(([p, , c]) => [p, c]));
 
+// The receipt files the first-parent commits of `revs` (a commit or a range) added, oldest first, as [path, commit].
+function addedIn(repo, revs) {
+  const out = git(repo, ['log', '--reverse', '--first-parent', '--diff-filter=A', '--name-only', '--format=%x00%H', revs, '--', 'receipts']).out;
+  const added = [];
+  let current = null;
+  for (const line of out.split('\n')) {
+    if (line.startsWith('\0')) current = line.slice(1);
+    else if (line.trim()) added.push([line.trim(), current]);
+  }
+  return added;
+}
+
 // Order of receipt files by the ledger commit that added them.
 export function addedOrder(repo, commit) {
   if (!commit) return new Map();
-  const out = git(repo, ['log', '--reverse', '--first-parent', '--diff-filter=A', '--name-only', '--format=%x00%H', commit, '--', 'receipts']).out;
   const order = new Map();
-  let i = 0, current = null;
-  for (const line of out.split('\n')) {
-    if (line.startsWith('\0')) current = line.slice(1);
-    else if (line.trim()) order.set(line.trim(), { index: i++, commit: current });
-  }
+  addedIn(repo, commit).forEach(([p, c], index) => order.set(p, { index, commit: c }));
   return order;
 }
 
@@ -371,8 +442,11 @@ function buildCommit(repo, base, changes, message) {
 // prepare(tip) returns { changes: Map<path, content|null>, message, extraRefs: [refspec], leases: [lease] } or throws.
 export function casWrite(repo, prepare, { attempts = 5, trailers = {}, cache } = {}) {
   let lastErr = '';
+  // The tip the rejection check fetched, the next attempt's base: a lost race fetches once, not twice (DH-994).
+  let fetched = null;
   for (let i = 0; i < attempts; i++) {
-    const base = fetchLedger(repo);
+    const base = fetched ?? fetchLedger(repo);
+    fetched = null;
     const plan = prepare(base, i);
     if (!plan) return { commit: base, unchanged: true };
     const body = Object.entries({ ...trailers, ...plan.trailers }).map(([k, v]) => `${k}: ${v}`).join('\n');
@@ -395,7 +469,9 @@ export function casWrite(repo, prepare, { attempts = 5, trailers = {}, cache } =
     }
     lastErr = `${res.err}\n${res.out}`;
     if (!Number.isInteger(res.status)) throw new Error(`push failed: ${lastErr.trim()}`);
-    const ledgerRace = rejectedLedger(lastErr) && fetchLedger(repo) !== base;
+    const raced = rejectedLedger(lastErr) ? fetchLedger(repo) : base;
+    const ledgerRace = raced !== base;
+    if (ledgerRace) fetched = raced;
     if (!ledgerRace && !leasedRefMoved(repo, lastErr, plan)) throw new Error(`push failed: ${lastErr.trim()}`);
     if (i + 1 < attempts) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * 2 ** i);
   }
@@ -408,7 +484,6 @@ export function casWrite(repo, prepare, { attempts = 5, trailers = {}, cache } =
 // by the commit's new receipts in path byte order, set as addedOrder's loop sets them. Contents pass through UTF-8 as
 // readLedger decodes the stored bytes.
 function pushedSnapshot(base, changes, blobs, commit) {
-  const byPath = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b));
   const files = new Map(base.files.map((f) => [f[0], f]));
   const had = new Set(files.keys());
   for (const [p, c] of changes) if (c === null) files.delete(p); else files.set(p, [p, blobs.get(p), Buffer.from(c, 'utf8').toString('utf8')]);

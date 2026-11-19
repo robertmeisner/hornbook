@@ -828,6 +828,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   writeFile(path.join(tmp, GUIDE_DIR, 'SKILL.md'), guide.skill);
   if (guideSources) writeFile(path.join(tmp, GUIDE_DIR, 'guide.md'), guide.guide);
   else copyFile(path.join(builderRoot, 'docs/guide.md'), path.join(tmp, GUIDE_DIR, 'guide.md'));
+  for (const [name, text] of Object.entries(guide.topics)) writeFile(path.join(tmp, GUIDE_DIR, 'guide', name), text);
   skills['hb-guide'] = { surfaces: agents, reuse: false };
 
   copyFile(path.join(builderRoot, 'docs/model-guidance.json'), path.join(tmp, 'model-guidance.json'));

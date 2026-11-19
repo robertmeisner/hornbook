@@ -10,10 +10,10 @@ import { git, readJson, sha256, storeDir, treeHash, walk, writeJsonAtomic } from
 export const builderRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 // Everything a release takes from this hb: its code, the components and profiles a release installs from, the model
-// sets its workflows take models from, the guide's sources and the model guidance it ships. An hb update that changes
-// only a skill or a policy rule changes it, so the gates see that update too. docs/costs.md is left out: it only feeds
-// a release's cost estimate and changes after every batch of runs.
-const SOURCE = ['bin', 'src', 'package.json', 'components', 'profiles', 'model-sets', 'docs/guide.md', 'docs/agent-guide.md', 'docs/model-guidance.json'];
+// sets its workflows take models from, the guide's sources (docs/guide.md and the topic files in docs/guide/) and the
+// model guidance it ships. An hb update that changes only a skill or a policy rule changes it, so the gates see that
+// update too. docs/costs.md is left out: it only feeds a release's cost estimate and changes after every batch of runs.
+const SOURCE = ['bin', 'src', 'package.json', 'components', 'profiles', 'model-sets', 'docs/guide.md', 'docs/guide', 'docs/agent-guide.md', 'docs/model-guidance.json'];
 // The code a run host needs (hostFingerprint, src/host.mjs).
 const CODE = ['bin', 'src', 'components/backlog/lib', 'package.json'];
 
@@ -48,7 +48,8 @@ function compute() {
   const status = head.ok ? git(builderRoot, 'status', '--porcelain', '--untracked-files=no', '--', ...SOURCE) : null;
   const tracked = !!status?.ok && status.stdout.trim() === '';
   const clean = head.ok && git(builderRoot, 'status', '--porcelain', '--', ...CODE).stdout.trim() === '';
-  const ids = tracked ? git(builderRoot, 'rev-parse', ...SOURCE.map((p) => `HEAD:${p}`)) : null;
+  // Only the SOURCE paths this checkout holds: a builder without docs/guide/ has no HEAD:docs/guide id to ask for.
+  const ids = tracked ? git(builderRoot, 'rev-parse', ...SOURCE.filter((p) => fs.existsSync(path.join(builderRoot, p))).map((p) => `HEAD:${p}`)) : null;
   return {
     version: readJson(path.join(builderRoot, 'package.json')).version,
     fingerprint: treeHash(builderRoot, listed(['bin', 'src', 'package.json'])),

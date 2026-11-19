@@ -1833,6 +1833,9 @@ const commands = {
     const fields = JSON.parse(fs.readFileSync(opts.file, 'utf8'));
     const res = write(opts, actor, (model) => {
       const t = task(model, id);
+      // The two types that are another role's decision take the same check as their own command, so record is no way round it.
+      if (type === 'scope-change') decides(model, id, actor, ['po'], 'change the scope of');
+      if (type === 'dependency-override') decides(model, id, actor, ['coordinator', 'po'], 'override');
       const extra = type === 'draft' || (type === 'grill' && !fields.taskVersion) || (type === 'recheck' && fields.subject === 'task' && !fields.taskVersion) ? { taskVersion: t.version } : {};
       const data = { ...extra, ...fields };
       if (type === 'verify') {
@@ -2880,6 +2883,7 @@ const commands = {
     const actor = makeActor(opts, call.env);
     if (!STATUSES.slice(1).includes(opts.to)) throw new Error(`--to must be one of ${STATUSES.slice(1).join(', ')}`);
     write(opts, actor, (model) => {
+      decides(model, id, actor, ['owner'], 'reject');
       const t = task(model, id);
       return { message: `Owner rejects ${id}`, changes: [newReceipt('owner-decision', id, { outcome: 'reject', returnTo: opts.to, reason: opts.reason, channel: opts.channel, ...ownerInForce(model, t) }, actor, 'owner')] };
     });
@@ -2887,7 +2891,7 @@ const commands = {
     printNext(opts, [id], actor);
   },
 
-  'scope-change'(opts) { control(opts, 'scope-change', { reason: opts.reason, regrill: !!opts.regrill, channel: opts.channel }); },
+  'scope-change'(opts) { control(opts, 'scope-change', (model, id, actor) => { decides(model, id, actor, ['po'], 'change the scope of'); return { reason: opts.reason, regrill: !!opts.regrill, channel: opts.channel }; }); },
   handover(opts) {
     const actor = makeActor(opts, call.env);
     const authorization = JSON.parse(readText(opts.authorization, 'authorization'));
@@ -2964,7 +2968,7 @@ const commands = {
       ? `recorded delegation for ${scope}: effective, ${opts.delegate} acts as ${role} on ${shown}${scope === '*' ? ' (applies only to the tasks where the delegating person holds the role)' : ''}`
       : `recorded delegation for ${scope}, but it grants no authority: ${actor.id} ${scope === '*' ? 'holds the role on no task' : `does not hold the ${role} role of ${scope}`} as a person; ${route}`);
   },
-  override(opts) { control(opts, 'dependency-override', { dependency: opts.dependency, reason: opts.reason, channel: opts.channel }); },
+  override(opts) { control(opts, 'dependency-override', (model, id, actor) => { decides(model, id, actor, ['coordinator', 'po'], 'override'); return { dependency: opts.dependency, reason: opts.reason, channel: opts.channel }; }); },
 
   list(opts) {
     const model = load(opts);
@@ -3459,6 +3463,18 @@ function migrateManifest(opts) {
   print(opts, { ledger: res.commit, tasks: [...ids.keys()] }, `migrated ${ids.size} task(s)`);
 }
 
+// A decision belongs to a role: an actor without it is refused before any receipt is built, so nothing is written, as
+// accepting and closing already do. `roles` names every role that may decide, with the holder each has in force.
+function decides(model, id, actor, roles, verb) {
+  const t = task(model, id);
+  const named = withOwner(model, t);
+  if (roles.includes('owner') && !named.meta.owner) throw new Error(`${id} has no owner yet: ${NO_OWNER}`);
+  if (roles.some((role) => roleFor(model, t, role, actor.id))) return;
+  if (roles.length === 1 && roles[0] === 'po' && !named.meta.po) throw refuse(`${actor.id} may not ${verb} ${id}; the PO field is empty: ${EMPTY_PO(id)}`);
+  const who = roles.map((role) => `${role === 'po' ? 'the PO' : `the ${role}`} (${named.meta[role] || 'unset'})`);
+  throw refuse(`${actor.id} may not ${verb} ${id}; only ${who.join(' or ')} or a delegate ${who.length > 1 ? 'either' : 'it'} recorded may`);
+}
+
 // The derived task, for a close or a reopen: refused for a parent and for anyone but the task's PO or a delegate.
 function poDecides(model, id, actor, verb) {
   const t = task(model, id);
@@ -3475,7 +3491,7 @@ function poDecides(model, id, actor, verb) {
 function control(opts, type, fields, receiptTask, check) {
   const id = receiptTask ?? opts._[0];
   const actor = makeActor(opts, call.env);
-  write(opts, actor, (model) => { if (id !== '*') task(model, id); return { message: `${type} ${id}`, changes: [newReceipt(type, id, typeof fields === 'function' ? fields(model, id) : fields, actor, opts.role ?? 'coordinator')], ...(check && { check: (after) => check(after, id, actor) }) }; });
+  write(opts, actor, (model) => { if (id !== '*') task(model, id); return { message: `${type} ${id}`, changes: [newReceipt(type, id, typeof fields === 'function' ? fields(model, id, actor) : fields, actor, opts.role ?? 'coordinator')], ...(check && { check: (after) => check(after, id, actor) }) }; });
   print(opts, { id, type }, `recorded ${type} for ${id}`);
 }
 

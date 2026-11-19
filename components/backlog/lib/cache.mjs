@@ -75,15 +75,30 @@ export function openCache(common, scriptHash) {
     return answers;
   };
 
+  const snapshot = (commit) => {
+    if (snapshots.has(commit)) return snapshots.get(commit);
+    if (!dir) return null;
+    const s = readJson(snapFile(commit));
+    if (!validSnapshot(s, commit)) return null;
+    touch(snapFile(commit));
+    hold(s);
+    return s;
+  };
+
   return {
-    snapshot(commit) {
-      if (snapshots.has(commit)) return snapshots.get(commit);
-      if (!dir) return null;
-      const s = readJson(snapFile(commit));
-      if (!validSnapshot(s, commit)) return null;
-      touch(snapFile(commit));
-      hold(s);
-      return s;
+    snapshot,
+    // The newest stored snapshot (held in memory first, then the files by age) whose commit `accept` takes, other than
+    // `except` (DH-994). `accept` judges a commit by its id alone, so only the chosen file is parsed; a stored file that is not
+    // a valid snapshot is skipped. null when there is none.
+    nearest(except, accept) {
+      const ids = new Set([...snapshots.keys()].reverse());
+      for (const { id } of snapFiles().map((f) => ({ id: f.slice(9, -5), t: mtime(path.join(dir, f)) })).sort((a, b) => b.t - a.t)) ids.add(id);
+      ids.delete(except);
+      for (const id of ids) {
+        const s = isId(id) && accept(id) ? snapshot(id) : null;
+        if (s) return s;
+      }
+      return null;
     },
     putSnapshot(s) {
       hold(s);

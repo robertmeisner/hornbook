@@ -307,6 +307,8 @@ A split parent can name its children before they exist. Put `expected_children: 
 
 ### Viewing the backlog on a scratch board
 
+`hb ui --project <dir> [--project <dir>...]` runs that board route for one or several projects at once: it fetches each project's `origin/hb/backlog`, serves each board from its own disposable snapshot outside the project, and opens one read-only page on 127.0.0.1 with a tab for Archon and one per project, each labelled with the project's manifest name and active release id. It writes nothing in the projects and removes the snapshots when it stops. The scratch route below stays the way to open one project's board on its own, with its export, search and refresh commands.
+
 Backlog.md 1.55.3 can render a disposable copy of the ledger as a browser board, never the project's `backlog/` checkout. For the complete Linux and Windows Git Bash steps, including creating a fresh snapshot from the project root, starting the foreground server, refreshing, export and search, use the hb-delivery [board reference](../../components/delivery/skills/hb-delivery/board.md) in the source checkout. In an installed project, the reference is `.agents/skills/hb-delivery/board.md` for Codex and `.claude/skills/hb-delivery/skills/hb-delivery/board.md` for Claude; paths are relative to the project root. Alternatively, open the installed hb-delivery skill and follow its link to `board.md`.
 
 The route uses `npx -y -p backlog.md@1.55.3 backlog browser` without installing the package in the project or globally. Stop the foreground server with Ctrl+C; if an unidentified background process remains, leave it and report it. Never use the board or its MCP server to change ledger tasks: edit through `hb task save`.

@@ -212,6 +212,9 @@ export function isolatedEnv(env, dir) {
     // A workflow gate holds this mark from its own hb and a plain shell does not, so tests that compare hb's stderr passed in one and failed in the other (DH-913).
     // Every test process gets it; test/hornbook-names.test.mjs and test/hornbook-state-folder.test.mjs remove it from their own env to see the old-names notice.
     HB_OLD_NAMES_NOTICED: '1',
+    // A launch, a preflight or a check prints a still-working line after ten seconds; at load 30 to 60 a fixture command can pass that,
+    // and a test that compares hb's stderr would gain a line. A day is a value no test reaches; the test of the line sets its own (DH-995).
+    HB_STILL_WORKING_MS: '86400000',
     HB_TEST_TMP: path.dirname(dir), HB_TEST_REAL_HOME: env.HB_TEST_REAL_HOME || realHome(),
     // Marks a test process, so a wrapper a test starts is not taken for a model step's own run (agentOwnRun).
     HB_TEST_IN_SUITE: '1',

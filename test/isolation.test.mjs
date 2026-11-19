@@ -31,6 +31,7 @@ test('isolatedEnv puts the home, XDG and hb folders and an empty global Git conf
   assert.equal(env.HB_TEST_REAL_HOME, 'C:/account', 'a value the environment already sets is kept');
   assert.equal(env.HB_TEST_IN_SUITE, '1', 'a wrapper a test starts is not taken for a model step\'s own run (DH-902)');
   assert.equal(env.HB_OLD_NAMES_NOTICED, '1', 'a plain shell gives tests the same hb stderr as a workflow gate, which holds the mark (DH-913)');
+  assert.equal(env.HB_STILL_WORKING_MS, '86400000', 'a loaded machine cannot add a still-working line to a test that compares hb\'s stderr (DH-995)');
   for (const d of [env.HOME, env.XDG_CONFIG_HOME, env.HB_HOME]) assert.deepEqual(fs.readdirSync(d), []);
   assert.ok(isolatedEnv({}, dir).HB_TEST_REAL_HOME, 'the account profile is used when nothing is set');
 });
@@ -59,6 +60,7 @@ import test from 'node:test';
 test('the process runs isolated', () => {
   assert.equal(process.env.GIT_CONFIG_NOSYSTEM, '1');
   assert.equal(process.env.HB_OLD_NAMES_NOTICED, '1');
+  assert.equal(process.env.HB_STILL_WORKING_MS, '86400000');
   assert.equal(fs.readFileSync(process.env.GIT_CONFIG_GLOBAL, 'utf8'), '');
   const global = spawnSync('git', ['config', '--global', '--includes', '--list'], { encoding: 'utf8', windowsHide: true });
   assert.equal(global.stdout, '');
@@ -68,7 +70,7 @@ test('the process runs isolated', () => {
 });
 `);
   const env = { ...process.env, npm_config_update_notifier: 'false', HB_TEST_TMP: probeRoot, HB_TEST_RESULTS: path.join(probeRoot, 'results.json') };
-  for (const k of ['NODE_TEST_CONTEXT', 'NODE_OPTIONS', 'HB_ACTIVE_BUILDS', 'GIT_CONFIG_GLOBAL', 'HOME', 'USERPROFILE', 'XDG_CONFIG_HOME', 'HB_HOME', 'HB_OLD_NAMES_NOTICED']) delete env[k];
+  for (const k of ['NODE_TEST_CONTEXT', 'NODE_OPTIONS', 'HB_ACTIVE_BUILDS', 'GIT_CONFIG_GLOBAL', 'HOME', 'USERPROFILE', 'XDG_CONFIG_HOME', 'HB_HOME', 'HB_OLD_NAMES_NOTICED', 'HB_STILL_WORKING_MS']) delete env[k];
   env.HB_TEST_REAL_HOME = process.env.HB_TEST_REAL_HOME;
   const run = spawnSync('npm test', { cwd: project, encoding: 'utf8', shell: true, env, timeout: 120000, windowsHide: true });
   const out = `${run.stdout}${run.stderr}`;

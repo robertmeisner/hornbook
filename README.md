@@ -146,6 +146,8 @@ For an eligible recorded pass whose worktree is gone, a plain `hb run --check` s
 
 A finished groom can be recorded with `hb run --wait` or `hb run --check` after a newer release is activated. It is checked against its recorded release and baseline. If that release is missing or altered, restore its original local release files and host snapshot, then retry; do not substitute the active release.
 
+After ten seconds of a launch, a preflight or a check, `hb run` prints `hb: still working: <step> (<n> s so far)` on stderr before its next network step, then at most one such line every ten seconds, and a branch fetch is one network trip, so a busy machine does not look hung.
+
 For workflow authoring, the `hb-archon` skill is for people who create or change harness workflows and comes from the optional `authoring` component: `hb component enable authoring` only edits `harness.json`, so run `hb upgrade` to build and install it, then follow it and its examples; use the installed `hb-guide` for the release and recovery route.
 
 Backlog Git diagnostics use the C locale so retry classification is independent of the caller's language. If a ledger write exhausts five attempts (exit 75), inspect current state with `hb brief` and rerun the original command after contention clears; the failure is not success and does not call for a larger limit or an automatic retry loop.

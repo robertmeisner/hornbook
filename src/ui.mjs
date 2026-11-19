@@ -158,9 +158,18 @@ function startBoard(port, folder) {
 
 const span = (ms) => (ms % 60000 === 0 ? `${ms / 60000} minute${ms === 60000 ? '' : 's'}` : ms < 1000 ? `${ms} ms` : `${Math.round(ms / 1000)} s`);
 
-// Waits for one started server to answer, printing a progress line like hb run --wait's; an exit before the answer or
-// the wait running out is reported with the server's label, URL and cause.
-async function waitServer({ label, url, child, probe }, { timeoutMs, pollMs, lineMs, note, stopping }) {
+// A console's own close handler removes its start record; after endTree the command waits for that, bounded. A child
+// that never started names no pid and has no close to wait for.
+const closed = (child) => new Promise((resolve) => {
+  if (!child || !Number.isInteger(child.pid) || child.exitCode != null || child.signalCode != null) return resolve();
+  const timer = setTimeout(resolve, 3000);
+  child.once('close', () => { clearTimeout(timer); resolve(); });
+});
+
+// Waits for one started server to answer, printing a progress line like hb run --wait's; an exit or failed start before
+// the answer, or the wait running out, is reported with the server's label, URL and cause.
+async function waitServer(server, { timeoutMs, pollMs, lineMs, note, stopping }) {
+  const { label, url, child, probe } = server;
   const start = Date.now();
   let exited = null;
   let lastLine = null;
@@ -169,6 +178,7 @@ async function waitServer({ label, url, child, probe }, { timeoutMs, pollMs, lin
   }
   for (;;) {
     if (stopping()) return;
+    if (server.error) throw new Error(`${label} at ${url} stopped before it answered (${server.error.message})`);
     if (exited) throw new Error(`${label} at ${url} stopped before it answered (${exited})`);
     if (child && (child.exitCode != null || child.signalCode != null)) throw new Error(`${label} at ${url} stopped before it answered`);
     if (await probe()) return;
@@ -215,7 +225,10 @@ export async function openUi(named = [], options = {}) {
       page.closeAllConnections?.();
       await closed;
     }
-    for (const server of started.splice(0)) await endImpl(server.child);
+    const channels = started.splice(0);
+    const closes = channels.map((server) => closed(server.child));
+    for (const server of channels) await endImpl(server.child);
+    await Promise.all(closes);
     for (const dir of snapshots.splice(0)) { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* already reported */ } }
   };
   try {
@@ -240,14 +253,18 @@ export async function openUi(named = [], options = {}) {
       { label: 'Archon', url: consoleUrl },
       ...boards.map((board) => ({ label: `${board.project.name} (${board.project.release})`, url: `http://127.0.0.1:${board.port}/` })),
     ]);
+    // A start that fails (a missing npx, a refused spawn) is heard at once, so it is reported rather than thrown.
+    const track = (server) => {
+      if (server.child) server.child.once('error', (error) => { server.error = error; });
+      started.push(server);
+    };
     boards.forEach((board, i) => {
       const url = `http://127.0.0.1:${board.port}/`;
-      const child = spawnImpl(board.port, snapshots[i]);
-      started.push({ label: `${board.project.name} board`, url, child, probe: () => ready(url) });
+      track({ label: `${board.project.name} board`, url, child: spawnImpl(board.port, snapshots[i]), probe: () => ready(url) });
     });
     if (!reused) {
       const child = consoleChild(projects[0].dir, consolePortUsed, { spawnImpl: consoleSpawn, env: consoleEnv, detached: DETACHED });
-      started.push({ label: 'Archon console', url: consoleUrl, child, probe: () => health(consolePortUsed) });
+      track({ label: 'Archon console', url: consoleUrl, child, probe: () => health(consolePortUsed) });
     }
     for (const server of started) await waitServer(server, { timeoutMs, pollMs, lineMs, note, stopping: () => stopping });
     // A reused console was probed when it was chosen; it is waited for again with the servers, and never ended.

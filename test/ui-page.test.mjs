@@ -421,6 +421,25 @@ test('a server that exits before it answers is reported with its URL and cause',
   assert.deepEqual(listing(box.snapshots), []);
 });
 
+test('a server whose start fails is reported with its URL and cause', async () => {
+  const box = sandbox('spawn-error');
+  const only = projectOn(box, 'noshell');
+  const out = output();
+  const ended = [];
+  const spawnImpl = () => {
+    const child = new EventEmitter();
+    child.pid = 62000;
+    setImmediate(() => child.emit('error', new Error('spawn npx ENOENT')));
+    return child;
+  };
+  const message = await openUi([only], runOptions(box, out, { calls: [], spawn: spawnImpl }, noConsole(), ended, new EventEmitter(), {
+    ready: async () => false, consolePort: async () => 6608, timeoutMs: 5000, pollMs: 5, lineMs: 10,
+  })).then(() => null, (e) => e.message);
+  assert.match(message, /noshell board at http:\/\/127\.0\.0\.1:\d+\/ stopped before it answered \(spawn npx ENOENT\)/);
+  assert.equal(ended.length, 2, 'every server this command started is stopped');
+  assert.deepEqual(listing(box.snapshots), []);
+});
+
 test('hb help ui prints the repeated --project usage', () => {
   const result = spawnSync(process.execPath, [CLI, 'help', 'ui'], { cwd: TEST_TMP, encoding: 'utf8', env: { ...process.env }, windowsHide: true });
   assert.equal(result.status, 0, result.stderr);

@@ -28,8 +28,8 @@
   },
   "archon": {
     "provider": "claude",
-    "model": "sonnet",
-    "effort": "xhigh",
+    "model": "deepseek-flash",
+    "effort": "max",
     "workflowPlugins": [
       "read-guard"
     ]
@@ -44,7 +44,7 @@
       "enabled": true
     }
   },
-  "modelSet": "terra-haiku",
+  "modelSet": "deepseek-only",
   "jev": true,
   "limits": {
     "dayTokens": 4000000000,

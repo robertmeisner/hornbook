@@ -1,8 +1,0 @@
-# Owner profile (2026-11-18, human:robert: "next workflows run on work-claude profile"): workflow steps back on Claude
-# through the work-claude config (CLAUDE_CONFIG_DIR=/home/user/.claude-work); Sonnet builds, Opus reviews and grills (as DH-877).
-default: claude/sonnet xhigh
-harness-task.review: claude/opus xhigh
-harness-groom.grill-risk: claude/opus xhigh
-harness-groom.grill-structure: claude/opus xhigh
-harness-adjudicate.propose: claude/opus xhigh
-harness-recheck.review: claude/opus xhigh

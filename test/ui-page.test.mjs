@@ -217,11 +217,13 @@ test('the menu carries the brand mark, one inline icon per tab and the tidied st
   const run = startUi(t, [only], runOptions(box, out, boards, noConsole(), [], signals, { consolePort: async () => 6610 }));
   const body = await readPage(await pageUrl(out));
   const buttons = [...body.matchAll(/<button\b[^>]*>.*?<\/button>/gs)].map((match) => match[0]);
-  assert.equal(buttons.length, 2, 'one button per tab');
+  assert.equal(buttons.length, 3, 'one button per tab, with Help last');
   assert.match(buttons[0], /^<button type="button" class="tab on" data-tab="0"><svg class="icon console"/, 'the Archon button keeps its class and attribute and carries the console glyph');
   assert.match(buttons[1], /^<button type="button" class="tab" data-tab="1"><svg class="icon board"/, 'a project button keeps its class and attribute and carries the board glyph');
+  assert.match(buttons[2], /^<button type="button" class="tab" data-tab="2"><svg class="icon help"/, 'the Help button keeps the tab class and attribute and carries the question-mark glyph');
   assert.ok(buttons[0].endsWith('Archon</button>'), 'the Archon label text is unchanged');
   assert.ok(buttons[1].endsWith('shop (shop-1.0.0)</button>'), 'the project label text is unchanged');
+  assert.ok(buttons[2].endsWith('Help</button>'), 'the Help label is last');
   assert.match(body, /<nav><span class="brand"><svg class="brand-mark".*?<\/svg>hb ui<\/span><button/s, 'the brand mark leads the menu, before the tabs');
   assert.ok(!/<img\b|<link\b|@import|url\(/.test(body), 'the page loads no external asset');
   const css = body.slice(body.indexOf('<style>'), body.indexOf('</style>'));
@@ -230,6 +232,32 @@ test('the menu carries the brand mark, one inline icon per tab and the tidied st
   assert.match(css, /\.tab\.on\{[^}]*color:#fff/, 'the active tab text is brighter');
   assert.match(css, /\.tab\.on::after\{[^}]*background:#7aa2f7/, 'the active tab carries an accent indicator bar');
   for (const found of urlsOn(body)) assert.match(found, /^http:\/\/127\.0\.0\.1:\d+\/?$/, `every URL on the page is loopback: ${found}`);
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+});
+
+// DH-1018: the Help tab is a built-in pane, not a frame, and it prints the command that opened the page and the commands
+// a person can run in a project checkout.
+test('the Help tab renders the built-in help pane with the started command and the human commands', async (t) => {
+  const box = sandbox('help');
+  const first = projectOn(box, 'shop');
+  const second = projectOn(box, 'lab');
+  const out = output();
+  const signals = new EventEmitter();
+  const boards = fakeBoards();
+  const run = startUi(t, [first, second], runOptions(box, out, boards, noConsole(), [], signals, { consolePort: async () => 6611 }));
+  const body = await readPage(await pageUrl(out));
+  const start = body.indexOf('<div class="pane help" data-pane="2">');
+  assert.ok(start >= 0, 'the Help pane is the last pane and a div, not a frame');
+  const pane = body.slice(start, body.indexOf('</div></div>', start));
+  assert.match(pane, /read-only snapshot of [^<]*ledger, taken when the command started/, 'the pane says boards are snapshots of the ledger');
+  assert.match(pane, /run it again to refresh/, 'the pane says rerunning the command refreshes the boards');
+  assert.ok(pane.includes(`<code>hb ui --project ${first} --project ${second}</code>`), 'the pane prints the exact command that opened the page');
+  for (const command of ['hb report', 'hb task list', 'hb task show', 'hb task decision list', 'hb task decision show', 'hb doctor']) {
+    assert.ok(pane.includes(`<dt><code>${command}`), `the pane lists ${command} with its line`);
+  }
+  assert.match(body, /\.pane\.help\{[^}]*overflow:auto/, 'the help pane scrolls inside itself, so the page keeps no body scrollbar');
+  assert.equal((body.match(/<iframe /g) ?? []).length, 3, 'one frame for Archon and one per project; the Help pane is no frame');
   signals.emit('SIGINT');
   assert.equal(await run, 0);
 });
@@ -359,14 +387,16 @@ test('the real console start forwards the detached process group and hides the w
 test('no --project carries the current folder, and one --project only that project', async (t) => {
   const box = sandbox('default');
   const only = projectOn(box, 'cwd-project');
-  for (const call of [(options) => startUi(t, [], options), (options) => startUi(t, [only], options)]) {
+  const cases = [{ named: [], command: 'hb ui' }, { named: [only], command: `hb ui --project ${only}` }];
+  for (const { named, command } of cases) {
     const out = output();
     const signals = new EventEmitter();
     const boards = fakeBoards();
-    const run = call(runOptions(box, out, boards, noConsole(), [], signals, { cwd: only, consolePort: async () => 6604 }));
+    const run = startUi(t, named, runOptions(box, out, boards, noConsole(), [], signals, { cwd: only, consolePort: async () => 6604 }));
     const body = await readPage(await pageUrl(out));
     assert.ok(body.includes('cwd-project (cwd-project-1.0.0)'));
-    assert.equal((body.match(/<iframe /g) ?? []).length, 2, 'one frame for Archon and one for the only project');
+    assert.equal((body.match(/<iframe /g) ?? []).length, 2, 'one frame for Archon and one for the only project; the Help pane is no frame');
+    assert.ok(body.includes(`<code>${command}</code>`), 'the help prints the command that opened this page: the plain form without --project');
     assert.equal(boards.calls.length, 1);
     signals.emit('SIGINT');
     assert.equal(await run, 0);

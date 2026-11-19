@@ -71,7 +71,7 @@ Workflow steps keep their bounds: they propose, and only the coordinator or PO w
 
 From [docs/incidents/2026-11-08-builds-stopped-finishing.md](docs/incidents/2026-11-08-builds-stopped-finishing.md), recorded at the owner's request ("Yes, record it"):
 
-1. **Measure outcomes.** A release is judged by real builds, not only by tests and the self-test: track each release's build pass rate, and stop new builds when it falls (DH-248 builds the canary and the alarm).
+1. **Measure outcomes.** A release is judged by real builds, not only by tests and the self-test: track each release's build pass rate (DH-789; `hb runs report` shows it per release), and stop new builds when it falls. The stop-builds alarm and the canary build are deferred (owner, 2026-11-09).
 2. **An agent that cannot finish stops the line.** When an implementer reports a `coordinator:` item, the task is never relaunched unchanged. The coordinator fixes the task first, and changes the acceptance criteria themselves when they are the problem; implementers treat criteria as binding over notes.
 3. **Gate on defects, not opinions.** Only blocker findings, each citing file:line and how it fails, stop a build. Should and nit findings go to adjudication.
 4. **Small tasks.** Work over 6 acceptance criteria or 6 plan steps is split before READY unless the coordinator records a keep-whole decision with its reason. A claimed task, or one whose branch already holds its own commits, is fixed and is never split: groom tightens it and moves what does not fit to Excluded, and needs no coordinator decision.

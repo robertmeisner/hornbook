@@ -671,6 +671,9 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
       const input = n.execution?.spend?.tokens?.value?.input;
       return [n.nodeId, { durationMs: Number.isFinite(n.durationMs) ? n.durationMs : null, inputTokens: Number.isFinite(input) ? input : null, at: n.startedAt ?? detail.started_at ?? null }];
     })),
+    // What Archon says each failed node died of, on one line cut at 300 characters: it tells a provider failure from the others
+    // in the runs report. A failed node with no error text is left out.
+    nodeErrors: Object.fromEntries((detail.nodes ?? []).filter((n) => n.state === 'failed' && typeof n.error === 'string').map((n) => [n.nodeId, n.error.replace(/\s+/g, ' ').trim().slice(0, 300)]).filter(([, text]) => text)),
   };
   recovery?.verify();
   if (exists(artifacts)) writeJsonAtomic(path.join(artifacts, 'run-record.json'), record);

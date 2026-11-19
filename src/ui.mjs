@@ -1,0 +1,260 @@
+// One read-only local page: Archon's console first and one Backlog.md board per named project (DH-1012). Each board
+// serves a disposable snapshot of that project's freshly fetched ledger, so nothing is written in a project or its
+// backlog/; the page and every URL on it stay on 127.0.0.1.
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
+import { LINE_MS, activeFacts, archonEnv, consoleChild, gone, observeUi, readUiHealth, uiLine } from './archon.mjs';
+import { MANIFEST_NAMES, baseManifestPath } from './names.mjs';
+import { readActive } from './project.mjs';
+import { readJson, run } from './util.mjs';
+
+const WAIT_MS = 600000;
+const BOARD_PORT = 6420;
+const PORT_SPAN = 200;
+
+// Every label and attribute is HTML-escaped; the only URLs the page names are the embedded 127.0.0.1 ones.
+const escape = (text) => String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+function renderPage(tabs) {
+  const buttons = tabs.map((t, i) => `<button type="button" class="${i ? 'tab' : 'tab on'}" data-tab="${i}">${escape(t.label)}</button>`).join('');
+  const panes = tabs.map((t, i) => `<iframe class="${i ? 'pane' : 'pane on'}" data-pane="${i}" title="${escape(t.label)}" src="${escape(t.url)}"></iframe>`).join('');
+  return `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hb ui</title>
+<style>
+html,body{margin:0;height:100%;font:14px system-ui,sans-serif}
+nav{display:flex;gap:2px;padding:4px;background:#20242c}
+.tab{padding:6px 12px;border:0;border-radius:4px;background:#333a45;color:#d6dae2;cursor:pointer}
+.tab.on{background:#4a5568;color:#fff}
+.pane{display:none;width:100%;height:calc(100vh - 46px);border:0}
+.pane.on{display:block}
+</style></head>
+<body>
+<nav>${buttons}</nav>
+${panes}
+<script>
+const tabs=[...document.querySelectorAll('.tab')],panes=[...document.querySelectorAll('.pane')];
+tabs.forEach((tab,i)=>tab.addEventListener('click',()=>tabs.forEach((other,j)=>{other.classList.toggle('on',i===j);panes[j].classList.toggle('on',i===j)})));
+</script>
+</body></html>`;
+}
+
+const startingPage = () => '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>hb ui</title></head><body><p>starting…</p></body></html>\n';
+
+const answersAt = async (url) => {
+  try { return (await fetch(url, { signal: AbortSignal.timeout(800) })).ok; } catch { return false; }
+};
+
+// Every named path is resolved and refused by name before any server starts: not a harness project, an unreadable or
+// nameless manifest, no active release, or the same project named twice.
+function resolveProjects(named, cwd) {
+  const seen = new Set();
+  return (named.length ? named : ['.']).map((given) => {
+    const dir = path.resolve(cwd, given);
+    let real = dir;
+    try { real = fs.realpathSync(dir); } catch { /* a missing folder has no manifest and is refused below */ }
+    if (seen.has(real)) throw new Error(`${dir} is named twice; name each project once`);
+    seen.add(real);
+    const manifest = baseManifestPath(dir);
+    if (!manifest) throw new Error(`${dir} is not a harness project: it has no ${MANIFEST_NAMES.join(' or ')}`);
+    let parsed;
+    try { parsed = readJson(manifest); } catch (e) { throw new Error(`${dir}: its ${path.basename(manifest)} cannot be read (${e.message})`); }
+    if (typeof parsed?.name !== 'string' || !parsed.name.trim()) throw new Error(`${dir}: its ${path.basename(manifest)} names no project (name is missing)`);
+    let release;
+    try { release = readActive(dir).release; } catch (e) { throw new Error(`${dir}: its active release cannot be read (${e.message})`); }
+    if (!release) throw new Error(`${dir} has no active release; run hb apply there first`);
+    return { dir, name: parsed.name, release };
+  });
+}
+
+// A disposable snapshot under the system temporary folder: fetch the ledger, extract only its tasks and config.yml
+// into the new folder's backlog/ subfolder, and leave nothing else in it.
+function prepareBoard(project, tempRoot) {
+  const dir = fs.mkdtempSync(path.join(tempRoot, 'hb-ui-board-'));
+  try {
+    const folder = path.join(dir, 'backlog');
+    fs.mkdirSync(folder);
+    const fetched = run('git', ['fetch', 'origin', '+refs/heads/hb/backlog:refs/remotes/origin/hb/backlog'], { cwd: project, allowFail: true });
+    if (!fetched.ok) throw new Error(`git fetch exited ${fetched.status}: ${lastLine(fetched.stderr)}`);
+    const tar = path.join(dir, 'ledger.tar');
+    const archived = run('git', ['archive', '--format=tar', '-o', tar, 'origin/hb/backlog', 'tasks', 'config.yml'], { cwd: project, allowFail: true });
+    if (!archived.ok) throw new Error(`git archive exited ${archived.status}: ${lastLine(archived.stderr)}`);
+    const extracted = run('tar', ['-xf', tar, '-C', folder], { allowFail: true });
+    if (!extracted.ok) throw new Error(`tar exited ${extracted.status}: ${lastLine(extracted.stderr)}`);
+    fs.rmSync(tar, { force: true });
+  } catch (e) {
+    fs.rmSync(dir, { recursive: true, force: true });
+    throw new Error(`${project}: its board cannot be prepared (${e.message})`);
+  }
+  return dir;
+}
+
+const lastLine = (text) => String(text ?? '').trim().split('\n').at(-1) ?? '';
+
+function freeAt(port, host) {
+  return new Promise((resolve) => {
+    const server = net.createServer();
+    server.unref();
+    server.once('error', () => resolve(false));
+    server.listen(port, host, () => server.close(() => resolve(true)));
+  });
+}
+
+// Archon binds all interfaces, so its free port is found by listening on all interfaces.
+function freeAnyPort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.unref();
+    server.once('error', reject);
+    server.listen(0, () => { const { port } = server.address(); server.close(() => resolve(port)); });
+  });
+}
+
+async function freeBoardPort(from = BOARD_PORT) {
+  for (let port = from; port < from + PORT_SPAN; port++) if (await freeAt(port, '127.0.0.1')) return port;
+  throw new Error(`no free 127.0.0.1 port from ${from} for a board`);
+}
+
+function bindPage(server, port) {
+  return new Promise((resolve, reject) => {
+    const fail = (e) => reject(e.code === 'EADDRINUSE' ? new Error(`page port ${port} is busy; stop what uses it or pass another --port`) : e);
+    server.once('error', fail);
+    server.listen(port, '127.0.0.1', () => { server.off('error', fail); resolve(); });
+  });
+}
+
+// The first named project's recorded console, else the one Archon's own server.json names: a live pid that answers
+// /api/health on 127.0.0.1. A reused console is never started and never stopped.
+async function liveConsole(project, { health, archonHome }) {
+  const seen = await observeUi(project, { health });
+  if (seen.owned && seen.observed) return { port: seen.configured.port, observation: seen };
+  let server = null;
+  try { server = readJson(path.join(archonHome, 'server.json'), null); } catch { server = null; }
+  const pid = Number(server?.pid), port = Number(server?.port);
+  if (!(Number.isInteger(pid) && pid > 0 && Number.isInteger(port) && port > 0 && !gone(pid))) return null;
+  const answer = await health(port);
+  if (!answer?.version) return null;
+  const { pin } = activeFacts(project);
+  const state = !pin ? 'unknown' : answer.version === pin ? 'current' : 'restart-required';
+  const detail = !pin ? `running Archon ${answer.version}, but the first named project pins no Archon version`
+    : state === 'restart-required' ? `running Archon ${answer.version}, pinned ${pin}; restart required`
+      : `running Archon ${answer.version} matches pinned ${pin}`;
+  return { port, observation: { state, configured: { pid, port }, observed: { version: answer.version }, pin, advisory: state !== 'restart-required', restartRequired: state === 'restart-required', detail } };
+}
+
+// The documented Windows-safe route: npm's shims are .cmd files, so npx runs through the shell, in its own process
+// group so the whole board tree ends with endTree, and with its window hidden.
+function startBoard(port, folder) {
+  return spawn('npx', ['-y', '-p', 'backlog.md@1.55.3', 'backlog', 'browser', '--port', String(port), '--no-open'], {
+    cwd: folder, shell: true, stdio: 'ignore', detached: DETACHED, windowsHide: true,
+  });
+}
+
+const span = (ms) => (ms % 60000 === 0 ? `${ms / 60000} minute${ms === 60000 ? '' : 's'}` : ms < 1000 ? `${ms} ms` : `${Math.round(ms / 1000)} s`);
+
+// Waits for one started server to answer, printing a progress line like hb run --wait's; an exit before the answer or
+// the wait running out is reported with the server's label, URL and cause.
+async function waitServer({ label, url, child, probe }, { timeoutMs, pollMs, lineMs, note, stopping }) {
+  const start = Date.now();
+  let exited = null;
+  let lastLine = null;
+  if (child) {
+    child.once('exit', (code, signal) => { exited = signal ? `signal ${signal}` : `exit ${code}`; });
+  }
+  for (;;) {
+    if (stopping()) return;
+    if (exited) throw new Error(`${label} at ${url} stopped before it answered (${exited})`);
+    if (child && (child.exitCode != null || child.signalCode != null)) throw new Error(`${label} at ${url} stopped before it answered`);
+    if (await probe()) return;
+    const now = Date.now();
+    if (now - start >= timeoutMs) throw new Error(`${label} at ${url} did not answer within ${span(timeoutMs)}`);
+    if (lastLine === null || now - lastLine >= lineMs) {
+      note(`hb: waiting for ${label} (${Math.floor((now - start) / 1000)} s so far)`);
+      lastLine = now;
+    }
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
+  }
+}
+
+// Opens the page and serves it until SIGINT or SIGTERM (resolving 0) or a failure (throwing, every started server ended
+// and every snapshot removed first). `named` holds the --project values in command order; none means the current folder.
+export async function openUi(named = [], options = {}) {
+  const {
+    port = 3090, cwd = process.cwd(), health = readUiHealth, ready = answersAt,
+    spawnImpl = startBoard, consoleSpawn, consoleEnv = archonEnv(), endImpl = endTree,
+    signals = process, say = (line) => console.log(line), note = (line) => console.error(line),
+    archonHome = process.env.ARCHON_HOME || path.join(os.homedir(), '.archon'),
+    timeoutMs = WAIT_MS, pollMs = 250, lineMs = LINE_MS, tempRoot = os.tmpdir(),
+    consolePort = () => freeAnyPort(), boardPort = freeBoardPort,
+  } = options;
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('usage: hb ui [--project <dir>]... [--port <n>]');
+  const projects = resolveProjects(named, cwd);
+  const snapshots = [];
+  const started = [];
+  let page = null;
+  let html = startingPage();
+  let stopping = false;
+  let stopped;
+  const stoppedPromise = new Promise((resolve) => { stopped = resolve; });
+  const handlers = {};
+  for (const signal of ['SIGINT', 'SIGTERM']) signals.on(signal, (handlers[signal] = () => { if (!stopping) { stopping = true; stopped(signal); } }));
+  const off = () => { for (const [signal, handler] of Object.entries(handlers)) signals.off(signal, handler); };
+  let ended = false;
+  const finish = async () => {
+    if (ended) return;
+    ended = true;
+    off();
+    if (page) {
+      const closed = new Promise((resolve) => page.close(() => resolve()));
+      page.closeAllConnections?.();
+      await closed;
+    }
+    for (const server of started.splice(0)) await endImpl(server.child);
+    for (const dir of snapshots.splice(0)) { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* already reported */ } }
+  };
+  try {
+    for (const project of projects) snapshots.push(prepareBoard(project.dir, tempRoot));
+    page = http.createServer((req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end(html);
+    });
+    await bindPage(page, port);
+    const reused = await liveConsole(projects[0].dir, { health, archonHome });
+    const consolePortUsed = reused ? reused.port : await consolePort();
+    if (reused?.observation.restartRequired) note(uiLine(reused.observation));
+    const boards = [];
+    let nextBoardPort = BOARD_PORT;
+    for (const project of projects) {
+      const chosen = await boardPort(nextBoardPort);
+      nextBoardPort = chosen + 1;
+      boards.push({ project, port: chosen });
+    }
+    html = renderPage([
+      { label: 'Archon', url: `http://127.0.0.1:${consolePortUsed}/` },
+      ...boards.map((board) => ({ label: `${board.project.name} (${board.project.release})`, url: `http://127.0.0.1:${board.port}/` })),
+    ]);
+    boards.forEach((board, i) => {
+      const url = `http://127.0.0.1:${board.port}/`;
+      const child = spawnImpl(board.port, snapshots[i]);
+      started.push({ label: `${board.project.name} board`, url, child, probe: () => ready(url) });
+    });
+    if (!reused) {
+      const child = consoleChild(projects[0].dir, consolePortUsed, { spawnImpl: consoleSpawn, env: consoleEnv, detached: DETACHED });
+      started.push({ label: 'Archon console', url: `http://127.0.0.1:${consolePortUsed}/`, child, probe: () => health(consolePortUsed) });
+    }
+    for (const server of started) await waitServer(server, { timeoutMs, pollMs, lineMs, note, stopping: () => stopping });
+    say(`hb: ui: http://127.0.0.1:${page.address().port}/`);
+    await stoppedPromise;
+    await finish();
+    return 0;
+  } catch (e) {
+    await finish();
+    throw e;
+  }
+}

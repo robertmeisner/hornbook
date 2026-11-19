@@ -3325,9 +3325,10 @@ export function updateCostRecord(project, listRuns = () => archonJson(project, [
 }
 
 // The one place a foreground console starts. Tests may pass another start function, but this default always hides the
-// child window on Windows and is the call the static WindowsHide check audits.
-function startUiProcess(bin, args, { cwd, env, stdio }) {
-  return spawn(bin, args, { cwd, env, stdio, windowsHide: true });
+// child window on Windows and is the call the static WindowsHide check audits. Every other option the caller gives,
+// such as the detached process group the hub ends on stop, is forwarded.
+function startUiProcess(bin, args, opts) {
+  return spawn(bin, args, { ...opts, windowsHide: true });
 }
 
 // Starts one console and keeps its start record; the caller holds the child, and `serve` waits for it while the hub

@@ -2,14 +2,16 @@
 // processes, injected health and readiness answers and local bare remotes: no network, no real Archon, no real board
 // server and no npm registry.
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import cp, { execFileSync, spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
+import { consoleChild } from '../src/archon.mjs';
 import { openUi } from '../src/ui.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
@@ -117,6 +119,15 @@ function startUi(t, named, options) {
   promise.catch(() => {});
   t.after(() => options.signals.emit('SIGTERM'));
   return promise;
+}
+
+// A loopback port nothing listens on, for a test that needs a known page port.
+async function freePort() {
+  const server = http.createServer(() => {});
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  await new Promise((resolve) => server.close(resolve));
+  return port;
 }
 
 async function until(condition, what, ms = 5000) {
@@ -292,6 +303,31 @@ test('no live console: one starts from the first project active release, records
   assert.equal(fs.existsSync(statePath(first, 'ui.json')), false, 'its start record goes with it');
 });
 
+test('the real console start forwards the detached process group and hides the window', () => {
+  const box = sandbox('console-options');
+  const only = projectOn(box, 'options', { release: 'options-1.0.0', pin: '0.14.0' });
+  const seen = [];
+  const original = cp.spawn;
+  cp.spawn = (cmd, args, options) => {
+    const child = new EventEmitter();
+    child.pid = 71000;
+    seen.push({ cmd, args, options });
+    return child;
+  };
+  syncBuiltinESMExports();
+  try {
+    consoleChild(only, 6609, { env: {}, detached: true });
+  } finally {
+    cp.spawn = original;
+    syncBuiltinESMExports();
+  }
+  assert.equal(seen.length, 1);
+  assert.deepEqual(seen[0].args, ['serve', '--port', '6609']);
+  assert.equal(seen[0].options.cwd, only);
+  assert.equal(seen[0].options.windowsHide, true);
+  assert.equal(seen[0].options.detached, true);
+});
+
 test('no --project carries the current folder, and one --project only that project', async (t) => {
   const box = sandbox('default');
   const only = projectOn(box, 'cwd-project');
@@ -390,8 +426,9 @@ test('a board that does not answer within the limit is reported with its URL, ev
   const boards = fakeBoards();
   const cons = fakeConsole();
   const ended = [];
+  const port = await freePort();
   const run = startUi(t, [only], runOptions(box, out, boards, cons, ended, signals, {
-    health: async () => ({ version: '0.14.0' }), ready: async () => false, consolePort: async () => 6606,
+    port, health: async () => ({ version: '0.14.0' }), ready: async () => false, consolePort: async () => 6606,
     timeoutMs: 40, pollMs: 5, lineMs: 10,
   }));
   const message = await run.then(() => null, (e) => e.message);
@@ -400,7 +437,8 @@ test('a board that does not answer within the limit is reported with its URL, ev
   assert.deepEqual(listing(box.snapshots), [], 'the snapshot folders are removed');
   assert.ok(!out.said.some((l) => l.startsWith('hb: ui: ')), 'no page URL is printed for a failed page');
   assert.ok(out.noted.some((l) => /^hb: waiting for silent board \(\d+ s so far\)$/.test(l)), 'a progress line names the wait');
-  await assert.rejects(fetch('http://127.0.0.1:3090/'), 'nothing is served at the default port');
+  // The page this failed run bound is closed, so nothing of it is left serving.
+  await assert.rejects(fetch(`http://127.0.0.1:${port}/`), 'the bound page port is closed again');
 });
 
 test('a server that exits before it answers is reported with its URL and cause', async () => {

@@ -160,7 +160,8 @@ for (const ownCommit of [false, true]) test(`an already-claimed wrong target fol
   assert.throws(() => groom(claimant, true), /--claimed is for/);
   assert.throws(() => groom(coordinator, true), (e) => { hasTaskRecovery(e.message, id); return true; });
   const beforeUnauthorized = task(project, ['status', id, '--json']);
-  task(project, ['scope-change', id, '--reason', 'unauthorized target change', '--regrill'], { as: claimant });
+  // DH-1006: an actor who is not the PO is refused before any receipt is written.
+  assert.match(task(project, ['scope-change', id, '--reason', 'unauthorized target change', '--regrill'], { as: claimant, fail: true }), new RegExp(`^task: ${claimant} may not change the scope of ${id}; only the PO \\(${po}\\) or a delegate it recorded may\\n$`));
   const unauthorized = task(project, ['status', id, '--json']);
   assert.equal(unauthorized.stage, beforeUnauthorized.stage, 'an unauthorized scope-change receipt does not reopen the task');
   assert.equal(unauthorized.claim.receipt, before.claim.receipt);

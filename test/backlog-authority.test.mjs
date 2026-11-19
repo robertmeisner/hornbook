@@ -18,22 +18,34 @@ describe('backlog authority and pauses', () => {
     assert.ok(!s.ignored.some((x) => /release/.test(x.receipt)));
   });
 
-  test('only the role holder may reject, change scope, resume or delegate; pause ignores what follows', () => {
+  test('only the role holder may reject, change scope, resume or delegate; a decision from anyone else is refused', () => {
     const { project } = fixtures.ready();
-    task(project, ['reject', 'DH-1', '--to', 'REFINING', '--reason', 'no', '--channel', 'x'], { as: 'codex:w1' });
-    task(project, ['scope-change', 'DH-1', '--reason', 'wider', '--channel', 'x'], { as: 'codex:w1' });
+    // DH-1006: an actor without the role is refused at once, writes nothing, and leaves no receipt to be ignored.
+    const tip = git(project, 'rev-parse', 'origin/hb/backlog');
+    const receipts = () => task(project, ['history', '--task', 'DH-1', '--json']).history.length;
+    const before = receipts();
+    const refused = (args) => task(project, args, { as: 'codex:w1', fail: true });
+    assert.match(refused(['reject', 'DH-1', '--to', 'REFINING', '--reason', 'no', '--channel', 'x']), /codex:w1 may not reject DH-1; only the owner \(human:robert\) or a delegate it recorded may/);
+    assert.match(refused(['scope-change', 'DH-1', '--reason', 'wider', '--channel', 'x']), /codex:w1 may not change the scope of DH-1; only the PO \(human:robert\) or a delegate it recorded may/);
+    assert.match(refused(['override', 'DH-1', '--dependency', 'DH-2', '--reason', 'r', '--channel', 'x']), /codex:w1 may not override DH-1; only the coordinator \(claude:coord\) or the PO \(human:robert\) or a delegate either recorded may/);
+    // record is no way round the matching command's check.
+    assert.match(refused(['record', 'DH-1', 'scope-change', '--file', writeJsonFile(tmp(), 'sc.json', { reason: 'wider' })]), /codex:w1 may not change the scope of DH-1/);
+    assert.match(refused(['record', 'DH-1', 'dependency-override', '--file', writeJsonFile(tmp(), 'do.json', { dependency: 'DH-2', reason: 'r' })]), /codex:w1 may not override DH-1/);
+    // A dry run goes through the same check.
+    assert.match(refused(['reject', 'DH-1', '--to', 'REFINING', '--reason', 'no', '--channel', 'x', '--dry-run']), /codex:w1 may not reject DH-1/);
     let s = status(project, 'DH-1');
     assert.equal(s.stage, 'READY');
-    assert.equal(s.ignored.length, 2);
+    assert.equal(s.ignored.length, 0);
+    assert.equal(receipts(), before);
+    assert.equal(git(project, 'rev-parse', 'origin/hb/backlog'), tip, 'a refusal writes nothing');
     task(project, ['pause', 'DH-1', '--reason', 'hold'], { as: 'claude:coord' });
     assert.match(task(project, ['claim', 'DH-1'], { as: 'codex:w1', fail: true }), /paused/);
     // DH-433: a resume that does not count is refused with its reason and exit 1, and writes nothing.
-    const receipts = () => task(project, ['history', '--task', 'DH-1', '--json']).history.length;
-    const before = receipts();
+    const afterPause = receipts();
     for (const who of ['codex:w1', 'claude:coord', 'human:mallory']) {
       assert.match(task(project, ['resume', 'DH-1', '--channel', 'x'], { as: who, fail: true }), new RegExp(`${who} may not resume DH-1: .*nothing recorded`));
     }
-    assert.equal(receipts(), before);
+    assert.equal(receipts(), afterPause);
     assert.equal(status(project, 'DH-1').condition, 'PAUSED', 'an agent, the coordinator agent and an unrelated person cannot resume');
     task(project, ['resume', 'DH-1', '--channel', 'chat: go'], { as: 'human:robert' });
     s = status(project, 'DH-1');
@@ -47,6 +59,22 @@ describe('backlog authority and pauses', () => {
     task(project, ['record', 'DH-2', 'grill', '--file', writeJsonFile(t, 'g.json', { findings: [] })], { as: 'codex:rev', env: { HB_SESSION: 'r' } });
     task(project, ['ready', 'DH-2', '--channel', 'deputy approval'], { as: 'claude:deputy' });
     assert.equal(status(project, 'DH-2').stage, 'READY', 'a ledger-wide delegation from the PO counts');
+    // DH-1006: a PO delegate changes scope as the PO does.
+    task(project, ['scope-change', 'DH-2', '--reason', 'the delegate widens it', '--channel', 'chat: yes'], { as: 'claude:deputy' });
+    s = status(project, 'DH-2');
+    assert.equal(s.stage, 'REFINING', 'a PO delegate changes scope');
+    assert.equal(s.ignored.length, 0);
+  });
+
+  test('a reject on a task with no owner says what accept says, whoever asks, and writes nothing', () => {
+    // The set-up test/next-step.test.mjs builds: an agent coordinates and is PO, and no owner is named yet.
+    const { project } = fixtures.tasks(0);
+    task(project, ['role-default', 'coordinator=claude:coord', 'po=claude:coord', 'implementer=pool:agents'], { as: 'claude:coord' });
+    task(project, ['new', 'Solo'], { as: 'claude:coord' });
+    refine(project, 'DH-1', 'claude:coord', { po: 'claude:coord', owner: '', coordinator: 'claude:coord', implementer: 'pool:agents' });
+    const tip = git(project, 'rev-parse', 'origin/hb/backlog');
+    assert.match(task(project, ['reject', 'DH-1', '--to', 'REFINING', '--reason', 'no', '--channel', 'x'], { as: 'claude:coord', fail: true }), /DH-1 has no owner yet: no owner is named yet/);
+    assert.equal(git(project, 'rev-parse', 'origin/hb/backlog'), tip);
   });
 
   test('a paused task does not advance on receipts recorded while paused', () => {
@@ -78,8 +106,8 @@ describe('backlog authority and pauses', () => {
     const regrill = () => task(project, ['list', '--json']).tasks.find((t) => t.id === 'DH-1').regrill;
     const scopeChange = () => git(project, 'ls-tree', '--name-only', 'origin/hb/backlog', 'receipts/DH-1/').split('\n').filter((f) => f.includes('-scope-change-')).at(-1);
     assert.equal(regrill(), null);
-    // A scope change that does not count, because its actor is not the PO, asks for nothing.
-    task(project, ['scope-change', 'DH-1', '--reason', 'rethink', '--regrill', '--channel', 'x'], { as: 'codex:w1' });
+    // A scope change from an actor who is not the PO is refused and writes nothing, so it asks for no regrill.
+    assert.match(task(project, ['scope-change', 'DH-1', '--reason', 'rethink', '--regrill', '--channel', 'x'], { as: 'codex:w1', fail: true }), /codex:w1 may not change the scope of DH-1; only the PO \(human:robert\)/);
     assert.equal(regrill(), null);
     task(project, ['scope-change', 'DH-1', '--reason', 'rethink', '--regrill', '--channel', 'x'], { as: 'human:robert' });
     assert.match(gate(project, 'DH-1', 'READY').reasons.join(), /no grill receipt/);

@@ -1,51 +1,15 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { checksExpected, checksKey, checksProblems } from '../src/archon.mjs';
 import { integrationReuse } from '../src/integrate.mjs';
 import { expandRounds } from '../src/build.mjs';
+import { EXECUTION, GATE, SHARED, mkRepo, postFixAt, tieredRepo } from './check-reuse-fixture.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const GATE = path.join(root, 'components/workflows/.shared/gate.mjs');
-const SHARED = '.archon/workflows/harness/.shared';
-const tmp = (p) => fs.mkdtempSync(path.join(TEST_TMP, p));
-// The execution contract each mkRepo result records: the runtime running the gate and its default check limit.
-const EXECUTION = { node: process.version, platform: process.platform, arch: process.arch, limitSeconds: 3600 };
-
-// A temp git repo that is also its own host project, with the gate's shared files and the r1 release copy of checks.json.
-function mkRepo() {
-  const repo = tmp('hb-reuse-repo-');
-  const side = tmp('hb-reuse-out-');
-  const out = path.join(side, 'artifacts');
-  fs.mkdirSync(out);
-  // Forward slashes and plain quotes behave the same under cmd.exe and sh.
-  const marker = path.join(side, 'marker').replace(/\\/g, '/');
-  const git = (...a) => {
-    const r = spawnSync('git', a, { cwd: repo, encoding: 'utf8', windowsHide: true });
-    assert.equal(r.status, 0, r.stderr);
-    return r.stdout.trim();
-  };
-  git('init', '-q');
-  fs.appendFileSync(path.join(repo, '.git/info/exclude'), '\n.archon/\n.harness/\n');
-  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init');
-  const config = { test: `node -e "require('fs').appendFileSync(process.argv[1],'x')" "${marker}"` };
-  const write = (rel, data) => { const f = path.join(repo, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(data)); };
-  const setConfig = (c) => write(`${SHARED}/checks.json`, c);
-  setConfig(config);
-  write(`${SHARED}/identity.json`, { release: 'r1' });
-  write(`.harness/releases/r1/${SHARED.replace('.archon/workflows/', 'archon/')}/checks.json`, config);
-  // This fixture is its own run, even when the suite runs inside an outer harness node.
-  const env = { ...process.env, WORKFLOW_ID: 'run' };
-  delete env.ARCHON_NODE_EXECUTION;
-  const gate = (...a) => spawnSync(process.execPath, [GATE, 'checks', out, ...a], { cwd: repo, encoding: 'utf8', env, windowsHide: true });
-  const marks = () => (fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8').length : 0);
-  const entries = () => JSON.parse(fs.readFileSync(path.join(out, 'checks.json'), 'utf8'));
-  return { repo, out, config, git, gate, marks, entries, setConfig, write };
-}
 
 test('checks: a passing result is reused only for the same tree, checks and release on a clean worktree', () => {
   const r = mkRepo();
@@ -183,6 +147,8 @@ test('checksProblems: reused results count only for the final key printed by a c
 });
 
 const REVIEW = ['$ARTIFACTS_DIR/checks.json', '$ARTIFACTS_DIR/check-<name>.log', 'Do not run the full project checks', 'closest'];
+// DH-969: what each prompt says of the check actually performed when the project's check tiers name an afterFix tier.
+const TIER = ['`afterFix` tier', 'owed to the lane check'];
 const NO_MERGE = 'do not merge, rebase, pull or cherry-pick another branch';
 const COMMITS = 'gate.mjs commits "$ARTIFACTS_DIR"';
 const FIX_LAST = (ref) => `Fix any failures in the latest $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs as well as these review findings, run the checks closest to the change, then commit: ${ref}.output.blockers`;
@@ -205,9 +171,9 @@ function workflowProblems(source, gateSource = fs.readFileSync(path.join(root, '
   const need = (id, b, s) => { if (!b?.includes(s)) problems.push(`${id}: missing ${s}`); };
   for (const n of [1, 2, 3]) {
     const review = block(text, `review-r${n}`);
-    for (const s of REVIEW) need(`review-r${n}`, review, s);
+    for (const s of [...REVIEW, ...TIER, 'claim baseline', 'first verify']) need(`review-r${n}`, review, s);
     const fix = block(text, `fix-r${n}`);
-    for (const s of REVIEW) need(`fix-r${n}`, fix, s);
+    for (const s of [...REVIEW, ...TIER, 'claim baseline']) need(`fix-r${n}`, fix, s);
     need(`fix-r${n}`, fix, NO_MERGE);
     if (lastLine(fix ?? '') !== FIX_LAST(`$review-r${n}`)) problems.push(`fix-r${n}: does not end with the findings line`);
     // The commit checks run before HEAD is recorded, so a merge, rebase or cherry-pick fails this round first.
@@ -221,6 +187,7 @@ function workflowProblems(source, gateSource = fs.readFileSync(path.join(root, '
   if (lastLine(sourceFix ?? '') !== FIX_LAST('$review')) problems.push('fix: the source block does not end with $review.output.blockers');
   const implement = block(text, 'implement');
   need('implement', implement, 'gate.mjs implement-complete "$ARTIFACTS_DIR"');
+  for (const s of TIER) need('implement', implement, s);
   need('implement', gateSource, "[process.argv[1], 'checks', outDir, 'implement']");
   need('implement', implement, NO_MERGE);
   if (gateSource.includes("[process.argv[1], 'checks', outDir, 'implement', '--reuse']")) problems.push('implement: the stop check must not reuse');
@@ -260,18 +227,6 @@ test('hb-delivery step 7 carries the rule for the coordinator and its builds', (
   assert.ok(line, 'hb-delivery has no step 7');
   assert.ok(line.includes(NO_MERGE), line);
 });
-
-// Writes the fix receipt for round n at the current HEAD and runs the gate's post-fix checks; returns their checks.json.
-function postFixAt(r, n, extraEnv = {}) {
-  const head = r.git('rev-parse', 'HEAD');
-  const tree = r.git('rev-parse', 'HEAD^{tree}');
-  fs.mkdirSync(path.join(r.out, 'fixes'), { recursive: true });
-  fs.writeFileSync(path.join(r.out, 'fixes', `${String(n).padStart(2, '0')}.json`), JSON.stringify({ n, reviewed: head, head, tree }));
-  const env = { ...process.env, WORKFLOW_ID: 'run', ARCHON_NODE_EXECUTION: JSON.stringify({ runId: 'run', path: `fix-check-r${n}` }), ...extraEnv };
-  const result = spawnSync(process.execPath, [GATE, 'post-fix', r.out, String(n), String(n)], { cwd: r.repo, env, encoding: 'utf8', windowsHide: true });
-  assert.equal(result.status, 0, result.stderr);
-  return path.join(r.out, 'post-fix', String(n), 'checks.json');
-}
 
 // DH-55 AC3: a fix's post-fix PASS is full checks for that clean commit, so verify and the final gate reuse it instead of
 // running the suite again. This replaces the earlier rule that a post-fix result never replaced the final gate's check.
@@ -474,25 +429,10 @@ test('a post-fix rerun with an existing log is reusable', () => {
   assert.match(res.stdout, /reused from post-fix/);
 });
 
-// DH-931: a repo whose release ships a check-tiers.json with an afterFix tier. Each command appends its tier's letter to one marker
-// (Q quick, F full, A afterFix); the afterFix one also records the HB_FULL_PASS_HEAD it was given. `exit` makes the afterFix check fail.
-function tieredRepo({ exit = 0, extra = {} } = {}) {
-  const r = mkRepo();
-  const side = path.dirname(r.out);
-  const [marker, seen, script] = ['marker', 'seen', 'tier.cjs'].map((f) => path.join(side, f).replace(/\\/g, '/'));
-  fs.writeFileSync(script, "const fs = require('fs'), [marker, seen, letter, code] = process.argv.slice(2);\nfs.appendFileSync(marker, letter);\nif (letter === 'A') fs.writeFileSync(seen, process.env.HB_FULL_PASS_HEAD || 'unset');\nif (process.env.HB_TEST_RESULTS) fs.writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify([{ id: 't', status: 'passed' }]));\nprocess.exit(Number(code));\n");
-  const cmd = (letter, code = 0) => `node "${script}" "${marker}" "${seen}" ${letter} ${code}`;
-  const tiers = { quick: { test: cmd('Q') }, full: { test: cmd('F') }, afterFix: { test: cmd('A', exit), ...extra }, singleTest: ['node', '{test}'] };
-  r.write(`${SHARED}/check-tiers.json`, tiers);
-  r.write(`.harness/releases/r1/${SHARED.replace('.archon/workflows/', 'archon/')}/check-tiers.json`, tiers);
-  const commit = (name = 'fix.txt') => { fs.writeFileSync(path.join(r.repo, name), 'x'); r.git('add', name); r.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', name); };
-  const key = (tier) => checksKey(r.git('rev-parse', 'HEAD^{tree}'), { tier, contract: tiers }, 'r1');
-  return { ...r, tiers, commit, key, letters: () => (fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8') : ''), seen: () => fs.readFileSync(seen, 'utf8') };
-}
-
 test('afterFix: the post-fix check runs that tier and not the full one, keyed to it, with the head of the last full pass (DH-931)', () => {
   const r = tieredRepo();
-  assert.equal(r.gate('verify').status, 0);
+  // Verify runs the afterFix tier now (DH-969); the final gate's full run is a whole-suite pass the run can prove.
+  assert.equal(r.gate('final-gate').status, 0);
   const full = r.git('rev-parse', 'HEAD');
   r.commit('fix1.txt');
   // A value inherited from the caller never reaches the command: the gate sets it from the run's own record.
@@ -506,10 +446,10 @@ test('afterFix: the post-fix check runs that tier and not the full one, keyed to
   r.commit('fix2.txt');
   postFixAt(r, 2);
   assert.equal(r.seen(), full);
-  // No full-tier gate takes the afterFix result for a whole-suite one.
-  assert.equal(r.gate('verify', '--reuse').status, 0);
-  assert.equal(r.letters(), 'FAAF');
-  assert.equal(r.entries()[0].reused, false);
+  // The final gate takes the afterFix result as owed evidence, never as a whole-suite one.
+  assert.equal(r.gate('final-gate', '--reuse').status, 0);
+  assert.equal(r.letters(), 'FAA');
+  assert.deepEqual([r.entries()[0].reused, r.entries()[0].wholeSuiteOwed], [false, true]);
 });
 
 test('afterFix: HB_FULL_PASS_HEAD is unset unless a passing full-tier result of the run proves a head (DH-931)', () => {
@@ -523,12 +463,12 @@ test('afterFix: HB_FULL_PASS_HEAD is unset unless a passing full-tier result of 
   assert.equal(seenWith(() => {}), 'unset', 'no result at all');
   assert.equal(seenWith((r) => assert.equal(r.gate('implement').status, 0)), 'unset', 'the quick tier is not a whole-suite pass');
   assert.equal(seenWith((r) => {
-    assert.equal(r.gate('verify').status, 0);
+    assert.equal(r.gate('final-gate').status, 0);
     const file = path.join(r.out, 'checks.json');
     fs.writeFileSync(file, JSON.stringify(r.entries().map((e) => ({ ...e, exitCode: 1 }))));
   }), 'unset', 'a failed full result');
   assert.equal(seenWith((r) => {
-    assert.equal(r.gate('verify').status, 0);
+    assert.equal(r.gate('final-gate').status, 0);
     const file = path.join(r.out, 'checks.json');
     fs.writeFileSync(file, JSON.stringify(r.entries().map((e) => ({ ...e, tree: 'a'.repeat(40) }))));
   }), 'unset', 'a result whose key is not for its own tree');

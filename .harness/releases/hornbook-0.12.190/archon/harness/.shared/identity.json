@@ -1,0 +1,8 @@
+{
+  "release": "hornbook-0.12.190",
+  "lockFingerprint": "4828d988ba7bebf7a1e5f98043c0d5f2666b7b606d18dddbba3897f4425117fa",
+  "provider": "claude",
+  "model": "sonnet",
+  "effort": "xhigh",
+  "modelSource": "workflow-models.yaml"
+}

@@ -23,7 +23,7 @@ test('installed Archon follows a custom HB_HOME', () => {
   const env = isolatedEnv({ HB_HOME: custom }, path.join(TEST_TMP, 'outer'));
   const nested = isolatedEnv(env, path.join(TEST_TMP, 'inner'));
   assert.equal(nested.HB_TEST_SOURCE_STORE, storeDir({ HB_HOME: custom }));
-  if (asset) assert.equal(installedArchon(nested.HB_TEST_SOURCE_STORE), path.join(custom, '.dev-harness/tools/archon/0.14.0', asset[0]));
+  if (asset) assert.equal(installedArchon(nested.HB_TEST_SOURCE_STORE), path.join(custom, '.hornbook/tools/archon/0.14.0', asset[0]));
 });
 
 test('real Archon failed task is recorded after a newer activation', async () => {

@@ -90,8 +90,12 @@ function gateProject(name) {
   return { dir, repo, out, write };
 }
 
+// A release keeps its slot when it cannot confirm the stopped check tree within 5 s (STOP_WAIT_MS), which a busy machine
+// can exceed, so a test that asserts the slot is gone after a normal check would fail by load. The wait ends as soon as
+// the tree stops, so every launch gets a wait far above that; a test that expects a release to give up passes its own
+// short value in `extra`, which wins.
 function heavyEnv(home, run, extra = {}) {
-  return { ...process.env, HB_HOME: home, WORKFLOW_ID: run, HB_HEAVY_CHECKS: '1', HB_TEST_HEAVY_CHECK_WAIT_MS: '20000', ...extra };
+  return { ...process.env, HB_HOME: home, WORKFLOW_ID: run, HB_HEAVY_CHECKS: '1', HB_TEST_HEAVY_CHECK_WAIT_MS: '20000', HB_TEST_HEAVY_CHECK_STOP_WAIT_MS: '60000', ...extra };
 }
 
 const withNode = (name) => `"${process.execPath}" "${name}"`;
@@ -176,7 +180,7 @@ function pgid(pid) {
 
 test('heavy check settings: default, machine.json, the override, invalid values, and zero disables the limit', async () => {
   const home = heavyHome('settings');
-  const machine = path.join(home, '.dev-harness/machine.json');
+  const machine = path.join(home, '.hornbook/machine.json');
   let settings = heavyCheckSettings({ HB_HOME: home });
   assert.deepEqual([settings.limit, settings.source, settings.notes], [2, 'default', []]);
   fs.mkdirSync(path.dirname(machine), { recursive: true });
@@ -202,6 +206,7 @@ test('heavy check settings: default, machine.json, the override, invalid values,
   const off = heavyHome('off');
   const holder = await acquireHeavyCheck({ project: '/work/p', run: 'r', env: { HB_HOME: off, HB_HEAVY_CHECKS: '0' }, log: () => {} });
   assert.deepEqual([holder.slot, holder.fallback], [null, false]);
+  assert.equal(fs.existsSync(path.join(off, '.hornbook')), false);
   assert.equal(fs.existsSync(path.join(off, '.dev-harness')), false);
   assert.equal(holder.releaseSync(), true);
 });
@@ -256,7 +261,7 @@ test('two projects sharing an hb home take one full-tier slot each, and both rec
       assert.ok(Number.isInteger(eb.durationMs) && eb.durationMs >= 0, JSON.stringify(eb));
       for (const e of [ea, eb]) assert.ok(e.loadAverage === null || Number.isFinite(e.loadAverage), JSON.stringify(e));
       if (process.platform === 'linux') assert.ok(Number.isFinite(ea.loadAverage));
-      assert.deepEqual(fs.readdirSync(lockDir(home)), []);
+      assert.deepEqual(fs.readdirSync(lockDir(home)), [], `${ra.stderr}\n---\n${rb.stderr}`);
     } finally { stop(gb.child); }
   } finally { fs.writeFileSync(waiting, ''); stop(ga.child); }
 });
@@ -281,7 +286,7 @@ test("each contender applies its own effective setting: a second slot does not w
       const first = marks(path.join(a.repo, 'a.log'));
       const second = marks(path.join(b.repo, 'b.log'));
       assert.ok(second.start <= first.end, `the second check started at ${second.start}, not alongside the first (ends ${first.end})`);
-      assert.deepEqual(fs.readdirSync(lockDir(home)), []);
+      assert.deepEqual(fs.readdirSync(lockDir(home)), [], `${ra.stderr}\n---\n${rb.stderr}`);
     } finally { stop(gb.child); }
   } finally { stop(ga.child); }
 });
@@ -309,9 +314,9 @@ test('a live holder keeps its slot, a reused PID is reclaimed, and an incomplete
       res = runGate(p.repo, p.out, heavyEnv(home, 'run-gate', { HB_TEST_HEAVY_CHECK_WAIT_MS: '5000' }));
       assert.equal(res.status, 0, res.stderr);
       assert.match(res.stderr, /heavy checks: reclaimed slot 1 from \/work\/other \(run other-run\)/);
-      assert.equal(fs.existsSync(lockFile), false);
+      assert.equal(fs.existsSync(lockFile), false, res.stderr);
     }
-    assert.deepEqual(fs.readdirSync(lockDir(home)), []);
+    assert.deepEqual(fs.readdirSync(lockDir(home)), [], res.stderr);
     // Incomplete metadata is unverifiable, so it is named and left in place rather than reclaimed.
     const truncated = '{"version":1,"slot":1,';
     fs.writeFileSync(lockFile, truncated);
@@ -368,7 +373,7 @@ test('two contenders reclaiming one stale slot never remove each other\'s lock',
     const events = [...fs.readFileSync(shared, 'utf8').matchAll(/^(start|end) (\d+)$/gm)].map((m) => [m[1], Number(m[2])]);
     assert.deepEqual(events.map(([kind]) => kind), ['start', 'end', 'start', 'end'], JSON.stringify(events));
     assert.ok(events[2][1] >= events[1][1], JSON.stringify(events));
-    assert.deepEqual(fs.readdirSync(lockDir(home)), []);
+    assert.deepEqual(fs.readdirSync(lockDir(home)), [], `${ra.stderr}\n---\n${rb.stderr}`);
   } finally { fs.writeFileSync(release, ''); stop(ga.child); stop(gb.child); }
 });
 
@@ -401,7 +406,7 @@ test('a gate killed abruptly leaves a slot that is reclaimed only after its chec
       assert.ok(stoppedAt, fs.readFileSync(marker, 'utf8'));
       const bStart = marks(path.join(b.repo, 'b.log')).start;
       assert.ok(bStart >= stoppedAt, `the next check started at ${bStart}, before the old tree stopped at ${stoppedAt}`);
-      assert.deepEqual(fs.readdirSync(lockDir(home)), []);
+      assert.deepEqual(fs.readdirSync(lockDir(home)), [], rb.stderr);
     } finally { stop(gb.child); }
   } finally { stop(ga.child); }
 });
@@ -412,9 +417,7 @@ test('SIGTERM ends the running check, releases the slot after its tree stopped, 
   const marker = path.join(p.repo, 'check.log');
   p.write('checks.json', { stop: stoppableScript(p.repo, marker) });
   const lockFile = path.join(lockDir(home), slotName(1));
-  // The release keeps the slot when it cannot confirm the stopped tree within 5 s, which a busy machine can exceed; the
-  // test lets it wait longer, so the slot is released whenever the tree does stop.
-  const gate = startGate(p.repo, p.out, heavyEnv(home, 'run-a', { HB_TEST_HEAVY_CHECK_STOP_WAIT_MS: '60000' }));
+  const gate = startGate(p.repo, p.out, heavyEnv(home, 'run-a'));
   try {
     await waitFor(() => fs.existsSync(marker) && /^started \d+$/m.test(fs.readFileSync(marker, 'utf8')), 'the check to start');
     await waitFor(() => { try { return JSON.parse(fs.readFileSync(lockFile, 'utf8')).supervisor?.pid > 0; } catch { return false; } }, 'the supervisor to be recorded');
@@ -568,14 +571,14 @@ test("the heavy-check wait is outside the check's own time limit", async () => {
       assert.deepEqual([eb.exitCode, eb.timedOut, eb.step], [0, undefined, 'post-fix']);
       assert.ok(Number.isInteger(eb.durationMs) && eb.durationMs >= 0 && eb.durationMs < LIMIT_S * 1000, JSON.stringify(eb));
       assert.ok(marks(path.join(b.repo, 'b.log')).start >= marks(path.join(a.repo, 'a.log')).end);
-      assert.deepEqual(fs.readdirSync(lockDir(home)), []);
+      assert.deepEqual(fs.readdirSync(lockDir(home)), [], `${ra.stderr}\n---\n${rb.stderr}`);
     } finally { stop(gb.child); }
   } finally { fs.writeFileSync(release, ''); stop(ga.child); }
 });
 
 test('unusable coordination storage is reported and the check runs without a slot', () => {
   const home = heavyHome('blocked');
-  fs.writeFileSync(path.join(home, '.dev-harness'), 'not a directory');
+  fs.writeFileSync(path.join(home, '.hornbook'), 'not a directory');
   const p = gateProject('blocked');
   p.write('checks.json', { ok: `"${process.execPath}" -e 0` });
   const res = runGate(p.repo, p.out, heavyEnv(home, 'run-b'));
@@ -625,7 +628,7 @@ test('a host integration check waits for a heavy slot and records its duration a
     else assert.ok(result.loadAverage === null || Number.isFinite(result.loadAverage));
     assert.match(result.outputSha256, /^[0-9a-f]{64}$/);
     assert.ok(marks(path.join(b.repo, 'b.log')).start >= marks(path.join(a.repo, 'a.log')).end);
-    assert.deepEqual(fs.readdirSync(lockDir(home)), []);
+    assert.deepEqual(fs.readdirSync(lockDir(home)), [], `${ra.stderr}\n---\n${stderr}`);
   } finally {
     fs.writeFileSync(waiting, '');
     if (child) stop(child);
@@ -684,10 +687,12 @@ test('a host check keeps its slot while its tree lives, after the host and super
     await waitFor(() => groupGone(supervisor.pid), 'the check group to end');
     const d = gateProject('host-death-reclaimer');
     d.write('checks.json', { ok: `"${process.execPath}" -e 0` });
-    const reclaimed = runGate(d.repo, d.out, heavyEnv(home, 'run-d', { HB_TEST_HEAVY_CHECK_WAIT_MS: '10000' }));
+    // The wait ends when the slot is reclaimed, which needs two clean scans of the whole process list, 100 ms apart; a
+    // busy machine's process churn can interrupt scans for longer than 10 s, so the limit is far above that.
+    const reclaimed = runGate(d.repo, d.out, heavyEnv(home, 'run-d', { HB_TEST_HEAVY_CHECK_WAIT_MS: '60000' }));
     assert.equal(reclaimed.status, 0, reclaimed.stderr);
     assert.match(reclaimed.stderr, /reclaimed slot 1 from .* \(run real-run\)/);
-    assert.deepEqual(fs.readdirSync(lockDir(home)), []);
+    assert.deepEqual(fs.readdirSync(lockDir(home)), [], reclaimed.stderr);
   } finally {
     stop(child);
     if (supervisor) { try { process.kill(supervisor.pid, 'SIGKILL'); } catch {} }
@@ -874,7 +879,7 @@ test('a killed gate cannot surrender the slot beside its detached descendant', l
     const rc = runGate(b.repo, b.out, heavyEnv(home, 'reclaimer', { HB_TEST_HEAVY_CHECK_WAIT_MS: '60000' }));
     assert.equal(rc.status, 0, rc.stderr);
     assert.match(rc.stderr, /reclaimed slot 1/);
-    assert.deepEqual(fs.readdirSync(lockDir(home)), []);
+    assert.deepEqual(fs.readdirSync(lockDir(home)), [], rc.stderr);
   } finally { await cleanupCustody(fixture); await cleanupRecordedChild(ga.child, ga.record); }
 });
 
@@ -917,6 +922,8 @@ test('version-1 readers and an unreadable process list retain version-2 custody'
   const fixture = fs.readFileSync(path.join(root, 'test/fixtures/heavy-checks-v1.mjs'));
   assert.equal(createHash('sha256').update(fixture).digest('hex'), 'f20d33d8adf5e41e6e10711c6d384b0b637950c848bb3d139e2547e6802bad38');
   const home = heavyHome('custody-unreadable');
+  // The frozen version-1 reader only knows .dev-harness; an upgraded machine keeps that store selected, so both readers share it.
+  fs.mkdirSync(path.join(home, '.dev-harness'));
   const env = heavyEnv(home, 'holder', { HB_TEST_PROC_ROOT: path.join(home, 'missing'), HB_TEST_HEAVY_CHECK_STOP_WAIT_MS: '0', HB_TEST_HEAVY_CHECK_WAIT_MS: '300' });
   const holder = await acquireHeavyCheck({ project: '/work/custody', run: 'holder', env, log: () => {} });
   assert.match(holder.custody, /^[0-9a-f]{32}$/);
@@ -985,10 +992,10 @@ test('unreadable processes count only through a counted parent, including a cach
   assert.doesNotMatch(log.join('\n'), /10003/);
   fs.writeFileSync(path.join(procRoot, '10001', 'environ'), '');
   fs.writeFileSync(file, JSON.stringify({ ...record, supervisor: { pid: 2147483647, start: 1 } }));
-  const reclaimed = await acquireHeavyCheck({ env, waitLimitMs: 5000, log: (s) => log.push(s) });
+  const reclaimed = await acquireHeavyCheck({ env, waitLimitMs: 60000, log: (s) => log.push(s) });
   assert.equal(reclaimed.slot, 1);
   assert.match(log.join('\n'), /reclaimed slot 1/);
-  assert.equal(reclaimed.releaseSync(), true);
+  assert.equal(reclaimed.releaseSync(), true, log.join('\n'));
 });
 
 test('a nested heavy check without a slot does not inherit the outer custody', linuxCustody, async () => {

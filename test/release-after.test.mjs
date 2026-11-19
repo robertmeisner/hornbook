@@ -50,7 +50,7 @@ before(() => {
   put(tmp, 'probe.mjs', `import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 const [file, label, code = '0'] = process.argv.slice(2);
-const origin = execFileSync('git', ['ls-remote', '--heads', 'origin', 'main'], { encoding: 'utf8' }).split(/\\s+/)[0];
+const origin = execFileSync('git', ['ls-remote', '--heads', 'origin', 'main'], { encoding: 'utf8', windowsHide: true }).split(/\\s+/)[0];
 const facts = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('HB_RELEASE')));
 fs.appendFileSync(file, \`\${JSON.stringify({ label, origin, cwd: process.cwd(), ...facts })}\\n\`);
 console.log(\`ran \${label}\`);

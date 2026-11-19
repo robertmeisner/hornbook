@@ -57,7 +57,7 @@ const USAGE = `hb <command> [--project dir] [--help]
   upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe]
     update pins, build, validate, activate; one step
   release [--bump patch|minor|major] [--no-push] --as <host:name> [--json]
-    in a Hornbook source checkout: locked upgrade, release.checks, one commit, one push; puts the previous release back on a failure before the commit
+    in a Hornbook source checkout: locked upgrade, release.checks, one commit, one push, then release.after and hb task refresh of claimed task branches; puts the previous release back on a failure before the commit
   update [component...]                 re-resolve remote versions and show the diff
   diff <release-a> <release-b> [--json] compare two releases
   validate <release-dir>                check a candidate in a disposable project

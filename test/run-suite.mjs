@@ -88,8 +88,9 @@ export function resultsReporters(env, durations = null) {
 }
 
 // Where this run writes the durations of its slow tests (DH-997), or null: beside the HB_TEST_RESULTS file when it is set (the gate
-// gives each check its own results file, so each gets its own), else a whole-suite run (no arguments; the host checks set no
-// HB_TEST_RESULTS) takes test-durations/<UTC time>-<pid>.json under the test root, and a named, quick or changed run takes none.
+// gives each check its own results file, and so does `hb lane check`, so each gets its own), else a whole-suite run (no arguments;
+// only the harness-integrate host checks set no HB_TEST_RESULTS) takes test-durations/<UTC time>-<pid>.json under the test root,
+// and a named, quick or changed run takes none.
 // The suite never deletes these files, as with the stall dumps.
 export function durationsFile({ env, args, root, now, pid }) {
   if (env.HB_TEST_RESULTS) return path.resolve(env.HB_TEST_RESULTS).replace(/\.json$/, '') + '-durations.json';

@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.192 1520428676584d68b078dcafb491582b43e0c51428026ef96545eb278e3d5229
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.193 d310a95ef12caa63c49f4ea21c96118e248f8da51eb7f45ac72fbd569c814d6b
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-recheck "$ARGUMENTS"
 
   - id: load
@@ -49,7 +49,8 @@ nodes:
               text: { type: string }
             required: [id, severity, text]
             additionalProperties: false
-      required: [selected, newFindings]
+        wholeChangeRead: { type: boolean }
+      required: [selected, newFindings, wholeChangeRead]
       additionalProperties: false
     maxBudgetUsd: 10
     prompt: |
@@ -59,6 +60,14 @@ nodes:
       Read the whole target, not only the findings:
       - For "subject": "task", read the task file at the captured version: its outcome, scope, exclusions, acceptance criteria, definition of done and plan, and the source receipts' findings. Judge whether the task is clear, complete and consistent enough to build.
       - For "subject": "code", read the task and the complete change with git diff <batchBaseline> <head>, using the captured values in selection.json. Read affected code and tests at <head> with git show <head>:<path>. List merges with git rev-list --merges <batchBaseline>..<head> and inspect each with git show --remerge-diff <merge>, including conflict resolutions. Judge against the task, not the current checkout. If the baseline or any required evidence is unavailable, return a blocker explaining what could not be read.
+
+      For "subject": "code", selection.json also holds "merges" (the merges of that range, as git rev-list --merges lists them) and "covered": null, or { receipt, hash, head, base, merges }, the latest recheck whose reviewer proved it read the whole change at covered.head. It decides what is a blocker, not what you read:
+      - When "covered" is null, review the whole change for blockers, as above.
+      - When "covered" is set, that code was already read in full, so a new blocker is only a defect caused by the change from covered.head to <head> (git diff <covered.head> <head>), or by a merge in "merges" that is not in covered.merges, including a conflict resolution and including one that shows on an unchanged line, or irreversible data loss or security loss reachable from an input. Any other new defect in covered code is a should finding: report it, never drop it and never call it a blocker.
+      - Either way, a defect a merge merely inherited from an integration parent, not caused by the task or by the merge, is outside the review: do not report it.
+      - You still read the whole change and every merge, and return every selected finding exactly once.
+
+      "wholeChangeRead": answer true only for "subject": "code", only when you read the whole change from <batchBaseline> to <head>, inspected every merge in "merges" and found nothing unreadable; otherwise, and for "subject": "task", answer false.
 
       For each entry in "findings" (the selected findings), decide unresolved: true when it is still a real problem for this target, false when it is fixed or does not apply. Give a short note with each answer: what still fails when true, or why it is fixed or does not apply when false. Keep its receipt and finding id unchanged.
       For "newFindings", add a blocker or should finding the target itself has, with a new id and the text that a reader needs. Do not repeat an unresolved selected finding's id, and do not report nits. Return every selected finding exactly once and every new finding with id, severity and text. Do not edit anything.
@@ -76,7 +85,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.192 1520428676584d68b078dcafb491582b43e0c51428026ef96545eb278e3d5229
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.193 d310a95ef12caa63c49f4ea21c96118e248f8da51eb7f45ac72fbd569c814d6b
       node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs check-recheck "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

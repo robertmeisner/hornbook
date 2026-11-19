@@ -1,0 +1,527 @@
+{
+  "id": "hornbook-0.12.193",
+  "name": "hornbook",
+  "version": "0.12.193",
+  "content": "70827f41f95d34a63646d72f63b0ec85cc5a7438128f2fb8cf091115c7457d26",
+  "lockFingerprint": "7efd067321dfdab07ae5ccda00cefd4f35f63b6d36d8f6fcac16cccd50589037",
+  "builder": {
+    "version": "0.12.193",
+    "fingerprint": "3192978860740ba8d9b99739a899b66ca4970f21545a67c7cbd1f9c3a391d99d",
+    "hostFingerprint": "85772cf0711b6391e6c16492a04abb644e7ef1f2e5e2a665308450f98bacf719",
+    "revision": null,
+    "sourceContent": "db6290ef9a1529ef688d335739434aad925be47640c9a6499796b15b7ca0ba89",
+    "source": "files:db6290ef9a1529ef688d335739434aad925be47640c9a6499796b15b7ca0ba89"
+  },
+  "components": {
+    "archon": {
+      "kind": "tool",
+      "enabled": true,
+      "version": "0.14.0",
+      "license": "MIT"
+    },
+    "rtk": {
+      "kind": "tool",
+      "enabled": true,
+      "version": "1.1.0",
+      "license": "Apache-2.0"
+    },
+    "ponytail": {
+      "kind": "plugin",
+      "enabled": true,
+      "version": "5.3.3",
+      "license": "MIT"
+    },
+    "egm": {
+      "kind": "plugin",
+      "enabled": true,
+      "version": "0.1.1",
+      "license": "Apache-2.0"
+    },
+    "shunt": {
+      "kind": "plugin",
+      "enabled": false,
+      "version": "aa252eb21df5",
+      "license": "Apache-2.0",
+      "blockedBy": [
+        "portal-cli",
+        "jq"
+      ]
+    },
+    "core": {
+      "kind": "plugin",
+      "enabled": true,
+      "version": "local-22c62bcb62c1",
+      "license": "project"
+    },
+    "read-guard": {
+      "kind": "plugin",
+      "enabled": true,
+      "version": "local-672e9871c072",
+      "license": "project"
+    },
+    "shell-guard": {
+      "kind": "plugin",
+      "enabled": false,
+      "version": "local-48ccaefb3070",
+      "license": "project"
+    },
+    "policy": {
+      "kind": "policy",
+      "enabled": true,
+      "version": "local-00027d1120c7",
+      "license": "project"
+    },
+    "backlog": {
+      "kind": "backlog",
+      "enabled": true,
+      "version": "local-559a1d0f0643",
+      "license": "project"
+    },
+    "delivery": {
+      "kind": "plugin",
+      "enabled": true,
+      "version": "local-d3d4a5b8029e",
+      "license": "project"
+    },
+    "workflows": {
+      "kind": "workflows",
+      "enabled": true,
+      "version": "local-cd2df01ad3cf",
+      "license": "project"
+    },
+    "authoring": {
+      "kind": "skills",
+      "enabled": true,
+      "version": "local-676e3b70444c",
+      "license": "project"
+    }
+  },
+  "plugins": [
+    {
+      "id": "ponytail",
+      "dir": "hb-ponytail",
+      "name": "ponytail"
+    },
+    {
+      "id": "egm",
+      "dir": "hb-egm",
+      "name": "egm"
+    },
+    {
+      "id": "core",
+      "dir": "hb-core",
+      "name": "hb-core"
+    },
+    {
+      "id": "read-guard",
+      "dir": "hb-read-guard",
+      "name": "read-guard"
+    },
+    {
+      "id": "delivery",
+      "dir": "hb-delivery",
+      "name": "hb-delivery"
+    }
+  ],
+  "skills": {
+    "ponytail": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "ponytail",
+      "reuse": false
+    },
+    "hb-delivery": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "delivery",
+      "reuse": false
+    },
+    "hb-testing": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "delivery",
+      "reuse": false
+    },
+    "hb-report": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "delivery",
+      "reuse": false
+    },
+    "hb-coordinator": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "delivery",
+      "reuse": false
+    },
+    "hb-batch": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "delivery",
+      "reuse": false
+    },
+    "hb-review": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "delivery",
+      "reuse": false
+    },
+    "hb-po": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "delivery",
+      "reuse": false
+    },
+    "hb-owner": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "delivery",
+      "reuse": false
+    },
+    "hb-implementer": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "delivery",
+      "reuse": false
+    },
+    "hb-engineering": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "delivery",
+      "reuse": false
+    },
+    "hb-archon": {
+      "surfaces": [
+        "claude",
+        "codex",
+        "pi"
+      ],
+      "component": "authoring",
+      "reuse": false
+    },
+    "hb-guide": {
+      "surfaces": [
+        "claude",
+        "codex",
+        "pi"
+      ],
+      "reuse": false
+    }
+  },
+  "tools": {
+    "archon": {
+      "version": "0.14.0",
+      "assets": {
+        "win32-x64": {
+          "name": "archon-windows-x64.exe",
+          "sha256": "aebc48ee8422ce9fbe426af730e17261f058923cd27293b46254d1cf9555744c"
+        },
+        "linux-x64": {
+          "name": "archon-linux-x64",
+          "sha256": "996d9989933bd7214645840723c48a803e781256435a0f0d22eb4fe645985bab"
+        },
+        "darwin-arm64": {
+          "name": "archon-darwin-arm64",
+          "sha256": "784cc0fc070edb046f410d1d5de6b30a925fb40ecf1f70a2de23731048c6d3a4"
+        }
+      },
+      "bin": {
+        "win32-x64": "archon-windows-x64.exe",
+        "linux-x64": "archon-linux-x64",
+        "darwin-arm64": "archon-darwin-arm64"
+      },
+      "repo": "coleam00/Archon",
+      "tag": "v0.14.0"
+    },
+    "rtk": {
+      "version": "1.1.0",
+      "assets": {
+        "win32-x64": {
+          "name": "rtk-oss-x86_64-pc-windows-msvc.zip",
+          "sha256": "9b076379be9d86011ca3f3a0264d0be4851da5535453a47f67fa46b4e893fbb2"
+        },
+        "linux-x64": {
+          "name": "rtk-oss-x86_64-unknown-linux-musl.tar.gz",
+          "sha256": "4dec94a64035e08189ae82fd5408fe4ae9ae27a665fc07e3e3ec3c4c2d8e8a3e"
+        },
+        "darwin-arm64": {
+          "name": "rtk-oss-aarch64-apple-darwin.tar.gz",
+          "sha256": "1623590dd8d65374f61589c599c764c08ba9ce993ebe6b601312a89a3c874558"
+        }
+      },
+      "bin": {
+        "win32-x64": "rtk.exe",
+        "linux-x64": "rtk",
+        "darwin-arm64": "rtk"
+      },
+      "repo": "rtk-ai/rtk",
+      "tag": "v1.1.0"
+    }
+  },
+  "gates": {
+    "harness-adjudicate": [
+      "provenance",
+      "final-gate"
+    ],
+    "harness-groom": [
+      "provenance",
+      "baseline-check",
+      "split-state",
+      "integrity",
+      "final-gate"
+    ],
+    "harness-integrate": [
+      "provenance",
+      "candidate",
+      "final-gate"
+    ],
+    "harness-recheck": [
+      "provenance",
+      "final-gate"
+    ],
+    "harness-selftest": [
+      "provenance",
+      "required-check",
+      "verdict-gate",
+      "final-gate"
+    ],
+    "harness-task": [
+      "provenance",
+      "verify",
+      "final-gate"
+    ]
+  },
+  "sessions": {
+    "harness-adjudicate": {
+      "propose": "fresh"
+    },
+    "harness-groom": {
+      "draft-r1": "fresh",
+      "grill-structure-r1": "fresh",
+      "grill-risk-r1": "fresh",
+      "synthesize-r1": "fresh",
+      "draft-r2": {
+        "resume": "draft-r1"
+      },
+      "grill-structure-r2": {
+        "resume": "grill-structure-r1"
+      },
+      "grill-structure-fresh-r2": "fresh",
+      "grill-risk-r2": {
+        "resume": "grill-risk-r1"
+      },
+      "grill-risk-fresh-r2": "fresh",
+      "synthesize-r2": {
+        "resume": "synthesize-r1"
+      },
+      "synthesize-fresh-r2": "fresh",
+      "draft-r3": {
+        "resume": "draft-r2"
+      },
+      "grill-structure-r3": {
+        "resume": "grill-structure-r2"
+      },
+      "grill-structure-fresh-r3": "fresh",
+      "grill-risk-r3": {
+        "resume": "grill-risk-r2"
+      },
+      "grill-risk-fresh-r3": "fresh",
+      "synthesize-r3": {
+        "resume": "synthesize-r2"
+      },
+      "synthesize-fresh-r3": "fresh"
+    },
+    "harness-integrate": {},
+    "harness-recheck": {
+      "review": "fresh"
+    },
+    "harness-selftest": {},
+    "harness-task": {
+      "review-r1": "fresh",
+      "fix-r1": {
+        "resume": "implement"
+      },
+      "review-r2": {
+        "resume": "review-r1"
+      },
+      "fix-r2": {
+        "resume": "implement"
+      },
+      "review-r3": {
+        "resume": "review-r2"
+      },
+      "fix-r3": {
+        "resume": "implement"
+      }
+    }
+  },
+  "sessionFallbacks": {},
+  "agents": [
+    "claude",
+    "codex",
+    "pi"
+  ],
+  "backlog": {
+    "scriptHash": "559a1d0f06433ab4f31a0e52ee994274db3feeeec8ea1e4e33f21dab8993be1f",
+    "rules": []
+  },
+  "improvement": {
+    "retrospective": "always",
+    "file_to": "project",
+    "suggestions": "keep"
+  },
+  "jev": true,
+  "estimate": {
+    "label": "estimate",
+    "source": "docs/costs.md",
+    "workflows": {
+      "harness-adjudicate": {
+        "runs": 414,
+        "seconds": 80,
+        "usd": null
+      },
+      "harness-task": {
+        "runs": 463,
+        "seconds": 2096,
+        "usd": null
+      },
+      "harness-groom": {
+        "runs": 494,
+        "seconds": 602,
+        "usd": null
+      },
+      "harness-selftest": {
+        "runs": 111,
+        "seconds": 420,
+        "usd": null
+      },
+      "harness-integrate": {
+        "runs": 89,
+        "seconds": 2,
+        "usd": null
+      },
+      "harness-recheck": {
+        "runs": 69,
+        "seconds": 316,
+        "usd": null
+      },
+      "hb-probe-1": {
+        "runs": 1,
+        "seconds": 0,
+        "usd": 0.04
+      },
+      "hb-probe-2": {
+        "runs": 1,
+        "seconds": 0,
+        "usd": 0.03
+      }
+    },
+    "classes": {
+      "S": {
+        "tasks": 134,
+        "seconds": 30960,
+        "usd": 6.41
+      },
+      "M": {
+        "tasks": 183,
+        "seconds": 114780,
+        "usd": 10.13
+      },
+      "L": {
+        "tasks": 126,
+        "seconds": 154980,
+        "usd": 15.58
+      },
+      "XL": {
+        "tasks": 38,
+        "seconds": 522600,
+        "usd": 21.35
+      }
+    }
+  },
+  "archon": {
+    "provider": "claude",
+    "model": "sonnet",
+    "effort": "xhigh",
+    "workflowSkills": [
+      "hb-engineering",
+      "ponytail",
+      "hb-testing"
+    ],
+    "workflowPlugins": [
+      "read-guard"
+    ],
+    "models": {
+      "harness-adjudicate": {
+        "propose": {
+          "provider": "claude",
+          "model": "opus",
+          "effort": "xhigh"
+        }
+      },
+      "harness-groom": {
+        "draft": {
+          "provider": "claude",
+          "model": "sonnet",
+          "effort": "xhigh"
+        },
+        "grill-structure": {
+          "provider": "claude",
+          "model": "opus",
+          "effort": "xhigh"
+        },
+        "grill-risk": {
+          "provider": "claude",
+          "model": "opus",
+          "effort": "xhigh"
+        },
+        "synthesize": {
+          "provider": "claude",
+          "model": "sonnet",
+          "effort": "xhigh"
+        }
+      },
+      "harness-integrate": {},
+      "harness-recheck": {
+        "review": {
+          "provider": "claude",
+          "model": "opus",
+          "effort": "xhigh"
+        }
+      },
+      "harness-selftest": {},
+      "harness-task": {
+        "implement": {
+          "provider": "claude",
+          "model": "sonnet",
+          "effort": "xhigh"
+        },
+        "review": {
+          "provider": "claude",
+          "model": "opus",
+          "effort": "xhigh"
+        },
+        "fix": {
+          "provider": "claude",
+          "model": "sonnet",
+          "effort": "xhigh"
+        }
+      }
+    },
+    "modelSource": "workflow-models.yaml",
+    "providers": [
+      "claude"
+    ]
+  }
+}

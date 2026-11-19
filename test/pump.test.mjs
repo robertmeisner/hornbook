@@ -18,7 +18,8 @@ const run = (id, workflow, task, status = 'running', minutesAgo = 10) => ({
 });
 
 // The facts and actions of one project, as plain values; every action taken is kept in `calls`.
-function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [], free, roles = {}, checks = {}, starts = {} } = {}) {
+// `running` is what hb's own run records list as running; null when they cannot be read.
+function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [], free, roles = {}, checks = {}, starts = {}, running = [] } = {}) {
   const calls = [], lines = [];
   let n = 0;
   const io = {
@@ -46,6 +47,7 @@ function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [],
     roles: (id) => roles[id] ?? { coordinator: ACTOR, po: 'human:po' },
     refining: () => refining.map((t) => (typeof t === 'string' ? { id: t, condition: null } : t)),
     brief: () => ({ claims: [], decisions: [], next: [], ...brief }),
+    running: () => running,
     max: () => 3,
   };
   const memo = { said: new Set(), tried: new Set() };
@@ -250,6 +252,113 @@ test('integration, review and acceptance are named from the brief and never star
     'NEEDS COORDINATOR: DH-63 is REVIEW: adjudicate: hb run harness-adjudicate --task DH-63 --subject code --as <coordinator>',
     'NEEDS COORDINATOR: DH-64 is VERIFY: verify: integrate into main and record verify',
   ]);
+});
+
+// A claim of the pump's actor with nothing run for an hour, and the brief's next entry that goes with it.
+const REVIEW_WANTED = 'review: no review covering the batch from 8dbb4cfc9cc9';
+const idleBrief = ({ id = 'DH-80', stage = 'IMPLEMENTING', action, claim = {} } = {}) => ({
+  claims: [{ task: id, actor: { id: ACTOR }, since: at(60), lastActivity: at(60), ...claim }],
+  next: [{ id, stage, action: action ?? (stage === 'IMPLEMENTING' ? `run: hb run harness-task --task ${id} --as ${ACTOR}` : REVIEW_WANTED) }],
+});
+const generic = (id, stage, action) => `NEEDS COORDINATOR: ${id} is ${stage}: ${action}`;
+
+test('a claim of the pump at IMPLEMENTING or at REVIEW for want of a review that sat idle gets its first build, with no NEEDS COORDINATOR line', async () => {
+  const one = idleBrief(), two = idleBrief({ id: 'DH-81', stage: 'REVIEW', claim: { since: at(120), lastActivity: at(16) } });
+  // DH-80 had a build before its claim, and DH-82's older runs of other workflows ended long ago: neither counts.
+  const p = fake({
+    runs: [run('old-build', 'task', 'DH-80', 'failed', 90), run('old-groom', 'groom', 'DH-80', 'completed', 300)],
+    recorded: { 'old-build': 'blocked', 'old-groom': 'passed' },
+    brief: { claims: [...one.claims, ...two.claims], next: [...one.next, ...two.next] },
+  });
+  assert.deepEqual(await p.cycle(3, 0), { builds: 2, grooms: 0 });
+  assert.deepEqual(p.calls, ['start harness-task DH-80', 'start harness-task DH-81']);
+  assert.deepEqual(p.lines, ['build of DH-80 started: run new-run-1', 'build of DH-81 started: run new-run-2']);
+  // The builds run now, so the next cycle starts nothing and says nothing.
+  await p.cycle(3, 0);
+  assert.equal(p.calls.length, 2);
+  assert.equal(p.lines.length, 2);
+});
+
+test('an idle claim is left to the coordinator, with today\'s line, unless every condition holds', async () => {
+  const IMPLEMENT = 'run: hb run harness-task --task DH-80 --as ' + ACTOR;
+  const cases = {
+    // The first of these has no live run to name; every other case keeps the generic line.
+    'a live run of the task': { runs: [run('live', 'groom', 'DH-80')], line: null },
+    'a claim less than 15 minutes old': { claim: { since: at(14), lastActivity: at(14) } },
+    'claim activity less than 15 minutes ago': { claim: { since: at(60), lastActivity: at(14) } },
+    'a claim time that cannot be read': { claim: { since: 'last tuesday', lastActivity: 'last tuesday' } },
+    'a claim with no time': { claim: { since: undefined, lastActivity: undefined } },
+    'a run of another workflow that started 14 minutes ago': { runs: [run('g', 'groom', 'DH-80', 'completed', 14)], recorded: { g: 'passed' } },
+    'a run that ended 14 minutes ago': { runs: [{ ...run('g', 'adjudicate', 'DH-80', 'completed', 100), ended: NOW - 14 * 60000 }], recorded: { g: 'passed' } },
+    'hb\'s run records listing the task': { running: ['DH-80'] },
+    'hb\'s run records not known': { running: null },
+    'a failed build since the claim': { runs: [run('b', 'task', 'DH-80', 'failed', 30)], recorded: { b: 'blocked' }, line: `NEEDS COORDINATOR: DH-80 is IMPLEMENTING and its last build b ended blocked: ${IMPLEMENT}` },
+    'a build that began with the claim': { runs: [run('b', 'task', 'DH-80', 'completed', 60)], recorded: { b: 'passed' }, line: `NEEDS COORDINATOR: DH-80 is IMPLEMENTING and its last build b ended passed: ${IMPLEMENT}` },
+    'a cancelled build since the claim': { runs: [run('b', 'task', 'DH-80', 'cancelled', 20)], line: `NEEDS COORDINATOR: DH-80 is IMPLEMENTING: ${IMPLEMENT}` },
+    'a paused task': { next: { action: 'paused: resume needs the PO, owner or a delegated human' } },
+    'a parent': { next: { action: 'parent: follow DH-81, DH-82' } },
+    'findings to adjudicate': { next: { stage: 'REVIEW', action: 'adjudicate: hb run harness-adjudicate --task DH-80 --subject code --as <coordinator>' } },
+    'a review by an implementer owed': { next: { stage: 'REVIEW', action: 'review: tasks/r.json: review by an implementer' } },
+    'a task at VERIFY': { next: { stage: 'VERIFY', action: 'verify: integrate into main and record verify' } },
+    'a REVIEW claim of another actor': { claim: { actor: { id: 'codex:w1' } }, next: { stage: 'REVIEW', action: REVIEW_WANTED } },
+    'a task whose coordinator and PO are others': { roles: { 'DH-80': { coordinator: 'codex:other', po: 'human:po' } } },
+  };
+  for (const [name, c] of Object.entries(cases)) {
+    const base = idleBrief();
+    const next = [{ ...base.next[0], ...c.next }];
+    const p = fake({ runs: c.runs, recorded: c.recorded, running: c.running, roles: c.roles, brief: { claims: [{ ...base.claims[0], ...c.claim }], next } });
+    await p.cycle(3, 0);
+    assert.deepEqual(p.calls.filter((x) => x.startsWith('start')), [], name);
+    const line = c.line === undefined ? generic('DH-80', next[0].stage, next[0].action) : c.line;
+    // Another actor's claim at IMPLEMENTING is not named either; the roles case adds the line that says why.
+    const named = p.needs().filter((l) => !l.includes('has coordinator'));
+    assert.deepEqual(named, c.claim?.actor && next[0].stage === 'IMPLEMENTING' || line === null ? [] : [line], name);
+  }
+  // The same fixture with nothing in the way starts the build, so each case above is what stopped it.
+  const p = fake({ brief: idleBrief() });
+  await p.cycle(3, 0);
+  assert.deepEqual(p.calls, ['start harness-task DH-80']);
+  // A throw from the run records counts as not known.
+  const q = fake({ brief: idleBrief() });
+  q.io.running = () => { throw new Error('runs.jsonl is locked'); };
+  await q.cycle(3, 0);
+  assert.deepEqual(q.calls, []);
+  assert.deepEqual(q.needs(), [generic('DH-80', 'IMPLEMENTING', `run: hb run harness-task --task DH-80 --as ${ACTOR}`)]);
+});
+
+test('an idle claim is started once per pump, within the build limit, and a start that fails is named once', async () => {
+  // Once: the first build ended, and the claim looks idle again, but this pump has tried the task.
+  const runs = [];
+  const p = fake({ runs, brief: idleBrief() });
+  await p.cycle(3, 0);
+  runs.splice(0);
+  await p.cycle(3, 0);
+  assert.deepEqual(p.calls, ['start harness-task DH-80']);
+  assert.deepEqual(p.lines, ['build of DH-80 started: run new-run-1', generic('DH-80', 'IMPLEMENTING', `run: hb run harness-task --task DH-80 --as ${ACTOR}`)]);
+
+  // The limit: full places start nothing and keep the line; the first start counts, so the second task waits, and so
+  // does a READY task step (c) would claim.
+  const a = idleBrief(), b = idleBrief({ id: 'DH-81' });
+  const full = fake({ runs: [run('b1', 'task', 'DH-1'), run('b2', 'task', 'DH-2')], brief: { claims: [...a.claims, ...b.claims], next: [...a.next, ...b.next] }, ready: ['DH-10'] });
+  await full.cycle(2, 0);
+  assert.deepEqual(full.calls, []);
+  assert.equal(full.needs().length, 2);
+  // The same pump, with one place free, starts one of them and nothing else.
+  const room = fake({ runs: [run('b1', 'task', 'DH-1')], brief: { claims: [...a.claims, ...b.claims], next: [...a.next, ...b.next] }, ready: ['DH-10'] });
+  assert.deepEqual(await room.cycle(2, 0), { builds: 2, grooms: 0 });
+  assert.deepEqual(room.calls, ['start harness-task DH-80']);
+  assert.deepEqual(room.needs(), [generic('DH-81', 'IMPLEMENTING', `run: hb run harness-task --task DH-81 --as ${ACTOR}`)]);
+  // Once the places had been full, the key was not spent: a later cycle with room starts the task.
+  full.io.runs = () => [];
+  await full.cycle(2, 0);
+  assert.deepEqual(full.calls, ['start harness-task DH-80', 'start harness-task DH-81']);
+
+  // A failed start is named once with its reason, and the task keeps its line.
+  const failed = fake({ brief: idleBrief(), starts: { 'harness-task DH-80': { error: 'Archon exited before naming a run' } } });
+  await failed.cycle(3, 0);
+  await failed.cycle(3, 0);
+  assert.deepEqual(failed.calls, ['start harness-task DH-80']);
+  assert.deepEqual(failed.needs(), ['NEEDS COORDINATOR: the build of DH-80 did not start: Archon exited before naming a run', generic('DH-80', 'IMPLEMENTING', `run: hb run harness-task --task DH-80 --as ${ACTOR}`)]);
 });
 
 test('when the runs cannot be counted, the cycle starts nothing and says so', async () => {

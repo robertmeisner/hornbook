@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
+import { runningTasks } from '../components/backlog/lib/groom.mjs';
 import { ACTIVE, archonJson, gone, taskScript } from './archon.mjs';
 import { run } from './util.mjs';
 import { statePath } from './names.mjs';
@@ -24,6 +25,8 @@ const RECORDED = ['harness-task', 'harness-groom', 'harness-adjudicate', 'harnes
 // shortcut: a run that ended more than a day ago is left to the coordinator, so the first pump in an old project does
 // not record its whole history; make it an option when a project needs another window.
 const RECENT_MS = 24 * 60 * 60 * 1000;
+// A claim with no run, launch or record for this long is idle: the pump starts its build.
+const IDLE_MS = 15 * 60000;
 const GROOMS = 2;
 const CYCLES = 360;
 
@@ -75,6 +78,7 @@ export function projectRuns(runs, project, { isGone = gone, host = os.hostname()
 //   propose(n) -> { ids, free }: up to n READY tasks hb task next would claim, and the ledger's free places
 //   claim(id) -> claims the task for the actor    roles(id) -> { coordinator, po } of the task
 //   refining() -> [{ id, condition }] in the ledger's order    brief() -> the ledger's brief
+//   running() -> the tasks hb's own run records list as running, or null when those records are not known
 // memo lasts for the life of one pump, so a line is said once and a failed start is not repeated every cycle.
 export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said: new Set(), tried: new Set() }, now = Date.now() }) {
   const need = (key, text) => { if (!memo.said.has(key)) { memo.said.add(key); say(`NEEDS COORDINATOR: ${text}`); } };
@@ -131,16 +135,33 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
   // The decisions only a coordinator may take, from the ledger's own brief, read after the recording above.
   const brief = io.brief();
   const holders = new Map((brief.claims ?? []).map((c) => [c.task, c.actor?.id ?? null]));
+  const claims = new Map((brief.claims ?? []).map((c) => [c.task, c]));
   const waits = new Set();
   for (const d of brief.decisions ?? []) {
     if (d.kind !== 'acceptance') waits.add(d.task);
     need(`${d.kind}:${d.task}`, d.kind === 'po-approval' ? `approve READY for ${d.task}: hb task ready ${d.task} --channel "<approval>" --as <po>`
       : d.kind === 'acceptance' ? `${d.task} waits for acceptance: ${d.text}` : `${d.task} has an open question for the owner: ${d.text}`);
   }
+  // The pump's own claim that waits for a build and has been quiet for IDLE_MS: at IMPLEMENTING, or at REVIEW for want of
+  // a review of its committed work, with no live run, no run or claim activity in that time, no build run since the
+  // claim, and hb's own run records read afresh and not listing it. Unreadable times or records are not idle.
+  const quiet = (ms) => now - ms >= IDLE_MS;
+  const idle = (n) => {
+    const claim = claims.get(n.id), since = Date.parse(claim?.since);
+    if (claim?.actor?.id !== actor || !quiet(since) || !quiet(Date.parse(claim.lastActivity ?? claim.since))) return false;
+    if (!(n.stage === 'IMPLEMENTING' ? n.action?.startsWith('run:') : n.stage === 'REVIEW' && n.action?.startsWith('review: no review covering the batch'))) return false;
+    if (runs.some((r) => r.task === n.id && (!quiet(r.started) || !quiet(r.ended) || (r.workflow === 'harness-task' && r.started >= since)))) return false;
+    let listed = null;
+    try { listed = io.running(); } catch { /* the records are not known */ }
+    return Array.isArray(listed) && !listed.includes(n.id);
+  };
   for (const n of brief.next ?? []) {
     if (!['IMPLEMENTING', 'REVIEW', 'VERIFY'].includes(n.stage) || busy(n.id)) continue;
     // Another actor's claimed work is that actor's to run.
     if (n.stage === 'IMPLEMENTING' && holders.has(n.id) && holders.get(n.id) !== actor) continue;
+    // An idle claim gets its first build, once per pump and within the build limit; a started build is a live run that
+    // step (c) and the grooms count, and a task not started keeps the line below.
+    if (idle(n) && mine(n.id, 'its build') && live('harness-task').length < builds && once(`idle:${n.id}`) && await started('build', 'harness-task', n.id)) continue;
     const build = n.stage === 'IMPLEMENTING' ? last('harness-task', n.id) : null;
     need(`${n.stage}:${n.id}:${build?.id ?? ''}`, `${n.id} is ${n.stage}${build ? ` and its last build ${build.id.slice(0, 8)} ended ${recorded.get(build.id) ?? build.status}` : ''}: ${n.action}`);
   }
@@ -305,6 +326,7 @@ function projectIo(project, actor) {
     // The brief is the cycle's first read of the ledger and fetches it; the list then reads the same snapshot.
     brief: () => taskScript(project, ['brief', '--json']),
     refining: () => taskScript(project, ['list', '--status', 'REFINING', '--no-fetch', '--json']).tasks,
+    running: () => runningTasks(project)?.running ?? null,
     max: () => taskScript(project, ['next', '--parallel', '1', '--json']).max,
   };
 }

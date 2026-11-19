@@ -371,8 +371,8 @@ test('AC4: README and guide point to the usable scratch board route', () => {
   assert.doesNotMatch(section, /rm\s+-rf|taskkill|scratch=<|mkdir -p "\$scratch\/backlog"/i, 'guide must not duplicate unsafe shell steps');
   const sourceLink = section.match(/\[board reference\]\(([^)]+)\)/)?.[1];
   assert.ok(sourceLink, 'source guide links the canonical board reference');
-  assert.equal(path.resolve(repo, 'docs', sourceLink), path.resolve(repo, BOARD));
-  assert.ok(existsSync(path.resolve(repo, 'docs', sourceLink)));
+  assert.equal(path.resolve(repo, 'docs/guide', sourceLink), path.resolve(repo, BOARD));
+  assert.ok(existsSync(path.resolve(repo, 'docs/guide', sourceLink)));
   assert.ok(section.includes('.agents/skills/hb-delivery/board.md'));
   assert.ok(section.includes('.claude/skills/hb-delivery/skills/hb-delivery/board.md'));
 });

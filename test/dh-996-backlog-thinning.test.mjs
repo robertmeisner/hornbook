@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { guideText } from './guide-text.mjs';
 
 // DH-996: backlog thinning is part of every agent's work. The rule is shipped text (policy, the hb-coordinator and hb-delivery
 // skills, one paragraph of the harness-groom draft prompt), so these checks read the source files with fs, no build, and
@@ -123,7 +124,7 @@ test('the shipped text and the new draft paragraph carry no task id', () => {
 });
 
 test('the guide, the readme reference and the workflows page say the same at each hit', () => {
-  const guide = read('docs/guide.md');
+  const guide = guideText().replace(/\r\n/g, '\n'); // the guide is an index plus topic files (DH-992)
   const duties = guide.split("### The coordinator's duties")[1].split('\n### ')[0];
   present(duties, ['thinned after each batch', 'tasks that only share a file put in order', 'work that waits on an owner decision paused'], "the guide's coordinator duties");
   assert.doesNotMatch(duties, /`hb /, 'the duties name no command');

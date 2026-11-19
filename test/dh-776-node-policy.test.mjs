@@ -9,7 +9,7 @@ import test, { after, before } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { NODE_CORE_MARK, buildRelease, inlinePolicyCore, nodeCore, policyCore } from '../src/build.mjs';
 import { parseNodes } from '../src/models.mjs';
-import { CODEX_SYSTEM_PROMPT_OBSERVED, ruleContexts } from '../src/rule-contexts.mjs';
+import { CODEX_SYSTEM_PROMPT_READ, ruleContexts } from '../src/rule-contexts.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -18,6 +18,8 @@ const tmp = fs.mkdtempSync(path.join(TEST_TMP, 'dh776-'));
 process.env.HB_HOME = path.join(tmp, 'home');
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
+// An Archon version whose Codex provider was read to prepend systemPrompt, so the Codex-step policy cell is decided by the nodes.
+const [READ] = Object.entries(CODEX_SYSTEM_PROMPT_READ).find(([, result]) => result === 'prepends');
 const SKILLS = ['ponytail', 'hb-engineering', 'hb-testing'];
 // hb-engineering and hb-testing are the real skills of this repository. Ponytail is a git source that tests cannot reach offline, so
 // its stand-in has the size of the real body: 3,027 characters in 29 lines (ponytail 5.3.3 as release hornbook-0.12.162 inlines it).
@@ -150,7 +152,7 @@ for (const provider of ['claude', 'codex']) {
   // RC4 of the review: hb doctor read a prompt that names `.shared/policy.md` as holding the policy, which these prompts no longer do.
   test(`doctor (${provider}): the policy step cell counts the node core, so every AI node of the built workflows has the policy`, () => {
     const { workflows } = builds[provider];
-    const policyStep = (yamls) => ruleContexts({ release: { agents: ['claude', 'codex'], skills: {}, tools: { archon: { version: CODEX_SYSTEM_PROMPT_OBSERVED } } }, workflows: yamls })
+    const policyStep = (yamls) => ruleContexts({ release: { agents: ['claude', 'codex'], skills: {}, tools: { archon: { version: READ } } }, workflows: yamls })
       .find((r) => r.rule === 'policy')[`${provider}Step`];
     const total = Object.values(workflows).reduce((sum, yaml) => sum + aiNodes(yaml).length, 0);
     const cell = policyStep(workflows);

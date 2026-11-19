@@ -24,12 +24,43 @@ const escape = (text) => String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;'
 const ICONS = {
   console: '<svg class="icon console" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="m4.7 6.2 1.9 1.9-1.9 1.9M8.9 10h2.4"/></svg>',
   board: '<svg class="icon board" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="M5.9 2.75v10.5M10.1 2.75v10.5"/></svg>',
+  help: '<svg class="icon help" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.25"/><path d="M6.2 6.2a1.8 1.8 0 1 1 2.7 1.6c-.6.35-.9.7-.9 1.35"/><path d="M8 11.9v.01"/></svg>',
 };
 const BRAND = '<span class="brand"><svg class="brand-mark" viewBox="0 0 16 16" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4.1C6.9 3.1 5.3 2.8 3.1 3v9c2.2-.2 3.8.1 4.9 1 1.1-.9 2.7-1.2 4.9-1V3c-2.2-.2-3.8.1-4.9 1.1Z"/><path d="M8 4.1V13"/></svg>hb ui</span>';
 
+// DH-1018: what a person can do from a project checkout, each with one plain line.
+const HELP_COMMANDS = [
+  ['hb report', "the project's current state as one status panel"],
+  ['hb task list', 'the tasks on the ledger, with their stage and owner'],
+  ['hb task show &lt;id&gt;', 'one task in full: its text, notes, decisions and history'],
+  ['hb task decision list', 'the decisions recorded on the ledger'],
+  ['hb task decision show &lt;id&gt;', 'one recorded decision in full'],
+  ['hb doctor', 'checks this harness and project setup, and names what to fix'],
+];
+
+// The help pane is written into the page itself, and prints back the command that opened it: the plain form when this
+// page was started without --project, otherwise each named path in the order given.
+function helpPane(named) {
+  const command = ['hb ui', ...named.map((dir) => `--project ${dir}`)].join(' ');
+  const commands = HELP_COMMANDS.map(([name, line]) => `<dt><code>${name}</code></dt><dd>${line}</dd>`).join('');
+  return `<div class="help-inner">
+<h1>What this page is</h1>
+<p>This page opens one read-only view per named project: Archon's console first, then one Backlog.md board for each project. Nothing on it changes a project or its ledger.</p>
+<h2>Boards are snapshots</h2>
+<p>Each board is a read-only snapshot of that project's ledger, taken when the command started. A board does not follow later changes: stop the command and run it again to refresh it.</p>
+<h2>The command that opened this page</h2>
+<p>Press Ctrl+C to stop it, and run it again to refresh the boards:</p>
+<p><code>${escape(command)}</code></p>
+<h2>Commands for a project checkout</h2>
+<dl>${commands}</dl>
+</div>`;
+}
+
 function renderPage(tabs) {
   const buttons = tabs.map((t, i) => `<button type="button" class="${i ? 'tab' : 'tab on'}" data-tab="${i}">${ICONS[t.kind]}${escape(t.label)}</button>`).join('');
-  const panes = tabs.map((t, i) => `<iframe class="${i ? 'pane' : 'pane on'}" data-pane="${i}" title="${escape(t.label)}" src="${escape(t.url)}"></iframe>`).join('');
+  const panes = tabs.map((t, i) => (t.html
+    ? `<div class="${i ? 'pane' : 'pane on'} help" data-pane="${i}">${t.html}</div>`
+    : `<iframe class="${i ? 'pane' : 'pane on'}" data-pane="${i}" title="${escape(t.label)}" src="${escape(t.url)}"></iframe>`)).join('');
   return `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -48,6 +79,16 @@ nav{display:flex;align-items:center;gap:4px;height:46px;box-sizing:border-box;pa
 .icon{flex:none}
 .pane{display:none;width:100%;height:calc(100vh - 46px);border:0}
 .pane.on{display:block}
+/* DH-1018: the Help pane is a div, so it scrolls inside itself and the page keeps no body scrollbar. */
+.pane.help{overflow:auto}
+.help-inner{max-width:720px;margin:0 auto;padding:28px 24px 48px;line-height:1.55;color:#aab3c0}
+.help h1{margin:0 0 6px;font-size:20px;color:#f2f5f9}
+.help h2{margin:26px 0 6px;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:#8ab4ff}
+.help p{margin:0 0 8px;color:#c3cad5}
+.help code{background:#20242c;border:1px solid #2c323c;border-radius:6px;padding:2px 6px;color:#f2f5f9;font:13px ui-monospace,SFMono-Regular,Menlo,monospace}
+.help dl{margin:0}
+.help dt{margin:12px 0 1px}
+.help dd{margin:0}
 </style></head>
 <body>
 <nav>${BRAND}${buttons}</nav>
@@ -266,6 +307,7 @@ export async function openUi(named = [], options = {}) {
     html = renderPage([
       { kind: 'console', label: 'Archon', url: consoleUrl },
       ...boards.map((board) => ({ kind: 'board', label: `${board.project.name} (${board.project.release})`, url: `http://127.0.0.1:${board.port}/` })),
+      { kind: 'help', label: 'Help', html: helpPane(named) },
     ]);
     // A start that fails (a missing npx, a refused spawn) is heard at once, so it is reported rather than thrown.
     const track = (server) => {

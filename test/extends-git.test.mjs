@@ -12,7 +12,7 @@ import { loadManifest, parseGitRef } from '../src/manifest.mjs';
 import { lockFingerprint } from '../src/resolve.mjs';
 import { install, verify } from '../src/project.mjs';
 import { upgrade } from '../src/upgrade.mjs';
-import { readJson, writeFile, writeJson } from '../src/util.mjs';
+import { readJson, storeDir, writeFile, writeJson } from '../src/util.mjs';
 import { statePath } from '../src/names.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -32,7 +32,7 @@ let profiles;
 
 // The store is shared by the file: cache entries are keyed by commit, so one store serves every test.
 // Tests that need an empty cache delete cacheRoot() themselves.
-const cacheRoot = () => path.join(process.env.HB_HOME, '.dev-harness', 'cache', 'git');
+const cacheRoot = () => path.join(storeDir(), 'cache', 'git');
 const bareOf = (name) => path.join(TEST_TMP, `${name}.git`);
 
 // One git fast-import stream writes a whole history in one process, which keeps fixtures cheap on Windows.

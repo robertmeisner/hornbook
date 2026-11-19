@@ -18,7 +18,7 @@ const run = (id, workflow, task, status = 'running', minutesAgo = 10) => ({
 });
 
 // The facts and actions of one project, as plain values; every action taken is kept in `calls`.
-function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [], free, roles = {}, checks = {}, starts = {} } = {}) {
+function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [], free, roles = {}, checks = {}, starts = {}, refreshes = {} } = {}) {
   const calls = [], lines = [];
   let n = 0;
   const io = {
@@ -33,7 +33,9 @@ function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [],
     },
     start(workflow, task) {
       calls.push(`start ${workflow} ${task}`);
-      const out = starts[`${workflow} ${task}`] ?? { run: `new-run-${++n}` };
+      // An array answers the starts of that task in turn; the last answer stays.
+      const given = starts[`${workflow} ${task}`];
+      const out = (Array.isArray(given) ? given.length > 1 ? given.shift() : given[0] : given) ?? { run: `new-run-${++n}` };
       if (out.run) runs.push(run(out.run, workflow.replace('harness-', ''), task));
       return out;
     },
@@ -42,6 +44,12 @@ function fake({ runs = [], recorded = {}, refining = [], brief = {}, ready = [],
     claim(id) {
       calls.push(`claim ${id}`);
       ready.splice(ready.indexOf(id), 1);
+    },
+    refresh(id) {
+      calls.push(`refresh ${id}`);
+      const out = refreshes[id] ?? { outcome: 'no-op' };
+      if (out instanceof Error) throw out;
+      return out;
     },
     roles: (id) => roles[id] ?? { coordinator: ACTOR, po: 'human:po' },
     refining: () => refining.map((t) => (typeof t === 'string' ? { id: t, condition: null } : t)),
@@ -141,9 +149,66 @@ test('a build that does not start keeps its claim and stops further claims for t
   const p = fake({ ready: ['DH-10', 'DH-11'], starts: { 'harness-task DH-10': { error: 'Archon exited before naming a run' } } });
   await p.cycle(3, 0);
   await p.cycle(3, 0);
-  assert.deepEqual(p.calls, ['claim DH-10', 'start harness-task DH-10']);
+  assert.deepEqual(p.calls, ['claim DH-10', 'start harness-task DH-10', 'refresh DH-10']);
   assert.match(p.needs()[0], /the build of DH-10 did not start: Archon exited before naming a run/);
   assert.match(p.needs()[1], /DH-10 stays claimed by claude:coordinator without a build, and this pump claims no further task/);
+  assert.equal(p.needs().length, 2);
+});
+
+const REFUSED = { error: 'the branch names an older harness release' };
+
+test('a build that does not start is started again once its branch is refreshed, and the next READY task is claimed', async () => {
+  const p = fake({
+    ready: ['DH-10', 'DH-11'],
+    starts: { 'harness-task DH-10': [REFUSED, { run: 'run-10' }] },
+    refreshes: { 'DH-10': { outcome: 'pushed', release: { from: '0.12.187', to: '0.12.188' } } },
+  });
+  assert.deepEqual(await p.cycle(3, 0), { builds: 2, grooms: 0 });
+  assert.deepEqual(p.calls, ['claim DH-10', 'start harness-task DH-10', 'refresh DH-10', 'start harness-task DH-10', 'claim DH-11', 'start harness-task DH-11']);
+  assert.deepEqual(p.lines, [
+    'DH-10 refreshed from harness 0.12.187 to 0.12.188 and pushed; starting its build again',
+    'build of DH-10 started: run run-10', 'build of DH-11 started: run new-run-1',
+  ]);
+  assert.deepEqual(p.needs(), []);
+});
+
+test('a build that still does not start after its refresh keeps today\'s stop, and is not refreshed again', async () => {
+  const p = fake({ ready: ['DH-10', 'DH-11'], starts: { 'harness-task DH-10': REFUSED }, refreshes: { 'DH-10': { outcome: 'pushed', release: { from: 'a', to: 'b' } } } });
+  await p.cycle(3, 0);
+  assert.deepEqual(p.calls, ['claim DH-10', 'start harness-task DH-10', 'refresh DH-10', 'start harness-task DH-10']);
+  assert.match(p.needs()[0], /the build of DH-10 did not start: the branch names an older/);
+  assert.match(p.needs()[1], /DH-10 stays claimed by claude:coordinator without a build, and this pump claims no further task/);
+});
+
+test('a refresh that stops for any reason but a merge conflict keeps today\'s stop', async () => {
+  const p = fake({ ready: ['DH-10', 'DH-11'], starts: { 'harness-task DH-10': REFUSED }, refreshes: { 'DH-10': new Error('task refresh: task: origin/main names harness none, so merging it would not bring the branch up to date') } });
+  await p.cycle(3, 0);
+  assert.deepEqual(p.calls, ['claim DH-10', 'start harness-task DH-10', 'refresh DH-10']);
+  assert.match(p.needs()[1], /DH-10 stays claimed by claude:coordinator without a build, and this pump claims no further task/);
+});
+
+test('a refresh that stops on a merge conflict names that task once and the next READY task is claimed and started', async () => {
+  const p = fake({
+    ready: ['DH-10', 'DH-11'],
+    starts: { 'harness-task DH-10': REFUSED },
+    refreshes: { 'DH-10': new Error('task refresh: task: merging origin/main into hb/task/DH-10 conflicts in a.txt; nothing was pushed and hb/task/DH-10 is unchanged. Resolve it by hand:\ngit fetch origin') },
+  });
+  assert.deepEqual(await p.cycle(3, 0), { builds: 1, grooms: 0 });
+  assert.deepEqual(p.calls, ['claim DH-10', 'start harness-task DH-10', 'refresh DH-10', 'claim DH-11', 'start harness-task DH-11']);
+  assert.equal(p.needs().length, 1, p.lines.join('\n'));
+  assert.match(p.needs()[0], /DH-10 stays claimed by claude:coordinator without a build.*merging origin\/main into hb\/task\/DH-10 conflicts in a\.txt; hb task refresh DH-10/);
+  assert.ok(p.lines.includes('build of DH-11 started: run new-run-1'), p.lines.join('\n'));
+  // The conflict is said once, and the claimed task is not tried again.
+  await p.cycle(3, 0);
+  assert.equal(p.needs().length, 1);
+  assert.equal(p.calls.filter((c) => c === 'refresh DH-10').length, 1);
+});
+
+test('a build that does not start while a run of its task is live is not refreshed', async () => {
+  const p = fake({ runs: [run('b1', 'task', 'DH-10')], ready: ['DH-10'], starts: { 'harness-task DH-10': REFUSED } });
+  await p.cycle(3, 0);
+  assert.deepEqual(p.calls, ['claim DH-10', 'start harness-task DH-10']);
+  assert.match(p.needs()[0], /the build of DH-10 did not start: the branch names an older/);
 });
 
 test('grooms never pass their limit: the grooms that run are counted first', async () => {

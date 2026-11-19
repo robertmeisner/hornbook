@@ -100,6 +100,15 @@ test('lesson --task appends one dated line to the notes and keeps version and st
   assert.equal(idea.sections.description, 'Claims go stale after a release');
 });
 
+test('lesson and improvement without a task give the new idea the ledger\'s role defaults, as new does', () => {
+  const { project } = base();
+  const defaults = ['human:ann', 'human:ann', 'claude:c', 'pool:agents'];
+  task(project, ['role-default', 'po=human:ann', 'owner=human:ann', 'coordinator=claude:c', 'implementer=pool:agents'], { as: 'human:ann' });
+  const roles = (id) => { const { meta } = read(project, ['show', id]); return [meta.po, meta.owner, meta.coordinator, meta.implementer]; };
+  assert.deepEqual(roles(task(project, ['lesson', 'Claims go stale after a release', '--json'], { as: 'claude:coord' }).id), defaults);
+  assert.deepEqual(roles(improvement(project, { cause: 'c-roles', judge: false }).task), defaults);
+});
+
 test('the open list leaves out a superseded task, so Jev is never offered it as the task an idea belongs to', () => {
   const { project } = base(true);
   const keep = path.join(tmp(), 'request.json');

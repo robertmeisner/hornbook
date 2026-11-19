@@ -8,6 +8,12 @@ Archon runs the individual workflow steps; Hornbook supplies the project-specifi
 
 ![Builder produces a release containing workflows that use a backlog](docs/assets/readme-architecture.svg)
 
+## User store
+
+The user store holds shared tools, caches and records, separate from a project’s `.hornbook/` (or legacy `.harness/`) state. Its parent is `HB_HOME` when set, otherwise the OS home. If `.hornbook` exists it is selected, including when both names exist; if only `.dev-harness` exists it is reused, and if neither exists `.hornbook` is selected. Selection never copies, moves or deletes either store; an unusable selected path is not replaced by the other store. Writes and record deletion refuse when the selected or prospectively selected store overlaps project state, including through links. Read-only global commands (`hb version`, `hb projects`, `hb suggestions`, plain help) do not refuse in a home folder that holds no hb project (a settings file or state contents), even when that folder is a Git repository; the session hook's removal of its own orientation mark refuses there only when the folder holds project state. Record deletion checks the store's links by their targets, without following them, and refuses when it cannot read a store folder or resolve a link. Do not create `.hornbook` beside an old store while older-release runs are in flight: older releases use the old store, so locks in different stores are not shared and hosts in the unselected store are not found.
+
+See [the guide](docs/guide.md#user-store).
+
 ## Requirements
 
 - Node.js 22 or newer and Git; use Git Bash on Windows. Supported platforms: `win32-x64` (Windows) and `linux-x64` (Linux), tested, and `darwin-arm64` (macOS), unverified. See the [support matrix](docs/capabilities.md#supported-platforms).

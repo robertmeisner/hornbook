@@ -4,15 +4,14 @@
 // apply, and Archon's new entries go to the harness. hb never writes the person's files; it only reads them.
 // Each personal configuration has a harness file of its own, so runs with different settings never change each other's.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { run, sha256 } from './util.mjs';
+import { run, sha256, storeDir } from './util.mjs';
 
 const WIN = process.platform === 'win32';
 const LOCK_MS = 10000;
 const PAUSE_MS = 50;
 const slash = (p) => (WIN ? p.replaceAll('\\', '/') : p);
-const storeGit = (env) => path.join(env.HB_HOME ?? os.homedir(), '.dev-harness', 'git');
+const storeGit = (env) => path.join(storeDir(env), 'git');
 const INCLUDE = /^\s*\[include\]\s*$/i;
 const HEADER = /^\s*\[/;
 const WORKTREE = /\/workspaces\/[^/]+\/[^/]+\/worktrees\//;

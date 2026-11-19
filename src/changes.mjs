@@ -5,7 +5,7 @@ import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { builderIdentity, compareHb, hbId, unknownWhy } from './identity.mjs';
 import { readActive } from './project.mjs';
-import { git, readJson, sha256, userHome, writeJsonAtomic } from './util.mjs';
+import { git, readJson, sha256, storeDir, writeJsonAtomic } from './util.mjs';
 import { lockPath, showState, STATE_DIRS, statePath, stateRel } from './names.mjs';
 
 export { compareHb, compareVersions, hbId } from './identity.mjs';
@@ -340,7 +340,7 @@ export function partsOf(project, { me = thisHb(), drift = [] } = {}) {
 
 // One file under the hb home lists every project an hb command ran in: its path, its repository identity (the origin
 // URL, else the git folder), the hb that last ran there, its active release and when. Machine-local, never committed.
-export const projectsFile = (env = process.env) => path.join(userHome(env), '.dev-harness', 'projects.json');
+export const projectsFile = (env = process.env) => path.join(storeDir(env), 'projects.json');
 
 function identityOf(project) {
   const dir = commonDir(project);

@@ -9,13 +9,13 @@ import { setup, git, makeReady, task, advance } from './backlog-helpers.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { install } from '../src/project.mjs';
 import { runWorkflow } from '../src/archon.mjs';
-import { readJson, writeJson } from '../src/util.mjs';
+import { readJson, storeDir, writeJson } from '../src/util.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const local = (name) => path.join(root, 'components', name);
 const pin = readJson(path.join(root, 'harness.lock.json')).components.archon;
 const platform = `${process.platform}-${process.arch}`;
-const binary = path.join(process.env.HB_TEST_REAL_HOME, '.dev-harness/tools/archon', pin.version, pin.assets[platform].name);
+const binary = path.join(storeDir({ HB_HOME: process.env.HB_TEST_REAL_HOME }), 'tools/archon', pin.version, pin.assets[platform].name);
 const home = path.join(TEST_TMP, 'tools');
 const tool = path.join(home, '.dev-harness/tools/archon', pin.version, pin.assets[platform].name);
 fs.mkdirSync(path.dirname(tool), { recursive: true });

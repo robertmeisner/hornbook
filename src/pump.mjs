@@ -78,6 +78,7 @@ export function projectRuns(runs, project, { isGone = gone, host = os.hostname()
 //   check(runId) -> the summary of hb run --check    start(workflow, task) -> { run } | { noWork } | { error }
 //   propose(n) -> { ids, free }: up to n READY tasks hb task next would claim, and the ledger's free places
 //   claim(id) -> claims the task for the actor    roles(id) -> { coordinator, po } of the task
+//   refresh(id) -> the reply of hb task refresh: { outcome, release: { from, to } }, or throws its refusal
 //   refining() -> [{ id, condition, priority, regrill }] in the ledger's order (priority and regrill are missing from the
 //   rows of an older task script)    brief() -> the ledger's brief
 // memo lasts for the life of one pump, so a line is said once and a failed start is not repeated every cycle.
@@ -126,15 +127,38 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
   const busy = (task) => runs.some((r) => r.live && r.task === task);
   // A cancelled run produced nothing, so it does not count as a task's last groom or adjudication.
   const last = (workflow, task) => runs.filter((r) => r.workflow === workflow && r.task === task && r.status !== 'cancelled').sort((a, b) => b.started - a.started)[0] ?? null;
-  const started = async (what, workflow, task) => {
-    const s = await io.start(workflow, task);
+  const conflicts = new Set();
+  // A start that fails is tried once more when retry() says so; the other results are final.
+  const started = async (what, workflow, task, retry) => {
+    let s = await io.start(workflow, task);
+    if (!s?.run && !s?.noWork && retry && await retry()) s = await io.start(workflow, task);
     if (s?.run) {
       say(`${what} of ${task} started: run ${s.run}`);
       runs.push({ id: s.run, workflow, task, status: 'running', live: true, stale: false, started: now, ended: now });
       return true;
     }
-    if (!s?.noWork) need(`start:${workflow}:${task}`, `the ${what} of ${task} did not start: ${String(s?.error ?? 'no reason given').slice(0, 300)}`);
+    if (!s?.noWork && !conflicts.has(task)) need(`start:${workflow}:${task}`, `the ${what} of ${task} did not start: ${String(s?.error ?? 'no reason given').slice(0, 300)}`);
     return false;
+  };
+  // A build usually fails to start because its branch still names an older release. hb task refresh merges origin's
+  // integration branch into such a branch and does nothing for any other, so it is asked once after a failed start,
+  // never while a run of the task is live (that run's own publish refuses a branch that moved). True when it pushed.
+  // A merge conflict concerns this task alone and is named once; every other refusal may concern every task, so the
+  // caller keeps its stop.
+  const refreshed = (task) => {
+    if (busy(task)) return false;
+    let r;
+    try { r = io.refresh(task); } catch (e) {
+      if (/conflicts in/.test(e.message)) {
+        conflicts.add(task);
+        const why = e.message.split('\n')[0].replace(/^(task [a-z]+: )+/, '').split(';')[0].slice(0, 300);
+        need(`conflict:${task}`, `${task} stays claimed by ${actor} without a build, and this pump goes on with the other READY tasks: ${why}; hb task refresh ${task} --as ${actor} prints the steps that resolve it by hand, then start the build with hb run harness-task --task ${task} --as ${actor}`);
+      }
+      return false;
+    }
+    if (r?.outcome !== 'pushed') return false;
+    say(`${task} refreshed from harness ${r.release?.from} to ${r.release?.to} and pushed; starting its build again`);
+    return true;
   };
 
   // The decisions only a coordinator may take, from the ledger's own brief, read after the recording above.
@@ -213,7 +237,8 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
     for (const id of proposed.ids) {
       if (!mine(id, 'its build')) continue;
       try { io.claim(id); } catch (e) { need(`claim:${id}`, `${id} could not be claimed: ${e.message.slice(0, 300)}`); continue; }
-      if (await started('build', 'harness-task', id)) { nb++; continue; }
+      if (await started('build', 'harness-task', id, () => refreshed(id))) { nb++; continue; }
+      if (conflicts.has(id)) continue;
       // The task stays claimed. A start that fails may fail for every task, so this pump claims no further task.
       memo.tried.add('build-start-failed');
       need(`claimed:${id}`, `${id} stays claimed by ${actor} without a build, and this pump claims no further task; start the build with hb run harness-task --task ${id} --as ${actor}, then start the pump again`);
@@ -317,6 +342,7 @@ function projectIo(project, actor) {
       if (!r.ok || !out?.recorded?.receipt) throw new Error(String(out?.problems?.[0] ?? reason(r)));
       return out;
     },
+    refresh: (id) => taskScript(project, ['refresh', id, '--as', actor, '--json'], { timeout: 5 * 60000 }),
     ready: (id, version, channel) => taskScript(project, ['ready', id, '--channel', channel, '--expect-version', version, '--as', actor, '--json']),
     // The brief is the cycle's first read of the ledger and fetches it; the list then reads the same snapshot.
     brief: () => taskScript(project, ['brief', '--json']),

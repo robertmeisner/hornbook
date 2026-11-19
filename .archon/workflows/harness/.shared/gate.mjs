@@ -7,7 +7,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { acquireHeavyCheck, CUSTODY_ENV, groupGone, identityGone, loadAverage, processIdentity } from './heavy-checks.mjs';
 import { DETACHED, STOP_SIGNALS, endTree, whenReady } from './process-tree.mjs';
-import { DIGEST_STATE, manifestName, stateName, statePath, stateRel } from './names.mjs';
+import { assertStoreSeparate, DIGEST_STATE, manifestName, stateName, statePath, stateRel } from './names.mjs';
 
 const SHARED = '.archon/workflows/harness/.shared';
 // Every process the gate starts hides its console window on Windows (DH-152); the caller's options pass through unchanged.
@@ -2826,6 +2826,12 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
 
 // A project holding both of its state folders is refused before any command writes (DH-804).
 try { stateName('.'); } catch (e) { die(e.message); }
+const home = process.env.HB_HOME ?? os.homedir();
+try { assertStoreSeparate('.', home); } catch (e) {
+  let notDirectory = false;
+  try { notDirectory = !fs.statSync(home).isDirectory(); } catch { /* unknown remains a refusal */ }
+  if (e.code !== 'ENOTDIR' || !notDirectory) die(e.message);
+}
 
 const [cmd, ...args] = process.argv.slice(2);
 if (cmd === 'check-supervisor') await superviseCheck(JSON.parse(args[0]));

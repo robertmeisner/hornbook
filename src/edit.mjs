@@ -1,11 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { agentAuth } from './doctor.mjs';
-import { manifestName, manifestPath, statePath } from './names.mjs';
+import { assertStoreSeparate, manifestName, manifestPath, statePath } from './names.mjs';
 import { readProjectManifest, writeProjectManifest } from './manifest.mjs';
 import { readActive, releasePath, workflowSkillRoute } from './project.mjs';
 import { builderTools, assertPlatform, hostPlatform, supportedPlatforms } from './tools.mjs';
-import { exists, git, readJson, run, storeDir, writeJson, sha256 } from './util.mjs';
+import { exists, git, readJson, run, storeDir, userHome, writeJson, sha256 } from './util.mjs';
 
 const MANAGER_COMMANDS = { npm: 'npm run', pnpm: 'pnpm', yarn: 'yarn', bun: 'bun run' };
 const LOCKFILE_MANAGERS = [
@@ -93,6 +93,7 @@ export function newProjectLimitsLine(dir) {
 }
 
 export function initProject(dir, { localRemote, platform = hostPlatform(), probe = agentAuth } = {}) {
+  assertStoreSeparate(dir, userHome());
   // Before the remote and the manifest: an unsupported machine is refused with nothing written.
   const tools = builderTools();
   assertPlatform(tools, platform);

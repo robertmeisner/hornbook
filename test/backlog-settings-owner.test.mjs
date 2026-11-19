@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { git, importCommits, ledgerTip, run, setup, task } from './backlog-helpers.mjs';
+import { guideText } from './guide-text.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const message = (remote) => git(remote, 'log', '-1', '--format=%B', 'refs/heads/hb/backlog');
@@ -102,11 +103,11 @@ test('the help, the guide, the README and the skills do not say a person alone c
   const files = ['docs/guide.md', 'docs/readme-reference.md', 'components/delivery/skills/hb-coordinator/SKILL.md', 'components/delivery/skills/hb-owner/SKILL.md',
     'components/delivery/skills/hb-batch/SKILL.md', 'components/delivery/skills/hb-delivery/SKILL.md', 'components/delivery/skills/hb-delivery/backlog.md'];
   const stale = /only a person may (change|set)|(only|alone) a person (changes|sets)|(\(|—|, )a person only\)?|only a person changes it|the person runs `hb task set|person runs hb task set/i;
-  for (const [name, text] of [['hb task help', helpText], ...files.map((f) => [f, fs.readFileSync(path.join(ROOT, f), 'utf8')])]) {
+  for (const [name, text] of [['hb task help', helpText], ...files.map((f) => [f, f === 'docs/guide.md' ? guideText() : fs.readFileSync(path.join(ROOT, f), 'utf8')])]) {
     assert.equal(text.match(stale)?.[0], undefined, name);
   }
   for (const f of ['docs/guide.md', 'docs/readme-reference.md', 'components/delivery/skills/hb-coordinator/SKILL.md', 'components/delivery/skills/hb-owner/SKILL.md']) {
-    assert.match(fs.readFileSync(path.join(ROOT, f), 'utf8'), /parallel\.additive/, `${f} says who may change the settings`);
+    assert.match(f === 'docs/guide.md' ? guideText() : fs.readFileSync(path.join(ROOT, f), 'utf8'), /parallel\.additive/, `${f} says who may change the settings`);
   }
   assert.match(helpText, /parallel\.exclusive.*REPLACES the defaults/s);
 });

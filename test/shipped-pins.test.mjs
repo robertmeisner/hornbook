@@ -10,6 +10,7 @@ import { checkShippedPins, loadManifest, validate } from '../src/manifest.mjs';
 import { resolveComponent } from '../src/resolve.mjs';
 import { upgrade } from '../src/upgrade.mjs';
 import { readJson, storeDir, writeFile, writeJson } from '../src/util.mjs';
+import { guideText } from './guide-text.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const SHIPPED = path.join(repoRoot, 'profiles/default/harness.json');
@@ -470,7 +471,7 @@ test('a commit pin keeps its commit under update, and an edit to another commit 
 
 test('the guide, the README and AGENTS.md describe exact pins, the upgrade order, and the task rule', () => {
   const doc = (f) => fs.readFileSync(path.join(repoRoot, f), 'utf8');
-  const guide = doc('docs/guide.md');
+  const guide = guideText();
   assert.match(guide, /^### Keeping the harness up to date$/m);
   assert.match(guide, /a full `commit`/);
   assert.match(guide, /40 lowercase hex characters/);

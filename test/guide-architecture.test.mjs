@@ -4,9 +4,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { guideText } from './guide-text.mjs';
 
 const root = path.join(import.meta.dirname, '..');
-const guide = fs.readFileSync(path.join(root, 'docs/guide.md'), 'utf8');
+const guide = guideText();
 const dirs = (rel) => fs.readdirSync(path.join(root, rel), { withFileTypes: true })
   .filter((d) => d.isDirectory() && !d.name.startsWith('.')).map((d) => d.name);
 const FENCE = /^```mermaid\r?\n([\s\S]*?)^```[ \t]*$/gm;

@@ -5,6 +5,7 @@ import test from 'node:test';
 import { buildRelease } from '../src/build.mjs';
 import { writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { guideText } from './guide-text.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
@@ -94,6 +95,6 @@ test('both shipped copies of hb-delivery describe which workflow does each job',
 });
 
 test('the guide explains the routing and the README links to it', () => {
-  assert.ok(read(path.join(repoRoot, 'docs/guide.md')).includes('### Which workflow for which job'));
+  assert.ok(guideText().includes('### Which workflow for which job'));
   assert.ok(read(path.join(repoRoot, 'README.md')).includes('docs/guide.md#which-workflow-for-which-job'));
 });

@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { guideText } from './guide-text.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n/g, '\n');
@@ -75,7 +76,7 @@ const REQUIRED = [
 ];
 for (const doc of DOCS) {
   test(`${doc} describes the start-commit rule, the claimed-task publish and the retry`, () => {
-    const text = read(doc).replace(/\s+/g, ' ');
+    const text = (doc === 'docs/guide.md' ? guideText() : read(doc)).replace(/\s+/g, ' ');
     for (const [what, phrase] of REQUIRED) assert.ok(text.includes(phrase), `${doc} covers ${what}: "${phrase}"`);
     assert.doesNotMatch(text, /since origin\/hb\/task/, `${doc} does not count since origin's task branch`);
     assert.doesNotMatch(text, /commits?[^.]{0,80}since origin/, `${doc} does not count commits since origin`);

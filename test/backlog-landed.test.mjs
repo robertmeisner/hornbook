@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { validateReceipt } from '../components/backlog/lib/state.mjs';
 import { advance, clone, git, importCommits, ledgerTip, makeReady, setup, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { guideText } from './guide-text.mjs';
 
 const COORD = 'claude:coord';
 const OWNER = 'human:robert';
@@ -198,7 +199,7 @@ describe('hb task landed', () => {
     assert.match(task(p.project, ['help']), /^ {2}landed <id>\.\.\. --on <branch>/m);
     const file = writeJsonFile(tmp(), 'l.json', { branch: 'main' });
     assert.match(task(p.project, ['record', 'DH-1', 'landing', '--file', file], { as: COORD, fail: true }), /landing has its own command: hb task landed/);
-    const guide = fs.readFileSync(path.join(import.meta.dirname, '../docs/guide.md'), 'utf8');
+    const guide = guideText();
     for (const text of ['hb task landed', 'squash or rebase', 'not at DONE', 'landings']) assert.ok(guide.includes(text), text);
   });
 

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseTask, renderTask, taskVersion } from '../components/backlog/lib/format.mjs';
+import { guideText } from './guide-text.mjs';
 
 const fixture = (f) => fs.readFileSync(path.join(import.meta.dirname, 'fixtures/backlogmd', f), 'utf8');
 
@@ -67,7 +68,7 @@ describe('documentation', () => {
 
   test('the guide names the current builder version and every hb command, and the README links the guide', () => {
     const { version } = JSON.parse(read('package.json'));
-    assert.deepEqual(docFailures({ hbSource: read('bin/hb.mjs'), version, guide: read('docs/guide.md'), readme: read('README.md') }), []);
+    assert.deepEqual(docFailures({ hbSource: read('bin/hb.mjs'), version, guide: guideText(), readme: read('README.md') }), []);
   });
 
   test('a fixture with every command documented passes', () => {

@@ -9,6 +9,7 @@ import { install, readLedger, uninstall } from '../src/project.mjs';
 import { statePath } from '../src/names.mjs';
 import { walk, writeFile, writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { guideText } from './guide-text.mjs';
 
 // A run of the workflow-run suite has it set; only the refusal case sets it, on purpose.
 delete process.env.HB_READONLY;
@@ -134,7 +135,7 @@ test('the command names the option, keeps the records and refuses --remove-recor
 
 test('uninstall documentation distinguishes kept records, record removal and workspace removal', () => {
   const help = spawnSync(process.execPath, [path.join(repoRoot, 'bin/hb.mjs'), 'uninstall', '--help'], { encoding: 'utf8', windowsHide: true }).stdout;
-  const guide = fs.readFileSync(path.join(repoRoot, 'docs/guide.md'), 'utf8');
+  const guide = guideText();
   const reference = fs.readFileSync(path.join(repoRoot, 'docs/readme-reference.md'), 'utf8');
   const readme = fs.readFileSync(path.join(repoRoot, 'README.md'), 'utf8');
   const removing = guide.slice(guide.indexOf('### Removing it'), guide.indexOf('## Making it yours'));

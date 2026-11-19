@@ -14,6 +14,7 @@ import {
   advance, clone, commitOnTaskBranch, git, ledgerTip, link, makeProject, makeReady, refine, run, setup, snapshot,
   task, taskPath, tmp, writeJsonFile,
 } from './backlog-helpers.mjs';
+import { guideText } from './guide-text.mjs';
 
 // The task script reads the ledger on every call unless told otherwise; every backlog read here says --no-fetch, and the
 // fetch tests need a fetch to happen when one is asked for.
@@ -718,7 +719,7 @@ describe('hb brief: the session start hook and the printed rules', () => {
     assert.match(session, /Act on it:/);
     assert.match(session, /A workflow node does not run it/);
     assert.match(fs.readFileSync(path.join(ROOT, 'AGENTS.md'), 'utf8'), /hb brief/);
-    assert.match(fs.readFileSync(path.join(ROOT, 'docs/guide.md'), 'utf8'), /### Seeing what is going on[\s\S]*hb brief/);
+    assert.match(guideText(), /### Seeing what is going on[\s\S]*hb brief/);
     assert.match(fs.readFileSync(path.join(ROOT, 'docs/readme-reference.md'), 'utf8'), /## Everyday commands[\s\S]*hb brief/);
     assert.match(fs.readFileSync(path.join(ROOT, 'bin/hb.mjs'), 'utf8'), /brief \[--json\]/);
   });

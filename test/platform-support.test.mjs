@@ -10,6 +10,7 @@ import { initProject } from '../src/edit.mjs';
 import { builderTools, hostPlatform, supportedPlatforms } from '../src/tools.mjs';
 import { exists, readJson, writeFile, writeJson } from '../src/util.mjs';
 import { statePath } from '../src/names.mjs';
+import { guideText } from './guide-text.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const CLI = path.join(root, 'bin/hb.mjs');
@@ -127,7 +128,7 @@ test('AC 4: doctor gives the platform step in a project without harness.json', (
 
 test('AC 5: the capabilities matrix, README and the guide tell one support story', () => {
   const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
-  const docs = { capabilities: read('docs/capabilities.md'), readme: read('README.md'), guide: read('docs/guide.md') };
+  const docs = { capabilities: read('docs/capabilities.md'), readme: read('README.md'), guide: guideText() };
   const KNOWN = ['win32-x64', 'win32-arm64', 'linux-x64', 'linux-arm64', 'darwin-x64', 'darwin-arm64'];
   const UNSUPPORTED = KNOWN.filter((p) => !SUPPORTED.includes(p));
   const rows = (text, re) => [...text.matchAll(re)].map((m) => m[1]);

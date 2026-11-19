@@ -11,6 +11,7 @@ import { buildRelease } from '../src/build.mjs';
 import { keptSetup } from '../src/integrate.mjs';
 import { sha256 } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { guideText } from './guide-text.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const gate = path.join(root, 'components/workflows/.shared/gate.mjs');
@@ -157,7 +158,7 @@ test('task and selftest artifact descriptions keep their own setup artifacts and
 });
 
 test('setup guide distinguishes dirty checks evidence from later clean-tree gates', () => {
-  const guide = sourceText('docs/guide.md');
+  const guide = guideText().replace(/\r\n/g, '\n');
   const note = guide.split('\n').find((line) => line.startsWith('This assumes the worktrees'));
   assert.match(note, /checks key none/);
   assert.match(note, /key: null/);

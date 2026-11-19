@@ -166,4 +166,8 @@ test('a singleTest that is not an argv array with exactly one whole-argument {te
     const checked = check(p, failing(FLAKY));
     assert.deepEqual([checked.ok, alone()], [false, []], text);
   }
+  // The same failure with a valid command is rerun.
+  release(p);
+  const valid = check(p, failing(FLAKY));
+  assert.deepEqual([valid.ok, alone().map((x) => x.argv)], [true, [[FLAKY]]]);
 });

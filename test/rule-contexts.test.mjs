@@ -155,7 +155,9 @@ test('Ponytail in steps: the inlined rules heading in a prompt counts, a mention
 
 test('step cells: no AI node of the provider is absent, then the version gate, then the node rule', () => {
   const claudeOnly = { demo: file([node('a', [GUARD, POLICY])]) };
-  for (const r of ruleContexts(facts({ workflows: claudeOnly, release: release({ tools: { archon: { version: '0.14.0' }, rtk: RTK } }) }))) {
+  // The pin is a version nobody read, so only the order (no Codex AI node first) keeps the Codex-step cells `absent`.
+  assert.equal(CODEX_SYSTEM_PROMPT_READ['0.15.0'], undefined, 'the premise: 0.15.0 is not in the table of versions read');
+  for (const r of ruleContexts(facts({ workflows: claudeOnly, release: release({ tools: { archon: { version: '0.15.0' }, rtk: RTK } }) }))) {
     assert.equal(r.codexStep.state, 'absent', r.rule);
     assert.match(r.codexStep.reason, /no Codex AI node/, r.rule);
   }

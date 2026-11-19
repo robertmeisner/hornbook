@@ -21,24 +21,27 @@ export function hasClaudeStep(archon) {
   return picks.length ? picks.some((p) => p.provider === 'claude') : archon?.provider === 'claude';
 }
 
-// True when the release has a Claude AI step and is not a DeepSeek release.
-export const appliesToClaude = (archon) => !deepseekRelease(archon?.models) && hasClaudeStep(archon);
-
-// { dir, source } for an applying release, else null. Throws when HB_CLAUDE_CONFIG_DIR is set to something unusable.
-export function claudeConfig(archon, env) {
-  if (!appliesToClaude(archon)) return null;
-  const own = set(env[HB_VAR]);
-  if (own) {
-    const fix = `; set ${HB_VAR} to an existing absolute folder, or unset it to use ${AMBIENT_VAR} or the default Claude config folder`;
-    if (!path.isAbsolute(own)) throw new Error(`${HB_VAR} is ${own}, which is not an absolute path${fix}`);
-    let stat = null;
-    try { stat = fs.statSync(own); } catch { /* reported below */ }
-    if (!stat) throw new Error(`${HB_VAR} is ${own}, which does not exist${fix}`);
-    if (!stat.isDirectory()) throw new Error(`${HB_VAR} is ${own}, which is not a folder${fix}`);
-    return { dir: own, source: HB_VAR };
-  }
+// The folder in force when hb chose none: the person's ambient one, else the default. Never validated.
+const inheritedFolder = (env) => {
   const ambient = set(env[AMBIENT_VAR]);
   return ambient ? { dir: ambient, source: AMBIENT_VAR } : { dir: path.join(os.homedir(), '.claude'), source: 'default' };
+};
+
+// { dir, source } for a release with a Claude AI step, else null. A DeepSeek release runs on the ambient or default folder,
+// which hb did not choose, so HB_CLAUDE_CONFIG_DIR is not read, validated or applied for it. Throws when an applying
+// release's HB_CLAUDE_CONFIG_DIR is set to something unusable.
+export function claudeConfig(archon, env) {
+  if (!hasClaudeStep(archon)) return null;
+  if (deepseekRelease(archon?.models)) return inheritedFolder(env);
+  const own = set(env[HB_VAR]);
+  if (!own) return inheritedFolder(env);
+  const fix = `; set ${HB_VAR} to an existing absolute folder, or unset it to use ${AMBIENT_VAR} or the default Claude config folder`;
+  if (!path.isAbsolute(own)) throw new Error(`${HB_VAR} is ${own}, which is not an absolute path${fix}`);
+  let stat = null;
+  try { stat = fs.statSync(own); } catch { /* reported below */ }
+  if (!stat) throw new Error(`${HB_VAR} is ${own}, which does not exist${fix}`);
+  if (!stat.isDirectory()) throw new Error(`${HB_VAR} is ${own}, which is not a folder${fix}`);
+  return { dir: own, source: HB_VAR };
 }
 
 // The Archon environment for an applying release whose folder hb chose: that folder and none of CLAUDE_STRIPPED.

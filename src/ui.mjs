@@ -20,8 +20,15 @@ const PORT_SPAN = 200;
 // Every label and attribute is HTML-escaped; the only URLs the page names are the embedded 127.0.0.1 ones.
 const escape = (text) => String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
+// DH-1017: the menu's glyphs are drawn inline in code, so the page fetches no asset and names no URL of its own.
+const ICONS = {
+  console: '<svg class="icon console" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="m4.7 6.2 1.9 1.9-1.9 1.9M8.9 10h2.4"/></svg>',
+  board: '<svg class="icon board" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="M5.9 2.75v10.5M10.1 2.75v10.5"/></svg>',
+};
+const BRAND = '<span class="brand"><svg class="brand-mark" viewBox="0 0 16 16" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4.1C6.9 3.1 5.3 2.8 3.1 3v9c2.2-.2 3.8.1 4.9 1 1.1-.9 2.7-1.2 4.9-1V3c-2.2-.2-3.8.1-4.9 1.1Z"/><path d="M8 4.1V13"/></svg>hb ui</span>';
+
 function renderPage(tabs) {
-  const buttons = tabs.map((t, i) => `<button type="button" class="${i ? 'tab' : 'tab on'}" data-tab="${i}">${escape(t.label)}</button>`).join('');
+  const buttons = tabs.map((t, i) => `<button type="button" class="${i ? 'tab' : 'tab on'}" data-tab="${i}">${ICONS[t.kind]}${escape(t.label)}</button>`).join('');
   const panes = tabs.map((t, i) => `<iframe class="${i ? 'pane' : 'pane on'}" data-pane="${i}" title="${escape(t.label)}" src="${escape(t.url)}"></iframe>`).join('');
   return `<!doctype html>
 <html lang="en">
@@ -29,14 +36,20 @@ function renderPage(tabs) {
 <title>hb ui</title>
 <style>
 html,body{margin:0;height:100%;font:14px system-ui,sans-serif}
-nav{display:flex;gap:2px;padding:4px;background:#20242c}
-.tab{padding:6px 12px;border:0;border-radius:4px;background:#333a45;color:#d6dae2;cursor:pointer}
-.tab.on{background:#4a5568;color:#fff}
+body{background:#181c22}
+nav{display:flex;align-items:center;gap:4px;height:46px;box-sizing:border-box;padding:0 10px;background:#20242c;border-bottom:1px solid #2c323c}
+.brand{display:flex;align-items:center;gap:7px;margin-right:6px;padding-right:14px;border-right:1px solid #343b46;color:#f2f5f9;font-weight:600}
+.brand-mark{flex:none;color:#8ab4ff}
+.tab{display:flex;align-items:center;gap:7px;height:30px;padding:0 14px;border:0;border-radius:999px;background:transparent;color:#aab3c0;font:inherit;cursor:pointer;position:relative}
+.tab:hover{background:#2b323d;color:#e6eaf1}
+.tab.on{background:#323b49;color:#fff}
+.tab.on::after{content:"";position:absolute;left:14px;right:14px;bottom:3px;height:2px;border-radius:1px;background:#7aa2f7}
+.icon{flex:none}
 .pane{display:none;width:100%;height:calc(100vh - 46px);border:0}
 .pane.on{display:block}
 </style></head>
 <body>
-<nav>${buttons}</nav>
+<nav>${BRAND}${buttons}</nav>
 ${panes}
 <script>
 const tabs=[...document.querySelectorAll('.tab')],panes=[...document.querySelectorAll('.pane')];
@@ -250,8 +263,8 @@ export async function openUi(named = [], options = {}) {
       boards.push({ project, port: chosen });
     }
     html = renderPage([
-      { label: 'Archon', url: consoleUrl },
-      ...boards.map((board) => ({ label: `${board.project.name} (${board.project.release})`, url: `http://127.0.0.1:${board.port}/` })),
+      { kind: 'console', label: 'Archon', url: consoleUrl },
+      ...boards.map((board) => ({ kind: 'board', label: `${board.project.name} (${board.project.release})`, url: `http://127.0.0.1:${board.port}/` })),
     ]);
     // A start that fails (a missing npx, a refused spawn) is heard at once, so it is reported rather than thrown.
     const track = (server) => {

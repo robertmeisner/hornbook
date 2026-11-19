@@ -1,7 +1,8 @@
 // hb release (DH-988): one command from a clean integration branch to a pushed activation, in a Hornbook source checkout.
 // Five steps, each reported as { step, status, detail }: preflight (writes nothing), the locked activating upgrade, the
 // project's release.checks, one commit, one push. A failure before the commit puts the previous release back; after the
-// commit nothing is undone, and the report names the commands that finish it.
+// commit nothing is undone, and the report names the commands that finish it. After the push (DH-989) the project's
+// release.after commands run, then hb task refresh for each claimed task with no live run, one more line for each.
 import fs from 'node:fs';
 import path from 'node:path';
 import { applySetup, changedPaths } from './apply.mjs';
@@ -11,6 +12,7 @@ import { laneStatus } from './lane.mjs';
 import { checkLimitSeconds, loadManifest } from './manifest.mjs';
 import { lockName, manifestName, stateRel } from './names.mjs';
 import { readActive, rollback } from './project.mjs';
+import { listRuns } from './pump.mjs';
 import { ownCheckout, restoreReleaseFiles, saveReleaseFiles } from './source-release.mjs';
 import { upgrade } from './upgrade.mjs';
 import { git, run } from './util.mjs';
@@ -25,10 +27,10 @@ function ledgerIntegration(project) {
   return read.integration;
 }
 
-// A check runs through the shell in the checkout and is ended, with its process tree, at the limit.
-function runCheck(command, { cwd, seconds }) {
+// A check or a post-release command runs through the shell in the checkout and is ended, with its process tree, at the limit.
+function runCheck(command, { cwd, seconds, env }) {
   // spawnSync takes a whole number of milliseconds up to 2^31 - 1.
-  const r = run(command, [], { cwd, shell: true, timeout: Math.max(1, Math.min(0x7fffffff, Math.ceil(seconds * 1000))), allowFail: true });
+  const r = run(command, [], { cwd, env: { ...process.env, ...env }, shell: true, timeout: Math.max(1, Math.min(0x7fffffff, Math.ceil(seconds * 1000))), allowFail: true });
   return { ok: r.ok, exitCode: r.status, timedOut: r.error?.code === 'ETIMEDOUT', output: `${r.stdout}${r.stderr}` };
 }
 
@@ -77,7 +79,7 @@ function preflight(project, { actor, bump, io }) {
   const include = manifest.release?.include ?? [];
   const stray = [...changedPaths(project).keys()].filter((f) => !include.some((dir) => under(f, dir)) && !(f === manifestName(project) && versionOnly(project)));
   if (stray.length) throw new Error(`${stray.length} path${stray.length === 1 ? ' is' : 's are'} changed or untracked and ${stray.length === 1 ? 'is' : 'are'} neither a release.include path nor a version-only edit of ${manifestName(project)}: ${stray.slice(0, 10).join(', ')}${stray.length > 10 ? ', ...' : ''}; commit, stash or remove ${stray.length === 1 ? 'it' : 'them'} first`);
-  return { branch, head: tip, previous, include, checks: manifest.release?.checks ?? {}, limit: checkLimitSeconds(manifest),
+  return { branch, head: tip, previous, include, checks: manifest.release?.checks ?? {}, after: manifest.release?.after ?? [], limit: checkLimitSeconds(manifest),
     detail: `${branch} equals origin (${tip.slice(0, 12)}), integration.allow names ${actor}, no integration or lane is open, ${previous} is active` };
 }
 
@@ -112,11 +114,67 @@ function finishing(project, { branch, head, id, sha }) {
   return `commit ${sha.slice(0, 12)} stays on ${branch} and ${id} stays active. To finish:\n  ${moved ? `git fetch origin\n  git merge origin/${branch}\n  ` : ''}git push origin ${branch}`;
 }
 
-// io: { integration(project), upgrade(project, opts), rollback(project, opts), check(command, { cwd, seconds }) } stand in
-// for the ledger read, the upgrade, the rollback and the check runner. Returns the steps; a step with status 'failed'
-// means exit 1. Statuses: ok, failed, skipped (--no-push), unchanged (nothing newer, nothing released).
+// The claimed tasks, from the ledger's brief; the live runs are read as hb pump reads them.
+const claimedTasks = (project) => [...new Set((taskScript(project, ['brief', '--json']).claims ?? []).map((c) => c.task))];
+const refreshTask = (project, id, actor) => taskScript(project, ['refresh', id, '--as', actor, '--json'], { timeout: 5 * 60000 });
+
+// Each release.after command, in order, with the release facts in its environment. The first that fails stops the list.
+async function runAfter(project, { x, p, env, step }) {
+  for (const [i, command] of p.after.entries()) {
+    const t = performance.now();
+    let r;
+    try { r = await x.command(command, { cwd: project, seconds: p.limit, env }); } catch (e) { r = { ok: false, output: e.message }; }
+    const seconds = ((performance.now() - t) / 1000).toFixed(1);
+    if (r.ok) { step('after', 'ok', `${command} (${seconds} s)`); continue; }
+    const rest = p.after.slice(i + 1);
+    step('after', 'failed', `${command} ${r.timedOut ? `ran past its limit of ${p.limit} s` : `exited ${r.exitCode ?? 'with no status'}`} after ${seconds} s; end of its output:\n${tail(r.output)}\nnot run: ${rest.length ? rest.join('; ') : 'no later command'}, and no claimed task branch was refreshed; the pushed release stays`);
+    return false;
+  }
+  return true;
+}
+
+// hb task refresh for each claimed task without a live run (a run publishes its own branch when it ends, and a refresh pushed
+// meanwhile can make that publish a non-fast-forward). One line for each task; nothing here fails the release, which is pushed.
+async function refreshClaimed(project, { x, actor, step }) {
+  let tasks, runs = [];
+  try {
+    tasks = await x.claims(project);
+    if (tasks.length) runs = await x.runs(project);
+  } catch (e) {
+    return step('refresh', 'skipped', `the claimed tasks or the runs could not be read (${String(e.message).split('\n')[0].slice(0, 300)}); no task branch was refreshed. Run hb task refresh <id> --as ${actor} for each claimed task with no live run`);
+  }
+  for (const id of tasks) {
+    if (runs.some((r) => r.live && r.task === id)) { step('refresh', 'skipped', `${id}: a run is live, so its branch was not refreshed; when the run ends, run hb task refresh ${id} --as ${actor}`); continue; }
+    try {
+      const r = await x.refresh(project, id, actor);
+      const note = r?.outcome === 'pushed' ? `: ${r.release?.from} -> ${r.release?.to}` : r?.outcome === 'no-op' ? ': its branch already names the active release' : '';
+      step('refresh', r?.outcome ?? 'unknown', `${id} (${r?.stage ?? 'stage unknown'})${note}`);
+    } catch (e) {
+      const why = String(e.message).split('\n')[0].replace(/^(task [a-z]+: )+/, '').slice(0, 300);
+      if (/conflicts in/.test(e.message)) step('refresh', 'conflict', `NEEDS COORDINATOR: ${id} stays claimed with its branch on the old release: ${why.split(';')[0]}; hb task refresh ${id} --as ${actor} prints the steps that resolve it by hand`);
+      else step('refresh', 'refused', `${id}: ${why}`);
+    }
+  }
+}
+
+// A release that stopped before the push ran none of this; it says what is still to be run by hand after the push. Silent
+// when nothing is configured and no task is claimed, so a project that uses neither sees no new line.
+async function stoppedBefore(project, { x, p, actor, env, step }) {
+  let tasks = null;
+  try { tasks = await x.claims(project); } catch { /* unread: said below, as if some were claimed */ }
+  if (!p.after.length && tasks?.length === 0) return;
+  const facts = Object.entries(env).map(([k, v]) => `${k}=${v}`).join(' ');
+  step('after', 'skipped', `release.after and the refresh of claimed task branches need the push, so neither ran. After the push by hand, run them by hand:${p.after.length ? `\nwith ${facts} set, in the checkout, in order:\n  ${p.after.join('\n  ')}` : ''}\nhb task refresh <id> --as ${actor} for each claimed task with no live run${tasks?.length ? `: ${tasks.join(', ')}` : ''}`);
+}
+
+// io: { integration(project), upgrade(project, opts), rollback(project, opts), check(command, { cwd, seconds }),
+// command(command, { cwd, seconds, env }), claims(project), runs(project), refresh(project, id, actor) } stand in for the
+// ledger read, the upgrade, the rollback, the check runner, the post-release command runner, the claimed task ids, the
+// project's runs and hb task refresh. Returns the steps; a step with status 'failed' means exit 1. Statuses: ok, failed,
+// skipped (--no-push, a live run), unchanged (nothing newer, nothing released); a refresh line carries hb task refresh's own
+// outcome (pushed, no-op, ineligible, ...), refused or conflict, and none of those fails the release.
 export async function release(project, { actor, bump = 'patch', push = true, io = {} } = {}) {
-  const x = { integration: ledgerIntegration, upgrade, rollback, check: runCheck, ...io };
+  const x = { integration: ledgerIntegration, upgrade, rollback, check: runCheck, command: runCheck, claims: claimedTasks, runs: listRuns, refresh: refreshTask, ...io };
   const steps = [];
   const step = (name, status, detail = '') => steps.push({ step: name, status, detail });
   let p;
@@ -161,9 +219,12 @@ export async function release(project, { actor, bump = 'patch', push = true, io 
   step('commit', 'ok', `${made.sha.slice(0, 12)} Activate ${result.release}${made.left.length ? `; changed but not staged: ${made.left.join(', ')}` : ''}`);
 
   const where = { branch: p.branch, head: p.head, id: result.release, sha: made.sha };
-  if (!push) { step('push', 'skipped', `--no-push; ${finishing(project, where)}`); return steps; }
-  try { publish(project, p.branch); } catch (e) { step('push', 'failed', `${e.message}\n${finishing(project, where)}`); return steps; }
+  const env = { HB_RELEASE: result.release, HB_RELEASE_COMMIT: made.sha, HB_RELEASE_BRANCH: p.branch, HB_RELEASE_ACTOR: actor };
+  const post = { x, p, actor, env, step };
+  if (!push) { step('push', 'skipped', `--no-push; ${finishing(project, where)}`); await stoppedBefore(project, post); return steps; }
+  try { publish(project, p.branch); } catch (e) { step('push', 'failed', `${e.message}\n${finishing(project, where)}`); await stoppedBefore(project, post); return steps; }
   step('push', 'ok', `origin's ${p.branch} is ${made.sha.slice(0, 12)}`);
+  if (await runAfter(project, post)) await refreshClaimed(project, post);
   return steps;
 }
 

@@ -74,7 +74,8 @@ function checkout(name) {
 async function load(p) {
   const { release, formatRelease } = await moduleOf(p, 'release.mjs');
   const { upgrade } = await moduleOf(p, 'upgrade.mjs');
-  const io = { integration: () => 'main', upgrade: (q, o) => upgrade(q, { ...o, validate: ok }) };
+  // No claimed task (DH-989): the stage after the push reads the ledger, which a disposable copy does not have.
+  const io = { integration: () => 'main', claims: () => [], upgrade: (q, o) => upgrade(q, { ...o, validate: ok }) };
   const go = (opts = {}) => release(p, { actor: ACTOR, bump: 'patch', ...opts, io: { ...io, ...opts.io } });
   return { go, formatRelease };
 }

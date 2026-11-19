@@ -213,7 +213,7 @@ function onFirstParentChain(repo, old, commit) {
 }
 
 const ORDINARY = '(?:000000|100644|100755)';
-const FILE_CHANGE = new RegExp(`^:${ORDINARY} ${ORDINARY} [0-9a-f]+ ([0-9a-f]+) ([ADM])$`);
+const FILE_CHANGE = new RegExp(`^:${ORDINARY} ${ORDINARY} (?:[0-9a-f]{40}|[0-9a-f]{64}) ([0-9a-f]{40}|[0-9a-f]{64}) ([ADM])$`);
 const FOLDER_CHANGE = /^:(?:000000|040000) (?:000000|040000) /;
 const byPath = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b));
 

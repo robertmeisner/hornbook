@@ -136,6 +136,8 @@ describe('ledger commit builder', () => {
     }));
     assert.equal(result.attempts, 2);
     assert.deepEqual(calls.filter((c) => c === 'fast-import' || BUILD.includes(c)), ['fast-import', 'fast-import']);
+    // DH-994: the fetch that finds the ledger moved is the retry's fetch, so each of the two builds follows one fetch.
+    assert.deepEqual(calls.filter((c) => c === 'fetch' || c === 'fast-import'), ['fetch', 'fast-import', 'fetch', 'fast-import']);
     assert.equal(git(project, 'rev-parse', `${result.commit}^`), theirs);
     assert.equal(tipOf(project), result.commit);
   });

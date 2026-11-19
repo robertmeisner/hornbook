@@ -388,6 +388,8 @@ const [cmd, ...args] = positionals;
 const project = path.resolve(opts.project ?? '.');
 const globalCommand = opts.version || !cmd || ['version', 'projects', 'suggestions', 'help'].includes(cmd);
 const plainHelp = !cmd && opts.help;
+// A command whose one folder argument is missing says how to call it, before any project or release is read.
+if (!opts.help && (cmd === 'validate' || cmd === 'install') && !args.length) { console.error(`hb: usage: ${HELP[cmd]}`); process.exit(2); }
 if (!plainHelp) guardProject(project, opts.project !== undefined || !globalCommand, cmd === 'uninstall' && (opts['remove-records'] || (opts.all && opts.yes)));
 const retryArgs = () => [
   ...Object.entries(opts).filter(([key]) => key !== 'project').map(([key, value]) => value === true ? `--${key}` : `--${key}=${value}`),

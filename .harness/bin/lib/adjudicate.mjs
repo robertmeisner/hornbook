@@ -1,9 +1,8 @@
 // Adjudication proposals: one check for the in-run gate and the task script, so both refuse the same things.
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { sha256 } from './format.mjs';
-import { gitEnv } from './ledger.mjs';
+import { gitEnv, spawnGit } from './ledger.mjs';
 import { DISPOSITIONS, STAGE } from './state.mjs';
 
 export const SUBJECTS = ['task', 'code'];
@@ -77,7 +76,7 @@ export function evidenceProblems(proposal, { artifacts, repo }) {
     }
     const m = ref.match(/^([0-9a-f]{7,64}):([^:]+?)(?::(\d+))?$/);
     if (!m) { problems.push(`${where} is neither evidence/<file> nor <commit>:<path>[:<line>]`); continue; }
-    const blob = spawnSync('git', ['cat-file', 'blob', `${m[1]}:${m[2]}`], { cwd: repo, maxBuffer: 1 << 28, env: gitEnv(), windowsHide: true });
+    const blob = spawnGit(['cat-file', 'blob', `${m[1]}:${m[2]}`], { cwd: repo, maxBuffer: 1 << 28, env: gitEnv(), windowsHide: true }, { allowFail: true });
     if (blob.status !== 0) problems.push(`${where} does not resolve`);
     else if (m[3] && (Number(m[3]) < 1 || Number(m[3]) > blob.stdout.toString('utf8').split('\n').length)) problems.push(`${where}: line ${m[3]} is past the end of the file`);
   }

@@ -117,6 +117,19 @@ test('built harness-groom and harness-task pass each gate call its round number,
   }
   assert.match(node(groom, 'split-state'), /gate\.mjs split-state "\$ARTIFACTS_DIR"\n/);
   assert.match(node(groom, 'draft-r1'), /Do not run the scripts in \.archon\/workflows\/harness\/\.shared\//);
+  // DH-971: every rendered draft round writes the task as if its recommended answer were accepted, keeps the question, the alternative and
+  // the decision for the PO, and never treats the recommendation as an answer, an approval or authority.
+  for (const r of [1, 2, 3]) {
+    const draft = node(groom, `draft-r${r}`).replace(/\s+/g, ' ');
+    const has = (re, what) => assert.match(draft, re, `draft-r${r}: ${what}`);
+    has(/write the affected normative sections and fields .* as if that recommended answer were accepted/, 'writes the normative text as if the recommendation were accepted');
+    has(/The recommendation is proposed text, never a decision, an approval or a permission/, 'a recommendation is not a decision');
+    has(/Stay within every binding restriction .* and within existing authority, and assume no missing fact, authority or approval: where the recommended answer would need new authority, draft the safe authorized baseline/, 'binding restrictions and authority stay');
+    has(/Open Questions line, as task-fields\.md describes, to state the recommendation, an alternative and what choosing that alternative changes/, 'each question line states the recommendation, an alternative and its consequence');
+    has(/An unanswered material question stays open and blocks READY until the PO or owner decides it explicitly, with the authority the task already records: never tick it, write an answer on it or treat your recommendation as that decision/, 'an unanswered material question stays open');
+    has(/already on the task in task\.json stays exactly as it is, open or answered: do not reword it or add a second line for it/, 'an existing question is neither reworded nor repeated');
+    assert.doesNotMatch(draft, /do not guess an answer/, `draft-r${r}: the old no-guess wording is replaced`);
+  }
   // Sessions: the groom drafter, both reviewers and the synthesis continue their own previous round, and so do the
   // build's re-reviews; fixes continue the implementer, fresh again when the model mapping differs. Round 1 of each
   // groom loop node starts fresh.

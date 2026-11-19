@@ -73,6 +73,8 @@ function resolveProjects(named, cwd) {
   });
 }
 
+const lastLine = (text) => String(text ?? '').trim().split('\n').at(-1) ?? '';
+
 // A disposable snapshot under the system temporary folder: fetch the ledger, extract only its tasks and config.yml
 // into the new folder's backlog/ subfolder, and leave nothing else in it.
 function prepareBoard(project, tempRoot) {
@@ -94,8 +96,6 @@ function prepareBoard(project, tempRoot) {
   }
   return dir;
 }
-
-const lastLine = (text) => String(text ?? '').trim().split('\n').at(-1) ?? '';
 
 function freeAt(port, host) {
   return new Promise((resolve) => {
@@ -227,6 +227,7 @@ export async function openUi(named = [], options = {}) {
     await bindPage(page, port);
     const reused = await liveConsole(projects[0].dir, { health, archonHome });
     const consolePortUsed = reused ? reused.port : await consolePort();
+    const consoleUrl = `http://127.0.0.1:${consolePortUsed}/`;
     if (reused?.observation.restartRequired) note(uiLine(reused.observation));
     const boards = [];
     let nextBoardPort = BOARD_PORT;
@@ -236,7 +237,7 @@ export async function openUi(named = [], options = {}) {
       boards.push({ project, port: chosen });
     }
     html = renderPage([
-      { label: 'Archon', url: `http://127.0.0.1:${consolePortUsed}/` },
+      { label: 'Archon', url: consoleUrl },
       ...boards.map((board) => ({ label: `${board.project.name} (${board.project.release})`, url: `http://127.0.0.1:${board.port}/` })),
     ]);
     boards.forEach((board, i) => {
@@ -246,9 +247,12 @@ export async function openUi(named = [], options = {}) {
     });
     if (!reused) {
       const child = consoleChild(projects[0].dir, consolePortUsed, { spawnImpl: consoleSpawn, env: consoleEnv, detached: DETACHED });
-      started.push({ label: 'Archon console', url: `http://127.0.0.1:${consolePortUsed}/`, child, probe: () => health(consolePortUsed) });
+      started.push({ label: 'Archon console', url: consoleUrl, child, probe: () => health(consolePortUsed) });
     }
     for (const server of started) await waitServer(server, { timeoutMs, pollMs, lineMs, note, stopping: () => stopping });
+    // A reused console was probed when it was chosen; it is waited for again with the servers, and never ended.
+    if (reused) await waitServer({ label: 'Archon console', url: consoleUrl, child: null, probe: () => health(consolePortUsed) }, { timeoutMs, pollMs, lineMs, note, stopping: () => stopping });
+    if (stopping) { await finish(); return 0; }
     say(`hb: ui: http://127.0.0.1:${page.address().port}/`);
     await stoppedPromise;
     await finish();

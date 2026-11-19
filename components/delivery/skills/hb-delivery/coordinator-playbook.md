@@ -56,7 +56,7 @@ A coordinating session also loads the `hb-coordinator` skill, which holds the co
 
 Delivery is half of backlog work; the other half is one authoritative list that a person and the next agent can read. Read [Managing the backlog](backlog.md) before you create, edit, split or groom a task. It covers finding an existing task first, the roles and delegations a task names, baseline and integration targets, environment, ownership paths and permissions, milestone and priority, dependencies, the parser's headings and marker lines, a complete task example that parses and round-trips, normative versus non-normative edits and their effect on the task version, grill and approval, safe front-matter edits including a possible BOM and the `status` copy, the existing size budget and split procedure, decline records and backlog health. Its examples are placeholders; use the project's own prefix, recorded actors and configured target.
 
-When a person wants to see the backlog, read [Viewing the backlog on a scratch board](board.md) and serve it from a disposable copy of the ledger with `npx -y -p backlog.md@1.55.3 backlog browser`. Give them the link, refresh the copy instead of writing to the ledger, and stop the server when they are done.
+When a person wants to see the backlog, read [Viewing the backlog on a scratch board](board.md). For several coordinated projects at once, `hb ui --project <dir> --project <dir>` serves one page with Archon first and one board per named project, each board from a disposable snapshot of that project's fetched ledger; for one project alone, the scratch route serves it from a disposable copy of the ledger with `npx -y -p backlog.md@1.55.3 backlog browser`. Give them the link, refresh the copy instead of writing to the ledger, and stop the server when they are done.
 
 ## Refine and READY
 
@@ -261,15 +261,15 @@ At least once a week, run the explicit read-only `hb outdated` check and check H
 
 ### The Archon console after an update
 
-Run the console in the foreground from a stable, project-explicit command:
+Run the console in the foreground from a stable, project-explicit command; repeat `--project` for each project whose backlog board the one page should carry:
 
 ```sh
-hb ui --project /absolute/path/to/project
+hb ui --project /absolute/path/to/project --project /absolute/path/to/other-project
 ```
 
 `<store>` is the selected user store: under `HB_HOME` or the OS home, `.hornbook` wins when present or neither name exists; `.dev-harness` is used only when it alone exists. It is distinct from project state; see the guide’s User store section for overlap refusals and mixed-release cautions.
 
-`hb ui` resolves the active release's pinned Archon CLI on each start and records the actual project, release, expected pin, host, pid and start time in `.harness/ui.json`. Configure your own autostart entry to run that same stable command (or the absolute path of the `hb` CLI), with the explicit `--project` path; do not point it at a version-specific `<store>/tools/archon/<version>/...` binary. This playbook does not register or control a service.
+`hb ui` resolves the active release's pinned Archon CLI on each start and records the actual project, release, expected pin, host, pid and start time in the first named project's `.harness/ui.json`; that record is the started console's, while a console the command reused is left running with its own record. Configure your own autostart entry to run that same stable command (or the absolute path of the `hb` CLI), with the explicit `--project` path or paths; do not point it at a version-specific `<store>/tools/archon/<version>/...` binary. This playbook does not register or control a service.
 
 After `hb upgrade` (text or `--json`) or `hb update` (JSON), read `active`, `pin` and `ui`:
 

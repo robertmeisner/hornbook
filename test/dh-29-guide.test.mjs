@@ -14,6 +14,8 @@ import { guideText } from './guide-text.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
+// The guide's topic files (DH-992); each ships beside guide.md on both skill surfaces.
+const topicFiles = fs.readdirSync(path.join(repoRoot, 'docs/guide')).filter((f) => f.endsWith('.md'));
 const hbBin = path.join(repoRoot, 'bin/hb.mjs');
 let tmp;
 let n = 0;
@@ -560,7 +562,7 @@ test('DH29-01: a run whose baseline ledger recorded an older guide still passes 
   // The ledger a run's baseline commit holds: its guide copies as they were installed then.
   const baseline = readLedger(dir);
   const guideKeys = Object.keys(baseline.files).filter((k) => k.includes('/hb-guide/'));
-  assert.equal(guideKeys.length, 4, 'the ledger holds both surfaces of the guide');
+  assert.equal(guideKeys.length, 4 + 2 * topicFiles.length, 'the ledger holds both surfaces of the guide and its topic files');
   // A guide changed together with its own ledger is accepted as well: no release attests the guide's text, so the
   // run's baseline and the gate's drift check are its evidence (see ledgerProblems).
   const older = { ...baseline, files: { ...baseline.files, ...Object.fromEntries(guideKeys.map((k) => [k, 'f'.repeat(64)])) } };
@@ -639,7 +641,7 @@ test('DH29-01: a release folder without its built-in guide, with a ledger that o
   fs.cpSync(release.dir, bare, { recursive: true });
   fs.rmSync(path.join(bare, GUIDE_DIR), { recursive: true, force: true });
   const baseline = readLedger(dir);
-  const without = { ...baseline, files: Object.fromEntries(Object.entries(baseline.files).filter(([k]) => !guide.includes(k))) };
+  const without = { ...baseline, files: Object.fromEntries(Object.entries(baseline.files).filter(([k]) => !k.includes('/hb-guide/'))) }; // the topic files' keys go too
   assert.deepEqual(ledgerProblems(rel, bare, without).sort(), [...guide].sort());
 });
 

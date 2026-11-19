@@ -57,6 +57,10 @@
     },
     "include": [
       "docs/costs.md"
+    ],
+    "after": [
+      "node scripts/sync-legacy-integration.mjs --apply --as \"$HB_RELEASE_ACTOR\"",
+      "if [ -d \"$HOME/tools/hornbook/.git\" ]; then git -C \"$HOME/tools/hornbook\" fetch -q origin \"$HB_RELEASE_BRANCH\" && git -C \"$HOME/tools/hornbook\" checkout -q --detach \"$HB_RELEASE_COMMIT\"; fi"
     ]
   },
   "integration": {

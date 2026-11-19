@@ -267,7 +267,9 @@ Run the console in the foreground from a stable, project-explicit command:
 hb ui --project /absolute/path/to/project
 ```
 
-`hb ui` resolves the active release's pinned Archon CLI on each start and records the actual project, release, expected pin, host, pid and start time in `.harness/ui.json`. Configure your own autostart entry to run that same stable command (or the absolute path of the `hb` CLI), with the explicit `--project` path; do not point it at a version-specific `.dev-harness/tools/archon/<version>/...` binary. This playbook does not register or control a service.
+`<store>` is the selected user store: under `HB_HOME` or the OS home, `.hornbook` wins when present or neither name exists; `.dev-harness` is used only when it alone exists. It is distinct from project state; see the guide’s User store section for overlap refusals and mixed-release cautions.
+
+`hb ui` resolves the active release's pinned Archon CLI on each start and records the actual project, release, expected pin, host, pid and start time in `.harness/ui.json`. Configure your own autostart entry to run that same stable command (or the absolute path of the `hb` CLI), with the explicit `--project` path; do not point it at a version-specific `<store>/tools/archon/<version>/...` binary. This playbook does not register or control a service.
 
 After `hb upgrade` (text or `--json`) or `hb update` (JSON), read `active`, `pin` and `ui`:
 
@@ -276,7 +278,7 @@ After `hb upgrade` (text or `--json`) or `hb update` (JSON), read `active`, `pin
 - `unavailable`, `unconfigured` or `unknown`: advisory only. The recorded pid may be gone, no start may be recorded, or the record/health may be legacy, incomplete or unreadable. None of these states is proof that the console is verified, and none fails a build.
 - `planned` from `hb update`: the lock holds a candidate Archon pin. Nothing was installed, activated or started; `hb update` never updates the running console.
 
-Inspect the actual configured startup target before restarting. Read the existing unit, launch agent or scheduled task with the operating system's own tooling and compare its start command with `hb ui --project <absolute project path>`. A hardcoded path under `.dev-harness/tools/archon/<old version>` is version-pinned and will keep starting the old console after a pin change. Check the running health directly with `GET http://127.0.0.1:<port>/api/health` and compare its `version` with the reported `pin`; a health answer does not prove which process owns the port, while a complete `.harness/ui.json` record for this project and host is hb's ownership evidence.
+Inspect the actual configured startup target before restarting. Read the existing unit, launch agent or scheduled task with the operating system's own tooling and compare its start command with `hb ui --project <absolute project path>`. A hardcoded path under `<store>/tools/archon/<old version>` is version-pinned and will keep starting the old console after a pin change. Check the running health directly with `GET http://127.0.0.1:<port>/api/health` and compare its `version` with the reported `pin`; a health answer does not prove which process owns the port, while a complete `.harness/ui.json` record for this project and host is hb's ownership evidence.
 
 An unmanaged legacy service is recovered manually under existing authority, not by hb. Identify the exact service and its command, back up its SQLite database including the WAL, change only that service's startup command to `hb ui --project <absolute project path>` (or the active pinned CLI), restart only that identified service with the operating system's own tooling, and verify `/api/health` matches the reported `pin`. Preserve logs, history and the backup so the change can be rolled back. Never edit, restart or kill an unmanaged service automatically, and never treat a health response alone as ownership.
 

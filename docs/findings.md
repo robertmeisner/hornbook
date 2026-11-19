@@ -1,6 +1,6 @@
 # Findings about the outside services
 
-`<store>` is the [selected user store](guide.md#user-store).
+`<store>` is the [selected user store](guide/overview.md#user-store).
 
 The harness depends on three services that can change without warning: Jev (the AI decision service), DeepSeek (the
 model provider a `deepseek-only` release runs every AI step on) and Archon (the workflow tool). This page records what

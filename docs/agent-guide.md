@@ -76,5 +76,5 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 ## Where to read more
 
 - `hb guide` prints this skill; `hb task help` lists every backlog command, and `hb` with no arguments the top-level commands.
-- `guide.md`: the full user guide, copied unchanged from the builder's `docs/guide.md` source document; its relative links resolve in the harness source repository, not this project.
+- `guide.md`: the full user guide, an index whose topic files sit under `guide/` beside it, copied unchanged from the builder's `docs/guide.md` source document and `docs/guide/`; its relative links resolve in the harness source repository, not this project.
 - For coordinator delivery and recovery, open `hb-delivery` and follow its coordinator playbook link.

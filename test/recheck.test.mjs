@@ -85,6 +85,16 @@ function propose(p, subject, run, decide = () => ({ unresolved: false, note: 'fi
 const confirm = (p, prop, as, { subject = 'task', target: tgt = prop.target, digest = prop.digest, fail = false } = {}) => task(p,
   ['confirm-recheck', 'DH-1', '--run', prop.run, '--subject', subject, '--target', tgt, '--proposal', prop.file, '--digest', digest, '--artifacts', prop.art, '--json'], { as, fail });
 
+// A confirmed code recheck of the task branch head with no selected finding, as DH-985's proof is recorded: its reviewer
+// answers `whole` for wholeChangeRead (omitted when null). The head must still need a recheck.
+function proven(p, run, whole = true, tgt = target(p, 'code').target) {
+  const prop = load(p, 'code', tgt, run);
+  assert.equal(prop.res.status, 0, prop.res.stderr);
+  const saved = save(p, prop, { selected: [], newFindings: [], ...(whole === null ? {} : { wholeChangeRead: whole }) });
+  assert.equal(saved.res.status, 0, saved.res.stderr);
+  return { ...saved, receipt: confirm(p, saved, 'claude:coord', { subject: 'code' }).receipt };
+}
+
 // Claims the READY fixture, commits on the task branch and records a batch review with these findings.
 function codeAt(p, findings = [], file = 'src/x.txt') {
   task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
@@ -232,9 +242,24 @@ describe('harness-recheck selection and coverage', () => {
     const diff = git(p, 'diff', '--name-only', prop.selection.batchBaseline, prop.selection.head);
     assert.match(diff, /src\/first\.txt/);
     assert.match(diff, /src\/second\.txt/);
+    // DH-985: the target lists its merges, and no eligible proof means the whole change is reviewed as today.
+    assert.deepEqual(prop.selection.merges, [merge]);
+    assert.equal(prop.selection.covered, null);
+    assert.match(prop.selection.coveredReason, /whole change from [0-9a-f]{12} to [0-9a-f]{12} is reviewed as today/);
     const workflow = fs.readFileSync(path.join(ROOT, 'components/workflows/harness-recheck/harness-recheck.yaml'), 'utf8');
     assert.match(workflow, /git diff <batchBaseline> <head>/);
     assert.match(workflow, /git show --remerge-diff/);
+    // The code-subject prompt classifies new blockers against covered.head and names the other exclusions and duties.
+    assert.match(workflow, /wholeChangeRead: \{ type: boolean \}/);
+    assert.match(workflow, /required: \[selected, newFindings, wholeChangeRead\]/);
+    assert.match(workflow, /git diff <covered\.head> <head>/);
+    assert.match(workflow, /merge in "merges" that is not in covered\.merges, including a conflict resolution and including one that shows on an unchanged line/);
+    assert.match(workflow, /irreversible data loss or security loss reachable from an input/);
+    assert.match(workflow, /Any other new defect in covered code is a should finding: report it, never drop it/);
+    assert.match(workflow, /inherited from an integration parent, not caused by the task or by the merge, is outside the review/);
+    assert.match(workflow, /When "covered" is null, review the whole change for blockers/);
+    assert.match(workflow, /return every selected finding exactly once/);
+    assert.match(workflow, /for "subject": "task", answer false/);
   });
 
   test('a branch head is covered by an independent review, a new head needs a recheck, and an off-branch head needs an exact recheck', () => {
@@ -592,6 +617,173 @@ describe('harness-recheck confirmation', () => {
     adjudicate(p, 'task', receipt, 'F1', 'rejected');
     assert.doesNotMatch(gate(p, 'DH-1', 'READY').reasons.join('\n'), /unadjudicated material findings/);
     assert.ok(source);
+  });
+});
+
+// DH-985: a confirmed code recheck whose reviewer read the whole change is proof; a later one compares against the latest.
+describe('harness-recheck proof of a full read', () => {
+  const claimed = () => {
+    const { project: p } = fixtures.ready();
+    task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
+    let n = 0;
+    return { p, baseline: status(p).batchBaseline, next: () => commitOnTaskBranch(p, 'DH-1', `src/p${n++}.txt`) };
+  };
+  const covered = (p, extra = []) => target(p, 'code', extra).covered;
+  // A loaded and saved run whose reviewer says it read the whole change; nothing is recorded until it is confirmed.
+  const open = (p, head, run) => {
+    const prop = load(p, 'code', head, run);
+    assert.equal(prop.res.status, 0, prop.res.stderr);
+    return save(p, prop, { selected: [], newFindings: [], wholeChangeRead: true });
+  };
+  const runOf = (p, implementers) => task(p, ['record', 'DH-1', 'run', '--file', writeJsonFile(tmp(), 'run.json', { run: 'impl-run', head: target(p, 'code').head, verdict: 'pass', implementers })], { as: 'claude:coord' });
+
+  test('a confirmed recheck whose reviewer read the whole change is proof, and the next load captures the latest one or null', () => {
+    const { p, baseline, next } = claimed();
+    const first = next();
+    const sel = target(p, 'code');
+    assert.equal(sel.covered, null);
+    assert.deepEqual(sel.merges, []);
+    assert.match(sel.coveredReason, /whole change from [0-9a-f]{12} to [0-9a-f]{12} is reviewed as today/);
+    const one = proven(p, 'run-proof-1', true, first);
+    assert.equal(JSON.parse(one.bytes).wholeChangeRead, true);
+    assert.deepEqual(receiptOf(p, one.receipt).reviewedRange, { base: baseline, head: first, merges: [] });
+    const second = next();
+    const loaded = load(p, 'code', second, 'run-captures');
+    assert.equal(loaded.res.status, 0, loaded.res.stderr);
+    assert.deepEqual(loaded.selection.covered, { receipt: one.receipt, hash: sha(blob(p, `${loaded.selection.ledger}:${one.receipt}`)), head: first, base: baseline, merges: [] });
+    assert.deepEqual(loaded.selection.merges, []);
+    // The latest eligible proof wins, also when the target is further along.
+    const two = proven(p, 'run-proof-2', true, second);
+    next();
+    assert.equal(covered(p).receipt, two.receipt);
+    assert.equal(covered(p).head, second);
+    assert.match(target(p, 'task', ['--covered', two.receipt], { fail: true }), /--covered is only for --subject code/);
+  });
+
+  test('a proof holds the merges it read, and a later head over the same merges keeps it', () => {
+    const { p, baseline, next } = claimed();
+    const [a, b] = [next(), next()];
+    const tree = git(p, 'rev-parse', `${b}^{tree}`);
+    const merge = git(p, 'commit-tree', tree, '-p', b, '-p', a, '-m', 'merge');
+    const one = proven(p, 'run-merge', true, merge);
+    assert.deepEqual(receiptOf(p, one.receipt).reviewedRange, { base: baseline, head: merge, merges: [merge] });
+    const child = git(p, 'commit-tree', tree, '-p', merge, '-m', 'child');
+    const sel = target(p, 'code', ['--head', child]);
+    assert.deepEqual(sel.merges, [merge]);
+    assert.deepEqual(sel.covered, { receipt: one.receipt, hash: sha(blob(p, `${sel.ledger}:${one.receipt}`)), head: merge, base: baseline, merges: [merge] });
+  });
+
+  test('confirmation records reviewedRange only for wholeChangeRead true; false, missing and non-boolean answers prove nothing', () => {
+    const { p, next } = claimed();
+    const no = proven(p, 'run-false', false, next());
+    const missing = proven(p, 'run-missing', null, next());
+    assert.equal('wholeChangeRead' in JSON.parse(missing.bytes), false, 'a code output without the field builds the proposal as before');
+    for (const r of [no, missing]) assert.equal('reviewedRange' in receiptOf(p, r.receipt), false);
+    const third = next();
+    assert.equal(covered(p), null);
+    const refused = save(p, load(p, 'code', third, 'run-bad'), { selected: [], newFindings: [], wholeChangeRead: 'yes' });
+    assert.match(refused.res.stderr, /wholeChangeRead must be true or false/);
+    assert.equal(refused.bytes, null);
+    // A task proposal never carries it, even when the reviewer answers true.
+    const asked = buildProposal({ id: 'DH-1', subject: 'task', taskVersion: 'v', findings: [] }, { selected: [], newFindings: [], wholeChangeRead: true }, 'run-task');
+    assert.equal('wholeChangeRead' in JSON.parse(asked), false);
+  });
+
+  test('a candidate that fails an eligibility condition is skipped, and the latest eligible proof stays covered', () => {
+    const { p, baseline, next } = claimed();
+    const first = next();
+    const good = proven(p, 'run-good', true, first);
+    const second = next();
+    // A hand-recorded recheck names every field of a proof but was not written by a harness-recheck confirmation.
+    task(p, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(tmp(), 'h.json', { subject: 'code', head: second, findings: [], run: 'run-hand', proposalDigest: sha('x'), confirmedBy: 'claude:coord', reviewedRange: { base: baseline, head: second, merges: [] } })], { as: 'claude:reviewer' });
+    assert.equal(covered(p).receipt, good.receipt, 'a hand-recorded receipt is skipped');
+    // One newer proof, rewritten on the ledger one condition at a time; the last rewrite makes it eligible again.
+    const third = next();
+    const proof = proven(p, 'run-x', true, third);
+    const range = { base: baseline, head: third, merges: [] };
+    const asRange = (name, value, want = good.receipt) => {
+      rewriteReceipt(p, proof.receipt, (r) => { if (value === undefined) delete r.reviewedRange; else r.reviewedRange = value; });
+      assert.equal(covered(p).receipt, want, name);
+    };
+    asRange('no reviewedRange', undefined);
+    asRange('another batch baseline', { ...range, base: 'a'.repeat(40) });
+    asRange('a head that is not its own', { ...range, head: first });
+    asRange('a differing merge list', { ...range, merges: ['b'.repeat(40)] });
+    asRange('the eligible range', range, proof.receipt);
+    // The same proof is skipped for a target it is not an ancestor of, and once an implementer is named as its author.
+    const sibling = git(p, 'commit-tree', git(p, 'rev-parse', `${baseline}^{tree}`), '-p', baseline, '-m', 'sibling');
+    assert.equal(covered(p, ['--head', sibling]), null);
+    assert.match(target(p, 'code', ['--head', sibling]).coveredReason, /reviewed as today/);
+    runOf(p, ['archon:run-x:review']);
+    assert.equal(covered(p).receipt, good.receipt, 'an implementer wrote it');
+  });
+
+  test('a batch baseline or merge list that cannot be read stops the load with an error naming it', () => {
+    const { project: p } = fixtures.ready();
+    const base = git(p, 'rev-parse', 'origin/main');
+    assert.match(target(p, 'code', ['--head', base], { fail: true }), /has no batch baseline/);
+    const none = load(p, 'code', base, 'run-no-baseline');
+    assert.notEqual(none.res.status, 0);
+    assert.match(none.res.stderr, /has no batch baseline/);
+    assert.equal(none.selection, null);
+    // A baseline git cannot resolve stops it at the merge list.
+    task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
+    const claim = history(p).find((r) => r.type === 'claim').receipt;
+    const head = commitOnTaskBranch(p, 'DH-1');
+    rewriteReceipt(p, claim, (r) => { r.baseline = '0'.repeat(40); });
+    assert.match(target(p, 'code', [], { fail: true }), /cannot list the merges of 0{40}\.\.[0-9a-f]{40}/);
+    const stopped = load(p, 'code', head, 'run-no-merges');
+    assert.notEqual(stopped.res.status, 0);
+    assert.match(stopped.res.stderr, /cannot list the merges of 0{40}\.\./);
+    assert.equal(stopped.selection, null);
+  });
+
+  test('a newer proof recorded after load, or one that appears when none was captured, neither refuses nor replaces the captured basis', () => {
+    const { p, next } = claimed();
+    const first = next();
+    const [n1, n2] = [open(p, first, 'run-n1'), open(p, first, 'run-n2')];
+    assert.equal(n1.selection.covered, null);
+    confirm(p, n2, 'claude:coord', { subject: 'code' });
+    assert.equal(gateRun(p, ['check-recheck', n1.art]).status, 0, 'a proof that appeared after a null capture does not refuse');
+    const r1 = confirm(p, n1, 'claude:coord', { subject: 'code' }).receipt;
+    const second = next();
+    const [a, b] = [open(p, second, 'run-a'), open(p, second, 'run-b')];
+    assert.equal(a.selection.covered.receipt, r1);
+    const newer = confirm(p, b, 'claude:coord', { subject: 'code' }).receipt;
+    assert.equal(covered(p).receipt, newer, 'a fresh load would capture the newer proof');
+    assert.equal(covered(p, ['--covered', r1]).receipt, r1, 'the captured proof is revalidated, not replaced');
+    const gated = gateRun(p, ['check-recheck', a.art]);
+    assert.equal(gated.status, 0, gated.stderr);
+    const out = confirm(p, a, 'claude:coord', { subject: 'code' });
+    assert.equal(receiptOf(p, out.receipt).reviewedRange.head, second);
+  });
+
+  test('the final gate and confirmation refuse a captured proof that stopped counting and a changed batch baseline', () => {
+    const { p, next } = claimed();
+    // Three proofs, each captured by the run opened after it, then each invalidated in another way.
+    const cases = ['hash', 'merges', 'implementer'].map((name) => {
+      const proof = proven(p, `run-${name}`, true, next());
+      return { name, proof, run: open(p, next(), `open-${name}`) };
+    });
+    assert.ok(cases.every((c) => c.run.selection.covered.receipt === c.proof.receipt));
+    const recorded = rechecks(p).length;
+    runOf(p, ['archon:run-implementer:review']);
+    rewriteReceipt(p, cases[0].proof.receipt, (r) => { r.note = 'edited after the run loaded it'; });
+    rewriteReceipt(p, cases[1].proof.receipt, (r) => { r.reviewedRange.merges = ['d'.repeat(40)]; });
+    const want = { hash: /captured proof \S+ changed since the run loaded it/, merges: /no longer counts: its recorded merges differ/, implementer: /no longer counts: an implementer wrote it/ };
+    for (const { name, run } of cases) {
+      const gated = gateRun(p, ['check-recheck', run.art]);
+      assert.notEqual(gated.status, 0, name);
+      assert.match(gated.stderr, want[name], name);
+      assert.match(confirm(p, run, 'claude:coord', { subject: 'code', fail: true }), want[name], name);
+    }
+    // A batch baseline other than the captured one refuses at both.
+    const moved = open(p, next(), 'open-baseline');
+    const file = path.join(moved.art, 'selection.json');
+    fs.writeFileSync(file, JSON.stringify({ ...moved.selection, batchBaseline: 'c'.repeat(40) }));
+    assert.match(gateRun(p, ['check-recheck', moved.art]).stderr, /batch baseline changed since the run loaded it/);
+    assert.match(confirm(p, moved, 'claude:coord', { subject: 'code', fail: true }), /stale recheck.*batch baseline changed since the run loaded it/);
+    assert.equal(rechecks(p).length, recorded, 'nothing was recorded');
   });
 });
 

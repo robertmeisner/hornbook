@@ -1,13 +1,13 @@
 name: harness-adjudicate
 description: Propose dispositions for one task's open findings selected for adjudication. A fresh-context node weighs each finding against its evidence and proposes accepted, rejected or deferred with a reason. The proposal is not a decision; the coordinator inspects it with hb run --check and confirms its sha256 with --digest. Message is "<task id> <task|code>", for example "DH-3 code"; hb run --task sets it.
 provider: claude
-model: sonnet
-effort: xhigh
+model: deepseek-flash
+effort: max
 nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.199 6546e716ef2de875b46fb5484d4a45b6340daa62ce32537eb4bc8bb7af0b612a
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.200 748a829f1f7a43d354340cca79f9d194bf59d20efbec8514fff3101bfc5c3435
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-adjudicate "$ARGUMENTS"
 
   - id: load
@@ -24,8 +24,8 @@ nodes:
 
   - id: propose
     provider: claude
-    model: "opus"
-    effort: xhigh
+    model: "deepseek-flash"
+    effort: max
     depends_on: [propose-jev]
     when: "$propose-jev.output == 'agent'"
     context: fresh
@@ -88,7 +88,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.199 6546e716ef2de875b46fb5484d4a45b6340daa62ce32537eb4bc8bb7af0b612a
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.200 748a829f1f7a43d354340cca79f9d194bf59d20efbec8514fff3101bfc5c3435
       node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs check-adjudication "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

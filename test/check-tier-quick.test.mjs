@@ -61,6 +61,9 @@ function run(dir, extra, ...args) {
   delete env.NODE_TEST_CONTEXT;
   delete env.HB_TEST_RESULTS;
   delete env.NODE_OPTIONS;
+  // The gate sets these two for the run that runs this file; a case names its own base through `extra`, or none.
+  delete env.HB_FULL_PASS_HEAD;
+  delete env.HB_CHANGED_BASE;
   Object.assign(env, extra);
   const r = spawnSync(process.execPath, [WRAPPER, ...args], { cwd: dir, encoding: 'utf8', env, windowsHide: true });
   let ran = [];

@@ -221,9 +221,9 @@ export async function openUi(named = [], options = {}) {
     ended = true;
     off();
     if (page) {
-      const closed = new Promise((resolve) => page.close(() => resolve()));
+      const pageClosed = new Promise((resolve) => page.close(() => resolve()));
       page.closeAllConnections?.();
-      await closed;
+      await pageClosed;
     }
     const channels = started.splice(0);
     const closes = channels.map((server) => closed(server.child));

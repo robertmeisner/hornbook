@@ -234,14 +234,15 @@ test('a run with no provenance.json is checked against the active release', () =
 
 const digest = (s) => createHash('sha256').update(s).digest('hex');
 
-function groomArchive(w) {
+// Archon writes its own version into the manifest it archives a groom's workflow source with; the fixture releases pin `tool`.
+function groomArchive(w, engine = tool.version) {
   const root = path.join(w.root, 'workflow-source/runs', w.runId);
   const rel = 'project/.archon/workflows/harness/harness-groom/harness-groom.yaml';
   const yaml = fs.readFileSync(path.join(releasePath(w.p, w.release), 'archon/harness/harness-groom/harness-groom.yaml'));
   writeFile(path.join(root, rel), yaml);
   const meta = { version: 1, root, origin: w.p, captured_at: 'now', digest: digest(rel + '\0' + digest(yaml) + '\n'),
     file_count: 1, byte_count: yaml.length, source_config: { load_default_workflows: true, load_default_commands: true } };
-  writeJson(path.join(root, 'manifest.json'), { ...meta, engine_version: '0.14.0', workflow_name: 'harness-groom' });
+  writeJson(path.join(root, 'manifest.json'), { ...meta, engine_version: engine, workflow_name: 'harness-groom' });
   return { workflow_source: meta, dispatch: { source: 'project', pack: 'harness' } };
 }
 function groomNode(w, output) {
@@ -273,6 +274,16 @@ test('a completed groom with a bound clean surface proof can be recorded after i
   const w = missingGroom();
   const r = w.check();
   assert.equal(r.verdict, 'passed', r.problems.join('\n'));
+});
+
+test('a missing-worktree groom is refused when its archive was captured by another Archon version than the release pins', () => {
+  assert.notEqual(tool.version, '0.14.0');
+  const same = missingGroom().check();
+  assert.equal(same.verdict, 'passed', same.problems.join('\n'));
+  const w = missingGroom(); // a fresh run: a passed run record would excuse the missing worktree (passedBefore)
+  const r = w.check({ metadata: groomArchive(w, '0.14.0') });
+  assert.equal(r.verdict, 'blocked');
+  assert.ok(r.problems.includes(`worktree ${w.wt} is gone; surfaces not verified`), r.problems.join('\n'));
 });
 
 // The release hornbook-0.12.163 ended its groom final gate with this command: pinned here, because the recorder must go on

@@ -373,8 +373,9 @@ function passedBefore(artifacts, wt) {
   return before?.verdict === 'passed' && typeof wt === 'string' && before.workingPath === wt;
 }
 
-// Archon 0.14 records the launch workflow-source digest separately from its archived files.
-function trustedGroomSource(detail, runId, releaseYaml) {
+// Archon 0.14 records the launch workflow-source digest separately from its archived files. Its manifest names the Archon
+// version that captured them, which must be the version the run's release pinned (`pin`; no pin trusts no archive).
+function trustedGroomSource(detail, runId, releaseYaml, pin) {
   const meta = detail.metadata?.workflow_source;
   if (meta?.version !== 1 || detail.metadata?.dispatch?.source !== 'project' ||
       detail.metadata?.dispatch?.pack !== 'harness' || !/^[0-9a-f]{64}$/.test(meta.digest ?? '') ||
@@ -384,7 +385,7 @@ function trustedGroomSource(detail, runId, releaseYaml) {
   const manifestFile = path.join(root, 'manifest.json');
   if (!fs.lstatSync(manifestFile).isFile()) return false;
   const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
-  if (manifest.version !== 1 || manifest.engine_version !== '0.14.0' || manifest.workflow_name !== 'harness-groom') return false;
+  if (manifest.version !== 1 || !pin || manifest.engine_version !== pin || manifest.workflow_name !== 'harness-groom') return false;
   for (const key of ['origin', 'captured_at', 'digest', 'file_count', 'byte_count']) if (manifest[key] !== meta[key]) return false;
   if (JSON.stringify(manifest.source_config) !== JSON.stringify(meta.source_config)) return false;
   const files = [];
@@ -422,7 +423,7 @@ function groomSurfaceProof(project, runId, detail, artifacts, provenance, starte
     const gate = parsed.nodes.find((n) => n.id === 'final-gate' && n.indent === 2);
     const commands = parsed.lines.filter((line, i) => parsed.owner[i] === gate && line.trim() && !line.trim().startsWith('#'));
     if (!gate || !GROOM_SURFACE_PROOF_COMMANDS.includes(commands.at(-1)?.trim())) return false;
-    if (!trustedGroomSource(detail, runId, fs.readFileSync(workflowFile))) return false;
+    if (!trustedGroomSource(detail, runId, fs.readFileSync(workflowFile), started.release?.tools?.archon?.version)) return false;
     const nodes = (detail.nodes ?? []).filter((n) => n.nodeId === 'final-gate');
     if (nodes.length !== 1 || nodes[0].state !== 'completed') return false;
     const line = String(nodes[0].outputPreview ?? '').split(/\r?\n/)[0];

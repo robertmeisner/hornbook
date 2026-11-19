@@ -8,7 +8,7 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { NODE_CORE_MARK, buildRelease } from '../src/build.mjs';
 import { doctor, doctorProbe, printDoctor } from '../src/doctor.mjs';
-import { CODEX_SYSTEM_PROMPT_OBSERVED, CONTEXTS, RULES, STATES, codexPolicyText, ruleContexts } from '../src/rule-contexts.mjs';
+import { CODEX_SYSTEM_PROMPT_READ, CONTEXTS, RULES, STATES, codexPolicyText, ruleContexts } from '../src/rule-contexts.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 
 const GUARD = 'plugins: ["read-guard@skills-dir"]';
@@ -24,7 +24,9 @@ const bash = (id) => `  - id: ${id}\n    bash: |\n      true\n`;
 const plugin = (name, over = {}) => ({ id: `${name}@skills-dir`, enabled: true, ...over });
 const ALL_PLUGINS = ['hb-core', 'read-guard', 'ponytail', 'shell-guard'].map((n) => plugin(n));
 const RTK = { version: '1.1.0' };
-const release = (over = {}) => ({ agents: ['claude', 'codex'], skills: {}, tools: { archon: { version: CODEX_SYSTEM_PROMPT_OBSERVED }, rtk: RTK }, ...over });
+// The shipped profile's Archon pin, whose Codex provider was read to prepend systemPrompt (docs/evidence.md, DH-910).
+const READ = '0.14.0';
+const release = (over = {}) => ({ agents: ['claude', 'codex'], skills: {}, tools: { archon: { version: READ }, rtk: RTK }, ...over });
 // Facts where every session cell is measured and enforcing; a case overrides what it tests.
 const facts = (over = {}) => ({
   release: release(), workflows: { demo: file([node('a', [GUARD, POLICY])]) }, plugins: ALL_PLUGINS, claudeRtk: { exe: 'rtk' },
@@ -153,7 +155,9 @@ test('Ponytail in steps: the inlined rules heading in a prompt counts, a mention
 
 test('step cells: no AI node of the provider is absent, then the version gate, then the node rule', () => {
   const claudeOnly = { demo: file([node('a', [GUARD, POLICY])]) };
-  for (const r of ruleContexts(facts({ workflows: claudeOnly, release: release({ tools: { archon: { version: '0.14.0' }, rtk: RTK } }) }))) {
+  // The pin is a version nobody read, so only the order (no Codex AI node first) keeps the Codex-step cells `absent`.
+  assert.equal(CODEX_SYSTEM_PROMPT_READ['0.15.0'], undefined, 'the premise: 0.15.0 is not in the table of versions read');
+  for (const r of ruleContexts(facts({ workflows: claudeOnly, release: release({ tools: { archon: { version: '0.15.0' }, rtk: RTK } }) }))) {
     assert.equal(r.codexStep.state, 'absent', r.rule);
     assert.match(r.codexStep.reason, /no Codex AI node/, r.rule);
   }
@@ -166,15 +170,22 @@ test('step cells: no AI node of the provider is absent, then the version gate, t
   assert.equal(unread[1].codexStep.reason, 'the guard is a Claude Code plugin');
 });
 
-test('AC 5: the Codex-step policy cell is advisory on the observed Archon version and unmeasured on any other', () => {
+test('AC 5: the Codex-step policy cell follows the recorded reading of the pinned Archon version and is unmeasured on one nobody read', () => {
   const workflows = { demo: file([node('a', [POLICY]), node('b', [POLICY])], 'codex') };
   const at = (version) => row('policy', { workflows, release: release({ tools: { archon: { version } } }) }).codexStep;
-  assert.equal(CODEX_SYSTEM_PROMPT_OBSERVED, '0.13.2');
-  assert.equal(at('0.13.2').state, 'advisory');
-  assert.equal(at('0.14.0').state, 'unmeasured');
-  assert.match(at('0.14.0').reason, /0\.13\.2.*0\.14\.0/);
+  // The recorded readings (docs/evidence.md): both versions prepend, so the node rule decides on either.
+  assert.deepEqual(CODEX_SYSTEM_PROMPT_READ, { '0.13.2': 'prepends', '0.14.0': 'prepends' });
+  assert.equal(CODEX_SYSTEM_PROMPT_READ[READ], 'prepends');
+  for (const version of Object.keys(CODEX_SYSTEM_PROMPT_READ)) {
+    assert.equal(at(version).state, 'advisory', version);
+    assert.match(at(version).reason, /every Codex AI node \(2\)/, version);
+  }
+  // A version nobody read, or no pin at all, is unmeasured and the reason names the versions read and the pin.
+  assert.equal(at('0.15.0').state, 'unmeasured');
+  assert.match(at('0.15.0').reason, /0\.13\.2 prepends, 0\.14\.0 prepends.*pins 0\.15\.0/);
   assert.equal(row('policy', { workflows, release: release({ tools: {} }) }).codexStep.state, 'unmeasured');
-  // At the observed version the node rule decides: none, or some, of the Codex nodes carry the prompt.
+  assert.match(row('policy', { workflows, release: release({ tools: {} }) }).codexStep.reason, /pins no Archon version/);
+  // On a version read as prepending the node rule decides: none, or some, of the Codex nodes carry the prompt.
   assert.equal(row('policy', { workflows: { demo: file([node('a'), node('b')], 'codex') } }).codexStep.state, 'absent');
   const some = row('policy', { workflows: { demo: file([node('a', [POLICY]), node('b')], 'codex') } }).codexStep;
   assert.deepEqual([some.state, some.without], ['partial', ['demo.b']]);
@@ -196,12 +207,13 @@ test('RTK in a step: absent without an enabled, installed pin, else the policy c
     assert.equal(row('rtk', over).claudeStep.without?.join(), row('policy', over).claudeStep.without?.join());
   }
   assert.deepEqual([row('rtk', seen).claudeStep.state, row('rtk', { workflows: null }).claudeStep.state], ['advisory', 'unmeasured']);
-  // Codex: the policy row's Codex-step cell, which is unmeasured on an Archon version not re-checked, whatever the hook did.
+  // Codex: the policy row's Codex-step cell, which is unmeasured on an Archon version nobody read, whatever the hook did.
   const at = (version) => row('rtk', { workflows: codexNodes, release: release({ tools: { archon: { version }, rtk: RTK } }) }).codexStep;
-  assert.deepEqual([at(CODEX_SYSTEM_PROMPT_OBSERVED).state, at('0.14.0').state], ['advisory', 'unmeasured']);
-  assert.match(at(CODEX_SYSTEM_PROMPT_OBSERVED).reason, /hb-rtk.*step PATH/);
+  assert.deepEqual([at(READ).state, at('0.15.0').state], ['advisory', 'unmeasured']);
+  assert.match(at(READ).reason, /hb-rtk.*step PATH/);
+  assert.match(at('0.15.0').reason, /hb-rtk.*step PATH.*policy: .*pins 0\.15\.0/);
   // Without a pin that is enabled and installed there is no hb-rtk: absent in both providers, and no reason says hb puts only hb on the PATH.
-  const noPin = { release: release({ tools: { archon: { version: CODEX_SYSTEM_PROMPT_OBSERVED } } }) };
+  const noPin = { release: release({ tools: { archon: { version: READ } } }) };
   const disabled = { release: release({ components: { rtk: { kind: 'tool', enabled: false } } }) };
   for (const over of [noPin, disabled, { rtkInstalled: false }, { workflows: codexNodes, rtkInstalled: false }]) {
     for (const cell of cells(over)) {

@@ -277,17 +277,17 @@ test('model-set Pi links lead to unique targets at the guide passages', () => {
     assert.ok(guide.includes(`<a name="${anchor}"></a>\n\n**${title}.** ${opening}`), anchor);
   }
 
-  for (const f of ['README.md', 'docs/guide.md', 'docs/readme-reference.md']) {
-    const paragraph = (f === 'docs/guide.md' ? guideText().replace(/\r\n/g, '\n') : read(path.join(REPO, f))).split('\n').find((line) => line.includes('terra-sol-api') && line.includes('[What guards a Pi step]')) ?? '';
+  for (const f of ['README.md', 'docs/guide/models.md', 'docs/readme-reference.md']) {
+    const paragraph = read(path.join(REPO, f)).replace(/\r\n/g, '\n').split('\n').find((line) => line.includes('terra-sol-api') && line.includes('[What guards a Pi step]')) ?? '';
     const links = [...paragraph.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)];
     for (const [label, anchor] of [['The Pi route', 'the-pi-route'], ['What guards a Pi step', 'what-guards-a-pi-step']]) {
       const matches = links.filter((link) => link[1] === label);
       assert.equal(matches.length, 1, `${f}: ${label}`);
       const target = new URL(matches[0][2], pathToFileURL(path.join(REPO, f)));
-      assert.equal(fileURLToPath(target), path.join(REPO, 'docs/guide.md'), f);
+      assert.equal(fileURLToPath(target), path.join(REPO, 'docs/guide/models.md'), f);
       assert.equal(target.hash, `#${anchor}`, f);
     }
-    if (f === 'README.md') assert.ok(links.some((link) => link[2] === 'docs/guide.md#choosing-the-model-for-each-step'));
+    if (f === 'README.md') assert.ok(links.some((link) => link[2] === 'docs/guide/models.md#choosing-the-model-for-each-step'));
   }
 });
 

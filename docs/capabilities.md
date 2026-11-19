@@ -9,7 +9,7 @@ hb supports `win32-x64`, `linux-x64` and `darwin-arm64`: the platforms every pin
 | Platform | State | Evidence or reason |
 |---|---|---|
 | `win32-x64` | Tested and supported | The Windows rows below: `docs/evidence.md` run ids and `npm test` |
-| `linux-x64` | Tested and supported | This repository's own workflow runs and `npm test` run on Linux x64; the guide's [Checked on](guide.md#checked-on) section (2026-11-11, Node v24.22.2, Linux x64 under WSL2) ran every guide command live |
+| `linux-x64` | Tested and supported | This repository's own workflow runs and `npm test` run on Linux x64; the guide's [Checked on](guide/getting-started.md#checked-on) section (2026-11-11, Node v24.22.2, Linux x64 under WSL2) ran every guide command live |
 | `darwin-arm64` | Supported, untested | The assets are pinned; nothing has run on macOS |
 | `darwin-x64` | Unsupported | The pinned tools have no download for it (an Intel Mac) |
 | `linux-arm64` | Unsupported | The pinned tools have no download for it (an ARM Linux machine) |

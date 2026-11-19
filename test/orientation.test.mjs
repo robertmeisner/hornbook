@@ -638,7 +638,7 @@ test('doctor states the versions, what holds when they differ, and what the comp
 // A copy of this hb as a git checkout of its own, committed as 'a', whose identity a child process computes.
 function hbCopy() {
   const copy = tmp('hbcopy');
-  for (const p of ['bin', 'src', 'components', 'profiles', 'model-sets', 'package.json', 'docs/guide.md', 'docs/agent-guide.md', 'docs/model-guidance.json']) fs.cpSync(path.join(ROOT, p), path.join(copy, p), { recursive: true });
+  for (const p of ['bin', 'src', 'components', 'profiles', 'model-sets', 'package.json', 'docs/guide.md', 'docs/guide', 'docs/agent-guide.md', 'docs/model-guidance.json']) fs.cpSync(path.join(ROOT, p), path.join(copy, p), { recursive: true });
   const git = gitIn(copy);
   const commit = (m) => { git('add', '-A'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', m); };
   git('init', '-q', '-b', 'main');
@@ -686,6 +686,8 @@ test('the source fingerprint: an hb change only in components/ is an update; a f
 
 test('the source fingerprint takes docs/guide/ in: absent it stays git:, and a committed change under it is another source', () => {
   const { copy, commit, identity } = hbCopy();
+  fs.rmSync(path.join(copy, 'docs/guide'), { recursive: true }); // the copy holds the guide's topic files; this case starts without them
+  commit('no topic files');
   const a = identity();
   assert.match(a.source, /^git:/);
   const topic = path.join(copy, 'docs/guide/topic.md');

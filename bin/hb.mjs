@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
-import { ACTIVE, archonEnv, archonJson, checkRun, groomCheckLine, recordedFullMessage, reviewContract, retireSettledRun, runArtifacts, proposalRouteLine, serve, installTools, preflightReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
+import { ACTIVE, archonEnv, archonJson, checkRun, groomCheckLine, recordedFullMessage, reviewContract, retireSettledRun, runArtifacts, proposalRouteLine, installTools, preflightReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
+import { openUi } from '../src/ui.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { listRuns, pump } from '../src/pump.mjs';
 import { brief, briefText, noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT, NO_START, OLDER_RELEASE, POINTER_LINES, recentRuns, recentText } from '../src/brief.mjs';
@@ -161,7 +162,7 @@ const USAGE = `hb <command> [--project dir] [--help]
   runs report [--days <n>] [--end <date>] [--json]
     report past runs by UTC day and workflow
   guide                                 print the hb-guide skill for the active release
-  ui [--port n]                         open Archon's Web UI server
+  ui [--project <dir>]... [--port <n>]  open one page with Archon's Web UI and each named project's backlog board
   task <command> ...                    backlog commands; hb task help lists them
   brief [--json] [--no-fetch] [--now <iso>] [--as host:name]
     the current state and next steps, and with --as your role here; read only
@@ -301,7 +302,7 @@ const HELP = {
   pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K]',
   run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name | hb run --wait <run-id> --as host:name | hb run --check <run-id> --as host:name [--digest sha256 | --reverify] | hb run --cancel <run-id> | hb run --retire <run-id> --as host:name --reason "<why>"',
   guide: 'hb guide',
-  ui: 'hb ui [--port n]',
+  ui: 'hb ui [--project <dir>]... [--port <n>]',
   brief: 'hb brief [--json] [--no-fetch] [--now <iso>] [--as host:name]',
   version: 'hb version',
   changes: 'hb changes [--since <release>] [--json]',
@@ -342,7 +343,7 @@ const EXAMPLE = {
   pump: 'hb pump --as claude:coordinator --builds 3 --grooms 1',
   run: 'hb run harness-task --task APP-3 --as codex:worker-1, then hb run --wait <the run id it printed> --as codex:worker-1',
   guide: 'hb guide',
-  ui: 'hb ui --port 3090',
+  ui: 'hb ui --project /path/to/shop --project /path/to/lab --port 3090',
   brief: 'hb brief --as claude:coordinator',
   version: 'hb --version',
   changes: 'hb changes --since hornbook-0.12.110',
@@ -369,7 +370,7 @@ try {
     allowPositionals: true,
     options: {
       version: { type: 'boolean' },
-      days: { type: 'string' }, end: { type: 'string' }, project: { type: 'string' }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
+      days: { type: 'string' }, end: { type: 'string' }, project: { type: 'string', multiple: true }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
       locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-push': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' }, claimed: { type: 'boolean' },
       detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, 'recover-launch': { type: 'string' }, retire: { type: 'string' }, reason: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
       port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
@@ -385,7 +386,9 @@ try {
   process.exit(2);
 }
 const [cmd, ...args] = positionals;
-const project = path.resolve(opts.project ?? '.');
+// `--project` repeats for `hb ui`; every other command keeps today's single value, resolved from the last one given.
+const namedProjects = opts.project === undefined ? [] : Array.isArray(opts.project) ? opts.project : [opts.project];
+const project = path.resolve(namedProjects.at(-1) ?? '.');
 const globalCommand = opts.version || !cmd || ['version', 'projects', 'suggestions', 'help'].includes(cmd);
 const plainHelp = !cmd && opts.help;
 // A command whose one folder argument is missing says how to call it, before any project or release is read.
@@ -1047,7 +1050,7 @@ const commands = {
     if (found.mismatch) throw new Error(`release ${id} fails its content hash: a file in ${releasePath(project, id)} no longer matches the hash it was built with. Move that folder out of ${stateRel(project, 'releases')} (keep it for review), then run hb sync: it rebuilds the release for the current commit from the manifest and the lock, and checks it against the active release.`);
     process.stdout.write(readGuide(found.dir));
   },
-  async ui() { process.exitCode = await serve(project, opts.port); },
+  async ui() { process.exitCode = await openUi(namedProjects, { port: opts.port === undefined ? 3090 : Number(opts.port) }); },
   // Read only: the state a new session needs. Every part either answers or says why it could not.
   brief() {
     const now = isoTime('--now', opts.now);

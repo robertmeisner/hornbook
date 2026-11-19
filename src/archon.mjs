@@ -3325,32 +3325,40 @@ export function updateCostRecord(project, listRuns = () => archonJson(project, [
 }
 
 // The one place a foreground console starts. Tests may pass another start function, but this default always hides the
-// child window on Windows and is the call the static WindowsHide check audits.
-function startUiProcess(bin, args, { cwd, env, stdio }) {
-  return spawn(bin, args, { cwd, env, stdio, windowsHide: true });
+// child window on Windows and is the call the static WindowsHide check audits. Every other option the caller gives,
+// such as the detached process group the hub ends on stop, is forwarded.
+function startUiProcess(bin, args, opts) {
+  return spawn(bin, args, { ...opts, windowsHide: true });
+}
+
+// Starts one console and keeps its start record; the caller holds the child, and `serve` waits for it while the hub
+// (`hb ui` with its page) ends it with the process tree when it stops.
+export function consoleChild(project, port, { spawnImpl = startUiProcess, env, detached = false } = {}) {
+  const release = activeRelease(project);
+  const bin = archonBinFor(release);
+  const file = statePath(project, 'ui.json');
+  const child = spawnImpl(bin, ['serve', ...(port ? ['--port', String(port)] : [])], { cwd: project, env: env ?? archonEnv(), stdio: 'inherit', windowsHide: true, ...(detached && { detached: true }) });
+  // A start record identifies this project, the release and pin it resolved, and the process on this host. Older
+  // records with fewer fields are observed as legacy/unknown rather than assumed to be this project's console.
+  child.once('spawn', () => writeJson(file, {
+    pid: child.pid,
+    port: Number(port ?? 3090),
+    project: realProject(project),
+    host: os.hostname(),
+    release: release.id ?? null,
+    pin: release.tools?.archon?.version ?? null,
+    startedAt: new Date().toISOString(),
+  }));
+  child.on('close', () => {
+    const { record } = readUiMetadata(project);
+    if (record?.pid === child.pid) fs.rmSync(file, { force: true });
+  });
+  return child;
 }
 
 export function serve(project, port, { spawnImpl = startUiProcess, env } = {}) {
   return new Promise((resolve) => {
-    const release = activeRelease(project);
-    const bin = archonBinFor(release);
-    const file = statePath(project, 'ui.json');
-    const child = spawnImpl(bin, ['serve', ...(port ? ['--port', String(port)] : [])], { cwd: project, env: env ?? archonEnv(), stdio: 'inherit', windowsHide: true });
-    // A start record identifies this project, the release and pin it resolved, and the process on this host. Older
-    // records with fewer fields are observed as legacy/unknown rather than assumed to be this project's console.
-    child.once('spawn', () => writeJson(file, {
-      pid: child.pid,
-      port: Number(port ?? 3090),
-      project: realProject(project),
-      host: os.hostname(),
-      release: release.id ?? null,
-      pin: release.tools?.archon?.version ?? null,
-      startedAt: new Date().toISOString(),
-    }));
-    child.on('close', (code) => {
-      const { record } = readUiMetadata(project);
-      if (record?.pid === child.pid) fs.rmSync(file, { force: true });
-      resolve(code);
-    });
+    const child = consoleChild(project, port, { spawnImpl, env });
+    child.on('close', (code) => resolve(code));
   });
 }

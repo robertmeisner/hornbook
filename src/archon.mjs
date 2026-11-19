@@ -747,6 +747,16 @@ export function journalLines(project) {
   });
 }
 
+// The spend the harness recorded for each run a spend limit stopped, as a Map from run id: the last journal line of a run
+// with a non-empty `stopped` and a `usd` above 0. The journal's `usd` is 0 both when nothing was metered and when nothing was spent.
+export function stoppedSpend(project) {
+  const spent = new Map();
+  for (const r of journalLines(project)) {
+    if (typeof r.run === 'string' && r.run && typeof r.stopped === 'string' && r.stopped.trim() && Number.isFinite(r.usd) && r.usd > 0) spent.set(r.run, r.usd);
+  }
+  return spent;
+}
+
 export const RECOVERY_MODES = ['resume', 'adopt'];
 const attemptNumber = (value) => (Number.isSafeInteger(value) && value > 0 ? value : 0);
 
@@ -3274,10 +3284,11 @@ function taskSizes(project) {
   try { return JSON.parse(res.stdout); } catch (e) { throw new Error(`task sizes printed no readable JSON: ${e.message}`); }
 }
 
-// Regenerates the marked part of docs/costs.md from one run-list call and the task sizes. Never throws: the outcome is only
-// reported. The run list is checked before the sizes are read, so a refused list reports its own reason.
+// Regenerates the marked part of docs/costs.md from one run-list call, the task sizes and the known spend of the runs a spend
+// limit stopped. Never throws: the outcome is only reported. The run list is checked before the sizes and the run log are read,
+// so a refused list reports its own reason.
 // Each process writes its own temporary file and renames it, so the record is never half-written.
-export function updateCostRecord(project, listRuns = () => archonJson(project, ['workflow', 'runs', '--limit', '10000']), readSizes = taskSizes, verify = () => {}) {
+export function updateCostRecord(project, listRuns = () => archonJson(project, ['workflow', 'runs', '--limit', '10000']), readSizes = taskSizes, verify = () => {}, readSpent = stoppedSpend) {
   const file = path.join(project, 'docs/costs.md');
   let bytes;
   try { bytes = fs.readFileSync(file); } catch { return { skipped: true }; }
@@ -3293,7 +3304,9 @@ export function updateCostRecord(project, listRuns = () => archonJson(project, [
   if (refused) return { error: refused };
   let sizes;
   try { sizes = readSizes(project); } catch (e) { return { error: `sizes: ${e.message}` }; }
-  const out = renderCosts(list, sizes);
+  let spent;
+  try { spent = readSpent(project); } catch (e) { return { error: `run log: ${e.message}` }; }
+  const out = renderCosts(list, sizes, spent);
   if (out.refused) return { error: out.refused };
   verify();
   const tmp = path.join(path.dirname(file), `.costs.md.${process.pid}.tmp`);

@@ -65,20 +65,35 @@ const QUICK_NAMES = [
   'situation-skills', 'skill-text', 'snapshot', 'split-drafts-reach-steps',
   // DH-906's stall-dump test ran in 2.4 to 2.7 s wall (2.1 s in node --test) through npm test, solo, on 2026-11-17.
   'stall-dump', 'suggestions-split',
-  'suite-agent-guard', 'suite-files', 'test-concurrency', 'test-proof', 'test-timeout', 'tools-announce', 'validate',
+  // DH-997's reporter test feeds the reporter a hand-made event list and calls two functions of this file: no process, no wait; it ran in 0.2 s in node --test solo on 2026-11-19.
+  'suite-agent-guard', 'suite-files', 'test-concurrency', 'test-durations-reporter', 'test-proof', 'test-timeout', 'tools-announce', 'validate',
   'wordmerge', 'workflow-routing',
 ];
 export const QUICK = [...SCANS, ...QUICK_NAMES.map((name) => `test/${name}.test.mjs`)];
 
 // With HB_TEST_RESULTS set, the run also writes the per-file results list to that file through test/test-results-reporter.mjs,
-// given as the reporter's destination so no test process needs the variable. A reporter given explicitly replaces Node's
-// default one, and reporters on NODE_OPTIONS (the gate's file-times) add to ours, so spec is added only when NODE_OPTIONS names none.
-// A copy of this runner without the reporter file beside it (a probe project) runs without results, and never fails for it.
-export function resultsReporters(env) {
-  const file = path.join(path.dirname(fileURLToPath(import.meta.url)), 'test-results-reporter.mjs');
-  if (!env.HB_TEST_RESULTS || !fs.existsSync(file)) return [];
-  const own = ['--test-reporter=' + pathToFileURL(file).href, '--test-reporter-destination=' + path.resolve(env.HB_TEST_RESULTS)];
+// given as the reporter's destination so no test process needs the variable. Given a destination, it also writes the durations of the
+// slow tests there through test/test-durations-reporter.mjs (DH-997). A reporter given explicitly replaces Node's default one, and
+// reporters on NODE_OPTIONS (the gate's file-times) add to ours, so spec is added only when NODE_OPTIONS names none.
+// A copy of this runner without a reporter file beside it (a probe project) runs without that file, and never fails for it.
+export function resultsReporters(env, durations = null) {
+  const dir = path.dirname(fileURLToPath(import.meta.url));
+  const own = [];
+  for (const [name, destination] of [['test-results-reporter.mjs', env.HB_TEST_RESULTS && path.resolve(env.HB_TEST_RESULTS)], ['test-durations-reporter.mjs', durations]]) {
+    const file = path.join(dir, name);
+    if (destination && fs.existsSync(file)) own.push('--test-reporter=' + pathToFileURL(file).href, '--test-reporter-destination=' + destination);
+  }
+  if (!own.length) return [];
   return /--test-reporter\b/.test(env.NODE_OPTIONS ?? '') ? own : ['--test-reporter=spec', '--test-reporter-destination=stdout', ...own];
+}
+
+// Where this run writes the durations of its slow tests (DH-997), or null: beside the HB_TEST_RESULTS file when it is set (the gate
+// gives each check its own results file, so each gets its own), else a whole-suite run (no arguments; the host checks set no
+// HB_TEST_RESULTS) takes test-durations/<UTC time>-<pid>.json under the test root, and a named, quick or changed run takes none.
+// The suite never deletes these files, as with the stall dumps.
+export function durationsFile({ env, args, root, now, pid }) {
+  if (env.HB_TEST_RESULTS) return path.resolve(env.HB_TEST_RESULTS).replace(/\.json$/, '') + '-durations.json';
+  return args.length ? null : path.join(root, 'test-durations', `${new Date(now).toISOString().replace(/[-:.]/g, '')}-${pid}.json`);
 }
 
 const FORM = 'npm test -- test/<file>.test.mjs';
@@ -259,8 +274,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const registry = path.join(runDir, 'processes');
   fs.mkdirSync(registry);
   const env = isolatedEnv(process.env, runDir);
-  // The results file is the reporter's destination; the tests, and the nested runs they start, must not write it too.
-  const reporters = resultsReporters(env);
+  // The results and durations files are the reporters' destinations; the tests, and the nested runs they start, must not write them too.
+  const durations = durationsFile({ env, args, root, now: new Date(), pid: process.pid });
+  const reporters = resultsReporters(env, durations);
   const stallDir = stallDumpDir(env);
   if (stallDir) env.HB_TEST_STALL_DIR = stallDir;
   delete env.HB_TEST_RESULTS;
@@ -276,6 +292,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.stderr.write(result.stderr || '');
     console.error(`npm test stopped: a quick scan of the source failed (${scans.join(', ')}), and the other tests did not run.`);
   } else {
+    // Node opens a reporter's destination without making its folder; a copy of this runner without the reporter file makes none.
+    if (durations && reporters.includes('--test-reporter-destination=' + durations)) fs.mkdirSync(path.dirname(durations), { recursive: true });
     const child = spawn(process.execPath, suiteArgs({ cores, active, files: files.length ? files : [PATTERN], reporters }), { stdio: 'inherit', env, windowsHide: true });
     if (held && child.pid !== undefined) {
       try {

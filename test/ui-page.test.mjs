@@ -206,6 +206,34 @@ test('two named projects: one page URL on 127.0.0.1 with Archon first and the pr
   for (const call of boards.calls) assert.equal(fs.existsSync(call.folder), false, 'each snapshot folder is removed');
 });
 
+// DH-1017: the upper menu is branded and icon-led, and the tab labels, data-tab attributes and tab/on class names the
+// page script toggles stay byte-identical.
+test('the menu carries the brand mark, one inline icon per tab and the tidied styling', async (t) => {
+  const box = sandbox('menu');
+  const only = projectOn(box, 'shop');
+  const out = output();
+  const signals = new EventEmitter();
+  const boards = fakeBoards();
+  const run = startUi(t, [only], runOptions(box, out, boards, noConsole(), [], signals, { consolePort: async () => 6610 }));
+  const body = await readPage(await pageUrl(out));
+  const buttons = [...body.matchAll(/<button\b[^>]*>.*?<\/button>/gs)].map((match) => match[0]);
+  assert.equal(buttons.length, 2, 'one button per tab');
+  assert.match(buttons[0], /^<button type="button" class="tab on" data-tab="0"><svg class="icon console"/, 'the Archon button keeps its class and attribute and carries the console glyph');
+  assert.match(buttons[1], /^<button type="button" class="tab" data-tab="1"><svg class="icon board"/, 'a project button keeps its class and attribute and carries the board glyph');
+  assert.ok(buttons[0].endsWith('Archon</button>'), 'the Archon label text is unchanged');
+  assert.ok(buttons[1].endsWith('shop (shop-1.0.0)</button>'), 'the project label text is unchanged');
+  assert.match(body, /<nav><span class="brand"><svg class="brand-mark".*?<\/svg>hb ui<\/span><button/s, 'the brand mark leads the menu, before the tabs');
+  assert.ok(!/<img\b|<link\b|@import|url\(/.test(body), 'the page loads no external asset');
+  const css = body.slice(body.indexOf('<style>'), body.indexOf('</style>'));
+  assert.match(css, /\.tab\{[^}]*border-radius:999px/, 'the tabs are pills');
+  assert.match(css, /\.tab:hover\{[^}]*color:/, 'the tabs have a hover state');
+  assert.match(css, /\.tab\.on\{[^}]*color:#fff/, 'the active tab text is brighter');
+  assert.match(css, /\.tab\.on::after\{[^}]*background:#7aa2f7/, 'the active tab carries an accent indicator bar');
+  for (const found of urlsOn(body)) assert.match(found, /^http:\/\/127\.0\.0\.1:\d+\/?$/, `every URL on the page is loopback: ${found}`);
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+});
+
 test('Ctrl+C closes the page, ends every started server and removes the snapshots', async (t) => {
   const box = sandbox('stop');
   const only = projectOn(box, 'solo');

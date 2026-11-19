@@ -3,6 +3,7 @@ import { describe, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { estimateFromCosts } from '../src/build.mjs';
 import { accounting, renderCosts, stepTable } from '../src/costs.mjs';
 import { stoppedSpend, updateCostRecord } from '../src/archon.mjs';
 import { statePath } from '../src/names.mjs';
@@ -144,6 +145,8 @@ const LIST = { runs: RUNS, total: RUNS.length, counts: {}, scopeFallback: false 
 const GENERATED = `
 ## Per task
 
+USD in every table below is the list-price estimate the AI client reports, not a bill; – means none was reported.
+
 | Task | Runs | Workflows | Time | Input, all | Cached | Non-cached | Output | USD |
 |---|---|---|---|---|---|---|---|---|
 | DH-2 | 2 | adjudicate, task | 2h 09m | 1.33M | 0.00M | 0.00M | 15k | $2.01 |
@@ -282,6 +285,63 @@ describe('renderCosts with the task sizes', () => {
     assert.ok(text.includes('## Size per class\n\n| Class | Tasks | Run text | Files | Lines | Runs | Time | Non-cached | USD |\n|---|---|---|---|---|---|---|---|---|\n'
       + ['S', 'M', 'L', 'XL'].map((c) => `| ${c} | 0 | – | – | – | – | – | – | – |`).join('\n')));
     assert.ok(text.includes('## Size per task\n\n| Task | Class | Run text | Criteria | Plan steps | Paths | Files | Code | Tests | Docs | Groom rounds | Review rounds | Runs | Time | Non-cached | USD |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n\n## Size per class'));
+  });
+});
+
+describe('a cancelled run and the USD legend', () => {
+  // The cancelled runs have a completed_at, which is when someone cancelled them: 10 hours and 2 hours after they started.
+  const metadata = { total_tokens_in: 4000000, total_cache_read_tokens: 1000000, total_tokens_out: 500000, total_cost_usd: 0.25 };
+  const run = (id, task, status, start, minutes, meta = {}) => ({ id: `${id}-x`, workflow_name: 'harness-task', user_message: `${task} x`, status, ...at(start, minutes * 60000), metadata: meta });
+  const RUNS_C = [
+    run('c4444444', 'DH-21', 'cancelled', '2026-11-03T13:00:00.000Z', 120),
+    run('c3333333', 'DH-20', 'failed', '2026-11-03T12:30:00.000Z', 5),
+    run('c2222222', 'DH-20', 'completed', '2026-11-03T12:00:00.000Z', 10),
+    run('c1111111', 'DH-20', 'cancelled', '2026-11-03T00:00:00.000Z', 600, metadata),
+  ];
+  const SIZES_C = { ledger: 'a'.repeat(40), tasks: ['DH-20', 'DH-21'].map((id) => (
+    { id, chars: 1000, class: 'S', criteria: 1, steps: 1, paths: 1, files: 2, lines: { code: 1, tests: 1, docs: 1 }, groomRounds: 0, reviewRounds: null })) };
+  const text = renderCosts({ runs: RUNS_C, total: RUNS_C.length }, SIZES_C).text;
+  const rowsOf = (prefix) => text.split('\n').filter((l) => l.startsWith(prefix));
+
+  test('a cancelled run is a dash in Time and adds no time to its task, the Total row or a class mean; its tokens and USD still count', () => {
+    assert.deepEqual(rowsOf('| c'), [
+      '| c1111111 | 2026-11-03 00:00 | harness-task | DH-20 | cancelled | – | 4.00M | 1.00M | 3.00M | 500k | $0.25 |',
+      '| c2222222 | 2026-11-03 12:00 | harness-task | DH-20 | completed | 10m | – | – | – | – | – |',
+      '| c3333333 | 2026-11-03 12:30 | harness-task | DH-20 | failed | 5m | – | – | – | – | – |',
+      '| c4444444 | 2026-11-03 13:00 | harness-task | DH-21 | cancelled | – | – | – | – | – | – |',
+    ]);
+    assert.deepEqual([...rowsOf('| DH-2'), ...rowsOf('| **Total**'), ...rowsOf('| S |')], [
+      '| DH-20 | 3 | task | 15m | 4.00M | 1.00M | 3.00M | 500k | $0.25 |',
+      '| DH-21 | 1 | task | – | – | – | – | – | – |',
+      '| DH-20 | S | 1,000 | 1 | 1 | 1 | 2 | 1 | 1 | 1 | 0 | – | 3 | 15m | 3.00M | $0.25 |',
+      '| DH-21 | S | 1,000 | 1 | 1 | 1 | 2 | 1 | 1 | 1 | 0 | – | 1 | – | – | – |',
+      '| **Total** | 4 | task | 15m | 4.00M | 1.00M | 3.00M | 500k | $0.25 |',
+      '| S | 2 | 1,000 | 2 | 3 | 2 | 15m | 3.00M | $0.25 |',
+    ]);
+  });
+
+  test('one line under ## Per task calls USD a list-price estimate and not a bill, and all four USD headers stay USD', () => {
+    const lines = text.split('\n');
+    const legend = lines[lines.indexOf('## Per task') + 2];
+    assert.match(legend, /^USD in every table below is the list-price estimate .*, not a bill; – means none was reported\.$/);
+    assert.equal(lines[lines.indexOf('## Per task') + 1], '', 'the legend is directly under the heading, after the blank line');
+    assert.equal(lines[lines.indexOf('## Per task') + 3], '', 'and it is one line');
+    const headers = lines.filter((l) => /^\| (Task|Class|Run) \|/.test(l));
+    assert.equal(headers.length, 4);
+    for (const h of headers) assert.match(h, /\| USD \|$/);
+  });
+
+  test('estimateFromCosts over the generated text reads Time and USD from the completed runs, as before', () => {
+    assert.deepEqual(estimateFromCosts(renderCosts(LIST, SIZES).text), {
+      label: 'estimate',
+      source: 'docs/costs.md',
+      workflows: {
+        'harness-adjudicate': { runs: 1, seconds: 60, usd: 1.01 },
+        'harness-groom': { runs: 1, seconds: 0, usd: 1 },
+        'harness-task': { runs: 1, seconds: 7680, usd: 1.01 },
+      },
+      classes: { S: { tasks: 2, seconds: 7740, usd: 1.26 }, L: { tasks: 1, seconds: 0, usd: 1 } },
+    });
   });
 });
 

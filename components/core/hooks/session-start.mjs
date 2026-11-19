@@ -6,11 +6,17 @@ import { fileURLToPath } from 'node:url';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 // Claude Code passes on at most 10,000 characters of additionalContext; a longer one is saved to a file and the session sees only
-// a 2,000-character preview. So the hook prints the short core the build writes (policy-core.md) and never falls back to the whole
-// policy; the rules are never cut, and the backlog summary below is trimmed to what is left.
+// a 2,000-character preview. So the hook prints the policy part the build's plan holds (policy-core-parts.json): the core whole, less
+// the policy.append lines that do not fit, with one line naming the file that holds them. A release built before DH-1011 has no plan, so
+// the hook prints policy-core.md as before and never falls back to the whole policy; the rules are never cut, and the backlog summary
+// below is trimmed to what is left.
 const LIMIT = 10000;
 let additionalContext = '';
-try { additionalContext = readFileSync(join(root, 'policy-core.md'), 'utf8'); } catch { /* a hook never blocks a session */ }
+try {
+  const parts = JSON.parse(readFileSync(join(root, 'policy-core-parts.json'), 'utf8'));
+  if (typeof parts?.text === 'string') additionalContext = parts.text;
+} catch { /* a release built before the plan, or an unreadable plan */ }
+if (!additionalContext) try { additionalContext = readFileSync(join(root, 'policy-core.md'), 'utf8'); } catch { /* a hook never blocks a session */ }
 
 // A summarised or cleared context forgets what hb start put into it. Claude Code runs this hook with --forget for those
 // two sources only (hooks.json, matcher "compact|clear"), so nothing is read from stdin and a session start never waits.

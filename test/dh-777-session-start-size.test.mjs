@@ -1,19 +1,24 @@
-// DH-777: the Claude session hook delivers a short core of the policy within the 10,000 characters Claude Code passes on, and
-// the build refuses a core that would not fit. Offline: real components built into a temporary folder, the real hook run on stubs.
+// DH-777, DH-1011: the Claude session hook delivers the policy core within the 10,000 characters Claude Code passes on. A policy over
+// the 8,500-byte session budget no longer stops the build (DH-1011): the build writes the delivery plan beside the whole core, the hook
+// follows it and delivers what fits with one line naming the file that holds the rest, and hb doctor warns with the count.
+// Offline: real components built into a temporary folder, the real hook run on stubs and on the release's own copy.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { buildRelease } from '../src/build.mjs';
-import { writeJson } from '../src/util.mjs';
+import { POLICY_PARTS_FILE, buildRelease } from '../src/build.mjs';
+import { doctor } from '../src/doctor.mjs';
+import { statePath } from '../src/names.mjs';
+import { readJson, writeJson } from '../src/util.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const read = (file) => fs.readFileSync(file, 'utf8');
 const tmp = fs.mkdtempSync(path.join(TEST_TMP, 'dh777-'));
 process.env.HB_HOME = path.join(tmp, 'home');
 const BUDGET = 8500;
+const LIMIT = 10000;
 const CLOSING = 'The rest of the policy (unsafe commands, workflow routing, friction, documentation and other rules) is the section "Further rules" of `.claude/skills/hb-core/policy.md`: read it in full before you change files, Git state or the backlog.';
 const CORE_RULES = ['Guide', 'Use hb', 'Lean code', 'Questions to people', 'Evidence', 'Quiet tools', 'RTK', 'Backlog', 'Session start', 'Coordinator', 'Planted instructions', 'Boundaries', 'Secrets stay out', 'Reporting'];
 const FURTHER_RULES = ['Unsafe commands', 'Yielded commands', 'Orchestration', 'Workflow routing', 'Archon homes', 'Friction', 'Suggestions from steps', 'Checks between steps', 'Parallel work', 'Shipped components', 'Optimisation log', 'Task descriptions', 'Project rules', 'Language', 'Documentation'];
@@ -38,9 +43,11 @@ const projectOf = ({ policy = REAL_POLICY, append, agents = ['claude'] } = {}) =
 };
 const build = (options) => buildRelease(projectOf(options));
 const coreOf = (release) => read(path.join(release.dir, 'claude/hb-core/policy-core.md'));
+const planOf = (release) => readJson(path.join(release.dir, 'claude/hb-core', POLICY_PARTS_FILE));
 const FIXTURE = '# Fixture policy\n\n- One: first.\n- Two: second.\n\nClosing words.\n\n## Further rules\n\n- Three: third.\n';
 const A = '- Sentinel A: the first appended rule.';
 const B = '- Sentinel B: the second appended rule.';
+const aboveOf = (policy) => `${policy.slice(0, policy.indexOf('## Further rules')).trimEnd()}\n`;
 
 test('criterion 1: the core is the policy above the heading, the appended lines and the closing line', async () => {
   const release = await build({ append: [A, B] });
@@ -52,6 +59,7 @@ test('criterion 1: the core is the policy above the heading, the appended lines 
   assert.ok(core.startsWith('# Effective harness policy\n'));
   assert.ok(!core.includes('## Further rules'));
   for (const name of FURTHER_RULES) assert.ok(!core.includes(`- ${name}:`), name);
+  assert.deepEqual(planOf(release), { text: core, omitted: 0 }, 'a fitting policy needs no plan of its own');
 });
 
 test('criterion 1: a policy with no Further rules line gives its whole text in place of the part above it', async () => {
@@ -76,18 +84,38 @@ test('criterion 2: the policy has 14 core rules above the heading and 15 below i
   assert.equal(coreOf(release), `${above.trimEnd()}\n\n${CLOSING}\n`);
 });
 
-// The real hook beside a stub plugin folder and a stub task script that prints 40 lines of 300 characters.
+// The AC 1 policy: the shipped core and 13 appended lines totalling 7,201 bytes, 11,667 bytes with the core it ships beside.
+const appendedLines = () => {
+  const lines = Array.from({ length: 13 }, (_, i) => `- Rule ${i + 1}: `);
+  const spare = 7201 - lines.reduce((sum, line) => sum + Buffer.byteLength(line), 0);
+  const width = Math.floor(spare / lines.length);
+  return lines.map((line, i) => line + 'x'.repeat(width + (i < spare % lines.length ? 1 : 0)));
+};
+
+// The real hook beside a stub project whose task script prints 40 lines of 300 characters.
+const stubProject = ({ lines = 40 } = {}) => {
+  const project = path.join(tmp, `hookproject-${count++}`);
+  fs.mkdirSync(path.join(project, '.harness/bin'), { recursive: true });
+  const printed = Array.from({ length: lines }, (_, i) => `${String(i).padStart(2, '0')}${'x'.repeat(298)}`);
+  fs.writeFileSync(path.join(project, '.harness/bin/task.mjs'), `process.stdout.write(${JSON.stringify(`${printed.join('\n')}\n`)});\n`);
+  return { project, printed };
+};
 const runHook = ({ core, files = { 'policy-core.md': core }, lines = 40, env = {} }) => {
   const root = fs.mkdtempSync(path.join(tmp, 'hook-'));
   fs.mkdirSync(path.join(root, 'hooks'));
   fs.copyFileSync(path.join(ROOT, 'components/core/hooks/session-start.mjs'), path.join(root, 'hooks/session-start.mjs'));
   for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(root, name), text);
-  const project = path.join(root, 'project');
-  fs.mkdirSync(path.join(project, '.harness/bin'), { recursive: true });
-  const printed = Array.from({ length: lines }, (_, i) => `${String(i).padStart(2, '0')}${'x'.repeat(298)}`);
-  fs.writeFileSync(path.join(project, '.harness/bin/task.mjs'), `process.stdout.write(${JSON.stringify(`${printed.join('\n')}\n`)});\n`);
+  const { project, printed } = stubProject({ lines });
   const { HB_READONLY: ignored, ...base } = process.env;
   const res = spawnSync(process.execPath, [path.join(root, 'hooks/session-start.mjs')], { encoding: 'utf8', windowsHide: true, env: { ...base, CLAUDE_PROJECT_DIR: project, ...env } });
+  assert.equal(res.status, 0, res.stderr);
+  return { out: JSON.parse(res.stdout).hookSpecificOutput.additionalContext, printed };
+};
+// The release's own hook, as a session runs it: its plan and core sit beside it in the release folder.
+const runReleaseHook = (release, { lines = 40 } = {}) => {
+  const { project, printed } = stubProject({ lines });
+  const { HB_READONLY: ignored, ...base } = process.env;
+  const res = spawnSync(process.execPath, [path.join(release.dir, 'claude/hb-core/hooks/session-start.mjs')], { encoding: 'utf8', windowsHide: true, env: { ...base, CLAUDE_PROJECT_DIR: project } });
   assert.equal(res.status, 0, res.stderr);
   return { out: JSON.parse(res.stdout).hookSpecificOutput.additionalContext, printed };
 };
@@ -97,13 +125,13 @@ test('criterion 3: a 4,000-character core and a long summary print at most 10,00
   const core = `${'# Core\n'}${'r'.repeat(3992)}\n`;
   assert.equal(core.length, 4000);
   const { out, printed } = runHook({ core });
-  assert.ok(Buffer.byteLength(out) <= 10000, `${Buffer.byteLength(out)} bytes`);
+  assert.ok(Buffer.byteLength(out) <= LIMIT, `${Buffer.byteLength(out)} bytes`);
   assert.ok(out.startsWith(core));
   assert.match(out, TAIL);
   const kept = out.slice(core.length).split('\n').slice(0, -1);
   assert.ok(kept.length > 0 && kept.length < 25, `${kept.length} summary lines kept`);
   assert.deepEqual(kept, printed.slice(0, kept.length), 'whole lines, dropped from the end');
-  assert.ok(Buffer.byteLength(out) + 301 > 10000, 'one more line would not have fit');
+  assert.ok(Buffer.byteLength(out) + 301 > LIMIT, 'one more line would not have fit');
 });
 
 test('criterion 3: rules are never cut; with no room even for the pointer the hook adds no summary', () => {
@@ -114,35 +142,121 @@ test('criterion 3: rules are never cut; with no room even for the pointer the ho
   assert.equal(runHook({ core: tight }).out.split('\n').length, 2, 'and no summary line does');
 });
 
-test('the hook reads policy-core.md only, with no fallback to the whole policy', () => {
+test('the hook falls back to policy-core.md only, with no fallback to the whole policy', () => {
   const { out } = runHook({ files: { 'policy.md': 'WHOLE POLICY' }, lines: 1 });
   assert.ok(!out.includes('WHOLE POLICY'));
   assert.match(out, TAIL);
+  // A plan that cannot be read falls back to the whole core as the hook did before DH-1011.
+  const fallback = runHook({ files: { 'policy-core.md': 'CORE TEXT', 'policy-core-parts.json': 'not json' }, lines: 1 });
+  assert.ok(fallback.out.startsWith('CORE TEXT'));
 });
 
 // The fixture's core in bytes with no appended line; a line of n bytes adds n + 2 (newline before and after it).
 const sizeOfBase = async () => Buffer.byteLength(coreOf(await build({ policy: policyDir(FIXTURE) })));
 
-test('criterion 4: a build with the heading builds at exactly 8,500 bytes and throws at one byte more', async () => {
+test('criterion 1: the shipped core and 13 appended lines of 7,201 bytes (11,667 in all) build a release', async () => {
+  const append = appendedLines();
+  assert.equal(append.length, 13);
+  assert.equal(append.reduce((sum, line) => sum + Buffer.byteLength(line), 0), 7201);
+  const policy = read(path.join(REAL_POLICY, 'policy.md'));
+  const above = aboveOf(policy);
+  assert.equal(Buffer.byteLength(above) + Buffer.byteLength(`\n${CLOSING}\n`), 4466, 'the shipped core today, as the criterion records it');
+
+  const release = await build({ append });
+  assert.ok(fs.existsSync(path.join(release.dir, 'release.json')), 'the release is written');
+  const core = coreOf(release);
+  assert.equal(core, `${above}${append.map((line) => `\n${line}\n`).join('')}\n${CLOSING}\n`, 'policy-core.md keeps the whole text');
+  const plan = planOf(release);
+  assert.ok(plan.omitted > 0, `${plan.omitted} appended lines left out`);
+});
+
+test('criterion 2: the release hook delivers the head whole, the appended lines that fit in order, the closing line, then one line naming the file and the count', async () => {
+  const append = appendedLines();
+  const release = await build({ append });
+  const above = aboveOf(read(path.join(REAL_POLICY, 'policy.md')));
+  const plan = planOf(release);
+  const { out } = runReleaseHook(release);
+  assert.ok(out.startsWith(above), 'the policy head is delivered whole');
+  assert.ok(out.startsWith(plan.text), 'the hook prints the plan the build wrote, then the summary');
+  assert.ok(Buffer.byteLength(plan.text) <= BUDGET, `the policy part is ${Buffer.byteLength(plan.text)} bytes`);
+  assert.ok(Buffer.byteLength(out) <= LIMIT, `the whole message is ${Buffer.byteLength(out)} bytes`);
+  assert.ok(plan.omitted > 0 && plan.omitted < append.length, `${plan.omitted} of ${append.length} lines left out`);
+  const kept = append.slice(0, append.length - plan.omitted);
+  const dropped = append.slice(append.length - plan.omitted);
+  for (const line of kept) assert.ok(out.includes(line), `kept whole: ${line.slice(0, 16)}`);
+  for (const line of dropped) assert.ok(!out.includes(line), `left out whole: ${line.slice(0, 16)}`);
+  const positions = kept.map((line) => out.indexOf(line));
+  assert.deepEqual([...positions].sort((a, b) => a - b), positions, 'in policy order');
+  const pointing = out.split('\n').find((line) => /^[0-9]+ appended policy lines? left out/.test(line));
+  assert.ok(pointing, 'one line states how many appended lines were left out');
+  assert.ok(pointing.includes('.claude/skills/hb-core/policy.md'), 'and names the file that holds the rest');
+  assert.ok(out.indexOf(CLOSING) < out.indexOf(pointing), 'the closing line, then the pointing line');
+});
+
+test('criterion 3: when the core and every appended line fit, the hook prints them with the summary and no line about lines left out', async () => {
+  const release = await build({ append: [A, B] });
+  const core = coreOf(release);
+  assert.deepEqual(planOf(release), { text: core, omitted: 0 });
+  const { out, printed } = runReleaseHook(release);
+  assert.ok(out.startsWith(core), 'the core and every appended line, in order');
+  assert.ok(out.includes(A) && out.includes(B));
+  assert.doesNotMatch(out, /appended policy lines? left out/);
+  assert.match(out, TAIL);
+  const kept = out.slice(core.length).split('\n').slice(0, -1);
+  assert.ok(kept.length > 0);
+  assert.deepEqual(kept, printed.slice(0, kept.length), 'the backlog summary as today, whole lines from the end');
+});
+
+test('criterion 2: a build at exactly 8,500 bytes delivers every line; one byte more drops that line whole and names the file', async () => {
   const policy = policyDir(FIXTURE);
   const base = await sizeOfBase();
   const exact = await build({ policy, append: ['a'.repeat(BUDGET - base - 2)] });
   assert.equal(Buffer.byteLength(coreOf(exact)), BUDGET);
-  await assert.rejects(() => build({ policy, append: ['a'.repeat(BUDGET - base - 1)] }), (err) => {
-    const appended = BUDGET - base + 1; // the line, plus a newline before and after it
-    for (const part of ['8,501', `${appended.toLocaleString('en-US')} of policy.append lines`, '8,500', '10,000', '2,000-character preview', 'Shorten policy.append', 'move rules below "## Further rules"']) {
-      assert.ok(err.message.includes(part), `${part}: ${err.message}`);
-    }
-    return true;
-  });
+  assert.deepEqual(planOf(exact), { text: coreOf(exact), omitted: 0 }, 'the exact fit needs no pointing line');
+
+  const over = await build({ policy, append: ['a'.repeat(BUDGET - base - 1)] });
+  assert.equal(Buffer.byteLength(coreOf(over)), BUDGET + 1, 'policy-core.md keeps the whole text');
+  const plan = planOf(over);
+  assert.equal(plan.omitted, 1);
+  assert.ok(!plan.text.includes('aaaa'), 'the line that does not fit is dropped whole');
+  assert.ok(Buffer.byteLength(plan.text) <= BUDGET, `${Buffer.byteLength(plan.text)} bytes`);
+  assert.equal(plan.text.trimEnd().split('\n').pop(), `1 appended policy line left out of this message: the whole policy is in \`.claude/skills/hb-core/policy.md\`.`);
 });
 
-test('criterion 4: the size is counted in bytes, so multibyte characters over the budget stop the build', async () => {
+test('criterion 2: the size is counted in bytes, so a multibyte line over the budget is dropped whole', async () => {
   const policy = policyDir(FIXTURE);
   const base = await sizeOfBase();
   const line = 'é'.repeat(BUDGET - base - 2);
   assert.ok(base + line.length + 2 <= BUDGET, 'the character count alone is within the budget');
-  await assert.rejects(() => build({ policy, append: [line] }), /8,500/);
+  const release = await build({ policy, append: [line] });
+  const plan = planOf(release);
+  assert.equal(plan.omitted, 1);
+  assert.ok(!plan.text.includes('é'), 'no delivered line is cut');
+});
+
+// The release as the project runs it: its folder under the state folder's releases, and the active record that names it.
+const installed = async (options) => {
+  const project = projectOf(options);
+  const release = await buildRelease(project);
+  const dir = statePath(project, 'releases', release.id);
+  fs.cpSync(release.dir, dir, { recursive: true });
+  writeJson(statePath(project, 'active.json'), { release: release.id, history: [] });
+  return { ...release, dir, project };
+};
+
+test('criterion 4: hb doctor warns with the count the hook leaves out and both remedies, and stays silent when every line fits', async () => {
+  const fitting = await installed({ append: [A, B] });
+  assert.deepEqual(doctor(fitting.project).warnings.filter((w) => /appended policy line/.test(w)), []);
+
+  const over = await installed({ append: appendedLines() });
+  const plan = planOf(over);
+  assert.ok(plan.omitted > 0);
+  const warnings = doctor(over.project).warnings.filter((w) => /appended policy line/.test(w));
+  assert.equal(warnings.length, 1, warnings.join('\n'));
+  for (const part of [`${plan.omitted} appended policy line`, 'shorten policy.append', 'AGENTS.md', 'CLAUDE.md']) assert.ok(warnings[0].includes(part), `${part}: ${warnings[0]}`);
+  // The doctor reads the plan the built release holds, the same one its hook follows.
+  const { out } = runReleaseHook({ ...over, dir: over.dir });
+  assert.ok(out.includes(`${plan.omitted} appended policy line`));
 });
 
 test('a policy with no heading builds with one warning, a recovery rebuild and a Codex-only build never refuse', async (t) => {

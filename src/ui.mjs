@@ -37,6 +37,7 @@ function renderPage(tabs) {
 <style>
 html,body{margin:0;height:100%;font:14px system-ui,sans-serif}
 body{background:#181c22}
+/* 46px matches .pane's height offset below, so the page fits the viewport without a scrollbar. */
 nav{display:flex;align-items:center;gap:4px;height:46px;box-sizing:border-box;padding:0 10px;background:#20242c;border-bottom:1px solid #2c323c}
 .brand{display:flex;align-items:center;gap:7px;margin-right:6px;padding-right:14px;border-right:1px solid #343b46;color:#f2f5f9;font-weight:600}
 .brand-mark{flex:none;color:#8ab4ff}

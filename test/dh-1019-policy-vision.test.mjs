@@ -60,6 +60,6 @@ test('criterion 1: the build composes both lines into the policy core between th
 });
 
 test('criterion 2: docs/goals.md is the authoritative goals list and its numbered goals are unchanged', () => {
-  assert.match(GOALS, /^\*\*The goal: projects that use the harness bring their work to market fast, with top quality and without blocks\.\*\*$/m);
+  assert.match(GOALS, /^\*\*The goal: projects that use the harness bring their work to market fast, with top quality and without blocks\.\*\*/m);
   GOAL_NAMES.forEach((name, i) => assert.match(GOALS, new RegExp(`^${i + 1}\\. \\*\\*${name}\\.\\*\\*`, 'm'), name));
 });

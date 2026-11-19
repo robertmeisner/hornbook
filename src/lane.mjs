@@ -10,9 +10,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { actorOf, fetchBranch, taskScript } from './archon.mjs';
-import { checkExecution, checksOf, setupOf, validSetup, keptHostSetup, keptHostCheck, keptPass, lockDir, mergeSuffix, openIntegration, permission, push, targetLock, withLock } from './integrate.mjs';
+import { runTimed } from '../components/backlog/lib/process-tree.mjs';
+import { checkExecution, checksOf, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, withLock } from './integrate.mjs';
 import { readActive } from './project.mjs';
-import { exists, git, readJson, writeJsonAtomic } from './util.mjs';
+import { exists, git, readJson, sha256, writeJsonAtomic } from './util.mjs';
 import { composedLines, wordMergeFile } from './wordmerge.mjs';
 import { statePath } from './names.mjs';
 
@@ -277,8 +278,46 @@ function prepare(project, tasks, earlier = []) {
   return { ok: !missing.length, lane: lane.id, head: head(lane), added: lane.steps.slice(before).map((s) => s.task), missing, steps: lane.steps, conflicts, lines };
 }
 
+// The results list a check writes to HB_TEST_RESULTS, in the format the build gate reads: unique {id, status} entries; null when it is not one.
+function resultsList(file) {
+  try {
+    const list = readJson(file);
+    const ok = Array.isArray(list) && list.every((x) => x && typeof x === 'object' && !Array.isArray(x) && Object.keys(x).sort().join() === 'id,status' && typeof x.id === 'string' && x.id.trim() && ['passed', 'failed'].includes(x.status));
+    return ok && new Set(list.map((x) => x.id)).size === list.length ? list : null;
+  } catch { return null; }
+}
+// An id that is absolute, climbs out of the checkout or reads as an option is never run as a test argument.
+const unrunnable = (id) => path.isAbsolute(id) || /^\.\.(?:[\\/]|$)/.test(path.normalize(id)) || id.startsWith('-');
+const loadSensitiveOf = (records) => (records ?? []).flatMap((c) => (c.loadSensitive ?? []).map((x) => x.id));
+const loadSensitiveLine = (ids) => `load-sensitive: ${ids.join(' ')} failed in the whole suite and passed alone; each is a flaky test to fix with a task of its own`;
+const MAX_ALONE = 20;
+
+// DH-1000: a failed check whose results list names 1 to 20 failed test files is not final yet. Each file runs once, alone,
+// through the release's singleTest in the check's own worktree (no shell, no heavy-check slot, the check's time limit, its
+// own results file). When every one passes alone the suite failed on load, not on a test: the record gets exit code 0, the
+// suite's own code as suiteExitCode and the files as loadSensitive. Every other outcome returns the record as it is.
+function rerunAlone(project, run, record, { results, singleTest, cwd, execution, notes }) {
+  const failed = resultsList(results)?.filter((x) => x.status === 'failed').map((x) => x.id) ?? [];
+  if (!singleTest || !failed.length || failed.length > MAX_ALONE || failed.some(unrunnable)) return record;
+  const ms = Math.max(1, Math.min(0x7fffffff, Math.ceil(execution.limitSeconds * 1000)));
+  const loadSensitive = [];
+  for (const id of failed) {
+    const own = path.join(path.dirname(results), `results-${randomBytes(8).toString('hex')}.json`), argv = singleTest.map((x) => (x === '{test}' ? id : x));
+    const t = performance.now();
+    let res;
+    try { res = runTimed(argv[0], argv.slice(1), { cwd, env: { ...process.env, HB_TEST_RESULTS: own }, timeout: ms, maxBuffer: 1 << 28 }); } catch (e) { res = { status: null, stdout: '', stderr: String(e.message) }; }
+    const durationMs = Math.round(performance.now() - t), bytes = Buffer.from(`${res.stdout}${res.stderr}`), { output } = keepOutput(project, run, bytes);
+    const passed = res.status === 0 && resultsList(own)?.find((x) => x.id === id)?.status === 'passed';
+    notes.push(`  ${id}: ${passed ? 'passed' : 'failed'} alone in ${Math.round(durationMs / 1000)} s; output ${output}`);
+    if (!passed) return record;
+    loadSensitive.push({ id, durationMs, output, outputSha256: sha256(bytes) });
+  }
+  return { ...record, exitCode: 0, suiteExitCode: record.exitCode, loadSensitive };
+}
+
 // Runs the active release's checks once, in a fresh worktree at the lane head, each through the host-check runner: it
-// waits for a shared full-check slot and keeps the raw output, as an integration run does.
+// waits for a shared full-check slot and keeps the raw output, as an integration run does. A failed check that listed
+// failed test files reruns each alone before the lane fails (DH-1000).
 export function laneCheck(project) {
   return locked(project, () => {
     const lane = load(project);
@@ -300,6 +339,7 @@ export function laneCheck(project) {
       if (!validSetup(checkSetup)) throw new Error(`release ${release} has malformed checkSetup`);
       const execution = checkExecution(project, release);
       if (!execution) throw new Error(`release ${release} has no valid check limit`);
+      const singleTest = singleTestOf(project, release);
       const candidate = steps.at(-1).merge;
       // The recheck is asked for before the suite is spent; it can be made while the checks run.
       for (const s of steps) {
@@ -307,7 +347,8 @@ export function laneCheck(project) {
         if (!range.ok) lines.push(`${s.task} cannot land yet: ${range.problems.join('; ')}`);
       }
       if (lane.result?.head === candidate && lane.result.release === release && keptPass(project, lane.id, lane.result.records, { checks: lane.result.checks, candidate, release, execution })) {
-        return { ok: true, head: candidate, checks: lane.result.records, reused: true, lines: [...lines, `the checks already passed on the lane head ${short(candidate)}; next: hb lane land --as <coordinator>`] };
+        const reusedSensitive = loadSensitiveOf(lane.result.records);
+        return { ok: true, head: candidate, checks: lane.result.records, reused: true, lines: [...lines, ...(reusedSensitive.length ? [loadSensitiveLine(reusedSensitive)] : []), `the checks already passed on the lane head ${short(candidate)}; next: hb lane land --as <coordinator>`] };
       }
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-lane-check-')), wt = path.join(dir, 'wt');
       const records = [];
@@ -322,10 +363,14 @@ export function laneCheck(project) {
           lines.push(`setup: exit ${setup.exitCode} in ${Math.round(setup.durationMs / 1000)} s; output ${setup.output}${setup.timedOut ? ` (timed out after ${execution.limitSeconds} s)` : ''}`);
           if (setup.exitCode !== 0 || setup.timedOut || !cleanupConfirmed) failure = fs.readFileSync(path.join(project, setup.output), 'utf8');
         }
+        // The results files, and the stall dumps beside them, are kept with the raw outputs under host-checks/<lane>.
+        const hostFolder = path.resolve(statePath(project, 'integration/host-checks', lane.id));
         for (const [name, command] of failure === null ? list : []) {
-          const r = keptHostCheck(project, lane.id, { name, command, cwd: wt, candidate, execution, setup });
+          fs.mkdirSync(hostFolder, { recursive: true });
+          const results = path.join(hostFolder, `results-${randomBytes(8).toString('hex')}.json`), notes = [];
+          const r = keptHostCheck(project, lane.id, { name, command, cwd: wt, candidate, execution, setup, env: { ...process.env, HB_TEST_RESULTS: results }, settle: (rec) => rerunAlone(project, lane.id, rec, { results, singleTest, cwd: wt, execution, notes }) });
           records.push(r);
-          lines.push(`${name}: exit ${r.exitCode} in ${Math.round(r.durationMs / 1000)} s; output ${r.output}`);
+          lines.push(`${name}: exit ${r.suiteExitCode ?? r.exitCode} in ${Math.round(r.durationMs / 1000)} s; output ${r.output}`, ...notes);
           if (r.exitCode !== 0) {
             failure = fs.readFileSync(path.join(project, r.output), 'utf8');
             lines.push(...failure.split('\n').filter((l) => /^\s*(✖|not ok|FAIL|Error)/.test(l)).slice(0, 15).map((l) => `  ${l.trim()}`));
@@ -342,6 +387,8 @@ export function laneCheck(project) {
       lane.result = { head: candidate, release, checks, checkSetup, setup, records, at: now(), onOrigin: k > 0 };
       save(project, lane);
       const ok = records.length === list.length && records.every((r) => r.exitCode === 0);
+      const sensitive = loadSensitiveOf(records);
+      if (sensitive.length) lines.push(loadSensitiveLine(sensitive));
       // The suspects: tasks whose own merged patch touches a file the failing output names.
       // shortcut: matches the repository-relative path as written in the output; a reporter that prints only base names
       // finds no suspect, and the batch is halved instead.
@@ -550,14 +597,14 @@ export function laneStatus(project) {
   // The checks ran on the lane head, or on the last lane commit origin held when they ran (a pushed prefix).
   const ran = !!r && lane.steps.some((s) => s.merge === r.head), prefix = ran && r.head !== H;
   const checks = !ran ? 'not run on this head' : r.records.length === Object.keys(r.checks).length && r.records.every((c) => c.exitCode === 0) ? 'passed' : 'failed';
-  const conflicts = lane.conflicts ?? [];
+  const conflicts = lane.conflicts ?? [], loadSensitive = ran ? loadSensitiveOf(r.records) : [];
   const next = lane.recorded ? 'hb lane drop (the lane is landed and recorded; only its worktree and state are left)'
     : lane.partial ? `hb lane land --as <coordinator> once what it named for ${lane.partial.left.map((l) => l.task).join(' ')} is settled, or hb lane drop --give-up <task> --as <coordinator> for each`
       : lane.pushed ? 'hb lane land --as <coordinator> (the head is pushed; the receipts are owed; with a stale pass, hb lane check first), or hb lane drop --give-up <task> --as <coordinator>'
         : !lane.steps.length ? 'hb lane prep <task>...' : checks === 'passed' ? 'hb lane land --as <coordinator>'
           : checks === 'failed' ? (prefix || r.onOrigin ? 'fix the cause and run hb lane check again, or hb lane drop --give-up <task> --as <coordinator> for each task whose merge origin holds' : lane.steps.length === 1 ? singletonFailureAdvice(lane.steps[0].task) : 'hb lane split [<task>...] (named tasks are excluded and wait for a later lane; no names keeps the first half, rounded up)') : 'hb lane check';
   return {
-    lane: lane.id, integration: lane.integration, base: lane.base, head: H, worktree: lane.worktree, steps: lane.steps, conflicts, checks, pushed: lane.pushed, partial: lane.partial ?? null, recorded: lane.recorded ?? null, next,
+    lane: lane.id, integration: lane.integration, base: lane.base, head: H, worktree: lane.worktree, steps: lane.steps, conflicts, checks, loadSensitive, pushed: lane.pushed, partial: lane.partial ?? null, recorded: lane.recorded ?? null, next,
     lines: [
       `lane ${lane.id} for ${lane.integration}: from ${short(lane.base)} to ${short(H)}; worktree ${lane.worktree}`,
       ...lane.steps.flatMap((s) => [`  ${s.task}: merge ${short(s.merge)}, ${s.how}; the patch ${s.samePatch ? 'is the reviewed one' : 'differs from the reviewed one'}`,
@@ -565,7 +612,8 @@ export function laneStatus(project) {
       ...conflicts.map((c) => `  ${c.task}: left out, ${c.files.join(' ')} conflict; hand-off for its claimant: ${c.record}`),
       ...(lane.partial ? lane.partial.left.map((l) => `  ${l.task}: no verify receipt: ${l.why}`) : []),
       ...(lane.givenUp ?? []).map((g) => `  ${g.task}: its receipt was given up by ${g.by}`),
-      `checks: ${checks}${prefix ? ` on ${short(r.head)}, the last lane commit origin's ${lane.integration} held when they ran` : ''}`, `next: ${next}`,
+      `checks: ${checks}${prefix ? ` on ${short(r.head)}, the last lane commit origin's ${lane.integration} held when they ran` : ''}`,
+      ...(loadSensitive.length ? [loadSensitiveLine(loadSensitive)] : []), `next: ${next}`,
     ],
   };
 }

@@ -96,5 +96,5 @@ test('both shipped copies of hb-delivery describe which workflow does each job',
 
 test('the guide explains the routing and the README links to it', () => {
   assert.ok(guideText().includes('### Which workflow for which job'));
-  assert.ok(read(path.join(repoRoot, 'README.md')).includes('docs/guide/runs.md#which-workflow-for-which-job'));
+  assert.ok(read(path.join(repoRoot, 'README.md')).includes('docs/guide.md#which-workflow-for-which-job'));
 });

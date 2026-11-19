@@ -108,6 +108,45 @@ export function codeCoverage(valid, legacy, { head, branchHead, repo }) {
     : { uncovered: true, reason: `commit ${head.slice(0, 12)} has no independent code recheck` };
 }
 
+// The merges of base..head, or null when git cannot read the range.
+function mergesOf(repo, base, head) {
+  const res = git(repo, ['rev-list', '--merges', `${base}..${head}`], { allowFail: true });
+  return res.ok ? res.out.split('\n').filter(Boolean) : null;
+}
+
+// Why a code recheck is not proof that a reviewer read the whole batch-baseline-to-head change (DH-985), or null when it
+// is. Proof is a harness-recheck confirmation (a hand-recorded recheck is not), by someone other than an implementer,
+// whose recorded range is the current batch baseline to its own head with the merges git lists now, at or below the target.
+function proofProblem(r, { implementers, baseline, head, repo }) {
+  const node = `archon:${r.run}:`;
+  if (r.actor?.kind !== 'workflow-node' || typeof r.run !== 'string' || !r.run || !r.actor.id?.startsWith(node) || r.actor.id.length === node.length
+    || ![r.proposalDigest, r.confirmedBy].every((v) => typeof v === 'string' && v)) return 'it is not a harness-recheck confirmation';
+  if (implementers.has(r.actor.id)) return 'an implementer wrote it';
+  const range = r.reviewedRange;
+  if (!range || range.base !== baseline || range.head !== r.head) return 'it records no reviewedRange from the batch baseline to its own head';
+  const merges = mergesOf(repo, baseline, r.head);
+  if (!merges || JSON.stringify(range.merges) !== JSON.stringify(merges)) return 'its recorded merges differ from the merges of that range now, or the range cannot be read';
+  if (r.head !== head && !isAncestor(repo, r.head, head)) return `its head ${r.head.slice(0, 12)} is not an ancestor of the target`;
+  return null;
+}
+
+// The latest eligible proof for a code target: { covered, reason }. With `captured`, only that receipt is judged, so a
+// newer proof recorded after the run loaded replaces nothing and a captured one that stopped counting is named.
+function coveredProof(valid, legacy, { baseline, head, repo, captured }) {
+  const implementers = implementersOf(valid, legacy);
+  const rechecks = valid.filter((r) => r.type === 'recheck' && r.subject === 'code').sort(byOrder).reverse();
+  const where = { implementers, baseline, head, repo };
+  const proof = (r) => ({ receipt: r.file, hash: r.hash, head: r.head, base: r.reviewedRange.base, merges: r.reviewedRange.merges });
+  if (captured !== undefined) {
+    const r = rechecks.find((x) => x.file === captured);
+    const why = r ? proofProblem(r, where) : 'it is not among the counted receipts';
+    return why ? { covered: null, reason: `the captured proof ${captured} no longer counts: ${why}` } : { covered: proof(r), reason: `${captured} proved the change read in full at ${r.head.slice(0, 12)}` };
+  }
+  const r = rechecks.find((x) => !proofProblem(x, where));
+  return r ? { covered: proof(r), reason: `${r.file} proved the change read in full at ${r.head.slice(0, 12)}` }
+    : { covered: null, reason: `no eligible proof of a full read; the whole change from ${baseline.slice(0, 12)} to ${head.slice(0, 12)} is reviewed as today` };
+}
+
 // Resolves a full commit id, so a captured head is a real commit and never a branch name, tag or abbreviation.
 export function resolveCommit(repo, value) {
   const sha = typeof value === 'string' ? value.trim() : '';
@@ -118,8 +157,10 @@ export function resolveCommit(repo, value) {
 }
 
 // The recheck target for one task and subject: the captured version or commit, the selected findings, and whether
-// the target is uncovered. Throws when the caller's captured task version has moved, or the commit is gone.
-export function target(model, task, subject, { head, expectVersion, repo } = {}) {
+// the target is uncovered. Throws when the caller's captured task version has moved, or the commit is gone. A code
+// target also lists its merges and the latest proof of a full read (`covered`); `covered` names a captured proof to
+// revalidate instead, and a batch baseline or merge list that cannot be read stops it (DH-985).
+export function target(model, task, subject, { head, expectVersion, repo, covered } = {}) {
   if (!['task', 'code'].includes(subject)) throw new Error(`--subject must be task or code, not ${subject}`);
   if (!repo) throw new Error('a recheck target needs a repository');
   const { valid, legacy, paused } = countedReceipts(model, task.id);
@@ -139,8 +180,13 @@ export function target(model, task, subject, { head, expectVersion, repo } = {})
   const commit = resolveCommit(repo, head ?? branchHead);
   const findings = selection(valid, 'code');
   const coverage = codeCoverage(valid, legacy, { head: commit, branchHead, repo });
-  return { id: task.id, subject, stage: derived.stage, condition, ledger: model.commit, head: commit, target: commit, batchBaseline: derived.batchBaseline,
-    findings, uncovered: coverage.uncovered, reason: coverage.reason, work: findings.length > 0 || coverage.uncovered };
+  const baseline = derived.batchBaseline;
+  if (!baseline) throw new Error(`${task.id} has no batch baseline, so the merges of its code target cannot be listed; nothing is assumed covered`);
+  const merges = mergesOf(repo, baseline, commit);
+  if (!merges) throw new Error(`cannot list the merges of ${baseline}..${commit} for ${task.id}: git rev-list --merges failed; nothing is assumed covered`);
+  const proof = coveredProof(valid, legacy, { baseline, head: commit, repo, captured: covered });
+  return { id: task.id, subject, stage: derived.stage, condition, ledger: model.commit, head: commit, target: commit, batchBaseline: baseline, merges,
+    covered: proof.covered, coveredReason: proof.reason, findings, uncovered: coverage.uncovered, reason: coverage.reason, work: findings.length > 0 || coverage.uncovered };
 }
 
 // Merges the reviewer's answers with the selection; it names only receipt, finding, unresolved and an optional note.
@@ -153,7 +199,9 @@ export function buildProposal(selection, output, run) {
       ...(typeof s?.note === 'string' && s.note.trim() ? { note: s.note.trim() } : {}) };
   });
   const newFindings = (Array.isArray(output?.newFindings) ? output.newFindings : []).map((f) => ({ id: f?.id, severity: f?.severity, text: f?.text }));
-  const proposal = { run, task: selection.id, subject: selection.subject, ...(selection.subject === 'task' ? { taskVersion: selection.taskVersion } : { head: selection.head }), selected, newFindings };
+  // The reviewer's statement that it read the whole code change; copied for code only, and only when given (DH-985).
+  const read = selection.subject === 'code' && output?.wholeChangeRead !== undefined ? { wholeChangeRead: output.wholeChangeRead } : {};
+  const proposal = { run, task: selection.id, subject: selection.subject, ...(selection.subject === 'task' ? { taskVersion: selection.taskVersion } : { head: selection.head }), selected, newFindings, ...read };
   return Buffer.from(`${JSON.stringify(proposal, null, 2)}\n`);
 }
 
@@ -168,6 +216,7 @@ export function checkProposal(bytes, { run, task, subject, taskVersion, head, se
   for (const [k, want] of Object.entries({ run, task, subject, ...(subject === 'task' ? { taskVersion } : { head }) })) {
     if (proposal[k] !== want) problems.push(`the proposal names ${k} ${proposal[k]}, expected ${want}`);
   }
+  if (subject === 'code' && proposal.wholeChangeRead !== undefined && typeof proposal.wholeChangeRead !== 'boolean') problems.push('wholeChangeRead must be true or false');
   const selected = selection ?? [];
   const want = new Map(selected.map((f) => [key(f), f]));
   const seen = new Set();
@@ -219,6 +268,14 @@ export function freshnessProblems(loaded, current) {
   }
   if (current.subject === 'code' && loaded?.head !== current.head) {
     problems.push(`${current.id} code target changed since the run loaded it: ${String(loaded?.head).slice(0, 12)} is now ${current.head.slice(0, 12)}`);
+  }
+  // The captured basis stays: a newer proof recorded after load neither refuses nor replaces it (DH-985).
+  if (current.subject === 'code' && loaded?.batchBaseline !== current.batchBaseline) {
+    problems.push(`${current.id} batch baseline changed since the run loaded it: ${String(loaded?.batchBaseline).slice(0, 12)} is now ${String(current.batchBaseline).slice(0, 12)}`);
+  }
+  if (current.subject === 'code' && loaded?.covered) {
+    if (!current.covered) problems.push(`${current.id} ${current.coveredReason}`);
+    else if (current.covered.hash !== loaded.covered.hash) problems.push(`${current.id} the captured proof ${loaded.covered.receipt} changed since the run loaded it`);
   }
   const had = new Map((loaded?.findings ?? []).map((f) => [key(f), f]));
   const has = new Map((current.findings ?? []).map((f) => [key(f), f]));

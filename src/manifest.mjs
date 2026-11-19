@@ -31,7 +31,8 @@ function checkOptimisation(o, MANIFEST) {
 }
 
 // `release` is what hb release reads (DH-988): the commands it runs after the activating upgrade, in order, and the
-// repo-relative files or folders its commit may also hold. A path is a plain POSIX one: no `..`, no drive, no empty segment.
+// repo-relative files or folders its commit may also hold; `after` (DH-989) lists the commands it runs after the push.
+// A path is a plain POSIX one: no `..`, no drive, no empty segment.
 const repoRelative = (p) => typeof p === 'string' && !!p.trim() && !p.startsWith('/') && !/^[A-Za-z]:/.test(p) && !p.includes('\\') && p.split('/').every((s) => s && s !== '.' && s !== '..');
 function checkRelease(r, fail) {
   const object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -41,7 +42,9 @@ function checkRelease(r, fail) {
       if (!object(v) || !Object.keys(v).length || Object.entries(v).some(([name, c]) => !name.trim() || typeof c !== 'string' || !c.trim())) fail('release.checks must be a nonempty map of names to nonempty command strings');
     } else if (k === 'include') {
       if (!Array.isArray(v) || !v.every(repoRelative)) fail('release.include must be an array of repo-relative paths (no leading /, drive, backslash or .. segment)');
-    } else fail(`release.${k} is not a setting; use release.checks or release.include`);
+    } else if (k === 'after') {
+      if (!Array.isArray(v) || !v.length || v.some((c) => typeof c !== 'string' || !c.trim())) fail('release.after must be a nonempty array of nonempty command strings');
+    } else fail(`release.${k} is not a setting; use release.checks, release.include or release.after`);
   }
 }
 

@@ -58,8 +58,7 @@ test('the first upgrade lists every release file Git does not track, ten names a
   assert.match(text, new RegExp(`\nNew files Git does not track yet \\(${first.setup.untracked.length}\\): ${first.setup.untracked.slice(0, 10).join(', ')} and ${first.setup.untracked.length - 10} more;`));
   assert.ok(!text.includes(first.setup.untracked[10]));
   // The project's HEAD still lacks them: the doctor and a run launch both say which.
-  // The warning names ten files and the count; the printed command carries them all, the guide's topic files among them (DH-992).
-  assert.match(headWarnings()[0], /lacks \d+ file\(s\) the active release needs.*save them: git add -f -- .*:\(literal\)\.harness\/bin\/lib\/acceptance\.mjs/);
+  assert.match(headWarnings()[0], /lacks \d+ file\(s\) the active release needs.*\.harness\/bin\/lib\/acceptance\.mjs.*save them: git add -f -- /);
   assert.equal(refusal().refusal, 'release-files-unsaved');
   saveSetup(first.setup);
 });

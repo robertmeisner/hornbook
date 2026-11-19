@@ -2437,10 +2437,11 @@ const recheck = () => import(pathToFileURL(path.resolve(statePath('.', 'bin/lib/
 
 // The current recheck target for "<id> <subject> <version|commit>": a fresh ledger fetch, then the task script's
 // own selection and coverage. For a task the captured version must still be current; a code commit never changes.
-async function currentRecheck(id, subject, target) {
+// A code run that captured a proof of a full read names it, so it is revalidated and never replaced by a newer one (DH-985).
+async function currentRecheck(id, subject, target, covered) {
   await fetchRefs('cannot fetch', '+refs/heads/*:refs/remotes/origin/*');
   const args = ['recheck-target', id, '--subject', subject, '--ref', 'origin/hb/backlog', '--json',
-    ...(subject === 'task' ? ['--expect-version', target] : ['--head', target])];
+    ...(subject === 'task' ? ['--expect-version', target] : ['--head', target, ...(covered ? ['--covered', covered] : [])])];
   const res = spawnHidden(process.execPath, [statePath('.', 'bin/task.mjs'), ...args], { encoding: 'utf8' });
   if (res.status !== 0) die(`cannot load the recheck target for ${id}: ${(res.stderr ?? '').trim() || res.error?.message || 'the task script failed'}`);
   try { return JSON.parse(res.stdout); } catch (e) { die(`cannot read the recheck target for ${id}: ${e.message}`); }
@@ -2511,7 +2512,7 @@ async function finalRecheck(outDir) {
       || (loaded.subject === 'task' ? typeof loaded.taskVersion !== 'string' : typeof loaded.head !== 'string')) throw new Error('missing the task, subject or target');
   } catch (e) { die(`cannot read selection.json: ${e.message}`); }
   const digest = await checkRecheck(outDir, fs.readFileSync(file));
-  const current = await currentRecheck(loaded.id, loaded.subject, loaded.subject === 'task' ? loaded.taskVersion : loaded.head);
+  const current = await currentRecheck(loaded.id, loaded.subject, loaded.subject === 'task' ? loaded.taskVersion : loaded.head, loaded.covered?.receipt);
   if (current.condition === 'PAUSED') die(`${loaded.id} is paused; nothing was recorded. Resume the task and run harness-recheck again`);
   const stale = freshnessProblems(loaded, current);
   if (stale.length) die(`${stale.join('; ')}; run harness-recheck again and confirm the new proposal`);

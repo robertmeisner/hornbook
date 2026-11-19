@@ -335,7 +335,9 @@ function lastHeartbeat(launch) {
 
 // What hb's own run records in the state folder's runs.jsonl say about the runs of tasks: the task a launch was given
 // (never a run's message text) and the lines that end a run. null means not known, and the caller then counts every
-// claim: there are no records here, or a run in progress has no recorded task. Otherwise { running, lastSeen }.
+// claim: there are no records here, or a run in progress has no recorded task and its supervisor's last heartbeat is
+// under IDLE_CLAIM_MS old or cannot be read (a no-task run whose last heartbeat is older is set aside as abandoned: it
+// could belong only to a claim that already counts as quiet). Otherwise { running, lastSeen }.
 // running: the tasks with a run that has no recorded end, whatever its age; a supervisor that died or a foreground run
 // that was stopped holds until hb run --check records the run. A managed launch counts from the line hb writes before
 // Archon starts, in the foreground too, so a run counts before Archon names it. lastSeen(task): the latest time, in ms,
@@ -384,7 +386,11 @@ export function runningTasks(project) {
       seen.set(st.task, s);
     }
     if (!st.started || st.ended) continue;
-    if (!st.task) return null;
+    if (!st.task) {
+      const beat = lastHeartbeat(st.launch);
+      if (beat !== null && Date.now() - beat > IDLE_CLAIM_MS) continue;
+      return null;
+    }
     running.add(st.task);
   }
   const lastSeen = (task) => {

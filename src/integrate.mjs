@@ -522,15 +522,31 @@ export function keptSetup(project, run, setup, { command, candidate, execution }
   try { return sha256(fs.readFileSync(path.join(project, setup.output))) === setup.outputSha256; } catch { return false; }
 }
 
-// One host check run in `cwd` and kept: its raw output and its record are written under host-checks/<run>.
-export function keptHostCheck(project, run, { name, command, cwd, candidate, execution, setup }) {
-  const { exitCode, durationMs, loadAverage, outputSha256, outputBytes } = runHostCheck(command, { cwd, project, run });
+// Raw output kept under host-checks/<run>, named by a random id; returns the folder, the id and the output's path from the project.
+export function keepOutput(project, run, bytes) {
   const folder = path.join(dir(project), 'host-checks', run);
   fs.mkdirSync(folder, { recursive: true });
   const id = randomBytes(16).toString('hex');
   const output = stateRel(project, `integration/host-checks/${run}/${id}.log`);
-  fs.writeFileSync(path.join(project, output), outputBytes, { flag: 'wx' });
-  const record = hostCheckRecord({ name, command, candidate, execution, exitCode, durationMs, loadAverage, outputSha256, output, setup });
+  fs.writeFileSync(path.join(project, output), bytes, { flag: 'wx' });
+  return { folder, id, output };
+}
+
+// The release's singleTest command (DH-1000): an argv array with exactly one whole argument {test}; null when it has none or the file is unreadable.
+export function singleTestOf(project, release) {
+  try {
+    const argv = readJson(path.join(releasePath(project, release), 'archon/harness/.shared/check-tiers.json'), {}).singleTest;
+    return Array.isArray(argv) && argv.every((x) => typeof x === 'string' && x.trim()) && argv.filter((x) => x === '{test}').length === 1 && !argv.some((x) => x !== '{test}' && x.includes('{test}')) ? argv : null;
+  } catch { return null; }
+}
+
+// One host check run in `cwd` and kept: its raw output and its record are written under host-checks/<run>. `settle`, when
+// given, sees the record of a check that did not exit 0 and returns the final one (DH-1000); the record file is written once.
+export function keptHostCheck(project, run, { name, command, cwd, candidate, execution, setup, env, settle }) {
+  const { exitCode, durationMs, loadAverage, outputSha256, outputBytes } = runHostCheck(command, { cwd, project, run, env });
+  const { folder, id, output } = keepOutput(project, run, outputBytes);
+  let record = hostCheckRecord({ name, command, candidate, execution, exitCode, durationMs, loadAverage, outputSha256, output, setup });
+  if (exitCode !== 0 && settle) record = settle(record);
   fs.writeFileSync(path.join(folder, `${id}.json`), `${JSON.stringify(record, null, 2)}\n`, { flag: 'wx' });
   return record;
 }

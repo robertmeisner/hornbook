@@ -46,7 +46,7 @@ const setupState = (project) => ['.gitignore', 'active.json', 'ledger.json'].map
 // Repo-relative paths Git reports as changed against HEAD or the index, staged and unstaged, each untracked file
 // under its own name, mapped to its two status letters. With -z Git never quotes a path, so spaces, metacharacters
 // and leading dashes survive.
-function changedPaths(project) {
+export function changedPaths(project) {
   const res = git(project, 'status', '--porcelain', '-z', '--untracked-files=all');
   if (!res.ok) return new Map();
   const parts = res.stdout.split('\0');

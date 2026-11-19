@@ -15,6 +15,15 @@ import { TEST_TMP } from './temp-root.mjs';
 // A run of the workflow-run suite has it set; only the refusal cases set it, on purpose.
 delete process.env.HB_READONLY;
 
+// DH-987: a push makes the receiving side start `git maintenance run --auto --detach` in the origin, and that run's
+// objects/maintenance.lock lands in whatever snap() hashes then, which failed a deepEqual now and then. The receiving side
+// gets no GIT_CONFIG_COUNT settings (receive-pack runs with them unset); a global config file named by GIT_CONFIG_GLOBAL
+// does reach it, the first push inside initProject, the clones and every hb child too. Only this file's process changes:
+// the runner's own empty global config (run-suite.mjs) stays as it is for the other test files.
+const MAINTENANCE_OFF = path.join(TEST_TMP, 'maintenance-off.gitconfig');
+fs.writeFileSync(MAINTENANCE_OFF, '[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n[receive]\n\tautoGc = false\n');
+process.env.GIT_CONFIG_GLOBAL = MAINTENANCE_OFF;
+
 const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
 const hb = (p, args, env = {}) => spawnSync(process.execPath, [HB, ...args, '--project', p], { encoding: 'utf8', env: { ...process.env, ...env }, windowsHide: true });
@@ -131,6 +140,20 @@ test('plan lists the project count, each hb/ branch with its short commit and wh
   assert.match(out, new RegExp(`^--yes deletes these branches, then the local remote's folder ${bare.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')} \\(\\d+ KB\\), then the project's origin setting$`, 'm'));
   assert.match(out, /^stays: the backlog\/ worktree and its local hb\/backlog branch$/m);
 });
+
+// DH-987: the push's receiving side starts no Git maintenance (its objects/maintenance.lock would show in snap) and no gc --auto.
+for (const kind of ['own', 'elsewhere']) {
+  test(`a push to the ${kind} origin starts no git maintenance run and no gc --auto`, () => {
+    const { p, url } = fixture(kind);
+    const trace = path.join(folder('t'), 'trace.txt');
+    git(p, 'commit', '-q', '--allow-empty', '-m', 'probe');
+    execFileSync('git', ['push', '-q', url, 'HEAD:refs/heads/probe'], { cwd: p, env: { ...process.env, GIT_TRACE: trace }, stdio: 'pipe', windowsHide: true });
+    const text = fs.readFileSync(trace, 'utf8');
+    assert.match(text, /git-receive-pack/, 'the trace holds the receiving side of the push');
+    assert.doesNotMatch(text, /maintenance run/);
+    assert.doesNotMatch(text, /gc --auto/);
+  });
+}
 
 // Criterion 1: it changes nothing, whichever origin there is, and says why an origin is not this project's.
 for (const [kind, why] of [['own', null], ['clone', /^origin .* is not .*, the folder hb init --local-remote makes for this project; hb deletes nothing there/m], ['elsewhere', /is not .*, the folder hb init --local-remote makes/], ['url', /^origin file:\/\/.* is a URL, not a folder; hb deletes nothing there/m]]) {

@@ -71,14 +71,14 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.198`.
-- Lock fingerprint: `105edcf47888b9f1aa3c18f3c6a708ed29ff2a0d97eb0b656f8e1c0cd32fb197`.
-- Builder version: `0.12.198`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.199`.
+- Lock fingerprint: `2c58539a1114bae6140ffe57fa50cf2ea81aa59b823ad185138384eed920c647`.
+- Builder version: `0.12.199`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
 - `archon`: tool, version 0.14.0, enabled.
-- `rtk`: tool, version 1.1.0, enabled.
+- `rtk`: tool, version 1.2.0, enabled.
 - `ponytail`: plugin, version 5.3.3, enabled.
 - `egm`: plugin, version 0.1.1, enabled.
 - `shunt`: plugin, version aa252eb21df5, disabled.

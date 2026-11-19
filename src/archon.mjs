@@ -2609,9 +2609,11 @@ const cutKey = (line, k) => { const m = /^checks key ([0-9a-f]{16,})\.\.\.$/.exe
 
 // Any step can write checks.json, so a reused result counts only for the final commit's key, printed by a completed gate
 // node: verify for its own result, or final-gate when it reuses a post-fix result at the final commit (DH-55).
+// An entry marked wholeSuiteOwed (DH-931, DH-969) is an afterFix result, whose key is that tier's and not the full tier's: it
+// makes no full-check claim to compare with the final commit's full key, and landing takes it for no full-check proof.
 export function checksProblems(nodes, checks, expected) {
   if (!Array.isArray(checks)) return [];
-  const keys = [...new Set(checks.filter((c) => c?.reused === true).map((c) => c.key))];
+  const keys = [...new Set(checks.filter((c) => c?.reused === true && c.wholeSuiteOwed !== true).map((c) => c.key))];
   const gates = nodes.filter((n) => (n.nodeId === 'verify' || n.nodeId === 'final-gate') && n.state === 'completed');
   const lines = gates.flatMap((n) => String(n.outputPreview ?? '').split(/\r?\n/));
   return keys.flatMap((k) => [

@@ -9,7 +9,7 @@ import { groomCheckLine } from '../src/archon.mjs';
 import { recentRuns } from '../src/brief.mjs';
 import { report } from '../src/runs.mjs';
 import { writeJson } from '../src/util.mjs';
-import { HB, RUN, archon, stage } from './run-retrospective-helpers.mjs';
+import { HB, RUN, archon, node, stage } from './run-retrospective-helpers.mjs';
 
 const hb = (s, ...args) => spawnSync(process.execPath, [HB, 'run', ...args, '--as', 'claude:tester', '--project', s.p], {
   cwd: s.p, encoding: 'utf8', env: { ...process.env, ...archon(), ARCHON_HOME: path.join(s.p, 'archon-home'), HB_TEST_DETAIL: s.detail, HB_ACTOR: '' }, windowsHide: true,
@@ -161,4 +161,19 @@ test('the next: line after a passed groom distinguishes a gone worktree from one
   assert.equal(refused, gone);
   // A record that names no worktree is verified again by checkRun.
   assert.match(groomCheckLine({ run: RUN }, 'claude:tester'), /verifies the run and records again/);
+});
+
+// DH-1004: the record keeps the error text of each failed node, on one line of at most 300 characters.
+test('run-record.json keeps nodeErrors: one line of at most 300 characters per failed node that has an error, else {}', () => {
+  const failed = (id, error) => ({ ...node(id, 'failed', 1, 0), ...(error !== undefined && { error }) });
+  const quiet = retired({ extraNodes: [failed('no-text'), failed('blank', ' \n\t '), { ...node('fine', 'completed', 1, 0), error: 'not a failure' }] });
+  assert.deepEqual(JSON.parse(read(quiet.record)).nodeErrors, {});
+
+  const long = `Agent node 'x' failed: provider reported unknown: ${'y'.repeat(400)}`;
+  const { record } = retired({ extraNodes: [failed('multi', "Bash node 'multi' failed [exit 1]:\n\tline one\r\n   line   two\n"), failed('long', long), failed('gone'), { ...node('fine', 'completed', 1, 0), error: 'not a failure' }] });
+  const { nodeErrors } = JSON.parse(read(record));
+  assert.deepEqual(Object.keys(nodeErrors).sort(), ['long', 'multi']);
+  assert.equal(nodeErrors.multi, "Bash node 'multi' failed [exit 1]: line one line two");
+  assert.equal(nodeErrors.long, long.slice(0, 300));
+  assert.equal(nodeErrors.long.length, 300);
 });

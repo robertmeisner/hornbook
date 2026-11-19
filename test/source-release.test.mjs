@@ -356,3 +356,54 @@ test('same-ID successful switch followed by an error keeps the prepared records'
   assert.equal(json(p, 'package.json').version, '1.2.3');
   guide(p, 'docs/guide.md', '1.2.3');
 });
+
+const ownUpgrade = 'node bin/hb.mjs upgrade --locked --bump patch';
+const driftLock = (p) => { const lock = json(p, 'package-lock.json'); lock.packages[''].version = '0.0.1'; writeJson(p, 'package-lock.json', lock); };
+
+test('a source upgrade that fails before the switch makes doctor name the own upgrade, and rerunning it finishes', async () => {
+  const { p, upgrade } = await fixture();
+  const { verify } = await moduleOf(p, 'project.mjs');
+  const { doctorNext } = await moduleOf(p, 'doctor.mjs');
+  driftLock(p);
+  const copy = fs.copyFileSync;
+  let managed = 0;
+  try {
+    // The second copy into the project's own files (not the release store) fails, so the switch never happens.
+    fs.copyFileSync = (from, to, ...rest) => {
+      if (!/\.harness[\\/](releases|build)[\\/]/.test(String(to)) && String(to).startsWith(p) && ++managed === 2) throw new Error('copy failed');
+      return copy(from, to, ...rest);
+    };
+    await assert.rejects(upgrade(p, { locked: true, bump: 'patch', validate: ok }), /copy failed/);
+  } finally { fs.copyFileSync = copy; }
+  assert.equal(active(p), 'hornbook-1.2.3');
+  const drift = verify(p);
+  assert.ok(drift.includes('interrupted activation: hornbook-1.2.4'), drift.join('\n'));
+  const lines = doctorNext({ project: p, drift, warnings: [] });
+  assert.ok(lines.some((l) => l.includes(ownUpgrade) && l.includes('hornbook-1.2.4')), lines.join('\n'));
+  assert.ok(!lines.some((l) => l.includes('hb activate')), lines.join('\n'));
+  assert.equal((await upgrade(p, { locked: true, bump: 'patch', validate: ok })).release, 'hornbook-1.2.4');
+  assert.equal(active(p), 'hornbook-1.2.4');
+  assert.deepEqual(verify(p), []);
+});
+
+test('doctor keeps hb activate for a rollback, an older target and records that already agree with the target', async () => {
+  const { p, upgrade } = await fixture();
+  const { verify } = await moduleOf(p, 'project.mjs');
+  const { doctorNext } = await moduleOf(p, 'doctor.mjs');
+  driftLock(p);
+  const old = records(p);
+  assert.equal((await upgrade(p, { locked: true, bump: 'patch', activateNow: false, validate: ok })).release, 'hornbook-1.2.4');
+  const next = (target, from, action) => {
+    writeJson(p, '.harness/pending.json', { target, from, action, files: {} });
+    const lines = doctorNext({ project: p, drift: verify(p), warnings: [] });
+    return { plain: lines.includes(`hb activate ${target} finishes the interrupted activation`), own: lines.some((l) => l.includes(ownUpgrade)) };
+  };
+  // The records carry the staged candidate's version: its activation, a rollback to 1.2.3 and an older activation all keep hb activate.
+  for (const args of [['hornbook-1.2.4', 'hornbook-1.2.3', 'activate'], ['hornbook-1.2.3', 'hornbook-1.2.4', 'rollback'], ['hornbook-1.2.3', 'hornbook-1.2.4', 'activate']]) {
+    assert.deepEqual(next(...args), { plain: true, own: false }, args.join(' '));
+  }
+  // Control: with the records put back to 1.2.3, the same activation of the newer candidate gets the own upgrade, a rollback record still does not.
+  for (const [f, data] of Object.entries(old)) put(p, f, data);
+  assert.deepEqual(next('hornbook-1.2.4', 'hornbook-1.2.3', 'activate'), { plain: false, own: true });
+  assert.deepEqual(next('hornbook-1.2.4', 'hornbook-1.2.3', 'rollback'), { plain: true, own: false });
+});

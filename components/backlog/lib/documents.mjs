@@ -1,6 +1,6 @@
-import { execFileSync } from 'node:child_process';
 import { scrub } from './jev.mjs';
 import { parseYaml } from './format.mjs';
+import { spawnGit } from './ledger.mjs';
 
 export const sources = [
   ['docs/guide.md', 'Guide', 'guide'], ['docs/workflows.md', 'Workflows', 'guide'],
@@ -20,9 +20,18 @@ export function refused(line) {
 const topicSource = /^docs\/guide\/([a-z0-9-]+)\.md$/;
 
 export function documents(repo, ref, files, now) {
-  const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  // As execFileSync: a git that started and failed throws, and stdout comes back untrimmed. A start that never happened
+  // has already thrown, and the catches below let it through instead of reading it as an unknown commit or source (DH-17).
+  const git = (...args) => {
+    const res = spawnGit(args, { cwd: repo, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    if (res.status !== 0) throw Object.assign(new Error(`git ${args.join(' ')} exited with status ${res.status}`), { gitFailed: true });
+    return res.stdout;
+  };
   let commit;
-  try { commit = git('rev-parse', '--verify', `${ref}^{commit}`).trim(); } catch { throw new Error(`unknown commit: ${ref}`); }
+  try { commit = git('rev-parse', '--verify', `${ref}^{commit}`).trim(); } catch (e) {
+    if (!e.gitFailed) throw e;
+    throw new Error(`unknown commit: ${ref}`);
+  }
   const existing = [...files].filter(([p]) => /^docs\/[^/]+\.md$/.test(p)).map(([file, content]) => {
     const front = content.replace(/\r\n?/g, '\n').match(/^---\n([\s\S]*?)\n---(?:\n|$)/);
     if (!front) return null;
@@ -40,7 +49,10 @@ export function documents(repo, ref, files, now) {
   const changes = [], results = [], errors = [];
   for (const [source, title, type] of [...sources, ...topics]) {
     let text;
-    try { text = git('show', `${commit}:${source}`).replace(/\r\n?|\n/g, '\n'); } catch { throw new Error(`missing source: ${source}`); }
+    try { text = git('show', `${commit}:${source}`).replace(/\r\n?|\n/g, '\n'); } catch (e) {
+      if (!e.gitFailed) throw e;
+      throw new Error(`missing source: ${source}`);
+    }
     text.split('\n').forEach((line, i) => { if (refused(line)) errors.push(`${source}:${i + 1}`); });
     const old = existing.find(({ meta }) => meta.source === source && /^doc-\d+$/.test(meta.id));
     const id = old ? old.meta.id : `doc-${next++}`;

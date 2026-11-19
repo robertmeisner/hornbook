@@ -4,12 +4,13 @@ The [delivery stages](coordinator-playbook.md#refine-and-ready) cover taking and
 
 ## Find the existing task first
 
-A duplicate splits the evidence and the decisions across two ids. Before `hb task new`:
+A duplicate splits the evidence and the decisions across two ids, and two open tasks for the same change collide when two builders work on them at once. Before every way of filing a task, `hb task new`, `hb task lesson` without `--task` and `hb task improvement`, look for an open task:
 
 - `hb task list` shows every task and its stage; `hb task list --json` gives the same as data. `hb task show <id>` prints one task's file, its derived stage and its gates.
 - `hb brief` gives the next action and the tasks most worth taking; `hb task groom` applies the health rules to every task (see [Backlog health](#backlog-health)).
 - Search the ledger's text with `git -C backlog grep -n "<words>" -- tasks`, or with `backlog search` on the scratch board ([scratch board](board.md)).
-- If an existing task covers the same outcome, edit it instead; if the new work depends on it, name it in `dependencies`. A declined or paused task is still where its decision is recorded, so do not recreate it.
+- If an open task has the same outcome or the same files, add your context to it with `hb task lesson <text> --task <id>` instead of filing another; if the new work depends on it, name it in `dependencies`. A lesson is a dated note, never new scope: a task before READY takes it at its next groom, and work that a READY or later task does not cover goes through the PO's `hb task scope-change <id> --reason ... --regrill`. A declined or paused task is still where its decision is recorded, so do not recreate it.
+- A workflow step that meets such an overlap proposes the merge or closure in its output and writes nothing: the coordinator or the PO writes the backlog.
 
 ## Create a task
 

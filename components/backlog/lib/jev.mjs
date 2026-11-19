@@ -1,10 +1,11 @@
 // Jev decisions: launcher calls, adjudication requests packed under the limit and merged back, acceptance
 // requests, and answer conversion. Jev reads only what a request carries; nothing here reads or writes the service key.
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DETACHED, endTree, runTimed, whenReady } from './process-tree.mjs';
+import { spawnGit } from './ledger.mjs';
 import { statePath } from './names.mjs';
 
 export const ALIAS = 'jev-latest';
@@ -128,7 +129,7 @@ export function codePassages(repo, findings) {
   const trees = new Map();
   const tree = (head) => {
     if (!trees.has(head)) {
-      const listing = spawnSync('git', ['ls-tree', '-r', '--name-only', head], { cwd: repo, encoding: 'utf8', maxBuffer: 1 << 28, windowsHide: true });
+      const listing = spawnGit(['ls-tree', '-r', '--name-only', head], { cwd: repo, encoding: 'utf8', maxBuffer: 1 << 28, windowsHide: true }, { allowFail: true });
       trees.set(head, listing.status === 0 ? listing.stdout.split('\n').map((l) => l.trim()).filter(Boolean) : []);
     }
     return trees.get(head);
@@ -145,7 +146,7 @@ export function codePassages(repo, findings) {
   });
   const out = findings.map(() => []);
   for (const g of groups.values()) {
-    const blob = spawnSync('git', ['show', `${g.head}:${g.path}`], { cwd: repo, maxBuffer: 1 << 28, windowsHide: true });
+    const blob = spawnGit(['show', `${g.head}:${g.path}`], { cwd: repo, maxBuffer: 1 << 28, windowsHide: true }, { allowFail: true });
     if (blob.status !== 0 || blob.stdout.includes(0)) continue;
     const whole = blob.stdout.toString('utf8');
     let startLine = 1;
@@ -211,15 +212,18 @@ function repoPathToken(token) {
 export function resolveCommit(repo, head) {
   const h = typeof head === 'string' ? head.trim() : '';
   if (!/^[0-9a-f]{7,64}$/i.test(h)) return { ok: false, cause: `reviewed head ${h || '(none)'} is not a commit id` };
-  const res = spawnSync('git', ['rev-parse', '--verify', '--quiet', `${h}^{commit}`], { cwd: repo, encoding: 'utf8', windowsHide: true });
+  let res;
+  // A refused start that stays refused is a cause too, never a head that is not available (DH-17).
+  try { res = spawnGit(['rev-parse', '--verify', '--quiet', `${h}^{commit}`], { cwd: repo, encoding: 'utf8', windowsHide: true }, { allowFail: true }); } catch (e) { return { ok: false, cause: e.message }; }
   const commit = res.status === 0 ? res.stdout.trim() : '';
   return commit ? { ok: true, commit } : { ok: false, cause: `reviewed head ${h} is not available` };
 }
 
 // Whether path is in the tree of commit. An empty listing is absence; a Git failure is a cause, so it is never
-// mistaken for absence.
+// mistaken for absence, and neither is a refused start (DH-17).
 export function absentAt(repo, commit, file) {
-  const res = spawnSync('git', ['ls-tree', '-z', '--full-tree', commit, '--', file], { cwd: repo, encoding: 'utf8', maxBuffer: 1 << 28, windowsHide: true });
+  let res;
+  try { res = spawnGit(['ls-tree', '-z', '--full-tree', commit, '--', file], { cwd: repo, encoding: 'utf8', maxBuffer: 1 << 28, windowsHide: true }, { allowFail: true }); } catch (e) { return { ok: false, cause: e.message }; }
   if (res.status !== 0) return { ok: false, cause: `git ls-tree failed for ${file}` };
   return { ok: true, absent: res.stdout === '' };
 }
@@ -309,7 +313,7 @@ export function acceptanceSources({ repo, verify, reviews = [] }) {
     text: `${f.text}\n${r.type === 'review' ? `verdict ${r.receipt.verdict}` : `subject ${r.receipt.subject}`}`, match: String(f.text ?? ''),
   })));
   const head = v.range?.head ?? v.reviewedHead ?? v.integrated;
-  const git = (...args) => spawnSync('git', args, { cwd: repo, encoding: 'utf8', maxBuffer: 1 << 28, windowsHide: true });
+  const git = (...args) => spawnGit(args, { cwd: repo, encoding: 'utf8', maxBuffer: 1 << 28, windowsHide: true }, { allowFail: true });
   const lastTest = checks.findLast((c) => c.match.toLowerCase().includes('test'));
   const result = lastTest ? lastTest.text.split(': ')[0] : 'not recorded';
   const tests = [];

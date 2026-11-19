@@ -267,6 +267,8 @@ export const priorityOf = (task) => {
   return text.trim() || null;
 };
 const PRIORITY_RANK = new Map([['high', 0], ['medium', 1], ['low', 2]]);
+// The one ranking of a written priority: high, then medium and any missing or other value, then low. next and the pump share it.
+export const priorityRank = (priority) => PRIORITY_RANK.get(priority) ?? 1;
 
 // Every task in the order next and next --parallel propose them: most unblocked tasks first, then higher priority (a
 // missing or other value ranks as medium), then smaller run text, then id with numbers compared as numbers. Each entry:
@@ -300,10 +302,9 @@ export function proposalOrder(model) {
     }
     return count;
   };
-  const rank = (priority) => PRIORITY_RANK.get(priority) ?? 1;
   return [...model.tasks.values()].map((task) => ({
     task, unblocks: unblocks(task.id), priority: priorityOf(task), chars: taskSize({ ...task, title: task.meta.title }, {}).chars,
-  })).sort((a, b) => b.unblocks - a.unblocks || rank(a.priority) - rank(b.priority) || a.chars - b.chars
+  })).sort((a, b) => b.unblocks - a.unblocks || priorityRank(a.priority) - priorityRank(b.priority) || a.chars - b.chars
     || a.task.id.localeCompare(b.task.id, 'en', { numeric: true }));
 }
 

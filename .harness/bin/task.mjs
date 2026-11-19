@@ -2966,7 +2966,7 @@ const commands = {
     const model = load(opts);
     const row = (t, depth) => {
       const d = model.derived(t.id);
-      return { id: t.id, title: t.meta.title, stage: d.stage, condition: d.condition, ordinal: t.meta.ordinal ?? null, claimant: d.claim?.actor.id ?? null,
+      return { id: t.id, title: t.meta.title, stage: d.stage, condition: d.condition, priority: priorityOf(t), regrill: d.regrill ?? null, ordinal: t.meta.ordinal ?? null, claimant: d.claim?.actor.id ?? null,
         parent: d.parent, children: d.children.map((c) => c.id), goalFit: hasGoalFit(model, t.id), depth, done: d.children.filter((c) => c.stage === 'DONE').length, ...(d.route && { route: d.route }) };
     };
     // Without --status: top-level tasks by ordinal, each parent followed by its children. With it: leaf tasks only, flat.
@@ -3049,23 +3049,27 @@ const commands = {
       picked.push(t.id);
       next.push({ id: t.id, outcome: t.meta.title, result: `ordinal ${t.meta.ordinal ?? null}` });
     }
-    // AC #7: the newest verify receipt in the window that names a test count.
+    // AC #7: the newest verify receipt in the window that names a test count or holds a completed check (an integer exitCode).
+    // With no count named, pass and total are null and `checks` lists the completed checks (DH-966).
     let tests = null;
     for (const [id, list] of model.receipts) for (const r of list) {
       if (r.type !== 'verify' || !(Date.parse(r.at) >= sinceMs)) continue;
-      const m = (r.checks ?? []).map((c) => String(c?.source ?? '').match(/(\d+)\s+tests?,\s*(\d+)\s+pass/i)).find(Boolean);
-      if (!m) continue;
+      const checks = Array.isArray(r.checks) ? r.checks : [];
+      const m = checks.map((c) => String(c?.source ?? '').match(/(\d+)\s+tests?,\s*(\d+)\s+pass/i)).find(Boolean);
+      const completed = checks.filter((c) => Number.isInteger(c?.exitCode)).map((c) => ({ name: String(c.name ?? 'check'), exitCode: c.exitCode }));
+      if (!m && !completed.length) continue;
       if (!tests || (Date.parse(r.at) > Date.parse(tests.at)) || (Date.parse(r.at) === Date.parse(tests.at) && r.order > tests.order)) {
-        tests = { at: r.at, order: r.order, task: id, pass: Number(m[2]), total: Number(m[1]), release: r.harness?.release ?? null };
+        tests = { at: r.at, order: r.order, task: id, pass: m ? Number(m[2]) : null, total: m ? Number(m[1]) : null, release: r.harness?.release ?? null, ...(!m && { checks: completed }) };
       }
     }
     if (tests) delete tests.order;
     const data = { ledger: model.commit, now, since, needsYou, done, claims, next, tests };
+    const testsText = (t) => (t.pass === null ? `count not recorded (${t.checks.map((c) => `${c.name} exit ${c.exitCode}`).join(', ')})` : `${t.pass}/${t.total}`);
     const line = (kind, items) => items.map((i) => `${kind} ${i.id} ${i.outcome}: ${i.result}`);
     print(opts, data, () => [
       ...line('needs', needsYou), ...line('done', done),
       ...claims.map((c) => `claim ${c.id} ${c.actor}: ${c.at}`), ...line('next', next),
-      ...(tests ? [`tests ${tests.task}: ${tests.pass}/${tests.total} ${tests.release ?? ''}`.trimEnd()] : []),
+      ...(tests ? [`tests ${tests.task}: ${testsText(tests)} ${tests.release ?? ''}`.trimEnd()] : []),
       `ledger ${model.commit}`, `now ${now}`, `since ${since}`,
     ].join('\n'));
   },

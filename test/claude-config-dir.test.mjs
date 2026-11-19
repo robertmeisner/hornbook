@@ -436,6 +436,20 @@ describe('hb run --resume and hb run --check', () => {
     assert.equal((await withEnv({}, () => resume(r.run))).started.status, 'completed');
   });
 
+  // DH-1010: the value a DeepSeek release resolves is the one the existing recording carries into runs.jsonl and run-record.json.
+  test('the folder a DeepSeek release resolves reaches the recording of its run', async () => {
+    fresh();
+    flag('resume.completes');
+    const resolved = claudeConfig(deepseek.archon, { CLAUDE_CONFIG_DIR: AMBIENT });
+    assert.deepEqual(resolved, { dir: AMBIENT, source: 'CLAUDE_CONFIG_DIR' });
+    const r = sourceRun(resolved);
+    const started = await withEnv({ CLAUDE_CONFIG_DIR: AMBIENT }, () => resume(r.run));
+    assert.equal(started.started.status, 'completed');
+    await checkRun(p, r.run, 'claude:coord');
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(r.art, 'run-record.json'), 'utf8')).claudeConfig, resolved);
+    assert.deepEqual(journalLines(p).find((l) => l.run === r.run && l.verdict).claudeConfig, resolved);
+  });
+
   test('a run recorded before this change resumes as today, under any folder, and its record carries no folder', async () => {
     fresh();
     flag('resume.completes');

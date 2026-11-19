@@ -24,7 +24,7 @@ Doctor's claim list and stale-claim check use `who` and therefore omit DONE clai
 
 ### Documents in the Backlog.md browser
 
-Run `hb task docs refresh --as <actor>` to copy the project documents from the current commit into the backlog browser. Use `--commit <ref>` to select a commit and `--dry-run` to preview. Edit the source files, then refresh again.
+Run `hb task docs refresh --as <actor>` to copy the project documents from the current commit into the backlog browser. Use `--commit <ref>` to select a commit and `--dry-run` to preview. Edit the source files, then refresh again. Each topic file under `docs/guide/` of that commit (a name of lowercase letters, digits and hyphens, ending in `.md`) is copied as one more document after the fixed ones, titled `Guide <name>`; other files and subfolders there are ignored, and a commit without a `docs/guide/` folder copies the fixed documents only. The copy of a topic file that no longer exists in the commit is removed and reported as `<id> <source> removed`.
 
 Grooming proposes a parent and complete inline-list child drafts when criteria or plan steps exceed 10 (L or XL by that measure), independent of characters and paths, unless Implementation Notes record a coordinator decision to keep the task whole or the task is fixed, which is never split and needs no such decision. Smaller tasks retain the split decision and budget rules.
 

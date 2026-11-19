@@ -17,6 +17,8 @@ export function refused(line) {
   return sensitive || /\bfile:\/\/(?!localhost(?:\/|$))[^\s/]+\/[^\s/]+/i.test(line) || /\bfile:\/\/(?:localhost)?\/(?:home|Users|c\/Users)\/[^\s/]+/i.test(line) || /(?:\b[A-Za-z]:[\\/](?!\.\.\.(?:[\\/]|$|[\s`]))[^\s'"`<>|\\/]+|\\\\[^\s\\]+\\[^\s\\]+|(?<!(?<![A-Za-z0-9+./-])[A-Za-z][A-Za-z0-9+.-]*:)(?<![^\s'"`(=<>|;&:])\/\/[^\s/'"`]+\/[^\s/'"`]+|(?<![\w./~-])(?:\/Users\/|\/home\/|\/c\/Users\/)[^\s/]+)/i.test(line);
 }
 
+const topicSource = /^docs\/guide\/([a-z0-9-]+)\.md$/;
+
 export function documents(repo, ref, files, now) {
   const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   let commit;
@@ -28,8 +30,15 @@ export function documents(repo, ref, files, now) {
     return { file, content, meta };
   }).filter(Boolean);
   let next = Math.max(0, ...existing.map(({ meta }) => Number(/^doc-(\d+)$/.exec(meta.id)?.[1] ?? 0))) + 1;
+  // The guide's topic files follow the nine, so the nine keep their ids and their place in the results.
+  const topics = [];
+  for (const entry of git('ls-tree', '-z', commit, 'docs/guide/').split('\0')) {
+    const path = /^\d+ blob \S+\t(.+)$/.exec(entry)?.[1];
+    const name = topicSource.exec(path ?? '')?.[1];
+    if (name) topics.push([path, `Guide ${name.replaceAll('-', ' ')}`, 'guide']);
+  }
   const changes = [], results = [], errors = [];
-  for (const [source, title, type] of sources) {
+  for (const [source, title, type] of [...sources, ...topics]) {
     let text;
     try { text = git('show', `${commit}:${source}`).replace(/\r\n?|\n/g, '\n'); } catch { throw new Error(`missing source: ${source}`); }
     text.split('\n').forEach((line, i) => { if (refused(line)) errors.push(`${source}:${i + 1}`); });
@@ -45,6 +54,12 @@ export function documents(repo, ref, files, now) {
     if (old && old.file !== file) changes.push([old.file, null]);
     changes.push([file, content]);
     results.push(`${id} ${source} ${old ? 'updated' : 'added'}`);
+  }
+  for (const { file, meta } of existing) {
+    if (topicSource.test(meta.source) && /^doc-\d+$/.test(meta.id) && !topics.some(([path]) => path === meta.source)) {
+      changes.push([file, null]);
+      results.push(`${meta.id} ${meta.source} removed`);
+    }
   }
   if (errors.length) throw new Error(`refused lines: ${errors.join(', ')}`);
   return { commit, changes, results };

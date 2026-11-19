@@ -7,6 +7,7 @@ import test from 'node:test';
 import { buildRelease } from '../src/build.mjs';
 import { readJson, walk, writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { guideText } from './guide-text.mjs';
 
 const REPO = path.resolve(import.meta.dirname, '..');
 const read = (f) => fs.readFileSync(path.join(REPO, f), 'utf8');
@@ -81,9 +82,9 @@ test('the policy, hb-delivery and the agent guide point at the skill once and do
   const start = playbook.split('## Coordinator session')[1].split('\n## ')[0];
   assert.match(start, /A coordinating session also loads the `hb-coordinator` skill/);
   assert.match(read('docs/agent-guide.md'), /`hb-coordinator` for the coordinator's duties/);
-  for (const f of ['docs/guide.md', 'docs/readme-reference.md']) assert.match(read(f), /`hb-coordinator` skill/, f);
+  for (const f of ['docs/guide.md', 'docs/readme-reference.md']) assert.match(f === 'docs/guide.md' ? guideText() : read(f), /`hb-coordinator` skill/, f);
   // The pointer lines and the two paragraphs about the skill name no command; other text of these files may.
   const about = [start.split('\n').find((l) => l.includes('hb-coordinator')), read('docs/agent-guide.md').split('\n').find((l) => l.includes('hb-coordinator')),
-    read('docs/guide.md').split("### The coordinator's duties")[1].split('\n### ')[0], read('docs/readme-reference.md').split('\n').find((l) => l.includes('`hb-coordinator` skill'))];
+    guideText().split("### The coordinator's duties")[1].split('\n### ')[0], read('docs/readme-reference.md').split('\n').find((l) => l.includes('`hb-coordinator` skill'))];
   for (const text of [line, ...about]) assert.doesNotMatch(text, /`hb /, text.slice(0, 60));
 });

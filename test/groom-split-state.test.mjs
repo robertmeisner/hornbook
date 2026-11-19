@@ -8,6 +8,7 @@ import { buildRelease } from '../src/build.mjs';
 import { writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
+import { guideText } from './guide-text.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const GATE = path.join(repoRoot, 'components/workflows/.shared/gate.mjs');
@@ -105,7 +106,7 @@ test('the built groom prompts read split-state.json and bind its fixed value', a
 
 test('the rules, the handoff and the documents carry the fixed exception and the no-handoff rule', () => {
   assert.match(fs.readFileSync(path.join(repoRoot, 'components/delivery/skills/hb-delivery/SKILL.md'), 'utf8'), /coordinator-playbook\.md#refine-and-ready/);
-  const read = (f) => fs.readFileSync(path.join(repoRoot, f), 'utf8').replace(/\s+/g, ' ');
+  const read = (f) => (f === 'docs/guide.md' ? guideText() : fs.readFileSync(path.join(repoRoot, f), 'utf8')).replace(/\s+/g, ' ');
   for (const f of ['AGENTS.md', 'docs/readme-reference.md', 'docs/guide.md', 'docs/workflows.md', 'components/workflows/.shared/task-fields.md', 'components/delivery/skills/hb-delivery/coordinator-playbook.md', 'components/delivery/skills/hb-delivery/backlog.md']) {
     const text = read(f);
     assert.match(text, /fixed/, f);

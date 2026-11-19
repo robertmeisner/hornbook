@@ -10,6 +10,7 @@ import { describe, test } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { folderGone, harnessEntries, harnessGitConfig, harnessPath, personalFiles, personalSources, staleEntry, staleSafeDirectories, valuesOf } from '../src/archon-gitconfig.mjs';
 import { doctor, doctorProbe, printDoctor } from '../src/doctor.mjs';
+import { guideText } from './guide-text.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const ROOT_TMP = fs.mkdtempSync(path.join(TEST_TMP, 'gitconfig-stale-'));
@@ -380,7 +381,7 @@ describe('doctor', () => {
 describe('the docs say what changed', () => {
   test('the guide and README say what is removed and when, what is never touched, the doctor line and the limit', () => {
     const text = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
-    const guide = text('docs/guide.md');
+    const guide = guideText();
     assert.match(guide, /Archon worktree entries in your Git settings/);
     assert.match(guide, /has not been written for a minute/);
     assert.match(guide, /never edits your own Git files/);

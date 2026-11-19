@@ -10,6 +10,7 @@ import { install, ledgerProblems, readLedger, readRelease, verify } from '../src
 import { readJson, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
 import { statePath } from '../src/names.mjs';
+import { guideText } from './guide-text.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
@@ -456,7 +457,7 @@ test('AC12: a damaged stored release is named with the step that rebuilds it, an
 
 test('AC13: README and docs/guide.md name the generated hb-guide skill and hb guide', () => {
   for (const file of ['docs/readme-reference.md', 'docs/guide.md']) {
-    const text = fs.readFileSync(path.join(repoRoot, file), 'utf8');
+    const text = file === 'docs/guide.md' ? guideText() : fs.readFileSync(path.join(repoRoot, file), 'utf8');
     assert.ok(text.includes('hb-guide'), `${file} names hb-guide`);
     assert.ok(text.includes('hb guide'), `${file} names hb guide`);
   }
@@ -721,12 +722,12 @@ test('DH-177: the generated and installed hb-guide and playbook carry the update
   };
   const generated = skillOf(release);
   assertCarries(generated, 'the generated hb-guide SKILL.md');
-  const guideDoc = fs.readFileSync(path.join(release.dir, GUIDE_DIR, 'guide.md'), 'utf8');
+  const guideDoc = guideText(path.join(release.dir, GUIDE_DIR));
   assertCarries(guideDoc, 'the generated hb-guide guide.md');
   for (const surface of ['.agents', '.claude']) {
     const skills = path.join(dir, surface, 'skills');
     assert.equal(fs.readFileSync(path.join(skills, 'hb-guide/SKILL.md'), 'utf8'), generated, `${surface}: the installed SKILL.md is the generated one`);
-    assertCarries(fs.readFileSync(path.join(skills, 'hb-guide/guide.md'), 'utf8'), `${surface} hb-guide guide.md`);
+    assertCarries(guideText(path.join(skills, 'hb-guide')), `${surface} hb-guide guide.md`);
     const playbook = surface === '.claude' ? 'hb-delivery/skills/hb-delivery/coordinator-playbook.md' : 'hb-delivery/coordinator-playbook.md';
     assertCarries(fs.readFileSync(path.join(skills, playbook), 'utf8'), `${surface} coordinator playbook`);
     assert.match(fs.readFileSync(path.join(skills, playbook), 'utf8'), /Existing task roles and recorded owner or delegate authority continue to govern acceptance/, `${surface}: recorded acceptance authority is preserved`);

@@ -11,6 +11,7 @@ import { NODE_CORE_MARK, buildRelease, inlinePolicyCore, nodeCore, policyCore } 
 import { parseNodes } from '../src/models.mjs';
 import { CODEX_SYSTEM_PROMPT_OBSERVED, ruleContexts } from '../src/rule-contexts.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
+import { guideText } from './guide-text.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const read = (file) => fs.readFileSync(file, 'utf8');
@@ -295,12 +296,12 @@ const HB_ARCHON = ['components/authoring/hb-archon/SKILL.md', 'components/delive
 test('the documentation says how each kind of step receives the policy and the build refusal, and no longer says loop nodes read the policy file', () => {
   assert.ok(HB_ARCHON, 'the hb-archon skill is in components/authoring or components/delivery/skills');
   for (const file of ['docs/capabilities.md', HB_ARCHON, 'docs/guide.md']) {
-    const text = read(path.join(ROOT, file));
+    const text = file === 'docs/guide.md' ? guideText() : read(path.join(ROOT, file));
     assert.match(text, /node core/, `${file} names the node core`);
     assert.match(text, /whole policy.*`systemPrompt`/, `${file} says the other AI steps get the whole policy as systemPrompt`);
     assert.doesNotMatch(text, /loop nodes read|tells the agent to read `\.shared\/policy\.md`/i, `${file} no longer says loop nodes read the policy file`);
   }
   for (const file of ['docs/guide.md', 'docs/readme-reference.md']) {
-    assert.match(read(path.join(ROOT, file)), /dollar sign or a double brace[^.]*stops the build/, `${file} says the build stops on $ and a double brace`);
+    assert.match(file === 'docs/guide.md' ? guideText() : read(path.join(ROOT, file)), /dollar sign or a double brace[^.]*stops the build/, `${file} says the build stops on $ and a double brace`);
   }
 });

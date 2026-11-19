@@ -12,6 +12,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { archonProjects, runWorkflow, verifyRun } from '../src/archon.mjs';
 import { doctor, printDoctor, projectWarnings } from '../src/doctor.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
+import { guideText } from './guide-text.mjs';
 
 const REPO = fileURLToPath(new URL('..', import.meta.url));
 const CLI = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
@@ -312,7 +313,7 @@ test('the policy, the hb-testing skill, the workflow reference, the guide, the R
   assert.doesNotMatch(workflows, /run registered Archon project/);
   assert.doesNotMatch(workflows, /projects registered during the run not checked/);
   assert.doesNotMatch(workflows, /Remove `<name>` in the Archon Web UI/);
-  const guide = text('docs/guide.md');
+  const guide = guideText();
   assert.match(guide, /^### Archon projects and probes$/m);
   assert.match(guide, /do not read the shared project list when they decide a run's verdict/);
   assert.match(guide, /it is not a recovery step for a run/);

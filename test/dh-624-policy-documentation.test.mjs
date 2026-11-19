@@ -6,6 +6,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { writeJson } from '../src/util.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
+import { guideText } from './guide-text.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const read = (file) => fs.readFileSync(file, 'utf8');
@@ -42,7 +43,7 @@ test('documentation duty remains project-neutral in the release', async () => {
   }
   assert.match(read(path.join(root, 'AGENTS.md')), /A change people can see updates `docs\/guide\.md` and the README in the same change/);
   for (const file of ['docs/readme-reference.md', 'docs/guide.md', path.join(release.dir, 'skills/hb-guide/guide.md')]) {
-    const text = read(path.resolve(root, file));
+    const text = path.basename(file) === 'guide.md' ? guideText(path.dirname(path.resolve(root, file))) : read(path.resolve(root, file));
     assert.match(text, /shipped documentation duty is project-neutral; the Hornbook builder repository's own rule to update `docs\/guide\.md` and the README is in its `AGENTS\.md`/);
     if (file !== 'docs/readme-reference.md') {
       assert.match(text, /In the Hornbook builder repository, any change people can see, such as a command, a behaviour or a default, updates this guide and the README in the same change/);

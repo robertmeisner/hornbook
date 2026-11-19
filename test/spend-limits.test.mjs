@@ -18,6 +18,7 @@ import { install } from '../src/project.mjs';
 import { readJson, storeDir, writeFile, writeJson } from '../src/util.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { statePath } from '../src/names.mjs';
+import { guideText } from './guide-text.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const HB = path.join(ROOT, 'bin/hb.mjs');
@@ -442,7 +443,7 @@ describe('builds beside runs', { concurrency: true }, () => {
   });
 
   test('DH-786: the guide, the reference and the capabilities quote Archon 0.14.0 on a loop cap, and the guide describes the spend line', () => {
-    const doc = (f) => fs.readFileSync(path.join(ROOT, 'docs', f), 'utf8');
+    const doc = (f) => (f === 'guide.md' ? guideText() : fs.readFileSync(path.join(ROOT, 'docs', f), 'utf8'));
     for (const f of ['guide.md', 'readme-reference.md', 'capabilities.md']) {
       assert.ok(doc(f).includes("'maxBudgetUsd' is not supported on this node type (loop) — it is ignored at run time"), `${f} quotes the validate message`);
       assert.doesNotMatch(doc(f), /\b[35] iterations\b|max_iterations: 5/, `${f} gives no fixed 3 or 5 iterations for the implement loop`);

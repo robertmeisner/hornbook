@@ -12,6 +12,7 @@ import { treeHash } from '../src/util.mjs';
 import { flowOf, flowText } from '../src/report.mjs';
 import { advance, fixtures, git, makeProject, makeReady, refine, run, setup, snapshot, stageOf, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { guideText } from './guide-text.mjs';
 
 const REPO = path.resolve(import.meta.dirname, '..');
 test('recorded exact interpretation and done decisions reach claimant next-step through the real ledger', () => {
@@ -481,7 +482,7 @@ test('the role table, what stays apart, the naming and the recording rule are on
   const readme = read('docs/readme-reference.md').split('## Start here\n')[1].split('\n## ')[0];
   for (const s of [DEFAULT, NAMES, RECORDING]) assert.ok(readme.includes(s), `README: ${s.slice(0, 50)}`);
   // The default in the same words in the skills of the two roles it gives and in the cold-start chain.
-  for (const f of ['components/delivery/skills/hb-po/SKILL.md', 'components/delivery/skills/hb-coordinator/SKILL.md', 'docs/cold-start.md', 'docs/guide.md']) assert.ok(read(f).includes(DEFAULT), f);
+  for (const f of ['components/delivery/skills/hb-po/SKILL.md', 'components/delivery/skills/hb-coordinator/SKILL.md', 'docs/cold-start.md', 'docs/guide.md']) assert.ok((f === 'docs/guide.md' ? guideText() : read(f)).includes(DEFAULT), f);
   // Every "never" of a role skill names something the code or the shared rules make true for that role.
   assert.doesNotMatch(read('components/delivery/skills/hb-po/SKILL.md'), /^- Build, review or accept/m);
   assert.doesNotMatch(read('components/delivery/skills/hb-owner/SKILL.md'), /Accept a change you built/);

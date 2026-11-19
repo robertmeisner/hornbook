@@ -247,8 +247,8 @@ test('the Help tab renders the built-in help pane with the started command and t
   const boards = fakeBoards();
   const run = startUi(t, [first, second], runOptions(box, out, boards, noConsole(), [], signals, { consolePort: async () => 6611 }));
   const body = await readPage(await pageUrl(out));
-  const start = body.indexOf('<div class="pane help" data-pane="2">');
-  assert.ok(start >= 0, 'the Help pane is the last pane and a div, not a frame');
+  const start = body.indexOf('<div class="pane help" data-pane="3">');
+  assert.ok(start >= 0, 'the Help pane is the last pane, a div and not a frame');
   const pane = body.slice(start, body.indexOf('</div></div>', start));
   assert.match(pane, /read-only snapshot of [^<]*ledger, taken when the command started/, 'the pane says boards are snapshots of the ledger');
   assert.match(pane, /run it again to refresh/, 'the pane says rerunning the command refreshes the boards');

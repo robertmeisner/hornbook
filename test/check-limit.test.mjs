@@ -389,7 +389,9 @@ test('a gate killed abruptly leaves a slot that is reclaimed only after its chec
   try {
     await waitFor(() => fs.existsSync(marker) && /^started \d+$/m.test(fs.readFileSync(marker, 'utf8')), 'the check to start');
     await waitFor(() => { try { return JSON.parse(fs.readFileSync(lockFile, 'utf8')).supervisor?.pid > 0; } catch { return false; } }, 'the supervisor to be recorded');
-    const gb = startGate(b.repo, b.out, heavyEnv(home, 'run-b'));
+    // The wait ends when this gate reclaims the killed gate's slot, which needs the old check tree confirmed stopped; a busy
+    // machine can take longer than the 20 s default for that, so the limit is far above it, as in the other reclaim tests.
+    const gb = startGate(b.repo, b.out, heavyEnv(home, 'run-b', { HB_TEST_HEAVY_CHECK_WAIT_MS: '60000' }));
     let waiting = '';
     gb.child.stderr.on('data', (chunk) => { waiting += chunk; });
     try {

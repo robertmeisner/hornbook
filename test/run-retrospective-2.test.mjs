@@ -198,10 +198,13 @@ test('check and wait show unavailable post-fix evidence when its source marker i
 // error, implement-result fails with the last diagnostic, verify is skipped, the unrolled review cycle fails with no
 // output preview, and final-gate fails. The attempt sequence and transcript are added below.
 test('check and wait report only proven unblocked exhaustion and retain gate failures', () => {
+  for (const task of ['DH-1', 'AB2-7']) exhaustionCase(task);
+});
+function exhaustionCase(task) {
   const result = { ok: false, blocked: false, message: 'run: finish work', count: 1, checks: 'not-run' };
   const s = stage({
     improvement: { retrospective: 'off' }, taskGates: ['verify', 'final-gate'], gate: 'failed', status: 'failed', seed: false,
-    implementState: 'failed', diagnostic: result,
+    implementState: 'failed', diagnostic: result, task,
     extraNodes: [node('implement-result', 'failed', 1000, 0), node('verify', 'skipped', 0, 0), node('review-cycle', 'failed', 1000, 0, null)],
   });
   const sequence = path.join(s.artifacts, 'implement-attempts.jsonl');
@@ -223,7 +226,7 @@ test('check and wait report only proven unblocked exhaustion and retain gate fai
     assert.notEqual(res.status, 0, res.stderr);
     assert.equal(summary.verdict, 'blocked');
     assert.deepEqual(summary.gates, { verify: 'skipped', 'final-gate': 'failed' });
-    assert.ok(summary.problems.includes('implement did not finish in 2 tries; nothing blocks it; continue: hb run harness-task --task DH-1 --as claude:tester'), summary.problems.join('; '));
+    assert.ok(summary.problems.includes(`implement did not finish in 2 tries; nothing blocks it; continue: hb run harness-task --task ${task} --as claude:tester`), summary.problems.join('; '));
   }
   const negatives = [
     [row(1)], [row(1), row(1)], [row(1), { ...row(2), run: 'old-run' }],
@@ -266,4 +269,4 @@ test('check and wait report only proven unblocked exhaustion and retain gate fai
     fs.writeFileSync(s.detail, JSON.stringify(detail));
     assert.ok(!verifyRun(s.p, RUN, 'harness-task', { actor: 'claude:tester' }).problems.some((x) => x.includes('nothing blocks it')));
   } finally { restore(); }
-});
+}

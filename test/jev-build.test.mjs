@@ -19,7 +19,7 @@ function manifest(jev) {
     version: '1.0.0',
     ...(jev === undefined ? {} : { jev }),
     agents: ['claude'],
-    archon: { provider: 'claude', model: 'm', effort: 'low', workflowSkills: ['ds-blueprint', 'ds-principles', 'ds-blast-radius', 'ponytail', 'hb-testing', 'ds-ship', 'ds-before-ship'] },
+    archon: { provider: 'claude', model: 'm', effort: 'low', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing', 'ds-ship', 'ds-before-ship'] },
     components: {
       policy: { kind: 'policy', source: { type: 'local', path: local('policy') } },
       workflows: { kind: 'workflows', source: { type: 'local', path: local('workflows') } },
@@ -42,8 +42,8 @@ test('harness.json accepts jev true or false and refuses anything else', () => {
   validate({ ...base, jev: true });
   validate({ ...base, jev: false });
   validate(base);
-  assert.throws(() => validate({ ...base, jev: 'yes' }), { message: 'harness.json: jev must be true or false' });
-  assert.throws(() => validate({ ...base, jev: 1 }), { message: 'harness.json: jev must be true or false' });
+  assert.throws(() => validate({ ...base, jev: 'yes' }, 'harness.json'), { message: 'harness.json: jev must be true or false' });
+  assert.throws(() => validate({ ...base, jev: 1 }, 'harness.json'), { message: 'harness.json: jev must be true or false' });
 });
 
 test('a project inherits jev from its profile and may override it', () => {

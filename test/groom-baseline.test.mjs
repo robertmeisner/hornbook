@@ -31,7 +31,9 @@ let seq = 0;
 const count = () => (fs.existsSync(counter) ? fs.readFileSync(counter, 'utf8').length : 0);
 
 // Writes one groom's inputs; the gate runs on them synchronously (run) or in the background (start).
-function prepare(config, { notes = [], release = 'release', ref = baseline, sharedDir = shared, tiers, seconds = 30 } = {}) {
+function prepare(config, { notes = [], release = 'release', ref = baseline, sharedDir = shared, tiers, seconds = 30, checkSetup = null } = {}) {
+  const setupFile = path.join(sharedDir, 'check-setup.json');
+  if (checkSetup !== null) write(setupFile, checkSetup); else fs.rmSync(setupFile, { force: true });
   write(path.join(sharedDir, 'checks.json'), config);
   write(path.join(sharedDir, 'check-limit.json'), { seconds });
   const tierFile = path.join(sharedDir, 'check-tiers.json');
@@ -701,4 +703,169 @@ test('workflow gates model rounds and instructs reviewers on all three premise o
   assert.equal(yaml.split('potentially delivered in observations only, never as a finding').length - 1, 2);
   assert.match(yaml, /criterion, command or file and line, and result/);
   assert.match(yaml, /untestable criteria without inventing evidence/);
+});
+
+
+test('DH-869 groom setup precedes baseline setup and checks, with groom and sibling proof reuse', async () => {
+  const order = path.join(tmp, 'setup-order');
+  const argv = letter => [process.execPath, '-e', `require('fs').appendFileSync(${JSON.stringify(order)},${JSON.stringify(letter)});console.log(${JSON.stringify(letter)})`];
+  const checkSetup = argv('s'), config = { check: argv('c') };
+  const tiers = { quick: config, full: config, singleTest: ['node', '{test}'], baselineSetup: argv('b') };
+  const options = { release: 'setup-order', tiers, checkSetup };
+  const first = run(config, options);
+  assert.equal(first.proc.status, 0, first.proc.stderr);
+  assert.equal(fs.readFileSync(order, 'utf8'), 'sbc');
+  assert.deepEqual(first.result.contract.checkSetup, checkSetup);
+  assert.deepEqual(first.result.checkSetup.command, checkSetup);
+  assert.equal(first.result.checkSetup.exitCode, 0);
+  assert.equal(first.result.checkSetup.timedOut, false);
+  assert.ok(Number.isInteger(first.result.checkSetup.durationMs));
+  assert.equal(hash(path.join(first.art, 'groom-baseline/check-setup.log')), first.result.checkSetup.sha256);
+  record(first);
+  const second = run(config, options);
+  assert.equal(second.result.reusedSource, 'groom');
+  assert.equal(fs.readFileSync(order, 'utf8'), 'sbc');
+  assert.equal(hash(path.join(second.art, 'groom-baseline/check-setup.log')), first.result.checkSetup.sha256);
+  assert.ok(record(second));
+  const a = await groom(config, { ...options, release: 'setup-sibling' });
+  const b = await groom(config, { ...options, release: 'setup-sibling' });
+  assert.equal(b.result.reusedSource, 'sibling');
+  assert.equal(hash(path.join(b.art, 'groom-baseline/check-setup.log')), a.result.checkSetup.sha256);
+  assert.equal(fs.readFileSync(order, 'utf8'), 'sbcsbc');
+});
+
+test('DH-869 groom setup failure and timeout stop baseline setup and checks', () => {
+  const marker = path.join(tmp, 'setup-must-not-check');
+  const later = [process.execPath, '-e', `require('fs').appendFileSync(${JSON.stringify(marker)},'x')`];
+  for (const [tag, code, timedOut] of [['failed', 'console.error("setup failed");process.exit(7)', false], ['timeout', 'setInterval(()=>{},1000)', true]]) {
+    const config = { check: later };
+    const r = run(config, { release: 'setup-' + tag, seconds: timedOut ? 0.2 : 120, checkSetup: [process.execPath, '-e', code], tiers: { quick: config, full: config, singleTest: ['node', '{test}'], baselineSetup: later } });
+    assert.equal(r.proc.status, 1, r.proc.stderr);
+    assert.equal(fs.existsSync(marker), false);
+    assert.deepEqual(r.result.checks, []);
+    assert.equal(r.result.setup, null);
+    assert.equal(r.result.checkSetup.timedOut, timedOut);
+    assert.ok(fs.existsSync(path.join(r.art, 'groom-baseline/check-setup.log')));
+  }
+});
+
+test('DH-869 groom reuse requires matching setup and intact successful output', () => {
+  const config = { check: [...command, 'setup-integrity'] };
+  const options = { release: 'setup-integrity', checkSetup: [process.execPath, '-e', 'console.log("prepared")'] };
+  const original = run(config, options); record(original);
+  const originalResult = JSON.stringify(original.result), setupFile = path.join(original.art, 'groom-baseline/check-setup.log');
+  const setupBytes = fs.readFileSync(setupFile);
+  for (const [tag, mutate] of [
+    ['command', r => r.checkSetup.command.push('changed')],
+    ['failed', r => r.checkSetup.exitCode = 7],
+    ['timeout', r => r.checkSetup.timedOut = true],
+    ['missing', () => fs.rmSync(setupFile)],
+    ['altered', () => fs.appendFileSync(setupFile, 'changed')],
+  ]) {
+    original.result = JSON.parse(originalResult); fs.writeFileSync(setupFile, setupBytes);
+    mutate(original.result); write(original.file, original.result);
+    const digest = hash(original.file), rr = json(recordFile(original));
+    rr.baselineEvidence = digest; rr.outputs['baseline-check'] = 'baseline evidence ' + digest; write(recordFile(original), rr);
+    const before = count(), next = run(config, options);
+    assert.equal(next.proc.status, 0, next.proc.stderr);
+    assert.equal(next.result.reusedSource, undefined, tag);
+    assert.equal(count(), before + 1, tag);
+  }
+  original.result = JSON.parse(originalResult); write(original.file, original.result); fs.writeFileSync(setupFile, setupBytes); record(original);
+  assert.equal(run(config, { ...options, checkSetup: [process.execPath, '-e', 'console.log("two")'] }).result.reusedSource, undefined);
+});
+
+test('DH-869 integration and lane setup copies survive a groom reuse chain', () => {
+  clearIntegration();
+  try {
+    const checkSetup = [process.execPath, '-e', 'console.log("host setup")'];
+    for (const source of ['integration', 'lane']) {
+      clearIntegration();
+      const config = { check: [...command, 'setup-host-' + source] };
+      const j = integrationJournal({ checks: config });
+      const output = `.harness/integration/host-checks/${j.run}/${'f'.repeat(32)}.log`;
+      fs.writeFileSync(path.join(repo, output), 'host setup\n');
+      // Successful command, but startup/I/O makes the diagnostic outer duration exceed the 30-second contract.
+      const setup = { command: checkSetup, candidate: baseline, execution: execution(), exitCode: 0, timedOut: false, durationMs: 31_000, output, outputSha256: hash(path.join(repo, output)), cleanupConfirmed: true };
+      j.checkSetup = checkSetup; j.hostSetup = setup; j.hostChecks = j.hostChecks.map(c => ({ ...c, setup }));
+      if (source === 'integration') { saveJournal(j); saveLedger(receiptOf(j)); }
+      else {
+        fs.rmSync(journalFile(j.run));
+        write(path.join(integrationDir, 'lane', j.run, 'lane.json'), { v: 1, id: j.run, steps: [{ task: j.task }], result: { head: baseline, release: j.release, checks: config, records: j.hostChecks, setup }, outcome: 'landed' });
+        saveLedger(receiptOf(j));
+      }
+      fs.appendFileSync(path.join(repo, output), 'changed');
+      const fresh = run(config, { checkSetup });
+      assert.equal(fresh.result.reusedSource, undefined, 'altered host setup output is not proof');
+      fs.writeFileSync(path.join(repo, output), 'host setup\n');
+      const before = count(), r = run(config, { checkSetup });
+      assert.equal(r.result.reusedSource, source);
+      assert.equal(count(), before);
+      assert.equal(hash(path.join(r.art, 'groom-baseline/check-setup.log')), setup.outputSha256);
+      record(r); clearIntegration();
+      const chained = run(config, { checkSetup });
+      assert.equal(chained.result.reusedSource, 'groom');
+      assert.equal(hash(path.join(chained.art, 'groom-baseline/check-setup.log')), setup.outputSha256);
+      assert.equal(count(), before);
+    }
+  } finally { clearIntegration(); }
+});
+
+
+test('DH-870 controlled groom and all adoption records keep literal bytes', async () => {
+  const preload = path.join(tmp, 'record-inputs.cjs');
+  fs.writeFileSync(preload, 'if(process.argv[1]===' + JSON.stringify(gate) + '&&process.argv[2]!=="check-supervisor"){Object.defineProperty(globalThis,"performance",{value:{now:()=>0}});require("node:os").loadavg=()=>[7,0,0];require("node:module").syncBuiltinESMExports();}');
+  const env = { HB_HEAVY_CHECKS: '0', NODE_OPTIONS: [process.env.NODE_OPTIONS, '--require=' + JSON.stringify(preload)].filter(Boolean).join(' ') };
+  const argv = text => [process.execPath, '-e', 'process.stdout.write(' + JSON.stringify(text) + ')'];
+  const checkSetup = argv('setup\n'), config = { bytes: argv('check\n') };
+  const tiers = { quick: config, full: config, singleTest: ['node', '{test}'], baselineSetup: argv('baseline\n') };
+  const options = { release: 'literal-groom', seconds: 30, tiers, checkSetup };
+  const digest = text => createHash('sha256').update(text).digest('hex');
+  const contract = { project: fs.realpathSync(runs), checks: config, tiers, execution: execution(), release: options.release, baseline, tier: 'quick', checkSetup };
+  const entry = { name: 'bytes', exitCode: 0, timedOut: false, log: digest('bytes').slice(0, 16) + '.log', sha256: digest('check\n'), durationMs: 0, loadAverage: null };
+  const setupProof = { command: checkSetup, exitCode: 0, timedOut: false, durationMs: 0, log: 'check-setup.log', sha256: digest('setup\n') };
+  const fresh = { contract, checks: [entry], setup: { exitCode: 0, timedOut: false, sha256: digest('baseline\n') }, checkSetup: setupProof, repair: null, red: [] };
+  const runControlled = opts => {
+    const r = prepare(config, opts);
+    const proc = spawnSync(process.execPath, [gate, 'groom-baseline', r.art], { cwd: repo, encoding: 'utf8', env: groomEnv(r.id, env), windowsHide: true });
+    assert.equal(proc.status, 0, proc.stderr);
+    return { ...r, proc, result: json(r.file) };
+  };
+  const assertBytes = (r, expected) => {
+    assert.equal(fs.readFileSync(r.file, 'utf8'), JSON.stringify(expected, null, 2) + '\n');
+    assert.equal(fs.readFileSync(path.join(r.art, 'groom-baseline', entry.log), 'utf8'), 'check\n');
+    assert.equal(fs.readFileSync(path.join(r.art, 'groom-baseline/check-setup.log'), 'utf8'), 'setup\n');
+  };
+  const first = runControlled(options); assertBytes(first, fresh); record(first);
+  const next = runControlled(options);
+  assertBytes(next, { ...fresh, checks: [{ ...entry, origin: { source: 'groom', run: first.id } }], reusedFrom: first.id, reusedSource: 'groom' });
+  const siblingOptions = { ...options, release: 'literal-sibling', env };
+  const one = await groom(config, siblingOptions), two = await groom(config, siblingOptions);
+  assert.equal(one.proc.status, 0, one.proc.stderr); assert.equal(two.proc.status, 0, two.proc.stderr);
+  const sibling = { contract: { ...contract, release: siblingOptions.release }, checks: [{ ...entry, origin: { source: 'sibling', run: one.id } }], setup: fresh.setup, checkSetup: setupProof, reusedFrom: one.id, reusedSource: 'sibling', repair: null, red: [] };
+  assertBytes(two, sibling);
+  clearIntegration();
+  try {
+    for (const source of ['integration', 'lane']) {
+      clearIntegration();
+      const hostConfig = { bytes: [...config.bytes, source] }, release = 'literal-host-' + source;
+      const j = integrationJournal({ checks: hostConfig, release, execution: execution() });
+      if (source === 'integration') saveLedger(receiptOf(j));
+      else {
+        fs.rmSync(journalFile(j.run));
+        write(path.join(integrationDir, 'lane', j.run, 'lane.json'), { v: 1, id: j.run, steps: [{ task: j.task }], result: { head: baseline, release, checks: hostConfig, records: j.hostChecks }, outcome: 'landed' });
+        saveLedger(receiptOf(j));
+      }
+      const r = prepare(hostConfig, { release, seconds: 30 });
+      const proc = spawnSync(process.execPath, [gate, 'groom-baseline', r.art], { cwd: repo, encoding: 'utf8', env: groomEnv(r.id, env), windowsHide: true });
+      assert.equal(proc.status, 0, proc.stderr);
+      const expected = {
+        contract: { project: fs.realpathSync(runs), checks: hostConfig, tiers: null, execution: execution(), release, baseline },
+        checks: [{ name: 'bytes', exitCode: 0, timedOut: false, log: entry.log, sha256: j.hostChecks[0].outputSha256, durationMs: j.hostChecks[0].durationMs, origin: { source, run: j.run } }],
+        setup: null, checkSetup: null, reusedFrom: j.run, reusedSource: source, repair: null, red: [],
+      };
+      assert.equal(fs.readFileSync(r.file, 'utf8'), JSON.stringify(expected, null, 2) + '\n');
+      assert.deepEqual(fs.readFileSync(path.join(r.art, 'groom-baseline', entry.log)), fs.readFileSync(path.join(repo, j.hostChecks[0].output)));
+    }
+  } finally { clearIntegration(); }
 });

@@ -1,0 +1,32 @@
+# Runs only by hand or on a version tag: the repository is private and hosted minutes are paid.
+# Linux gates; Windows and macOS are reported but do not gate (known Windows failures and load-sensitive tests are not fixed here).
+# The smoke step runs after a failed `npm test` (not after a cancel, so a cancelled paid run stops) so the non-gating legs still report it; a failed `npm test` still fails the Linux job.
+name: ci
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os != 'ubuntu-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: npm test
+        run: npm test
+      - name: smoke
+        if: ${{ !cancelled() }}
+        run: node scripts/ci-smoke.mjs

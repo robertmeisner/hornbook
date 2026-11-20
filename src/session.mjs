@@ -1,6 +1,6 @@
 // Two gates every hb command passes in a project, in this order. Gate 1: the project's active release against the hb
 // that runs; a release an older (or newer) hb built and activated refuses every command but the way out (and, when older,
-// the ledger decisions that run no workflow content), because its skills, workflows and task script do not match this hb. Gate 2: orientation per agent session; an agent believes what
+// the ledger decisions that run no workflow content and a checked lane landing), because its skills, workflows and task script do not match this hb. Gate 2: orientation per agent session; an agent believes what
 // it learnt about hb earlier in its session, or lost it to a summary, so every command an agent session calls checks
 // that this session ran `hb start` on this hb and this release. Unoriented, a reading command prints the notice and runs;
 // a writing command refuses. Both answer from local files and git refs only: no fetch, no Archon, no task script.
@@ -10,7 +10,9 @@ import tty from 'node:tty';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { hbId, releaseOrder } from './changes.mjs';
 import { unknownWhy } from './identity.mjs';
-import { git, sha256, userHome, writeJsonAtomic } from './util.mjs';
+import { GUIDE_DIR, guideBody } from './guide.mjs';
+import { git, sha256, storeDir, writeJsonAtomic } from './util.mjs';
+import { showState, stateRel } from './names.mjs';
 
 // HB_PROC_ROOT and HB_PROC_START point the process walk at a fake tree; they count only under the test runner.
 const testRun = (env) => !!env.NODE_TEST_CONTEXT;
@@ -62,10 +64,10 @@ export function personNameRefusal({ actor, command, name, session, project, env 
 // The way out of gate 1: the commands that bring the project up to date, or only read where it stands. diff and
 // validate look at release folders an update brings (build, validate, activate is the update by hand); neither writes
 // the project.
-const WAY_OUT = new Set(['apply', 'upgrade', 'install', 'activate', 'rollback', 'build', 'validate', 'diff', 'sync', 'doctor', 'changes', 'help', 'version', 'projects', 'suggestions', 'start']);
+const WAY_OUT = new Set(['apply', 'upgrade', 'release', 'install', 'activate', 'rollback', 'build', 'validate', 'diff', 'sync', 'doctor', 'changes', 'help', 'version', 'projects', 'suggestions', 'start']);
 // hb run forms that act on a run that exists: finishing or cancelling a run is what unblocks an update, and a run
 // finishes on the release it started on.
-const RUN_FLAGS = ['wait', 'check', 'cancel', 'resume', 'adopt', 'recover-launch'];
+const RUN_FLAGS = ['wait', 'check', 'cancel', 'resume', 'adopt', 'recover-launch', 'retire'];
 const onRun = (cmd, opts) => cmd === 'run' && RUN_FLAGS.some((k) => opts[k] !== undefined);
 export const wayOut = (cmd, args = [], opts = {}) => WAY_OUT.has(cmd) || !!opts.help || !!opts.version
   || (cmd === 'task' && (!args[0] || args[0] === 'help')) || onRun(cmd, opts);
@@ -96,7 +98,7 @@ export function upstreamReleases(project, branch) {
   if (!branch) return [];
   const out = [];
   for (const [ref, name, fetched] of [[`refs/heads/${branch}`, branch, false], [`refs/remotes/origin/${branch}`, `origin/${branch}`, true]]) {
-    const shown = git(project, 'show', `${ref}:.harness/active.json`);
+    const shown = showState((spec) => git(project, 'show', spec), ref, 'active.json');
     let a = null;
     try { a = shown.ok ? JSON.parse(shown.stdout) : null; } catch { a = null; }
     if (!a?.release) continue;
@@ -123,10 +125,25 @@ export function coordinatorOf(project) {
   } catch { return null; }
 }
 
+// A blocked command cannot use hb guide. Read the active installation's copy directly, without updating it.
+function localGuideAdvice(project, release) {
+  const candidates = ['.claude/skills/hb-guide/SKILL.md', '.agents/skills/hb-guide/SKILL.md'];
+  if (/^[\w+-][\w.+-]*$/.test(release)) candidates.unshift(stateRel(project, `releases/${release}/${GUIDE_DIR}SKILL.md`));
+  for (const rel of candidates) {
+    try {
+      const file = path.join(project, rel);
+      if (fs.statSync(file).isFile() && guideBody(fs.readFileSync(file, 'utf8')).trim()) {
+        return `local guide for active ${release}: ${rel}; read this installed copy in full and follow applicable references; it is not authenticated historical change evidence`;
+      }
+    } catch { /* try the other installed surface, without changing or rebuilding anything */ }
+  }
+  return `local guide for active ${release} is missing, empty or unreadable; keep the supported update and start sequence above`;
+}
+
 // Gate 1. Returns { state, lines, refuse }: 'current', 'way-out' and 'exempt' say nothing; 'unknown' prints a notice and
 // runs; 'behind' (an older hb built and activated the release), 'branch' (the project's integration branch has a
 // release of this hb that this checkout lacks) and 'ahead' (a newer hb built it) refuse with three lines (behind passes the
-// BEHIND_DECISIONS and the reads of hb task, which run no workflow content, and says nothing for them), unless a
+// BEHIND_DECISIONS, the reads of hb task, and lane land, and says nothing for them), unless a
 // person passes one command with PASS_VAR=1, which is printed and recorded. The override needs a terminal: a command
 // with no agent session found is not therefore a person's (an agent behind an unlisted wrapper, or without /proc).
 export function releaseGate({ project, active, cmd, args = [], opts = {}, me, env = process.env, as, origin = () => null, agent = () => null,
@@ -177,13 +194,16 @@ export function releaseGate({ project, active, cmd, args = [], opts = {}, me, en
       // Only the behind state lets these through: ahead and branch refused above or in their own lines. Task commands that
       // write nothing to the ledger (the PO's decision of 2026-11-12) pass with the decisions: a bound accept needs them.
       if (cmd === 'task' && (BEHIND_DECISIONS.includes(args[0]) || readsOnly(cmd, args, opts))) return { state: 'decision', lines: [] };
+      // Only landing can finish a lane already checked on this release; host and lane proofs still apply.
+      if (cmd === 'lane' && args[0] === 'land') return { state: 'landing', lines: [] };
       const linked = path.resolve(project, git(project, 'rev-parse', '--git-dir').stdout.trim()) !== projectKey(project);
       const holder = coordinatorOf(project);
       state = 'behind';
-      lines = [head, `hb: its skills, workflows and task script are older than this hb, so new runs, hb lane, hb deliver, hb pump and the other task commands that write refuse until the project is updated, while the reads of hb task and its decisions (${BEHIND_DECISIONS.join(', ')}) still run; nothing was written. The update: hb upgrade --bump patch${linked ? `, in the project's main checkout${branch ? ` on ${branch}` : ''}, not in this worktree` : ''} (it says itself when a run in progress holds it)`,
+      lines = [head, `hb: its skills, workflows and task script are older than this hb, so new runs, hb lane commands other than land, hb deliver, hb pump and the other task commands that write refuse until the project is updated, while the reads of hb task and its decisions (${BEHIND_DECISIONS.join(', ')}) still run; nothing was written. The update: hb upgrade --bump patch${linked ? `, in the project's main checkout${branch ? ` on ${branch}` : ''}, not in this worktree` : ''} (it says itself when a run in progress holds it)`,
         `hb: who: hb checks no role for it; by the shipped rules the project's coordinator${holder ? ` (${holder})` : ''} runs it. If that is not you, tell them: "hb ${me.version} refuses in this project because its release ${rel} is older; please run hb upgrade --bump patch". Then hb start --as ${you}`];
     }
   }
+  lines[2] += `. Before updating, ${localGuideAdvice(project, rel)}.`;
   if (pass !== '1') return { state, refuse: true, lines };
   const where = record({ at: new Date().toISOString(), command: [cmd, ...args].join(' '), hb: hbId(me), release: rel, state });
   if (!where) return { state: 'refused', refuse: true, lines: [`hb: ${PASS_VAR} is used only when it can be recorded, and its record could not be written; nothing was written`, ...lines] };
@@ -239,7 +259,7 @@ export function agentSession({ env = process.env, start, isTty = () => tty.isatt
   return null;
 }
 
-const dirOf = (env) => path.join(userHome(env), '.dev-harness', 'sessions');
+const dirOf = (env) => path.join(storeDir(env), 'sessions');
 const fileOf = (session, project, env) => path.join(dirOf(env), session.pseudo ? `pseudo-${sha256(projectKey(project)).slice(0, 24)}.json` : `${session.pid}-${session.start}.json`);
 
 // The session's record: per project (its git common dir), each release it ran hb start on, with that hb:
@@ -299,7 +319,7 @@ function sweep(env) {
 // notice. Every other command writes and refuses, among them a check that confirms a proposal (--digest), settles or
 // closes an integration (--reconcile, --close), and the forms that resume, adopt or recover a run: hb start, which
 // orients the session, is always allowed.
-const READS = new Set(['brief', 'start', 'report', 'doctor', 'guide', 'help', 'version', 'diff', 'validate', 'outdated', 'runs', 'ui', 'changes', 'projects', 'suggestions', 'update']);
+const READS = new Set(['brief', 'start', 'report', 'doctor', 'guide', 'help', 'version', 'diff', 'validate', 'outdated', 'runs', 'ui', 'changes', 'projects', 'suggestions', 'update', 'promote']);
 const TASK_READS = new Set(['list', 'show', 'status', 'who', 'history', 'groom', 'brief', 'start', 'next-step', 'help', 'sizes', 'report', 'path-ownership', 'findings', 'integration-check', 'jev-check', 'recheck-target', 'verify']);
 export function readsOnly(cmd, args, opts = {}) {
   if (cmd === 'task') {
@@ -310,6 +330,7 @@ export function readsOnly(cmd, args, opts = {}) {
   if (cmd === 'run') return !!opts.preflight || opts.wait !== undefined || opts.cancel !== undefined || (opts.check !== undefined && !opts.digest && !opts.reconcile && !opts.close);
   if (cmd === 'lane') return args[0] === 'status';
   if (cmd === 'clean') return !opts.yes;
+  if (cmd === 'uninstall') return !!opts.all && !opts.yes;
   return false;
 }
 

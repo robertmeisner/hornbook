@@ -4,7 +4,8 @@ import { spawnSync } from 'node:child_process';
 import { ledgerProblems, readActive, readRelease } from './project.mjs';
 import { lockFingerprint } from './resolve.mjs';
 import { toolPath } from './tools.mjs';
-import { copyFile, git, sha256, storeDir, treeHash, walk } from './util.mjs';
+import { copyFile, git, hashFile, sha256, storeDir, treeHash, walk } from './util.mjs';
+import { RELEASE_LOCK, showState } from './names.mjs';
 
 const hostFiles = (root) => walk(root).filter((f) => /^(bin|src|components\/backlog\/lib)\/|^package\.json$/.test(f));
 const required = ['bin/hb.mjs', 'src/archon.mjs', 'src/util.mjs', 'components/backlog/lib/process-tree.mjs', 'package.json'];
@@ -103,13 +104,13 @@ export function importHost(source, builder, env = process.env) {
 // project setting, so they cannot be derived; they are accepted only as plain file names under the pinned version.
 export function releaseTools(release, dir) {
   const id = release?.id ?? '(unknown)';
-  const artifact = `.harness/releases/${id}`;
+  const artifact = dir;
   const refuse = (why) => { throw new Error(`release ${id} tools cannot be verified from its pinned lock (${why}); nothing was started and no receipt was written; restore ${artifact} from the recorded local release and retry`); };
   const tools = release?.tools ?? {};
   const names = Object.keys(tools);
   if (!names.length) return {};
   let lock;
-  try { lock = JSON.parse(fs.readFileSync(path.join(dir, 'harness.lock.json'), 'utf8')); } catch { refuse('harness.lock.json is missing or unreadable'); }
+  try { lock = JSON.parse(fs.readFileSync(path.join(dir, RELEASE_LOCK), 'utf8')); } catch { refuse(`${RELEASE_LOCK} is missing or unreadable`); }
   let fingerprint;
   try { fingerprint = lockFingerprint(lock?.components ?? {}, lock?.bases ?? {}); } catch { refuse('its lock is malformed'); }
   if (fingerprint !== release.lockFingerprint) refuse('its lock does not hash to the recorded lock fingerprint');
@@ -146,7 +147,7 @@ export function releaseTools(release, dir) {
 // the operation uses must match; a field that cannot be derived refuses the operation before provider work or a receipt.
 export function releaseFacts(release, dir, parser = {}) {
   const id = release?.id ?? '(unknown)';
-  const artifact = `.harness/releases/${id}`;
+  const artifact = dir;
   const refuse = (field, why) => { throw new Error(`release ${id} ${field} cannot be verified from its recorded release files (${why}); nothing was started and no receipt was written; restore ${artifact} from the recorded local release and retry`); };
   if (!release || typeof release !== 'object') refuse('metadata', 'release.json is unreadable');
   if (typeof parser.checkGateRules !== 'function') refuse('gates', 'the recorded builder cannot parse rendered workflows; retain its host snapshot with hb host import');
@@ -203,27 +204,59 @@ export function releaseFacts(release, dir, parser = {}) {
 }
 
 // Bind the host to the activation at the run's own Git baseline, not the unhashed release.json builder.
-export function hostRelease(project, { baseline = 'HEAD', provenance } = {}) {
+export function hostRelease(project, { baseline = 'HEAD', provenance, query = false } = {}) {
   const refuse = (why) => { throw new Error(`${why}; restore the recorded release and its baseline before retrying`); };
   if (baseline !== 'HEAD' && !/^[a-f0-9]{40,64}$/.test(baseline ?? '')) refuse('run baseline is missing or ambiguous');
   const at = (file) => {
-    const result = git(project, 'show', `${baseline}:.harness/${file}.json`);
+    const result = showState((spec) => git(project, 'show', spec), baseline, `${file}.json`);
     if (!result.ok) refuse(`run baseline has no ${file} record`);
     try { return JSON.parse(result.stdout); } catch { return refuse(`run baseline has an unreadable ${file} record`); }
   };
   const active = at('active');
   const ledger = at('ledger');
   if (!active?.release || ledger?.release !== active.release) refuse('baseline release and ledger do not agree');
-  if (!provenance) {
+  if (!provenance && !query) {
     const current = readActive(project);
     if (['release', 'content', 'lockFingerprint', 'builder'].some((k) => JSON.stringify(current[k]) !== JSON.stringify(active[k]))) refuse('active release differs from the project baseline');
-  } else {
+  } else if (provenance) {
     if (provenance.release !== active.release || provenance.lockFingerprint !== active.lockFingerprint || JSON.stringify(provenance.builder) !== JSON.stringify(active.builder)) refuse('run provenance differs from its baseline activation');
   }
-  const found = readRelease(project, active.release);
-  if (found.missing || found.mismatch || found.release.id !== active.release || found.release.content !== active.content || found.release.lockFingerprint !== active.lockFingerprint) refuse(`release ${active.release} is missing or changed`);
-  const problems = ledgerProblems(found.release, found.dir, ledger);
+  let found;
+  try { found = readRelease(project, active.release); } catch { refuse(`release ${active.release} is altered or unreadable`); }
+  if (found.missing) refuse(`release ${active.release} is missing`);
+  if (found.mismatch || found.release.id !== active.release || found.release.content !== active.content || found.release.lockFingerprint !== active.lockFingerprint) refuse(`release ${active.release} is altered`);
+  const problems = ledgerProblems(found.release, found.dir, ledger, project);
   if (problems.length) refuse(`release ${active.release} differs from the baseline ledger: ${problems.join(', ')}`);
   if (!fullHash(active.builder) && !revision(active.builder)) refuse(`release ${active.release} has no complete host identity`);
   return { release: found.release, dir: found.dir, builder: active.builder };
+}
+
+// Bind the terminal recovery to the engine proven by both releases, and recheck it before each query or write.
+export function recoveryBinding(project, query, active, historical = query) {
+  const identity = (bound) => {
+    const tool = releaseTools(bound.release, bound.dir).archon;
+    const lock = JSON.parse(fs.readFileSync(path.join(bound.dir, RELEASE_LOCK), 'utf8'));
+    if (!tool || tool.version !== '0.14.0') throw new Error('recovery requires the verified Archon 0.14.0 record contract');
+    return { tool, component: lock.components.archon, platform: `${process.platform}-${process.arch}` };
+  };
+  const originalActive = readActive(project);
+  const expected = identity(query);
+  if (!same(expected, identity(active)) || !same(expected, identity(historical))) throw new Error('unsupported external-engine change: historical, active and verified query engine identities differ');
+  const bin = fs.realpathSync(toolPath('archon', expected.tool));
+  const binaryHash = hashFile(bin);
+  const releases = [query, active, historical].map((bound) => ({ ...bound, lockHash: hashFile(path.join(bound.dir, RELEASE_LOCK)) }));
+  const verify = () => {
+    try {
+      if (!same(readActive(project), originalActive)) throw new Error('active release changed');
+      for (const bound of releases) {
+        const now = readRelease(project, bound.release.id);
+        if (now.missing || now.mismatch || !same(now.release, bound.release) || hashFile(path.join(bound.dir, RELEASE_LOCK)) !== bound.lockHash) throw new Error('verified release or lock changed');
+      }
+      if (fs.realpathSync(toolPath('archon', expected.tool)) !== bin || hashFile(bin) !== binaryHash) throw new Error('query engine changed');
+    } catch (e) {
+      throw Object.assign(new Error(`recovery binding invalidated (${e.message}); stop recording and inspect any completed writes`), { recoveryBinding: true });
+    }
+  };
+  verify();
+  return { bin, verify };
 }

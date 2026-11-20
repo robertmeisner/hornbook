@@ -5,9 +5,11 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
+import { settleLine } from '../components/backlog/lib/format.mjs';
 import { archonBin, archonEnv, taskScript } from './archon.mjs';
 import { onDeepseek } from './models.mjs';
 import { run, writeJsonAtomic } from './util.mjs';
+import { statePath } from './names.mjs';
 
 // hb report --flow: where the work stands in its flow, ready for a diagram or a table. One row per stage in order, with
 // its count, its tasks and the tasks that moved since `since` (a receipt in the window), and what waits on a person.
@@ -26,6 +28,7 @@ export const flowText = (f) => [
   `flow since ${f.since}: stage, count, moved`,
   ...f.stages.map((s) => `  ${s.stage.padEnd(12)} ${String(s.count).padStart(3)}${s.moved.length ? `  moved: ${s.moved.join(', ')}` : ''}`),
   f.waitingOnPerson.length ? `waiting on a person: ${f.waitingOnPerson.map((d) => `${d.task} ${d.kind}`).join(', ')}` : 'waiting on a person: none',
+  ...f.waitingOnPerson.filter((d) => d.kind === 'owner-question').map((d) => `  ${d.task} owner-question: ${d.settle ?? settleLine(d.task)}`),
 ].join('\n');
 
 const IN_FLIGHT = new Set(['running', 'pending', 'queued']);
@@ -83,7 +86,7 @@ const time = (at) => (Number.isFinite(Date.parse(at)) ? Date.parse(at) : -Infini
 function providerOf(project, release) {
   if (!/^[\w.+-]+$/.test(String(release ?? ''))) return 'Unknown';
   let models;
-  try { models = JSON.parse(fs.readFileSync(path.join(project, '.harness/releases', String(release), 'release.json'), 'utf8'))?.archon?.models; } catch { return 'Unknown'; }
+  try { models = JSON.parse(fs.readFileSync(statePath(project, 'releases', String(release), 'release.json'), 'utf8'))?.archon?.models; } catch { return 'Unknown'; }
   const picks = Object.values(models ?? {}).flatMap((w) => Object.values(w ?? {}));
   if (!picks.length || picks.some((p) => !p || typeof p.provider !== 'string' || typeof p.model !== 'string' || !p.model.trim())) return 'Unknown';
   if (picks.every((p) => p && onDeepseek(p))) return 'DeepSeek';
@@ -111,7 +114,7 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
   const nowMs = Date.parse(now), sinceMs = Date.parse(since);
 
   // The ledger command runs read-only; a failure makes only the ledger part unavailable.
-  const script = path.join(project, '.harness/bin/task.mjs');
+  const script = statePath(project, 'bin/task.mjs');
   let data = null, ledgerError = null;
   if (!fs.existsSync(script)) ledgerError = 'no backlog in this project';
   else {
@@ -158,7 +161,7 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
   const numbers = [];
   let lines = [], logError = null;
   try {
-    lines = fs.readFileSync(path.join(project, '.harness/runs.jsonl'), 'utf8').split('\n').filter((l) => l.trim())
+    lines = fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8').split('\n').filter((l) => l.trim())
       .map((l) => JSON.parse(l));
     if (lines.some((l) => !l || typeof l !== 'object' || Array.isArray(l))) { lines = []; logError = 'run log is unreadable'; }
   } catch (e) { logError = e.code === 'ENOENT' ? 'no run log in this project' : e instanceof SyntaxError ? 'run log is unreadable' : e.message; }
@@ -225,10 +228,12 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
   }
   numbers.push(...spend);
 
-  if (!ledgerError && data?.tests) numbers.push({ id: 'Tests', outcome: `${data.tests.pass}/${data.tests.total}`, result: `${data.tests.task}, ${data.tests.release || 'release not recorded'}` });
+  // The newest verify receipt names no count when pass and total are null; its completed checks are shown instead (DH-966).
+  const testsOutcome = (t) => (t.pass === null ? `count not recorded (${(t.checks ?? []).map((c) => `${c.name} exit ${c.exitCode}`).join(', ')})` : `${t.pass}/${t.total}`);
+  if (!ledgerError && data?.tests) numbers.push({ id: 'Tests', outcome: testsOutcome(data.tests), result: `${data.tests.task}, ${data.tests.release || 'release not recorded'}` });
 
   let active = null, releasesError = null;
-  try { active = JSON.parse(fs.readFileSync(path.join(project, '.harness/active.json'), 'utf8')); } catch (e) { releasesError = e.code === 'ENOENT' ? 'no active release record' : e.message; }
+  try { active = JSON.parse(fs.readFileSync(statePath(project, 'active.json'), 'utf8')); } catch (e) { releasesError = e.code === 'ENOENT' ? 'no active release record' : e.message; }
   if (!releasesError && !active?.release) releasesError = 'no active release record';
   if (!releasesError && active.history != null && (!Array.isArray(active.history) || active.history.some((h) => !h || typeof h !== 'object' || Array.isArray(h)))) releasesError = 'active release history is unreadable';
   if (releasesError) numbers.push(unavailable('Releases', releasesError));

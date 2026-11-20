@@ -2,9 +2,10 @@
 // The backlog part comes from the release's own task script; this module adds release, Archon, git and cost facts.
 import fs from 'node:fs';
 import path from 'node:path';
-import { archonBin, archonEnv, runArtifacts } from './archon.mjs';
+import { archonBin, archonEnv, runArtifacts, settledRunLine } from './archon.mjs';
 import { readActive, releasePath, verify } from './project.mjs';
 import { parseNodes } from './models.mjs';
+import { manifestName, manifestPath, showState, STATE_DIRS, statePath, stateRel } from './names.mjs';
 import { exists, git, readJson, run, writeJsonAtomic } from './util.mjs';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { DEFAULT, NAMES, RECORDING } from '../components/backlog/lib/next-step.mjs';
@@ -19,8 +20,8 @@ const part = (read) => {
 // --- no harness yet ---
 
 // None of the files an installation writes exists, so there is nothing to read and no script to run.
-export const noHarnessProject = (project) => !exists(path.join(project, 'harness.json'))
-  && !exists(path.join(project, '.harness/active.json')) && !exists(path.join(project, '.harness/bin/task.mjs'));
+export const noHarnessProject = (project) => !exists(manifestPath(project))
+  && !exists(statePath(project, 'active.json')) && !exists(statePath(project, 'bin/task.mjs'));
 
 // The install question comes first, where an agent meets hb in a project that has none: the person decides.
 const SETUP = 'first ask the person whether this project uses the hb shared on this machine (one update moves every project to a new hb) or keeps its own (npm install --save-dev <the hornbook folder>, run as npx hb; it changes only when this project updates it), and install nothing before the answer; then run hb init (--local-remote if there is no origin), then hb apply --as <host>:<name>';
@@ -34,7 +35,7 @@ export const NO_HARNESS_LINE = `hb: this project has no harness yet; ${SETUP}; $
 // --- backlog ---
 
 function backlogScript(project) {
-  const script = path.join(project, '.harness/bin/task.mjs');
+  const script = statePath(project, 'bin/task.mjs');
   if (!exists(script)) throw new Error('no backlog in this project');
   return script;
 }
@@ -65,13 +66,13 @@ const tasksOf = (project) => taskJson(project, ['list', '--json', '--no-fetch'])
 function releaseOf(project) {
   const id = readActive(project).release;
   if (!id) throw new Error('no active harness in this project');
-  const status = git(project, 'status', '--porcelain', '--', '.harness/active.json');
+  const status = git(project, 'status', '--porcelain', '--', stateRel(project, 'active.json'));
   const committed = status.ok && status.stdout.trim() === '';
   const upstream = git(project, 'rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}');
   let pushed = 'no upstream';
   if (upstream.ok && upstream.stdout.trim()) {
     const up = upstream.stdout.trim();
-    const last = git(project, 'log', '-1', '--format=%H', 'HEAD', '--', '.harness/active.json');
+    const last = git(project, 'log', '-1', '--format=%H', 'HEAD', '--', ...STATE_DIRS.map((d) => `${d}/active.json`));
     const sha = last.ok ? last.stdout.trim() : '';
     pushed = sha && git(project, 'merge-base', '--is-ancestor', sha, up).status === 0 ? 'pushed' : 'not pushed';
   }
@@ -113,7 +114,8 @@ function implementGuidance(project) {
 
 function runList(client) {
   const raw = client.runs();
-  if (raw && raw.scopeFallback === true) throw new Error("Archon's run list fell back to another scope");
+  // Archon answers for another scope when the folder is not one of its projects; the brief names the fix once.
+  if (raw && raw.scopeFallback === true) throw Object.assign(new Error("Archon's run list fell back to another scope"), { unregistered: true });
   const rows = Array.isArray(raw) ? raw : raw?.runs;
   if (!Array.isArray(rows)) throw new Error("Archon's run list is unreadable");
   return rows;
@@ -142,17 +144,18 @@ const runMapOf = (listing) => Object.fromEntries(listing.map((r) => [r.id, {
   status: r.status, startedAt: r.started_at ?? null, completedAt: r.completed_at ?? null,
 }]));
 
-// The .harness/runs.jsonl entries that count as a check of their run: a verdict, and not a paused one, with a time.
-// Map run -> the last such verdict.
+// The runs.jsonl entries that settle their run: a verdict, and not a paused one, with a time, or a complete
+// retirement. Map run -> the last such line, as settledRunLine reads it.
 function checkedRuns(project) {
-  const file = path.join(project, '.harness/runs.jsonl');
+  const file = statePath(project, 'runs.jsonl');
   const done = new Map();
   if (!exists(file)) return done;
   for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
     if (!line.trim()) continue;
     try {
       const r = JSON.parse(line);
-      if (r?.run && typeof r.verdict === 'string' && r.verdict !== 'paused' && r.at != null) done.set(r.run, r.verdict);
+      const settled = settledRunLine(r);
+      if (settled) done.set(r.run, settled);
     } catch { /* a blank or partial line */ }
   }
   return done;
@@ -165,6 +168,8 @@ function hasProposal(project, row, client) {
   try { fs.statSync(path.join(runArtifacts(detail, row.id), 'proposal.json')); return true; }
   catch (e) { if (e.code === 'ENOENT') return false; throw e; }
 }
+
+const REGISTER_FIX = 'Archon does not list this project yet; its first run registers it: hb run harness-groom --task <task id>';
 
 const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
 const nextOf = (backlog) => (Array.isArray(backlog.next) ? backlog.next : []);
@@ -225,7 +230,7 @@ function staleOf(project, backlog, active) {
       out.push({ task: claim.task, branch, release: null, active: active ?? null, note: 'hb run harness-task prints the fix' });
       continue;
     }
-    const shown = git(project, 'show', `${ref}:.harness/ledger.json`);
+    const shown = showState((spec) => git(project, 'show', spec), ref, 'ledger.json');
     let release = null;
     if (shown.ok) {
       try { release = JSON.parse(shown.stdout)?.release ?? null; } catch { /* unreadable ledger */ }
@@ -371,7 +376,8 @@ function youRows(you) {
   // The skills of the actor's roles that this project's release has not installed; the CLI may know more than it.
   ...(you.missingSkills.length ? [`  this project's release does not have ${you.missingSkills.join(', ')} yet: the coordinator gets ${you.missingSkills.length > 1 ? 'them' : 'it'} with hb upgrade --bump patch`] : []),
   // The first line that stands alone as a command; a lead-in sentence ending in a colon needs the lines after it.
-  ...(titles.length ? [you.next ? `  next, for ${you.next.task}: ${you.next.lines.find((l) => l.startsWith('hb ')) ?? you.next.lines[0]}` : '  next: nothing waits on you now'] : []),
+  // A person the ledger names no role, such as the human owner an agent handover names, still sees the step offered to them (DH-1021).
+  ...(you.next || titles.length ? [you.next ? `  next, for ${you.next.task}: ${you.next.lines.find((l) => l.startsWith('hb ')) ?? you.next.lines[0]}` : '  next: nothing waits on you now'] : []),
   `  hb start --as ${you.actor} shows the whole start screen`];
 }
 
@@ -379,9 +385,9 @@ function rulesOf(project, backlog) {
   const tracked = (rel) => git(project, 'cat-file', '-e', `HEAD:${rel}`).ok;
   let policyAppend = 0;
   try {
-    const manifest = readJson(path.join(project, 'harness.json'), {});
+    const manifest = readJson(manifestPath(project), {});
     policyAppend = Array.isArray(manifest?.policy?.append) ? manifest.policy.append.length : 0;
-  } catch (e) { throw new Error(`harness.json: ${firstLine(e.message)}`); }
+  } catch (e) { throw new Error(`${manifestName(project)}: ${firstLine(e.message)}`); }
   const pointerMissing = missingPointer(project);
   return {
     agents: tracked('AGENTS.md'), claude: tracked('CLAUDE.md'), policyAppend,
@@ -432,13 +438,13 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   const fetchErr = fetched && !fetched.ok ? `origin fetch: ${firstLine(fetched.stderr) || `git exited ${fetched.status}`}` : null;
   const client = archon ?? defaultArchon(project);
   const backlog = part(() => backlogOf(project, { fetch, now }));
-  let listing = null, listErr = null;
-  try { listing = runList(client); } catch (e) { listErr = firstLine(e.message); }
+  let listing = null, listErr = null, listFix = null;
+  try { listing = runList(client); } catch (e) { listErr = firstLine(e.message); if (e.unregistered) listFix = REGISTER_FIX; }
   const release = part(() => releaseOf(project));
   const active = release.unavailable ? null : release.id;
   if (fetchErr && !release.unavailable) release.fetchUnavailable = fetchErr;
   const runs = {
-    active: listErr ? { unavailable: listErr }
+    active: listErr ? { unavailable: listErr, ...(listFix && { fix: listFix }) }
       : listing.filter((r) => ['running', 'pending', 'paused'].includes(r.status)).map((r) => activeRow(r, now)),
     toRecord: part(() => toRecordOf({ project, listing, listErr, backlog, client, fetchErr })),
   };
@@ -485,6 +491,8 @@ export function recentRuns(project, { limit = 20, now = new Date().toISOString()
   for (const r of ended) if (taskOf(r) && r.status !== 'cancelled' && !newest.has(taskOf(r))) newest.set(taskOf(r), r.id);
   const owed = (r, task) => {
     if (r.status === 'cancelled') return null;
+    // A retirement settles the run without a verdict, so it owes no step, not even a check.
+    if (verdicts.get(r.id)?.verdict === 'retired') return null;
     const assessment = ASSESSED.includes(r.workflow_name);
     const confirm = `adjudicate: hb run --check ${r.id} --as <coordinator> prints the proposal and its digest; --digest <sha256> confirms it`;
     if (!verdicts.has(r.id) && !named.has(r.id)) {
@@ -493,19 +501,20 @@ export function recentRuns(project, { limit = 20, now = new Date().toISOString()
     }
     // A task's own next step goes with its newest ended run only, and with none while another run of it is going.
     if (!task || newest.get(task) !== r.id || busy.has(task)) return null;
-    if (assessment && verdicts.get(r.id) === 'passed' && !named.has(r.id)) return confirm;
+    if (assessment && verdicts.get(r.id)?.verdict === 'passed' && !named.has(r.id)) return confirm;
     const decision = backlog.decisions?.find((d) => d.task === task);
     if (decision) return decision.kind === 'po-approval' ? `approve: hb task ready ${task} --channel "<approval>" --as <po>` : decision.kind === 'acceptance' ? `accept: ${decision.text}` : `answer: ${decision.text}`;
     const next = backlog.next?.find((n) => n.id === task);
     if (next) return next.action;
-    if (r.workflow_name === 'harness-groom' && verdicts.get(r.id) === 'passed' && tasks.get?.(task)?.stage === 'REFINING') return `adjudicate: hb run harness-adjudicate --task ${task} --subject task --as <coordinator>`;
+    if (r.workflow_name === 'harness-groom' && verdicts.get(r.id)?.verdict === 'passed' && tasks.get?.(task)?.stage === 'REFINING') return `adjudicate: hb run harness-adjudicate --task ${task} --subject task --as <coordinator>`;
     return null;
   };
   const rows = ended.slice(0, limit).map((r) => {
     const task = taskOf(r);
-    const verdict = verdicts.get(r.id) ?? (named.has(r.id) ? 'recorded' : r.status === 'cancelled' ? 'cancelled' : `${r.status}, not recorded`);
+    const settled = verdicts.get(r.id);
+    const verdict = settled?.verdict ?? (named.has(r.id) ? 'recorded' : r.status === 'cancelled' ? 'cancelled' : `${r.status}, not recorded`);
     return { run: r.id, ended: new Date(r.completed_at).toISOString(), task, title: tasks.get?.(task)?.title ?? null, workflow: r.workflow_name ?? null,
-      verdict, duration: elapsed(r.started_at, r.completed_at), next: owed(r, task) };
+      verdict, ...(settled?.verdict === 'retired' && { reason: settled.reason, by: settled.by }), duration: elapsed(r.started_at, r.completed_at), next: owed(r, task) };
   });
   return { rows, ...(unavailable.length && { unavailable }) };
 }
@@ -513,7 +522,7 @@ export function recentRuns(project, { limit = 20, now = new Date().toISOString()
 export function recentText({ rows, unavailable = [] }) {
   const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
   return [...unavailable.map((u) => `unavailable: ${u}`), 'Ended (UTC) | Task | Title | Workflow | Verdict | Duration | Next',
-    ...rows.map((r) => [r.ended.slice(0, 16).replace('T', ' '), r.task ?? '-', cut(r.title ?? '-', 60), r.workflow ?? '-', r.verdict, r.duration ?? '-', r.next ?? '-'].join(' | ')),
+    ...rows.map((r) => [r.ended.slice(0, 16).replace('T', ' '), r.task ?? '-', cut(r.title ?? '-', 60), r.workflow ?? '-', r.verdict === 'retired' ? `retired by ${r.by}: ${r.reason}` : r.verdict, r.duration ?? '-', r.next ?? '-'].join(' | ')),
     ...(rows.length ? [] : ['no ended runs'])].join('\n');
 }
 
@@ -531,7 +540,7 @@ function releaseRows(release) {
 
 function activeRows(active) {
   const unavailable = unavailableRows(active);
-  if (unavailable) return unavailable;
+  if (unavailable) return active.fix ? [...unavailable, `  fix: ${active.fix}`] : unavailable;
   return active.map((r) => `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} step ${r.currentStep ?? '-'} elapsed ${r.elapsed ?? '-'}`);
 }
 

@@ -1,5 +1,5 @@
 // Groom runs that start again, and rounds with nothing to merge: a restarted run carries the task's open findings and
-// the earlier run's drafts (DH-526, DH-529), a task with no po or owner stops at load (DH-467, DH-472), the synthesis
+// the earlier run's drafts (DH-526, DH-529), a task with no PO stops at load (DH-467, DH-472), the synthesis
 // step answers in JSON (DH-504), and a round without a material reviewer finding skips the synthesis model step (DH-505).
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -138,26 +138,46 @@ test('an approved task carries its undecided findings for the reviewers, but non
   assert.match(res.stdout, /\ncarried 1 finding\(s\) from earlier reviews, 0 open now\n$/);
 });
 
-test('load-task stops a task with no po before any model step, and tells no agent to write a role for itself', () => {
-  const p = setup(1);
-  task(p.project, ['new', 'No roles yet'], { as: 'claude:coord' });
-  const art = path.join(tmp(), 'art');
-  fs.mkdirSync(art);
-  const res = gate(p.project, ['load-task', art, 'DH-2']);
-  assert.equal(res.status, 1, res.stdout);
-  assert.match(res.stderr, /^GATE FAILED: DH-2 has no product owner yet, and a groom proposal must keep the one it has; hb task next-step DH-2 names who fills its role fields, then run again$/m);
-  assert.ok(!fs.existsSync(path.join(art, 'synthesis.json')));
+test('load-task refuses a missing PO with either owner state and gives per-task recovery before model work', () => {
+  const p = setup(0);
+  for (const owner of ['', 'human:robert']) {
+    const id = task(p.project, ['new', 'PO missing', '--json'], { as: 'claude:coord' }).id;
+    refine(p.project, id, 'human:robert', { po: '', owner });
+    const art = path.join(tmp(), 'art');
+    fs.mkdirSync(art);
+    const res = gate(p.project, ['load-task', art, id]);
+    assert.equal(res.status, 1, res.stdout);
+    assert.match(res.stderr, new RegExp('GATE FAILED: ' + id + ' has no product owner yet'));
+    assert.ok(res.stderr.includes('hb task save ' + id + ' --as <the product owner>'), res.stderr);
+    assert.match(res.stderr, /product owner is a person.*as themselves/);
+    assert.doesNotMatch(res.stderr, /hb task role-default|has no owner/);
+    assert.ok(!fs.existsSync(path.join(art, 'synthesis.json')));
+  }
 });
 
-test('load-task grooms a task whose owner is not named yet: acceptance waits for the owner, the groom does not', () => {
+test('load-task permits either owner state when PO is present: acceptance still needs its owner', () => {
   const p = setup(1);
-  task(p.project, ['new', 'Owner later'], { as: 'claude:coord' });
-  refine(p.project, 'DH-2', 'claude:coord', { owner: '' });
+  for (const owner of ['', 'human:robert']) {
+    refine(p.project, 'DH-1', 'human:robert', { owner });
+    const art = path.join(tmp(), 'art');
+    fs.mkdirSync(art);
+    const res = gate(p.project, ['load-task', art, 'DH-1']);
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /^DH-1 version [0-9a-f]{12} at ledger /m);
+  }
+});
+
+test('load-task saves task.json with its related tasks and prints the same two lines; the draft prompt tells the drafter what to do with them (DH-928)', () => {
+  const p = setup(2);
+  refine(p.project, 'DH-1', 'claude:coord', { dependencies: "['DH-2']" });
+  grill(p.project, 'DH-1', [{ id: 'F1', severity: 'blocker', text: 'a finding to carry' }], 'reviewer');
   const art = path.join(tmp(), 'art');
   fs.mkdirSync(art);
-  const res = gate(p.project, ['load-task', art, 'DH-2']);
+  const res = gate(p.project, ['load-task', art, 'DH-1']);
   assert.equal(res.status, 0, res.stderr);
-  assert.match(res.stdout, /^DH-2 version [0-9a-f]{12} at ledger /m);
+  assert.match(res.stdout, /^DH-1 version [0-9a-f]{12} at ledger [0-9a-f]{12}\ncarried 1 finding\(s\) from earlier reviews, 1 open now\n$/);
+  assert.deepEqual(readJson(path.join(art, 'task.json')).related, [{ id: 'DH-2', title: 'Task 2', stage: 'REFINING', claim: null, why: ['dependency'] }]);
+  assert.match(SOURCE, /`related`[^\n]*`dependency`[^\n]*`stage` is IDEA or REFINING a `material:` question in Open Questions/);
 });
 
 // --- the synthesis route ---

@@ -1,5 +1,5 @@
 // hb run --detach: starts a run under a supervisor process that outlives the command, confirms the run and prints its id.
-// The supervisor runs `archon workflow run`, appends one launch line to .harness/runs.jsonl once Archon names the run,
+// The supervisor runs `archon workflow run`, appends one launch line to the state folder's runs.jsonl once Archon names the run,
 // writes a heartbeat and a spend-check line to its log while the run goes, and enforces the spend limits. Nothing here
 // records receipts: a later hb run --wait or --check does that.
 import { spawn } from 'node:child_process';
@@ -9,9 +9,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ACTIVE, RUN_ID, appendRunsLine, archonEnv, archonTry, cancelRun, checkSpend, cleanupResult, lastAttemptOf, launchLine, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, restoreMessageFile, runMessageRoute, unconfirmedCleanup, withRecordLock } from './archon.mjs';
+import { ACTIVE, RUN_ID, appendAdvice, appendRunsLine, archonEnv, archonTry, cancelRun, checkSpend, cleanupResult, lastAttemptOf, launchLine, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, restoreMessageFile, runArtifacts, runMessageRoute, unconfirmedCleanup, withRecordLock } from './archon.mjs';
 import { settleLaunch } from './integrate.mjs';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
+import { statePath } from './names.mjs';
 
 const HERE = fileURLToPath(import.meta.url);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -25,7 +26,7 @@ const proof = (token, challenge, status) => createHmac('sha256', token).update(`
 // a later recovery has more than one launch line; the latest is the supervisor that is watching it now.
 export async function cancelDetached(project, run) {
   let lines;
-  try { lines = fs.readFileSync(path.join(project, '.harness', 'runs.jsonl'), 'utf8').split('\n').map((line) => { try { return JSON.parse(line); } catch { return null; } }).filter((line) => line?.launch && line.run === run); }
+  try { lines = fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8').split('\n').map((line) => { try { return JSON.parse(line); } catch { return null; } }).filter((line) => line?.launch && line.run === run); }
   catch { throw new Error('no launch journal for this run'); }
   const line = lines.at(-1);
   if (!line || line.host !== os.hostname() || !/^[a-f0-9]{24}$/.test(line.token)) throw new Error('supervisor ownership is missing, ambiguous or remote');
@@ -43,7 +44,9 @@ export async function cancelDetached(project, run) {
       try {
         const result = JSON.parse(response);
         if (result.proof !== proof(token, challenge, result.status)) throw new Error('cancellation was not confirmed');
-        resolve(cancelOutcome(run, result.status, /^process cleanup (?:(?:confirmed|incomplete): |unconfirmed; to look for leftovers run: )[\s\S]*$/.test(result.cleanup) ? result.cleanup : undefined));
+        // The text, like the cleanup line, is the supervisor's own words: kept only as a string of a bounded size.
+        resolve(cancelOutcome(run, result.status, /^process cleanup (?:(?:confirmed|incomplete): |unconfirmed; to look for leftovers run: )[\s\S]*$/.test(result.cleanup) ? result.cleanup : undefined,
+          typeof result.text === 'string' && result.text.length <= 4000 ? result.text : undefined));
       } catch (err) { reject(err.ended ? err : new Error(`cannot confirm supervisor cancellation: ${err.message}`)); }
     });
   });
@@ -51,14 +54,15 @@ export async function cancelDetached(project, run) {
 // What a proven supervisor answer means (DH-660). Only `cancelled` is a confirmed cancellation. `failed` or `completed`
 // is a run that had ended under another name; the command still fails, because nothing here confirms the process
 // cleanup, but its message says what is true (the `ended` mark keeps it from being worded as an unconfirmed
-// cancellation). A run Archon still reports active, or no status at all, is the unconfirmed case.
-export function cancelOutcome(run, status, result) {
+// cancellation). A run Archon still reports active, or no status at all, is the unconfirmed case; the supervisor's advice
+// text (what it saved, what is left, what abandon does, DH-934) follows its message, and an empty text adds nothing.
+export function cancelOutcome(run, status, result, text) {
   const cleanup = result ?? unconfirmedCleanup();
   if (status === 'cancelled') return { run, status, cleanup: result ?? 'unknown' };
   if (status === 'failed' || status === 'completed') {
     throw Object.assign(new Error(`the run had already ended as ${status}: Archon reports run ${run} ${status}, not cancelled; ${cleanup}`), { ended: true });
   }
-  throw new Error(`Archon reports ${status ?? 'no status'}; ${cleanup}; check run ${run}`);
+  throw new Error(appendAdvice(`Archon reports ${status ?? 'no status'}; ${cleanup}; check run ${run}`, text));
 }
 // The timing of the supervisor and the confirmation; the tests shorten them.
 const TIMING = { confirmMs: CONFIRM_MS, pollMs: 250, heartbeatMs: 30000, spendMs: 15000, readMs: 60000 };
@@ -84,11 +88,11 @@ export async function launchDetached(project, workflow, message, opts = {}) {
   if (prep.noWork) return { noWork: prep.noWork };
   const launch = `${Date.now()}-${process.pid}-${randomBytes(4).toString('hex')}`;
   const token = randomBytes(12).toString('hex');
-  const log = path.join(project, '.harness', `last-run-${launch}.log`);
+  const log = statePath(project, `last-run-${launch}.log`);
   const spec = {
     // The task the launch was given goes into the run's launch line, so hb's records say which task a run works on.
     launch, token, host: os.hostname(), project, bin: prep.bin, workflow, task: opts.task, args: [...prep.where, prep.message],
-    limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, deliveryLaunch: prep.deliveryLaunch, log, timing,
+    limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, deliveryLaunch: prep.deliveryLaunch, claudeConfig: prep.claudeConfig, log, timing,
     // The supervisor owns the run message folder once it starts; it removes the folder when Archon exits.
     ...(prep.messageFile && { messageDir: prep.messageFile.dir }),
   };
@@ -159,6 +163,7 @@ export async function recoverRun(project, { mode, runId, actor, timing: override
   const timing = { ...TIMING, ...overrides };
   return withRecordLock(project, runId, async () => {
     const prep = prepareRecovery(project, { mode, runId, actor });
+    if (prep.claudeLine) console.error(prep.claudeLine);
     const attempt = lastAttemptOf(project, runId) + 1;
     const row = {
       run: runId, workflow: 'harness-task', recovery: mode, attempt, actor, originalActor: prep.originalActor,
@@ -185,7 +190,7 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
   const adopt = prep.mode === 'adopt';
   const launch = `${Date.now()}-${process.pid}-${randomBytes(4).toString('hex')}`;
   const token = randomBytes(12).toString('hex');
-  const log = path.join(project, '.harness', `last-run-${launch}.log`);
+  const log = statePath(project, `last-run-${launch}.log`);
   const continuation = { mode: prep.mode, attempt, actor: prep.actor, originalActor: prep.originalActor, ...(adopt && { sourceRun: prep.runId }) };
   // A file-route continuation needs its message file while the new Archon process goes: --adopt gets a fresh pointer to
   // the rebuilt full message, --resume reads the pointer the source run recorded. The supervisor removes the folder when
@@ -207,6 +212,8 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
     expectedRun: adopt ? null : prep.runId,
     limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore,
     deliveryLaunch: adopt ? prep.adoptProof : null, continuation, log, timing,
+    // An adopted run is a new run and records its folder; a resumed one keeps the line of its original launch.
+    ...(adopt && prep.claudeConfig && { claudeConfig: prep.claudeConfig }),
     ...(messageFile && { messageDir: messageFile.dir }),
   };
   let child;
@@ -306,6 +313,17 @@ function readAsync(bin, args, env, timeout) {
   });
 }
 
+// Name retained structured evidence without reading or copying its contents, node previews or provider errors.
+function failureEvidence(detail, runId) {
+  if (typeof detail.transcript_path !== 'string' || !path.isAbsolute(detail.transcript_path)) return null;
+  const artifacts = runArtifacts(detail, runId);
+  for (const name of ['failure-source.json', 'checks-blocked.json', 'implement-diagnostic.json', 'checks.json']) {
+    const file = path.join(artifacts, name);
+    try { if (file.length <= 500 && fs.lstatSync(file).isFile()) return file; } catch { /* evidence not retained */ }
+  }
+  return null;
+}
+
 // The environment of the run child: GIT_CONFIG_GLOBAL is the harness the launch named, and the helper name is dropped.
 export function runEnvOf(env) {
   const { HB_RUN_GIT_CONFIG_GLOBAL: gitConfig, ...rest } = env;
@@ -324,7 +342,7 @@ const readStdin = () => new Promise((resolve, reject) => {
 // exits when Archon exits. Its log is the only place the wait reads from; nothing here writes a verdict.
 export async function supervise() {
   const spec = JSON.parse(await readStdin());
-  const { project, bin, token, launch, workflow, task, args, argv, expectedRun, continuation, log, limits, dayBefore, ledgerBefore, deliveryLaunch, messageDir, timing } = spec;
+  const { project, bin, token, launch, workflow, task, args, argv, expectedRun, continuation, log, limits, dayBefore, ledgerBefore, deliveryLaunch, claudeConfig, messageDir, timing } = spec;
   // The detached launcher created the run message folder and hands it to this supervisor, which removes it after Archon
   // has exited, on every exit path the supervisor itself takes.
   if (messageDir) process.on('exit', () => removeMessageFile(messageDir));
@@ -364,25 +382,40 @@ export async function supervise() {
   beat();
   const beatTimer = setInterval(beat, timing.heartbeatMs);
   const child = spawn(bin, argv ?? ['workflow', 'run', workflow, ...args], { cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: DETACHED });
+  // The run's launch line, written once its id is known by whichever route finds it, so the folder it carries is recorded
+  // for a run found from the run list as for one Archon names.
+  const nameRun = (id) => {
+    runId = id;
+    appendRunsLine(project, { launch, run: runId, workflow, host: os.hostname(), token, log, ledger: ledgerBefore,
+      ...(task && { task }), ...(deliveryLaunch && { deliveryLaunch }), ...(claudeConfig && { claudeConfig }),
+      ...(continuation && { recovery: continuation.mode, attempt: continuation.attempt, actor: continuation.actor, originalActor: continuation.originalActor, ...(continuation.sourceRun && { sourceRun: continuation.sourceRun }) }),
+      at: new Date().toISOString() });
+  };
   const onData = (d) => {
     out(d);
     if (runId) return;
     const seen = carry + d.toString();
     carry = seen.slice(-120);
-    runId = seen.match(RUN_ID)?.[1] ?? null;
-    if (runId) appendRunsLine(project, { launch, run: runId, workflow, host: os.hostname(), token, log, ledger: ledgerBefore,
-      ...(task && { task }), ...(deliveryLaunch && { deliveryLaunch }),
-      ...(continuation && { recovery: continuation.mode, attempt: continuation.attempt, actor: continuation.actor, originalActor: continuation.originalActor, ...(continuation.sourceRun && { sourceRun: continuation.sourceRun }) }),
-      at: new Date().toISOString() });
+    const id = seen.match(RUN_ID)?.[1];
+    if (id) nameRun(id);
+  };
+  // When Archon prints no id, the run is the one its list shows owned by this Archon process (as in the foreground run).
+  const findRun = async () => {
+    if (runId) return;
+    const runs = (await readAsync(bin, ['workflow', 'runs', '--json'], plain, timing.readMs))?.runs;
+    const mine = Array.isArray(runs) ? runs.filter((r) => r?.metadata?.execution_owner?.host === os.hostname() && r.metadata.execution_owner.pid === child.pid) : [];
+    if (!runId && mine.length === 1) nameRun(mine[0].id);
   };
   child.stdout.on('data', onData);
   child.stderr.on('data', onData);
   // A failed status read writes no spend line, so the wait sees the limit as not enforced.
   let reading = false;
   const spendTimer = setInterval(async () => {
-    if (!runId || limited || reading) return;
+    if (limited || reading) return;
     reading = true;
     try {
+      await findRun();
+      if (!runId) return;
       const detail = await readAsync(bin, ['workflow', 'get', runId, '--verbose', '--json'], plain, timing.readMs);
       if (!detail) return;
       out(`spend ${token} ${new Date().toISOString()}\n`);
@@ -401,18 +434,28 @@ export async function supervise() {
     for (const c of reads) endTree(c, { graceMs: 0 });
     // The run is cancelled once the Archon process tree has ended, so Archon never sees a live process of this run's.
     await ending;
-    const status = (limited || clients.length) && runId ? cancelRun(bin, project, runId, plain, timing.readMs) : null;
+    const { status, text } = (limited || clients.length) && runId ? cancelRun(bin, project, runId, plain, timing.readMs) : { status: null, text: '' };
     const cleanup = status !== null ? cleanupResult(bin, project, runId, plain, timing.readMs) : undefined;
-    if (limited) out(`hb: spend stop requested for run ${runId}; Archon reports it ${status ?? 'without a status'}; ${cleanup ?? unconfirmedCleanup()}\n`);
+    if (limited) out(`${appendAdvice(`hb: spend stop requested for run ${runId}; Archon reports it ${status ?? 'without a status'}; ${cleanup ?? unconfirmedCleanup()}`, text)}\n`);
+    if (!limited && !clients.length && runId) {
+      const detail = await readAsync(bin, ['workflow', 'get', runId, '--verbose', '--json'], plain, timing.readMs);
+      const check = `hb run --check ${runId} --as <you> to verify and record the result`;
+      if (detail?.status === 'failed') {
+        const file = failureEvidence(detail, runId);
+        out(`hb: run ${runId} failed; ${file ? `structured failure evidence: ${JSON.stringify(file)}` : 'structured failure evidence unavailable'}; run ${check}\n`);
+      } else if (!detail?.status) {
+        out(`hb: final status and failure evidence unavailable for run ${runId}; run ${check}\n`);
+      }
+    }
     server.close();
     if (!['win32', 'linux'].includes(process.platform)) { try { fs.unlinkSync(endpoint(token)); } catch {} }
     const deadline = setTimeout(() => process.exit(code ?? 1), 2000);
-    await Promise.all(clients.map(({ socket, challenge }) => new Promise((resolve) => socket.end(JSON.stringify({ status, cleanup, proof: proof(token, challenge, status) }), resolve))));
+    await Promise.all(clients.map(({ socket, challenge }) => new Promise((resolve) => socket.end(JSON.stringify({ status, cleanup, text, proof: proof(token, challenge, status) }), resolve))));
     clearTimeout(deadline);
     process.exit(code ?? 1);
   };
   child.on('error', (e) => { out(`hb: cannot start Archon: ${e.message}\n`); finish(1); });
-  child.on('exit', (code) => setTimeout(() => finish(code), 200));
+  child.on('exit', (code) => setTimeout(async () => { await findRun().catch(() => {}); finish(code); }, 200));
 }
 
 if (process.argv[2] === '--supervise' && path.resolve(process.argv[1] ?? '') === HERE) {

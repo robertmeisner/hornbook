@@ -56,11 +56,22 @@ At least daily and after each batch of acceptances the coordinator runs `hb runs
 
 A new binding rule from the owner is recorded at once in the notes of the task it concerns, or in a new task, and folded into this file through a task. Private agent memory holds at most a pointer to that record.
 
+## Backlog thinning is every agent's work
+
+The owner (`human:robert`, 2026-11-19, in the coordinator session after a merge of overlapping tasks) said: "such general backlog thinning and grooming should be part of every agents work". Overlapping tasks collided in lanes on 2026-11-18 (DH-972/973, DH-974/983 and DH-959/805). The rule has four parts:
+
+1. **Filing.** An agent about to file a task (`hb task new`, `hb task lesson` without `--task`, `hb task improvement`) first looks for an open task with the same purpose or the same files and adds its context to it with `hb task lesson <text> --task <id>`. A lesson is context and never new scope; new scope for a READY or later task is the PO's `hb task scope-change <id> --reason ... --regrill`.
+2. **The groom's overlap line.** The `draft` step of harness-groom lists the open tasks that overlap the groomed one in paths or purpose, with a proposal for each (merge, close, or keep both and say which lands first), in one `Backlog overlap:` line of the proposal's Implementation Notes, for the PO to decide. The owner's "in its synthesis" is read as the groom's own output: the synthesize step only merges reviewer findings and adds none of its own.
+3. **The coordinator's thinning after every batch.** The coordinator merges tasks with the same outcome or the same change to the same code into the one that goes on (tasks that only share a file are put in order, not merged), puts duplicates and obsolete ideas to the PO to close, and pauses work that waits on an owner decision. A duplicate is closed only after its outcome is in the survivor's criteria.
+4. **The shipped text.** The shipped policy (the `Friction` rule), the hb-coordinator skill (`Keep the backlog worth working from`) and the hb-delivery skill (`backlog.md` and `coordinator-playbook.md`) state it, so agents in every project do it; this section states it for this project.
+
+Workflow steps keep their bounds: they propose, and only the coordinator or PO writes the backlog. An overlap is never a finding, a refusal or a `material:` question, and no command or gate checks it. Tracked by DH-996.
+
 ## Lessons from the 2026-11-08 incident
 
 From [docs/incidents/2026-11-08-builds-stopped-finishing.md](docs/incidents/2026-11-08-builds-stopped-finishing.md), recorded at the owner's request ("Yes, record it"):
 
-1. **Measure outcomes.** A release is judged by real builds, not only by tests and the self-test: track each release's build pass rate, and stop new builds when it falls (DH-248 builds the canary and the alarm).
+1. **Measure outcomes.** A release is judged by real builds, not only by tests and the self-test: track each release's build pass rate (DH-789; `hb runs report` shows it per release), and stop new builds when it falls. The stop-builds alarm and the canary build are deferred (owner, 2026-11-09).
 2. **An agent that cannot finish stops the line.** When an implementer reports a `coordinator:` item, the task is never relaunched unchanged. The coordinator fixes the task first, and changes the acceptance criteria themselves when they are the problem; implementers treat criteria as binding over notes.
 3. **Gate on defects, not opinions.** Only blocker findings, each citing file:line and how it fails, stop a build. Should and nit findings go to adjudication.
 4. **Small tasks.** Work over 6 acceptance criteria or 6 plan steps is split before READY unless the coordinator records a keep-whole decision with its reason. A claimed task, or one whose branch already holds its own commits, is fixed and is never split: groom tightens it and moves what does not fit to Excluded, and needs no coordinator decision.
@@ -84,6 +95,33 @@ The earlier automatic doctor-line and acceptance-batch update rule is superseded
 
 A change people can see updates `docs/guide.md` and the README in the same change. The shipped documentation duty is project-neutral. Tracked by DH-624.
 
+## Test files and shipped workflows
+
+In this repository only files named `*.test.mjs` under `test/` run as tests; `npm test` skips every other file, so a fixture or helper takes another name (docs/testing.md, "Which files run"). The source of the shipped workflows is `components/workflows/`: that is where a change to one is made, through a task. The shipped hb-testing skill and hb-delivery playbook stay project-neutral and name neither rule. Tracked by DH-879.
+
 ## Diagnosing blockers
 
 For every project blocker, consider the harness, its instructions, policies and orchestration as possible root causes. Check command, session or run evidence before repeating unchanged work or changing criteria. Record the supported cause or uncertainty in the existing task, preserve work, and fix the responsible layer without weakening quality or authority gates.
+
+## A healthy balance, not a perfect process
+
+A perfect process is not possible, because the language models that do the work make mistakes; the project keeps a healthy balance between checks and speed instead of closing every gap with another gate. A gate, check or rule is added only where its measured value is worth its cost in time and runs. Some defects are accepted: they are found in review, at acceptance or in a later task, and fixed there. This does not weaken the existing quality, authority or publication gates, which stay as they are. It records the owner's words of 2026-11-17, in Polish: "wpisz w zasady projektu ze zrobienie diealnego procesu nie ejst mozliwe z pwoodu bledow popelnianych przez llmy - potrzebuejmy zdrowego balansu" (put in the project rules that making an ideal process is not possible because of the mistakes LLMs make; we need a healthy balance). Tracked by DH-922.
+
+## Standing facts about this machine and setup (DH-929)
+
+Two facts no file the groom generates can show; `facts.json` in a groom's artifacts folder carries the others (providers per workflow step, core count, the integration branch and its newest activation):
+
+- Release activations reach `main` by fast-forward, so its tip moves under tasks groomed or run on an older baseline.
+- On this machine several whole-suite runs execute at once at load 30 to 60, so a suite time or capacity estimate assumes that load.
+
+## Integration migration in progress (DH-185)
+
+`main` is the neutral integration target and the baseline for new work. Tasks that already have approvals, claims or runs targeting `hb/task/DH-2` finish on their approved target. Their mismatch warnings are expected; do not rewrite their fields, versions, approvals, claims or history merely to normalize the branch name. New tasks, IDEA tasks, run-filed ideas and split children use baseline and integration `main` before first grooming. When filing a new IDEA from an approved source task, preserve the original source's target, approvals and history unchanged; set only the new IDEA's baseline and integration to `main` in the normal preapproval save before its first groom, without inheriting the source's approval or scope-changing the source.
+
+Before enabling `legacyIntegration`, the coordinator confirms that every ledger writer uses the compatible release, that no workflow run is in progress, and that the legacy branch's own task has no unreleased active claim. Retained work and claims are preserved; an unknown writer or claim stops the transition. Under the existing owner delegation, set `legacyIntegration` to `hb/task/DH-2` and validate `integration` as `main` only when fresh origin heads are equal. Record the writer check, no-run check, heads, setting result and doctor result in DH-185. This does not grant publication or new permissions.
+
+While older targets drain, synchronize after landings and activation: use one project lane at a time and mirror `main` and `hb/task/DH-2` with fast-forward pushes only, never force or history replay. For each mirror operation, make at most three fresh comparisons: if equal, stop; otherwise verify that one head is an ancestor of the other, then advance only the lagging remote branch under existing push authority and compare again. Stop on divergent history, a failed or unreadable operation, unknown ownership or authority, or unequal heads after the third comparison; preserve both branches and report in the task. Do not keep retrying or start the next lane against unequal heads.
+
+The repository-local helper `node scripts/sync-legacy-integration.mjs [--apply --as <actor>]` (DH-888; not shipped in the package, writes no ledger state, grants no permission) makes that comparison and, only when asked, that one move. Without `--apply` (plan mode) it reads `integration` and `legacyIntegration` from the ledger, compares fresh origin heads and prints the plan: equal, which branch would be fast-forwarded to which head, or divergent. It changes no ref on origin, no local ref outside `refs/remotes/origin/hb/*`, and takes no lock. With `--apply --as <actor>` (apply mode) it holds the target locks of both branches and, once `integration.allow` names the actor for the lagging branch, pushes the leading head to it by one ordinary push, in at most three comparisons and two pushes, each comparison starting with a fresh settings read. It exits 0 only when the two heads are equal at the end, and exits 1 without a further push on divergent heads, a missing branch, an unreadable origin or ledger, an unset or changed `integration` or `legacyIntegration`, a held lock, an unlisted actor, an unfinished integration run or open lane on either branch, a refused or failed push, or unequal heads after the third comparison; each stop is reported in the task. Run it from the coordinator's project checkout after a landing, never against another branch.
+
+The legacy branch is retained for history and for approved work until nothing needs it. A later task decides its retirement and removes this temporary mirror rule; no permanent paired integration branch is introduced.

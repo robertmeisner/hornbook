@@ -187,7 +187,9 @@ function fakeArchon(p, root, run, prop, subject) {
   fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test', content, lockFingerprint, builder }));
   fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: ledgerFiles(relDir), preexisting: {}, reused: {} }));
   fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({ id: 'test', content, lockFingerprint, skills: {}, gates, tools }));
-  git(p, 'add', '-f', '.harness/active.json', '.harness/ledger.json');
+  // The project holds the workflow files its ledger names, committed: a run is refused when its tree lacks one (DH-829).
+  installWorkflows(p, relDir);
+  git(p, 'add', '-f', '.harness/active.json', '.harness/ledger.json', ...Object.keys(ledgerFiles(relDir)));
   git(p, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'release fixture');
   const baseline = git(p, 'rev-parse', 'HEAD');
   fs.writeFileSync(path.join(prop.art, 'provenance.json'), JSON.stringify({ run, release: 'test', lockFingerprint, builder, baseline }));

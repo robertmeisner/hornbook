@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { runSync } from '../components/backlog/task.mjs';
 import { usageBlock } from '../src/guide.mjs';
+import { guideText } from './guide-text.mjs';
 
 const REPO = path.resolve(import.meta.dirname, '..');
 const guide = fs.readFileSync(path.join(REPO, 'docs/agent-guide.md'), 'utf8');
@@ -29,4 +30,33 @@ test('every hb command the agent guide names is in the hb usage, with the flags 
   for (const c of commands) assert.match(hbUsage, new RegExp(`^  ${c}(?: |$)`, 'm'), `hb ${c}`);
   assert.match(hbUsage, /^  deliver <task> --as host:name \[--admission text\]/m);
   assert.match(hbUsage, /^  run --wait <run-id> --as host:name/m);
+});
+
+// The first-run route in the README must not fail in an empty folder or commit a path from the person's machine.
+const readme = fs.readFileSync(path.join(REPO, 'docs/readme-reference.md'), 'utf8');
+const guideDoc = guideText();
+
+test('the README route runs git init before hb init, and the first commit works in an empty folder', () => {
+  const step = readme.split('\n').find((l) => l.startsWith('   - `git init` unless'));
+  assert.ok(step && step.indexOf('`git init`') < step.indexOf('`hb init`') && /refuses outside a git work tree/.test(step));
+  assert.match(readme, /git commit -m "First commit"\s+# in an empty folder, create a file first/);
+  const start = readme.split('## Start here')[1].split('## ')[0];
+  const add = readme.split('## Add it to a project')[1].split('## ')[0];
+  assert.match(start, /`git push --set-upstream origin HEAD`/);
+  assert.match(add, /^git push --set-upstream origin HEAD$/m);
+});
+
+test('the README per-project install names the git form and says to read package.json before git add -A', () => {
+  const step = readme.split('\n').find((l) => l.startsWith('   - *Per project*'));
+  assert.match(step, /npm install --save-dev git\+<its URL>#<commit>/);
+  assert.match(step, /read `package\.json` before `git add -A`/);
+});
+
+test('the guide says a preflight run ends with the hb brief hint', () => {
+  assert.ok(!guideDoc.includes('`--preflight` ends with an `unmet:` line'));
+  assert.match(guideDoc, /last line is the `hb brief` hint/);
+  const bullet = guideDoc.split('\n').find((l) => l.startsWith('- **Launch checks.**'));
+  assert.match(bullet, /missing integration branch for `harness-groom` or `harness-task` ends with the `hb brief` hint/);
+  assert.match(bullet, /Early argument or recheck-target validation errors can instead end with the `unmet:` line/);
+  assert.match(bullet, /launch checks pass, the last line is `launch checks: /);
 });

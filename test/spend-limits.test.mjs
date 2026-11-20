@@ -8,15 +8,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
-import { buildBatch, checkRun, checkSpend, runWorkflow, todaySpend, verifyRun } from '../src/archon.mjs';
+import { buildBatch, checkRun, checkSpend, renderedSteps, runWorkflow, todaySpend, verifyRun } from '../src/archon.mjs';
 import { buildRelease, builderIdentity, capSteps } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { printDoctor } from '../src/doctor.mjs';
-import { DEFAULT_LIMITS, LIMITS_FILE, ON_BRANCH, capStop, dayRefusal, daySpend, overLimit, resolveLimits, runSpend, spendLine, spendStop, stopNext, stopNotice } from '../src/limits.mjs';
+import { DEFAULT_LIMITS, LIMITS_FILE, ON_BRANCH, capStop, dayRefusal, daySpend, overLimit, resolveLimits, runSpend, spendGapLine, spendLine, spendStop, stopNext, stopNotice } from '../src/limits.mjs';
 import { parseNodes } from '../src/models.mjs';
 import { install } from '../src/project.mjs';
-import { readJson, writeFile, writeJson } from '../src/util.mjs';
+import { readJson, storeDir, writeFile, writeJson } from '../src/util.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
+import { statePath } from '../src/names.mjs';
+import { guideText } from './guide-text.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const HB = path.join(ROOT, 'bin/hb.mjs');
@@ -31,7 +33,7 @@ const repoArchon = readJson(path.join(ROOT, 'harness.lock.json')).components.arc
 
 // The stand-in under both tool versions the tests use: a hand-made release ('test') and a built one (the pinned version).
 for (const v of ['test', repoArchon.version]) {
-  const bin = path.join(home, '.dev-harness/tools/archon', v, NODE);
+  const bin = path.join(home, '.hornbook/tools/archon', v, NODE);
   fs.mkdirSync(path.dirname(bin), { recursive: true });
   try { fs.linkSync(process.execPath, bin); } catch { fs.copyFileSync(process.execPath, bin); }
 }
@@ -122,11 +124,11 @@ describe('limits', () => {
     assert.deepEqual(resolveLimits(), DEFAULT_LIMITS);
     assert.deepEqual(resolveLimits({ runUsd: 12.5 }), { ...DEFAULT_LIMITS, runUsd: 12.5 });
     for (const v of [0, -1, '10', null, Infinity, NaN, true]) {
-      assert.throws(() => resolveLimits({ dayUsd: v }), /^Error: harness\.json: limits\.dayUsd must be a positive finite number/);
+      assert.throws(() => resolveLimits({ dayUsd: v }, 'harness.json'), /^Error: harness\.json: limits\.dayUsd must be a positive finite number/);
     }
-    assert.throws(() => resolveLimits({ foo: 1 }), /harness\.json: limits\.foo is not a limit/);
-    assert.throws(() => resolveLimits({ stepUsd: 31 }), /harness\.json: limits\.stepUsd \(31\) must not exceed limits\.runUsd \(30\)/);
-    for (const v of [null, [], 'x']) assert.throws(() => resolveLimits(v), /harness\.json: limits must be an object/);
+    assert.throws(() => resolveLimits({ foo: 1 }, 'harness.json'), /harness\.json: limits\.foo is not a limit/);
+    assert.throws(() => resolveLimits({ stepUsd: 31 }, 'harness.json'), /harness\.json: limits\.stepUsd \(31\) must not exceed limits\.runUsd \(30\)/);
+    for (const v of [null, [], 'x']) assert.throws(() => resolveLimits(v, 'harness.json'), /harness\.json: limits must be an object/);
   });
 
   test('runSpend counts provider-reported AI nodes only and lists finished unmetered ones', () => {
@@ -370,7 +372,7 @@ describe('builds beside runs', { concurrency: true }, () => {
         const dir = fs.mkdtempSync(path.join(root, `shipped-${provider}-`));
         writeJson(path.join(dir, 'harness.json'), {
           name: 'shipped', version: '1.0.0', agents: ['claude', 'codex'],
-          archon: { provider, model: 'm', effort: 'low', workflowSkills: ['ds-blueprint', 'ds-principles', 'ds-blast-radius', 'ponytail', 'hb-testing', 'ds-ship', 'ds-before-ship'] },
+          archon: { provider, model: 'm', effort: 'low', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing', 'ds-ship', 'ds-before-ship'] },
           components: {
             policy: { kind: 'policy', source: { type: 'local', path: local('policy') } },
             skills: skillsComponent(fs.mkdtempSync(path.join(root, 'shipped-skills-'))),
@@ -393,8 +395,22 @@ describe('builds beside runs', { concurrency: true }, () => {
         assert.ok(!text(codex, w).includes('maxBudgetUsd'), `${w} on codex`);
       }
       assert.ok(parseNodes(text(claude, 'harness-task')).nodes.find((n) => n.id === 'implement').loop);
+      // DH-786: the steps no dollar cap reaches inside the step, as the preflight line reads them: the implement loop alone on
+      // Claude, every AI step on Codex.
+      for (const w of WORKFLOWS) {
+        assert.deepEqual(renderedSteps(text(claude, w)).filter((x) => !x.capped).map((x) => x.node), w === 'harness-task' ? ['implement'] : [], `${w} on claude`);
+        const ai = parseNodes(text(codex, w)).nodes.filter((n) => n.ai).map((n) => n.id);
+        const steps = renderedSteps(text(codex, w));
+        assert.ok(ai.length > 0 && steps.every((x) => x.provider === 'codex' && !x.capped), `${w} on codex`);
+        assert.deepEqual(steps.map((x) => x.node), ai, `${w} on codex lists every AI step`);
+        // The line names a step once: the -r<n> rounds and the -fresh twins of a node stand for their source step.
+        const line = spendGapLine(steps, DEFAULT_LIMITS);
+        const named = line.slice(line.indexOf('step ') + 5, line.indexOf(';')).split(', ');
+        assert.ok(named.length > 0 && named.every((n) => !/-fresh|-r\d/.test(n)) && new Set(named).size === named.length, `${w} on codex names each step once: ${named}`);
+      }
+      assert.ok(renderedSteps(text(codex, 'harness-groom')).some((x) => /-fresh/.test(x.node)), 'harness-groom has fresh twins on codex');
 
-      const archon = path.join(process.env.HB_TEST_REAL_HOME, '.dev-harness/tools/archon', repoArchon.version, repoArchon.assets[plat]?.name ?? '');
+      const archon = path.join(storeDir({ HB_HOME: process.env.HB_TEST_REAL_HOME }), 'tools/archon', repoArchon.version, repoArchon.assets[plat]?.name ?? '');
       if (!fs.existsSync(archon)) { t.skip(`the pinned Archon is not installed at ${archon}`); return; }
       const project = fs.mkdtempSync(path.join(root, 'validate-'));
       spawnSync('git', ['init', '-q', project], { windowsHide: true });
@@ -424,6 +440,16 @@ describe('builds beside runs', { concurrency: true }, () => {
         assert.ok(!/WARN|maxBudgetUsd/.test(output), `${w}: ${output}`);
       }
     });
+  });
+
+  test('DH-786: the guide, the reference and the capabilities quote Archon 0.14.0 on a loop cap, and the guide describes the spend line', () => {
+    const doc = (f) => (f === 'guide.md' ? guideText() : fs.readFileSync(path.join(ROOT, 'docs', f), 'utf8'));
+    for (const f of ['guide.md', 'readme-reference.md', 'capabilities.md']) {
+      assert.ok(doc(f).includes("'maxBudgetUsd' is not supported on this node type (loop) — it is ignored at run time"), `${f} quotes the validate message`);
+      assert.doesNotMatch(doc(f), /\b[35] iterations\b|max_iterations: 5/, `${f} gives no fixed 3 or 5 iterations for the implement loop`);
+    }
+    assert.match(doc('guide.md'), /One line starting `spend:`.*`worst case: no ceiling`/, 'the guide describes the preflight line');
+    assert.ok(!fs.readFileSync(path.join(ROOT, 'src/build.mjs'), 'utf8').includes('cap each iteration'), 'capSteps no longer says a loop would be capped per iteration');
   });
 
   // --- hb run with the stand-in ---
@@ -578,6 +604,24 @@ describe('builds beside runs', { concurrency: true }, () => {
         assert.ok(r.problems.includes(`spend limit: ${reason}`));
       });
 
+      // DH-934: a build run that Archon keeps running, with a file left in its worktree, is not abandoned; the line names the file.
+      test('a harness-task run Archon keeps running is not abandoned while files stay uncommitted, and the line names them', async (t) => {
+        useLimits({ runTokens: 1000 });
+        put('cancel.fail', true);
+        put('statuses.json', ['running', 'running']);
+        const dir = fs.mkdtempSync(path.join(root, 'dirty-'));
+        spawnSync('git', ['init', '-q', dir], { windowsHide: true });
+        fs.writeFileSync(path.join(dir, 'leftover.txt'), 'x\n');
+        const nodes = [agent('review', null, 1200)];
+        const { errors } = await go(t, { polls: [{ nodes }], final: { ...detail('completed', [...nodes, gate]), workflow_name: 'harness-task', working_path: dir, user_message: 'build it' }, hold: true });
+        const lines = errors.filter((e) => /could not stop/.test(e));
+        assert.equal(lines.length, 1);
+        assert.ok(lines[0].startsWith(`hb: could not stop run ${RUN}: Archon reports it running; check it with: `), lines[0]);
+        assert.ok(lines[0].includes(`Uncommitted in the run's worktree ${dir} (1 file): leftover.txt. hb does not save these: copy them out of that worktree, do not commit them by hand`), lines[0]);
+        assert.ok(lines[0].endsWith('Archon 0.14.0 workflow abandon removes the run\'s worktree with any uncommitted files and keeps its branch.'), lines[0]);
+        assert.deepEqual(calls().filter((c) => ['cancel', 'abandon'].includes(c[0])), [['cancel', RUN]]);
+      });
+
       test('while a run goes its token limit counts cache reads at a tenth, and its Archon process has hb on PATH and self-update off', async (t) => {
         const step = (id) => ({ ...agent(id, null, 137010), execution: { node: { id, kind: 'agent' }, spend: { costUsd: { source: 'unavailable', reason: 'unsupported' },
           tokens: { source: 'provider', value: { input: 137000, output: 10, cacheRead: 136400, cacheWrite: 0 } } } } });
@@ -593,7 +637,7 @@ describe('builds beside runs', { concurrency: true }, () => {
         const seen = readJson(path.join(STATE, 'run.env'));
         assert.equal(seen.DISABLE_AUTOUPDATER, '1');
         const first = seen.PATH.split(path.delimiter)[0];
-        assert.ok(first.startsWith(path.join(home, '.dev-harness', 'run-bin') + path.sep), first);
+        assert.ok(first.startsWith(path.join(home, '.hornbook', 'run-bin') + path.sep), first);
         assert.ok(fs.existsSync(path.join(first, 'hb')), first);
 
         // Over a limit of 10,000 as weighed: stopped while it goes, and the reason gives both counts.
@@ -761,7 +805,7 @@ describe('builds beside runs', { concurrency: true }, () => {
       const apply = async () => install(dir, (await buildRelease(dir)).dir);
       await apply();
       assert.deepEqual(readJson(path.join(dir, '.archon/workflows/harness/.shared/limits.json')), DEFAULT_LIMITS);
-      const active = fs.readFileSync(path.join(dir, '.harness/active.json'), 'utf8');
+      const active = fs.readFileSync(statePath(dir, 'active.json'), 'utf8');
 
       put('listing.json', { runs: [today('a', 1500)] });
       put('final.json', detail('completed', [gate]));
@@ -773,11 +817,11 @@ describe('builds beside runs', { concurrency: true }, () => {
 
       setLimits(dir, { dayUsd: 2000 });
       await assert.rejects(apply(), /already exists with different content; bump the version/);
-      assert.equal(fs.readFileSync(path.join(dir, '.harness/active.json'), 'utf8'), active);
+      assert.equal(fs.readFileSync(statePath(dir, 'active.json'), 'utf8'), active);
       await buildRelease(dir, { bump: 'patch' });
       await apply();
-      assert.equal(readJson(path.join(dir, '.harness/active.json')).release, 'spend-1.0.1');
-      assert.equal(readJson(path.join(dir, '.harness/releases/spend-1.0.1', LIMITS_FILE)).dayUsd, 2000);
+      assert.equal(readJson(statePath(dir, 'active.json')).release, 'spend-1.0.1');
+      assert.equal(readJson(statePath(dir, 'releases/spend-1.0.1', LIMITS_FILE)).dayUsd, 2000);
       await run();
       assert.equal(calls('run').length, 1);
     });

@@ -6,10 +6,11 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { storeDir } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const pin = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../harness.lock.json'), 'utf8')).components.archon;
-const archon = process.env.HB_TEST_REAL_ARCHON ?? path.join(process.env.HB_TEST_REAL_HOME, '.dev-harness/tools/archon', pin.version, pin.assets[`${process.platform}-${process.arch}`].name);
+const archon = process.env.HB_TEST_REAL_ARCHON ?? path.join(storeDir({ HB_HOME: process.env.HB_TEST_REAL_HOME }), 'tools/archon', pin.version, pin.assets[`${process.platform}-${process.arch}`].name);
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
 
 // A one-node bash workflow that prints HEAD, a bare origin with main, and a local-only branch one commit behind it.

@@ -4,18 +4,22 @@
 // disposable git projects, as the existing host run verification test does.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
+import { armStallDump } from './stall-dump.mjs';
 import { COMMAND_LINE_LIMIT, RUN_MESSAGE_LIMIT, buildBatch, checkRunMessage, messagePointer, preflightRun, prepareMessage, prepareRecovery, prepareRun, recordedFullMessage, recoverSourceIntent, removeMessageFile, restoreMessageFile, runMessageRoute, runWorkflow, verifyRun } from '../src/archon.mjs';
 import { launchDetached } from '../src/detach.mjs';
 import { runMessage as taskRunMessage } from '../components/backlog/lib/format.mjs';
 import { buildRelease, builderIdentity } from '../src/build.mjs';
 import { install } from '../src/project.mjs';
 import { skillsComponent, FIXTURE_SKILLS } from './skill-fixtures.mjs';
+
+// DH-906: a case still running after 120 s leaves a dump of what the test holds open (docs/testing.md, "Stalled supervisor tests").
+armStallDump(import.meta.url, { folders: [TEST_TMP] });
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
@@ -253,6 +257,22 @@ test('#1 the file route gives Archon two lines and the full message from a file,
   } finally { delete process.env.HB59_RUN_EXIT; }
 });
 
+// DH-925: deliver keeps the project-wide lock until this hook fires, so it fires once and only when the run is named.
+test('onNamed is called once with the run id when Archon names the run, and an error it throws ends the call', async () => {
+  resetState();
+  const p = project('named', { workflow: ['harness-task'], task: true });
+  const names = [];
+  const result = await runWorkflow(p, 'harness-task', 'words', { task: 'DH-59', actor: ACTOR, noWorktree: true, queryTimeout: 20000, pollMs: 50, onNamed: (id) => names.push(id) });
+  assert.equal(result.exitCode, 0);
+  assert.equal(names.length, 1);
+  assert.match(names[0], /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  assert.equal(result.run, names[0], 'the id it was called with is the run that was recorded');
+
+  // A hook that throws is kept like a launch binding error: raised when the run ends, never inside the stream handler.
+  resetState();
+  await assert.rejects(runWorkflow(p, 'harness-task', 'words', { task: 'DH-59', actor: ACTOR, noWorktree: true, queryTimeout: 20000, pollMs: 50, onNamed: () => { throw new Error('the hook failed'); } }), /the hook failed/);
+});
+
 test('#2 a detached run keeps the file until Archon exits, and flushes it on startup failures', async (t) => {
   resetState();
   const p = project('two', { workflow: ['harness-task'], task: true });
@@ -307,7 +327,7 @@ test('#2 a detached run keeps the file until Archon exits, and flushes it on sta
   const dir = fs.mkdtempSync(path.join(OS_TMP, 'hb-run-message-'));
   fs.writeFileSync(path.join(dir, 'message.md'), 'hello');
   const spec = {
-    launch: 'L1', token: 'a'.repeat(24), host: os.hostname(), project: p, bin: path.join(ROOT, 'no-such-archon'),
+    launch: 'L1', token: randomBytes(12).toString('hex'), host: os.hostname(), project: p, bin: path.join(ROOT, 'no-such-archon'),
     workflow: 'w', args: ['--no-worktree', 'hi'], limits: {}, dayBefore: 0, ledgerBefore: null,
     log: path.join(ROOT, 'supervisor.log'), timing: FAST, messageDir: dir,
   };

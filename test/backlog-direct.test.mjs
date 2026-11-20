@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { runSync } from '../components/backlog/task.mjs';
-import { git, link, makeReady, refine, run, setup, stageOf, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { buildModel, countedReceipts, directGaps } from '../components/backlog/lib/state.mjs';
+import { commitOnTaskBranch, git, link, makeReady, refine, run, setup, stageOf, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const OWNER = 'human:robert';
 const PO = 'claude:po';
@@ -39,6 +40,69 @@ const BUILDER = 'claude:builder';
 const range = (p, i, j = i - 1) => ['--range', `${p.commits[j]}..${p.commits[i]}`, '--implementer', BUILDER];
 const line = (p, i) => `DH-${i} ${p.commits[i - 1]} ${p.commits[i]} ${BUILDER}`;
 const ledgerCommits = (p) => { git(p.project, 'fetch', '-q', 'origin'); return Number(git(p.project, 'rev-list', '--count', 'origin/hb/backlog')); };
+
+
+test('uppercase immutable review counts normally and delivers directly without replay', () => {
+  const p = project(1);
+  makeReady(p.project, 'DH-1');
+  task(p.project, ['claim', 'DH-1'], { as: PO });
+  const base = task(p.project, ['status', 'DH-1', '--json']).batchBaseline;
+  const head = commitOnTaskBranch(p.project, 'DH-1');
+  task(p.project, ['record', 'DH-1', 'review', '--file', p.json('uppercase.json', { base, head, verdict: 'APPROVE', findings: [] })], { as: REVIEWER });
+  const before = task(p.project, ['status', 'DH-1', '--json']);
+  assert.equal(before.stage, 'VERIFY');
+  assert.equal(before.reviewedHead, head);
+  const receipt = task(p.project, ['history', 'DH-1', '--json']).history.findLast((r) => r.type === 'review').receipt;
+  const blob = git(p.project, 'rev-parse', 'origin/hb/backlog:' + receipt);
+  git(p.project, 'push', '-q', 'origin', 'HEAD:main');
+  p.checks = p.json('uppercase-checks.json', { commit: head, checks: [{ name: 'unit tests', command: 'npm test', exitCode: 0 }] });
+  const result = direct(p, ['DH-1', '--range', base + '..' + head, '--implementer', PO]);
+  assert.equal(result.status, 0, result.stderr);
+  const status = task(p.project, ['status', 'DH-1', '--json']);
+  assert.equal(status.stage, 'ACCEPTANCE');
+  assert.ok(status.gates.slice(0, 5).every((g) => g.ok && g.direct));
+  const delivery = task(p.project, ['history', 'DH-1', '--json']).history.findLast((r) => r.type === 'direct').receipt;
+  assert.equal(JSON.parse(git(p.project, 'show', 'origin/hb/backlog:' + delivery)).review.receipt, receipt);
+  assert.equal(git(p.project, 'rev-parse', 'origin/hb/backlog:' + receipt), blob);
+});
+
+test('direct preserves case-compatible review and code-recheck receipts and missing/null defaults', () => {
+  const cases = [
+    ['review', 'approve'], ['review', 'Approve'],
+    ['recheck', 'approve'], ['recheck', 'APPROVE'], ['recheck', 'aPpRoVe'],
+    ['review', undefined], ['review', null],
+  ];
+  const p = project(cases.length);
+  for (const [index, [type, verdict]] of cases.entries()) {
+    const i = index + 1, id = 'DH-' + i;
+    const payload = { base: p.commits[i - 1], head: p.commits[i], findings: [], verdict, ...(type === 'recheck' ? { subject: 'code' } : {}) };
+    task(p.project, ['record', id, type, '--file', p.json('case-' + i + '.json', payload)], { as: REVIEWER });
+    const receipt = task(p.project, ['history', id, '--json']).history.findLast((r) => r.type === type).receipt;
+    const blob = git(p.project, 'rev-parse', 'origin/hb/backlog:' + receipt);
+    const result = direct(p, [id, ...range(p, i)]);
+    assert.equal(result.status, 0, type + ' ' + String(verdict) + ': ' + result.stderr);
+    assert.equal(task(p.project, ['status', id, '--json']).stage, 'ACCEPTANCE');
+    const delivery = task(p.project, ['history', id, '--json']).history.findLast((r) => r.type === 'direct').receipt;
+    assert.equal(JSON.parse(git(p.project, 'show', 'origin/hb/backlog:' + delivery)).review.receipt, receipt);
+    assert.equal(git(p.project, 'rev-parse', 'origin/hb/backlog:' + receipt), blob);
+  }
+});
+
+test('explicit nonapproving review and code-recheck verdicts refuse direct without a write', () => {
+  const p = project(1);
+  for (const type of ['review', 'recheck']) {
+    for (const verdict of ['reject', 'unknown', '', ' approve ', false, true, 0, ['approve'], { toLowerCase: 'approve' }]) {
+      const payload = { base: p.commits[0], head: p.commits[1], findings: [], verdict, ...(type === 'recheck' ? { subject: 'code' } : {}) };
+      task(p.project, ['record', 'DH-1', type, '--file', p.json('nonapproving.json', payload)], { as: REVIEWER });
+      const before = ledgerCommits(p);
+      const result = direct(p, ['DH-1', ...range(p, 1)]);
+      assert.equal(result.status, 1, type + ' ' + JSON.stringify(verdict) + ': ' + result.stdout);
+      assert.match(result.stderr, /no approving review of/);
+      assert.equal(ledgerCommits(p), before);
+      assert.equal(stageOf(p.project, 'DH-1'), 'REFINING');
+    }
+  }
+});
 
 // DH-711: a direct record and a resume by the owner the project default names are judged by that owner, so they still
 // count after the default changes hands (the owner in force goes into each receipt).
@@ -120,7 +184,7 @@ test('direct refuses, naming each gap, a task with no Description, an unadjudica
   const p = project(9);
   const dir = p.dir;
   task(p.project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(dir, 'g.json', { findings: [{ id: 'F1', severity: 'blocker', text: 'wrong' }] })], { as: REVIEWER, env: { HB_SESSION: 's-rev' } });
-  p.review('DH-2', 2, REVIEWER, { verdict: 'request changes', findings: [{ id: 'B1', severity: 'blocker', text: 'breaks' }] });
+  p.review('DH-2', 2, REVIEWER, { verdict: 'APPROVE', findings: [{ id: 'B1', severity: 'blocker', text: 'breaks' }] });
   task(p.project, ['pause', 'DH-3', '--reason', 'waiting'], { as: OWNER });
   refine(p.project, 'DH-4', 'claude:coord', { description: '' });
   link(p.project, 'DH-6', 'DH-5');
@@ -157,10 +221,10 @@ test('direct refuses a range off the integration branch, empty or reversed, a re
   refused(['DH-1', '--range', `${p.commits[0]}..${p.commits[1]}`], /DH-1: no implementer named; give --implementer <actor>/);
   refused(['--from', p.from([`DH-1 ${p.commits[0]} ${p.commits[1]}`])], /each --from line is "<id> <base> <head> <implementer>\[,<implementer>\]"/);
   // A review by the actor itself, by the implementer it names, or by an implementer the ledger names, does not count.
-  p.review('DH-1', 1, PO);
-  p.review('DH-1', 1, BUILDER);
+  p.review('DH-1', 1, PO, { verdict: 'APPROVE' });
+  p.review('DH-1', 1, BUILDER, { verdict: 'APPROVE' });
   task(p.project, ['record', 'DH-1', 'run', '--file', p.json('run.json', { run: 'run-1', head: p.commits[1], verdict: 'pass', implementers: ['claude:impl'] })], { as: 'claude:coord' });
-  p.review('DH-1', 1, 'claude:impl');
+  p.review('DH-1', 1, 'claude:impl', { verdict: 'APPROVE' });
   refused(['DH-1', ...range(p, 1)], missing);
   // Nor does a review of the same head from another base: it covers less than the range.
   p.review('DH-1', 2);
@@ -205,4 +269,78 @@ test('direct refuses an accepted code finding with no repair evidence and a depe
   assert.equal(d.status, 1, d.stdout);
   assert.match(d.stderr, /DH-2: it would be REFINING, not ACCEPTANCE: direct record receipts\/DH-2\/\S+: dependency DH-1 is REFINING/);
   assert.equal(stageOf(p.project, 'DH-2'), 'REFINING');
+});
+
+
+test('direct honors the answer to an old task finding through approval, review and finished release', () => {
+  const p = project(1);
+  const oldVersion = task(p.project, ['status', 'DH-1', '--json']).version;
+  task(p.project, ['record', 'DH-1', 'grill', '--file', p.json('task-finding.json', { findings: [{ id: 'Q1', severity: 'blocker', text: 'Which store?' }] })], { as: REVIEWER });
+  const receipt = task(p.project, ['history', 'DH-1', '--json']).history.filter((r) => r.type === 'grill').at(-1).receipt;
+  const ref = `${receipt}#Q1`;
+  refine(p.project, 'DH-1', OWNER, { description: 'Use the file store for this work.' });
+  const repairedVersion = task(p.project, ['status', 'DH-1', '--json']).version;
+  assert.notEqual(repairedVersion, oldVersion);
+
+  // The otherwise independently reviewed range is refused without the old finding's answer.
+  p.review('DH-1', 1);
+  const before = ledgerCommits(p);
+  const missing = direct(p, ['DH-1', ...range(p, 1)]);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /unadjudicated material findings.*#Q1/);
+  assert.equal(ledgerCommits(p), before);
+  assert.notEqual(run(p.project, ['lesson', 'Use the file store', '--task', 'DH-1', '--answers', ref], { as: 'codex:stranger' }).status, 0);
+  assert.notEqual(run(p.project, ['lesson', 'Use the file store', '--task', 'DH-1', '--answers', `${receipt}#other`], { as: OWNER }).status, 0);
+  assert.equal(ledgerCommits(p), before);
+  const answer = run(p.project, ['lesson', 'Use the file store', '--task', 'DH-1', '--answers', ref], { as: OWNER });
+  assert.equal(answer.status, 0, answer.stderr);
+  task(p.project, ['ready', 'DH-1', '--channel', 'chat: independently reviewed task is ready'], { as: OWNER });
+  task(p.project, ['claim', 'DH-1'], { as: 'codex:w1' });
+
+  const lagging = git(p.project, 'rev-parse', 'origin/hb/task/DH-1');
+  fs.writeFileSync(path.join(p.project, 'repair.txt'), 'repaired\n');
+  git(p.project, 'add', 'repair.txt');
+  git(p.project, 'commit', '-qm', 'repair task');
+  git(p.project, 'push', '-q', 'origin', 'HEAD:main');
+  const head = git(p.project, 'rev-parse', 'HEAD');
+  assert.notEqual(lagging, head);
+  task(p.project, ['record', 'DH-1', 'run', '--file', p.json('native-run.json', { run: 'native', head, verdict: 'pass', claimant: 'codex:w1', role: 'implementer' })], { as: 'codex:w1' });
+  task(p.project, ['record', 'DH-1', 'review', '--file', p.json('native-review.json', { base: p.commits[1], head, verdict: 'approve', findings: [] })], { as: REVIEWER });
+  assert.equal(task(p.project, ['release', 'DH-1', '--reason', 'finished', '--json'], { as: 'claude:coord' }).finished, true);
+  const state = task(p.project, ['status', 'DH-1', '--json']);
+  assert.deepEqual(state.open.task, []);
+  const history = task(p.project, ['history', 'DH-1', '--json']).history;
+  const answerReceipt = history.find((r) => r.type === 'answer');
+  const names = git(p.project, 'ls-tree', '-r', '--name-only', 'origin/hb/backlog').split('\n');
+  const files = new Map(names.map((name) => [name, git(p.project, 'show', `origin/hb/backlog:${name}`)]));
+  const allHistory = task(p.project, ['history', '--json']).history;
+  const order = new Map(allHistory.map((r, index) => [r.receipt, { index }]));
+  const counted = countedReceipts(buildModel(files, order), 'DH-1');
+  assert.ok(counted.valid.some((r) => r.file === answerReceipt.receipt));
+  const savedAnswer = JSON.parse(git(p.project, 'show', `origin/hb/backlog:${answerReceipt.receipt}`));
+  assert.deepEqual([savedAnswer.receipt, savedAnswer.finding], [receipt, 'Q1']);
+  assert.ok(history.findIndex((r) => r.type === 'answer') < history.findLastIndex((r) => r.type === 'review'));
+  assert.ok(history.findLastIndex((r) => r.type === 'review') < history.findLastIndex((r) => r.type === 'release'));
+
+  const args = ['DH-1', '--range', `${p.commits[1]}..${head}`, '--implementer', 'codex:w1', '--checks', p.json('native-checks.json', { commit: head, checks: [{ name: 'unit tests', command: 'npm test', exitCode: 0 }] })];
+  const answered = direct(p, args);
+  assert.equal(answered.status, 0, answered.stderr);
+  assert.equal(stageOf(p.project, 'DH-1'), 'ACCEPTANCE');
+});
+
+test('direct task answers preserve chronology and never settle code findings or repair evidence', () => {
+  const task = { id: 'DH-1', sections: { description: 'Work' } };
+  const finding = { type: 'grill', file: 'task-review', order: 1, findings: [{ id: 'F', severity: 'blocker' }] };
+  const answer = { type: 'answer', order: 2, receipt: 'task-review', finding: 'F' };
+  const deferred = { type: 'adjudication', subject: 'task', order: 3, dispositions: [{ receipt: 'task-review', finding: 'F', disposition: 'deferred' }] };
+  assert.equal(directGaps(task, [finding, answer]).length, 0);
+  assert.match(directGaps(task, [finding, answer, deferred]).join(' '), /task-review#F \(deferred\)/);
+  assert.equal(directGaps(task, [finding, answer, deferred, { ...answer, order: 4 }]).length, 0);
+  assert.match(directGaps(task, [finding, { ...answer, finding: 'other' }]).join(' '), /task-review#F/);
+
+  const code = { type: 'review', file: 'code-review', order: 1, head: 'a', findings: [{ id: 'F', severity: 'blocker' }] };
+  const codeAnswer = { ...answer, receipt: 'code-review' };
+  assert.match(directGaps(task, [code, codeAnswer]).join(' '), /code-review#F/);
+  const accepted = { type: 'adjudication', subject: 'code', order: 3, repairEvidenceRule: 1, dispositions: [{ receipt: 'code-review', finding: 'F', disposition: 'accepted' }] };
+  assert.match(directGaps(task, [code, codeAnswer, accepted]).join(' '), /accepted findings need independent repair evidence.*code-review#F/);
 });

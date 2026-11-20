@@ -185,7 +185,7 @@ test('appointment counts later code adjudications but not earlier unauthorized d
 });
 
 
-test('an invalid appointment cannot turn a coordinator delegation into delivery authority', () => {
+test('an invalid appointment adds no coordinator beside the valid delegation of the task coordinator', () => {
   const { project } = fixtures.tasks(1);
   refine(project, 'DH-1', 'claude:coord', { coordinator: 'human:lead' });
   task(project, ['delegate', 'DH-1', '--role', 'coordinator', '--delegate', 'codex:deputy', '--channel', 'chat: delegate'], { as: 'human:lead' });
@@ -196,7 +196,13 @@ test('an invalid appointment cannot turn a coordinator delegation into delivery 
   git(ledger, 'add', '-A');
   git(ledger, 'commit', '-qm', 'invalid appointment');
   git(ledger, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/backlog');
-  assert.deepEqual(task(project, ['show', 'DH-1', '--json']).coordinators, []);
+  assert.deepEqual(task(project, ['show', 'DH-1', '--json']).coordinators, ['codex:deputy']);
+  invalid.delegate = 'codex:other';
+  fs.writeFileSync(path.join(ledger, 'receipts/_global/invalid-appointment.json'), JSON.stringify(invalid));
+  git(ledger, 'add', '-A');
+  git(ledger, 'commit', '-qm', 'invalid appointment for another actor');
+  git(ledger, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/backlog');
+  assert.deepEqual(task(project, ['show', 'DH-1', '--json']).coordinators, ['codex:deputy'], 'the invalid appointment names codex:other and adds nothing');
 });
 
 test('coordinator decisions retain the owner in force when each was recorded', () => {

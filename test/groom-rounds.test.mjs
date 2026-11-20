@@ -8,6 +8,7 @@ import test from 'node:test';
 import { buildBatch, roundProblems, verifyRun } from '../src/archon.mjs';
 import { readJson, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
 import { parseTask, proposalProblems, renderTask, SECTIONS, SIZE_CLASSES, setField, taskSize, taskVersion } from '../components/backlog/lib/format.mjs';
+import { guideText } from './guide-text.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const FIXTURE = path.join(import.meta.dirname, 'fixtures/groom-6ae7aef1');
@@ -498,6 +499,26 @@ test('gate proposal prints the split hash second and the sizes after it; the hos
   assert.deepEqual(problemRounds((a) => fs.cpSync(path.join(a, 'rounds/3/split'), path.join(a, 'rounds/1/split'), { recursive: true })), [1], 'drafts without a split line');
 });
 
+test('a settled four-draft split remains hash-bound and rejects a changed child', () => {
+  const { cwd, art } = gateDir();
+  writeDrafts(art, Object.fromEntries(Array.from({ length: 4 }, (_, i) => [`${i + 1}.md`, draft(art, i + 1)])));
+  const proposal = gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1'));
+  assert.equal(proposal.status, 0, proposal.stderr);
+  const nodes = [{ nodeId: 'check-proposal-r1', state: 'completed', outputPreview: preview(proposal.stdout.trim()) }];
+  const saved = [];
+  for (const g of ['grill-structure', 'grill-risk']) {
+    const res = gate(cwd, ['save-grill', 'art', g, '1'], as('save-grills-r1'), '{"findings":[]}');
+    assert.equal(res.status, 0, res.stderr);
+    saved.push(res.stdout.trim());
+    nodes.push({ nodeId: `${g}-r1`, state: 'completed' });
+  }
+  nodes.push({ nodeId: 'save-grills-r1', state: 'completed', outputPreview: saved.join('\n') });
+  assert.match(proposal.stdout, /^round 1: split 4 sha256 [0-9a-f]{32}$/m);
+  assert.deepEqual(roundProblems(nodes, art, 'completed'), []);
+  fs.appendFileSync(path.join(art, 'rounds/1/split/4.md'), 'changed\n');
+  assert.ok(roundProblems(nodes, art, 'completed').some((p) => p.problem.includes('split/ does not match')));
+});
+
 test('gate proposal refuses misnamed or wrong split drafts before writing, and moves good ones into the round', () => {
   const ok = (art) => draft(art, 1);
   const cases = [
@@ -813,9 +834,34 @@ test('task-fields states the size classes and the split decision, and the drafte
   assert.ok(draftPrompt.indexOf('Before you draft the full task') < draftPrompt.indexOf('Write the complete task file'), 'the decision comes before the full draft');
 });
 
+test('task-fields states the build-step limits, the draft prompt has the documentation search, and the three docs say both', () => {
+  const lines = (f) => (f === 'docs/guide.md' ? guideText() : fs.readFileSync(path.join(repoRoot, f), 'utf8')).split('\n').map((l) => l.replace(/\s+/g, ' '));
+  const fieldLines = lines('components/workflows/.shared/task-fields.md');
+  const at = fieldLines.findIndex((l) => l.startsWith('- **Build-step limits:**'));
+  assert.ok(fieldLines[at - 1]?.startsWith('- **permissions:**'), 'the bullet follows the permissions bullet');
+  const bullet = fieldLines[at];
+  assert.ok(bullet.match(/\.(?: |$)/g).length <= 4, 'at most four sentences');
+  for (const s of [
+    'a build step never writes the backlog', "a named file under the run's artifacts or in a coordinator record",
+    'runs only the checks closest to its change, such as named test files', "the full project checks only when the project's own instructions explicitly require them",
+    'the checks gate runs the configured checks', 'Data outside the repository is quoted into the task',
+    'asks a build step to breach one of these limits is a should finding', "the same check stated as the gate's or the coordinator's is not a breach",
+  ]) assert.ok(bullet.includes(s), s);
+  const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8').replace(/\s+/g, ' ');
+  const draftPrompt = yaml.slice(yaml.indexOf('- id: draft'), yaml.indexOf('- id: check-proposal'));
+  const search = "For each statement the task changes, grep the project's own user and operating documentation (for example its docs, README and skill pages, but never generated harness paths) for it, and list every hit in Scope or Definition of Done.";
+  assert.ok(draftPrompt.includes(search), 'the draft prompt has the documentation search');
+  assert.equal(yaml.split(search).length, 2, 'the sentence is in the draft prompt only');
+  for (const shipped of [bullet, search]) assert.doesNotMatch(shipped, /\/|\.harness|\.claude|AGENTS|hornbook|hb-/i, 'shipped text names no path of this repository');
+  for (const [f, start] of [['docs/workflows.md', '| `draft` |'], ['docs/guide.md', 'It fills in the rest of the task'], ['docs/readme-reference.md', '- **`harness-groom`:**']]) {
+    const text = lines(f).find((l) => l.trimStart().startsWith(start));
+    for (const s of ["searches the project's own documentation for each statement the task changes", 'drafters and reviewers apply the build-step limits of `task-fields.md`']) assert.ok(text?.includes(s), `${f}: ${s}`);
+  }
+});
+
 test('the README and the guide say which rounds are recorded and what a mismatch does', () => {
-  for (const f of ['README.md', 'docs/guide.md']) {
-    const text = fs.readFileSync(path.join(repoRoot, f), 'utf8').replace(/\s+/g, ' ');
+  for (const f of ['docs/readme-reference.md', 'docs/guide.md']) {
+    const text = (f === 'docs/guide.md' ? guideText() : fs.readFileSync(path.join(repoRoot, f), 'utf8')).replace(/\s+/g, ' ');
     for (const phrase of [/bash nodes printed/, /round mismatch/, /task text unchanged/]) assert.ok(phrase.test(text), `${f}: ${phrase}`);
   }
 });
@@ -917,8 +963,8 @@ test('the drafter and synthesis prompts list every defined section marker and no
 });
 
 test('the README and the guide say that a groom run refuses a proposal whose sections do not read back', () => {
-  for (const f of ['README.md', 'docs/guide.md']) {
-    assert.match(fs.readFileSync(path.join(repoRoot, f), 'utf8').replace(/\s+/g, ' '), /refuses a proposal whose sections do not read back/, f);
+  for (const f of ['docs/readme-reference.md', 'docs/guide.md']) {
+    assert.match((f === 'docs/guide.md' ? guideText() : fs.readFileSync(path.join(repoRoot, f), 'utf8')).replace(/\s+/g, ' '), /refuses a proposal whose sections do not read back/, f);
   }
 });
 

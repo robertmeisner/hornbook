@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { diffLocks } from './resolve.mjs';
+import { RELEASE_LOCK } from './names.mjs';
 import { exists, readJson, walk } from './util.mjs';
 
 
@@ -48,16 +49,19 @@ export function guidanceHistory(a, b, history = []) {
       try { return readJson(path.join(root, id, 'release.json')).id === id; } catch { return false; }
     };
     if (!identified(current) || !identified(next)) return unavailable(changes, 'Release metadata is missing or mismatched; history incomplete.');
-    const files = ['skills/hb-guide/SKILL.md', 'skills/hb-guide/guide.md', 'skills/hb-delivery/coordinator-playbook.md'];
+    // The topic files of either release follow the three documents, so documents[0..2] keep their positions.
+    const topicDir = 'skills/hb-guide/guide';
+    const topics = [...new Set([current, next].flatMap((id) => walk(path.join(root, id, topicDir)).filter((f) => f.endsWith('.md'))))].sort().map((f) => `${topicDir}/${f}`);
+    const files = ['skills/hb-guide/SKILL.md', 'skills/hb-guide/guide.md', 'skills/hb-delivery/coordinator-playbook.md', ...topics];
+    const lines = (f) => (f ? fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n').split('\n').filter(Boolean) : []);
     const documents = files.map((file) => {
       const paths = (id) => file === 'skills/hb-delivery/coordinator-playbook.md'
         ? [path.join(root, id, file), path.join(root, id, 'claude/hb-delivery/skills/hb-delivery/coordinator-playbook.md')]
         : [path.join(root, id, file)];
       const oldFile = paths(current).find(exists), newFile = paths(next).find(exists);
-      if (!oldFile || !newFile) return { file, available: false };
-      const lines = (f) => fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n').split('\n').filter(Boolean);
-      const before = lines(oldFile), after = lines(newFile);
-      const delta = changedLines(before, after);
+      // A topic held by one release only is compared with an empty file: its lines show as added or removed.
+      if ((!oldFile || !newFile) && !topics.includes(file)) return { file, available: false };
+      const delta = changedLines(lines(oldFile), lines(newFile));
       return delta ? { file, available: true, verified: false, ...delta } : { file, available: false, reason: 'guidance too large for a bounded comparison' };
     });
     changes.push({ from: current, to: next, documents });
@@ -81,7 +85,7 @@ export function diffReleases(a, b, history = []) {
   const checks = [a, b].map((dir) => readJson(path.join(dir, workflowDir, '.shared/checks.json'), {}));
   return {
     guidance: guidanceHistory(a, b, history),
-    components: diffLocks(...[a, b].map((dir) => readJson(path.join(dir, 'harness.lock.json')).components)),
+    components: diffLocks(...[a, b].map((dir) => readJson(path.join(dir, RELEASE_LOCK)).components)),
     policy: text(a, 'policy.md') === text(b, 'policy.md') ? 'unchanged' : 'changed',
     workflows,
     checks: Object.fromEntries([...new Set([...Object.keys(checks[0]), ...Object.keys(checks[1])])].sort().filter((key) => checks[0][key] !== checks[1][key]).map((key) => [key, { from: checks[0][key] ?? null, to: checks[1][key] ?? null }])),

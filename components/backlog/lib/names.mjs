@@ -1,0 +1,142 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+// The one lookup of the project's settings file, pin file (DH-803) and state folder (DH-804). components/backlog/lib/names.mjs
+// and components/workflows/.shared/names.mjs are byte-identical copies, because a component cannot import src.
+// A test keeps them equal; edit all three together.
+const FILES = {
+  manifest: { current: 'hornbook.json', old: 'harness.json' },
+  lock: { current: 'hornbook.lock.json', old: 'harness.lock.json' },
+};
+const PAIRS = { ...FILES, state: { current: '.hornbook', old: '.harness' } };
+// The lock inside a release folder is not the project's pin file: it keeps its name, a part of the release's content.
+export const RELEASE_LOCK = 'harness.lock.json';
+
+const has = (dir, f) => fs.existsSync(path.join(dir, f));
+
+// A broken link is still a selected store: let its consumer report the error instead of falling back.
+const storeExists = (file) => {
+  try { fs.lstatSync(file); return true; } catch (e) { if (e.code === 'ENOENT') return false; throw e; }
+};
+export function storePath(home) {
+  const current = path.join(home, '.hornbook');
+  const old = path.join(home, '.dev-harness');
+  return storeExists(current) || !storeExists(old) ? current : old;
+}
+
+// The name a project uses for `kind`: the new name when present, the old one when only it exists, else the new name.
+// A pin file not written yet follows the settings file, so a project with the old settings file never gets a second
+// naming beside it. Both of a pair present is refused, because two files would disagree about one project. Nothing is
+// remembered: the answer is read again at every call, because the folder can change name during one process.
+function nameIn(dir, kind) {
+  const { current, old } = PAIRS[kind];
+  if (has(dir, current) && has(dir, old)) throw new Error(`both ${current} and ${old} exist in ${path.resolve(dir)}; keep one: move what ${old} holds into ${current} and delete ${old}, then run the command again`);
+  if (has(dir, current)) return current;
+  return has(dir, old) || (kind === 'lock' && nameIn(dir, 'manifest') === FILES.manifest.old) ? old : current;
+}
+
+// The folder that holds the project's release, run records and scripts, as a bare name: .hornbook, or .harness when only that exists.
+export const stateName = (dir) => nameIn(dir, 'state');
+export const statePath = (dir, ...rel) => path.join(dir, stateName(dir), ...rel);
+
+// Resolve links before their '..' components, including links whose targets do not exist yet.
+function prospectiveRealpath(file) {
+  try { return fs.realpathSync.native(file); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  const absolute = path.resolve(file), root = path.parse(absolute).root;
+  const parts = (value) => value.split(process.platform === 'win32' ? /[\\/]+/ : /\/+/).filter(Boolean);
+  let dir = root, pending = parts(absolute.slice(root.length)), links = 0;
+  while (pending.length) {
+    const part = pending.shift();
+    if (part === '.') continue;
+    if (part === '..') { dir = path.dirname(dir); continue; }
+    const next = path.join(dir, part);
+    let stat;
+    try { stat = fs.lstatSync(next); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    if (!stat?.isSymbolicLink()) { dir = next; continue; }
+    if (++links > 40) throw new Error(`too many links resolving ${file}`);
+    const target = fs.readlinkSync(next);
+    if (path.isAbsolute(target)) dir = path.parse(target).root;
+    pending = [...parts(path.isAbsolute(target) ? target.slice(path.parse(target).root.length) : target), ...pending];
+  }
+  return dir;
+}
+const within = (child, parent) => {
+  const rel = path.relative(parent, child);
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+};
+export function assertStoreSeparate(project, home, { inspectStore = false } = {}) {
+  const selected = statePath(project), store = storePath(home);
+  // A new store can create the current state name beside an existing legacy state folder.
+  const pairs = [[store, selected], [store, path.join(project, '.hornbook')], [path.join(home, '.hornbook'), selected]];
+  const legacy = path.join(project, '.harness');
+  if (storeExists(legacy)) pairs.push([store, legacy], [path.join(home, '.hornbook'), legacy]);
+  for (const [storeFile, stateFile] of pairs) {
+    const resolved = prospectiveRealpath(storeFile), state = prospectiveRealpath(stateFile);
+    if (within(state, resolved) || within(resolved, state)) {
+      const error = new Error(`user store ${storeFile} and project state ${stateFile} overlap; use a separate HB_HOME or project`);
+      error.code = 'HB_STORE_OVERLAP';
+      throw error;
+    }
+  }
+  if (inspectStore && storeExists(store)) {
+    // Below the roots checked above only a link can put store data inside project state, so each link's target is
+    // checked once and never entered: no loop, and nothing outside the store is read. Real folders are walked as they are.
+    // shortcut: the walk reads every folder of the store, so a very large store makes record deletion slow; add an index if that bites.
+    const state = prospectiveRealpath(selected);
+    const refuse = (code, message) => Object.assign(new Error(message), { code });
+    const unreadable = (what, file, e) => refuse('HB_STORE_UNREADABLE', `cannot ${what} ${file} (${e.code ?? e.message}), so hb cannot tell whether the user store overlaps project state ${selected}; fix it or use a separate HB_HOME or project`);
+    const scan = (dir) => {
+      let entries;
+      try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { throw unreadable('read user store folder', dir, e); }
+      for (const entry of entries) {
+        const file = path.join(dir, entry.name);
+        if (entry.isDirectory()) { scan(file); continue; }
+        if (!entry.isSymbolicLink()) continue;
+        let target;
+        try { target = prospectiveRealpath(file); } catch (e) { throw unreadable('resolve user store link', file, e); }
+        if (within(target, state) || within(state, target)) throw refuse('HB_STORE_OVERLAP', `user store ${file} and project state ${selected} overlap; use a separate HB_HOME or project`);
+      }
+    };
+    scan(store);
+  }
+}
+// The same under the project, as a slash path for a git argument or a message; `rel` is a path under the folder.
+export const stateRel = (dir, rel) => (rel ? `${stateName(dir)}/${rel}` : stateName(dir));
+// Both folder names, the new one first, for a git ref or a history that can hold either.
+export const STATE_DIRS = [PAIRS.state.current, PAIRS.state.old];
+// The state folder inside a release's content hash is part of that content, so it keeps the old name for every project.
+export const DIGEST_STATE = PAIRS.state.old;
+// `file` under the state folder of git ref `ref`, new folder first, so a ref cut before the new name still reads.
+// `show(spec)` is the caller's `git show`, returning { status, stdout }; the last result is returned when none exists.
+export function showState(show, ref, file) {
+  let res;
+  for (const dir of STATE_DIRS) if ((res = show(`${ref}:${dir}/${file}`)).status === 0) return res;
+  return res;
+}
+
+export const manifestName = (dir) => nameIn(dir, 'manifest');
+export const lockName = (dir) => nameIn(dir, 'lock');
+export const manifestPath = (dir) => path.join(dir, manifestName(dir));
+export const lockPath = (dir) => path.join(dir, lockName(dir));
+
+// Every name the settings and pin files can have, for lists that must cover a project of either naming.
+export const SETTINGS_FILES = Object.values(FILES).flatMap((f) => [f.current, f.old]);
+
+// Both manifest names, the new one first: a base, a profile or a commit written by others can carry either.
+export const MANIFEST_NAMES = [FILES.manifest.current, FILES.manifest.old];
+export const baseManifestPath = (dir) => MANIFEST_NAMES.map((f) => path.join(dir, f)).find((f) => fs.existsSync(f)) ?? null;
+
+// The old files a project holds, each as its name; the lookup refuses a project that holds both of a pair.
+export const oldNamesIn = (dir) => Object.keys(PAIRS).filter((k) => nameIn(dir, k) === PAIRS[k].old && has(dir, PAIRS[k].old)).map((k) => PAIRS[k].old);
+
+// The one stderr line for a project that still uses the old names, or null. hb prints it once per process tree:
+// the environment mark keeps the hosts and scripts it starts from printing it again.
+export function oldNamesNotice(dir) {
+  const old = oldNamesIn(dir);
+  if (!old.length || process.env.HB_OLD_NAMES_NOTICED) return null;
+  process.env.HB_OLD_NAMES_NOTICED = '1';
+  // It names the new names without promising a move: hb upgrade does not move the files yet (DH-806).
+  const now = Object.values(PAIRS).filter((f) => old.includes(f.old)).map((f) => f.current);
+  const list = (names) => names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+  return `hb: this project still uses ${list(old)}; the new name${now.length > 1 ? 's are' : ' is'} ${list(now)}`;
+}

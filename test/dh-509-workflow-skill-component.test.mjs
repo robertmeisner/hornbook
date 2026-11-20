@@ -8,6 +8,8 @@ import { buildRelease } from '../src/build.mjs';
 import { install, readActive, verify } from '../src/project.mjs';
 import { upgrade } from '../src/upgrade.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
+import { statePath } from '../src/names.mjs';
+import { guideText } from './guide-text.mjs';
 
 const repo = path.resolve(import.meta.dirname, '..');
 const cli = path.join(repo, 'bin/hb.mjs');
@@ -191,7 +193,7 @@ test('a failed apply leaves the candidate that the disable refusal reads', () =>
   const applied = hb(dir, 'apply');
   assert.equal(applied.status, 1, 'the apply should be refused by the collision');
   assert.match(applied.stderr, /collision: \.agents\/skills\/ponytail\/SKILL\.md exists and is not owned by the harness/);
-  assert.ok(fs.existsSync(path.join(dir, '.harness/build/failed-apply-0.1.0/release.json')));
+  assert.ok(fs.existsSync(statePath(dir, 'build/failed-apply-0.1.0/release.json')));
   assert.equal(readActive(dir).release, null);
   const before = fs.readFileSync(harnessFile(dir));
   const r = hb(dir, 'component', 'disable', 'ponytail');
@@ -213,7 +215,7 @@ test('the documented route adopts the kept copy and hb upgrade keeps the edit', 
   hbOk(dir, 'component', 'set', 'ponytail', 'include', '["ponytail"]');
   hbOk(dir, 'build', '--bump', 'patch');
 
-  const built = path.join(dir, '.harness/build/route-0.1.1');
+  const built = statePath(dir, 'build/route-0.1.1');
   assert.equal(fs.readFileSync(path.join(built, 'skills/ponytail/SKILL.md'), 'utf8'), projectText);
   assert.match(fs.readFileSync(path.join(built, 'archon/harness/mini/mini.yaml'), 'utf8'), /Our project keeps its own ponytail rules\./);
 
@@ -222,7 +224,7 @@ test('the documented route adopts the kept copy and hb upgrade keeps the edit', 
   const kept = path.join(dir, '.agents/skills/ponytail/SKILL.md');
   assert.equal(fs.readFileSync(kept, 'utf8'), projectText);
   assert.equal(fs.readFileSync(path.join(dir, '.claude/skills/ponytail/SKILL.md'), 'utf8'), projectText);
-  assert.ok(readJson(path.join(dir, '.harness/ledger.json')).preexisting['.agents/skills/ponytail/SKILL.md']);
+  assert.ok(readJson(statePath(dir, 'ledger.json')).preexisting['.agents/skills/ponytail/SKILL.md']);
   assert.deepEqual(verify(dir), []);
 
   const edited = `${projectText}One more rule.\n`;
@@ -236,7 +238,7 @@ test('the documented route adopts the kept copy and hb upgrade keeps the edit', 
 });
 
 test('the guide, README and capabilities document the route', () => {
-  const guide = fs.readFileSync(path.join(repo, 'docs/guide.md'), 'utf8');
+  const guide = guideText();
   assert.ok(guide.includes('### Your own version of a workflow skill'));
   const release = readJson(path.join(baseRelease, 'release.json'));
   assert.equal(release.skills.ponytail.component, 'ponytail');
@@ -245,9 +247,9 @@ test('the guide, README and capabilities document the route', () => {
   assert.ok(guide.includes('hb upgrade'));
   assert.ok(guide.includes(pluginSentence('ponytail')));
 
-  const readme = fs.readFileSync(path.join(repo, 'README.md'), 'utf8');
+  const readme = fs.readFileSync(path.join(repo, 'docs/readme-reference.md'), 'utf8');
   assert.match(readme, /cannot be disabled/);
-  assert.ok(readme.includes('docs/guide.md#your-own-version-of-a-workflow-skill'));
+  assert.ok(readme.includes('guide/customising.md#your-own-version-of-a-workflow-skill'));
 
   const capabilities = fs.readFileSync(path.join(repo, 'docs/capabilities.md'), 'utf8');
   assert.match(capabilities, /workflow skill.*dh-509-workflow-skill-component\.test\.mjs/s);

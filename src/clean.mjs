@@ -1,12 +1,14 @@
-// hb clean: lists merged run branches, the worktrees of finished, checked runs, of failed runs hb recorded blocked, and
-// of finished integrations whose journal, receipt and merged candidate agree, and removes them on --yes. A task's
-// branch on the fetched backlog and any branch its receipts name are always kept. Run records (Archon's artifacts,
-// logs, workflow sources, .harness/runs.jsonl, last-run logs) are never touched.
+// hb clean: lists merged run branches, the worktrees of finished, checked runs, of failed runs hb recorded blocked (or
+// passed after a groom repaired its refused proposals), and of finished integrations whose journal, receipt and merged
+// candidate agree, and removes them on --yes. A task's branch on the fetched backlog and any branch its receipts name
+// are always kept. Run records (Archon's artifacts, logs, workflow sources, runs.jsonl, last-run logs) are never
+// touched.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { archonBin, archonEnv, gone } from './archon.mjs';
 import { exists, git, run, storeDir } from './util.mjs';
+import { statePath, stateRel } from './names.mjs';
 
 const CANDIDATE = /^hb\/(?:task\/([^/]+)|[a-z][a-z0-9-]*-\d+)$/;
 // The project's own convention for a commit head; a receipt head of another shape names a branch.
@@ -49,7 +51,7 @@ function refs(project) {
   return { local, origin, defaultBranch };
 }
 
-function worktrees(project) {
+export function worktrees(project) {
   return must(project, ['worktree', 'list', '--porcelain'], 'git worktree list failed').split(/\r?\n\r?\n/).filter((b) => b.trim()).map((block) => {
     const f = Object.fromEntries(block.split(/\r?\n/).map((l) => [l.split(' ')[0], l.slice(l.indexOf(' ') + 1)]));
     return { path: f.worktree, sha: f.HEAD ?? null, branch: f.branch ? f.branch.replace(/^refs\/heads\//, '') : null, bare: 'bare' in f };
@@ -67,18 +69,21 @@ function archonRuns(project) {
 }
 
 // A run is checked only by a verification line, passed or blocked, and the last one wins. Launch, stop and paused
-// lines do not count, so an unchecked detached run keeps its worktree.
+// lines do not count, so an unchecked detached run keeps its worktree. A groom that Archon failed only for refused
+// proposals a later round repaired is recorded passed with its outcome (DH-801); it reads 'repaired' here, because it
+// is still a failed run in Archon and retires like a blocked one.
 function verdicts(project) {
-  const file = path.join(project, '.harness/runs.jsonl');
+  const file = statePath(project, 'runs.jsonl');
   const out = new Map();
   if (!exists(file)) return out;
   for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
     let r;
     try { r = JSON.parse(line); } catch { continue; }
-    if (r?.run && (r.verdict === 'passed' || r.verdict === 'blocked')) out.set(r.run, r.verdict);
+    if (r?.run && (r.verdict === 'passed' || r.verdict === 'blocked')) out.set(r.run, r.verdict === 'passed' && r.outcome === 'refusal-repaired' ? 'repaired' : r.verdict);
   }
   return out;
 }
+const failedRecorded = (verdict) => verdict === 'blocked' || verdict === 'repaired';
 
 // Why Archon's record of a run does not prove no owner process is active, or null when it does. An absent owner is
 // safe, as it is for Archon's own abandon; another host, another uid or a live pid keeps the checkout.
@@ -120,7 +125,7 @@ function baselineInUse(dir, runs) {
 }
 
 // A checkout with modified or untracked files is kept: hb clean removes nothing by force.
-function dirty(dir) {
+export function dirty(dir) {
   const st = git(dir, '--no-optional-locks', 'status', '--porcelain', '--untracked-files=all');
   return !st.ok ? `git status failed: ${tail(st)}` : st.stdout.trim() ? 'has uncommitted changes' : null;
 }
@@ -137,7 +142,7 @@ export function leftovers(project) {
 // finished integration, else { j }. Rechecked before removal, because the file is ordinary project state.
 function journal(project, id) {
   if (!/^[A-Za-z0-9._-]+$/.test(id)) return { problem: `run ${id} cannot name an integration journal` };
-  const file = path.join(project, '.harness/integration', `${id}.json`);
+  const file = statePath(project, 'integration', `${id}.json`);
   const rel = path.relative(project, file);
   if (!exists(file)) return null;
   const bad = (why) => ({ problem: `integration journal ${rel} ${why}` });
@@ -239,8 +244,8 @@ function receiptRefs(list) {
 // the branches. With a backlog ref but no usable task script the plan fails: the protected refs cannot be known.
 function backlog(project, L) {
   if (!L) return null;
-  const script = path.join(project, '.harness/bin/task.mjs');
-  if (!exists(script)) throw new Error(`hb/backlog is fetched but .harness/bin/task.mjs is missing: refusing to clean without the task script`);
+  const script = statePath(project, 'bin/task.mjs');
+  if (!exists(script)) throw new Error(`hb/backlog is fetched but ${stateRel(project, 'bin/task.mjs')} is missing: refusing to clean without the task script`);
   // The task script keeps its disk cache in <project>/.git; pointing HB_PROJECT at a folder without .git (and git at
   // the repository through GIT_DIR) keeps that cache in memory, so this read writes no file.
   const gitDir = must(project, ['rev-parse', '--absolute-git-dir'], 'git rev-parse failed').trim();
@@ -362,12 +367,12 @@ function completePlan(project, { cwd = process.cwd() } = {}) {
       if (ev?.ok) return null;
       if (ev?.problem) return ev.problem;
       if (r.status === 'cancelled') return null;
-      if (r.status === 'failed') return checked.get(r.id) === 'blocked' ? ownerProblem(r) : `run ${r.id} is failed and hb has not recorded a blocked verdict; run hb run --check ${r.id}`;
+      if (r.status === 'failed') return failedRecorded(checked.get(r.id)) ? ownerProblem(r) : `run ${r.id} is failed and hb has not recorded a blocked verdict; run hb run --check ${r.id}`;
       if (r.status === 'completed') return checked.has(r.id) ? null : `hb has not checked run ${r.id}; run hb run --check ${r.id}`;
       return `run ${r.id} is ${r.status}`;
     };
     const unsafe = used.map(problem).find(Boolean);
-    const retirable = used.filter((r) => r.status === 'failed' && checked.get(r.id) === 'blocked' && !ownerProblem(r));
+    const retirable = used.filter((r) => r.status === 'failed' && failedRecorded(checked.get(r.id)) && !ownerProblem(r));
     const integrated = used.filter((r) => evidence.get(r.id)?.ok);
     const ids = (list) => list.map((r) => r.id).join(', ');
     const branchKeep = () => {
@@ -494,7 +499,7 @@ function changed(project, item) {
       const run = runs.find((r) => r.id === retire.run);
       if (!run) return `run ${retire.run} is no longer listed by Archon`;
       if (run.status !== 'failed') return `run ${retire.run} is ${run.status} since the listing`;
-      if (verdicts(project).get(retire.run) !== 'blocked') return `run ${retire.run} has no blocked verdict since the listing`;
+      if (!failedRecorded(verdicts(project).get(retire.run))) return `run ${retire.run} has no blocked verdict since the listing`;
       const owner = ownerProblem(run);
       if (owner) return owner;
     } else if (retire?.mode === 'integration') {

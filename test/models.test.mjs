@@ -7,6 +7,7 @@ import { buildRelease } from '../src/build.mjs';
 import { loadManifest } from '../src/manifest.mjs';
 import { readModelSet, readModels, resolveModels } from '../src/models.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
+import { guideText } from './guide-text.mjs';
 
 const FIXTURE = path.join(import.meta.dirname, 'fixtures/models');
 const GOLDEN = path.join(FIXTURE, 'golden');
@@ -122,12 +123,12 @@ test('each malformed or inconsistent mapping fails the build naming its key or l
     [`${d}plan: claude\n`, {}, /:2: plan: value must be <provider>\/<model>/],
     [`${d}plan: claude/a/b\n`, {}, /:2: plan: value must be <provider>\/<model>/],
     [`${d}plan: gemini/x\n`, {}, /:2: plan: unknown provider gemini/],
-    [`${d}plan: codex/x\n`, { agents: ['claude'] }, /:2: plan: provider codex is not in harness.json agents/],
+    [`${d}plan: codex/x\n`, { agents: ['claude'] }, /:2: plan: provider codex is not in the manifest's agents/],
     [`${d}plan: claude/opus huge\n`, {}, /:2: plan: unknown effort huge/],
     [`${d}plan: claude/opus high # note\n`, {}, /:2: plan: invalid model or trailing content/],
     [`${d}nope.review: codex/x\n`, {}, /:2: nope\.review: no workflow nope/],
     [`${d}nothing-here: codex/x\n`, {}, /:2: nothing-here: matches no AI node/],
-    [`${d}build: claude/opus low\n`, {}, /node build is a loop node .*:2: build asks for effort low but harness.json archon.effort is high/],
+    [`${d}build: claude/opus low\n`, {}, /node build is a loop node .*:2: build asks for effort low but the manifest's archon.effort is high/],
   ];
   for (const [models, opts, reason] of cases) await assert.rejects(build(project({ models, ...opts })), reason, models);
 });
@@ -204,8 +205,8 @@ test('the mix set maps half of the AI nodes to Codex', () => {
 
 test('the README, the guide and docs/workflows.md describe the mapping file, bindings and the new problems', () => {
   const repo = path.resolve(import.meta.dirname, '..');
-  const text = (f) => read(path.join(repo, f)).replace(/\s+/g, ' ');
-  for (const f of ['README.md', 'docs/guide.md']) {
+  const text = (f) => (f === 'docs/guide.md' ? guideText() : read(path.join(repo, f))).replace(/\s+/g, ' ');
+  for (const f of ['docs/readme-reference.md', 'docs/guide.md']) {
     for (const phrase of [/workflow-models\.yaml/, /`default` is required/, /exact key wins over a wildcard/, /nearest/, /`hb tools` registers/, /bindings/, /the release maps it to/, /new (release )?content hash/, /full file access/]) assert.match(text(f), phrase, `${f}: ${phrase}`);
   }
   const guide = text('docs/guide.md');

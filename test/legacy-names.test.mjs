@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import test from 'node:test';
 process.env.HB_TEST_TMP ||= path.join(os.tmpdir(), 'hb-test-tmp');
@@ -73,11 +74,11 @@ test('user-owned instructions and tracked config stay unchanged and report the s
   assert.equal(fs.readFileSync(file, 'utf8'), 'model = "mine"\n');
 });
 
-test('storeDir keeps its original folder', () => {
-  assert.equal(storeDir({ HB_HOME: TEST_TMP }), path.join(TEST_TMP, '.dev-harness'));
+test('storeDir defaults to the new folder in an empty home', () => {
+  assert.equal(storeDir({ HB_HOME: TEST_TMP }), path.join(TEST_TMP, '.hornbook'));
 });
 
-test('baseline release remains installed, activates, rolls back and verifies run provenance', () => {
+test('baseline release remains installed, activates, rolls back and verifies run provenance', async () => {
   const root = path.resolve(import.meta.dirname, '..');
   const baseline = '97fe0b6bf2b7fb1cadcc04714055bd4ff1caa8bc';
   const clone = path.join(TEST_TMP, 'baseline');
@@ -139,6 +140,8 @@ test('baseline release remains installed, activates, rolls back and verifies run
   for (const skill of lock.components.ds.include) {
     fs.cpSync(path.join(clone, '.agents/skills', skill), path.join(ds, 'skills', skill), { recursive: true });
   }
+  // The ds licence sits at the repository root, outside the pinned skills path; the baseline install does not carry it, and the build now refuses a copied component without one.
+  writeFile(path.join(ds, 'LICENSE'), 'MIT License\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software.\n');
   writeFile(path.join(ds, '.hb-complete'), '');
   execFileSync(process.execPath, ['bin/hb.mjs', 'build'], { cwd: clone, encoding: 'utf8', stdio: 'pipe', windowsHide: true });
   assert.equal(git(clone, 'diff', '--', 'harness.json', 'profiles/default/harness.json'), '');
@@ -156,9 +159,11 @@ test('baseline release remains installed, activates, rolls back and verifies run
   assert.ok(fs.existsSync(path.join(oldDir, 'archon/harness/harness-task')));
   const candidate = path.join(TEST_TMP, 'candidate');
   git(TEST_TMP, 'clone', '-q', '--no-hardlinks', root, candidate);
+  // The historical same-ID payload may have a stale guide; the source route refuses to rewrite it.
+  execFileSync(process.execPath, ['bin/hb.mjs', 'build', '--bump', 'patch'], { cwd: candidate, encoding: 'utf8', stdio: 'pipe', windowsHide: true });
   const newManifest = readJson(path.join(candidate, 'harness.json'));
-  execFileSync(process.execPath, ['bin/hb.mjs', 'build'], { cwd: candidate, encoding: 'utf8', stdio: 'pipe', windowsHide: true });
   const current = `hornbook-${newManifest.version}`;
+  const { install: installNew, activate: activateNew } = await import(pathToFileURL(path.join(candidate, 'src/project.mjs')).href);
   const newDir = path.join(candidate, '.harness/build', current);
   assert.equal(readJson(path.join(newDir, 'release.json')).name, 'hornbook');
   const project = path.join(TEST_TMP, 'release-project');
@@ -180,8 +185,8 @@ test('baseline release remains installed, activates, rolls back and verifies run
   git(project, 'add', '-A');
   git(project, 'commit', '-qm', 'legacy baseline');
   const commit = git(project, 'rev-parse', 'HEAD');
-  assert.equal(JSON.parse(git(project, 'show', `${commit}:.harness/ledger.json`)).release, legacy);
-  install(project, newDir);
+  assert.equal(JSON.parse(git(project, 'show', `${commit}:.hornbook/ledger.json`)).release, legacy);
+  installNew(project, newDir);
   assert.deepEqual(verify(project), []);
   assert.equal(readActive(project).previous, legacy);
   assert.ok(readActive(project).history.some((entry) => entry.release === legacy));
@@ -189,7 +194,7 @@ test('baseline release remains installed, activates, rolls back and verifies run
   rollback(project);
   assert.equal(readActive(project).release, legacy);
   assert.deepEqual(verify(project), []);
-  activate(project, current);
+  activateNew(project, current);
   assert.deepEqual(verify(project), []);
   const wt = path.join(TEST_TMP, 'legacy-worktree');
   git(project, 'worktree', 'add', '-q', '--detach', wt, commit);

@@ -25,8 +25,8 @@ export function weighedTokens(input, cacheRead, output) {
 export const LIMITS_FILE = 'archon/harness/.shared/limits.json';
 
 // The defaults with a project's own limits on top; every message names the key.
-export function resolveLimits(own = {}) {
-  const fail = (msg) => { throw new Error(`harness.json: ${msg}`); };
+export function resolveLimits(own = {}, manifest = 'the manifest') {
+  const fail = (msg) => { throw new Error(`${manifest}: ${msg}`); };
   if (own === null || typeof own !== 'object' || Array.isArray(own)) fail('limits must be an object');
   for (const [k, v] of Object.entries(own)) {
     if (!(k in DEFAULT_LIMITS)) fail(`limits.${k} is not a limit; use ${Object.keys(DEFAULT_LIMITS).join(', ')}`);
@@ -160,7 +160,7 @@ export function spendStop({ workflow, detail, dayBefore, limits, final = false }
 export function dayRefusal(day, limits) {
   if (day.usd < limits.dayUsd && day.tokens < limits.dayTokens) return null;
   return `daily limit reached: today's spend for this project is ${usd(day.usd)} of ${usd(limits.dayUsd)} and ${tokens(day.tokens)} of ${tokens(limits.dayTokens)} tokens, across ${day.runs} runs. `
-    + 'New runs start again after local midnight. To allow more today, raise limits.dayUsd or limits.dayTokens in harness.json, then run hb build --bump patch and hb apply';
+    + 'New runs start again after local midnight. To allow more today, raise limits.dayUsd or limits.dayTokens in the manifest, then run hb build --bump patch and hb apply';
 }
 
 const CAP = /exceeded cost cap of \$(\d+(?:\.\d+)?)/;
@@ -175,6 +175,16 @@ export function capStop(nodes) {
 }
 
 export const spendLine = (day, limits) => `spend today ${usd(day.usd)} of ${usd(limits.dayUsd)}, ${tokens(day.tokens)} of ${tokens(limits.dayTokens)} tokens, ${day.runs} runs`;
+
+// The `spend:` line of `hb run --preflight` (DH-786): the AI steps (from renderedSteps) with no dollar cap inside the step,
+// each named once without its -r<n> round suffix and its -fresh twin mark (as workflowSteps maps a node to its source step),
+// or null when every step is capped. The wording is fixed. There is no dollar figure for the worst case: only
+// max_iterations bounds a loop's tries, not their cost.
+export function spendGapLine(steps, limits) {
+  const names = new Set(steps.filter((s) => !s.capped).map((s) => `${s.node.replace(/-r\d+$/, '').replace(/-fresh$/, '')} (${s.loop ? 'loop on ' : ''}${s.provider})`));
+  if (!names.size) return null;
+  return `spend: no dollar cap inside step ${[...names].join(', ')}; hb reads a step's spend only when it ends, so one such step can take a run past its limits of ${usd(limits.runUsd)} and ${tokens(limits.runTokens)} tokens by its whole cost (USD limits count provider-reported cost; Codex reports tokens only; Pi reports cost from its price list, or $0 without prices); worst case: no ceiling`;
+}
 
 // DH-741: what the next build run does with a task branch that already holds commits, as the implement step and the
 // workflow order really run: implement first (it continues from the commits and adds only what the criteria still lack),

@@ -1,0 +1,449 @@
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { processIdentity, identityGone } from '../components/workflows/.shared/heavy-checks.mjs';
+import { whenReady } from '../components/workflows/.shared/process-tree.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { validate, loadManifest } from '../src/manifest.mjs';
+import { buildRelease } from '../src/build.mjs';
+import { keptSetup } from '../src/integrate.mjs';
+import { sha256 } from '../src/util.mjs';
+import { TEST_TMP } from './temp-root.mjs';
+import { guideText } from './guide-text.mjs';
+
+const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const gate = path.join(root, 'components/workflows/.shared/gate.mjs');
+const json = (p, x) => fs.writeFileSync(p, JSON.stringify(x));
+
+test('setup validation, inheritance and release digest', async (t) => {
+  const m = { name: 'p', version: '1.0.0', components: {} };
+  for (const checkSetup of [[], [''], [1], 'node x', {}, null]) assert.throws(() => validate({ ...m, checkSetup }), /checkSetup/);
+  assert.doesNotThrow(() => validate({ ...m, checkSetup: ['node', 'setup.mjs'] }));
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-setup-build-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const component = (name, kind) => ({ kind, source: { type: 'local', path: path.join(root, 'components', name) } });
+  const base = { ...m, agents: ['codex'], archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: [] }, components: { core: component('core', 'plugin'), policy: component('policy', 'policy'), workflows: { ...component('workflows', 'workflows'), include: ['.shared', 'harness-selftest'] } }, checks: { test: 'node -e 0' } };
+  json(path.join(dir, 'harness.json'), base);
+  const a = await buildRelease(dir, { outDir: path.join(dir, 'a') });
+  assert.equal(fs.existsSync(path.join(a.dir, 'archon/harness/.shared/check-setup.json')), false);
+  json(path.join(dir, 'harness.json'), { ...base, checkSetup: ['node', 'scripts/setup.mjs'] });
+  const b = await buildRelease(dir, { outDir: path.join(dir, 'b') });
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(b.dir, 'archon/harness/.shared/check-setup.json'))), ['node', 'scripts/setup.mjs']);
+  assert.notEqual(fs.readFileSync(path.join(a.dir, 'archon/harness/harness-selftest/harness-selftest.yaml'), 'utf8'), fs.readFileSync(path.join(b.dir, 'archon/harness/harness-selftest/harness-selftest.yaml'), 'utf8'));
+  const child = path.join(dir, 'child'); fs.mkdirSync(child);
+  json(path.join(child, 'harness.json'), { extends: '..', checkSetup: ['node', 'other'] });
+  assert.deepEqual(loadManifest(child).checkSetup, ['node', 'other']);
+});
+
+test('setup runs before checks, baseline setup and reuse; failures stop checks', (t) => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-setup-gate-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const repo = path.join(dir, 'repo'), out = path.join(dir, 'out'), shared = path.join(repo, '.archon/workflows/harness/.shared');
+  fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
+  const run = (cmd, args) => spawnSync(cmd, args, { cwd: repo, encoding: 'utf8', windowsHide: true });
+  const git = (...args) => { const r = run('git', args); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  git('init', '-q'); fs.writeFileSync(path.join(repo, '.git/info/exclude'), '.archon/\nmarker\n');
+  fs.writeFileSync(path.join(repo, 'setup.cjs'), `const fs=require('fs');fs.writeFileSync('marker','ok');fs.appendFileSync(${JSON.stringify(path.join(dir, 'order'))},'s')`);
+  // At the head, once the fail file exists, the check fails with the test `t`; a single run (`node check.cjs t`) has its own argument.
+  fs.writeFileSync(path.join(repo, 'check.cjs'), `const fs=require('fs');if(fs.readFileSync('marker','utf8')!=='ok')process.exit(1);fs.appendFileSync(${JSON.stringify(path.join(dir, 'order'))},process.argv[2]?'t':'c');const failing=process.cwd()===${JSON.stringify(repo)} && fs.existsSync(${JSON.stringify(path.join(dir, 'fail'))});if(process.env.HB_TEST_RESULTS)fs.writeFileSync(process.env.HB_TEST_RESULTS,JSON.stringify(failing?[{id:'t',status:'failed'}]:[{id:process.argv[2]||'t',status:'passed'}]));if(failing)process.exit(1)`);
+  git('add', 'setup.cjs', 'check.cjs'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base');
+  json(path.join(out, 'provenance.json'), { claimBaseline: git('rev-parse', 'HEAD') });
+  json(path.join(shared, 'identity.json'), { release: 'r' }); json(path.join(shared, 'checks.json'), { test: 'node check.cjs' });
+  json(path.join(shared, 'check-setup.json'), ['node', 'setup.cjs']);
+  const check = (o, ...args) => run(process.execPath, [gate, 'checks', o, ...args]);
+  assert.equal(check(out, 'verify').status, 0); assert.equal(fs.readFileSync(path.join(dir, 'order'), 'utf8'), 'sc');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(out, 'check-setup.json'))).exitCode, 0);
+  assert.equal(check(out, 'verify', '--reuse').status, 0); assert.equal(fs.readFileSync(path.join(dir, 'order'), 'utf8'), 'sc');
+  fs.unlinkSync(path.join(repo, 'marker'));
+  json(path.join(shared, 'check-tiers.json'), { quick: { q: 'node check.cjs' }, full: { f: 'node check.cjs' }, singleTest: ['node', 'check.cjs', '{test}'], baselineSetup: ['node', '-e', `require('fs').appendFileSync(${JSON.stringify(path.join(dir, 'order'))},'b')`] });
+  const seen = () => fs.readFileSync(path.join(dir, 'order'), 'utf8');
+  assert.equal(check(out, 'implement').status, 0); assert.equal(seen(), 'scsc');
+  assert.equal(check(out, 'verify').status, 0); assert.equal(seen(), 'scscsc');
+  assert.equal(check(out, 'verify', '--reuse').status, 0); assert.equal(seen(), 'scscsc');
+  assert.equal(fs.existsSync(path.join(out, 'baseline')), false);
+  fs.writeFileSync(path.join(dir, 'fail'), '');
+  // The failed full check ('c' at the head) runs its failing test alone at the baseline after both setups ('sb' then 't'), then at the head ('t').
+  assert.equal(check(out, 'verify').status, 1); assert.equal(seen(), 'scscscscsbtt');
+  let baseline = JSON.parse(fs.readFileSync(path.join(out, 'baseline/results.json'))); assert.equal(baseline.checkSetup.exitCode, 0); assert.ok(fs.existsSync(baseline.checkSetup.log));
+  assert.deepEqual(baseline.identities.map((x) => [x.id, x.status]), [['t', 'passed']]);
+  // A failed full check reuses complete baseline evidence, but missing setup logs force a refresh.
+  assert.equal(check(out, 'verify').status, 1); assert.equal(seen(), 'scscscscsbttsct');
+  fs.unlinkSync(baseline.checkSetup.log); assert.equal(check(out, 'verify').status, 1); assert.equal(seen(), 'scscscscsbttsctscsbtt');
+  baseline = JSON.parse(fs.readFileSync(path.join(out, 'baseline/results.json'))); fs.unlinkSync(baseline.setup.log);
+  assert.equal(check(out, 'verify').status, 1); assert.equal(seen(), 'scscscscsbttsctscsbttscsbtt');
+  json(path.join(shared, 'check-setup.json'), ['node', '-e', `if(process.cwd()!==${JSON.stringify(repo)})process.exit(4);require('fs').writeFileSync('marker','ok')`]);
+  baseline = JSON.parse(fs.readFileSync(path.join(out, 'baseline/results.json'))); fs.unlinkSync(baseline.checkSetup.log);
+  assert.equal(check(out, 'verify').status, 1);
+  baseline = JSON.parse(fs.readFileSync(path.join(out, 'baseline/results.json'))); assert.match(baseline.reason, /check setup failed/); assert.equal(baseline.identities.length, 0);
+  json(path.join(shared, 'check-setup.json'), ['node', '-e', 'process.stderr.write("broken");process.exit(3)']);
+  let r = check(out, 'verify'); assert.equal(r.status, 1); assert.match(r.stdout, /FAIL setup.*\nbroken/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(out, 'baseline/results.json'))), baseline);
+  fs.unlinkSync(path.join(shared, 'check-tiers.json')); json(path.join(shared, 'check-limit.json'), { seconds: 0.2 });
+  json(path.join(shared, 'check-setup.json'), ['node', '-e', 'setInterval(()=>{},1000)']);
+  r = check(out, 'verify'); assert.equal(r.status, 1); assert.match(r.stdout, /FAIL setup/); assert.equal(JSON.parse(fs.readFileSync(path.join(out, 'check-setup.json'))).timedOut, true);
+  json(path.join(shared, 'check-setup.json'), ['node', '-e', 'process.exit(3)']);
+  const post = path.join(out, 'post-fix/1'); fs.mkdirSync(post, { recursive: true }); r = check(post, 'post-fix'); assert.equal(r.status, 1); assert.match(r.stdout, /FAIL setup/); assert.ok(fs.existsSync(path.join(post, 'check-setup.log')));
+});
+
+
+const sourceText = (file) => fs.readFileSync(path.join(root, file), 'utf8').replace(/\r\n/g, '\n');
+
+const SETUP_SENTENCE = 'If .archon/workflows/harness/.shared/check-setup.json exists, run its argv command once before your closest checks.';
+const SETUP_EVIDENCE = {
+  implement: ['Failure evidence: setup evidence is in `$ARTIFACTS_DIR/check-setup.json` and `$ARTIFACTS_DIR/check-setup.log`.'],
+  fix: [
+    "The verify step's setup evidence is in $ARTIFACTS_DIR/check-setup.json and $ARTIFACTS_DIR/check-setup.log.",
+    'Setup evidence for post-fix is in $ARTIFACTS_DIR/post-fix/<round>/check-setup.json and $ARTIFACTS_DIR/post-fix/<round>/check-setup.log.',
+  ],
+};
+
+// Read the literal prompt belonging to this node, including implement's loop prompt.
+function promptOf(yaml, id) {
+  const lines = yaml.split(/\r?\n/), node = new RegExp('^\\s*- id: ' + id + '(?:\\s|$)');
+  const start = lines.findIndex((line) => node.test(line));
+  assert.ok(start >= 0, id + ' node exists');
+  const indent = (line) => line.match(/^ */)[0].length;
+  const own = indent(lines[start]);
+  const end = lines.findIndex((line, i) => i > start && /^\s*- id:/.test(line) && indent(line) <= own);
+  const block = lines.slice(start, end < 0 ? undefined : end);
+  const at = block.findIndex((line) => /^\s*prompt:\s*\|\s*$/.test(line));
+  assert.ok(at >= 0, id + ' prompt exists');
+  const body = [];
+  for (const line of block.slice(at + 1)) {
+    if (line.trim() && indent(line) <= indent(block[at])) break;
+    body.push(line);
+  }
+  return body.join('\n');
+}
+function assertPromptSetup(yaml, id) {
+  const prompt = promptOf(yaml, id);
+  for (const sentence of [SETUP_SENTENCE, ...SETUP_EVIDENCE[id]]) {
+    assert.equal(prompt.split(sentence).length - 1, 1, id + ': ' + sentence);
+  }
+}
+
+test('implement and fix prompts each describe their own setup and evidence', () => {
+  const yaml = sourceText('components/workflows/harness-task/harness-task.yaml');
+  for (const id of ['implement', 'fix']) assertPromptSetup(yaml, id);
+});
+
+test('setup instruction checks reject moving either instruction into the other prompt', () => {
+  const yaml = sourceText('components/workflows/harness-task/harness-task.yaml');
+  for (const id of ['implement', 'fix']) {
+    const offset = id === 'fix' ? yaml.indexOf('        - id: fix\n') : 0;
+    let moved = yaml.slice(0, offset) + yaml.slice(offset).replace(SETUP_SENTENCE, '');
+    const anchor = id === 'implement' ? "The verify step's setup evidence is in" : 'Failure evidence: setup evidence is in';
+    const padding = id === 'implement' ? '            ' : '        ';
+    moved = moved.replace(anchor, SETUP_SENTENCE + '\n\n' + padding + anchor);
+    assert.equal(moved.split(SETUP_SENTENCE).length - 1, 2, 'whole-YAML count still passes');
+    assert.throws(() => assertPromptSetup(moved, id), new RegExp(id));
+  }
+});
+
+test('task and selftest artifact descriptions keep their own setup artifacts and nodes', () => {
+  const page = sourceText('docs/workflows.md');
+  const artifacts = (name) => page.split('## `' + name + '`:')[1].split('\n## ')[0]
+    .split('### Artifacts and hb ui\n')[1].split('\n### ')[0];
+  const task = artifacts('harness-task'), selftest = artifacts('harness-selftest');
+  for (const body of [task, selftest]) {
+    assert.equal(body.split("In the run's artifacts folder:").length - 1, 1);
+    assert.ok(body.includes('check-setup.json') && body.includes('check-setup.log'));
+  }
+  assert.doesNotMatch(task, /required-check/);
+  assert.match(task, /post-fix\/<round>/);
+  assert.doesNotMatch(selftest, /\bimplement\b|\bverify\b|post-fix|baseline\//);
+  assert.match(selftest, /required-check/);
+});
+
+test('setup guide distinguishes dirty checks evidence from later clean-tree gates', () => {
+  const guide = guideText().replace(/\r\n/g, '\n');
+  const note = guide.split('\n').find((line) => line.startsWith('This assumes the worktrees'));
+  assert.match(note, /checks key none/);
+  assert.match(note, /key: null/);
+  assert.match(note, /implement-complete/);
+  assert.match(note, /clean/);
+  assert.doesNotMatch(note, /the next check or/);
+});
+
+
+// Fresh-worktree project-check inventory; rows point at executable behavior coverage.
+test('DH-869 fresh-worktree setup context inventory remains complete', () => {
+  const inventory = [
+    ['task and post-fix checks', 'test/check-setup.test.mjs', 'setup runs before checks, baseline setup and reuse'],
+    ['implementation baseline', 'test/check-setup.test.mjs', 'missing setup logs force a refresh'],
+    ['groom and sibling reuse', 'test/groom-baseline.test.mjs', 'DH-869 groom setup precedes baseline setup'],
+    ['integration host and reuse', 'test/integrate-pins.test.mjs', 'DH-869 integration retains setup output'],
+    ['lane host and reuse', 'test/lane.test.mjs', 'DH-869 lane setup evidence controls'],
+    ['integration/lane to groom', 'test/groom-baseline.test.mjs', 'DH-869 integration and lane setup copies'],
+  ];
+  assert.equal(inventory.length, 6);
+  for (const [context, file, behavior] of inventory) assert.ok(fs.readFileSync(path.join(root, file), 'utf8').includes(behavior), context);
+});
+
+
+test('DH-869 supervised setup duration is diagnostic while outcome and intact proof remain mandatory', (t) => {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'hb-setup-duration-'));
+  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  const run = 'duration', candidate = 'a'.repeat(40), command = ['project-setup'];
+  const execution = { node: process.version, platform: process.platform, arch: process.arch, limitSeconds: 0.02 };
+  const output = '.harness/integration/host-checks/duration/' + 'f'.repeat(32) + '.log';
+  const log = path.join(project, output), bytes = Buffer.from('successful supervised setup\n');
+  fs.mkdirSync(path.dirname(log), { recursive: true }); fs.writeFileSync(log, bytes);
+  const setup = { command, candidate, execution, exitCode: 0, timedOut: false, cleanupConfirmed: true, durationMs: 38, output, outputSha256: sha256(bytes) };
+  const valid = proof => keptSetup(project, run, proof, { command, candidate, execution });
+  assert.equal(valid(setup), true, 'startup/I/O can put outer elapsed duration beyond the supervised command budget');
+  assert.equal(valid({ ...setup, durationMs: 38.5 }), true, 'finite diagnostic timings need not be rounded');
+  for (const change of [
+    { exitCode: 7 }, { timedOut: true }, { cleanupConfirmed: false },
+    { command: ['different'] }, { candidate: 'b'.repeat(40) }, { execution: { ...execution, limitSeconds: 1 } },
+    { durationMs: -1 }, { durationMs: NaN }, { durationMs: Infinity }, { outputSha256: 'wrong' },
+  ]) assert.equal(valid({ ...setup, ...change }), false, JSON.stringify(change));
+  fs.appendFileSync(log, 'altered'); assert.equal(valid(setup), false);
+  fs.rmSync(log); assert.equal(valid(setup), false);
+});
+
+
+test('DH-870 controlled checks, reuse and baseline records keep their literal bytes', (t) => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-record-bytes-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const repo = path.join(dir, 'repo'), out = path.join(dir, 'out'), shared = path.join(repo, '.archon/workflows/harness/.shared');
+  fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
+  const preload = path.join(dir, 'inputs.cjs'), uuid = '00000000-0000-4000-8000-000000000001';
+  fs.writeFileSync(preload, 'if(process.argv[1]===' + JSON.stringify(gate) + '&&process.argv[2]!=="check-supervisor"){Object.defineProperty(globalThis,"performance",{value:{now:()=>0}});require("node:os").loadavg=()=>[7,0,0];require("node:crypto").randomUUID=()=>"' + uuid + '";require("node:module").syncBuiltinESMExports();}');
+  const env = { ...process.env, HB_HEAVY_CHECKS: '0', NODE_OPTIONS: [process.env.NODE_OPTIONS, '--require=' + JSON.stringify(preload)].filter(Boolean).join(' ') };
+  const run = (cmd, args) => spawnSync(cmd, args, { cwd: repo, env, encoding: 'utf8', windowsHide: true });
+  const git = (...args) => { const r = run('git', args); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  git('init', '-q'); fs.writeFileSync(path.join(repo, '.git/info/exclude'), '.archon/\n');
+  const order = path.join(dir, 'order'), fail = path.join(dir, 'fail');
+  fs.writeFileSync(path.join(repo, 'setup.cjs'), 'require("fs").appendFileSync(' + JSON.stringify(order) + ',"s");process.stdout.write("setup\\n")');
+  fs.writeFileSync(path.join(repo, 'check.cjs'), 'const fs=require("fs");fs.appendFileSync(' + JSON.stringify(order) + ',"c");process.stdout.write("check\\n");const failing=process.cwd()===' + JSON.stringify(repo) + '&&fs.existsSync(' + JSON.stringify(fail) + ');if(process.env.HB_TEST_RESULTS)fs.writeFileSync(process.env.HB_TEST_RESULTS,failing?JSON.stringify([{id:"t",status:"failed"}]):"[]");if(failing)process.exit(1)');
+  fs.writeFileSync(path.join(repo, 'one.cjs'), 'process.stdout.write("one\\n");if(process.cwd()!==' + JSON.stringify(repo) + ')require("fs").writeFileSync(process.env.HB_TEST_RESULTS,JSON.stringify([{id:process.argv[2],status:"passed"}]))');
+  git('add', 'setup.cjs', 'check.cjs', 'one.cjs'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base');
+  const head = git('rev-parse', 'HEAD'), tree = git('rev-parse', 'HEAD^{tree}');
+  const setup = ['node', 'setup.cjs'], command = 'node check.cjs';
+  const tiers = { quick: { q: command }, full: { f: command }, singleTest: ['node', 'one.cjs', '{test}'], baselineSetup: ['node', '-e', 'process.stdout.write("baseline\\n")'] };
+  json(path.join(out, 'provenance.json'), { claimBaseline: head });
+  json(path.join(shared, 'identity.json'), { release: 'r' }); json(path.join(shared, 'check-tiers.json'), tiers);
+  json(path.join(shared, 'check-setup.json'), setup); json(path.join(shared, 'check-limit.json'), { seconds: 10 });
+  const check = (...args) => run(process.execPath, [gate, 'checks', out, ...args]);
+  const execution = { node: process.version, platform: process.platform, arch: process.arch, limitSeconds: 10 };
+  const key = sha256(JSON.stringify([tree, { tier: 'full', contract: tiers }, 'r'])).slice(0, 32);
+  const stem = sha256('f').slice(0, 16), log = path.join(out, 'check-f.log'), results = path.join(out, 'test-results-' + stem + '.json');
+  const expected = { name: 'f', command, exitCode: 0, log, head, tree, key, step: 'verify', reused: false, execution, durationMs: 0, loadAverage: 7, slowCheck: false, slowFiles: [], testConcurrency: null, testResults: results, testEvidenceAvailable: true };
+  const raw = file => fs.readFileSync(file, 'utf8');
+  assert.equal(check('verify').status, 0);
+  assert.equal(raw(path.join(out, 'checks.json')), JSON.stringify([expected], null, 2));
+  assert.equal(raw(path.join(out, 'check-setup.json')), JSON.stringify({ command: setup, exitCode: 0, timedOut: false, durationMs: 0, log: path.join(out, 'check-setup.log') }, null, 2));
+  assert.equal(raw(log), 'check\n'); assert.equal(raw(path.join(out, 'check-setup.log')), 'setup\n');
+  assert.equal(check('verify', '--reuse').status, 0);
+  assert.equal(raw(path.join(out, 'checks.json')), JSON.stringify([{ ...expected, reused: true }], null, 2));
+  assert.equal(raw(order), 'sc');
+  fs.writeFileSync(fail, '');
+  const failed = check('verify'); assert.equal(failed.status, 1, failed.stderr);
+  assert.equal(raw(path.join(out, 'checks.json')), JSON.stringify([{ ...expected, exitCode: 1, log: log + '.' + uuid }], null, 2));
+  assert.equal(raw(log), 'check\n'); assert.equal(raw(log + '.' + uuid), 'check\n');
+  const baseDir = path.join(out, 'baseline');
+  const baseline = {
+    key: sha256(JSON.stringify([head, tiers, 'r'])), baseline: head, complete: true,
+    identities: [{ check: 'f', id: 't', status: 'passed', exitCode: 0, timedOut: false, results: path.join(baseDir, '0.json'), log: path.join(baseDir, '0.log'), durationMs: 0, loadAverage: 7 }],
+    reason: null,
+    checkSetup: { command: setup, exitCode: 0, timedOut: false, log: path.join(baseDir, 'check-setup.log') },
+    setup: { exitCode: 0, timedOut: false, log: path.join(baseDir, 'setup.log') },
+    durationMs: 0,
+  };
+  assert.equal(raw(path.join(baseDir, 'results.json')), JSON.stringify(baseline, null, 2));
+  for (const [file, bytes] of [['0.log', 'one\n'], ['check-setup.log', 'setup\n'], ['setup.log', 'baseline\n'], ['0.json', '[{"id":"t","status":"passed"}]']]) assert.equal(raw(path.join(baseDir, file)), bytes);
+});
+
+// DH-872: replay the real two-command node bodies after their own interrupted check.
+const retryGate = process.env.HB_GATE ?? path.join(root, 'components/workflows/.shared/gate.mjs');
+const retryCaller = (node) => ({ WORKFLOW_ID: 'dh872-fixture', ARCHON_NODE_EXECUTION: JSON.stringify({ runId: 'dh872-fixture', path: node }) });
+function retryFixture(t) {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-post-fix-retry-'));
+  const repo = path.join(dir, 'repo'), out = path.join(repo, 'art'), shared = path.join(repo, '.archon/workflows/harness/.shared');
+  fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
+  const ready = path.join(dir, 'ready'), resume = path.join(dir, 'resume'), order = path.join(dir, 'order');
+  const run = (args, node, input = '') => spawnSync(process.execPath, [retryGate, ...args], { cwd: repo, env: { ...process.env, ...retryCaller(node) }, input, encoding: 'utf8', windowsHide: true });
+  const git = (...a) => { const r = spawnSync('git', a, { cwd: repo, encoding: 'utf8', windowsHide: true }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  git('init', '-q', '-b', 'main'); git('config', 'user.name', 't'); git('config', 'user.email', 't@t');
+  fs.writeFileSync(path.join(repo, '.git/info/exclude'), 'art/\n.archon/\n');
+  fs.writeFileSync(path.join(repo, 'f'), 'base\n');
+  fs.writeFileSync(path.join(repo, 'check.cjs'), "const fs=require('fs');const n=process.argv[2];fs.appendFileSync("+JSON.stringify(order)+",n+'\\n');console.log(n);if(n==='second'&&!fs.existsSync("+JSON.stringify(resume)+")){fs.writeFileSync("+JSON.stringify(ready)+",JSON.stringify({pid:process.pid,supervisor:process.ppid}));setInterval(()=>{},1000);}");
+  git('add', 'f', 'check.cjs'); git('commit', '-qm', 'base');
+  json(path.join(shared, 'checks.json'), { first: 'node check.cjs first', second: 'node check.cjs second' });
+  json(path.join(shared, 'identity.json'), { release: 'r1' });
+  const review = (n, blockers) => JSON.stringify({ policy: 'defects-only-v1', blockers, advice: [], coverage: [] });
+  const saved = review(1, [{ id: 'F1', text: 'fixture fix' }]);
+  assert.equal(run(['head', out, '1'], 'review-head-r1').status, 0);
+  assert.equal(run(['save-review', out, '1', 'defects-only-v1'], 'save-review-r1', saved).status, 0);
+  fs.appendFileSync(path.join(repo, 'f'), 'fix\n'); git('add', 'f'); git('commit', '-qm', 'fix');
+  const approve = review(2, []);
+  const nodeBody = (mode) => mode === 'deferred'
+    ? [['save-review', out, '2', 'defects-only-v1'], ['fix-route', out, '2']]
+    : [['fixed', out, '1'], ['post-fix', out, '1', '1']];
+  const caller = (mode) => mode === 'deferred' ? 'save-review-r2' : 'fix-check-r1';
+  const prepare = (mode) => {
+    if (mode === 'deferred') {
+      assert.equal(run(['fixed', out, '1'], 'fix-check-r1').status, 0);
+      assert.equal(run(['head', out, '2'], 'review-head-r2').status, 0);
+    }
+  };
+  const body = (mode, input = approve) => {
+    const results = [];
+    for (const args of nodeBody(mode)) {
+      const r = run(args, caller(mode), args[0] === 'save-review' ? input : '');
+      results.push(r); if (r.status !== 0) break;
+    }
+    return results.at(-1);
+  };
+  const post = path.join(out, 'post-fix/1');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return { dir, repo, out, shared, ready, resume, order, post, run, git, prepare, body, nodeBody, caller, approve };
+}
+async function interruptRetryFixture(t, r, mode) {
+  r.prepare(mode);
+  // The first command completes before the check runner, as it does in the workflow node.
+  const [first, second] = r.nodeBody(mode);
+  const saved = r.run(first, r.caller(mode), first[0] === 'save-review' ? r.approve : '');
+  assert.equal(saved.status, 0, saved.stderr);
+  const child = spawn(process.execPath, [retryGate, ...second], { cwd: r.repo, env: { ...process.env, ...retryCaller(r.caller(mode)) }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  const owner = processIdentity(child.pid);
+  t.after(() => { if (!identityGone(owner)) child.kill('SIGTERM'); });
+  let stderr = ''; child.stderr.on('data', (b) => { stderr += b; }); child.stdout.resume();
+  const exited = new Promise((resolve) => child.once('exit', (code) => resolve(code)));
+  await new Promise((resolve, reject) => {
+    const cancel = whenReady(r.ready, resolve);
+    child.once('error', (e) => { cancel(); reject(e); });
+    child.once('exit', () => { cancel(); reject(new Error('check exited before ready: '+stderr)); });
+  });
+  const info = JSON.parse(fs.readFileSync(r.ready, 'utf8'));
+  const check = processIdentity(info.pid), supervisor = processIdentity(info.supervisor);
+  assert.ok(owner.start !== null && check.start !== null && supervisor.start !== null);
+  assert.ok(!identityGone(owner)); child.kill('SIGTERM');
+  assert.equal(await exited, 143, stderr);
+  assert.ok(identityGone(owner) && identityGone(check) && identityGone(supervisor), 'only the owned fixture check tree ended');
+  assert.equal(r.git('status', '--porcelain'), '');
+  assert.equal(fs.existsSync(path.join(r.post, 'checks.json')), false);
+  fs.writeFileSync(r.resume, '');
+}
+for (const mode of ['deferred', 'last']) test('interrupted post-fix '+mode+' whole node reenters with fresh evidence and intact old bytes', { skip: process.platform !== 'linux', timeout: 120000 }, async (t) => {
+  const r = retryFixture(t);
+  await interruptRetryFixture(t, r, mode);
+  const reviewFile = path.join(r.out, 'reviews', mode === 'deferred' ? '02.json' : '01.json'), fixFile = path.join(r.out, 'fixes/01.json');
+  const review = fs.readFileSync(reviewFile), fix = fs.readFileSync(fixFile), oldLog = fs.readFileSync(path.join(r.post, 'check-first.log'));
+  assert.notEqual(r.run(['approved', r.out], 'approved').status, 0);
+  if (mode === 'last') {
+    fs.writeFileSync(fixFile, '{broken');
+    const bad = r.body(mode);
+    assert.notEqual(bad.status, 0, 'a malformed existing fix must refuse before the node can overwrite it');
+    assert.equal(fs.readFileSync(fixFile, 'utf8'), '{broken');
+    fs.writeFileSync(fixFile, fix);
+  }
+  const result = r.body(mode);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(fs.readFileSync(reviewFile), review); assert.deepEqual(fs.readFileSync(fixFile), fix);
+  const archives = fs.readdirSync(path.dirname(r.post)).filter(n => n.startsWith('1.interrupted-'));
+  const preservedLog = archives.length ? path.join(path.dirname(r.post), archives[0], 'check-first.log') : path.join(r.post, 'check-first.log');
+  assert.deepEqual(fs.readFileSync(preservedLog), oldLog);
+  const checks = JSON.parse(fs.readFileSync(path.join(r.post, 'checks.json')));
+  assert.equal(checks.length, 2); assert.ok(checks.every(x => x.exitCode === 0 && !x.reused));
+  assert.equal(fs.readFileSync(r.order, 'utf8'), 'first\nsecond\nfirst\nsecond\n');
+  if (mode === 'last') {
+    assert.equal(r.run(['head', r.out, '2'], 'review-head-r2').status, 0);
+    assert.equal(r.run(['save-review', r.out, '2', 'defects-only-v1'], 'save-review-r2', r.approve).status, 0);
+  }
+  assert.equal(r.run(['approved', r.out], 'approved').status, 0);
+});
+
+
+test('interrupted post-fix refuses unsafe replay without rewriting evidence or running checks', { skip: process.platform !== 'linux', timeout: 120000 }, async (t) => {
+  const r = retryFixture(t);
+  await interruptRetryFixture(t, r, 'deferred');
+  const attemptFile = path.join(r.post, 'attempt.json'), reviewFile = path.join(r.out, 'reviews/02.json');
+  assert.ok(fs.existsSync(attemptFile), 'an interrupted round retains its bound owner evidence');
+  const originalAttempt = fs.readFileSync(attemptFile), originalReview = fs.readFileSync(reviewFile);
+  const attempt = JSON.parse(originalAttempt), unchanged = fs.readFileSync(r.order, 'utf8');
+  const refuse = (label, run = () => r.body('deferred')) => {
+    const before = fs.readdirSync(r.post).map(name => [name, fs.readFileSync(path.join(r.post, name))]);
+    const review = fs.readFileSync(reviewFile), fix = fs.readFileSync(path.join(r.out, 'fixes/01.json'));
+    const result = run();
+    assert.notEqual(result.status, 0, label);
+    assert.equal(fs.readFileSync(r.order, 'utf8'), unchanged, label + ': no checks ran');
+    assert.deepEqual(fs.readFileSync(reviewFile), review, label + ': review retained');
+    assert.deepEqual(fs.readFileSync(path.join(r.out, 'fixes/01.json')), fix, label + ': fix retained');
+    assert.deepEqual(fs.readdirSync(r.post).map(name => [name, fs.readFileSync(path.join(r.post, name))]), before, label + ': prior evidence retained');
+  };
+  for (const [label, value] of [
+    ['malformed attempt', '{broken'],
+    ['conflicting round', JSON.stringify({ ...attempt, context: { ...attempt.context, n: 9 } })],
+    ['unknown owner', JSON.stringify({ ...attempt, owner: { ...attempt.owner, start: null } })],
+    ['invalid owner start', JSON.stringify({ ...attempt, owner: { ...attempt.owner, start: -1 } })],
+    ['live owner', JSON.stringify({ ...attempt, owner: processIdentity(process.pid) })],
+    ['live supervisor', JSON.stringify({ ...attempt, supervisor: processIdentity(process.pid) })],
+    ['unknown supervisor', JSON.stringify({ ...attempt, supervisor: { ...attempt.supervisor, start: null } })],
+  ]) {
+    fs.writeFileSync(attemptFile, value); refuse(label); fs.writeFileSync(attemptFile, originalAttempt);
+  }
+  fs.unlinkSync(attemptFile); refuse('missing owner evidence'); fs.writeFileSync(attemptFile, originalAttempt);
+  for (const content of ['{broken', '[]']) {
+    fs.writeFileSync(path.join(r.post, 'checks.json'), content); refuse('invalid check evidence'); fs.unlinkSync(path.join(r.post, 'checks.json'));
+  }
+  fs.writeFileSync(reviewFile, '{broken'); refuse('malformed saved review'); fs.writeFileSync(reviewFile, originalReview);
+  refuse('different review input', () => r.body('deferred', JSON.stringify({ policy: 'defects-only-v1', blockers: [{ id: 'new', text: 'different' }], advice: [], coverage: [] })));
+  refuse('wrong node', () => r.run(['save-review', r.out, '2', 'defects-only-v1'], 'fix-check-r1', r.approve));
+  const tracked = fs.readFileSync(path.join(r.repo, 'f'));
+  fs.appendFileSync(path.join(r.repo, 'f'), 'dirty\n'); refuse('dirty tree'); fs.writeFileSync(path.join(r.repo, 'f'), tracked);
+  const originalHead = r.git('rev-parse', 'HEAD');
+  fs.appendFileSync(path.join(r.repo, 'f'), 'new commit\n'); r.git('add', 'f'); r.git('commit', '-qm', 'new fixture head');
+  refuse('changed head'); r.git('checkout', '-q', '--detach', originalHead);
+  const changedContract = path.join(r.shared, 'checks.json'), oldContract = fs.readFileSync(changedContract);
+  json(changedContract, { changed: 'node check.cjs first' }); refuse('changed check contract'); fs.writeFileSync(changedContract, oldContract);
+  const result = r.body('deferred');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(r.run(['approved', r.out], 'approved').status, 0);
+});
+
+
+test('interrupted post-fix contender respects a failure completed before its lock admission', { skip: process.platform !== 'linux', timeout: 120000 }, async (t) => {
+  const r = retryFixture(t), fail = path.join(r.dir, 'fail'), paused = path.join(r.dir, 'paused');
+  fs.appendFileSync(path.join(r.repo, 'check.cjs'), "\nif(n==='second'&&fs.existsSync("+JSON.stringify(fail)+"))process.exit(9);\n");
+  r.git('add', 'check.cjs'); r.git('commit', '-qm', 'fixture failure control');
+  await interruptRetryFixture(t, r, 'deferred');
+  assert.equal(r.run(['save-review', r.out, '2', 'defects-only-v1'], 'save-review-r2', r.approve).status, 0);
+  // Pause B after validating old interrupted O, immediately before its lockOwner read.
+  const preload = path.join(r.dir, 'pause.mjs');
+  fs.writeFileSync(preload, [
+    "import fs from 'node:fs';",
+    "const read=fs.readFileSync, lock="+JSON.stringify(r.post+'.lock/owner.json')+";",
+    "let once=false;",
+    "fs.readFileSync=function(file,...args){if(String(file)===lock&&!once){once=true;fs.writeFileSync("+JSON.stringify(paused)+",'ready');fs.readSync(0,Buffer.alloc(1),0,1,null);}return read.call(this,file,...args);};",
+  ].join('\n'));
+  const child = spawn(process.execPath, ['--import', preload, retryGate, 'fix-route', r.out, '2'], { cwd: r.repo, env: { ...process.env, ...retryCaller('save-review-r2') }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+  const owner = processIdentity(child.pid);
+  t.after(() => { if (!identityGone(owner)) child.kill('SIGTERM'); });
+  let stderr = ''; child.stderr.on('data', b => { stderr += b; }); child.stdout.resume();
+  const exited = new Promise(resolve => child.once('exit', code => resolve(code)));
+  await new Promise((resolve, reject) => {
+    const cancel = whenReady(paused, resolve);
+    child.once('error', e => { cancel(); reject(e); });
+    child.once('exit', () => { cancel(); reject(new Error('contender ended before pause: '+stderr)); });
+  });
+  fs.writeFileSync(fail, '');
+  const a = r.body('deferred');
+  assert.equal(a.status, 0, a.stderr); assert.equal(a.stdout, 'fix\n');
+  const checks = path.join(r.post, 'checks.json'), attempt = path.join(r.post, 'attempt.json');
+  const failure = fs.readFileSync(checks), completed = fs.readFileSync(attempt);
+  assert.deepEqual(JSON.parse(failure).map(x => x.exitCode), [0, 9]);
+  assert.equal(JSON.parse(completed).state, 'complete');
+  const order = fs.readFileSync(r.order), archives = fs.readdirSync(path.dirname(r.post)).filter(n => n.startsWith('1.interrupted-'));
+  fs.unlinkSync(fail); child.stdin.end('continue');
+  assert.notEqual(await exited, 0, 'a stale contender must refuse instead of replacing complete failure with a pass');
+  assert.deepEqual(fs.readFileSync(checks), failure); assert.deepEqual(fs.readFileSync(attempt), completed);
+  assert.deepEqual(fs.readFileSync(r.order), order, 'no extra check ran after the completed failure');
+  assert.deepEqual(fs.readdirSync(path.dirname(r.post)).filter(n => n.startsWith('1.interrupted-')), archives, 'the complete failed attempt was not archived');
+  assert.notEqual(r.run(['approved', r.out], 'approved').status, 0);
+  const next = r.body('deferred');
+  assert.equal(next.status, 0, next.stderr); assert.equal(next.stdout, 'fix\n', 'the complete failure keeps the normal fix route');
+});

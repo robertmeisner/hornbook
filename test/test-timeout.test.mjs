@@ -10,7 +10,7 @@ import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
 import { suiteArgs } from './run-suite.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const LIMIT = '--test-timeout=2400000';
+const LIMIT = '--test-timeout=1800000';
 // The hung fixture's run ends in about a second; a run still going at this point is ended, with every process it started.
 const RUN_MS = 60000;
 // A child's own run count and test options must not leak into the fixture's run.

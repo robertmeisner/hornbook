@@ -39,6 +39,7 @@ function run(dir, ...args) {
   const env = { ...process.env, HB_TEST_TMP: path.join(dir, 'root') };
   delete env.NODE_TEST_CONTEXT;
   delete env.NODE_OPTIONS;
+  delete env.HB_TEST_RESULTS;
   const r = spawnSync(process.execPath, [WRAPPER, ...args], { cwd: dir, encoding: 'utf8', env, windowsHide: true });
   let ran = [];
   try { ran = fs.readFileSync(path.join(dir, 'ran.txt'), 'utf8').trim().split('\n').sort(); } catch {}
@@ -46,7 +47,7 @@ function run(dir, ...args) {
 }
 
 test('suiteArgs: named files take the place of the pattern', () => {
-  assert.deepEqual(suiteArgs({ cores: 20, active: 4, files: ['test/a.test.mjs', 'test/b.test.mjs'] }), ['--test', '--test-timeout=2400000', '--test-concurrency=5', 'test/a.test.mjs', 'test/b.test.mjs']);
+  assert.deepEqual(suiteArgs({ cores: 20, active: 4, files: ['test/a.test.mjs', 'test/b.test.mjs'] }), ['--test', '--test-timeout=1800000', '--test-concurrency=5', 'test/a.test.mjs', 'test/b.test.mjs']);
 });
 
 test('a run that names a file runs only that file; with no name it runs them all', () => {
@@ -108,4 +109,15 @@ test('passing quick scans print nothing of their own, and the whole suite follow
   assert.match(r.out, /^(?:ℹ|#) tests 2\s*$/m);
   // The scan ran before the suite and again inside it.
   assert.deepEqual(r.ran, [path.basename(SCANS[0]), path.basename(SCANS[0]), 'other.test.mjs']);
+});
+
+test('--quick runs the quick tier alone: with a file or another option it is refused and no test runs (DH-824)', () => {
+  const dir = fixture({ 'test/a.test.mjs': true });
+  for (const args of [['--quick', 'test/a.test.mjs'], ['test/a.test.mjs', '--quick'], ['--quick', '--watch']]) {
+    assert.match(argumentProblem(args), /^npm test did not run: --quick runs the quick tier alone and takes no other argument\./);
+    const r = run(dir, ...args);
+    assert.equal(r.status, 2, r.out);
+    assert.deepEqual(r.ran, []);
+  }
+  assert.equal(argumentProblem(['--quick']), null);
 });

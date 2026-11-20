@@ -9,12 +9,13 @@ import { lockProject } from '../src/build.mjs';
 import { checkShippedPins, loadManifest, validate } from '../src/manifest.mjs';
 import { resolveComponent } from '../src/resolve.mjs';
 import { upgrade } from '../src/upgrade.mjs';
-import { readJson, writeFile, writeJson } from '../src/util.mjs';
+import { readJson, storeDir, writeFile, writeJson } from '../src/util.mjs';
+import { guideText } from './guide-text.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const SHIPPED = path.join(repoRoot, 'profiles/default/harness.json');
 const SHIPPED_LOCK = path.join(repoRoot, 'harness.lock.json');
-const OUTSIDE = ['archon', 'rtk', 'ponytail', 'egm', 'ds', 'shunt'];
+const OUTSIDE = ['archon', 'rtk', 'ponytail', 'egm', 'shunt'];
 const originalFetch = globalThis.fetch;
 let tmp;
 let base;
@@ -136,7 +137,7 @@ const bytes = (dir) => ['harness.json', 'harness.lock.json'].map((f) => (fs.exis
 function builderCopy(name, edit = () => {}) {
   const dir = path.join(tmp, 'builders', name);
   // The built-in hb-guide skill reads these two documents from the builder root, so a build of the copy needs them.
-  for (const f of ['bin', 'src', 'profiles', 'components', 'model-sets', 'package.json', 'docs/agent-guide.md', 'docs/guide.md', 'docs/model-guidance.json']) {
+  for (const f of ['bin', 'src', 'profiles', 'components', 'model-sets', 'package.json', 'docs/agent-guide.md', 'docs/guide.md', 'docs/guide', 'docs/model-guidance.json', 'LICENSE']) {
     fs.cpSync(path.join(repoRoot, f), path.join(dir, f), { recursive: true });
   }
   const file = path.join(dir, 'profiles/default/harness.json');
@@ -179,11 +180,11 @@ test('checkShippedPins passes the shipped profile and refuses each unpinned shap
   const cases = [
     ['a range on a release', (c) => { c.archon.source.constraint = '0.13'; }, /profiles\/default\/harness\.json: archon: constraint "0\.13" is not one exact version; set source\.constraint to one exact version x\.y\.z$/],
     ['a range on a git source', (c) => { c.egm.source.constraint = '0'; }, /egm: constraint "0" is not one exact version/],
-    ['no pin on a git source', (c) => { delete c.ds.source.commit; }, /ds: has no pin; set source\.constraint to one exact version x\.y\.z, or source\.commit to a full commit id/],
+    ['no pin on a git source', (c) => { delete c.shunt.source.commit; }, /shunt: has no pin; set source\.constraint to one exact version x\.y\.z, or source\.commit to a full commit id/],
     ['no pin on a release', (c) => { delete c.rtk.source.constraint; }, /rtk: has no pin; set source\.constraint to one exact version x\.y\.z$/],
-    ['an upper-case commit', (c) => { c.ds.source.commit = 'D4F1EBE72E8314C3A0C6135BB82F623C650F7218'; }, /ds: commit "D4F1EBE72E8314C3A0C6135BB82F623C650F7218" is not 40 lowercase hex characters/],
-    ['a short commit', (c) => { c.ds.source.commit = 'd4f1ebe72e83'; }, /ds: commit "d4f1ebe72e83" is not 40 lowercase hex characters/],
-    ['a version and a commit on one source', (c) => { c.ds.source.constraint = '1.0.0'; }, /ds: constraint "1\.0\.0" and commit "d4f1ebe72e8314c3a0c6135bb82f623c650f7218" both pin this source/],
+    ['an upper-case commit', (c) => { c.shunt.source.commit = 'D4F1EBE72E8314C3A0C6135BB82F623C650F7218'; }, /shunt: commit "D4F1EBE72E8314C3A0C6135BB82F623C650F7218" is not 40 lowercase hex characters/],
+    ['a short commit', (c) => { c.shunt.source.commit = 'd4f1ebe72e83'; }, /shunt: commit "d4f1ebe72e83" is not 40 lowercase hex characters/],
+    ['a version and a commit on one source', (c) => { c.shunt.source.constraint = '1.0.0'; }, /shunt: constraint "1\.0\.0" and commit "aa252eb21df5bbf32b0beb45f84a2c03341ccad8" both pin this source/],
     ['a commit on a release source', (c) => { c.archon.source.commit = 'b8d01782fac602231a95685dabf42cc0edb0f1c1'; }, /archon: commit "b8d01782fac602231a95685dabf42cc0edb0f1c1" is for a git source/],
     ['a range on a disabled component', (c) => { c.shunt.source.constraint = '1'; delete c.shunt.source.commit; }, /shunt: constraint "1" is not one exact version/],
   ];
@@ -211,7 +212,7 @@ test('each shipped pin equals the release or commit locked in harness.lock.json'
   const lock = readJson(SHIPPED_LOCK).components;
   for (const id of OUTSIDE) assert.deepEqual(lock[id].source, profile[id].source, id);
   for (const id of ['archon', 'rtk', 'ponytail', 'egm']) assert.equal(lock[id].version, profile[id].source.constraint, id);
-  for (const id of ['ds', 'shunt']) {
+  for (const id of ['shunt']) {
     assert.equal(lock[id].commit, profile[id].source.commit, id);
     assert.equal(lock[id].version, profile[id].source.commit.slice(0, 12), id);
   }
@@ -382,9 +383,9 @@ test('a commit pin resolves to its commit, records 12 characters, and stays put 
 
 const refusals = [
   ['a range', (p) => { p.components.archon.source.constraint = '0.13'; }, /archon: constraint "0\.13" is not one exact version/],
-  ['a missing pin', (p) => { delete p.components.ds.source.commit; }, /ds: has no pin/],
-  ['a malformed commit', (p) => { p.components.ds.source.commit = 'D4F1EBE72E8314C3A0C6135BB82F623C650F7218'; }, /ds: commit "D4F1EBE72E8314C3A0C6135BB82F623C650F7218" is not 40 lowercase hex characters/],
-  ['a version and a commit', (p) => { p.components.ds.source.constraint = '1.0.0'; }, /ds: constraint "1\.0\.0" and commit .* both pin this source/],
+  ['a missing pin', (p) => { delete p.components.shunt.source.commit; }, /shunt: has no pin/],
+  ['a malformed commit', (p) => { p.components.shunt.source.commit = 'D4F1EBE72E8314C3A0C6135BB82F623C650F7218'; }, /shunt: commit "D4F1EBE72E8314C3A0C6135BB82F623C650F7218" is not 40 lowercase hex characters/],
+  ['a version and a commit', (p) => { p.components.shunt.source.constraint = '1.0.0'; }, /shunt: constraint "1\.0\.0" and commit .* both pin this source/],
   ['a commit on a release', (p) => { p.components.archon.source.commit = 'b8d01782fac602231a95685dabf42cc0edb0f1c1'; }, /archon: commit "b8d01782fac602231a95685dabf42cc0edb0f1c1" is for a git source/],
 ];
 
@@ -470,7 +471,7 @@ test('a commit pin keeps its commit under update, and an edit to another commit 
 
 test('the guide, the README and AGENTS.md describe exact pins, the upgrade order, and the task rule', () => {
   const doc = (f) => fs.readFileSync(path.join(repoRoot, f), 'utf8');
-  const guide = doc('docs/guide.md');
+  const guide = guideText();
   assert.match(guide, /^### Keeping the harness up to date$/m);
   assert.match(guide, /a full `commit`/);
   assert.match(guide, /40 lowercase hex characters/);
@@ -487,19 +488,22 @@ test('the guide, the README and AGENTS.md describe exact pins, the upgrade order
     assert.ok(found >= 0, `guide upgrade order is missing ${line}`);
     at += found + 1;
   }
-  const commands = ['hb build --bump patch', 'hb install .harness/build/<release> --no-activate', 'hb activate <release>', 'hb sync', 'hb doctor', 'hb validate .harness/build/<release>'];
+  const commands = ['node bin/hb.mjs build --bump patch', 'node bin/hb.mjs install .harness/build/<release> --no-activate', 'node bin/hb.mjs activate <release>', 'node bin/hb.mjs sync', 'node bin/hb.mjs doctor', 'node bin/hb.mjs validate .harness/build/<release>'];
   let pos = guide.indexOf('Upgrading one outside component on purpose');
+  assert.ok(pos >= 0, 'guide tool upgrade section is missing');
+  const end = guide.indexOf('\n4. **Run the project', pos);
+  assert.ok(end > pos, 'guide tool upgrade section has no end');
   for (const c of commands) {
     const found = guide.indexOf(c, pos);
-    assert.ok(found > pos, `guide tool order is missing ${c} after the previous step`);
+    assert.ok(found > pos && found < end, `guide tool order is missing ${c} after the previous step`);
     pos = found + 1;
   }
   assert.match(guide, /Why `hb sync` and not `hb tools`/);
   assert.match(guide, /DH-147/);
-  const readme = doc('README.md');
+  const readme = doc('docs/readme-reference.md');
   assert.match(readme, /"constraint":"5\.3\.3"/);
   assert.match(readme, /hb install \.harness\/build\/my-project-0\.2\.1 --no-activate/);
-  assert.match(readme, /docs\/guide\.md#keeping-the-harness-up-to-date/);
+  assert.match(readme, /guide\/updating\.md#keeping-the-harness-up-to-date/);
   assert.match(readme, /a moved release is refused/);
   assert.match(readme, /a range in your own `harness\.json` still moves within that range/);
   assert.match(readme, /checksum file on every refresh, even when its pin is unchanged/);
@@ -519,7 +523,7 @@ test('locked upgrade reuses a cached pin and refuses missing or changed pins and
   releaseSums('a'.repeat(64));
   await lockProject(dir);
   // The cached Archon answers an empty run list, as an activation beside an installed Archon asks it (DH-663).
-  const cached = path.join(process.env.HB_HOME, '.dev-harness/tools/archon/1.0.0/archon');
+  const cached = path.join(storeDir(), 'tools/archon/1.0.0/archon');
   writeFile(cached, '#!/bin/sh\necho \'{"runs":[],"total":0}\'\n');
   fs.chmodSync(cached, 0o755);
   const original = bytes(dir);

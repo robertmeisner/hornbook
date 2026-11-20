@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readJson } from './util.mjs';
+import { statePath, stateRel } from './names.mjs';
 
 export function calculateReport(content, records, { days = '7', end, now = new Date() } = {}) {
   end ??= now.toISOString().slice(0, 10);
@@ -14,7 +15,7 @@ export function calculateReport(content, records, { days = '7', end, now = new D
   for (const line of (content ?? '').split('\n').filter(Boolean)) {
     try { const x = JSON.parse(line); if (typeof x?.run === 'string' && x.verdict) latest.set(x.run, x); } catch { unreadableLines++; }
   }
-  const groups = new Map(), bindings = new Map(), cache = new Map();
+  const groups = new Map(), bindings = new Map(), cache = new Map(), byRelease = new Map();
   for (const entry of latest.values()) {
     const record = records.get(entry.run);
     if (!record || typeof record !== 'object' || Array.isArray(record)) { notReported++; continue; }
@@ -22,6 +23,17 @@ export function calculateReport(content, records, { days = '7', end, now = new D
     if (!day || day < first || day > end) continue;
     const workflow = typeof record.workflow === 'string' ? record.workflow : typeof entry.workflow === 'string' ? entry.workflow : '(unknown)'; const key = JSON.stringify([day, workflow]);
     const rows = groups.get(key) ?? []; rows.push({ record, verdict: entry.verdict }); groups.set(key, rows);
+    if (workflow === 'harness-task' || workflow === 'harness-selftest') {
+      const release = [entry.release, record.provenance?.release].find((r) => typeof r === 'string' && r) ?? UNRECORDED;
+      const row = byRelease.get(release) ?? { release, builds: 0, passed: 0, passedFirstTime: 0, paused: 0, blocked: 0, causes: { harness: 0, provider: 0, task: 0, unclassified: 0 }, selftest: { passed: 0, probeBlocks: 0, other: 0 } };
+      byRelease.set(release, row);
+      if (workflow === 'harness-selftest') row.selftest[selftestKind(record, entry.verdict)]++;
+      else {
+        row.builds++;
+        if (firstTime(workflow, { record, verdict: entry.verdict })) row.passedFirstTime++;
+        if (entry.verdict === 'passed') row.passed++; else if (entry.verdict === 'paused') row.paused++; else { row.blocked++; row.causes[blockCause(record)]++; }
+      }
+    }
     const seen = new Set();
     for (const [node, b] of Object.entries(record.bindings && typeof record.bindings === 'object' ? record.bindings : {})) {
       const k = JSON.stringify([day, workflow, node.replace(/-r\d+$/, ''), b?.provider ?? null, b?.requestedModel ?? null, b?.effort ?? null]); seen.add(k);
@@ -56,26 +68,58 @@ export function calculateReport(content, records, { days = '7', end, now = new D
   };
   const rows = [...groups].map(([key, entries]) => {
     const [day, workflow] = JSON.parse(key);
-    const rounds = (r) => {
-      const prefix = workflow === 'harness-task' ? 'review' : workflow === 'harness-groom' ? 'draft' : null;
-      if (!prefix) return null;
-      const ns = Object.entries(r.nodes && typeof r.nodes === 'object' ? r.nodes : {}).filter(([n, s]) => s === 'completed' && new RegExp(`^${prefix}-r\\d+$`).test(n)).map(([n]) => Number(n.match(/\d+$/)[0]));
-      return ns.length ? Math.max(...ns) : null;
-    };
     const vals = (f, med = false) => metric(entries.map(({ record }) => f(record)), med);
-    return { day, workflow, runs: entries.length, passed: entries.filter(e => e.verdict === 'passed').length, passedFirstTime: entries.filter(e => e.verdict === 'passed' && (!['harness-task', 'harness-groom'].includes(workflow) || rounds(e.record) === 1)).length,
-      wallMs: vals(r => Date.parse(r.completedAt) - Date.parse(r.startedAt), true), rounds: vals(rounds, true), usd: vals(r => r.costUsd), input: vals(r => r.tokens?.run?.input), cached: vals(r => r.tokens?.run?.cacheRead), nonCached: vals(r => { const t = r.tokens?.run; return Number.isInteger(t?.input) && Number.isInteger(t?.cacheRead) && t.cacheRead >= 0 && t.input >= t.cacheRead ? t.input - t.cacheRead : null; }), output: vals(r => r.tokens?.run?.output) };
+    return { day, workflow, runs: entries.length, passed: entries.filter(e => e.verdict === 'passed').length, passedFirstTime: entries.filter(e => firstTime(workflow, e)).length,
+      wallMs: vals(r => Date.parse(r.completedAt) - Date.parse(r.startedAt), true), rounds: vals(r => rounds(workflow, r), true), usd: vals(r => r.costUsd), input: vals(r => r.tokens?.run?.input), cached: vals(r => r.tokens?.run?.cacheRead), nonCached: vals(r => { const t = r.tokens?.run; return Number.isInteger(t?.input) && Number.isInteger(t?.cacheRead) && t.cacheRead >= 0 && t.input >= t.cacheRead ? t.input - t.cacheRead : null; }), output: vals(r => r.tokens?.run?.output) };
   }).sort((a, b) => a.day.localeCompare(b.day) || a.workflow.localeCompare(b.workflow));
   const steps = [...bindings].map(([k, runs]) => { const [day, workflow, step, provider, model, effort] = JSON.parse(k); return { day, workflow, step, provider, model, effort, runs }; }).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
   const caching = [...cache.values()].map((c) => ({ ...c, share: c.input ? Number((c.cacheRead / c.input).toFixed(4)) : null }))
     .sort((a, b) => a.workflow.localeCompare(b.workflow) || (b.step === ALL_STEPS) - (a.step === ALL_STEPS) || a.step.localeCompare(b.step, 'en', { numeric: true }));
-  return { first, last: end, missing: content === null, notReported, unreadableLines, rows, steps, caching };
+  const releases = [...byRelease.values()].sort((a, b) => (a.release === UNRECORDED) - (b.release === UNRECORDED) || a.release.localeCompare(b.release, 'en', { numeric: true }));
+  return { first, last: end, missing: content === null, notReported, unreadableLines, rows, steps, caching, releases };
 }
 
 const ALL_STEPS = '(all steps)';
+const UNRECORDED = '(unrecorded)';
+
+// The completed review (task) or draft (groom) round a run reached; null for other workflows or when none completed.
+function rounds(workflow, record) {
+  const prefix = workflow === 'harness-task' ? 'review' : workflow === 'harness-groom' ? 'draft' : null;
+  if (!prefix) return null;
+  const ns = Object.entries(record.nodes && typeof record.nodes === 'object' ? record.nodes : {}).filter(([n, s]) => s === 'completed' && new RegExp(`^${prefix}-r\\d+$`).test(n)).map(([n]) => Number(n.match(/\d+$/)[0]));
+  return ns.length ? Math.max(...ns) : null;
+}
+
+// A passed run; a task or groom run is first time only with one completed round. Shared by the day rows and the release rows.
+const firstTime = (workflow, { record, verdict }) => verdict === 'passed' && (!['harness-task', 'harness-groom'].includes(workflow) || rounds(workflow, record) === 1);
+
+// The problem lines of a record, empty when the record has none.
+const problemsOf = (record) => (Array.isArray(record?.problems) ? record.problems : []).filter((p) => typeof p === 'string');
+const objectOf = (value) => (value && typeof value === 'object' ? value : {});
+const PROVIDER_WORDINGS = ['failed: provider reported ', "failed: the provider's configuration must be fixed", "failed: the provider's usage or credit limit"];
+
+// Why a blocked build was blocked: harness, provider, task or unclassified. The first matching rule wins. A record made before
+// `nodeErrors` existed cannot show a provider failure, so it is classified by the later rules only.
+export function blockCause(record) {
+  if (Object.values(objectOf(record?.nodeErrors)).some((e) => typeof e === 'string' && PROVIDER_WORDINGS.some((w) => e.includes(w)))) return 'provider';
+  const problems = problemsOf(record);
+  if (problems.some((p) => /^(?:gate provenance is|checks mismatch:|surface changed in run:)/.test(p) || (p.startsWith('worktree ') && p.includes(' is gone')))) return 'harness';
+  if ((Array.isArray(record?.failedChecks) && record.failedChecks.length) || record?.stopped || problems.some((p) => p.startsWith('implement did not finish'))
+    || Object.entries(objectOf(record?.nodes)).some(([n, s]) => s === 'failed' && /^(?:implement|implement-result|review-cycle|review-r\d+)$/.test(n))) return 'task';
+  return 'unclassified';
+}
+
+// A selftest run is passed, a probe block (blocked as designed: its probe gate failed and nothing else did) or other.
+function selftestKind(record, verdict) {
+  if (verdict === 'passed') return 'passed';
+  const gates = objectOf(record?.gates);
+  const probe = verdict !== 'paused' && gates.provenance === 'completed' && (gates['required-check'] === 'failed' || gates['verdict-gate'] === 'failed')
+    && problemsOf(record).every((p) => /^gate \S+ is (?:failed|skipped)$/.test(p));
+  return probe ? 'probeBlocks' : 'other';
+}
 
 export function report(project, options = {}) {
-  const file = path.join(project, '.harness/runs.jsonl');
+  const file = statePath(project, 'runs.jsonl');
   let content;
   try { content = fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; content = null; }
   const latest = new Map();
@@ -86,12 +130,12 @@ export function report(project, options = {}) {
   for (const entry of latest.values()) {
     try { records.set(entry.run, typeof entry.artifacts === 'string' ? readJson(path.resolve(project, entry.artifacts, 'run-record.json'), null) : null); } catch { records.set(entry.run, null); }
   }
-  return calculateReport(content, records, options);
+  return { ...calculateReport(content, records, options), file: stateRel(project, 'runs.jsonl') };
 }
 
 export function formatReport(r) {
   const cell = (v, runs) => v.value === null ? '–' : `${v.value}${v.count < runs ? ` (${v.count} of ${runs} runs)` : ''}`;
-  const lines = [`Runs ${r.first} to ${r.last} UTC; ${r.notReported} not reported; ${r.unreadableLines} unreadable lines${r.missing ? '; .harness/runs.jsonl missing' : ''}`, 'Day | Workflow | Runs | Passed | Passed first time | Median wall ms | Median rounds | USD | Input (all) | Cached | Non-cached | Output'];
+  const lines = [`Runs ${r.first} to ${r.last} UTC; ${r.notReported} not reported; ${r.unreadableLines} unreadable lines${r.missing ? `; ${r.file ?? 'runs.jsonl'} missing` : ''}`, 'Day | Workflow | Runs | Passed | Passed first time | Median wall ms | Median rounds | USD | Input (all) | Cached | Non-cached | Output'];
   for (const x of r.rows) lines.push([x.day, x.workflow, x.runs, x.passed, x.passedFirstTime, ...['wallMs', 'rounds', 'usd', 'input', 'cached', 'nonCached', 'output'].map(k => cell(x[k], x.runs))].join(' | '));
   lines.push('', 'Day | Workflow | Step | Provider | Requested model | Effort | Runs');
   for (const x of r.steps) lines.push([x.day, x.workflow, x.step, x.provider ?? '–', x.model ?? '–', x.effort ?? '–', x.runs].join(' | '));
@@ -100,5 +144,9 @@ export function formatReport(r) {
     const write = x.writeReported ? `${x.cacheWrite}${x.writeReported < x.steps ? ` (${x.writeReported} of ${x.steps} steps)` : ''}` : '–';
     lines.push([x.workflow, x.step, x.runs, x.steps ? x.input : '–', x.steps ? x.cacheRead : '–', write, x.share === null ? '–' : `${(x.share * 100).toFixed(1)}%`, x.unknown].join(' | '));
   }
+  lines.push('', 'Release | Builds | Passed | Passed first time | Paused | Blocked | Harness | Provider | Task | Unclassified');
+  for (const x of r.releases.filter((x) => x.builds)) lines.push([x.release, x.builds, x.passed, x.passedFirstTime, x.paused, x.blocked, ...['harness', 'provider', 'task', 'unclassified'].map(k => x.causes[k])].join(' | '));
+  lines.push('', 'Release | Passed | Probe blocks | Other');
+  for (const x of r.releases.filter((x) => x.selftest.passed + x.selftest.probeBlocks + x.selftest.other)) lines.push([x.release, x.selftest.passed, x.selftest.probeBlocks, x.selftest.other].join(' | '));
   return lines.join('\n');
 }

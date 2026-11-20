@@ -1,8 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { MANIFEST, readProjectManifest, writeProjectManifest } from './manifest.mjs';
+import { agentAuth } from './doctor.mjs';
+import { assertStoreSeparate, manifestName, manifestPath, statePath } from './names.mjs';
+import { readProjectManifest, writeProjectManifest } from './manifest.mjs';
 import { readActive, releasePath, workflowSkillRoute } from './project.mjs';
-import { exists, git, readJson, run, storeDir, writeJson, sha256 } from './util.mjs';
+import { builderTools, assertPlatform, hostPlatform, supportedPlatforms } from './tools.mjs';
+import { exists, git, readJson, run, storeDir, userHome, writeJson, sha256 } from './util.mjs';
 
 const MANAGER_COMMANDS = { npm: 'npm run', pnpm: 'pnpm', yarn: 'yarn', bun: 'bun run' };
 const LOCKFILE_MANAGERS = [
@@ -37,20 +40,36 @@ function detectChecks(dir) {
   return { checks, packageManager };
 }
 
-function noteFor({ checks, packageManager }) {
+function noteFor({ checks, packageManager }, manifest) {
   if (!Object.keys(checks).length) return null;
   return packageManager
-    ? `checks were derived with ${packageManager}; review them in harness.json before hb apply`
-    : 'checks were derived; review them in harness.json before hb apply';
+    ? `checks were derived with ${packageManager}; review them in ${manifest} before hb apply`
+    : `checks were derived; review them in ${manifest} before hb apply`;
 }
 
+// The one folder hb init --local-remote makes for a project; hb uninstall --all (DH-886) deletes an origin only when it is exactly this.
+export const localRemotePath = (dir) => path.join(storeDir(), 'remotes', `${path.basename(dir)}-${sha256(path.resolve(dir)).slice(0, 8)}.git`);
+
 function addLocalRemote(dir) {
+  // Refuse before any folder is made, with the sentence hb apply uses.
+  const workTree = git(dir, 'rev-parse', '--is-inside-work-tree');
+  if (!workTree.ok || workTree.stdout.trim() !== 'true') throw new Error('not a git work tree; run git init, then hb init --local-remote');
+  // A new folder inside another repository would give that repository a private remote; git init makes this folder its own.
+  const top = git(dir, 'rev-parse', '--show-toplevel').stdout.trim();
+  if (fs.realpathSync(top) !== fs.realpathSync(dir)) throw new Error(`${dir} is inside the git work tree ${top}, not its root; run git init in ${dir} to make it its own repository, then hb init --local-remote (no remote was added to ${top})`);
   if (git(dir, 'remote', 'get-url', 'origin').ok) return null;
-  const bare = path.join(storeDir(), 'remotes', `${path.basename(dir)}-${sha256(path.resolve(dir)).slice(0, 8)}.git`);
+  const bare = localRemotePath(dir);
   const branch = git(dir, 'branch', '--show-current').stdout.trim();
-  if (!exists(bare)) {
-    fs.mkdirSync(bare, { recursive: true });
-    run('git', ['init', '-q', '--bare', '-b', branch, bare]);
+  // A folder without a valid bare repository counts as absent, so a rerun after a failed attempt repairs it.
+  if (git(bare, 'rev-parse', '--is-bare-repository').stdout.trim() !== 'true') {
+    const created = !exists(bare);
+    try {
+      fs.mkdirSync(bare, { recursive: true });
+      run('git', ['init', '-q', '--bare', '-b', branch, bare]);
+    } catch (err) {
+      if (created) fs.rmSync(bare, { recursive: true, force: true });
+      throw err;
+    }
   }
   run('git', ['remote', 'add', 'origin', bare], { cwd: dir });
   // Archon needs origin/HEAD to pick a worktree base.
@@ -58,14 +77,35 @@ function addLocalRemote(dir) {
   return bare;
 }
 
-export function initProject(dir, { localRemote } = {}) {
-  const file = path.join(dir, MANIFEST);
+// Only Claude Code signed in gets the mid-price Claude set; Codex signed in (alone or with Claude) or nothing keeps the default profile.
+function chooseModels({ claude, codex }) {
+  if (codex) return { set: null, reason: claude ? 'Codex and Claude Code are both signed in' : 'Codex is signed in' };
+  if (claude) return { set: 'sonnet-only', reason: 'only Claude Code is signed in' };
+  return { set: null, reason: 'no coding tool is signed in' };
+}
+
+// A new project starts small; the owner raises these in the project manifest (DH-814). stepUsd must not exceed runUsd.
+export const NEW_PROJECT_LIMITS = { runUsd: 10, stepUsd: 5, dayUsd: 25 };
+
+export function newProjectLimitsLine(dir) {
+  const { runUsd, stepUsd, dayUsd } = NEW_PROJECT_LIMITS;
+  return `spend limits: $${runUsd} a run, $${stepUsd} a step, $${dayUsd} a day; to raise them, edit limits in ${manifestName(dir)}, then run hb build --bump patch and hb apply`;
+}
+
+export function initProject(dir, { localRemote, platform = hostPlatform(), probe = agentAuth } = {}) {
+  assertStoreSeparate(dir, userHome());
+  // Before the remote and the manifest: an unsupported machine is refused with nothing written.
+  const tools = builderTools();
+  assertPlatform(tools, platform);
+  const platforms = supportedPlatforms(tools);
+  const file = manifestPath(dir);
   const remote = localRemote ? addLocalRemote(dir) : null;
-  if (exists(file)) return { manifest: 'exists', remote, checksNote: null };
+  if (exists(file)) return { manifest: 'exists', remote, checksNote: null, platforms };
   const name = path.basename(dir).toLowerCase().replace(/[^a-z0-9-]+/g, '-');
   const detected = detectChecks(dir);
-  writeJson(file, { name, version: '0.1.0', extends: 'hb:default', checks: detected.checks });
-  return { manifest: 'created', checks: detected.checks, remote, checksNote: noteFor(detected) };
+  const models = chooseModels(probe());
+  writeJson(file, { name, version: '0.1.0', extends: 'hb:default', checks: detected.checks, limits: NEW_PROJECT_LIMITS, ...(models.set && { modelSet: models.set }) });
+  return { manifest: 'created', checks: detected.checks, remote, checksNote: noteFor(detected, path.basename(file)), platforms, models };
 }
 
 export function addComponent(dir, id, kind, { git: repo, local, path: sub }) {
@@ -80,7 +120,7 @@ export function addComponent(dir, id, kind, { git: repo, local, path: sub }) {
 // The release record whose skills say what the workflows require: the candidate for the current version, left by a
 // failed apply, else the active release. Reading it resolves no component content and makes no request.
 function releaseRecord(dir, m) {
-  const candidate = path.join(dir, '.harness/build', `${m.name}-${m.version}`, 'release.json');
+  const candidate = statePath(dir, 'build', `${m.name}-${m.version}`, 'release.json');
   if (exists(candidate)) return readJson(candidate);
   const active = readActive(dir).release;
   const file = active && path.join(releasePath(dir, active), 'release.json');

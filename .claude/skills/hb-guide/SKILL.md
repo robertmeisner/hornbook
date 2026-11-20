@@ -1,15 +1,15 @@
 ---
 name: hb-guide
-description: How to work in a project that uses the dev-harness. Covers a task's route from idea to done, this installation's release, workflows, checks, hb commands and roles, and recovery. Load it before starting work in this project, and again when a command refuses or a run blocks.
+description: How to work in a dev-harness project. Covers task delivery, release, workflows, checks, commands, roles and recovery. Load before work and after a refusal or blocked run.
 ---
 
 # Working in a dev-harness project
 
 ## Working in this project
 
-Load this skill before you start work and when a command refuses or a run blocks. If you are unsure what you know about this project's harness (after an hb update, after a lost context), run `hb start --as <you>`: it shows your role and your next step again.
+Load this skill before you start work and after a command refuses or a run blocks. After an update or lost context, `hb start --as <you>` shows your role and next step. After activation, use `hb guide`.
 
-Words: the *ledger* is the `hb/backlog` branch holding every task and its *receipts*, one record per step; a *gate* is what a stage needs before the next; a *claim* holds one task for its builder; the *PO* (product owner) approves a task as READY, its *owner* accepts the result.
+Words: the *ledger* is `hb/backlog`, holding tasks and their *receipts* (step records); a *gate* is a stage prerequisite; a *claim* holds a task for its builder; the *PO* approves READY; the *owner* accepts the result.
 
 | Role | Decides | Who may hold it |
 | --- | --- | --- |
@@ -22,26 +22,25 @@ By default the agent that sets the harness up is the coordinator and the product
 
 Every write names you with `--as <host>:<name>`, the name the task's `coordinator`, `po`, `owner` or `implementer` field gives your role. Names: a person is human:<name>; an agent is <host>:<name>, its host its own program (claude, codex) and its name given by the person or the project (a pool builder's name by whoever starts it); never pick your own name or role. A person changes any role with one command, as themselves and in their own words: hb task role-default po=<value> coordinator=<value> implementer=<value> --channel "<their words and where>" --as human:<name>; the owner changes hands only by the owner's own command or words, and a person who takes the product owner role back gets every task created after it, while approvals already given stay as they were. An agent never runs a command under a person's name, never invents a person's words and never names an owner the person did not state: it records the roles of the first setup for itself, once the owner a person names, and an agent as owner whenever a person says so, each with that person's words, under its own name. A recorded delegate acts for the person under its own name, with its delegation, never under the person's. While no owner is named, the coordinator asks the person "Under what name do you accept the work?" and records the answer once, with their words, under its own name: `hb task role-default owner=human:<name> --channel "<their words and where>" --as <you>`; `hb start` prints it. Until then everything up to acceptance goes on, and acceptance waits for the owner.
 
-1. **Look.** A coordinating session, or one a person works with directly, starts with `hb brief --as <you>`: the whole state, your role here and your next step; `hb start --as <you>` puts the goal, your roles and your exact next command on one screen. A bounded step (a workflow step, a subagent, a reviewer) runs neither. `hb task next` proposes work; `hb task show <id>` and `hb task status <id>` give the task, its PO, coordinator, implementer and owner, its stage and what the next gate still needs. With no task yet, the first one: write the project's goal at the head of `docs/goals.md`, `hb task new "<title>" --as <you>`, `hb task goal-fit <id> yes "<the goals it serves>" --as <you>`, then the groom (step 2).
-2. **Refine.** `hb run harness-groom --task <id> --as <you>` drafts the task and has independent reviewers grill and recheck it; it prints a run id, and `hb run --wait <run-id> --as <you>` records the result. `hb task status <id>` then names what READY still lacks. Do not simulate a reviewer or start another provider.
+1. **Look.** A coordinating session or one a person works with starts with `hb brief --as <you>`: the whole state, your role here and your next step; `hb start --as <you>` puts the goal, your roles and your next command on one screen. A bounded step (workflow step, subagent, reviewer) runs neither. `hb task next` proposes work; `hb task show <id>` and `hb task status <id>` give the task, its roles and stage, and what its next gate needs. With no task yet: write the project's goal at the head of `docs/goals.md`, `hb task new "<title>" --as <you>`, `hb task goal-fit <id> yes "<the goals it serves>" --as <you>`, then the groom (step 2).
+2. **Refine.** `hb deliver <id> --as <you>` on an unclaimed task runs one `harness-groom`, waits, records it, stops at `approval-required`: the groomed sections and the step 3 command (`hb task goal-fit` first if `goalFit` is `required`). Do not simulate a reviewer or start another provider.
 3. **Approve.** The PO or a recorded PO delegate runs `hb task ready <id> --channel "<their words and where they said them>" --as <you>`, under its own name.
-4. **Build and integrate.** The coordinator or PO runs `hb task claim <id> --as <actor>` as an allowed implementer, then `hb deliver <id> --as <same-actor> --admission "<instruction and capacity decision>"`: the instruction you follow and your judgement that the machine has room for one more run. The ID is positional; the actor needs integration authority. Each call starts at most one workflow, on `hb/task/<id>` in its own worktree, and prints the next action. After a stop, rerun it without `--admission` to resume its one recorded attempt; when it answers `admission-required`, rerun it with a fresh `--admission`. Run one delivery at a time. Respect pauses; never retry a coordinator-blocked task unchanged. Any other claimant runs `hb run harness-task --task <id> --as <you>`, then `hb run --wait <run-id> --as <you>`.
+4. **Build and integrate.** The coordinator or PO, as an allowed implementer, runs `hb deliver <id> --as <actor>`. Admission defaults to auto: it checks capacity below `parallel.max`; an authorized owner can require a typed instruction and capacity decision with `hb task set admission declared --channel "<why>" --as <owner>`. It claims a READY task nobody holds first. The ID is positional; the actor needs integration authority. Each call starts at most one workflow in declared mode (two under auto), on `hb/task/<id>` in its own worktree, and prints the next action. After a stop, rerun without `--admission` to resume; on `admission-required`, rerun with a fresh one. With open findings the call weighs them: read the proposal in `confirmation-required`, then run the `--digest` command shown. Run one delivery at a time. Respect pauses; never retry a coordinator-blocked task unchanged. Any other claimant runs `hb run harness-task --task <id> --as <you>`, then `hb run --wait <run-id> --as <you>`.
 5. **Accept.** `acceptance-required` returns an evidence packet for a checked remote integration candidate, not owner acceptance or an updated checkout. Run the checks the task's Acceptance Criteria and Definition of Done name on that exact result. The owner or existing authorized delegate then checks its exact revision and evidence and records `hb task accept <id> --expect-version <version> --expect-verify <receipt> --channel "<decision>" --as <you>` under its own name, refused if either moved. Before operator or release work, fetch the target; fast-forward only a clean checkout on the correct branch whose HEAD is its ancestor, and preserve dirty, diverged or differently checked-out work.
 
-Every command that changes a task ends with `next:` lines, the exact commands that come next for you with the real ids; `hb task next-step <id> --as <you>` prints them again. A command that refuses names the missing gate. Supply it and retry. Never work around it by editing receipts, writing `backlog/` or `.harness/` by hand, or taking another route to the same stage.
+A write ends with `next:` lines, the next commands; `hb task next-step <id> --as <you>` prints them again; an actor holding every role gets one `hb deliver` ("One actor who holds every role" in `guide.md`). A command that refuses names the missing gate: supply it and retry. Never work around it by editing receipts, `backlog/` or `.harness/` by hand, or taking another route to the same stage.
 
 - Paths and plan guide planning; Scope and explicit restrictions bind. Batch new paths with `hb task path-ownership <id> <path...> --json` and stop on blocked or unknown; this is not a reservation.
 - A separate claimant, or a case the driver cannot handle, uses hb-delivery's fallback route for a blocked workflow, under actual actors.
-- Receipts are under `receipts/<id>/` on `hb/backlog`, and run artifacts under `artifacts/runs/<run-id>/`. Do not edit them; `hb ui` shows nodes.
+- Receipts are under `receipts/<id>/` on `hb/backlog`, run artifacts under `artifacts/runs/<run-id>/`. Do not edit them; `hb ui` shows nodes.
 - Never edit generated paths: `.claude/skills/hb-*`, `.agents/skills/hb-*`, `.archon/workflows/harness`, `.harness/`, `harness.lock.json`. Change the project's own component source and build a release.
 - Work by hand only in an emergency the harness cannot handle (a refusal the task itself must fix, a missing workflow, an outage), after `hb task lesson <text> --task <id> --as <you>` records the block.
 - Run `hb doctor` on setup, change or diagnosis; do its agent steps and give its person steps to the person.
-- Models: `modelSet` in `harness.json`, or a `workflow-models.yaml` beside it; see "Choosing the model for each step" in `guide.md`. An edit of `checks` or `modelSet` takes effect in a new release: `hb build --bump patch`, then `hb apply`.
-- A PO declines this version of a task with `hb task ready <id> --decline` (the task stays open for another draft), or closes a task the project will not do with `hb task close <id> --kind <kind> --reason "<one sentence>"` (status CLOSED; `hb task reopen` brings it back).
-- Skills: load `hb-guide` first, then the required skill of each role you hold: `hb-po`, `hb-owner`, `hb-implementer`, `hb-coordinator` for the coordinator's duties, `hb-review` when you review a change you did not build. By situation: `hb-delivery` for the stages and the backlog, `hb-testing` for tests, `hb-archon` for workflows, `hb-batch` for several tasks at once; a refusal or a stopped run is the section below.
+- Models: `modelSet` in `harness.json`, or a `workflow-models.yaml` beside it, which wins; see "Choosing the model for each step" in `guide.md`. A project adds a vendor to `pi` with a `providers` entry in its manifest; the guide says how. `hb doctor`'s `models:` line names the active source. An edit of `checks` or `modelSet` needs a new release: `hb build --bump patch`, then `hb apply`.
+- A PO declines this version of a task with `hb task ready <id> --decline` (it stays open), or closes a task the project will not do with `hb task close <id> --kind <kind> --reason "<one sentence>"` (status CLOSED; `hb task reopen` brings it back).
+- Skills: load `hb-guide` first, then the required skill of each role you hold: `hb-po`, `hb-owner`, `hb-implementer`, `hb-coordinator` for the coordinator's duties, `hb-review` when you review a change you did not build. By situation: `hb-delivery` for the stages and the backlog, `hb-testing` for tests, `hb-batch` for several tasks at once; a refusal or a stopped run is the section below.
+- `hb-archon` is for people who create or change harness workflows; add it with `hb component enable authoring`, then `hb upgrade`.
 ## Improving the harness
-
-Use local fixes first; send universal fixes upstream.
 
 **Local route.** In a project task, change its components, workflows, skills or `harness.json` policy and record why. `hb upgrade --bump patch` builds, validates and activates; step by step it is `hb build --bump patch`, `hb validate .harness/build/<release-id>`, `hb install .harness/build/<release-id>` and `hb activate <release-id>`. `hb upgrade --locked --bump patch` can report upToDate for a builder-only change; then take the step-by-step route. Activate only with no workflow run in progress, then run `hb doctor` and a short workflow run.
 
@@ -52,14 +51,14 @@ Use local fixes first; send universal fixes upstream.
 These steps follow this release’s claim baseline. A fresh claim without its own commit moves to the integration head; merging it keeps the baseline. A parent's stage is its earliest child's. For a later release, this text says which change it follows.
 
 - **A refused gate.** It names the missing check. Supply it: run it, record its result, or get the requested review, then retry. Do not work around it. Actor: whoever runs the command.
-- **A blocked run.** `hb run` exits 1 with `problems` and verdict `blocked`. Repair the cause before you run the workflow again; never relaunch an unchanged coordinator-blocked task. Actor: the run's owner.
+- **A blocked run.** `hb run` exits 1 with `problems` and verdict `blocked`. Repair the cause before you run the workflow again. Actor: the run's owner.
 - **A failing check your task did not cause.** Record the command, its output and why the cause lies outside your task, report it to the coordinator and stop: do not edit files outside the task's paths, weaken the test or relaunch unchanged. The coordinator repairs it through a task of its own; then bring the task branch up to date and resume. Actor: the implementer, then the coordinator.
 - **An untrusted folder.** Trust the folder: accept Claude Code's "trust this folder" prompt, or trust the project and approve Codex hooks with `/hooks`. Symptoms: `claude: not loaded` in `hb doctor`, `<plugin> not loaded` in `hb validate`. Actor: the person at the machine; an agent cannot accept these.
 - **A task branch built on an older release.** `hb run` refuses a branch on an older release and prints its route: (a) If it has no commit of its own, release it with `hb task release <id> --reason "stale harness branch" --as <you>`, the PO approves it with `hb task ready <id> --channel "<the PO's words>" --as <po>`, then claim it again with `hb task claim <id> --as <you>`; the claim moves it to the integration head. (b) With commits of its own, `hb task refresh <id> --as <you>` does it in one step, or by hand merge the integration head into the task branch and push; the merge keeps the claim baseline. (c) If integration lacks the active release, commit and push its activation there first, or bring this checkout to its release. Actor: the claimant, and the PO for the second approval.
 - **An integration conflict.** Merge the integration branch's head into the task branch. Resolve only the files that conflict, run the checks, and ask for an independent code recheck of the merged head. The task's VERIFY stage then needs the integration recheck. Conflicts affecting another task go to the coordinator. Actor: the claimant, then the coordinator.
 - **A clean merge that still fails a check.** If an independent recheck finds a failing check despite no textual conflict, report it to the coordinator and do not merge any further task until it passes. Actor: the coordinator, with an independent recheck.
-- **Stopping a run.** `hb run <workflow> ...` runs in the background and prints its id; `hb run --wait <run-id> --as <actor>` waits and records its result. Interrupting the launcher or wait does not cancel it. Verify the run is yours before `hb run --cancel <run-id>` and check its reported outcome; if uncertain, leave it and report. A forced kill such as `kill -9` leaves the run marked running; the next `hb run` prints the abandon command. Actor: the operator.
-- **Abandoning a run left without an owner.** `hb run` says the run is marked running but its owner process has gone, and prints `"<archon>" workflow abandon <run-id>`; hb abandons only a run it has just cancelled itself. Check that the run is yours and its owner is really gone, then run the printed command with the pinned Archon binary. Actor: the run's owner.
+- **Stopping a run.** `hb run <workflow> ...` runs in the background and prints its id; `hb run --wait <run-id> --as <actor>` waits and records its result. Interrupting the launcher or wait does not cancel it. Check the run is yours before `hb run --cancel <run-id>` and read its outcome; if unsure, leave it and report. A forced kill leaves a run marked running; the next `hb run` saves its files, prints the abandon command. Actor: the operator.
+- **Abandoning a run left without an owner.** `hb run` says the run is marked running but its owner process has gone, and prints `"<archon>" workflow abandon <run-id>`; hb abandons only a run it has just cancelled itself. It first commits files in the claim; abandon deletes the rest (listed): copy them out. Check it is yours; run the printed command. Actor: the run's owner.
 - **Activating a release while runs are in flight.** Activation neither stops nor refuses a run: each run is checked against the release it started on. Still wait for the runs first, so receipts and releases do not mix. Actor: the coordinator.
 - **A task split into children.** A settled groom's drafts (`rounds/<last>/split/`) become tasks with `hb task split <parent> --run <exact run id> --as <you>`: one ledger write, next ids, `parent_task_id: <parent id>`, placeholders mapped to the `real id`, and the round's `draft` and both `grill` receipts, each REFINING pending `hb task ready`. It refuses, writing nothing, for a run not completed, passed, problem-free, artifacts unlike `run-record.json.outputs`, a run that names another task or whose last round holds no drafts, a parent off `rounds/<last>/round.json.version` or already has children, or an actor not its PO, coordinator or a delegate. Never claim the parent; it waits on its children's dependencies, and its own `dependencies` do not move it, so put each dependency on each child that needs it. Actor: the parent's PO or coordinator.
 - **A criterion quotes text that later changed.** The PO or recorded PO delegate changes scope with `hb task scope-change <id> --reason "<why>" --as <actor>`, adding `--regrill` to send it back for grilling. Run `hb run harness-groom --task <id> --as <you>` again. Nobody edits a criterion to match new text on their own. Actor: the PO or recorded PO delegate, then the grooming run.
@@ -72,25 +71,25 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.129`.
-- Lock fingerprint: `13b956514585effc04330896941b9cee1f81403e89cbc711eeab31a993189bdf`.
-- Builder version: `0.12.129`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.208`.
+- Lock fingerprint: `a78a6265fc72143fc61ed7d83a77f2b189515e868659af7a46d3b87be2bed013`.
+- Builder version: `0.12.208`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
 - `archon`: tool, version 0.14.0, enabled.
-- `rtk`: tool, version 1.1.0, enabled.
+- `rtk`: tool, version 1.2.0, enabled.
 - `ponytail`: plugin, version 5.3.3, enabled.
 - `egm`: plugin, version 0.1.1, enabled.
-- `ds`: skills, version d4f1ebe72e83, enabled.
 - `shunt`: plugin, version aa252eb21df5, disabled.
-- `core`: plugin, version local-8bd027758cd7, enabled.
+- `core`: plugin, version local-a5f722e93494, enabled.
 - `read-guard`: plugin, version local-672e9871c072, enabled.
 - `shell-guard`: plugin, version local-48ccaefb3070, disabled.
-- `policy`: policy, version local-70ef92123f39, enabled.
-- `backlog`: backlog, version local-2dcd26af6133, enabled.
-- `delivery`: plugin, version local-aa29af64ced1, enabled.
-- `workflows`: workflows, version local-c296272750f8, enabled.
+- `policy`: policy, version local-00027d1120c7, enabled.
+- `backlog`: backlog, version local-6fa9feb0cdaa, enabled.
+- `delivery`: plugin, version local-33b7815c3097, enabled.
+- `workflows`: workflows, version local-88d082fb028a, enabled.
+- `authoring`: skills, version local-676e3b70444c, enabled.
 
 ### Workflows
 
@@ -127,5 +126,5 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 ## Where to read more
 
 - `hb guide` prints this skill; `hb task help` lists every backlog command, and `hb` with no arguments the top-level commands.
-- `guide.md`: the full user guide, copied unchanged from the builder's `docs/guide.md` source document; its relative links resolve in the harness source repository, not this project.
+- `guide.md`: the full user guide, an index with topic files under `guide/`, copied unchanged from the builder's `docs/guide.md` source document; its links resolve in the harness source repository.
 - For coordinator delivery and recovery, open `hb-delivery` and follow its coordinator playbook link.

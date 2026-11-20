@@ -243,6 +243,46 @@ test('a complete report on a dirty worktree starts no configured check', () => {
   }
 });
 
+// DH-969: after the quick tier the stop check's verify phase runs the project's afterFix tier when its check tiers name one, and the
+// full tier otherwise; a failure names the tier that ran.
+test('the stop check runs the quick tier and then the afterFix tier, never the full tier, and names the tier that failed (DH-969)', () => {
+  const tiers = path.join(shared, 'check-tiers.json'), marks = path.join(dir, 'tier-marks');
+  const mark = (letter, code = 0) => `node -e "require('fs').appendFileSync('${marks}', '${letter}'); process.exit(${code})"`;
+  const setTiers = (afterFix, full = mark('F')) => fs.writeFileSync(tiers, JSON.stringify({ quick: { test: mark('Q') }, full: { test: full }, ...(afterFix && { afterFix: { test: afterFix } }), singleTest: ['node', '{test}'] }));
+  const stop = () => {
+    clear();
+    fs.rmSync(marks, { force: true });
+    fs.rmSync(path.join(dir, 'checks.json'), { force: true });
+    write('{"complete":true,"remaining":[]}');
+    const result = run();
+    return { result, ran: fs.existsSync(marks) ? fs.readFileSync(marks, 'utf8') : '', checks: JSON.parse(fs.readFileSync(path.join(dir, 'implement-diagnostic.json'), 'utf8')).checks, entry: (() => { try { return JSON.parse(fs.readFileSync(path.join(dir, 'checks.json'), 'utf8'))[0]; } catch { return null; } })() };
+  };
+  try {
+    setTiers(mark('A'));
+    let got = stop();
+    assert.equal(got.result.status, 0, got.result.stderr);
+    assert.deepEqual([got.ran, got.checks, got.entry.step, got.entry.exitCode, got.entry.wholeSuiteOwed], ['QA', 'passed', 'verify', 0, true]);
+    setTiers(mark('A', 3));
+    got = stop();
+    assert.equal(got.result.status, 1);
+    assert.match(got.result.stderr, /run: afterFix checks failed; read classification\/results.json and checks.json/);
+    assert.deepEqual([got.ran, got.checks, got.entry.exitCode, got.entry.wholeSuiteOwed], ['QA', 'failed', 3, undefined]);
+    // Without an afterFix tier the verify phase is the full tier, as before, and owes nothing.
+    setTiers(null);
+    got = stop();
+    assert.equal(got.result.status, 0, got.result.stderr);
+    assert.deepEqual([got.ran, got.checks, got.entry.wholeSuiteOwed], ['QF', 'passed', undefined]);
+    setTiers(null, mark('F', 3));
+    got = stop();
+    assert.equal(got.result.status, 1);
+    assert.match(got.result.stderr, /run: full checks failed; read classification\/results.json and checks.json/);
+    assert.deepEqual([got.ran, got.checks], ['QF', 'failed']);
+  } finally {
+    fs.rmSync(tiers, { force: true });
+    fs.rmSync(marks, { force: true });
+  }
+});
+
 test('provenance captures only unambiguous task criteria', () => {
   const active = path.join(repo, '.harness');
   const workflow = path.join(repo, '.archon/workflows/harness/harness-task');
@@ -312,7 +352,7 @@ test('built workflow retains completion and repair instructions', async () => {
   const local = (name) => ({ kind: name === 'workflows' ? 'workflows' : 'policy', source: { type: 'local', path: path.resolve('components', name) } });
   fs.writeFileSync(path.join(project, 'harness.json'), JSON.stringify({
     name: 'fixture', version: '1.0.0', agents: ['claude'],
-    archon: { provider: 'claude', model: 'm', effort: 'low', workflowSkills: ['ds-blueprint', 'ds-principles', 'ds-blast-radius', 'ponytail', 'hb-testing'] },
+    archon: { provider: 'claude', model: 'm', effort: 'low', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing'] },
     components: { policy: local('policy'), workflows: local('workflows'), skills: skillsComponent(path.join(project, 'skills')) },
   }));
   const release = await buildRelease(project, { outDir: path.join(project, 'out') });

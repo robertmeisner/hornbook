@@ -10,6 +10,7 @@ export const GUIDE_DIR = 'skills/hb-guide/';
 
 const builderRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SOURCES = { agent: 'docs/agent-guide.md', guide: 'docs/guide.md' };
+const TOPICS = 'docs/guide';
 
 // Whether two release folders hold the same guide documents. A stored release is never rewritten, because runs verify against it.
 export function sameGuide(a, b) {
@@ -17,7 +18,8 @@ export function sameGuide(a, b) {
   return exists(x) && exists(y) && treeHash(x) === treeHash(y);
 }
 
-// The two builder documents the skill is generated from. Throws naming the file that is missing.
+// The two builder documents the skill is generated from, and the topic files beside guide.md (`topics`: the `.md` files
+// directly inside docs/guide/, name to text, sorted by name; empty when the folder is absent). Throws naming the file that is missing.
 export function readGuideSources(root = builderRoot) {
   const out = {};
   for (const [key, rel] of Object.entries(SOURCES)) {
@@ -25,6 +27,9 @@ export function readGuideSources(root = builderRoot) {
     if (!fs.existsSync(file)) throw new Error(`missing guide source ${rel}; the builder cannot build the hb-guide skill without it`);
     out[key] = fs.readFileSync(file, 'utf8');
   }
+  const dir = path.join(root, TOPICS);
+  const names = fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.endsWith('.md')).map((e) => e.name).sort() : [];
+  out.topics = Object.fromEntries(names.map((name) => [name, fs.readFileSync(path.join(dir, name), 'utf8')]));
   return out;
 }
 
@@ -73,7 +78,7 @@ function renderMap(facts) {
   }
   out.push('', '### Project checks', '');
   const checkNames = Object.keys(checks);
-  if (!checkNames.length) out.push(`None. Set ${code('checks')} in ${code('harness.json')}, or the gates that run them will not pass.`);
+  if (!checkNames.length) out.push(`None. Set ${code('checks')} in the project's manifest, or the gates that run them will not pass.`);
   for (const k of checkNames) out.push(`- ${code(k)}: ${code(checks[k])}`);
   out.push(
     '',
@@ -94,13 +99,13 @@ function renderMap(facts) {
 // Replaces {{map}} once; any other token is an error, so a typo in the source cannot ship as text.
 export function renderGuide(facts, sources = {}) {
   const have = (k) => typeof sources[k] === 'string';
-  const { agent, guide } = have('agent') && have('guide') ? sources : { ...readGuideSources(), ...sources };
+  const { agent, guide, topics = {} } = have('agent') && have('guide') ? sources : { ...readGuideSources(), ...sources };
   if (!agent.includes('{{map}}')) throw new Error(`${SOURCES.agent} must hold {{map}}`);
   const skill = agent.replace(/\{\{([^}]*)\}\}/g, (all, key) => {
     if (key !== 'map') throw new Error(`${SOURCES.agent}: unknown token ${all}`);
     return renderMap(facts);
   });
-  return { skill, guide };
+  return { skill, guide, topics };
 }
 
 // The body of SKILL.md: everything after the front matter's closing ---.
@@ -113,6 +118,12 @@ export function guideBody(skill) {
 // Prints from an installed release. Throws naming the step when the release has no guide.
 export function readGuide(releaseDir) {
   const file = path.join(releaseDir, GUIDE_DIR, 'SKILL.md');
-  if (!fs.existsSync(file)) throw new Error(`release ${path.basename(releaseDir)} has no hb-guide skill; build and activate a new release with this builder (hb upgrade --bump patch)`);
-  return guideBody(fs.readFileSync(file, 'utf8'));
+  try {
+    const body = guideBody(fs.readFileSync(file, 'utf8'));
+    if (!body.trim()) throw new Error('empty guide body');
+    return body;
+  } catch (error) {
+    const why = error.code === 'ENOENT' ? 'has no hb-guide skill' : `has unreadable hb-guide (${error.code ?? error.message})`;
+    throw new Error(`release ${path.basename(releaseDir)} ${why}; build and activate a new release with this builder (hb upgrade --bump patch)`);
+  }
 }

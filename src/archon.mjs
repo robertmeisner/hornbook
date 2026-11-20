@@ -1,3 +1,4 @@
+import { GROOM_SURFACE_PROOF_COMMANDS } from './groom-proof-command.mjs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
@@ -9,17 +10,22 @@ import { canonical, parseTask, runMessage, taskVersion } from '../components/bac
 import { harnessGitConfig, personalFiles, precheck } from './archon-gitconfig.mjs';
 import { timeoutFrom } from '../components/backlog/lib/jev.mjs';
 import { DETACHED, STOP_SIGNALS, endTree } from '../components/backlog/lib/process-tree.mjs';
-import { capStop, dayRefusal, daySpend, releaseLimits, runSpend, spendStop, weighedRunTokens } from './limits.mjs';
+import { capStop, dayRefusal, daySpend, releaseLimits, runSpend, spendGapLine, spendStop, weighedRunTokens } from './limits.mjs';
 import { accounting, checkRunList, renderCosts } from './costs.mjs';
 import { readRuns } from './evidence.mjs';
-import { DEEPSEEK, deepseekRelease, onDeepseek, parseNodes } from './models.mjs';
-import { ledgerProblems, readActive, readLedger, readRelease, releaseJev, releasePath, surfaceFiles, verifyReused } from './project.mjs';
+import { workflowPluginsProblem } from './workflow-plugins.mjs';
+import { HB_VAR, claudeConfig, claudeConfigLine, claudeConfigMismatch, claudeEnv, claudeLoginCommand, namedFolder, removedNote } from './claude-config.mjs';
+import { DEEPSEEK, PROVIDER_TABLE, deepseekRelease, keyNeeds, onDeepseek, parseNodes } from './models.mjs';
+import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, readRelease, releaseJev, releasePath, surfaceDrift, verifyReused, claudeSkillsRoot } from './project.mjs';
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
-import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, settleLaunch } from './integrate.mjs';
-import { installTool, toolDownload, toolInstalled, toolPath, toolSize } from './tools.mjs';
+import { noteTaskRecord } from './task-record.mjs';
+import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, protectedTarget, settleLaunch } from './integrate.mjs';
+import { installTool, pinnedRtk, toolDownload, toolInstalled, toolPath, toolSize } from './tools.mjs';
 import { agentCliProblem, stepEnv } from './node-env.mjs';
 import { exists, git, hashFile, readJson, run, writeJson, writeJsonAtomic } from './util.mjs';
+import { showState, STATE_DIRS, statePath, stateRel } from './names.mjs';
+import { stillWorking, withProgress } from './progress.mjs';
 
 export function activeRelease(project) {
   const { release } = readActive(project);
@@ -41,7 +47,16 @@ export function archonEnv() {
 }
 
 // Archon 0.13.2 has no per-step base URL or key, so a DeepSeek release points the whole Archon process at DeepSeek.
+// An applying release whose HB_CLAUDE_CONFIG_DIR is set runs on that Claude config folder instead (src/claude-config.mjs);
+// a DeepSeek release is never an applying one, so it keeps its own path below.
+// A key variable a mapped step needs (a pick's `key`) must reach the run: it is judged in the environment the run gets, after
+// that folder's removals, whichever workflow is launched.
 export function runEnv(release, env) {
+  const chosen = claudeEnv(claudeConfig(release.archon, env), env);
+  for (const name of keyNeeds(release.archon?.models).keys()) {
+    if (!(chosen.env[name] ?? '').trim()) throw new Error(`${name} is not set; this release runs AI steps that need it. Set it in your environment, not in a file${removedNote(name, chosen.removed)}`);
+  }
+  if (chosen.env !== env) return chosen.env;
   if (!deepseekRelease(release.archon?.models)) return env;
   const token = (env[DEEPSEEK.key] ?? '').trim();
   if (!token) throw new Error(`${DEEPSEEK.key} is not set; this release runs every AI step on DeepSeek. Set it in your environment, not in a file`);
@@ -49,6 +64,20 @@ export function runEnv(release, env) {
   for (const k of ['ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL']) out[k] = DEEPSEEK.background;
   for (const k of ['ANTHROPIC_API_KEY', 'CLAUDE_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN']) delete out[k];
   return out;
+}
+
+// The folder a launch records and the one line it prints (only when hb chose the folder) for an applying release.
+function claudeLaunch(release, plain) {
+  const config = claudeConfig(release.archon, plain);
+  return { config, line: config?.source === HB_VAR ? claudeConfigLine(config, claudeEnv(config, plain).removed) : null };
+}
+
+// The Archon environment and Claude config folder of a launch. A harness-integrate launch of a release that binds no model
+// to it (unbound) starts no Claude step and its host checks may need the variables, so it keeps the plain environment and
+// prints no folder line; it still records the folder in force, like any other launch of an applying release.
+export function launchEnv(release, plain, unbound) {
+  const claude = claudeLaunch(release, plain);
+  return unbound ? { claude: { ...claude, line: null }, env: plain } : { claude, env: runEnv(release, plain) };
 }
 
 function archonBinFor(release) {
@@ -125,7 +154,7 @@ export async function readUiHealth(port, { fetchImpl = globalThis.fetch, timeout
 }
 
 function readUiMetadata(project) {
-  const file = path.join(project, '.harness/ui.json');
+  const file = statePath(project, 'ui.json');
   try { return { file, record: readJson(file, null) }; } catch { return { file, record: undefined }; }
 }
 
@@ -179,19 +208,21 @@ export function staleRuns(project, { timeout = 60000, env } = {}) {
 export const ACTIVE = ['running', 'pending', 'queued'];
 export const RUN_ID = /logs[\\/]([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl/;
 
-function stopMessage({ signal, id, status }, bin, log) {
-  if (!id) return `hb: ${signal} received before Archon named the run; nothing cancelled; see ${log}`;
-  if (status === null) return `hb: run ${id} was asked to cancel after ${signal}, but Archon did not report its status; check it with: "${bin}" workflow get ${id}`;
-  if (ACTIVE.includes(status)) return `hb: run ${id} is still ${status} after ${signal}; release it with: "${bin}" workflow abandon ${id}`;
-  if (status !== 'cancelled') return `hb: cancellation requested after ${signal}; Archon reports run ${id} ${status}; nothing recorded`;
-  return `hb: run ${id} cancelled after ${signal}; Archon reports it ${status}; nothing recorded`;
+// A stop at the naming bound (DH-938) carries a reason in place of the received signal.
+function stopMessage({ signal, id, status, reason }, bin, log) {
+  if (!id) return `hb: ${reason ?? `${signal} received before Archon named the run`}; nothing cancelled; see ${log}`;
+  const after = reason ?? signal;
+  if (status === null) return `hb: run ${id} was asked to cancel after ${after}, but Archon did not report its status; check it with: "${bin}" workflow get ${id}`;
+  if (ACTIVE.includes(status)) return `hb: run ${id} is still ${status} after ${after}; release it with: "${bin}" workflow abandon ${id}`;
+  if (status !== 'cancelled') return `hb: cancellation requested after ${after}; Archon reports run ${id} ${status}; nothing recorded`;
+  return `hb: run ${id} cancelled after ${after}; Archon reports it ${status}; nothing recorded`;
 }
 
 // A status read is bounded by this, as the wait loop needs (a read that hangs fails and is retried).
 export const STATUS_READ_MS = 60000;
 // Every Archon call here is bounded: killed at the timeout, which fails the call. 120 s by default; status reads pass 60 s,
 // because a read that takes 10 s is healthy on a busy machine (DH-695).
-export const archonJson = (project, args, timeout = 120000) => JSON.parse(run(archonBin(project), [...args, '--json'], { env: archonEnv(), cwd: project, timeout, killSignal: 'SIGKILL' }).stdout);
+export const archonJson = (project, args, timeout = 120000, release) => JSON.parse(run(release ? archonBinFor(release) : archonBin(project), [...args, '--json'], { env: archonEnv(), cwd: project, timeout, killSignal: 'SIGKILL' }).stdout);
 
 // The release a run started on, from its provenance.json, and the surface ledger at the run's baseline commit. A run on
 // another release is checked against that release's installed copy and its baseline ledger; a run on the active release
@@ -203,7 +234,7 @@ function runRelease(project, provenance, baseline) {
   const id = provenance.release;
   let base = null;
   if (typeof baseline === 'string' && /^[0-9a-f]{7,64}$/.test(baseline)) {
-    const res = git(project, 'show', `${baseline}:.harness/ledger.json`);
+    const res = showState((spec) => git(project, 'show', spec), baseline, 'ledger.json');
     try { base = res.ok ? JSON.parse(res.stdout) : null; } catch { /* unreadable ledger */ }
     if (typeof base?.release !== 'string') base = null;
   }
@@ -212,11 +243,11 @@ function runRelease(project, provenance, baseline) {
   // The named release is checked the same way whether or not it is active: its copy must hash as installed, and the
   // baseline ledger at the run's commit must name it and match its copy. Missing evidence blocks the run.
   const found = readRelease(project, id);
-  if (found.missing) return blocked([`release ${id} named in provenance.json is not installed in .harness/releases; not verified against another release`]);
+  if (found.missing) return blocked([`release ${id} named in provenance.json is not installed in ${stateRel(project, 'releases')}; not verified against another release`]);
   if (found.mismatch) return blocked([`release ${id} named in provenance.json does not match its content hash; not verified against another release`]);
   if (!base) return blocked([`release ${id} named in provenance.json has no readable ledger at the run's baseline; not verified against another release`]);
   if (holds.length) return blocked(holds);
-  const wrong = ledgerProblems(found.release, found.dir, base);
+  const wrong = ledgerProblems(found.release, found.dir, base, project);
   if (wrong.length) return blocked(wrong.map((x) => `the run's baseline ledger does not match release ${id}: ${x}`));
   return { id, release: found.release, ledger: { files: {}, preexisting: {}, reused: {}, ...base }, problems: [] };
 }
@@ -277,6 +308,7 @@ export function groomBaselineEvidence(nodes, artifacts, state = 'completed') {
     if (node?.state !== state || node.outputPreview?.split(/\r?\n/)[0] !== `baseline evidence ${digest}` || result.contract?.project !== fs.realpathSync(path.dirname(artifacts)) || !Array.isArray(result.checks)) return null;
     if (result.checks.some((x) => !/^[a-f0-9]{16}\.log$/.test(x.log) || hash(path.join(path.dirname(file), x.log)) !== x.sha256)) return null;
     if (result.setup && hash(path.join(path.dirname(file), 'setup.log')) !== result.setup.sha256) return null;
+    if (result.checkSetup && hash(path.join(path.dirname(file), 'check-setup.log')) !== result.checkSetup.sha256) return null;
     return { digest, source: result.reusedSource ?? 'fresh', run: result.reusedFrom ?? null, failures: result.checks.filter((x) => x.exitCode !== 0).map((x) => ({ name: x.name, baseline: result.contract.baseline, log: path.join(path.dirname(file), x.log) })) };
   } catch { return null; }
 }
@@ -341,11 +373,91 @@ function passedBefore(artifacts, wt) {
   return before?.verdict === 'passed' && typeof wt === 'string' && before.workingPath === wt;
 }
 
-export function verifyRun(project, runId, workflow, { surfaces = true, actor } = {}) {
-  const detail = archonJson(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS);
+// Archon 0.14 records the launch workflow-source digest separately from its archived files. Its manifest names the Archon
+// version that captured them, which must be the version the run's release pinned (`pin`; no pin trusts no archive).
+function trustedGroomSource(detail, runId, releaseYaml, pin) {
+  const meta = detail.metadata?.workflow_source;
+  if (meta?.version !== 1 || detail.metadata?.dispatch?.source !== 'project' ||
+      detail.metadata?.dispatch?.pack !== 'harness' || !/^[0-9a-f]{64}$/.test(meta.digest ?? '') ||
+      typeof meta.root !== 'string' || path.basename(meta.root) !== runId) return false;
+  const root = meta.root;
+  if (!fs.lstatSync(root).isDirectory() || fs.realpathSync(root) !== path.resolve(root)) return false;
+  const manifestFile = path.join(root, 'manifest.json');
+  if (!fs.lstatSync(manifestFile).isFile()) return false;
+  const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+  if (manifest.version !== 1 || !pin || manifest.engine_version !== pin || manifest.workflow_name !== 'harness-groom') return false;
+  for (const key of ['origin', 'captured_at', 'digest', 'file_count', 'byte_count']) if (manifest[key] !== meta[key]) return false;
+  if (JSON.stringify(manifest.source_config) !== JSON.stringify(meta.source_config)) return false;
+  const files = [];
+  const visit = (relative) => {
+    for (const e of fs.readdirSync(path.join(root, relative), { withFileTypes: true })) {
+      const rel = relative ? relative + '/' + e.name : e.name;
+      if (rel === 'manifest.json') continue;
+      if (e.isDirectory()) visit(rel);
+      else if (e.isFile() && fs.lstatSync(path.join(root, rel)).isFile()) files.push(rel);
+      else throw new Error('non-regular workflow source');
+    }
+  };
+  visit('');
+  files.sort();
+  let size = 0;
+  const hash = createHash('sha256');
+  for (const file of files) {
+    const bytes = fs.readFileSync(path.join(root, file)); size += bytes.length;
+    hash.update(file + '\0' + createHash('sha256').update(bytes).digest('hex') + '\n');
+  }
+  if (files.length !== meta.file_count || size !== meta.byte_count || hash.digest('hex') !== meta.digest) return false;
+  const workflow = 'project/.archon/workflows/harness/harness-groom/harness-groom.yaml';
+  return files.includes(workflow) && fs.readFileSync(path.join(root, workflow)).equals(releaseYaml);
+}
+
+// Only a completed groom's own trusted final gate can attest a missing checkout. The proof is tied to the
+// pinned release, run, baseline ledger, provenance bytes and Git tree; old or incomplete runs remain blocked.
+function groomSurfaceProof(project, runId, detail, artifacts, provenance, started) {
+  try {
+    if (detail.id !== runId || detail.workflow_name !== 'harness-groom' || detail.status !== 'completed' ||
+        provenance?.run !== runId || provenance.workflow !== 'harness-groom' || provenance.release !== started.id ||
+        !/^[0-9a-f]{40}$/.test(provenance.baseline ?? '') || provenance.baseline !== detail.checkout_baseline?.commit) return false;
+    const workflowFile = path.join(releasePath(project, started.id), 'archon/harness/harness-groom/harness-groom.yaml');
+    const parsed = parseNodes(fs.readFileSync(workflowFile, 'utf8'));
+    const gate = parsed.nodes.find((n) => n.id === 'final-gate' && n.indent === 2);
+    const commands = parsed.lines.filter((line, i) => parsed.owner[i] === gate && line.trim() && !line.trim().startsWith('#'));
+    if (!gate || !GROOM_SURFACE_PROOF_COMMANDS.includes(commands.at(-1)?.trim())) return false;
+    if (!trustedGroomSource(detail, runId, fs.readFileSync(workflowFile), started.release?.tools?.archon?.version)) return false;
+    const nodes = (detail.nodes ?? []).filter((n) => n.nodeId === 'final-gate');
+    if (nodes.length !== 1 || nodes[0].state !== 'completed') return false;
+    const line = String(nodes[0].outputPreview ?? '').split(/\r?\n/)[0];
+    const match = /^groom surface proof ([0-9a-f]{64})$/.exec(line);
+    if (!match) return false;
+    const file = path.join(artifacts, 'groom-surface-proof.json');
+    if (!fs.lstatSync(file).isFile()) return false;
+    const bytes = fs.readFileSync(file);
+    if (createHash('sha256').update(bytes).digest('hex') !== match[1]) return false;
+    const proof = JSON.parse(bytes);
+    const tree = git(project, 'rev-parse', `${provenance.baseline}^{tree}`);
+    const baselineLedger = showState((spec) => git(project, 'show', spec), provenance.baseline, 'ledger.json');
+    const execution = nodes[0].execution, sample = execution?.invocation?.checkoutStart;
+    if (execution?.runId !== runId || execution.path !== 'final-gate' || sample?.kind !== 'git' ||
+        sample.commit !== provenance.baseline || !tree.ok || sample.tree !== tree.stdout.trim() ||
+        sample.worktree?.status !== 'clean' || !baselineLedger.ok) return false;
+    const provenanceBytes = fs.readFileSync(path.join(artifacts, 'provenance.json'));
+    return Object.keys(proof).sort().join(',') === 'baseline,head,ledgerSha256,provenanceSha256,release,run,schema,tree,workflow' &&
+      proof.schema === 1 && proof.run === runId && proof.workflow === 'harness-groom' &&
+      proof.release === started.id && proof.baseline === provenance.baseline && proof.head === provenance.baseline &&
+      tree.ok && proof.tree === tree.stdout.trim() &&
+      proof.ledgerSha256 === createHash('sha256').update(JSON.stringify(JSON.parse(baselineLedger.stdout))).digest('hex') &&
+      proof.provenanceSha256 === createHash('sha256').update(provenanceBytes).digest('hex');
+  } catch { return false; }
+}
+
+export function verifyRun(project, runId, workflow, { surfaces = true, actor, recovery } = {}) {
+  const query = recovery ? (_project, args, timeout) => recovery.read(args, timeout) : archonJson;
+  const detail = query(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS);
   const artifacts = runArtifacts(detail, runId);
   const provenance = readJson(path.join(artifacts, 'provenance.json'), null);
+  if (recovery && (detail.id !== runId || detail.workflow_name !== workflow || detail.status !== (recovery.status ?? 'failed') || provenance?.run !== runId || provenance?.baseline !== detail.checkout_baseline?.commit)) throw new Error('historical run evidence changed before recording');
   const started = runRelease(project, provenance, detail.checkout_baseline?.commit ?? null);
+  if (recovery && started.problems.length) throw new Error(`historical release evidence cannot be verified: ${started.problems.join('; ')}`);
   const { release, ledger } = started;
   const required = release?.gates[workflow] ?? [];
   const states = Object.fromEntries((detail.nodes ?? []).map((n) => [n.nodeId, n.state]));
@@ -367,22 +479,20 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor } =
   if (release) {
     if (!required.length) problems.push('workflow has no declared gates');
     if (!surfaces) { /* checked by the caller from git */ } else if (wt && exists(wt)) {
-      for (const [f, h] of Object.entries({ ...ledger.files, ...ledger.preexisting })) {
-        const file = path.join(wt, f);
-        if (!exists(file) || hashFile(file) !== h) problems.push(`surface changed in run: ${f}`);
-      }
-      for (const f of surfaceFiles(wt, ledger)) if (!ledger.files[f] && !ledger.preexisting?.[f]) problems.push(`surface changed in run: ${f}`);
-    } else if (!passedBefore(artifacts, wt)) problems.push(`worktree ${wt} is gone; surfaces not verified`);
-    problems.push(...verifyReused(ledger));
+      for (const { rel } of surfaceDrift(wt, ledger)) problems.push(`surface changed in run: ${rel}`);
+    } else if (!passedBefore(artifacts, wt) && !(workflow === 'harness-groom' && groomSurfaceProof(project, runId, detail, artifacts, provenance, started))) problems.push(`worktree ${wt} is gone; surfaces not verified`);
+    // The reused skills are those of the folder the run recorded, not of this shell's environment.
+    const recorded = claudeConfigOf(project, runId);
+    problems.push(...verifyReused(ledger, recorded && recorded.source !== 'default' ? path.join(recorded.dir, 'skills') : claudeSkillsRoot(release.archon, { HB_HOME: process.env.HB_HOME })));
   }
   if (workflow === 'harness-task' && detail.status !== 'paused') {
     const reviews = readDir(path.join(artifacts, 'reviews')).map((f) => readReview(path.join(artifacts, 'reviews', f)));
     let events;
     try {
-      const evidence = archonJson(project, ['workflow', 'get', runId, '--verbose', '--events'], STATUS_READ_MS);
+      const evidence = query(project, ['workflow', 'get', runId, '--verbose', '--events'], STATUS_READ_MS);
       // Archon 0.13.2: workflow-node-summaries.ts listRunEvents requests all rows; file-store/transaction-reads.ts does not paginate.
       if (!evidence.truncated && !evidence.has_more && !evidence.next_page && !evidence.next_cursor) events = evidence.events;
-    } catch { /* unavailable evidence */ }
+    } catch (e) { if (e.recoveryBinding) throw e; /* unavailable evidence */ }
     let contract = null;
     if (release && started.problems.length === 0) {
       const file = path.join(releasePath(project, started.id), 'archon/harness/harness-task/harness-task.yaml');
@@ -408,7 +518,10 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor } =
   if (workflow === 'harness-groom' && required.includes('baseline-check') && states['baseline-check'] === 'completed' && !baselineEvidence) problems.push('groom baseline evidence does not match the completed node output');
   const failedBaseline = workflow === 'harness-groom' && states['baseline-check'] === 'failed' ? groomBaselineEvidence(detail.nodes ?? [], artifacts, 'failed') : null;
   if (failedBaseline) for (const failure of failedBaseline.failures) problems.push(`groom baseline FAIL ${failure.name} at ${failure.baseline}: ${failure.log}`);
-  if (workflow === 'harness-groom') problems.push(...roundProblems(detail.nodes ?? [], artifacts, detail.status).map((p) => `round mismatch: round ${p.round}: ${p.problem}`));
+  // A groom run Archon failed only for refused proposals a later round repaired has settled; its rounds are checked as a settled run's.
+  const pinned = workflow === 'harness-groom' && release ? releasedGroomWorkflow(project, started.id) : null;
+  const refused = pinned ? refusedRounds(detail.nodes ?? [], artifacts, { status: detail.status, cycle: pinned.cycle }) : null;
+  if (workflow === 'harness-groom') problems.push(...roundProblems(detail.nodes ?? [], artifacts, refused ? 'completed' : detail.status).map((p) => `round mismatch: round ${p.round}: ${p.problem}`));
   // The start commit a harness-task run builds on is checked against Archon's record; a paused run is blocked as well.
   const start = workflow === 'harness-task' ? startProblems(provenance, detail.checkout_baseline) : [];
   problems.push(...start);
@@ -459,7 +572,6 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor } =
   let outcome = null;
   let limit = null;
   if (workflow === 'harness-groom' && release) {
-    const pinned = releasedGroomWorkflow(project, started.id);
     const candidate = pinned && limitOutcome(detail.nodes ?? [], artifacts, {
       run: runId, status: detail.status, cycle: pinned.cycle, limit: pinned.limit, expected: pinned.nodes,
     });
@@ -481,8 +593,8 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor } =
       if (transcript.endsWith('\n')) iterations = transcript.trim().split('\n').map(JSON.parse).filter((e) => /^implement-iteration-/.test(e.step ?? '')
         && (e.type === 'node_complete' || (e.type === 'exec_output' && e.content === '<until_bash>')));
     } catch { /* incomplete evidence cannot establish exhaustion */ }
-    const task = String(detail.user_message ?? '').match(/^Backlog task ([A-Za-z]+-\d+)\b/)?.[1];
-    const named = String(provenance?.task ?? '').match(/^(?:Backlog task )?([A-Za-z]+-\d+)\b/)?.[1];
+    const task = String(detail.user_message ?? '').match(/^Backlog task ([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1];
+    const named = String(provenance?.task ?? '').match(/^(?:Backlog task )?([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1];
     const expectedProblems = new Set(['gate implement-result is failed', 'gate verify is skipped', 'gate final-gate is failed']);
     const ids = new Set();
     const valid = Number.isSafeInteger(limit) && limit > 0 && Array.isArray(attempts) && attempts.length === limit
@@ -517,19 +629,24 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor } =
   // its creation time is not evidence about this run and never blocks it. hb doctor names leftovers by folder instead.
   const tokens = accounting(detail);
   const modelSource = release?.archon?.modelSource;
+  // The folder is the launch's own, not this check's environment.
+  const claudeConfig = claudeConfigOf(project, runId);
   // The delivery launch the run started with carries the rerun recovery decision, so the record keeps it with the run.
   const deliveredLaunch = workflow === 'harness-task' ? deliveryLaunchOf(project, runId) : null;
   // A continuation is identified by its durable attempt; a legacy run has none and is attempt zero. A run whose latest
   // attempt failed still records under that attempt, so the failure and a later success never merge.
   const continuation = workflow === 'harness-task' ? latestAttemptOf(project, runId) : null;
+  // Every problem is gathered by now: a refused run with none is the settled run its rounds show, whatever Archon reports.
+  const repaired = refused && !problems.length;
   const record = {
-    run: runId, workflow, status: detail.status,
+    run: runId, workflow, status: repaired ? 'completed' : detail.status,
     ...(continuation && { attempt: continuation.attempt, continuation: {
       mode: continuation.recovery, actor: continuation.actor ?? null,
       originalActor: continuation.originalActor ?? null, sourceRun: continuation.sourceRun ?? null,
     } }),
-    verdict: stopped || start.length ? 'blocked' : detail.status === 'paused' ? 'paused' : problems.length || detail.status !== 'completed' ? 'blocked' : 'passed',
+    verdict: stopped || start.length ? 'blocked' : detail.status === 'paused' ? 'paused' : problems.length || (detail.status !== 'completed' && !repaired) ? 'blocked' : 'passed',
     ...(outcome && { outcome, limit }),
+    ...(repaired && { outcome: 'refusal-repaired', archonStatus: detail.status, refusals: refused }),
     artifacts: exists(artifacts) ? artifacts : null,
     problems, failedChecks: failedCheckDetails(workflow, detail.nodes ?? [], artifacts), gates: Object.fromEntries(required.map((g) => [g, states[g] ?? 'absent'])), nodes: states,
     outputs: Object.fromEntries((detail.nodes ?? []).map((n) => [n.nodeId, n.outputPreview ?? null])),
@@ -538,6 +655,7 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor } =
     ...(deliveredLaunch?.recovery && { recovery: deliveredLaunch.recovery }),
     ...(modelSource && { modelSource }),
     baseline: detail.checkout_baseline?.commit ?? null, workingPath: wt,
+    ...(claudeConfig && { claudeConfig }),
     provenance,
     ...(baselineEvidence && { baselineEvidence: baselineEvidence.digest, baselineSource: { source: baselineEvidence.source, run: baselineEvidence.run }, baselineFailures: baselineEvidence.failures }),
     checks: readJson(path.join(artifacts, 'checks.json'), null),
@@ -553,13 +671,18 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor } =
       const input = n.execution?.spend?.tokens?.value?.input;
       return [n.nodeId, { durationMs: Number.isFinite(n.durationMs) ? n.durationMs : null, inputTokens: Number.isFinite(input) ? input : null, at: n.startedAt ?? detail.started_at ?? null }];
     })),
+    // What Archon says each failed node died of, on one line cut at 300 characters: it tells a provider failure from the others
+    // in the runs report. A failed node with no error text is left out.
+    nodeErrors: Object.fromEntries((detail.nodes ?? []).filter((n) => n.state === 'failed' && typeof n.error === 'string').map((n) => [n.nodeId, n.error.replace(/\s+/g, ' ').trim().slice(0, 300)]).filter(([, text]) => text)),
   };
+  recovery?.verify();
   if (exists(artifacts)) writeJsonAtomic(path.join(artifacts, 'run-record.json'), record);
-  appendRunsLine(project, { run: runId, workflow, verdict: record.verdict, release: started.id, ...(continuation && { attempt: continuation.attempt }), ...(modelSource && { modelSource }), artifacts: record.artifacts, at: detail.completed_at, usd: spend.usd, tokens: spend.tokens, stopped: record.stopped });
+  recovery?.verify();
+  appendRunsLine(project, { run: runId, workflow, verdict: record.verdict, ...(repaired && { outcome: record.outcome }), release: started.id, ...(claudeConfig && { claudeConfig }), ...(continuation && { attempt: continuation.attempt }), ...(modelSource && { modelSource }), artifacts: record.artifacts, at: detail.completed_at, usd: spend.usd, tokens: spend.tokens, stopped: record.stopped });
   return record;
 }
 
-const RUNS = (project) => path.join(project, '.harness/runs.jsonl');
+const RUNS = (project) => statePath(project, 'runs.jsonl');
 export const appendRunsLine = (project, line) => fs.appendFileSync(RUNS(project), `${JSON.stringify(line)}\n`);
 // Intent and identity must survive a crash in the order in which they were observed.
 export function writeDeliveryLine(project, line) {
@@ -573,7 +696,7 @@ export function writeDeliveryLine(project, line) {
   } finally { fs.closeSync(fd); }
 }
 
-// The delivery launch a managed run started with, from .harness/runs.jsonl: the last line that names it.
+// The delivery launch a managed run started with, from the state folder's runs.jsonl: the last line that names it.
 export function deliveryLaunchOf(project, runId) {
   const file = RUNS(project);
   if (!exists(file)) return null;
@@ -584,7 +707,20 @@ export function deliveryLaunchOf(project, runId) {
   return found;
 }
 
-// The last stop reason .harness/runs.jsonl holds for a run, so hb run --check decides as hb run did.
+// The Claude config folder a run recorded at launch, from the first journal line that names one: a resume appends lines of
+// its own, and the original launch decides. Null for a run of a release that does not apply, or recorded before this existed.
+export function claudeConfigOf(project, runId) {
+  const file = RUNS(project);
+  for (const line of exists(file) ? fs.readFileSync(file, 'utf8').split('\n') : []) {
+    try {
+      const c = JSON.parse(line);
+      if (c?.run === runId && typeof c.claudeConfig?.dir === 'string' && typeof c.claudeConfig.source === 'string') return { dir: c.claudeConfig.dir, source: c.claudeConfig.source };
+    } catch { /* a blank or partial line */ }
+  }
+  return null;
+}
+
+// The last stop reason the state folder's runs.jsonl holds for a run, so hb run --check decides as hb run did.
 function recordedStop(project, runId) {
   let found = null;
   const text = exists(RUNS(project)) ? fs.readFileSync(RUNS(project), 'utf8') : '';
@@ -597,6 +733,15 @@ function recordedStop(project, runId) {
   return found;
 }
 
+// One journal line that settles its run for the brief: a verdict, unless it was paused, with a time, or a complete
+// retirement (run, retired: true, a nonblank reason and actor, and a time). Anything less leaves the run to record.
+export function settledRunLine(row) {
+  if (!row || typeof row.run !== 'string' || !row.run) return null;
+  if (typeof row.verdict === 'string' && row.verdict !== 'paused' && row.at != null) return { verdict: row.verdict };
+  if (row.retired === true && typeof row.reason === 'string' && row.reason.trim() && typeof row.by === 'string' && row.by.trim() && row.retiredAt != null) return { verdict: 'retired', reason: row.reason, by: row.by };
+  return null;
+}
+
 // Every well-formed journal line, in the order it was written.
 export function journalLines(project) {
   const file = RUNS(project);
@@ -604,6 +749,16 @@ export function journalLines(project) {
   return fs.readFileSync(file, 'utf8').split('\n').flatMap((line) => {
     try { const r = JSON.parse(line); return r && typeof r === 'object' && !Array.isArray(r) ? [r] : []; } catch { return []; }
   });
+}
+
+// The spend the harness recorded for each run a spend limit stopped, as a Map from run id: the last journal line of a run
+// with a non-empty `stopped` and a `usd` above 0. The journal's `usd` is 0 both when nothing was metered and when nothing was spent.
+export function stoppedSpend(project) {
+  const spent = new Map();
+  for (const r of journalLines(project)) {
+    if (typeof r.run === 'string' && r.run && typeof r.stopped === 'string' && r.stopped.trim() && Number.isFinite(r.usd) && r.usd > 0) spent.set(r.run, r.usd);
+  }
+  return spent;
 }
 
 export const RECOVERY_MODES = ['resume', 'adopt'];
@@ -645,7 +800,8 @@ export function latestAttemptOf(project, runId) {
 }
 
 export const taskScript = (project, args, { exec = run, ...opts } = {}) => {
-  const res = exec(process.execPath, [path.join(project, '.harness/bin/task.mjs'), ...args], { cwd: project, allowFail: true, ...opts });
+  stillWorking(`task ${args[0]}`);
+  const res = exec(process.execPath, [statePath(project, 'bin/task.mjs'), ...args], { cwd: project, allowFail: true, ...opts });
   if (!res.ok) throw new Error(`task ${args[0]}: ${res.stderr.trim() || (res.status === null ? 'stopped before it finished' : `exited ${res.status}`)}`);
   return args.includes('--json') ? JSON.parse(res.stdout) : res.stdout;
 };
@@ -676,13 +832,18 @@ function ledgerChanges(project, before) {
 }
 
 // Fetches origin's <branch> into its remote-tracking ref, the ref Archon cuts a run from. { missing } | { error } | { ref }.
+// One network trip when the branch is there; only a failed fetch asks ls-remote, to tell a missing branch from an
+// unreachable origin (DH-995). git's own fetch text may be translated, so only ls-remote's status 2 says missing.
 export function fetchBranch(project, branch) {
+  const ref = `refs/remotes/origin/${branch}`;
+  stillWorking(`fetch ${branch} from origin`);
+  const fetched = git(project, 'fetch', '-q', 'origin', `+refs/heads/${branch}:${ref}`);
+  if (fetched.ok) return { ref };
+  stillWorking(`ask origin whether ${branch} exists`);
   const listed = git(project, 'ls-remote', '--exit-code', 'origin', `refs/heads/${branch}`);
   if (listed.status === 2) return { missing: true };
-  const ref = `refs/remotes/origin/${branch}`;
-  const fetched = listed.ok ? git(project, 'fetch', '-q', 'origin', `+refs/heads/${branch}:${ref}`) : listed;
-  if (!fetched.ok) return { error: fetched.stderr.trim() || `git exited ${fetched.status}` };
-  return { ref };
+  const failed = listed.ok ? fetched : listed;
+  return { error: failed.stderr.trim() || `git exited ${failed.status}` };
 }
 
 // Fetches origin's <branch> and reads the release its ledger names.
@@ -690,7 +851,7 @@ function originRelease(project, branch) {
   const fetched = fetchBranch(project, branch);
   if (!fetched.ref) return fetched;
   const { ref } = fetched;
-  const shown = git(project, 'show', `${ref}:.harness/ledger.json`);
+  const shown = showState((spec) => git(project, 'show', spec), ref, 'ledger.json');
   let release = null;
   try { release = shown.ok ? JSON.parse(shown.stdout).release : null; } catch { /* unreadable ledger */ }
   return { ref, release: typeof release === 'string' && release ? release : null };
@@ -745,7 +906,7 @@ export function checkTaskBranch(project, id, { integration = 'main', actor } = {
   const task = originRelease(project, branch);
   if (task.missing) throw new Error(`origin has no ${branch}; the run is cut from it, so push it or claim ${id} again`);
   if (task.error) throw new Error(`cannot read ${branch} from origin: ${task.error}`);
-  if (!task.release) throw new Error(`${branch} has no readable .harness/ledger.json with a release`);
+  if (!task.release) throw new Error(`${branch} has no readable ${stateRel(project, 'ledger.json')} with a release`);
   if (task.release === active) return { ref: task.ref, release: task.release };
   // Only this refusal is tagged for the retrospective; the four above are not a stale branch.
   const stale = (msg) => refused(msg, 'stale-task-branch');
@@ -775,20 +936,20 @@ export function checkTaskBranch(project, id, { integration = 'main', actor } = {
 
 // A managed run cuts a fresh worktree from the task branch's tracked tree, so a project that force-adds its release cache
 // must track the active release there too; otherwise the run starts without the harness files it is checked against.
-// `.harness/.gitignore` ignores `releases/`, so only tracked entries count. An unlistable ref warns about nothing.
+// The state folder's .gitignore ignores `releases/`, so only tracked entries count. An unlistable ref warns about nothing.
 export function releaseSourceWarnings(project, ref, release) {
-  const listed = git(project, 'ls-tree', '-r', '--name-only', ref, '--', '.harness/releases');
+  const listed = git(project, 'ls-tree', '-r', '--name-only', ref, '--', ...STATE_DIRS.map((d) => `${d}/releases`));
   if (!listed.ok) return [];
   const tracked = [...new Set(listed.stdout.split(/\r?\n/).map((f) => f.split('/')[2]).filter(Boolean))];
   if (!tracked.length || tracked.includes(release)) return [];
-  return [`hb: warning: the task branch tracks release source for ${tracked.join(', ')} under .harness/releases but not the active release ${release}; its fresh worktree will lack the active harness files. Track it with: git add -f .harness/releases/${release}`];
+  return [`hb: warning: the task branch tracks release source for ${tracked.join(', ')} under ${stateRel(project, 'releases')} but not the active release ${release}; its fresh worktree will lack the active harness files. Track it with: git add -f ${stateRel(project, 'releases')}/${release}`];
 }
 
 // Pin the complete ledger task so every fresh workflow node can read the same untruncated context.
 function taskContext(project, show) {
   const bytes = JSON.stringify(show);
   const digest = createHash('sha256').update(bytes).digest('hex');
-  const dir = path.join(project, '.harness', 'task-context');
+  const dir = statePath(project, 'task-context');
   const file = path.resolve(dir, `${digest}.json`);
   fs.mkdirSync(dir, { recursive: true });
   const tmp = `${file}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
@@ -910,10 +1071,29 @@ export function checkRunMessage(workflow, route, message) {
   if (/^Run message:/m.test(text)) throw refused(RUN_MESSAGE_LINE_REFUSAL, 'message-too-long');
 }
 
+// A task's integration is part of its approved text, so the fix for a wrong one is a scope change, not the ledger default.
+export const integrationFix = (id) => `If ${id}'s integration names the wrong branch, correct it: hb task scope-change ${id} --reason <reason> --regrill --as <po-or-delegate>. Only the task's PO or recorded delegate changes its target. Then edit the integration field in ${id}'s task file and save: hb task save ${id} --as <po-or-delegate>. Re-groom: hb run harness-groom --task ${id} --as <coordinator-or-po>; while a current claim makes it applicable, its authorized coordinator or PO adds --claimed. Scope-change clears the counted claim. Wait for and check the groom, resolve its findings, then have the PO or delegate approve that exact new version: hb task ready ${id} --channel "<approval and where>" --as <po-or-delegate>. After this READY, the original claimant should claim again: hb task claim ${id} --as <original-claimant>. Existing claim rules preserve own commits and the original baseline of a branch with its own commits; a branch fully contained in the corrected integration may fast-forward and use that integration as its new baseline. Do not release unnecessarily.`;
+const originMissing = (branch, id) => `origin has no ${branch}. Branch (literal JSON data): ${JSON.stringify(branch)}. Fetch refspec (literal JSON data): ${JSON.stringify(`refs/heads/${branch}:refs/remotes/origin/${branch}`)}. Push that exact branch if it exists locally, only under existing authority. If it is restored remotely, fetch the exact refspec from origin to populate the tracking ref, including in single-branch clones. ${integrationFix(id)} Then retry the task run as its claimant.`;
+
+// The task's integration branch must exist on origin and not be declared protected there (integration.protected, read
+// at the ref the fetch just made), so both are refused before any paid step. An unreachable origin adds no refusal.
+function refuseOrigin(project, branch, id) {
+  const fetched = fetchBranch(project, branch);
+  if (fetched.missing) throw new Error(originMissing(branch, id));
+  const guarded = fetched.ref ? protectedTarget(project, fetched.ref, branch, id) : { ok: true };
+  if (!guarded.ok) throw refused(guarded.reason, 'protected-target');
+}
+
+// A worktree run is cut from a tree; a release file that tree lacks fails the run at its provenance step (DH-829).
+function refuseUnsaved(project, ref) {
+  const missing = missingFromTree(project, ref);
+  if (missing.length) throw refused(`${ref} lacks ${missing.length} file(s) the active release needs, so the run cut from it would fail: ${missingText(missing)}. Commit them${ref === 'HEAD' ? '' : ' to the branch and push it'}, then run again.`, 'release-files-unsaved');
+}
+
 // Every check a new run needs before any Archon process starts. Returns the run message, the base branch, the task's
 // integration branch for a task run, which the run's gate checks against, and warnings to print before the run starts.
 // Every harness-task run with a task refreshes its integration branch; a worktree run also checks the task branch.
-function preflightRunBody(project, workflow, message, { noWorktree, task, actor, branch, claimed } = {}) {
+function preflightRunBody(project, workflow, message, { noWorktree, task, actor, branch, claimed, env = process.env, pluginList } = {}) {
   if (task && workflow !== ADJUDICATE && workflow !== RECHECK && !/^[a-z]+:\S+$/.test(actor ?? '')) {
     throw refused('name who runs this with --as <host>:<name> (or set HB_ACTOR); a --task run records its receipts as that actor', 'actor-missing');
   }
@@ -922,6 +1102,8 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     throw new Error('a run started without --task cannot begin "Backlog task": hb sets that prefix for a --task run, whose task is the one it delivers; start it with --task <ID> --as <host>:<name>, or reword the message');
   }
   let base = git(project, 'branch', '--show-current').stdout.trim();
+  // A harness-task run checks the task branch it is cut from; any other worktree run is cut from this checkout's commit.
+  if (!noWorktree && !(task && workflow === 'harness-task')) refuseUnsaved(project, 'HEAD');
   let integration, sourceFacts, recovery;
   const warnings = [];
   const originalMessage = message ?? '';
@@ -936,12 +1118,13 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     integration = show.meta.integration || 'main';
     sourceFacts = { version: show.version, claimBaseline: status.claim.baseline ?? null, claimReceipt: status.claim.receipt ?? null };
     // The run's gate resolves origin/<integration>, so a missing branch is refused here, before any Archon call.
-    if (fetchBranch(project, integration).missing) throw new Error(`origin has no ${integration}; push that branch or correct the task's integration field, then run again`);
+    refuseOrigin(project, integration, task);
     // A managed run (no --branch, no --no-worktree) alone records the host launch proof delivery needs and cuts a fresh
     // worktree from the task branch, so the two warnings name what such a run would otherwise discover after it started.
     if (noWorktree) warnings.push(`hb: warning: a --no-worktree run cannot deliver its task branch automatically: delivery needs a host launch proof that only a managed run records. The run still starts; rerun it as a managed run (hb run harness-task --task ${task} --as ${actor}) to deliver.`);
     else {
       const checked = checkTaskBranch(project, task, { integration, actor });
+      refuseUnsaved(project, checked.ref);
       if (!branch) warnings.push(...releaseSourceWarnings(project, checked.ref, checked.release));
     }
     // A managed rerun continues the implement session of the latest unfinished run for this task and task branch, or
@@ -973,18 +1156,21 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     message += `\n\nClaim baseline: ${status.claim.baseline ?? 'unavailable'}`;
     base = `hb/task/${task}`;
   } else if (task && workflow === 'harness-groom') {
-    // A groom proposal must keep the task's po, so a task without one can never settle: refuse before any model step. The
-    // owner may still be unnamed; acceptance waits for it, the groom does not.
+    // A groom must keep its PO; its owner may still be unnamed until acceptance.
+    // Match load-task before any model step and give per-task recovery without changing default roles.
     const shown = taskScript(project, ['show', task, '--json']);
     // A closed task takes no groom until its PO reopens it.
     if (shown.derived?.stage === 'CLOSED') throw refused(`${task} is closed; nothing to groom. Its PO reopens it with hb task reopen ${task} --channel "<words>" --as <po>`, 'task-closed');
-    if (!shown.meta?.po) throw refused(`${task} has no product owner yet, and a groom proposal must keep the one it has; hb task next-step ${task} names who fills its role fields, then run again`, 'roles-missing');
+    if (!shown.meta?.po) throw refused(`${task} has no product owner yet, and a groom proposal must keep the one it has. Nothing launched. Its product owner (by default the agent that set the harness up) sets po in this task's file and saves it under its own name: hb task save ${task} --as <the product owner>. If the product owner is a person, they save it as themselves; an agent uses its own assigned role and actor. If authority is missing, ask the authorized role holder or the person who must supply it; never appoint yourself or act as that person. This per-task repair needs no change to role defaults. An unnamed owner does not block grooming; acceptance still needs an owner in force through the existing onboarding rules. hb task next-step ${task} shows the existing role recovery. Then run again`, 'roles-missing');
     // A groom changes the task version a claim was made for, so a claimed task is groomed only on the explicit word of
     // its coordinator or PO; the result is then applied and noted on the task. Refused here, before any model step.
     const claimant = shown.derived?.claim?.actor?.id;
     if (claimant && !claimed) throw refused(`${task} is claimed by ${claimant}, and a groom changes the task version that claim was made for. Release the claim first (hb task release ${task} --reason "<why>" --as <coordinator>), or have the task's coordinator or PO groom it as it is with --claimed: the result is applied and noted on the task`, 'task-claimed');
-    if (claimant && ![shown.meta?.coordinator, shown.meta?.po, ...(shown.coordinators ?? [])].filter(Boolean).includes(actor)) throw refused(`--claimed is for ${task}'s coordinator (${shown.meta?.coordinator || 'none'}) or PO (${shown.meta?.po || 'none'}); ${actor} is neither, and ${task} is claimed by ${claimant}`, 'claimed-authority');
+    if (claimant && !(shown.roles ? [...shown.roles.coordinator.actors, ...shown.roles.po.actors] : [shown.meta?.coordinator, shown.meta?.po, ...(shown.coordinators ?? [])]).filter(Boolean).includes(actor)) throw refused(`--claimed is for ${task}'s coordinator (${shown.meta?.coordinator || 'none'}) or PO (${shown.meta?.po || 'none'}); ${actor} is neither, and ${task} is claimed by ${claimant}`, 'claimed-authority');
     // The admission travels in the run message, which hb alone writes for a --task run; recording checks it again.
+    // The groom's task is later claimed on its integration branch, so a missing one is refused before any paid step.
+    const groomBranch = shown.meta?.integration || 'main';
+    refuseOrigin(project, groomBranch, task);
     message = `${task}${claimant ? `\n${CLAIMED_LINE} ${actor}` : ''}\n${runInputLine([originalMessage].filter(Boolean))}`;
   } else if (workflow === 'harness-groom') {
     // A groom whose message names a task records on that task, so its claim is checked here as well. Only hb writes
@@ -997,6 +1183,13 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
   }
   else if (task && workflow !== ADJUDICATE && workflow !== RECHECK) message = `${task} ${message ?? ''}`.trim();
   checkRunMessage(workflow, runMessageRoute(project, workflow), message);
+  let release, steps = [];
+  try { release = activeRelease(project); } catch { /* older callers can preflight without an installed release */ }
+  if (release?.archon?.workflowPlugins?.length) {
+    try { steps = workflowSteps(project, workflow); } catch { /* not a rendered harness workflow */ }
+    const problem = workflowPluginsProblem(project, release, steps, { base, noWorktree, env, list: pluginList });
+    if (problem) throw refused(problem, 'workflow-plugins');
+  }
   return { message, base, integration, sourceFacts, warnings, ...(recovery && { recovery }) };
 }
 
@@ -1026,14 +1219,11 @@ const scalar = (text) => {
   return quoted ? quoted[2] : value;
 };
 
-// The AI steps the run would take, as the installed release renders them. A mapped release writes provider/model next
-// to each AI node; an unmapped one has only the file's top level, filled from harness.json archon, which applies to
-// every step. The per-node line wins, exactly as Archon reads it.
-export function workflowSteps(project, workflow) {
-  if (!/^[A-Za-z0-9][\w-]*$/.test(workflow)) throw new Error(`invalid workflow name ${JSON.stringify(workflow)}`);
-  const file = path.join(project, '.archon/workflows/harness', workflow, `${workflow}.yaml`);
-  if (!exists(file)) throw new Error(`the active release has no workflow ${workflow}; hb apply installs the release's workflows`);
-  const text = fs.readFileSync(file, 'utf8');
+// The AI steps of a rendered workflow file. A mapped release writes provider/model next to each AI node; an unmapped one
+// has only the file's top level, filled from the manifest's archon, which applies to every step. The per-node line wins,
+// exactly as Archon reads it. `capped` is true for a Claude step that is not a loop and carries its own maxBudgetUsd:
+// the only step Archon stops inside the step at a dollar cap.
+export function renderedSteps(text) {
   const { lines, nodes } = parseNodes(text);
   const top = {};
   for (const line of lines) {
@@ -1044,19 +1234,41 @@ export function workflowSteps(project, workflow) {
     const key = node.keys.find((k) => k.name === name);
     return key ? scalar((lines[key.line].match(/:\s*(.*)$/) ?? [])[1]) : undefined;
   };
-  return nodes.filter((n) => n.ai).map((node) => ({
-    node: node.id,
-    provider: own(node, 'provider') ?? top.provider ?? 'unknown',
-    model: own(node, 'model') ?? top.model ?? 'unknown',
-  }));
+  return nodes.filter((n) => n.ai).map((node) => {
+    const provider = own(node, 'provider') ?? top.provider ?? 'unknown';
+    return {
+      node: node.id,
+      provider,
+      model: own(node, 'model') ?? top.model ?? 'unknown',
+      loop: node.loop,
+      capped: provider === 'claude' && !node.loop && node.keys.some((k) => k.name === 'maxBudgetUsd' && !k.claudeOnly),
+    };
+  });
 }
 
-// What a step needs before it can run: the DeepSeek key for a deepseek-* model (the release points the whole Archon
-// process at DeepSeek), otherwise the provider's own login. `auth` is injected: agentAuth from doctor.mjs in the CLI,
-// a fake in tests, because doctor.mjs already imports this module.
-function stepNeed(step, authState, env) {
+// The AI steps the run would take, as the installed release renders them.
+// With the release, a step whose pick carries a key variable names it (the pick of a round node is its logical node's).
+export function workflowSteps(project, workflow, release) {
+  if (!/^[A-Za-z0-9][\w-]*$/.test(workflow)) throw new Error(`invalid workflow name ${JSON.stringify(workflow)}`);
+  const file = path.join(project, '.archon/workflows/harness', workflow, `${workflow}.yaml`);
+  if (!exists(file)) throw new Error(`the active release has no workflow ${workflow}; hb apply installs the release's workflows`);
+  const picks = release?.archon?.models?.[workflow] ?? {};
+  return renderedSteps(fs.readFileSync(file, 'utf8')).map((step) => {
+    const key = picks[step.node.replace(/-r\d+$/, '').replace(/-fresh$/, '')]?.key;
+    return key ? { ...step, key } : step;
+  });
+}
+
+// What a step needs before it can run: the key variable its pick names (a Pi vendor), the DeepSeek key for a deepseek-*
+// model (the release points the whole Archon process at DeepSeek), otherwise the provider's own login. null: a provider
+// with vendors whose vendor needs no key. `auth` is injected: agentAuth from doctor.mjs in the CLI, a fake in tests,
+// because doctor.mjs already imports this module.
+// `env` is the environment the run gets; `named` is the Claude config folder of a run when it is not the default.
+function stepNeed(step, authState, env, named, removed) {
+  if (step.key) return { id: step.key, label: step.key, present: Boolean((env[step.key] ?? '').trim()), how: `set ${step.key} in the environment, not in a file${removedNote(step.key, removed)}` };
+  if (PROVIDER_TABLE[step.provider]?.keys) return null;
   if (onDeepseek(step)) return { id: 'deepseek', label: DEEPSEEK.key, present: Boolean((env[DEEPSEEK.key] ?? '').trim()), how: `set ${DEEPSEEK.key} in the environment, not in a file` };
-  if (step.provider === 'claude') return { id: 'claude', label: 'Claude login', present: authState.claude === true, how: 'run claude auth login' };
+  if (step.provider === 'claude') return { id: 'claude', label: 'Claude login', present: authState.claude === true, how: named ? `run ${claudeLoginCommand(named)}` : 'run claude auth login' };
   if (step.provider === 'codex') return { id: 'codex', label: 'Codex login', present: authState.codex === true, how: 'run codex login' };
   return { id: step.provider, label: `${step.provider} sign-in`, present: false, how: `install and sign in the ${step.provider} provider` };
 }
@@ -1083,29 +1295,77 @@ function estimateText(estimate, { workflow, sizeClass, deepseek }) {
   return lines;
 }
 
+// `hb run` prints the estimate by itself for a project's first run (no journal line names a run) and for a run whose
+// estimated cost, the larger of the workflow and task class mean, reaches this share of `limits.runUsd`. A launch-only
+// line has no `run`, so a first launch that died before starting still counts as no earlier run.
+const ESTIMATE_SHARE = 0.5;
+export function launchEstimateLines(project, release, workflow, { task, deepseek, limits }) {
+  const first = !readRuns(RUNS(project)).lines.some((l) => typeof l?.run === 'string');
+  const sizeClass = taskSizeClass(project, task);
+  const means = deepseek ? [] : [release.estimate?.workflows?.[workflow]?.usd, sizeClass && release.estimate?.classes?.[sizeClass]?.usd].filter((u) => typeof u === 'number');
+  const usd = Math.max(0, ...means);
+  const heavy = means.length > 0 && usd >= limits.runUsd * ESTIMATE_SHARE;
+  if (!first && !heavy) return [];
+  const lines = estimateText(release.estimate, { workflow, sizeClass, deepseek });
+  if (heavy) lines.push(`estimate: this run is estimated at about $${usd.toFixed(2)}, ${Math.round((usd / limits.runUsd) * 100)}% of the $${limits.runUsd} run limit (limits.runUsd); hb prints the estimate for a run that reaches ${ESTIMATE_SHARE * 100}% of the limit and for a project's first run, and never stops a run for it`);
+  return lines;
+}
+
 // `hb run --preflight`: read what the run would need, print it, and stop before any Archon process, run record or
 // model call. Launch refusals are reported as unmet requirements. Returns { ok, lines }; the caller prints and exits.
-export function preflightReport(project, workflow, { task, actor, subject, branch, claimed, message = '', noWorktree = false, env = process.env, auth = () => ({}) } = {}) {
+export function preflightReport(project, workflow, options) {
+  return withProgress(() => preflightReportBody(project, workflow, options));
+}
+
+function preflightReportBody(project, workflow, { task, actor, subject, head, branch, claimed, message = '', noWorktree = false, env = process.env, auth = () => ({}) } = {}) {
   const release = activeRelease(project);
-  const steps = workflowSteps(project, workflow);
-  const authState = auth(env) ?? {};
+  const steps = workflowSteps(project, workflow, release);
+  // The login is judged with the environment a run gets, so the folder a run uses is the one asked; an unusable
+  // HB_CLAUDE_CONFIG_DIR is reported as the refusal a run would give, and the default folder is not asked instead.
+  let claude = { env, named: null, removed: [] };
+  let refusal = null;
+  try {
+    const config = claudeConfig(release.archon, env);
+    claude = { ...claudeEnv(config, env), named: namedFolder(config) };
+  } catch (err) { refusal = err.message; }
+  const authState = (refusal ? auth(env, null) : auth(env, claude.env)) ?? {};
   const lines = [`preflight ${workflow}${task ? ` for ${task}` : ''}`];
   const needs = new Map();
   for (const step of steps) {
-    const need = stepNeed(step, authState, env);
+    const need = stepNeed(step, authState, claude.env, claude.named, claude.removed);
+    if (!need) { lines.push(`step ${step.node}: ${step.provider}/${step.model}; no key needed`); continue; }
     needs.set(need.id, need);
     lines.push(`step ${step.node}: ${step.provider}/${step.model}; ${need.label} ${need.present ? 'present' : 'missing'}`);
   }
   if (!steps.length) lines.push('steps: none; this workflow has no AI step that needs a sign-in or key');
+  // A launch asks for every key variable of the release, whichever workflow it runs, except a harness-integrate that maps no step
+  // (launchEnv skips it), so the variables no step of this workflow names are reported too.
+  if (workflow !== INTEGRATE || Object.keys(release.archon?.models?.[INTEGRATE] ?? {}).length) {
+    for (const [name, by] of keyNeeds(release.archon?.models)) {
+      if (needs.has(name)) continue;
+      const need = stepNeed({ key: name }, authState, claude.env, claude.named, claude.removed);
+      needs.set(name, need);
+      lines.push(`key ${name}: ${need.present ? 'present' : 'missing'} (needed by ${by})`);
+    }
+  }
   const deepseek = steps.some(onDeepseek);
-  for (const need of needs.values()) if (!need.present) lines.push(`unmet: ${need.label} is missing; ${need.how}`);
+  // Every launch of an applying release refuses an unusable folder, whatever the workflow's steps, so the preflight does too.
+  if (refusal) lines.push(`unmet: ${refusal}`);
+  for (const need of needs.values()) if (!need.present && !(refusal && need.id === 'claude')) lines.push(`unmet: ${need.label} is missing; ${need.how}`);
   lines.push(...estimateText(release.estimate, { workflow, sizeClass: taskSizeClass(project, task), deepseek }));
+  // A DeepSeek step is left out as the estimate leaves out DeepSeek dollar figures: its reported cost is not its price (docs/findings.md F-DS-3).
+  const gap = spendGapLine(steps.filter((s) => !onDeepseek(s)), releaseLimits(releasePath(project, release.id)));
+  if (gap) lines.push(gap);
   lines.push(noWorktree
     ? 'worktree: --no-worktree was requested; the run works in the current checkout, which it may change'
     : 'worktree: the run uses its own git worktree; the current checkout is left unchanged');
   let launchOk = true;
   try {
-    if (subject !== undefined && workflow !== ADJUDICATE) throw new Error(`--subject is only for ${ADJUDICATE}`);
+    validateRunTargetOptions(workflow, { task, subject, head });
+    if (workflow === RECHECK) {
+      selectRecheckTarget(project, task, subject, head);
+      lines.push('recheck target: checked against local refs; launch fetches current refs');
+    }
     if (workflow === ADJUDICATE && !task) throw new Error(`${ADJUDICATE} needs --task`);
     if (workflow === ADJUDICATE) {
       const sel = taskScript(project, ['findings', task, ...(subject !== undefined ? ['--subject', subject] : []), '--json']);
@@ -1116,14 +1376,15 @@ export function preflightReport(project, workflow, { task, actor, subject, branc
       launchIntegrate(project, { task, actor, noWorktree, preflight: true, listRuns: () => ({ runs: [] }) });
       lines.push('launch checks: Archon run-state checks unknown without an Archon process');
     } else {
-      preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed });
+      preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed, env });
       lines.push('launch checks: Archon run-state checks unknown without an Archon process');
     }
   } catch (err) {
     launchOk = false;
-    lines.push(`unmet: ${err.message}`);
+    // The unusable-folder refusal is printed above; the launch check throws the same text with the brief pointer after it.
+    if (!(refusal && err.message.startsWith(refusal))) lines.push(`unmet: ${err.message}`);
   }
-  return { ok: launchOk && [...needs.values()].every((n) => n.present), lines };
+  return { ok: launchOk && !refusal && [...needs.values()].every((n) => n.present), lines };
 }
 
 // The task's size class, when the ledger records one; a preflight without --task has none.
@@ -1154,7 +1415,7 @@ export const branchName = (workflow, now = Date.now(), pid = process.pid) => `hb
 export function taskRunLimitCheck(config, list) {
   if (config === undefined) return null;
   if (!config || typeof config !== 'object' || Array.isArray(config) || !Number.isSafeInteger(config.limit) || config.limit <= 0 || !['warn', 'refuse'].includes(config.mode) || Object.keys(config).some((k) => !['limit', 'mode'].includes(k)))
-    throw new Error('harness.json: taskRunLimit requires a positive integer limit and mode warn or refuse');
+    throw new Error('taskRunLimit in the manifest requires a positive integer limit and mode warn or refuse');
   let count;
   try {
     for (let limit = 1000; limit <= 100000; limit *= 10) {
@@ -1173,18 +1434,44 @@ export function taskRunLimitCheck(config, list) {
   return diagnostic && `hb: warning: ${diagnostic}`;
 }
 
-export function prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout = 180000 } = {}) {
+// Archon returns only the newest rows; a complete baseline proves that a later owned run is new even after PID reuse.
+function completeRunListing(list, first) {
+  for (let limit = 1000; limit <= 100000; limit *= 10) {
+    const res = limit === 1000 && first ? first : list(limit);
+    if (!Array.isArray(res?.runs) || res.scopeFallback === true || !Number.isInteger(res.total) || res.total < res.runs.length) break;
+    if (res.runs.length === res.total) return res.runs;
+    if (res.runs.length < limit) break;
+  }
+  throw new Error('cannot establish complete Archon run inventory');
+}
+
+function validateRunTargetOptions(workflow, { task, subject, head }) {
   if (subject !== undefined && workflow !== ADJUDICATE && workflow !== RECHECK) throw new Error(`--subject is only for ${ADJUDICATE} or ${RECHECK}`);
   if (head !== undefined && workflow !== RECHECK) throw new Error(`--head is only for ${RECHECK}`);
   if (workflow === RECHECK) {
     if (!task) throw new Error(`${RECHECK} needs --task`);
     if (!['task', 'code'].includes(subject ?? '')) throw new Error(`${RECHECK} needs --subject task or code`);
     if (subject === 'task' && head !== undefined) throw new Error('--head is only for --subject code');
+  }
+}
+
+function selectRecheckTarget(project, task, subject, head) {
+  const sel = taskScript(project, ['recheck-target', task, '--subject', subject, ...(head !== undefined ? ['--head', head] : []), '--no-fetch', '--json']);
+  if (sel.condition === 'PAUSED') throw new Error(`${task} is paused; nothing to recheck`);
+  return sel;
+}
+
+export function prepareRun(project, workflow, message, options) {
+  return withProgress(() => prepareRunBody(project, workflow, message, options));
+}
+
+function prepareRunBody(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout = 180000, namingMs } = {}) {
+  validateRunTargetOptions(workflow, { task, subject, head });
+  if (workflow === RECHECK) {
     // Capture the task version or the task branch head at launch: fetch both before the selection reads them.
     const fetched = git(project, 'fetch', '-q', 'origin', '+refs/heads/hb/*:refs/remotes/origin/hb/*');
     if (!fetched.ok) throw new Error(`cannot fetch the ledger and task branches before the recheck: ${fetched.stderr.trim() || `git exited ${fetched.status}`}`);
-    const sel = taskScript(project, ['recheck-target', task, '--subject', subject, ...(head !== undefined ? ['--head', head] : []), '--no-fetch', '--json']);
-    if (sel.condition === 'PAUSED') throw new Error(`${task} is paused; nothing to recheck`);
+    const sel = selectRecheckTarget(project, task, subject, head);
     if (!sel.work) return { noWork: { status: 'no-work', verdict: 'no-work', problems: [], recorded: null, message: `${task} has no selected ${sel.subject} finding and no uncovered ${sel.subject} target; nothing to recheck (${sel.reason})` } };
     message = `${task} ${sel.subject} ${sel.target}`;
   }
@@ -1201,7 +1488,7 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
     precheck(personalFiles(process.env));
     launch = workflow === INTEGRATE
       ? launchIntegrate(project, { task, actor, noWorktree, listRuns: () => archonJson(project, ['workflow', 'runs', '--limit', '1000']) }) : null;
-    pre = launch ? { message: launch.message, integration: launch.integration } : preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed });
+    pre = launch ? { message: launch.message, integration: launch.integration } : preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed, env: process.env });
   } catch (err) {
     const r = recordRefusal(project, err, { workflow, task, runTask: filer(project) });
     if (r.line) console.error(r.line);
@@ -1212,8 +1499,8 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
   // record a resume that never happened.
   if (pre.recovery?.action === 'resume') throw new Error('this release reports a cross-run implement resume mechanism, but this hb has no launch wiring for it; nothing launched');
   const plain = archonEnv();
-  // A release that binds no model to harness-integrate runs it with the plain Archon environment.
-  const env = launch && !Object.keys(activeRelease(project).archon?.models?.[INTEGRATE] ?? {}).length ? plain : runEnv(activeRelease(project), plain);
+  const release = activeRelease(project);
+  const { env, claude } = launchEnv(release, plain, launch && !Object.keys(release.archon?.models?.[INTEGRATE] ?? {}).length);
   const bin = archonBin(project);
   // A workflow hb cannot read names no agent CLI, so nothing is asked for it.
   let aiSteps = [];
@@ -1221,7 +1508,8 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
   const brokenCli = agentCliProblem(aiSteps);
   if (brokenCli) throw new Error(brokenCli);
   for (const s of staleRuns(project, { timeout: queryTimeout, env: plain })) {
-    console.error(`hb: run ${s.id} (${s.workflow}) is marked running but its owner, process ${s.pid} on this machine, has gone; release it with: "${bin}" workflow abandon ${s.id}`);
+    const { text } = abandonAdvice(bin, project, s.id, plain, queryTimeout);
+    console.error(appendAdvice(`hb: run ${s.id} (${s.workflow}) is marked running but its owner, process ${s.pid} on this machine, has gone; release it with: "${bin}" workflow abandon ${s.id}`, text));
   }
   if (workflow === 'harness-task') {
     const file = path.join(releasePath(project, activeRelease(project).id), 'task-run-limit.json');
@@ -1229,12 +1517,14 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
     if (warning) console.error(warning);
   }
   const listing = archonJson(project, ['workflow', 'runs', '--limit', '1000']);
-  const before = new Set(listing.runs.map((r) => r.id));
+  const baselineRuns = namingMs > 0 ? completeRunListing((limit) => archonJson(project, ['workflow', 'runs', '--limit', String(limit)], queryTimeout), listing) : listing.runs;
+  const before = new Set(baselineRuns.map((r) => r.id));
   // The limits of the active release, the one this run starts on; today's spend is read once, before the run.
   const limits = releaseLimits(releasePath(project, activeRelease(project).id));
   const dayBefore = daySpend(listing, (id) => archonJson(project, ['workflow', 'get', id, '--verbose']));
   const refusal = dayRefusal(dayBefore, limits);
   if (refusal) throw new Error(refusal);
+  const estimateLines = launchEstimateLines(project, activeRelease(project), workflow, { task, deepseek: aiSteps.some(onDeepseek), limits });
   const gitConfig = harnessGitConfig(process.env);
   // Archon requires an origin base; the pinned local base is the cut point.
   const where = launch ? ['--branch', branch ?? `hb/${workflow}-${launch.launch}`, '--base', launch.integration, '--from', launch.base]
@@ -1256,8 +1546,9 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
       baseline, release: readActive(project).release ?? null,
       messageHash: createHash('sha256').update(launchMessage).digest('hex') };
   }
-  const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: stepEnv(runChildEnv(env, origin, pre.integration)), gitConfig,
-    limits, dayBefore, where, before, ledgerBefore: ledgerTip(project), deliveryLaunch, warnings: pre.warnings ?? [] };
+  const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: stepEnv(runChildEnv(env, origin, pre.integration), { rtk: pinnedRtk(release) }), gitConfig,
+    limits, dayBefore, where, before, ledgerBefore: ledgerTip(project), deliveryLaunch, warnings: [...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...estimateLines],
+    claudeConfig: claude.config };
   // Both foreground and detached launchers use this preparation. Persist before
   // either can start a supervisor or Archon.
   if (deliveryLaunch) writeDeliveryLine(project, { workflow, deliveryLaunch });
@@ -1280,8 +1571,10 @@ export function settleFailedLaunch(project, launch, workflow, error) {
   } catch { /* preserve the original error */ }
 }
 
-export async function runWorkflow(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, signals = process, queryTimeout = 180000, pollMs = 15000, lock } = {}) {
-  const prep = prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout });
+// namingMs bounds the wait for Archon to name the run (a launch that holds a lock until then); namingTimer is how the bound
+// is set, injected by tests the way signals is. Neither applies to a launch that does not pass namingMs.
+export async function runWorkflow(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, signals = process, queryTimeout = 180000, pollMs = 15000, lock, onNamed, namingMs, namingTimer = setTimeout } = {}) {
+  const prep = prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout, namingMs });
   if (prep.noWork) return prep.noWork;
   const { bin, plain, env, gitConfig, limits, dayBefore, where, before, ledgerBefore, launch } = prep;
   message = prep.message;
@@ -1293,15 +1586,40 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     removeMessageFile(prep.messageFile?.dir);
   }
   async function startRun() {
-  const log = path.join(project, '.harness', `last-run-${process.pid}.log`);
+  const log = statePath(project, `last-run-${process.pid}.log`);
   let runId = null;
   let bindingError = null;
+  let namedError = null;
   let stop = null;
   let limited = null;
   let poller;
+  let namingBound;
   const handlers = {};
   let code;
   if (launch) launch.started = true;
+  // The run's launch line, written once its id is known by whichever route finds it; the folder rides on it, so every
+  // run of an applying release records its Claude config folder, found from the output or from the run list alike.
+  const writeFoundRunLine = (id) => {
+    const folder = prep.claudeConfig && { claudeConfig: prep.claudeConfig };
+    if (prep.deliveryLaunch) writeDeliveryLine(project, { run: id, workflow, deliveryLaunch: prep.deliveryLaunch, ...folder });
+    // Any other run given a task says so too, so the task counts as having a run until its verdict is recorded (DH-383).
+    else if (task && !launch) writeDeliveryLine(project, { run: id, workflow, task, ...folder });
+    else if (folder) writeDeliveryLine(project, { run: id, workflow, ...folder });
+  };
+  // Called once, with the run's id, when the run is named (by the output, by the run list at the naming bound, else by the run
+  // list after the process ended). An error it throws is kept like bindingError and rethrown when the run ends, never raised
+  // inside the stream handler.
+  const named = (id) => { try { onNamed?.(id); } catch (e) { namedError ??= e; } };
+  // Names the run while it goes, from the output or at the naming bound: whichever finds the id first, once, so the run is
+  // spend-polled and its exit adds no second launch line or onNamed call.
+  const nameRun = (id) => {
+    runId = id;
+    if (launch) { try { bindLaunch(project, launch, runId); } catch (e) { bindingError = e; } }
+    // The folder is recorded at launch, on the line that names the run; a run that gets no other line gets its own.
+    writeFoundRunLine(runId);
+    named(runId);
+    console.error(`hb: run ${runId} started`);
+  };
   try {
     code = await new Promise((resolve, reject) => {
       const child = spawn(bin, ['workflow', 'run', workflow, ...where, prep.message], { cwd: project, env: { ...env, GIT_CONFIG_GLOBAL: gitConfig }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: DETACHED });
@@ -1312,13 +1630,8 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         // This process's own run id, so concurrent runs of one workflow are never confused. The carry finds an id split across chunks.
         const text = carry[name] + d.toString();
         carry[name] = text.slice(-120);
-        if (!runId && (runId = text.match(RUN_ID)?.[1] ?? null)) {
-          if (launch) { try { bindLaunch(project, launch, runId); } catch (e) { bindingError = e; } }
-          if (prep.deliveryLaunch) writeDeliveryLine(project, { run: runId, workflow, deliveryLaunch: prep.deliveryLaunch });
-          // Any other run given a task says so too, so the task counts as having a run until its verdict is recorded (DH-383).
-          else if (task && !launch) writeDeliveryLine(project, { run: runId, workflow, task });
-          console.error(`hb: run ${runId} started`);
-        }
+        const id = runId ? null : text.match(RUN_ID)?.[1];
+        if (id) nameRun(id);
         for (const line of d.toString().split('\n')) if (/^\[[\w-]+\] (Started|Completed|Failed|Skipped)/.test(line)) console.log(line);
       };
       const exited = () => child.exitCode !== null || child.signalCode !== null;
@@ -1327,7 +1640,12 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
       let ended = null;
       // Archon names the run's owner { host, pid } of this process; a run is cancelled only when it is proven to be this one.
       const own = () => {
-        const runs = archonTry(bin, project, ['workflow', 'runs', '--json'], queryTimeout, plain)?.runs;
+        let runs;
+        try {
+          runs = namingMs > 0
+            ? completeRunListing((limit) => archonTry(bin, project, ['workflow', 'runs', '--limit', String(limit), '--json'], queryTimeout, plain))
+            : archonTry(bin, project, ['workflow', 'runs', '--json'], queryTimeout, plain)?.runs;
+        } catch { /* an incomplete inventory cannot prove ownership */ }
         const mine = Array.isArray(runs) ? runs.filter((r) => !before.has(r?.id) && r.metadata?.execution_owner?.host === os.hostname() && r.metadata.execution_owner.pid === child.pid) : [];
         return mine.length === 1 ? mine[0].id : null;
       };
@@ -1338,17 +1656,27 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         ended ??= endTree(child).then(() => {
           if (stop) {
             stop.id = runId ?? own();
-            if (!runId && stop.id && prep.deliveryLaunch) writeDeliveryLine(project, { run: stop.id, workflow, deliveryLaunch: prep.deliveryLaunch });
-            if (stop.id) stop.status = cancel(stop.id);
+            if (!runId && stop.id) writeFoundRunLine(stop.id);
+            if (stop.id) Object.assign(stop, cancel(stop.id));
           } else if (limited) cancelStopped();
           finish();
         });
       };
-      const onSignal = (signal) => {
+      // A stop with a reason (the naming bound) says it in place of a received signal; the signal then only sets the exit code.
+      const onSignal = (signal, reason) => {
         if (stop) return;
-        stop = { signal, id: null, status: null };
-        console.error(`hb: ${signal} received; cancelling run ${runId ?? 'not yet named'}`);
+        clearTimeout(namingBound);
+        stop = { signal, id: null, status: null, text: '', reason };
+        console.error(reason ? `hb: ${reason}; ending the launch` : `hb: ${signal} received; cancelling run ${runId ?? 'not yet named'}`);
         end();
+      };
+      // The bound on the wait for a name (DH-938): a run of this process's own is named and goes on; with none, the launch ends
+      // through the stop route. A named run, a stop begun or an exited process is left alone.
+      const onNamingBound = () => {
+        if (runId || stop || exited()) return;
+        const id = own();
+        if (id) nameRun(id);
+        else onSignal('SIGTERM', `no run was named within ${namingMs / 1000} s`);
       };
       // The spend of the run's finished steps, read while it goes; the first limit reached cancels it in Archon.
       // The reason goes to runs.jsonl first, so the verdict (and hb run --check) reads it from there.
@@ -1365,16 +1693,18 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         end();
       };
       const cancelStopped = () => {
-        const status = cancel(runId);
-        if (status === null || ACTIVE.includes(status)) console.error(`hb: could not stop run ${runId}: Archon reports it ${status ?? 'without a status'}; check it with: "${bin}" workflow get ${runId}`);
+        const { status, text } = cancel(runId);
+        if (status === null || ACTIVE.includes(status)) console.error(appendAdvice(`hb: could not stop run ${runId}: Archon reports it ${status ?? 'without a status'}; check it with: "${bin}" workflow get ${runId}`, text));
       };
       poller = setInterval(poll, pollMs);
+      if (namingMs > 0) namingBound = namingTimer(onNamingBound, namingMs);
       for (const s of STOP_SIGNALS) signals.on(s, (handlers[s] = () => onSignal(s)));
       child.stdout.on('data', tail('stdout'));
       child.stderr.on('data', tail('stderr'));
       child.on('error', reject);
       child.on('exit', () => {
         clearInterval(poller);
+        clearTimeout(namingBound);
         if (stop || limited) end();
       });
       // A stop or spend stop settles through end(), after the tree has ended and the run is cancelled.
@@ -1382,18 +1712,20 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     });
   } finally {
     clearInterval(poller);
+    clearTimeout(namingBound);
     for (const s of STOP_SIGNALS) if (handlers[s]) signals.off(s, handlers[s]);
   }
-  if (bindingError) throw bindingError;
+  if (bindingError ?? namedError) throw bindingError ?? namedError;
   if (stop) {
     const { signal } = stop;
     if (launch) cancelLaunch(project, launch, stop.id);
-    return { run: stop.id, status: stop.status, verdict: stop.status === 'cancelled' ? 'cancelled' : 'interrupted', cleanup: 'unknown', signal, exitCode: 128 + os.constants.signals[signal], problems: [], recorded: null, message: `${stopMessage(stop, bin, log)}; ${stop.id ? cleanupResult(bin, project, stop.id, plain, queryTimeout) : unconfirmedCleanup()}` };
+    return { run: stop.id, status: stop.status, verdict: stop.status === 'cancelled' ? 'cancelled' : 'interrupted', cleanup: 'unknown', signal, exitCode: 128 + os.constants.signals[signal], problems: [], recorded: null, message: appendAdvice(`${stopMessage(stop, bin, log)}; ${stop.id ? cleanupResult(bin, project, stop.id, plain, queryTimeout) : unconfirmedCleanup()}`, stop.text) };
   }
   const candidates = archonJson(project, ['workflow', 'runs']).runs.filter((r) => !before.has(r.id) && r.workflow_name === workflow && (!(launch || prep.deliveryLaunch) || String(r.user_message ?? '').trim() === message));
   const id = runId ?? (candidates.length === 1 ? candidates[0].id : null);
-  if (!runId && id && prep.deliveryLaunch) writeDeliveryLine(project, { run: id, workflow, deliveryLaunch: prep.deliveryLaunch });
+  if (!runId && id) { writeFoundRunLine(id); named(id); }
   if (launch) settleLaunch(project, launch, id, candidates.length);
+  if (namedError) throw namedError;
   if (!id) throw new Error(`cannot tell which run this was (${candidates.length} new runs); see ${log}`);
   await settle(project, id);
   if (launch) {
@@ -1430,7 +1762,7 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   }
   const proof = deliveryLaunchOf(project, runId);
   if (!proof) {
-    throw recoveryRefused(`run ${runId} has no host launch proof in .harness/runs.jsonl; only a managed run started with hb run harness-task --task <ID> --as <actor> can be continued; start over with that command`);
+    throw recoveryRefused(`run ${runId} has no host launch proof in ${stateRel(project, 'runs.jsonl')}; only a managed run started with hb run harness-task --task <ID> --as <actor> can be continued; start over with that command`);
   }
   const task = String(detail.user_message ?? '').match(/^Backlog task (\S+)(?:\s|$)/)?.[1] ?? null;
   if (!task) throw recoveryRefused(`run ${runId} does not carry a Backlog task message; recovery is only for a managed task run`);
@@ -1533,6 +1865,10 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   }
   const plain = archonEnv();
   const release = current;
+  // A resume continues under the folder the run was launched with, and never switches silently.
+  const claude = claudeLaunch(release, plain);
+  const switched = mode === 'resume' ? claudeConfigMismatch(claudeConfigOf(project, runId), claude.config) : null;
+  if (switched) throw recoveryRefused(`run ${runId} ${switched}`);
   const env = runEnv(release, plain);
   const bin = archonBin(project);
   const listing = archonJson(project, ['workflow', 'runs', '--limit', '1000']);
@@ -1564,8 +1900,8 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   const integration = show.meta?.integration || 'main';
   return {
     mode, runId, actor, originalActor: proof.actor, task, message, messageText, workingPath, branch,
-    proof, adoptProof, artifacts, detail, release: current.id, bin, plain, env,
-    envForRun: stepEnv(runChildEnv(env, origin, integration)), gitConfig: harnessGitConfig(process.env),
+    proof, adoptProof, artifacts, detail, release: current.id, bin, plain, env, claudeConfig: claude.config, claudeLine: claude.line,
+    envForRun: stepEnv(runChildEnv(env, origin, integration), { rtk: pinnedRtk(release) }), gitConfig: harnessGitConfig(process.env),
     limits, dayBefore, ledgerBefore: ledgerTip(project),
     before: {
       status: detail.status, completedAt: detail.completed_at ?? null, startedAt: detail.started_at ?? null,
@@ -1574,16 +1910,116 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   };
 }
 
-// The command for a process that is not a child of Archon: cancel, then abandon a run still active. Archon 0.13.2 refuses
-// both for a foreground run whose own process still lives. Returns the status Archon then reports, or null.
+// Retire a settled run whose recorded artifacts are gone, so the brief stops asking for a check that cannot work. The
+// journal line says only what is true: no verdict, no run record, no invented outcome. A readable provenance.json means
+// the run can still be checked, so the call refuses toward hb run --check instead.
+export function retireSettledRun(project, { runId, actor, reason, runs } = {}) {
+  const id = String(runId ?? '');
+  const by = String(actor ?? '').trim();
+  const why = String(reason ?? '').trim();
+  if (!by) throw new Error('--retire needs --as <host>:<name>: the actor deciding the retirement; nothing recorded');
+  if (!why) throw new Error('--retire needs --reason "<why>": the reason the result cannot be inspected; nothing recorded');
+  const run = (Array.isArray(runs) ? runs : []).find((r) => r.id === id);
+  if (!run) throw new Error(`run ${id || '(none)'} is not one of this project's runs; nothing recorded`);
+  if (!TERMINAL_RUN.includes(run.status)) throw new Error(`run ${id} is ${run.status}, not settled; only a completed, failed or cancelled run can be retired; nothing recorded`);
+  for (const row of journalLines(project)) {
+    if (row.run !== id) continue;
+    const settled = settledRunLine(row);
+    if (!settled) continue;
+    throw new Error(settled.verdict === 'retired'
+      ? `run ${id} is already retired; nothing recorded`
+      : `run ${id} is already recorded with verdict ${settled.verdict}; nothing recorded`);
+  }
+  let detail;
+  try { detail = archonJson(project, ['workflow', 'get', id, '--verbose'], STATUS_READ_MS); }
+  catch (e) { throw new Error(`run ${id} cannot be read from Archon (${e.message}); nothing recorded`); }
+  if (!detail?.transcript_path) throw new Error(`run ${id} has no transcript_path, so its artifacts cannot be located; nothing recorded`);
+  const artifacts = runArtifacts(detail, id);
+  const provenance = (() => { try { return readJson(path.join(artifacts, 'provenance.json'), null); } catch { return null; } })();
+  if (provenance && typeof provenance === 'object' && !Array.isArray(provenance)) {
+    throw new Error(`run ${id} has a readable provenance.json at ${artifacts}; its result can be checked: hb run --check ${id} --as ${by}; nothing recorded`);
+  }
+  const line = { run: id, workflow: run.workflow ?? detail.workflow_name ?? null, retired: true, reason: why, by, retiredAt: new Date().toISOString() };
+  appendRunsLine(project, line);
+  return line;
+}
+
+// Archon 0.14.0 `workflow abandon` removes the run's worktree with its uncommitted files and keeps only the branch (DH-934).
+// Every message that gives the command says so; each reader of such a message appends the advice text after it.
+const ABANDON_EFFECT = 'Archon 0.14.0 workflow abandon removes the run\'s worktree with any uncommitted files and keeps its branch.';
+const ADVICE_LIMIT = 4000;
+export const appendAdvice = (message, text) => (text ? `${message}. ${text}` : message);
+
+// The text of abandonAdvice: the lead sentences, the uncommitted files (the first 20 and a count of the rest, cut to fit),
+// then ABANDON_EFFECT whole, at most ADVICE_LIMIT characters.
+function adviceText(lead, files, wt) {
+  const all = files.slice(0, 20).join(', ') + (files.length > 20 ? `, and ${files.length - 20} more` : '');
+  const sentence = (list) => `Uncommitted in the run's worktree ${wt} (${files.length} file${files.length === 1 ? '' : 's'}): ${list}. hb does not save these: copy them out of that worktree, do not commit them by hand, before you run the command, because workflow abandon deletes them with it.`;
+  const join = (list) => [...lead, ...(files.length ? [sentence(list)] : []), ABANDON_EFFECT].join(' ');
+  const over = join(all).length - ADVICE_LIMIT;
+  return join(over > 0 ? `${all.slice(0, Math.max(0, all.length - over - 1))}…` : all);
+}
+
+// For a run Archon reports active, before hb names or runs `workflow abandon` on it: what a harness-task builder left
+// uncommitted, inside the task's claimed paths, is committed as a checkpoint on the run's own branch, and what stays
+// unsaved is listed. Never throws. safe is true only when the worktree is gone or a fresh git status of it, after the
+// checkpoint, succeeds and shows it clean; a run, claim or status that cannot be read is unsafe. Another workflow's
+// worktree is neither checkpointed nor held back: its steps change no repository file.
+export function abandonAdvice(bin, project, id, env, timeout) {
+  const lead = [];
+  let wt = '';
+  try {
+    const detail = archonTry(bin, project, ['workflow', 'get', id, '--verbose', '--json'], timeout, env);
+    if (!detail || typeof detail !== 'object') return { safe: false, text: adviceText([`hb could not read run ${id} from Archon, so it cannot tell whether its worktree holds uncommitted files.`], [], wt) };
+    wt = typeof detail.working_path === 'string' ? detail.working_path : '';
+    if (detail.workflow_name !== 'harness-task' || !wt || !exists(wt)) return { safe: true, text: adviceText([], [], wt) };
+    let safe = true;
+    const task = String(detail.user_message ?? '').trim().match(/^Backlog task (\S+) /)?.[1];
+    if (task) {
+      let paths = null;
+      try { paths = taskScript(project, ['status', task, '--no-fetch', '--json'], { timeout }).claim?.paths ?? []; } catch (e) {
+        safe = false;
+        lead.push(`hb could not read task ${task}'s claim (${String(e.message).slice(0, 300)}), so it saved nothing.`);
+      }
+      if (paths) {
+        let drift = false;
+        try { drift = surfaceDrift(wt).length > 0; } catch { drift = true; }
+        const branch = git(wt, 'branch', '--show-current').stdout.trim();
+        const made = checkpointWork(wt, id, branch, { problems: drift ? ['surface changed in run: a generated harness file changed or cannot be read'] : [], paths });
+        if (made?.commit) lead.push(`hb committed the run's uncommitted work as ${made.commit} on branch ${branch}.`);
+        else if (made?.reason) lead.push(`hb made no checkpoint; ${made.reason}.`);
+      }
+    }
+    const status = git(wt, 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all');
+    if (!status.ok) {
+      lead.push(`hb could not read the git status of the run's worktree ${wt}, so it cannot tell what is uncommitted.`);
+      return { safe: false, text: adviceText(lead, [], wt) };
+    }
+    const files = status.stdout.split('\0').filter(Boolean).map((l) => l.slice(3));
+    if (files.length && !task) lead.push('The run\'s message names no task, so hb could not tell which files its claim covers and saved nothing.');
+    return { safe: safe && !files.length, text: adviceText(lead, files, wt) };
+  } catch (e) {
+    return { safe: false, text: adviceText([`hb could not check run ${id}: ${String(e.message).slice(0, 300)}.`], [], wt) };
+  }
+}
+
+// The command for a process that is not a child of Archon: cancel, then abandon a run still active, when abandonAdvice says
+// that loses nothing. Archon 0.13.2 refuses both for a foreground run whose own process still lives. Returns { status, text }:
+// the status Archon then reports, or null, and the advice text only while the run is still active.
 export function cancelRun(bin, project, id, env, timeout) {
   archonTry(bin, project, ['workflow', 'cancel', id], timeout, env);
-  let status = archonTry(bin, project, ['workflow', 'get', id, '--json'], timeout, env)?.status ?? null;
+  const read = () => archonTry(bin, project, ['workflow', 'get', id, '--json'], timeout, env)?.status ?? null;
+  let status = read();
+  let text = '';
   if (ACTIVE.includes(status)) {
-    archonTry(bin, project, ['workflow', 'abandon', id], timeout, env);
-    status = archonTry(bin, project, ['workflow', 'get', id, '--json'], timeout, env)?.status ?? null;
+    const advice = abandonAdvice(bin, project, id, env, timeout);
+    text = advice.text;
+    if (advice.safe) {
+      archonTry(bin, project, ['workflow', 'abandon', id], timeout, env);
+      status = read();
+    }
   }
-  return status;
+  return { status, text: ACTIVE.includes(status) ? text : '' };
 }
 
 // hb's own read-only check, after a stop, for processes left in the run's working folder (Linux: /proc): the result a stop
@@ -1681,10 +2117,10 @@ async function verifyAndRecord(project, runId, workflow, opts = {}) {
 // The recording pass alone: verify, write the receipts and collect suggestions under the run's record lock. The
 // retrospective is not part of it, so a caller that takes the lock around a status read can release it before the
 // retrospective's filing call, which may take minutes.
-async function recordPieces(project, runId, workflow, { actor, trustedId, message, records = true, digest, lock, filingExec } = {}) {
+async function recordPieces(project, runId, workflow, { actor, trustedId, message, records = true, digest, lock, filingExec, recovery } = {}) {
   // Suggestions share the record lock so concurrent checks cannot file or note the same item twice.
   return withRecordLock(project, runId, () => {
-    const record = verifyRun(project, runId, workflow, { actor });
+    const record = verifyRun(project, runId, workflow, { actor, recovery });
     if (workflow === ADJUDICATE || workflow === RECHECK) {
       if (digest === undefined) return { result: { ...record, recorded: null, proposal: inspectProposal(record) }, record, retro: false };
       const detail = archonJson(project, ['workflow', 'get', runId], STATUS_READ_MS);
@@ -1696,21 +2132,28 @@ async function recordPieces(project, runId, workflow, { actor, trustedId, messag
     // the plain check that the delivery refusal names still retries it.
     const unfinished = (why) => { if (record.artifacts && exists(record.artifacts)) writeJsonAtomic(path.join(record.artifacts, 'run-record.json'), { ...record, unfinished: why }); };
     let recorded = null;
-    try { recorded = !records || record.status === 'paused' ? null : recordRun(project, record, actor, trustedId, message); } catch (e) { unfinished('receipts not recorded'); throw e; }
+    recovery?.verify();
+    try { recorded = !records || record.status === 'paused' ? null : recordRun(project, record, actor, trustedId, message, recovery); } catch (e) { if (e.recoveryBinding) throw e; unfinished('receipts not recorded'); throw e; }
     if (recorded?.delivery?.outcome === 'refused' || recorded?.refused) unfinished('delivery or receipts refused');
-    return { result: { ...record, recorded }, record, retro: true, stepsError: stepRows(project, record),
-        suggestions: finalRun(record) ? fileSuggestions(project, record, { runTask: filer(project, filingExec) }) : null };
+    recovery?.verify();
+    const stepsError = stepRows(project, record);
+    recovery?.verify();
+    return { result: { ...record, recorded }, record, retro: true, stepsError,
+        suggestions: finalRun(record) ? fileSuggestions(project, record, { runTask: filer(project, filingExec) }) : null,
+        taskRecord: finalRun(record) ? noteTaskRecord(record, { runTask: filer(project, filingExec) }) : null };
   }, lock);
 }
 
 // The retrospective runs after release, including for confirmed adjudications but not inspections. A step row that could
 // not be written is the retrospective's failure; the verdict and receipts above stand. Suggestions follow the same rule:
 // only a final run is read, and their failure never changes the verdict.
-function finishRecord(project, { result, record, retro, stepsError, suggestions }, filingExec) {
+function finishRecord(project, { result, record, retro, stepsError, suggestions, taskRecord }, filingExec, recovery) {
+  recovery?.verify();
   return retro ? {
     ...result,
     retrospective: stepsError ? failedRetrospective(stepsError) : afterRun(project, { record, runTask: filer(project, filingExec) }),
     suggestions,
+    taskRecord,
   } : result;
 }
 
@@ -1735,9 +2178,16 @@ async function settle(project, runId, ms = 60000) {
 // record lock, the lock recovery also takes: a check cannot record a run while a continuation is starting, and a
 // continuation cannot start under a check that is recording. The retrospective runs after the lock is released, so its
 // filing call never holds up a recovery.
-export async function checkRun(project, runId, actor, { digest, reconcile, close, reverify, lock, filingExec } = {}) {
+export async function checkRun(project, runId, actor, options) {
+  return withProgress(() => checkRunBody(project, runId, actor, options));
+}
+
+async function checkRunBody(project, runId, actor, { digest, reconcile, close, reverify, lock, filingExec, recovery } = {}) {
+  const query = recovery ? (_project, args, timeout) => recovery.read(args, timeout) : archonJson;
+  recovery?.verify();
   const settled = await withRecordLock(project, runId, async () => {
-    const detail = archonJson(project, ['workflow', 'get', runId], STATUS_READ_MS);
+    const detail = query(project, ['workflow', 'get', runId], STATUS_READ_MS);
+    if (recovery && (detail.id !== runId || detail.workflow_name !== (recovery.workflow ?? 'harness-task') || detail.status !== (recovery.status ?? 'failed'))) throw new Error('historical run changed before recording');
     if (reconcile && detail.workflow_name !== INTEGRATE) throw new Error(`--reconcile applies only to ${INTEGRATE} runs; ${runId} is ${detail.workflow_name}`);
     if (close && detail.workflow_name !== INTEGRATE) throw new Error(`--close applies only to ${INTEGRATE} runs; ${runId} is ${detail.workflow_name}`);
     if (close && reconcile) throw new Error('--close and --reconcile are different recoveries; give one');
@@ -1746,7 +2196,10 @@ export async function checkRun(project, runId, actor, { digest, reconcile, close
       throw new Error(`--digest confirms only ${ADJUDICATE} or ${RECHECK} runs; ${runId} is ${detail.workflow_name}`);
     }
     if (close) return { result: await closeIntegrate(project, runId, actor) };
-    if (ACTIVE.includes(detail.status)) return { result: { run: runId, status: detail.status, workflow: detail.workflow_name, verdict: 'running', problems: [], recorded: null } };
+    if (ACTIVE.includes(detail.status)) {
+      const claudeConfig = claudeConfigOf(project, runId);
+      return { result: { run: runId, status: detail.status, workflow: detail.workflow_name, verdict: 'running', problems: [], recorded: null, ...(claudeConfig && { claudeConfig }) } };
+    }
     // An ownerless source run that a later run adopted is history: its continuation is checked, not recorded again.
     const continuedAs = detail.workflow_name === 'harness-task' ? adoptionOf(project, runId) : null;
     if (continuedAs) {
@@ -1755,21 +2208,24 @@ export async function checkRun(project, runId, actor, { digest, reconcile, close
         message: `hb: run ${runId} was adopted by run ${continuedAs}; check that run with: hb run --check ${continuedAs} --as ${actor}` } };
     }
     if (detail.workflow_name === INTEGRATE) return { result: await finishIntegrate(project, runId, actor, { reconcile }) };
-    // A run recorded as passed whose worktree hb gave back is only read: a second verification has nothing to compare and
-    // would record nothing new. --reverify verifies it again; a record marked unfinished (delivery refused, receipts not recorded) is checked as before.
+    // Show the stored verdict for a recorded pass whose worktree is gone, without verifying or recording it again.
+    // --reverify verifies it again; an unfinished record (delivery refused, receipts not recorded) is checked as before.
     if (!reverify && digest === undefined && !reconcile && detail.workflow_name !== ADJUDICATE && detail.workflow_name !== RECHECK) {
-      const artifacts = runArtifacts(archonJson(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS), runId);
+      const artifacts = runArtifacts(query(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS), runId);
       const stored = readJson(path.join(artifacts, 'run-record.json'), null);
-      if (stored?.verdict === 'passed' && !stored.unfinished && stored.run === runId && stored.workingPath && !exists(stored.workingPath)) return { result: { ...stored, recorded: null, readOnly: true } };
+      if (stored?.verdict === 'passed' && !stored.unfinished && stored.run === runId && stored.workingPath && !exists(stored.workingPath)) {
+        // A pending or changed build record can still be noted; an already noted text adds no line.
+        return { result: { ...stored, recorded: null, readOnly: true, taskRecord: finalRun(stored) ? noteTaskRecord(stored, { runTask: filer(project, filingExec) }) : null } };
+      }
     }
     // The task to deliver comes from Archon's record of the run message hb built, not from a file inside the run.
     const trustedId = String(detail.user_message ?? '').trim().match(/^Backlog task (\S+) /)?.[1] ?? null;
-    return { pieces: await recordPieces(project, runId, detail.workflow_name, { actor, trustedId, message: detail.user_message, digest, lock, filingExec }) };
+    return { pieces: await recordPieces(project, runId, detail.workflow_name, { actor, trustedId, message: detail.user_message, digest, lock, filingExec, recovery }) };
   }, lock);
-  return settled.pieces ? finishRecord(project, settled.pieces, filingExec) : settled.result;
+  return settled.pieces ? finishRecord(project, settled.pieces, filingExec, recovery) : settled.result;
 }
 
-// The launch line hb run --detach wrote for a run (or for a launch), from .harness/runs.jsonl: the last one that matches.
+// The launch line hb run --detach wrote for a run (or for a launch), from the state folder's runs.jsonl: the last one that matches.
 export function launchLine(project, match) {
   const file = RUNS(project);
   const lines = exists(file) ? fs.readFileSync(file, 'utf8').split('\n') : [];
@@ -1946,7 +2402,7 @@ export function resumeDecision({
 
 // Recover an interrupted source launch only from a single durable intent and independent
 // backend and run-artifact evidence. A missing or ambiguous fact leaves the intent pending.
-export function recoverSourceIntent(project, record, actor, message, status, list = (limit) => archonJson(project, ['workflow', 'runs', '--limit', String(limit)])) {
+export function recoverSourceIntent(project, record, actor, message, status, list = (limit) => archonJson(project, ['workflow', 'runs', '--limit', String(limit)]), verify = () => {}) {
   try {
     if (record.workflow !== 'harness-task' || typeof message !== 'string') return false;
     const p = record.provenance;
@@ -1978,9 +2434,10 @@ export function recoverSourceIntent(project, record, actor, message, status, lis
     if (!all) return false;
     const matches = all.filter((r) => r.workflow_name === 'harness-task' && r.user_message === message);
     if (matches.length !== 1 || matches[0].id !== record.run) return false;
+    verify();
     writeDeliveryLine(project, { run: record.run, workflow: 'harness-task', deliveryLaunch: d });
     return true;
-  } catch { return false; }
+  } catch (e) { if (e.recoveryBinding) throw e; return false; }
 }
 
 export const SUPERVISED_FRESH_MS = 90000;
@@ -2056,8 +2513,9 @@ export async function waitRun(project, runId, actor, { signals = process, readMs
     const owner = detail?.metadata?.execution_owner;
     if (owner?.host === os.hostname() && gone(owner.pid)) {
       off();
+      const { text } = abandonAdvice(bin, project, runId, plain, readMs);
       return { run: runId, status, verdict: 'stale', problems: [], recorded: null, exitCode: 1,
-        message: `hb: run ${runId} (${detail.workflow_name}) is marked ${status} but its owner, process ${owner.pid} on this machine, has gone; release it with: "${bin}" workflow abandon ${runId}` };
+        message: appendAdvice(`hb: run ${runId} (${detail.workflow_name}) is marked ${status} but its owner, process ${owner.pid} on this machine, has gone; release it with: "${bin}" workflow abandon ${runId}`, text) };
     }
     say(progressLine(runId, status, supervisionOf(project, runId)));
     const pause = lineWait(took, lineMs);
@@ -2068,6 +2526,28 @@ export async function waitRun(project, runId, actor, { signals = process, readMs
   }
   off();
   return checkRun(project, runId, actor, { lock });
+}
+
+// DH-882: a run Archon still reports active may not have written provenance.json yet (its first step can be minutes late
+// when many runs start at once). A refusal flagged `starting` (the file's path) is waited out for up to START_LIMIT_MS; any
+// other error, including the plain refusal of an ended run, goes out at once. Each attempt is a full verified read (git, a
+// release hash, an Archon process), so between attempts only the file is looked at, every pollMs, and the full read is
+// repeated when the file turns readable or every readMs (the cadence of the wait's own status reads), whichever is first.
+export const START_LIMIT_MS = 600000;
+export const START_POLL_MS = 2000;
+const fileReadable = (file) => { try { JSON.parse(fs.readFileSync(file, 'utf8')); return true; } catch { return false; } };
+export async function untilStarted(attempt, { runId, actor, limitMs = START_LIMIT_MS, pollMs = START_POLL_MS, readMs = LINE_MS, readable = fileReadable, now = Date.now, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), say = (m) => console.error(m) } = {}) {
+  const limit = `${limitMs / 60000} minutes`;
+  const end = now() + limitMs;
+  let said = false;
+  for (;;) {
+    let file;
+    try { return await attempt(); } catch (e) { if (!e.starting) throw e; file = e.starting; }
+    if (now() >= end) throw new Error(`run ${runId} still has no readable provenance.json after ${limit}; it keeps going and nothing was recorded; wait again with: hb run --wait ${runId} --as ${actor}`);
+    if (!said) { say(`hb: run ${runId} is still starting: its provenance.json is not written yet; waiting up to ${limit} for it`); said = true; }
+    const due = now() + readMs;
+    do { await sleep(pollMs); } while (now() < due && now() < end && !readable(file));
+  }
 }
 
 const ADJUDICATE = 'harness-adjudicate';
@@ -2094,6 +2574,8 @@ export function inspectProposal(record) {
 
 // The one line the CLI adds to stderr after the digest, so stdout stays exactly the proposal bytes.
 export const proposalRouteLine = (by) => (by?.route === 'jev' ? `proposed by: jev ${by.model}` : `proposed by: agent (${by?.cause ?? 'unknown'})`);
+// DH-897: a gone worktree can show the stored verdict and note a build record, or retry an unfinished recording.
+export const groomCheckLine = (r, actor) => `next: to see this groom again${r.workingPath && !exists(r.workingPath) ? ' (may show the stored verdict or verify and record again; a build record may be noted)' : ' (this check verifies the run and records again)'}: hb run --check ${r.run} --as ${actor ?? '<you>'}`;
 
 function confirmAdjudication(project, record, detail, actor, digest) {
   if (!actor) throw new Error('name the coordinator with --as');
@@ -2160,9 +2642,11 @@ const cutKey = (line, k) => { const m = /^checks key ([0-9a-f]{16,})\.\.\.$/.exe
 
 // Any step can write checks.json, so a reused result counts only for the final commit's key, printed by a completed gate
 // node: verify for its own result, or final-gate when it reuses a post-fix result at the final commit (DH-55).
+// An entry marked wholeSuiteOwed (DH-931, DH-969) is an afterFix result, whose key is that tier's and not the full tier's: it
+// makes no full-check claim to compare with the final commit's full key, and landing takes it for no full-check proof.
 export function checksProblems(nodes, checks, expected) {
   if (!Array.isArray(checks)) return [];
-  const keys = [...new Set(checks.filter((c) => c?.reused === true).map((c) => c.key))];
+  const keys = [...new Set(checks.filter((c) => c?.reused === true && c.wholeSuiteOwed !== true).map((c) => c.key))];
   const gates = nodes.filter((n) => (n.nodeId === 'verify' || n.nodeId === 'final-gate') && n.state === 'completed');
   const lines = gates.flatMap((n) => String(n.outputPreview ?? '').split(/\r?\n/));
   return keys.flatMap((k) => [
@@ -2457,6 +2941,28 @@ export function limitOutcome(nodes, artifacts, { run, status, cycle, limit, expe
   return { limit, problems };
 }
 
+// The refused rounds a settled groom run repaired: Archon marks a run failed when any node fails, and a refused proposal
+// fails its check-proposal node by design. null unless Archon's status is failed, the cycle node completed and every
+// failed node is a check-proposal-r<n> whose refusals/<n>.txt holds the workflow's own `GATE FAILED:` line; at least one
+// node must have failed, or a run Archon failed for another reason would read as repaired. Otherwise [{ round, reason }]
+// in round order. The reason comes from the refusal file in the agent-writable artifacts, so it is read only for a node
+// Archon recorded as failed (Archon 0.14 keeps no output for it), stripped of control characters and cut.
+export function refusedRounds(nodes, artifacts, { status, cycle }) {
+  if (status !== 'failed' || nodes.find((n) => n.nodeId === cycle)?.state !== 'completed') return null;
+  const failed = nodes.filter((n) => n.state === 'failed');
+  const rounds = [];
+  for (const { nodeId } of failed) {
+    const round = Number(nodeId.match(/^check-proposal-r([1-9]\d*)$/)?.[1]);
+    if (!round) return null;
+    let text;
+    try { text = fs.readFileSync(path.join(artifacts, 'refusals', `${round}.txt`), 'utf8'); } catch { return null; }
+    const line = text.split('\n').find((l) => l.startsWith('GATE FAILED:'));
+    if (!line) return null;
+    rounds.push({ round, reason: line.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, 300) });
+  }
+  return rounds.length ? rounds.sort((a, b) => a.round - b.round) : null;
+}
+
 // The host's own integrity checks, re-run in the run's worktree: the untouched baseline is the commit Archon recorded,
 // never the provenance a node can write, and an uncommitted file is as inadmissible as a moved backlog.
 export function integrityProblems(provenance, detail) {
@@ -2630,7 +3136,7 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
 // the task's own work. Only a managed run's own worktree is touched, on its hb/harness-task-<n> branch; backlog/ and the
 // harness's folders are left out, because a run may not change them, and a run that changed a harness surface is not
 // committed at all. A checkpoint is delivered to origin, so it holds only what the task's claim covers: every change
-// (added, changed, deleted, or either side of a move) inside the task's declared paths and outside backlog/, .harness/
+// (added, changed, deleted, or either side of a move) inside the task's declared paths and outside backlog/, the state folder
 // and .archon/. Every other change stays uncommitted in the worktree, unstaged when the run had staged it, and is named
 // in the commit message. Returns null when nothing is uncommitted, { commit, files } after a checkpoint (with path and
 // left when changes stayed behind), or { path, files, reason } when no commit was made: the work is still in that folder.
@@ -2650,7 +3156,7 @@ export function declares(entry, file) {
 }
 export function checkpointWork(wt, runId, branch, { problems = [], paths = [] } = {}) {
   if (!wt || !exists(wt) || !/^hb\/harness-task-\d+$/.test(branch ?? '') || git(wt, 'branch', '--show-current').stdout.trim() !== branch) return null;
-  const KEPT_OUT = ['backlog', '.harness', '.archon'];
+  const KEPT_OUT = ['backlog', ...STATE_DIRS, '.archon'];
   const inside = (file) => !KEPT_OUT.some((d) => file.startsWith(`${d}/`)) && paths.some((entry) => declares(entry, file));
   // -z: names come whole and unquoted. --no-renames: a move is its deletion and its addition, each judged by its own path.
   const names = (res) => res.stdout.split('\0').filter(Boolean);
@@ -2676,14 +3182,14 @@ export function checkpointWork(wt, runId, branch, { problems = [], paths = [] } 
   const unstaged = out.length ? git(wt, 'reset', '-q', '--', ...literal(out)) : staged;
   if (!unstaged.ok) return failed('git reset', unstaged);
   if (git(wt, 'diff', '--cached', '--quiet').ok) return other.length ? left('only changes outside the task\'s paths are there') : null;
-  const leftNote = other.length ? `\n\nLeft out of this commit and still uncommitted only in the run's worktree at ${wt} (outside the task's paths, or in backlog/, .harness/ or .archon/):\n${other.map((f) => `- ${f}`).join('\n')}` : '';
+  const leftNote = other.length ? `\n\nLeft out of this commit and still uncommitted only in the run's worktree at ${wt} (outside the task's paths, or in backlog/, ${STATE_DIRS.join('/, ')}/ or .archon/):\n${other.map((f) => `- ${f}`).join('\n')}` : '';
   const committed = git(wt, 'commit', '-q', '-m', `${CHECKPOINT} uncommitted work of run ${runId}\n\nThe run ended without passing and left these edits uncommitted. They are unfinished and unreviewed; the next run continues from them.${leftNote}`);
   if (!committed.ok) return failed('git commit', committed);
   return { commit: git(wt, 'rev-parse', 'HEAD').stdout.trim(), files: files.slice(0, 20), ...(other.length && { path: wt, left: other.slice(0, 20) }) };
 }
 
 // trustedId is the task named by hb's own run message; only delivery depends on it.
-function recordRun(project, record, actor, trustedId, message) {
+function recordRun(project, record, actor, trustedId, message, recovery) {
   if (!actor) throw new Error('name the recording actor with --as');
   if (!['completed', 'failed', 'cancelled'].includes(record.status)) return { skipped: `run is ${record.status}; recorded nothing` };
   if (!record.artifacts || !record.provenance) {
@@ -2707,12 +3213,13 @@ function recordRun(project, record, actor, trustedId, message) {
   if (record.workflow === 'harness-task' && (trustedId || record.verdict === 'passed')) {
     const runBranch = record.provenance.branch;
     // Before the run head is read, so the delivered head holds the checkpoint.
+    recovery?.verify();
     if (trustedId && record.verdict !== 'passed') checkpoint = checkpointWork(wt, record.run, runBranch, { problems: record.problems, paths: status.claim?.paths ?? [] });
     let proof = null;
     for (const line of (exists(RUNS(project)) ? fs.readFileSync(RUNS(project), 'utf8').split('\n') : [])) {
       try { const row = JSON.parse(line); if (row.run === record.run && row.workflow === 'harness-task' && row.deliveryLaunch) proof = row.deliveryLaunch; } catch { /* partial journal line */ }
     }
-    if (!proof && recoverSourceIntent(project, record, actor, message, status)) {
+    if (!proof && recoverSourceIntent(project, record, actor, message, status, recovery ? (limit) => recovery.read(['workflow', 'runs', '--limit', String(limit)]) : undefined, recovery?.verify)) {
       proof = deliveryLines(project, trustedId).find((r) => r.run === record.run)?.deliveryLaunch ?? null;
     }
     let cause = !runBranch ? 'provenance names no run branch' : !proof || proof.task !== trustedId || proof.branch !== runBranch || !/^hb\/harness-task-\d+$/.test(runBranch) ? 'missing or mismatched host launch proof' : null;
@@ -2720,6 +3227,7 @@ function recordRun(project, record, actor, trustedId, message) {
     if (!cause && !resolved.ok) cause = 'run branch is missing';
     head = cause ? null : resolved.stdout.trim();
     tree = head ? git(project, 'rev-parse', `${head}^{tree}`).stdout.trim() : null;
+    recovery?.verify();
     delivery = deliver(project, trustedId, provenanceId, status, head, runBranch, record.run, cause);
     if (delivery.outcome === 'refused') { head = null; tree = null; }
   }
@@ -2759,11 +3267,11 @@ function recordRun(project, record, actor, trustedId, message) {
     }
   }
   const file = path.join(record.artifacts, 'receipts-batch.json');
+  recovery?.verify();
   writeJsonAtomic(file, batch);
-  let written;
-  try { written = taskScript(project, ['record-batch', '--file', file, '--as', actor, '--json']); }
-  catch (e) { return { task: id, refused: e.message, delivery }; }
-  return { task: id, receipts: batch.receipts.length, proposalApplied: !!batch.proposal, ...(questions.length && { questions: questions.map(questionLine) }), status: taskScript(project, ['status', id, '--json']).stage, delivery, deferred, unchanged: !!written.unchanged, ...(checkpoint && { checkpoint }), ...(written.groomedWhileClaimed && { groomedWhileClaimed: written.groomedWhileClaimed }) };
+  recovery?.verify();
+  const written = taskScript(project, ['record-batch', '--file', file, '--as', actor, '--json']);
+  return { task: id, receipts: batch.receipts.length, proposalApplied: !!batch.proposal, ...(written.droppedCoverage?.length && { droppedCoverage: written.droppedCoverage }), ...(questions.length && { questions: questions.map(questionLine) }), status: taskScript(project, ['status', id, '--json']).stage, delivery, deferred, unchanged: !!written.unchanged, ...(checkpoint && { checkpoint }), ...(written.groomedWhileClaimed && { groomedWhileClaimed: written.groomedWhileClaimed }) };
 }
 
 const COSTS_BEGIN = /^<!-- hb:costs:begin -->\r?\n/m;
@@ -2772,7 +3280,7 @@ const COSTS_END = /^<!-- hb:costs:end -->\r?$/m;
 // The task sizes from the project's task script: null when the script is missing or is a release without `sizes`, which
 // answers an unknown command with its usage text and exit 1. Any other failure throws with its reason.
 function taskSizes(project) {
-  const script = path.join(project, '.harness/bin/task.mjs');
+  const script = statePath(project, 'bin/task.mjs');
   if (!fs.existsSync(script)) return null;
   const res = run(process.execPath, [script, 'sizes', '--json'], { cwd: project, allowFail: true });
   if (res.status === 1 && res.stdout.startsWith('usage: task.mjs')) return null;
@@ -2780,10 +3288,11 @@ function taskSizes(project) {
   try { return JSON.parse(res.stdout); } catch (e) { throw new Error(`task sizes printed no readable JSON: ${e.message}`); }
 }
 
-// Regenerates the marked part of docs/costs.md from one run-list call and the task sizes. Never throws: the outcome is only
-// reported. The run list is checked before the sizes are read, so a refused list reports its own reason.
+// Regenerates the marked part of docs/costs.md from one run-list call, the task sizes and the known spend of the runs a spend
+// limit stopped. Never throws: the outcome is only reported. The run list is checked before the sizes and the run log are read,
+// so a refused list reports its own reason.
 // Each process writes its own temporary file and renames it, so the record is never half-written.
-export function updateCostRecord(project, listRuns = () => archonJson(project, ['workflow', 'runs', '--limit', '10000']), readSizes = taskSizes) {
+export function updateCostRecord(project, listRuns = () => archonJson(project, ['workflow', 'runs', '--limit', '10000']), readSizes = taskSizes, verify = () => {}, readSpent = stoppedSpend) {
   const file = path.join(project, 'docs/costs.md');
   let bytes;
   try { bytes = fs.readFileSync(file); } catch { return { skipped: true }; }
@@ -2794,13 +3303,16 @@ export function updateCostRecord(project, listRuns = () => archonJson(project, [
   const end = begin ? COSTS_END.exec(text.slice(from)) : null;
   if (!end) return { skipped: true };
   let list;
-  try { list = listRuns(); } catch (e) { return { error: `archon workflow runs failed: ${e.message}` }; }
+  try { list = listRuns(); } catch (e) { if (e.recoveryBinding) throw e; return { error: `archon workflow runs failed: ${e.message}` }; }
   const refused = checkRunList(list);
   if (refused) return { error: refused };
   let sizes;
   try { sizes = readSizes(project); } catch (e) { return { error: `sizes: ${e.message}` }; }
-  const out = renderCosts(list, sizes);
+  let spent;
+  try { spent = readSpent(project); } catch (e) { return { error: `run log: ${e.message}` }; }
+  const out = renderCosts(list, sizes, spent);
   if (out.refused) return { error: out.refused };
+  verify();
   const tmp = path.join(path.dirname(file), `.costs.md.${process.pid}.tmp`);
   try {
     fs.writeFileSync(tmp, Buffer.concat([bytes.subarray(0, from), Buffer.from(out.text, 'utf8'), bytes.subarray(from + end.index)]));
@@ -2813,32 +3325,40 @@ export function updateCostRecord(project, listRuns = () => archonJson(project, [
 }
 
 // The one place a foreground console starts. Tests may pass another start function, but this default always hides the
-// child window on Windows and is the call the static WindowsHide check audits.
-function startUiProcess(bin, args, { cwd, env, stdio }) {
-  return spawn(bin, args, { cwd, env, stdio, windowsHide: true });
+// child window on Windows and is the call the static WindowsHide check audits. Every other option the caller gives,
+// such as the detached process group the hub ends on stop, is forwarded.
+function startUiProcess(bin, args, opts) {
+  return spawn(bin, args, { ...opts, windowsHide: true });
+}
+
+// Starts one console and keeps its start record; the caller holds the child, and `serve` waits for it while the hub
+// (`hb ui` with its page) ends it with the process tree when it stops.
+export function consoleChild(project, port, { spawnImpl = startUiProcess, env, detached = false } = {}) {
+  const release = activeRelease(project);
+  const bin = archonBinFor(release);
+  const file = statePath(project, 'ui.json');
+  const child = spawnImpl(bin, ['serve', ...(port ? ['--port', String(port)] : [])], { cwd: project, env: env ?? archonEnv(), stdio: 'inherit', windowsHide: true, ...(detached && { detached: true }) });
+  // A start record identifies this project, the release and pin it resolved, and the process on this host. Older
+  // records with fewer fields are observed as legacy/unknown rather than assumed to be this project's console.
+  child.once('spawn', () => writeJson(file, {
+    pid: child.pid,
+    port: Number(port ?? 3090),
+    project: realProject(project),
+    host: os.hostname(),
+    release: release.id ?? null,
+    pin: release.tools?.archon?.version ?? null,
+    startedAt: new Date().toISOString(),
+  }));
+  child.on('close', () => {
+    const { record } = readUiMetadata(project);
+    if (record?.pid === child.pid) fs.rmSync(file, { force: true });
+  });
+  return child;
 }
 
 export function serve(project, port, { spawnImpl = startUiProcess, env } = {}) {
   return new Promise((resolve) => {
-    const release = activeRelease(project);
-    const bin = archonBinFor(release);
-    const file = path.join(project, '.harness/ui.json');
-    const child = spawnImpl(bin, ['serve', ...(port ? ['--port', String(port)] : [])], { cwd: project, env: env ?? archonEnv(), stdio: 'inherit', windowsHide: true });
-    // A start record identifies this project, the release and pin it resolved, and the process on this host. Older
-    // records with fewer fields are observed as legacy/unknown rather than assumed to be this project's console.
-    child.once('spawn', () => writeJson(file, {
-      pid: child.pid,
-      port: Number(port ?? 3090),
-      project: realProject(project),
-      host: os.hostname(),
-      release: release.id ?? null,
-      pin: release.tools?.archon?.version ?? null,
-      startedAt: new Date().toISOString(),
-    }));
-    child.on('close', (code) => {
-      const { record } = readUiMetadata(project);
-      if (record?.pid === child.pid) fs.rmSync(file, { force: true });
-      resolve(code);
-    });
+    const child = consoleChild(project, port, { spawnImpl, env });
+    child.on('close', (code) => resolve(code));
   });
 }

@@ -8,6 +8,7 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { applyProject } from '../src/apply.mjs';
 import { exists, readJson, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
+import { statePath } from '../src/names.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const HB = path.join(root, 'bin/hb.mjs');
@@ -58,25 +59,26 @@ test('a non-empty backlog/ folder is refused before anything is written, then ap
     assert.match(err.message, /move it aside.*hb apply.*hb task migrate/);
     return true;
   });
-  assert.equal(exists(path.join(dir, '.harness/active.json')), false);
-  assert.equal(exists(path.join(dir, '.harness/releases')), false);
+  assert.equal(exists(statePath(dir, 'active.json')), false);
+  assert.equal(exists(statePath(dir, 'releases')), false);
   assert.equal(ledgerOnOrigin(origin), '');
   assert.equal(everything(dir), before);
 
   fs.renameSync(path.join(dir, 'backlog'), path.join(TEST_TMP, 'aside'));
   await apply(dir);
-  assert.ok(readJson(path.join(dir, '.harness/active.json')).release);
+  assert.ok(readJson(statePath(dir, 'active.json')).release);
   assert.ok(exists(path.join(dir, 'backlog/.git')));
   assert.match(ledgerOnOrigin(origin), /refs\/heads\/hb\/backlog/);
 });
 
-test('without harness.json the folder is refused before hb init writes one', async () => {
+test('without a manifest the folder is refused before hb init writes one', async () => {
   const { dir, origin } = fixture('no-manifest');
   fs.rmSync(path.join(dir, 'harness.json'));
   board(dir);
   const before = everything(dir);
   await assert.rejects(apply(dir), /exists and is not the ledger checkout; move it aside/);
   assert.equal(exists(path.join(dir, 'harness.json')), false);
+  assert.equal(exists(path.join(dir, 'hornbook.json')), false);
   assert.equal(everything(dir), before);
   assert.equal(ledgerOnOrigin(origin), '');
 });
@@ -86,10 +88,11 @@ test('the command line prints one hb: line and exits 1', () => {
   board(dir);
   const res = cli(dir);
   assert.equal(res.status, 1);
-  const lines = res.stderr.trim().split('\n');
+  // The fixture holds the old file names, so hb also prints its one notice line (DH-803).
+  const lines = res.stderr.trim().split('\n').filter((l) => !l.startsWith('hb: this project still uses '));
   assert.equal(lines.length, 1, res.stderr);
   assert.match(lines[0], /^hb: .*backlog.*move it aside.*hb task migrate/);
-  assert.equal(exists(path.join(dir, '.harness/active.json')), false);
+  assert.equal(exists(statePath(dir, 'active.json')), false);
 });
 
 for (const [name, change, prepare] of [
@@ -103,6 +106,6 @@ for (const [name, change, prepare] of [
     const { dir } = fixture(slug, change);
     await prepare(dir);
     await apply(dir);
-    assert.ok(readJson(path.join(dir, '.harness/active.json')).release);
+    assert.ok(readJson(statePath(dir, 'active.json')).release);
   });
 }

@@ -10,6 +10,7 @@ import { describe, test } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { harnessGitConfig, harnessPath, personalFiles, personalSources, precheck, staleSafeDirectories, valuesByOrigin, valuesOf } from '../src/archon-gitconfig.mjs';
 import { gitConfigWarnings } from '../src/doctor.mjs';
+import { guideText } from './guide-text.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const ROOT_TMP = fs.mkdtempSync(path.join(TEST_TMP, 'gitconfig-'));
@@ -412,7 +413,7 @@ describe('stale entries', () => {
 describe('the docs say what changed', () => {
   test('the testing, guide and README pages describe the harness, the refusal, the lock, the isolation and the --includes caveat', () => {
     const text = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
-    const guide = text('docs/guide.md');
+    const guide = guideText();
     assert.match(guide, /archon-<id>\.gitconfig|harness file/);
     assert.match(guide, /refus/i);
     assert.match(guide, /\.lock/);
@@ -420,6 +421,6 @@ describe('the docs say what changed', () => {
     assert.match(guide, /Git 2\.\d+/);
     assert.match(text('docs/testing.md'), /HB_TEST_REAL_HOME/);
     assert.match(text('docs/testing.md'), /HB_TEST_TMP/);
-    assert.match(text('README.md'), /harness file|hb doctor/);
+    assert.match(text('docs/readme-reference.md'), /harness file|hb doctor/);
   });
 });

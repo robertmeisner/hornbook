@@ -4,8 +4,10 @@ import fs from 'node:fs';
 import cp from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
-import { casWrite } from '../components/backlog/lib/ledger.mjs';
-import { clone, fixtures, git, run, task } from './backlog-helpers.mjs';
+import { pathToFileURL } from 'node:url';
+import { casWrite, setGitEnv, setGitSpawn } from '../components/backlog/lib/ledger.mjs';
+import { clone, fixtures, git, run, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { ledgerPush, lostLock, withFirstPush } from './lock-race.mjs';
 const tipOf = (p) => git(p, 'rev-parse', 'refs/remotes/origin/hb/backlog');
 const ok = (r) => { assert.equal(r.status, 0, r.stderr); return r; };
 test('batch creation validates all entries and writes ordered IDs in one commit', () => {
@@ -19,15 +21,15 @@ test('batch creation validates all entries and writes ordered IDs in one commit'
   }
   fs.writeFileSync(file, JSON.stringify([{ title: 'First', description: 'Details' }, { title: 'Second' }]));
   let pushes = 0;
-  const spawn = cp.spawnSync;
+  const originalSpawn = cp.spawnSync;
   cp.spawnSync = function (command, args, options) {
     if (command === 'git' && options?.cwd === project && args[0] === 'push') pushes++;
-    return spawn.call(this, command, args, options);
+    return originalSpawn.call(this, command, args, options);
   };
   syncBuiltinESMExports();
   let r;
   try { r = ok(run(project, ['new', '--batch', file, '--json'], { as: 'claude:coord' })); }
-  finally { cp.spawnSync = spawn; syncBuiltinESMExports(); }
+  finally { cp.spawnSync = originalSpawn; syncBuiltinESMExports(); }
   assert.equal(pushes, 1);
   assert.deepEqual(JSON.parse(r.stdout), { ids: ['DH-2', 'DH-3'] });
   assert.equal(git(project, 'rev-parse', `${tipOf(project)}^`), before);
@@ -84,4 +86,91 @@ test('an atomic write re-reads a task branch that moved before its lease was sen
   assert.equal(calls, 2);
   assert.equal(result.unchanged, true);
   assert.equal(git(remote, 'rev-parse', ref), moved);
+});
+
+const plan = (n) => ({ message: `write ${n}`, changes: new Map([[`notes/${n}`, String(n)]]) });
+test('a push rejected with the lock text as its reason is rebuilt on the moved ledger', () => {
+  const { root, remote, project } = fixtures.tasks(1);
+  const other = clone(root, remote, 'lock-text');
+  let moved;
+  let calls = 0;
+  const result = withFirstPush((spec) => { const res = lostLock(other, spec); moved = res.moved; return res; },
+    () => casWrite(project, () => { calls++; return plan('mine'); }));
+  assert.equal(result.attempts, 2);
+  assert.equal(calls, 2);
+  assert.equal(git(project, 'rev-parse', `${result.commit}^`), moved);
+  assert.equal(git(remote, 'rev-parse', 'refs/heads/hb/backlog'), result.commit);
+});
+
+test('a refused push with the ledger unmoved, or one that never reached the remote, is reported after one attempt', () => {
+  const { root, remote, project } = fixtures.tasks(1);
+  const other = clone(root, remote, 'unmoved');
+  const hook = path.join(remote, 'hooks', 'pre-receive');
+  fs.writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  let tries = 0;
+  assert.throws(() => casWrite(project, () => { tries++; return plan('refused'); }), (e) => e.message.startsWith('push failed') && !e.contention);
+  assert.equal(tries, 1);
+  fs.rmSync(hook);
+  // Output without a rejection line (a lost connection) is not retried even though the ledger moved.
+  tries = 0;
+  assert.throws(() => withFirstPush((spec) => ({ ...lostLock(other, spec), status: 128, stdout: '', stderr: 'fatal: the remote end hung up unexpectedly\n' }),
+    () => casWrite(project, () => { tries++; return plan('hung-up'); })), /^Error: push failed: fatal: the remote end hung up/);
+  assert.equal(tries, 1);
+});
+
+test('hb task record-batch records its receipts once when another writer moves the ledger before its push', () => {
+  const { root, remote, project } = fixtures.tasks(1);
+  const other = clone(root, remote, 'record-race');
+  const version = task(project, ['show', 'DH-1', '--json']).version;
+  const grill = { type: 'grill', task: 'DH-1', run: 'r1', node: 'n1', actor: { kind: 'workflow-node', id: 'archon:r1:n1', host: 'claude', session: 'r1', model: 'm' }, role: 'reviewer', taskVersion: version, findings: [] };
+  const file = writeJsonFile(tmp(), 'b.json', { receipts: [grill] });
+  const before = tipOf(project);
+  const receipts = (ref) => git(project, 'ls-tree', '-r', '--name-only', ref, 'receipts/DH-1').split('\n').filter((f) => f.includes('-grill-')).length;
+  const race = (mode) => ({ nodeArgs: ['--import', pathToFileURL(path.join(import.meta.dirname, 'lock-race.mjs')).href], cli: true, as: 'claude:coord',
+    env: { HB_TEST_RACE: mode, HB_TEST_RACE_OTHER: other } });
+  const r = run(project, ['record-batch', '--file', file], race('once'));
+  assert.equal(r.status, 0, r.stderr);
+  const tip = tipOf(project);
+  assert.equal(receipts(tip), receipts(before) + 1);
+  // The rival write is an empty commit under the recorded one: the batch was rebuilt on it, not on the old tip.
+  assert.equal(git(project, 'rev-parse', `${tip}^^{tree}`), git(project, 'rev-parse', `${before}^{tree}`));
+  // A ledger that moves on every attempt ends with a plain sentence and status 75, and records nothing.
+  const lost = run(project, ['record-batch', '--file', writeJsonFile(tmp(), 'c.json', { receipts: [{ ...grill, node: 'n2', actor: { ...grill.actor, id: 'archon:r1:n2' } }] })], race('always'));
+  assert.equal(lost.status, 75, lost.stderr);
+  assert.equal(lost.stderr.trim(), 'task: contention: the ledger moved during 5 attempts; run the command again');
+  assert.equal(receipts(tipOf(project)), receipts(tip));
+});
+
+test('a locale-sensitive ledger rejection uses the actual C child environment and records one rebuilt write', (t) => {
+  const { root, remote, project } = fixtures.tasks(1);
+  const other = clone(root, remote, 'locale-contender');
+  const locales = [];
+  let first = true, moved, prepares = 0, result;
+  setGitEnv({ ...process.env, LC_ALL: 'de_DE.UTF-8', LANG: 'de_DE.UTF-8', LANGUAGE: 'de' });
+  setGitSpawn({ spawn: (command, args, options) => {
+    const spec = ledgerPush(command, args);
+    if (!spec || options.cwd !== project) return cp.spawnSync(command, args, { ...options, windowsHide: true });
+    const actual = Object.fromEntries(['LC_ALL', 'LANG', 'LANGUAGE'].map((name) => [name, options.env[name]]));
+    locales.push(actual);
+    if (!first) return cp.spawnSync(command, args, { ...options, windowsHide: true });
+    first = false;
+    const rejected = lostLock(other, spec);
+    moved = rejected.moved;
+    const marker = Object.values(actual).every((value) => value === 'C') ? '[remote rejected]' : '[entfernt zurückgewiesen]';
+    return { ...rejected, stdout: rejected.stdout.replace('[remote rejected]', marker) };
+  } });
+  try {
+    result = casWrite(project, () => { prepares++; return plan('locale-safe'); });
+  } finally {
+    setGitSpawn();
+    setGitEnv();
+  }
+  assert.equal(result.attempts, 2);
+  assert.equal(prepares, 2);
+  assert.deepEqual(locales, Array.from({ length: 2 }, () => ({ LC_ALL: 'C', LANG: 'C', LANGUAGE: 'C' })));
+  assert.equal(git(project, 'rev-parse', `${result.commit}^`), moved, 'the write is rebuilt on the real rival ledger tip');
+  assert.equal(git(project, 'rev-list', '--count', `${moved}..${result.commit}`), '1', 'the requested write is recorded once');
+  assert.equal(git(project, 'show', `${result.commit}:notes/locale-safe`), 'locale-safe');
+  assert.equal(git(remote, 'rev-parse', 'refs/heads/hb/backlog'), result.commit);
+  t.diagnostic(`observed Git push child locales: ${JSON.stringify(locales)}; two prepares, one recorded write`);
 });

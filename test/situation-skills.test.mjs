@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { readJson } from '../src/util.mjs';
+import { guideText } from './guide-text.mjs';
 
 const REPO = path.resolve(import.meta.dirname, '..');
 const read = (f) => fs.readFileSync(path.join(REPO, f), 'utf8');
@@ -78,20 +79,35 @@ test('the unshipped-skill check catches the sentence that was shipped once', () 
 });
 
 test('no shipped skill, the policy or the guides name a skill the release does not ship, or a task id of the harness backlog', () => {
-  const shipped = new Set([...fs.readdirSync(path.join(REPO, 'components/delivery/skills')), 'hb-guide', 'hb-core', 'hb-delivery']);
+  // The authoring component ships hb-archon when a project enables it; its text is scanned like the delivery skills'.
+  const shipped = new Set([...fs.readdirSync(path.join(REPO, 'components/delivery/skills')), ...fs.readdirSync(path.join(REPO, 'components/authoring')), 'hb-guide', 'hb-core', 'hb-delivery']);
   // Skills of other shipped components (Ponytail, egm, ds, read-guard) and the plugins hb installs are shipped too.
   const profile = JSON.stringify(readJson(path.join(REPO, 'profiles/default/harness.json')));
-  const known = (name) => shipped.has(name) || profile.includes(name) || /^(hb-(egm|ponytail|read-guard)|ds-[a-z-]+|egm-[a-z-]+|ponytail(-[a-z]+)?)$/.test(name);
+  // hb-rtk is a command hb puts on a step's PATH (DH-778), which the policy's RTK bullet names in backticks, not a skill.
+  const known = (name) => name === 'hb-rtk' || shipped.has(name) || profile.includes(name) || /^(hb-(egm|ponytail|read-guard)|ds-[a-z-]+|egm-[a-z-]+|ponytail(-[a-z]+)?)$/.test(name);
   const texts = [
-    ...fs.readdirSync(path.join(REPO, 'components/delivery/skills')).flatMap((d) => fs.readdirSync(path.join(REPO, 'components/delivery/skills', d)).filter((f) => f.endsWith('.md')).map((f) => `components/delivery/skills/${d}/${f}`)),
+    ...['components/delivery/skills', 'components/authoring'].flatMap((root) => fs.readdirSync(path.join(REPO, root)).flatMap((d) => fs.readdirSync(path.join(REPO, root, d)).filter((f) => f.endsWith('.md')).map((f) => `${root}/${d}/${f}`))),
     'components/policy/policy.md', 'docs/agent-guide.md', 'docs/guide.md',
   ];
   for (const f of texts) {
-    const text = read(f);
+    const text = f === 'docs/guide.md' ? guideText() : read(f);
     assert.doesNotMatch(text, /managed-delivery/, f);
     for (const name of skillNames(text, { spans: f !== 'docs/guide.md' })) if (!known(name)) assert.fail(`${f} names the skill ${name}, which no release ships`);
   }
   for (const d of ['hb-delivery', 'hb-po', 'hb-owner', 'hb-implementer', 'hb-coordinator', 'hb-review', 'hb-batch']) {
     assert.doesNotMatch(skill(d), /\bDH-\d+\b/, d);
   }
+});
+
+test('delivery directly routes roles and recovery without recursive bounded startup', () => {
+  const text = skill('hb-delivery');
+  assert.ok(text.includes('Read every matching reference **before**'));
+  assert.ok(text.includes('A workflow node, bounded subagent or reviewer'));
+  assert.ok(text.includes('nested delivery process or review panel'));
+  assert.ok(text.includes('outside-workflow native independent reviewer'));
+  assert.ok(text.includes('explicitly assigned Grill/review receipt'));
+  assert.ok(text.includes('A workflow node only reads the backlog and never writes it'));
+  for (const anchor of ['authority-and-identity', 'coordinator-session', 'refine-and-ready', 'foreground-delivery',
+    'claims-and-stale-branches', 'run-control-and-stopped-run-recovery', 'recovery-refusal-checklist',
+    'acceptance-and-state-recovery', 'safety-and-process-custody']) assert.ok(text.includes('(coordinator-playbook.md#' + anchor + ')'), anchor);
 });

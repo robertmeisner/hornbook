@@ -2,10 +2,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { applySetup, setupLines } from './apply.mjs';
 import { observeUi, uiLine } from './archon.mjs';
-import { buildRelease, builderIdentity, builderRoot, lockProject } from './build.mjs';
+import { buildRelease, builderIdentity, lockProject } from './build.mjs';
+import { checkSourcePayload, ownCheckout, refuseShared, releaseFailure, restoreReleaseFiles, saveReleaseFiles, sourceAgrees } from './source-release.mjs';
 import { releaseOrder } from './changes.mjs';
-import { LOCK, MANIFEST, readProjectManifest } from './manifest.mjs';
+import { statePath } from './names.mjs';
 import { install, readActive, releasePath } from './project.mjs';
 import { exists, git, readJson } from './util.mjs';
 import { validateRelease } from './validate.mjs';
@@ -44,7 +46,9 @@ async function checkLedger(project, active, candidate) {
       model.refs = new Map(refs);
       model.commit = commit;
       model.ask = reader.state.asker(project);
-      model.history = (at) => reader.ledger.readLedger(project, at, null);
+      // A reader that exports a point reader reads old commits through its own; an older one gets whole snapshots.
+      if (typeof reader.ledger.pointReader === 'function') model.point = reader.ledger.pointReader(project);
+      else model.history = (at) => reader.ledger.readLedger(project, at, null);
       const memo = new Map();
       return new Map([...model.tasks.keys()].map((id) => {
         const stage = reader.state.deriveTask(model, id, { repo: project, memo }).stage;
@@ -58,27 +62,35 @@ async function checkLedger(project, active, candidate) {
 }
 
 // One step from "is there anything newer?" to an activated, validated release. Nothing is activated
-// unless validation passes, a failed upgrade leaves harness.json and the lock as they were, and the
+// unless validation passes, a failed upgrade leaves the manifest and the lock as they were, and the
 // previous release stays one `hb rollback` away.
 export async function upgrade(project, { only = [], bump = 'minor', activateNow = true, validate = validateRelease, locked = false, health, ignoreUnreadableRuns } = {}) {
   if (locked && only.length) throw new Error('--locked cannot be combined with component updates');
+  refuseShared(project, 'upgrade', [...only, ...(bump ? ['--bump', bump] : []), ...(locked ? ['--locked'] : []), ...(!activateNow ? ['--no-activate'] : [])]);
   const active = readActive(project);
-  const own = fs.realpathSync(project) === fs.realpathSync(builderRoot) && readProjectManifest(project).name === 'hornbook';
-  const saved = Object.fromEntries([MANIFEST, LOCK, '.harness/.gitignore', ...(own ? ['package.json', 'package-lock.json'] : [])].map((f) => [f, exists(path.join(project, f)) ? fs.readFileSync(path.join(project, f)) : null]));
-  const restore = () => { for (const [f, data] of Object.entries(saved)) if (data) fs.writeFileSync(path.join(project, f), data); else fs.rmSync(path.join(project, f), { force: true }); };
+  const own = ownCheckout(project);
+  const saved = saveReleaseFiles(project, own);
+  let switched = false, switchedId = null, restorationAttempted = false;
+  const restore = (err) => { restorationAttempted = true; restoreReleaseFiles(project, saved, err); };
   try {
     const { diff } = await lockProject(project, { refresh: !locked, only, locked });
     // Up to date means a release built now, under the active version number, would hold exactly the active content.
-    // This also catches edits to checks, policy and settings in harness.json, which change no pin. It also needs this hb to
+    // This also catches edits to checks, policy and settings in the manifest, which change no pin. It also needs this hb to
     // be the one that built or activated the active release: else the release gate refuses, and only a new release clears it.
     let why = null;
     if (active.release) {
       const probeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-upgrade-'));
       try {
         const probe = await buildRelease(project, { outDir: probeDir, recovery: true });
-        const content = JSON.parse(fs.readFileSync(path.join(probe.dir, 'release.json'), 'utf8')).content;
+        const { content, version } = JSON.parse(fs.readFileSync(path.join(probe.dir, 'release.json'), 'utf8'));
         if (probe.id === active.release && content === active.content) {
           if (releaseOrder(builderIdentity(), active) === 'newer' || (own && active.builder?.sourceContent && builderIdentity().sourceContent !== active.builder.sourceContent)) why = 'the release content is unchanged; a new release records this hb as its builder. ';
+        }
+        if (probe.id === active.release && content === active.content && own) {
+          checkSourcePayload(releasePath(project, active.release), active.release, version);
+          if (!exists(releasePath(project, active.release))) throw new Error(`active release ${active.release} is missing; restore it or build a new release`);
+          checkSourcePayload(statePath(project, 'build', active.release), active.release, version);
+          if (!sourceAgrees(project, version)) why = 'checkout version records differ; preparing a new release. ';
         }
         if (probe.id === active.release && content === active.content && !why) {
           restore();
@@ -91,13 +103,14 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
     const validation = validate(built.dir);
     const failed = validation.results?.filter((r) => !r.ok) ?? [];
     if (!validation.ok) {
-      restore();
+      const diagnostics = failed.map((f) => `${f.name}: ${[f.detail, f.cause].filter((s, i, all) => s && all.indexOf(s) === i).join('; ') || 'failed'}`).join('; ');
+      restore(new Error(`${built.id} failed validation${diagnostics ? `: ${diagnostics}` : ''}`));
       const ui = await observeUi(project, { health });
       return { release: built.id, lockDiff: diff, activated: false, failed, active: ui.active, pin: ui.pin, ui,
         message: `${built.id} failed validation; nothing was activated, ${active.release ?? 'no release'} stays active, and the original manifest, lock and package metadata are unchanged; the candidate remains built` };
     }
     await checkLedger(project, active, built.dir);
-    const result = install(project, built.dir, { activateNow, ignoreUnreadableRuns });
+    const result = install(project, built.dir, { activateNow, ignoreUnreadableRuns, onSwitch: (id) => { switched = true; switchedId = id; } });
     const builtPin = readJson(path.join(built.dir, 'release.json'), null)?.tools?.archon?.version ?? null;
     const ui = await observeUi(project, { health });
     const out = {
@@ -105,14 +118,16 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
       active: ui.active ?? (activateNow ? built.id : active.release), pin: ui.pin, ui,
       message: activateNow
         ? `${why ?? ''}${built.id} is active. Review the changes, commit and push them; hb rollback returns to ${active.release ?? 'nothing'}.`
-        : `${why ?? ''}${built.id} is installed but not active; hb activate ${built.id} switches to it.`,
+        : `${why ?? ''}${built.id} is installed but not active; hb activate ${built.id} switches to it (direct activation is outside the source version-record guarantee).`,
     };
+    // The files the person still has to save, as hb apply lists them; a folder that is not a Git work tree has none.
+    if (activateNow && git(project, 'rev-parse', '--is-inside-work-tree').stdout.trim() === 'true') out.setup = applySetup(project);
     // The installed release is not the active one: its pin is a plan, never the pinned CLI this project runs.
     if (!activateNow) out.planned = { status: 'planned', release: built.id, pin: builtPin, activated: false };
     return out;
   } catch (err) {
-    restore();
-    throw err;
+    if (restorationAttempted) throw err;
+    releaseFailure(project, saved, switched, switchedId, err);
   }
 }
 
@@ -128,6 +143,7 @@ export function formatUpgrade(result) {
   if (result.planned) lines.push(`planned release: ${result.planned.release} with Archon ${result.planned.pin ?? 'none'} (installed, not active)`);
   lines.push(uiLine(result.ui));
   lines.push(result.message);
+  if (result.setup) lines.push(...setupLines(result.setup));
   return lines.join('\n');
 }
 

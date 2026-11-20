@@ -6,7 +6,9 @@ import { isDeepStrictEqual } from 'node:util';
 import { spawn } from 'node:child_process';
 import { lockFingerprint, resolveComponent } from './resolve.mjs';
 import { parseGitRef } from './manifest.mjs';
+import { baseManifestPath, lockName, lockPath, manifestPath, RELEASE_LOCK, STATE_DIRS, statePath } from './names.mjs';
 import { GUIDE_DIR } from './guide.mjs';
+import { isLicenceFile } from './licences.mjs';
 import { pathToFileURL } from 'node:url';
 
 const execFileAsync = (command, args, options) => new Promise((resolve, reject) => {
@@ -86,7 +88,7 @@ async function rebuildCandidate({ root, source, parentProject, candidate, manife
     if (raw.extends && !raw.extends.startsWith('git:')) {
       const builtIn = raw.extends.startsWith('hb:');
       let base = builtIn ? path.resolve(source, 'profiles', raw.extends.slice(3)) : path.resolve(path.dirname(file), raw.extends);
-      if ((await fs.stat(base)).isDirectory()) base = path.join(base, 'harness.json');
+      if ((await fs.stat(base)).isDirectory()) base = baseManifestPath(base) ?? base;
       await copyLayer(base);
       if (builtIn || path.isAbsolute(raw.extends)) raw.extends = path.relative(path.dirname(dest), mapped(base));
     }
@@ -97,7 +99,7 @@ async function rebuildCandidate({ root, source, parentProject, candidate, manife
     }
     await fs.writeFile(dest, JSON.stringify(raw));
   }
-  await copyLayer(path.join(parentProject, 'harness.json'));
+  await copyLayer(manifestPath(parentProject));
   for (const component of Object.values(manifest.components)) {
     if (component.source.type !== 'local') continue;
     const from = path.resolve(component.source.baseDir, component.source.path);
@@ -106,7 +108,7 @@ async function rebuildCandidate({ root, source, parentProject, candidate, manife
     await fs.cp(from, mapped(from), { recursive: true });
   }
   const project = mapped(parentProject);
-  await fs.copyFile(path.join(parentProject, 'harness.lock.json'), path.join(project, 'harness.lock.json'));
+  await fs.copyFile(lockPath(parentProject), path.join(project, lockName(parentProject)));
   try { await fs.copyFile(path.join(parentProject, 'workflow-models.yaml'), path.join(project, 'workflow-models.yaml')); }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
   const moduleUrl = pathToFileURL(path.join(path.resolve(source), 'src/build.mjs')).href;
@@ -117,9 +119,9 @@ async function rebuildCandidate({ root, source, parentProject, candidate, manife
     result = JSON.parse((await execFileAsync(process.execPath, ['--input-type=module', '-e', script, project, output], { env })).stdout);
   } catch (error) { throw new Error(`sandbox: candidate scratch rebuild failed: ${error.message}`, { cause: error }); }
   const rebuilt = JSON.parse(await fs.readFile(path.join(result.dir, 'release.json'), 'utf8'));
-  const rebuiltLock = JSON.parse(await fs.readFile(path.join(result.dir, 'harness.lock.json'), 'utf8'));
+  const rebuiltLock = JSON.parse(await fs.readFile(path.join(result.dir, RELEASE_LOCK), 'utf8'));
   const builtInGuide = rebuilt.skills?.['hb-guide'] && !rebuilt.skills['hb-guide'].component;
-  const files = walk(result.dir).filter(f => f !== 'release.json' && f !== 'harness.lock.json' && !(builtInGuide && f.startsWith(GUIDE_DIR)));
+  const files = walk(result.dir).filter(f => f !== 'release.json' && f !== RELEASE_LOCK && !isLicenceFile(f) && !(builtInGuide && f.startsWith(GUIDE_DIR)));
   const guide = path.join(GUIDE_DIR, 'SKILL.md');
   const normalizeGuide = text => text.replace(/(### Project checks\n\n)([\s\S]*?)(\n### Backlog and task roles)/, (_, before, checks, after) => before + checks.trimEnd().split('\n').sort().join('\n') + '\n' + after);
   let guideMatches = true;
@@ -143,7 +145,7 @@ async function rebuildCandidate({ root, source, parentProject, candidate, manife
   }
   if (absolutePaths.length) {
     lock.fingerprint = lockFingerprint(lock.components, lock.bases);
-    await fs.writeFile(path.join(project, 'harness.lock.json'), JSON.stringify(lock));
+    await fs.writeFile(lockPath(project), JSON.stringify(lock));
   }
   return project;
 }
@@ -167,11 +169,11 @@ async function prepareProject({ root, source, fixture, manifest, lock, parentPro
   const template = await fs.readFile(path.join(project, 'workflows', 'planted-gate.yaml.template'), 'utf8');
   await fs.writeFile(workflow, template.replaceAll('{{provider}}', arm));
   if (manifest.components['trial-workflows']) throw new Error('sandbox: trial-workflows component already exists');
-  await fs.writeFile(path.join(project, 'harness.json'), JSON.stringify({
-    extends: path.join(parentProject, 'harness.json'), name: `${manifest.name}-trial`,
+  await fs.writeFile(manifestPath(project), JSON.stringify({
+    extends: manifestPath(parentProject), name: `${manifest.name}-trial`,
     components: { 'trial-workflows': { kind: 'workflows', source: { type: 'local', path: 'workflows' } } },
   }, null, 2));
-  await fs.writeFile(path.join(project, 'harness.lock.json'), JSON.stringify(lock));
+  await fs.writeFile(lockPath(project), JSON.stringify(lock));
   await fs.rm(path.join(project, 'workflow-models.yaml'), { force: true });
   try { await fs.copyFile(path.join(parentProject, 'workflow-models.yaml'), path.join(project, 'workflow-models.yaml')); }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
@@ -180,7 +182,7 @@ async function prepareProject({ root, source, fixture, manifest, lock, parentPro
   const script = `import { buildRelease } from ${JSON.stringify(buildUrl)}; import { install } from ${JSON.stringify(projectUrl)}; const r = await buildRelease(process.argv[1]); install(process.argv[1], r.dir); process.stdout.write(JSON.stringify(r))`;
   const result = JSON.parse((await execFileAsync(process.execPath, ['--input-type=module', '-e', script, project], { cwd: project, env })).stdout);
   const derived = JSON.parse(await fs.readFile(path.join(result.dir, 'release.json'), 'utf8'));
-  const taskScript = path.join(project, '.harness', 'bin', 'task.mjs');
+  const taskScript = statePath(project, 'bin', 'task.mjs');
   const task = (args, as = 'claude:trial-setup', extraEnv = {}) => execFileAsync(process.execPath, [taskScript, ...args, '--as', as], { cwd: project, env: { ...env, HB_ACTOR: '', HB_SESSION: '', ...extraEnv } });
   await task(['init', '--prefix', 'SHOP']);
   const tasks = JSON.parse(await fs.readFile(path.join(fixture, 'tasks.json'), 'utf8'));
@@ -261,13 +263,13 @@ export async function setupSandbox({ candidate, source, fixture, scenario, arm, 
     let release, lock;
     try {
       release = JSON.parse(await fs.readFile(path.join(candidate, 'release.json'), 'utf8'));
-      lock = JSON.parse(await fs.readFile(path.join(candidate, 'harness.lock.json'), 'utf8'));
+      lock = JSON.parse(await fs.readFile(path.join(candidate, RELEASE_LOCK), 'utf8'));
     } catch (error) { throw new Error(`sandbox: cannot read candidate release and lock: ${error.message}`); }
     if (!lock.components || lock.fingerprint !== lockFingerprint(lock.components, lock.bases) || release.lockFingerprint !== lock.fingerprint) {
       throw new Error('sandbox: candidate lock fingerprint mismatch');
     }
     const builtInGuide = release.skills?.['hb-guide'] && !release.skills['hb-guide'].component;
-    const files = walk(candidate).filter(f => f !== 'release.json' && f !== 'harness.lock.json' && !(builtInGuide && f.startsWith(GUIDE_DIR)));
+    const files = walk(candidate).filter(f => f !== 'release.json' && f !== RELEASE_LOCK && !isLicenceFile(f) && !(builtInGuide && f.startsWith(GUIDE_DIR)));
     if (treeHash(candidate, files) !== release.content) throw new Error('sandbox: candidate release content mismatch');
     let sourceIdentity;
     try {
@@ -293,12 +295,12 @@ export async function setupSandbox({ candidate, source, fixture, scenario, arm, 
     // An external release uses the supplied checkout's manifest and matching lock.
     const candidatePath = path.resolve(candidate);
     const buildDir = path.dirname(candidatePath);
-    const inBuildDir = path.basename(buildDir) === 'build' && path.basename(path.dirname(buildDir)) === '.harness';
+    const inBuildDir = path.basename(buildDir) === 'build' && STATE_DIRS.includes(path.basename(path.dirname(buildDir)));
     const parentProject = inBuildDir ? path.dirname(path.dirname(buildDir)) : path.resolve(source);
     let parentLock;
     try {
-      await fs.access(path.join(parentProject, 'harness.json'));
-      parentLock = JSON.parse(await fs.readFile(path.join(parentProject, 'harness.lock.json'), 'utf8'));
+      await fs.access(manifestPath(parentProject));
+      parentLock = JSON.parse(await fs.readFile(lockPath(parentProject), 'utf8'));
     } catch (error) { throw new Error(`sandbox: candidate project manifest or lock unavailable: ${error.message}`); }
     if (!isDeepStrictEqual(parentLock, lock)) throw new Error('sandbox: candidate original project or source checkout lock mismatch');
     await verifyBases(lock, env);

@@ -14,6 +14,7 @@ import {
   advance, clone, commitOnTaskBranch, git, ledgerTip, link, makeProject, makeReady, refine, run, setup, snapshot,
   task, taskPath, tmp, writeJsonFile,
 } from './backlog-helpers.mjs';
+import { guideText } from './guide-text.mjs';
 
 // The task script reads the ledger on every call unless told otherwise; every backlog read here says --no-fetch, and the
 // fetch tests need a fetch to happen when one is asked for.
@@ -22,7 +23,7 @@ process.env.HB_FETCH_WINDOW = '0';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const NOW = '2000-01-01T00:00:00.000Z';
 const LATER = new Date(Date.parse(NOW) + 5 * 60000).toISOString();
-const KEYS = ['ledger', 'now', 'stages', 'closed', 'claims', 'next', 'plan', 'decisions', 'delegations', 'runs', 'text', 'short'];
+const KEYS = ['ledger', 'now', 'settings', 'stages', 'closed', 'claims', 'next', 'plan', 'decisions', 'delegations', 'runs', 'text', 'short'];
 const PART_KEYS = ['release', 'runs', 'staleBranches', 'backlog', 'changed', 'implementGuidance', 'spend', 'rules', 'goals'];
 const POINTER = 'task: hb brief shows the current claims, runs and next steps';
 const CAP = 'Backlog summary only; run hb brief for runs, releases and changes, and hb start --as <host>:<name> for your role and your next command.';
@@ -115,6 +116,9 @@ describe('hb task brief: the backlog part', () => {
     for (const key of ['claims', 'next', 'decisions', 'delegations', 'runs']) assert.deepEqual(b[key], [], key);
     const headings = b.text.split('\n').filter((line) => !line.startsWith(' '));
     assert.deepEqual(headings, ['backlog', 'stages', 'claims', 'next', 'plan', 'decisions', 'delegations']);
+    // The settings view marks a value the ledger does not store as the default; the read above stored nothing.
+    assert.deepEqual(b.settings, { admission: { value: 'auto', source: 'default' }, pumpConfirm: { value: true, source: 'default' } });
+    assert.match(b.text, /^ {2}admission: auto \(default\)\n {2}pumpConfirm: true \(default\)$/m);
     for (const part of ['stages', 'claims', 'next', 'decisions', 'delegations']) {
       assert.match(b.text, new RegExp(`(?:^|\\n)${part}\\n  none(?:\\n|$)`), part);
     }
@@ -253,9 +257,10 @@ describe('hb task brief: the backlog part', () => {
   test('decisions name an owner question, a missing PO approval and an acceptance; the delegations and runs receipts are listed', () => {
     const { project } = fixtures.decisions();
     const b = briefJson(project);
+    const settle = "write the decision on the question's line in the task file under backlog/tasks/ in the backlog checkout, tick it and run hb task save DH-2 --as the owner or PO; no new version is made";
     assert.deepEqual(b.decisions, [
       { task: 'DH-1', kind: 'po-approval', text: 'no PO approval for the current version' },
-      { task: 'DH-2', kind: 'owner-question', text: 'material: owner: pick the approach' },
+      { task: 'DH-2', kind: 'owner-question', text: 'material: owner: pick the approach', settle },
     ]);
     assert.equal(b.delegations.length, 1);
     assert.deepEqual(Object.keys(b.delegations[0]), ['role', 'delegate', 'scope', 'actor', 'at']);
@@ -264,7 +269,21 @@ describe('hb task brief: the backlog part', () => {
     assert.equal(b.delegations[0].scope, '*');
     assert.equal(b.delegations[0].actor, 'human:robert');
     assert.deepEqual(b.runs, [{ run: 'run-1', task: 'DH-1', type: 'run', verdict: 'passed', head: git(project, 'rev-parse', 'origin/main') }]);
-    assert.match(b.text, /(?:^|\n)decisions\n {2}DH-1 po-approval: no PO approval for the current version\n {2}DH-2 owner-question: material: owner: pick the approach/);
+    assert.match(b.text, /(?:^|\n)decisions\n {2}DH-1 po-approval: no PO approval for the current version\n {2}DH-2 owner-question: material: owner: pick the approach\n {4}settle: write the decision on the question's line in the task file under backlog\/tasks\/ in the backlog checkout, tick it and run hb task save DH-2 --as the owner or PO; no new version is made/);
+  });
+
+  test('ticking an owner question removes it from the brief decisions and saves without a new task version', () => {
+    const { project } = fixtures.decisions();
+    const versionOf = () => task(project, ['show', 'DH-2', '--json']).version;
+    const before = versionOf();
+    assert.ok(briefJson(project).decisions.some((d) => d.task === 'DH-2' && d.kind === 'owner-question'));
+    const file = taskPath(project, 'DH-2');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8')
+      .replace('- [ ] material: owner: pick the approach', '- [x] material: owner: pick the approach Decided: take the first approach'));
+    task(project, ['save', 'DH-2', '--json'], { as: 'claude:coord' });
+    const after = briefJson(project);
+    assert.ok(!after.decisions.some((d) => d.task === 'DH-2' && d.kind === 'owner-question'));
+    assert.equal(versionOf(), before);
   });
 
   test('a DONE task has no decision and no next action', () => {
@@ -455,6 +474,8 @@ describe('hb brief: the whole project', () => {
       JSON.stringify({ run: 'run-untimed', workflow: 'harness-task', verdict: 'passed' }),
       JSON.stringify({ run: 'run-paused', workflow: 'harness-task', verdict: 'paused', at: NOW }),
       JSON.stringify({ launch: 'x', run: 'run-launch', workflow: 'harness-task', at: NOW }),
+      JSON.stringify({ run: 'run-retired', workflow: 'harness-task', retired: true, reason: 'its run folder was deleted', by: 'claude:coordinator', retiredAt: NOW }),
+      JSON.stringify({ run: 'run-retired-partial', workflow: 'harness-task', retired: true, reason: '', by: 'claude:coordinator', retiredAt: NOW }),
     ].join('\n') + '\n');
     const t = tmp();
     const log = path.join(t, 'logs', 'run.jsonl');
@@ -469,6 +490,8 @@ describe('hb brief: the whole project', () => {
       runRow('run-paused'),
       runRow('run-named', { user_message: 'Backlog task DH-1' }),
       runRow('run-launch'),
+      runRow('run-retired'),
+      runRow('run-retired-partial'),
       { ...runRow('run-groom', { user_message: 'Backlog task DH-1' }), workflow_name: 'harness-groom', status: 'failed' },
       { ...runRow('run-cancelled'), status: 'cancelled' },
       { ...runRow('run-blocked'), status: 'blocked' },
@@ -482,6 +505,7 @@ describe('hb brief: the whole project', () => {
       { kind: 'run', run: 'run-untimed', workflow: 'harness-task', task: null, status: 'completed', action: 'record: hb run --check run-untimed --as <you>' },
       { kind: 'run', run: 'run-paused', workflow: 'harness-task', task: null, status: 'completed', action: 'record: hb run --check run-paused --as <you>' },
       { kind: 'run', run: 'run-launch', workflow: 'harness-task', task: null, status: 'completed', action: 'record: hb run --check run-launch --as <you>' },
+      { kind: 'run', run: 'run-retired-partial', workflow: 'harness-task', task: null, status: 'completed', action: 'record: hb run --check run-retired-partial --as <you>' },
       { kind: 'run', run: 'run-groom', workflow: 'harness-groom', task: 'DH-1', status: 'failed', action: 'record: hb run --check run-groom --as <you>' },
       { kind: 'run', run: 'run-cancelled', workflow: 'harness-task', task: null, status: 'cancelled', action: 'record: hb run --check run-cancelled --as <you>' },
       { kind: 'adjudication', run: 'run-adj', workflow: 'harness-adjudicate', task: 'DH-1', status: 'completed', action: 'inspect: hb run --check run-adj --as <coordinator>' },
@@ -583,7 +607,7 @@ describe('hb brief: the session start hook and the printed rules', () => {
     const root = tmp();
     fs.mkdirSync(path.join(root, 'hooks'), { recursive: true });
     fs.copyFileSync(path.join(ROOT, 'components/core/hooks/session-start.mjs'), path.join(root, 'hooks/session-start.mjs'));
-    fs.writeFileSync(path.join(root, 'policy.md'), 'POLICY TEXT');
+    fs.writeFileSync(path.join(root, 'policy-core.md'), 'POLICY TEXT');
     return path.join(root, 'hooks/session-start.mjs');
   };
   const runHook = (script, project, env = {}) => {
@@ -685,11 +709,18 @@ describe('hb brief: the session start hook and the printed rules', () => {
     assert.equal(policy[backlog + 1], '- Session start: in a project with a harness backlog, an interactive or coordinating session runs `hb brief` first and acts on what it shows; a workflow node does not run it.');
     assert.equal(policy.filter((l) => l.startsWith('- Session start:')).length, 1);
     const skill = fs.readFileSync(path.join(ROOT, 'components/delivery/skills/hb-delivery/SKILL.md'), 'utf8');
-    assert.ok(skill.indexOf('## Start of a session') >= 0);
-    assert.ok(skill.indexOf('## Start of a session') < skill.indexOf('## The backlog'));
+    const sessionRoute = '(coordinator-playbook.md#coordinator-session)';
+    assert.ok(skill.includes(sessionRoute), 'entry directly routes coordinator startup');
+    assert.ok(skill.indexOf(sessionRoute) < skill.indexOf('(coordinator-playbook.md#backlog-records)'), 'startup route precedes task maintenance');
+    const playbook = fs.readFileSync(path.join(ROOT, 'components/delivery/skills/hb-delivery/coordinator-playbook.md'), 'utf8');
+    const session = playbook.split('## Coordinator session\n')[1]?.split('\n## ')[0];
+    assert.ok(session, 'routed coordinator session section is present');
+    assert.match(session, /Run `hb brief` first, before anything else/);
+    assert.match(session, /Act on it:/);
+    assert.match(session, /A workflow node does not run it/);
     assert.match(fs.readFileSync(path.join(ROOT, 'AGENTS.md'), 'utf8'), /hb brief/);
-    assert.match(fs.readFileSync(path.join(ROOT, 'docs/guide.md'), 'utf8'), /### Seeing what is going on[\s\S]*hb brief/);
-    assert.match(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8'), /## Everyday commands[\s\S]*hb brief/);
+    assert.match(guideText(), /### Seeing what is going on[\s\S]*hb brief/);
+    assert.match(fs.readFileSync(path.join(ROOT, 'docs/readme-reference.md'), 'utf8'), /## Everyday commands[\s\S]*hb brief/);
     assert.match(fs.readFileSync(path.join(ROOT, 'bin/hb.mjs'), 'utf8'), /brief \[--json\]/);
   });
 });

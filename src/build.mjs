@@ -1,17 +1,21 @@
+import { GROOM_SURFACE_PROOF_COMMAND } from './groom-proof-command.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { LOCK, checkLimitSeconds, loadManifest, readProjectManifest, writeProjectManifest } from './manifest.mjs';
+import { checkLimitSeconds, loadManifest, readProjectManifest, writeProjectManifest } from './manifest.mjs';
+import { assertStoreSeparate, DIGEST_STATE, lockPath, manifestName, RELEASE_LOCK, statePath } from './names.mjs';
 import { componentContent, diffLocks, lockFingerprint, resolveComponent, sourceKey } from './resolve.mjs';
 import { LIMITS_FILE, resolveLimits } from './limits.mjs';
-import { MODELS_FILE, applyModels, parseNodes, readModelSet, readModels, resolveModels, writeEffortHints } from './models.mjs';
+import { MODELS_FILE, applyModels, parseNodes, providerTable, readModelSet, readModels, resolveModels, writeEffortHints } from './models.mjs';
 import { JEV_MARKER, SETTINGS_FILE } from './project.mjs';
 import { GUIDE_DIR, readGuideSources, renderGuide, sameGuide } from './guide.mjs';
-import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, treeHash, walk, writeFile, writeJson } from './util.mjs';
+import { LICENCE_DIR, LICENCE_MANIFEST, collectLicences, isLicenceFile, readOwnLicence, renderLicenseManifest } from './licences.mjs';
+import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, treeHash, userHome, walk, writeFile, writeJson } from './util.mjs';
 
 // The builder's identity lives in identity.mjs, which every command asks cheaply; build and activation import it here.
 import { builderIdentity, builderRoot } from './identity.mjs';
+import { checkSourcePayload, ownCheckout, prepareSource, prepareSourceManifest, refuseShared, restoreReleaseFiles, saveReleaseFiles } from './source-release.mjs';
 export { builderIdentity, builderRoot };
 export const builderVersion = () => readJson(path.join(builderRoot, 'package.json')).version;
 
@@ -19,6 +23,94 @@ export const builderVersion = () => readJson(path.join(builderRoot, 'package.jso
 export const versionLine = (identity) => `hb ${identity.version} revision ${identity.revision ?? 'unknown'}`;
 
 export const BASES_FILE = 'bases.json';
+
+// Claude Code passes on at most 10,000 characters of a SessionStart hook's additionalContext; a longer string is saved to a
+// file and the session sees a 2,000-character preview (code.claude.com/docs/en/hooks). The hook (components/core/hooks/
+// session-start.mjs) prints the policy core, so the build keeps the core 1,500 bytes under the limit for the backlog summary.
+export const SESSION_CONTEXT_LIMIT = 10000;
+export const SESSION_CONTEXT_BUDGET = 8500;
+export const FURTHER_RULES_HEADING = '## Further rules';
+const CORE_CLOSING = 'The rest of the policy (unsafe commands, workflow routing, friction, documentation and other rules) is the section "Further rules" of `.claude/skills/hb-core/policy.md`: read it in full before you change files, Git state or the backlog.';
+
+// The node core's own closing line: the session line names the Claude-only hb-core file and lists unsafe commands among the rules it leaves out,
+// while a workflow step runs on either provider and holds that rule. The one policy file every build with workflows writes is the one in the
+// workflow folder (written below as archon/harness/.shared/policy.md); the path is spelled in two parts because criterion 3 of DH-776 keeps the
+// whole path out of the implement and fix prompts, which no longer send the agent there to receive the rules.
+// NODE_CORE_MARK is the part of it that a rendered prompt always holds when it carries the node core; hb doctor reads it (src/rule-contexts.mjs).
+export const NODE_CORE_MARK = 'the file `policy.md` in the `.shared` folder of `.archon/workflows/harness`';
+const NODE_CLOSING = `The rest of the policy (workflow routing, friction, documentation and other rules) is the section "Further rules" of ${NODE_CORE_MARK}: read it once, on your first try, before you change files, Git state or the backlog.`;
+
+// The text the Claude session hook delivers: the policy above the `## Further rules` line (all of it when there is none),
+// each policy.append line as policy.md has it, then the closing line that names the rest. Sizes are UTF-8 bytes, never fewer than characters.
+// `rules` are whole policy lines that follow the text above the heading and `closingLine` replaces the session closing (nodeCore passes both;
+// the session hook passes neither).
+export function policyCore(policy, append = [], rules = [], closingLine = CORE_CLOSING) {
+  const above = policy.split('\n');
+  const cut = above.indexOf(FURTHER_RULES_HEADING);
+  const head = (cut < 0 ? policy : `${above.slice(0, cut).join('\n').replace(/\n*$/, '')}\n`) + rules.map((line) => `${line}\n`).join('');
+  const lines = append.map((line) => `\n${line}\n`).join('');
+  const closing = closingLine ? `\n${closingLine}\n` : '';
+  const bytes = (s) => Buffer.byteLength(s);
+  return { text: head + lines + closing, headingFound: cut >= 0, head: bytes(head), append: bytes(lines), closing: bytes(closing), total: bytes(head + lines + closing) };
+}
+
+// The plan the Claude session hook follows (DH-1011), written beside the whole core as claude/hb-core/POLICY_PARTS_FILE: the text a
+// session gets before the backlog summary, and how many `policy.append` lines it leaves out. The head and the closing line always arrive
+// whole, then the longest prefix of appended lines that fits SESSION_CONTEXT_BUDGET with them; when a line is left out, one pointing line
+// names the file that holds it and the count, and counts against the budget, so one more whole line goes if it must.
+export const POLICY_PARTS_FILE = 'policy-core-parts.json';
+export function policyCoreParts(policy, append = []) {
+  const whole = policyCore(policy, append);
+  if (whole.total <= SESSION_CONTEXT_BUDGET) return { text: whole.text, omitted: 0 };
+  const closing = `\n${CORE_CLOSING}\n`;
+  const base = policyCore(policy);
+  const head = base.text.slice(0, base.text.length - closing.length);
+  const room = SESSION_CONTEXT_BUDGET - base.total;
+  const lineBytes = (line) => Buffer.byteLength(line) + 2;
+  const text = (keep) => head + append.slice(0, keep).map((line) => `\n${line}\n`).join('') + closing;
+  const pointing = (n) => `\n${n} appended policy line${n === 1 ? '' : 's'} left out of this message: the whole policy is in \`.claude/skills/hb-core/policy.md\`.\n`;
+  let keep = 0;
+  let used = 0;
+  while (keep < append.length && used + lineBytes(append[keep]) <= room) used += lineBytes(append[keep++]);
+  let omitted = append.length - keep;
+  let point = omitted ? pointing(omitted) : '';
+  while (omitted && used + Buffer.byteLength(point) > room) {
+    if (keep === 0) { point = ''; break; }
+    used -= lineBytes(append[--keep]);
+    omitted = append.length - keep;
+    point = pointing(omitted);
+  }
+  return { text: text(keep) + point, omitted };
+}
+
+// The two rules of "Further rules" that also bind a workflow node (DH-776 criterion 1, as the PO interpreted it), taken by name at build time.
+export const NODE_RULES = ['Unsafe commands', 'Yielded commands'];
+
+// The node core: what the implement and fix prompts carry as text. It is the session core with the NODE_RULES lines after the policy text
+// above the heading and NODE_CLOSING in place of the session closing, so the hook's core and policy.md stay as they are. With no heading the
+// whole policy is the core and holds them already, so it has no closing line; with the heading but without a named rule the node core is
+// the session core alone, and `missing` names the rules it lacks.
+export function nodeCore(policy, append = []) {
+  const lines = policy.split('\n');
+  const cut = lines.indexOf(FURTHER_RULES_HEADING);
+  if (cut < 0) return { text: policyCore(policy, append, [], '').text, missing: [] };
+  const found = NODE_RULES.map((name) => lines.slice(cut + 1).find((l) => l.startsWith(`- ${name}:`)));
+  const missing = NODE_RULES.filter((_, i) => !found[i]);
+  return { text: policyCore(policy, append, missing.length ? [] : found, NODE_CLOSING).text, missing };
+}
+
+// A policy with the heading never stops the build over its size: the plan beside the core drops whole appended lines that do not fit and
+// names the file that holds them, so a session always receives the head and the closing line whole (DH-1011). One without the heading, such
+// as a base pinned before the heading existed, builds as before with a warning, because its owner can only move the pin. A recovery rebuild
+// never calls this.
+function checkPolicyCore(core) {
+  if (core.total <= SESSION_CONTEXT_BUDGET || core.headingFound) return;
+  const n = (x) => x.toLocaleString('en-US');
+  const sizes = `${n(core.total)} bytes: ${n(core.head)} of policy text, ${n(core.append)} of policy.append lines and ${n(core.closing)} of closing line`;
+  const limit = `${n(SESSION_CONTEXT_BUDGET)}-byte budget, which is the ${n(SESSION_CONTEXT_LIMIT)}-character limit of a Claude Code SessionStart hook less the room kept for the backlog summary the hook adds`;
+  const above = `Claude Code saves a longer hook message to a file and shows the session only a 2,000-character preview, so most rules would not arrive`;
+  console.error(`hb: the policy has no "${FURTHER_RULES_HEADING}" line, so claude/hb-core/policy-core.md is the whole policy, ${sizes}, over the ${limit}. ${above}. Update the base pin to a release whose policy has that line.`);
+}
 
 // The estimate a release ships, read from the builder's cost record (`docs/costs.md`). A workflow's sample is its
 // completed runs with a measured time: a failed or cancelled run measures a stop, not a run. USD is a mean only when
@@ -75,9 +167,13 @@ export function estimateFromCosts(text) {
 }
 
 // `hb update <component>` names components only, so it leaves every base at its pin.
-export async function lockProject(dir, { refresh = false, only, write = true, locked = false } = {}) {
-  const manifest = loadManifest(dir, { refresh: refresh && !only?.length, locked });
-  const file = path.join(dir, LOCK);
+export async function lockProject(dir, options = {}) {
+  const { refresh = false, only, locked = false } = options;
+  return lockManifest(dir, loadManifest(dir, { refresh: refresh && !only?.length, locked }), options);
+}
+
+async function lockManifest(dir, manifest, { refresh = false, only, write = true, locked = false } = {}) {
+  const file = lockPath(dir);
   const saved = readJson(file, { components: {} });
   const before = saved.components ?? {};
   if (locked) for (const [id, c] of Object.entries(manifest.components)) {
@@ -131,7 +227,7 @@ export const releaseId = (manifest) => `${manifest.name}-${manifest.version}`;
 function coreDigest(releaseDir) {
   const entries = [];
   for (const f of walk(path.join(releaseDir, 'claude'))) entries.push([`.claude/skills/${f}`, path.join(releaseDir, 'claude', f)]);
-  for (const root of ['bin', 'rules']) for (const f of walk(path.join(releaseDir, root))) entries.push([`.harness/${root}/${f}`, path.join(releaseDir, root, f)]);
+  for (const root of ['bin', 'rules']) for (const f of walk(path.join(releaseDir, root))) entries.push([`${DIGEST_STATE}/${root}/${f}`, path.join(releaseDir, root, f)]);
   const shared = path.join(releaseDir, 'archon/harness/.shared');
   // jev.json only marks the setting for hb task jev-check; leaving it out keeps groom and task identical
   // between a release with Jev on and one with it off, and it grants nothing a run can use.
@@ -377,6 +473,30 @@ export function inlineSkillRules(text, file, { allowed = [], releaseDir }) {
   }).join('\n');
 }
 
+// {{policy-core}} stands alone on its line and takes that line's indentation, as {{skill-rules:NAME}} does. It puts the node core (the
+// session core plus the NODE_RULES, see nodeCore) into a prompt as text: the implement loop cannot take a systemPrompt (Archon ignores
+// it on loop nodes) and a resumed fix step must not (it would replace the preset and break the session's cache).
+export function inlinePolicyCore(text, file, core) {
+  const { owner } = parseNodes(text);
+  return text.split('\n').map((line, i) => {
+    const m = line.match(/^([ \t]*)\{\{policy-core\}\}[ \t]*$/);
+    if (m) return core.trimEnd().split('\n').map((l) => (l.trim() ? m[1] + l : '')).join('\n');
+    if (line.includes('{{policy-core')) throw new Error(`${file}: ${owner[i]?.id ?? 'top level'}: {{policy-core}} must stand alone on its line`);
+    return line;
+  }).join('\n');
+}
+
+// Archon reads $name in a prompt as a variable and {{ }} as a token, and the policy reaches prompts as text, so neither may be in it.
+function checkPolicyText(text, source) {
+  for (const line of text.split('\n')) {
+    const at = line.search(/\$|\{\{|\}\}/);
+    if (at < 0) continue;
+    const found = line[at] === '$' ? 'a dollar sign' : 'a template token';
+    const shown = line.length <= 200 ? line : `...${line.slice(Math.max(0, at - 80), at + 80)}...`;
+    throw new Error(`${source}: policy text contains ${found}: ${JSON.stringify(shown)}; Archon would read it in a prompt, so reword the line without it`);
+  }
+}
+
 // A forked session on another provider, model or effort rereads everything without cache, so the build starts that
 // node fresh instead and reports it. Runs on the source, where node ids are logical.
 function sessionFallback(text, picks) {
@@ -398,8 +518,8 @@ const scalar = (v) => {
   return m ? (m[1] ?? m[2] ?? m[3]) : v;
 };
 
-// Claude stops a step at its maxBudgetUsd. Archon 0.13.2 ignored the key on loop nodes; 0.14.0's embedded source (read from the binary, not run) passes it to each
-// loop iteration's query, so it would cap each iteration, not the loop. Loop nodes still do not get it: a stepUsd cap would cut implement steps that finish above it today (owner's decision, DH-740).
+// Claude stops a step at its maxBudgetUsd. Loop nodes do not get it: `archon validate workflows` on the pinned 0.14.0 says "'maxBudgetUsd' is not supported on this node type (loop) —
+// it is ignored at run time" (checked 2026-11-17, no run made; an earlier read of the binary suggested otherwise, and the shipped-workflows test fails on that warning). A stepUsd cap would also cut implement steps that finish above it today (owner's decision, DH-740).
 // A node's own provider: line wins over the workflow's. A lower cap a node already sets is kept.
 export function capSteps(text, provider, stepUsd) {
   const { lines, nodes } = parseNodes(text);
@@ -484,7 +604,7 @@ export function workflowDescription(yaml, file) {
 
 // With a workflow-models.yaml, node lines and per-node skill syntax go into the source before hb_rounds expansion,
 // so every round instance inherits its logical node's provider.
-function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd) {
+function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd, nodeCore) {
   const { provider, workflowSkills = [] } = manifest.archon;
   const gates = {};
   const sessions = {};
@@ -502,10 +622,12 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd)
     }
     // A marker sits where its line's own indentation belongs: keep the jev variant or the nojev one,
     // then strip the marker so no rendered workflow contains one.
-    let source = inlineSkillRules(sources[f], f, { allowed: workflowSkills, releaseDir }).split('\n')
+    let source = inlinePolicyCore(inlineSkillRules(sources[f], f, { allowed: workflowSkills, releaseDir }), f, nodeCore).split('\n')
       .filter((l) => !(jev ? /^[ \t]*#hb-nojev\b/.test(l) : /^[ \t]*#hb-jev\b/.test(l)))
       .map((l) => l.replace(/^([ \t]*)#hb-(?:jev|nojev)\b[ \t]+/, '$1'))
       .join('\n');
+    // No listed plugin: the lines go before the #hb-claude rendering, so a project without any renders as if they never existed.
+    if (tokens.workflowPlugins === '[]') source = source.replace(/^[ \t]*#hb-claude plugins:.*\n/gm, '');
     if (models) {
       const fb = sessionFallback(source, models[name(f)]);
       source = applyModels(fb.text, models[name(f)], provider);
@@ -532,40 +654,53 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd)
   return { gates, models, sessions, sessionFallbacks, descriptions };
 }
 
+// archon.workflowPlugins names plugin components; the ones Claude workflow steps load are those enabled and built for Claude.
+function resolveWorkflowPlugins(manifest, plugins) {
+  const given = manifest.archon?.workflowPlugins ?? [];
+  if (!Array.isArray(given)) throw new Error('archon.workflowPlugins must be an array of plugin component ids');
+  const listed = [...new Set(given)];
+  for (const id of listed) {
+    if (manifest.components[id]?.kind !== 'plugin') throw new Error(`archon.workflowPlugins: ${JSON.stringify(id)} is not a component of kind plugin`);
+  }
+  return listed.flatMap((id) => plugins.filter((p) => p.id === id));
+}
+
 // guideSources is the test seam for renderGuide: when given, the skill and guide.md are built from its texts, not the builder's documents.
 export async function buildRelease(dir, options = {}) {
-  const own = !options.recovery && fs.realpathSync(dir) === fs.realpathSync(builderRoot) && readProjectManifest(dir).name === 'hornbook';
-  const files = ['harness.json', LOCK, '.harness/.gitignore', ...(own ? ['package.json', 'package-lock.json'] : [])];
-  const saved = Object.fromEntries(files.map((f) => [f, exists(path.join(dir, f)) ? fs.readFileSync(path.join(dir, f)) : null]));
+  assertStoreSeparate(dir, userHome());
+  if (!options.recovery) refuseShared(dir, 'build', options.bump ? ['--bump', options.bump] : []);
+  const own = !options.recovery && ownCheckout(dir);
+  const saved = saveReleaseFiles(dir, own);
   try {
-    if (options.bump) { loadManifest(dir); bumpVersion(dir, options.bump); }
-    if (own) {
-      const version = readProjectManifest(dir).version;
-      for (const f of ['package.json', 'package-lock.json']) {
-        const file = path.join(dir, f);
-        if (!exists(file)) continue;
-        const data = readJson(file);
-        if (data.version === version && (!data.packages?.[''] || data.packages[''].version === version)) continue;
-        data.version = version;
-        if (data.packages?.['']) data.packages[''].version = version;
-        writeJson(file, data);
-      }
+    if (options.bump) {
+      const manifest = loadManifest(dir);
+      if (own) prepareSourceManifest(dir, manifest.version);
+      bumpVersion(dir, options.bump);
     }
-    return await buildReleasePrepared(dir, options);
+    return await buildReleasePrepared(dir, options, own);
   } catch (err) {
-    for (const [f, data] of Object.entries(saved)) {
-      if (data !== null) writeFile(path.join(dir, f), data);
-      else fs.rmSync(path.join(dir, f), { force: true });
-    }
+    restoreReleaseFiles(dir, saved, err);
     throw err;
   }
 }
 
-async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = false, guideSources } = {}) {
-  const { manifest, lock, diff } = await lockProject(dir, { write: !recovery });
-  const limits = resolveLimits(manifest.limits);
+// Recovery-only layouts (recoverRelease's tries, never a new release): `noPlan` is the layout without claude/hb-core/policy-core-parts.json,
+// as releases built from DH-777 (0.12.193) until DH-1011 hold it; `noCore` is the layout without claude/hb-core/policy-core.md, as releases
+// built from the settings-file change (2026-11-06) until DH-777 hold it; `legacy` is the older one, which has no core either.
+async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = false, noCore = false, noPlan = false, guideSources } = {}, own = false) {
+  const resolved = own ? loadManifest(dir) : undefined;
+  if (own) {
+    const id = releaseId(resolved);
+    checkSourcePayload(path.resolve(outDir ?? statePath(dir, 'build'), id), id, resolved.version);
+    checkSourcePayload(statePath(dir, 'releases', id), id, resolved.version);
+    prepareSource(dir, resolved.version);
+  }
+  const { manifest, lock, diff } = resolved
+    ? await lockManifest(dir, resolved, { write: !recovery })
+    : await lockProject(dir, { write: !recovery });
+  const limits = resolveLimits(manifest.limits, manifestName(dir));
   const id = releaseId(manifest);
-  const out = path.resolve(outDir ?? path.join(dir, '.harness/build'), id);
+  const out = path.resolve(outDir ?? statePath(dir, 'build'), id);
   const tmp = `${out}.tmp`;
   fs.rmSync(tmp, { recursive: true, force: true });
 
@@ -575,6 +710,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   const components = {};
   const agents = manifest.agents ?? ['claude', 'codex'];
   let policy = '';
+  let policySource = 'the policy component';
   let workflows;
   const ruleSets = [];
 
@@ -618,12 +754,32 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
       ruleSets.push(cid);
     } else if (c.kind === 'policy') {
       policy = fs.readFileSync(path.join(content.root, 'policy.md'), 'utf8').replace(/\r\n/g, '\n');
+      policySource = `policy component ${cid} (policy.md)`;
     }
   }
-  for (const line of manifest.policy?.append ?? []) policy += `\n${line}\n`;
+  const workflowPlugins = resolveWorkflowPlugins(manifest, plugins);
+  const componentPolicy = policy;
+  const appended = manifest.policy?.append ?? [];
+  for (const line of appended) policy += `\n${line}\n`;
   if (!policy) throw new Error('a policy component is required');
+  // A recovery rebuild reproduces a release as it was built, so it never refuses a policy an older builder accepted.
+  if (!recovery) {
+    checkPolicyText(componentPolicy, policySource);
+    appended.forEach((line, i) => checkPolicyText(line, `${manifestName(dir)} policy.append line ${i + 1}`));
+  }
   writeFile(path.join(tmp, 'policy.md'), policy);
-  if (agents.includes('claude') && exists(path.join(tmp, 'claude/hb-core'))) writeFile(path.join(tmp, 'claude/hb-core/policy.md'), policy);
+  const node = nodeCore(componentPolicy, appended);
+  if (agents.includes('claude') && exists(path.join(tmp, 'claude/hb-core'))) {
+    writeFile(path.join(tmp, 'claude/hb-core/policy.md'), policy);
+    // Before the content hash and the core digest, so a recovery layout hashes as the release did without the file.
+    if (!(legacy || noCore)) {
+      const core = policyCore(componentPolicy, appended);
+      writeFile(path.join(tmp, 'claude/hb-core/policy-core.md'), core.text);
+      if (!recovery) checkPolicyCore(core);
+      // The hook follows this plan; policy-core.md stays the whole text, for workflow steps and for recovery (DH-1011).
+      if (!noPlan) writeJson(path.join(tmp, 'claude/hb-core', POLICY_PARTS_FILE), policyCoreParts(componentPolicy, appended));
+    }
+  }
 
   // The half-life the task script reads (hb task optimise list); written before the hash, so changing it makes a new release.
   const halfLife = manifest.optimisation?.halfLifeDays;
@@ -634,11 +790,11 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   // In every release, before the hashes, so changing any limit changes the release.
   writeJson(path.join(tmp, LIMITS_FILE), limits);
   // The Jev switch is the configured one, in release.json and in the settings file. The marker, which jev-check reads, is written
-  // for every Jev release; the legacy layout (recoverRelease's second try) writes it only with a workflows component, as releases
+  // for every Jev release; the legacy layout (recoverRelease's third try) writes it only with a workflows component, as releases
   // built before this did, so their content hashes the same.
   const jev = manifest.jev === true;
   // The settings file hashes the retrospective setting and the Jev switch, Jev off included, so release.json cannot change either
-  // unseen. The legacy layout (recoverRelease's second try) writes it only when the manifest sets an improvement, as before.
+  // unseen. The legacy layout (recoverRelease's third try) writes it only when the manifest sets an improvement, as before.
   if (!legacy || manifest.improvement !== undefined) writeJson(path.join(tmp, SETTINGS_FILE), { improvement: manifest.improvement ?? null, jev });
   if (jev && (workflows || !legacy)) writeJson(path.join(tmp, JEV_MARKER), { enabled: true });
   // Only with pins: a base that moves changes this file, so it changes the release, even when no installed file does.
@@ -652,8 +808,8 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   let modelSetIgnored;
   let descriptions = {};
   if (workflows) {
-    // A project's own workflow-models.yaml wins over harness.json modelSet.
-    const file = readModels(dir);
+    // A project's own workflow-models.yaml wins over the manifest's modelSet.
+    const file = readModels(dir, providerTable(manifest));
     const set = manifest.modelSet ?? null;
     const mapping = file ?? (set ? readModelSet(set) : null);
     if (mapping) modelSource = file ? MODELS_FILE : `set:${set}`;
@@ -665,9 +821,16 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
         copyFile(path.join(src.root, f), path.join(tmp, 'archon/harness/.shared', sub, f.slice(rel.length + 1)));
       }
     }
-    // Loop nodes ignore systemPrompt, so they read the policy from this file.
+    // The whole built policy stays in the workflow folder, where the rules below the core are one file away. No prompt names it: the
+    // implement and fix steps get the node core as text ({{policy-core}}) and every other AI step gets the whole policy as systemPrompt.
     writeFile(path.join(tmp, 'archon/harness/.shared/policy.md'), policy);
+    // shortcut: warns whenever workflows are built, even when none holds the marker; narrow it if a project ships its own workflows without one.
+    if (node.missing.length && !recovery) {
+      const names = node.missing.map((n) => `"${n}"`).join(' and ');
+      console.error(`hb: the policy has no ${names} rule below its "${FURTHER_RULES_HEADING}" line, so the implement and fix prompts of harness-task carry the session core alone and not ${node.missing.length > 1 ? 'those rules' : 'that rule'}. Update the base pin to a release whose policy has ${node.missing.length > 1 ? 'them' : 'it'}.`);
+    }
     writeJson(path.join(tmp, 'archon/harness/.shared/checks.json'), manifest.checkTiers?.full ?? manifest.checks ?? {});
+    if (manifest.checkSetup !== undefined) writeJson(path.join(tmp, 'archon/harness/.shared/check-setup.json'), manifest.checkSetup);
     if (manifest.checkTiers) writeJson(path.join(tmp, 'archon/harness/.shared/check-tiers.json'), manifest.checkTiers);
     writeJson(path.join(tmp, 'archon/harness/.shared/test-budget.json'), manifest.testBudget ?? {});
     writeJson(path.join(tmp, 'archon/harness/.shared/check-limit.json'), { seconds: checkLimitSeconds(manifest) });
@@ -676,9 +839,10 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
       model: manifest.archon.model, effort: manifest.archon.effort, ...(modelSource && { modelSource }),
     });
     ({ gates, models, sessions, sessionFallbacks, descriptions } = renderWorkflows(manifest, tmp, {
-      provider: manifest.archon.provider, model: manifest.archon.model, effort: manifest.archon.effort,
+      provider: manifest.archon.provider, model: manifest.archon.model, effort: manifest.archon.effort, groomProofCommand: GROOM_SURFACE_PROOF_COMMAND,
+      workflowPlugins: `[${workflowPlugins.map((p) => JSON.stringify(`${p.name}@skills-dir`)).join(', ')}]`,
       implementMaxTries: manifest.implementMaxTries ?? 20, releaseId: id, coreDigest: coreDigest(tmp), policy: JSON.stringify(policy),
-    }, mapping, agents, limits.stepUsd));
+    }, mapping, agents, limits.stepUsd, node.text));
   }
 
   // The built-in hb-guide skill has no component: nothing enables, disables or versions it. Its files are left out of
@@ -694,20 +858,27 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   writeFile(path.join(tmp, GUIDE_DIR, 'SKILL.md'), guide.skill);
   if (guideSources) writeFile(path.join(tmp, GUIDE_DIR, 'guide.md'), guide.guide);
   else copyFile(path.join(builderRoot, 'docs/guide.md'), path.join(tmp, GUIDE_DIR, 'guide.md'));
+  for (const [name, text] of Object.entries(guide.topics)) writeFile(path.join(tmp, GUIDE_DIR, 'guide', name), text);
   skills['hb-guide'] = { surfaces: agents, reuse: false };
 
   copyFile(path.join(builderRoot, 'docs/model-guidance.json'), path.join(tmp, 'model-guidance.json'));
   if (manifest.taskRunLimit !== undefined) writeJson(path.join(tmp, 'task-run-limit.json'), manifest.taskRunLimit);
 
   const content = treeHash(tmp, walk(tmp).filter((f) => !f.startsWith(GUIDE_DIR)));
-  writeJson(path.join(tmp, LOCK), lock);
+  // After the hash, like the guide: the licence files are not release content (isLicenceFile), so older releases still rebuild to their content.
+  const licences = collectLicences(manifest, lock);
+  for (const l of licences) if (l.text !== null) writeFile(path.join(tmp, LICENCE_DIR, l.id, l.file), l.text);
+  writeFile(path.join(tmp, LICENCE_MANIFEST), renderLicenseManifest(readOwnLicence(), licences));
+  writeJson(path.join(tmp, RELEASE_LOCK), lock);
   const costsFile = path.join(builderRoot, 'docs/costs.md');
   const estimate = estimateFromCosts(exists(costsFile) ? fs.readFileSync(costsFile, 'utf8') : '');
+  // Recorded only where the project (or its profile) sets the key, so other projects' release.json stays as it was.
+  const archon = manifest.archon?.workflowPlugins === undefined ? manifest.archon : { ...manifest.archon, workflowPlugins: workflowPlugins.map((p) => p.id) };
   writeJson(path.join(tmp, 'release.json'), {
     id, name: manifest.name, version: manifest.version, content, lockFingerprint: lock.fingerprint, builder,
     components, plugins, skills, tools, gates, sessions, sessionFallbacks, agents, backlog,
     improvement: manifest.improvement ?? null, jev, estimate,
-    archon: models ? { ...manifest.archon, models, modelSource, providers: [...new Set([manifest.archon.provider, ...Object.values(models).flatMap((w) => Object.values(w).map((m) => m.provider))])] } : manifest.archon,
+    archon: models ? { ...archon, models, modelSource, providers: [...new Set([manifest.archon.provider, ...Object.values(models).flatMap((w) => Object.values(w).map((m) => m.provider))])] } : archon,
   });
   const source = { ...(modelSource && { modelSource }), ...(modelSetIgnored && { modelSetIgnored }) };
   if (exists(out)) {
@@ -721,8 +892,9 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
     if (existing.content !== content) throw new Error(`${id} already exists with different content; bump the version`);
     return { id, dir: out, diff, unchanged: true, guideDiffers, sessionFallbacks: existing.sessionFallbacks ?? {}, ...source };
   }
-  if (!recovery) writeFile(path.join(dir, '.harness/.gitignore'), HARNESS_GITIGNORE);
+  if (!recovery) writeFile(statePath(dir, '.gitignore'), HARNESS_GITIGNORE);
   fs.renameSync(tmp, out);
+  if (own) checkSourcePayload(out, id, manifest.version);
   return { id, dir: out, diff, unchanged: false, sessionFallbacks, ...source };
 }
 
@@ -742,25 +914,28 @@ async function checkRuleIds(releaseDir) {
 }
 
 export async function recoverRelease(project) {
-  const active = readJson(path.join(project, '.harness/active.json'), {});
-  if (!active.release || exists(path.join(project, '.harness/releases', active.release))) return false;
+  const active = readJson(statePath(project, 'active.json'), {});
+  if (!active.release || exists(statePath(project, 'releases', active.release))) return false;
   if (!active.content) throw new Error('active release has no content hash; reinstall it');
-  const saved = readJson(path.join(project, LOCK));
+  const saved = readJson(lockPath(project));
   const temps = [];
   // A rebuild in its own temp folder: its result when its content and lock are the recorded ones, otherwise null.
-  const rebuild = async (legacy) => {
+  const rebuild = async (layout) => {
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-recovery-'));
     temps.push(temp);
-    const result = await buildRelease(project, { outDir: temp, recovery: true, legacy });
+    const result = await buildRelease(project, { outDir: temp, recovery: true, ...layout });
     const release = readJson(path.join(result.dir, 'release.json'));
-    const rebuiltLock = readJson(path.join(result.dir, LOCK));
+    const rebuiltLock = readJson(path.join(result.dir, RELEASE_LOCK));
     return result.id === active.release && release.content === active.content && JSON.stringify(saved) === JSON.stringify(rebuiltLock) ? result : null;
   };
   try {
-    // The current layout first; then the legacy one, for a release built before the marker was written for every Jev project.
-    const result = (await rebuild(false)) ?? (await rebuild(true));
+    // The current layout first; then the one without the policy plan, for a release built from DH-777 until DH-1011; then the one without
+    // the policy core, for a release built from 2026-11-06 until DH-777; then the legacy one (no core, and no settings file or marker for
+    // every Jev project). A layout helps only a release whose builder output differs from today's by those files alone: builder-owned files
+    // such as docs/model-guidance.json are hashed too.
+    const result = (await rebuild({})) ?? (await rebuild({ noPlan: true })) ?? (await rebuild({ noCore: true })) ?? (await rebuild({ legacy: true }));
     if (!result) throw new Error('rebuilt release content or lock mismatch');
-    const dest = path.join(project, '.harness/releases', active.release);
+    const dest = statePath(project, 'releases', active.release);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     const staging = fs.mkdtempSync(path.join(path.dirname(dest), '.rebuild-'));
     try {

@@ -9,15 +9,19 @@ import { GUIDE_DIR, guideBody, readGuideSources, renderGuide } from '../src/guid
 import { install, ledgerProblems, readLedger, readRelease, verify } from '../src/project.mjs';
 import { readJson, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
+import { statePath } from '../src/names.mjs';
+import { guideText } from './guide-text.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
+// The guide's topic files (DH-992); each ships beside guide.md on both skill surfaces.
+const topicFiles = fs.readdirSync(path.join(repoRoot, 'docs/guide')).filter((f) => f.endsWith('.md'));
 const hbBin = path.join(repoRoot, 'bin/hb.mjs');
 let tmp;
 let n = 0;
 let base; // the default project and its build, made once; tests that install or recover copy it
 let groom; // the project with harness-groom and its build, made on first use and shared by the tests that read it
-const groomRelease = () => (groom ??= buildRelease(guideProject({ include: ['.shared', 'harness-selftest', 'harness-groom'] })));
+const groomRelease = () => (groom ??= buildRelease(guideProject({ include: ['.shared', 'harness-selftest', 'harness-groom'], extra: { skills: skillsComponent(path.join(tmp, `groom-skills-${++n}`)) } })));
 const savedTmp = { TMPDIR: process.env.TMPDIR, TMP: process.env.TMP, TEMP: process.env.TEMP };
 
 before(async () => {
@@ -44,7 +48,7 @@ function guideProject({ include = ['.shared', 'harness-selftest'], workflowsPath
   writeFile(path.join(dir, 'mine/my-skill/SKILL.md'), '---\nname: my-skill\ndescription: x\n---\nmine\n');
   writeJson(path.join(dir, 'harness.json'), {
     name: 'fixture', version: '1.0.0', agents: ['claude', 'codex'],
-    archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: ['ds-blueprint', 'ds-principles', 'ds-blast-radius', 'ponytail', 'hb-testing'] },
+    archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing'] },
     checks,
     components: {
       mine: { kind: 'skills', source: { type: 'local', path: 'mine' } },
@@ -71,7 +75,7 @@ const entryOf = (skill, name) => {
 };
 const workflowYaml = (name) => fs.readFileSync(path.join(components('workflows'), name, `${name}.yaml`), 'utf8');
 const yamlDescription = (name) => workflowYaml(name).match(/^description: (.*)$/m)[1];
-const projectArchive = (dir) => path.join(dir, '.harness/releases');
+const projectArchive = (dir) => statePath(dir, 'releases');
 // A copy of a project folder, so a test that installs or recovers its release does not build it again.
 const copyOf = (dir) => {
   const to = path.join(tmp, `copy-${++n}`);
@@ -79,7 +83,7 @@ const copyOf = (dir) => {
   return to;
 };
 // The release the default project built, in the copy of it made by copyOf.
-const buildOf = (dir) => ({ dir: path.join(dir, '.harness/build', path.basename(base.release.dir)) });
+const buildOf = (dir) => ({ dir: statePath(dir, 'build', path.basename(base.release.dir)) });
 
 // The release's own skill folder, not the builder's documents, is what hb guide prints.
 const hb = (dir, ...args) => spawnSync(process.execPath, [hbBin, ...args, '--project', dir], { encoding: 'utf8', windowsHide: true });
@@ -97,7 +101,7 @@ test('AC1: an offline build carries the guide, byte for byte, with the skill reg
 
 test('generated guide gives the foreground coordinator route and exact-result handoff', () => {
   const skill = skillOf(base.release);
-  for (const phrase of ['hb brief', 'hb task claim <id> --as <actor>', 'hb deliver <id> --as <same-actor>', 'positional', 'integration authority', 'path-ownership', 'not a reservation', 'acceptance-required', 'remote integration candidate', 'clean checkout', 'owner or existing authorized delegate', 'never retry a coordinator-blocked task unchanged', 'hb run --cancel <run-id>', 'builder-only', 'PO or recorded PO delegate changes scope']) assert.ok(skill.includes(phrase), phrase);
+  for (const phrase of ['hb brief', 'hb deliver <id> --as <actor>', 'claims a READY task nobody holds first', 'positional', 'integration authority', 'path-ownership', 'not a reservation', 'acceptance-required', 'remote integration candidate', 'clean checkout', 'owner or existing authorized delegate', 'never retry a coordinator-blocked task unchanged', 'hb run --cancel <run-id>', 'builder-only', 'PO or recorded PO delegate changes scope']) assert.ok(skill.includes(phrase), phrase);
 });
 
 test('AC2: SKILL.md has front matter naming the skill, a load-when description, the body and a size limit', async () => {
@@ -313,7 +317,7 @@ test('AC6: the map sends the reader to hb help instead of copying the usage text
 
 test('AC7: the working section gives the task commands, the branch, receipts, the ledger, artifacts and the skills', async () => {
   const body = fs.readFileSync(path.join(repoRoot, 'docs/agent-guide.md'), 'utf8').split('## Working in this project')[1].split('## Improving')[0];
-  for (const text of ['hb task show', 'hb task status', 'hb task next', 'hb task claim', 'hb/task/<id>', 'worktree', 'receipts/', 'hb/backlog', 'artifacts/runs', 'hb-delivery', 'hb-testing', 'hb-archon']) {
+  for (const text of ['hb task show', 'hb task status', 'hb task next', 'hb deliver', 'hb/task/<id>', 'worktree', 'receipts/', 'hb/backlog', 'artifacts/runs', 'hb-delivery', 'hb-testing', 'hb-archon']) {
     assert.ok(body.includes(text), text);
   }
   assert.match(body, /refuses|refused/);
@@ -437,7 +441,7 @@ test('AC12: a damaged stored release is named with the step that rebuilds it, an
   const damaged = hb(dir, 'guide');
   assert.equal(damaged.status, 1);
   assert.match(damaged.stderr, /fails its content hash/);
-  assert.match(damaged.stderr, /Move that folder out of \.harness\/releases/);
+  assert.match(damaged.stderr, /Move that folder out of \.hornbook\/releases/);
   assert.match(damaged.stderr, /then run hb sync/);
   assert.ok(fs.existsSync(path.join(stored, 'policy.md')), 'the damaged folder stays until someone moves it');
 
@@ -454,8 +458,8 @@ test('AC12: a damaged stored release is named with the step that rebuilds it, an
 });
 
 test('AC13: README and docs/guide.md name the generated hb-guide skill and hb guide', () => {
-  for (const file of ['README.md', 'docs/guide.md']) {
-    const text = fs.readFileSync(path.join(repoRoot, file), 'utf8');
+  for (const file of ['docs/readme-reference.md', 'docs/guide.md']) {
+    const text = file === 'docs/guide.md' ? guideText() : fs.readFileSync(path.join(repoRoot, file), 'utf8');
     assert.ok(text.includes('hb-guide'), `${file} names hb-guide`);
     assert.ok(text.includes('hb guide'), `${file} names hb guide`);
   }
@@ -558,7 +562,7 @@ test('DH29-01: a run whose baseline ledger recorded an older guide still passes 
   // The ledger a run's baseline commit holds: its guide copies as they were installed then.
   const baseline = readLedger(dir);
   const guideKeys = Object.keys(baseline.files).filter((k) => k.includes('/hb-guide/'));
-  assert.equal(guideKeys.length, 4, 'the ledger holds both surfaces of the guide');
+  assert.equal(guideKeys.length, 4 + 2 * topicFiles.length, 'the ledger holds both surfaces of the guide and its topic files');
   // A guide changed together with its own ledger is accepted as well: no release attests the guide's text, so the
   // run's baseline and the gate's drift check are its evidence (see ledgerProblems).
   const older = { ...baseline, files: { ...baseline.files, ...Object.fromEntries(guideKeys.map((k) => [k, 'f'.repeat(64)])) } };
@@ -585,6 +589,7 @@ test('DH29-01: a baseline ledger with no built-in guide copies is reported, and 
   fs.cpSync(release.dir, legacy, { recursive: true });
   const rel = releaseOf({ dir: legacy });
   rel.skills['hb-guide'] = { surfaces: ['claude'], component: 'mine', reuse: false };
+  fs.rmSync(path.join(legacy, 'LICENSES.md')); // a release built before the guide has no licence manifest
   rel.content = treeHash(legacy, walk(legacy).filter((f) => f !== 'release.json' && f !== 'harness.lock.json'));
   writeJson(path.join(legacy, 'release.json'), rel);
   const other = copyOf(base.dir);
@@ -636,7 +641,7 @@ test('DH29-01: a release folder without its built-in guide, with a ledger that o
   fs.cpSync(release.dir, bare, { recursive: true });
   fs.rmSync(path.join(bare, GUIDE_DIR), { recursive: true, force: true });
   const baseline = readLedger(dir);
-  const without = { ...baseline, files: Object.fromEntries(Object.entries(baseline.files).filter(([k]) => !guide.includes(k))) };
+  const without = { ...baseline, files: Object.fromEntries(Object.entries(baseline.files).filter(([k]) => !k.includes('/hb-guide/'))) }; // the topic files' keys go too
   assert.deepEqual(ledgerProblems(rel, bare, without).sort(), [...guide].sort());
 });
 
@@ -647,6 +652,7 @@ test('AC14: a release built before the built-in guide still hashes every file, i
   const rel = releaseOf({ dir: legacy });
   // Before the built-in guide, a component's own skill named hb-guide was part of the content hash.
   rel.skills['hb-guide'] = { surfaces: ['claude'], component: 'mine', reuse: false };
+  fs.rmSync(path.join(legacy, 'LICENSES.md')); // a release built before the guide has no licence manifest
   rel.content = treeHash(legacy, walk(legacy).filter((f) => f !== 'release.json' && f !== 'harness.lock.json'));
   writeJson(path.join(legacy, 'release.json'), rel);
   install(dir, legacy, { activateNow: false });
@@ -718,12 +724,12 @@ test('DH-177: the generated and installed hb-guide and playbook carry the update
   };
   const generated = skillOf(release);
   assertCarries(generated, 'the generated hb-guide SKILL.md');
-  const guideDoc = fs.readFileSync(path.join(release.dir, GUIDE_DIR, 'guide.md'), 'utf8');
+  const guideDoc = guideText(path.join(release.dir, GUIDE_DIR));
   assertCarries(guideDoc, 'the generated hb-guide guide.md');
   for (const surface of ['.agents', '.claude']) {
     const skills = path.join(dir, surface, 'skills');
     assert.equal(fs.readFileSync(path.join(skills, 'hb-guide/SKILL.md'), 'utf8'), generated, `${surface}: the installed SKILL.md is the generated one`);
-    assertCarries(fs.readFileSync(path.join(skills, 'hb-guide/guide.md'), 'utf8'), `${surface} hb-guide guide.md`);
+    assertCarries(guideText(path.join(skills, 'hb-guide')), `${surface} hb-guide guide.md`);
     const playbook = surface === '.claude' ? 'hb-delivery/skills/hb-delivery/coordinator-playbook.md' : 'hb-delivery/coordinator-playbook.md';
     assertCarries(fs.readFileSync(path.join(skills, playbook), 'utf8'), `${surface} coordinator playbook`);
     assert.match(fs.readFileSync(path.join(skills, playbook), 'utf8'), /Existing task roles and recorded owner or delegate authority continue to govern acceptance/, `${surface}: recorded acceptance authority is preserved`);

@@ -4,16 +4,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { builderIdentity, compareHb, hbId, unknownWhy } from './identity.mjs';
+import { withLock } from './integrate.mjs';
 import { readActive } from './project.mjs';
-import { git, readJson, sha256, userHome, writeJsonAtomic } from './util.mjs';
+import { git, readJson, sha256, storeDir, writeJsonAtomic } from './util.mjs';
+import { lockPath, showState, STATE_DIRS, statePath, stateRel } from './names.mjs';
 
 export { compareHb, compareVersions, hbId } from './identity.mjs';
 
 // --- what a release changed ---
 
-// A release's content as the project holds it: the install ledger (.harness/ledger.json, committed with the project)
+// A release's content as the project holds it: the install ledger (ledger.json in the state folder, committed with the project)
 // names every file the release installed and its hash, so what changed is read from the project and its history, not
-// from .harness/releases/, which is ignored in some projects and absent in worktrees and fresh clones.
+// from the state folder's releases/, which is ignored in some projects and absent in worktrees and fresh clones.
 
 // The generated hb-guide names its release in three header lines; they are left out, so a new release id alone is no change.
 const HEADER = /^- (Release|Lock fingerprint|Builder version): .*$/gm;
@@ -46,12 +48,12 @@ function snapshotOf(files, read) {
   return { skills, rules, prose: prose.join('\n'), policyPath, files, read };
 }
 
-// The install ledger of `release` and the commit that holds it, from the project's history of .harness/ledger.json:
+// The install ledger of `release` and the commit that holds it, from the project's history of the state folder's ledger.json:
 // one search for the commits that added or removed the release's id there (newest first), then at most a few reads.
 function ledgerAt(project, release) {
-  const log = git(project, 'log', '--format=%H', '-S', JSON.stringify(release), '--', '.harness/ledger.json');
+  const log = git(project, 'log', '--format=%H', '-S', JSON.stringify(release), '--', ...STATE_DIRS.map((d) => `${d}/ledger.json`));
   for (const commit of log.ok ? log.stdout.split('\n').filter(Boolean).slice(0, 6) : []) {
-    const shown = git(project, 'show', `${commit}:.harness/ledger.json`);
+    const shown = showState((spec) => git(project, 'show', spec), commit, 'ledger.json');
     try { const l = JSON.parse(shown.stdout); if (shown.ok && l.release === release) return { commit, files: { ...l.files, ...l.preexisting } }; } catch { /* not a ledger */ }
   }
   return null;
@@ -68,8 +70,8 @@ const diff = (a, b, same) => ({
 function compare(project, from) {
   const active = readActive(project);
   if (!active.release) throw new Error('no active release in this project; run hb apply first');
-  const ledger = readJson(path.join(project, '.harness/ledger.json'), null);
-  if (!ledger || ledger.release !== active.release) throw new Error(`the install ledger (.harness/ledger.json) does not record ${active.release}; run hb doctor`);
+  const ledger = readJson(statePath(project, 'ledger.json'), null);
+  if (!ledger || ledger.release !== active.release) throw new Error(`the install ledger (${stateRel(project, 'ledger.json')}) does not record ${active.release}; run hb doctor`);
   const now = snapshotOf({ ...ledger.files, ...ledger.preexisting }, (rel) => { try { return fs.readFileSync(path.join(project, rel), 'utf8'); } catch { return null; } });
   const before = from ? ledgerAt(project, from) : null;
   const then = before ? snapshotOf(before.files, (rel) => { const s = git(project, 'show', `${before.commit}:${rel}`); return s.ok ? s.stdout : null; }) : { skills: new Map(), rules: new Map(), prose: '', files: {}, read: () => null };
@@ -171,7 +173,7 @@ export function startChanges(project, { since = null } = {}) {
     units.push({ kind: 'workflow', path: rel, lines, summary: true, listable: b.size > 0 });
   }
   // Task commands: the usage lines the task script's help text gained or changed.
-  const TASK = '.harness/bin/task.mjs';
+  const TASK = stateRel(project, 'bin/task.mjs');
   const u = diff(usageOf(textOf(then, TASK)), usageOf(textOf(now, TASK)), (x, y) => x.join('\n') === y.join('\n'));
   if (u.added.length + u.changed.length + u.removed.length) {
     n += u.added.length + u.changed.length + u.removed.length;
@@ -299,7 +301,7 @@ export function versionsOf(project, me = thisHb()) {
   return {
     hb: hbId(me), built: hbId(active.builder), activatedBy: active.activatedBy ? hbId(active.activatedBy) : null, release: active.release, differs: order !== 'same', order, limit: ORDER_LIMIT,
     note: { same: null,
-      newer: "the project's release is older than this hb, so hb refuses new runs, hb lane, hb deliver, hb pump and the other task commands that write until the project is updated (the reads of hb task and its ledger decisions accept, reject, ready, close, reopen, lesson, goal-fit, claim, release, heartbeat, interpret, delegate, role-default, set, save and new still run, and the update can run beside runs in progress): its coordinator runs hb upgrade --bump patch",
+      newer: "the project's release is older than this hb, so hb refuses new runs, hb lane commands other than land, hb deliver, hb pump and the other task commands that write until the project is updated (the reads of hb task and its ledger decisions accept, reject, ready, close, reopen, lesson, goal-fit, claim, release, heartbeat, interpret, delegate, role-default, set, save and new still run, and the update can run beside runs in progress): its coordinator runs hb upgrade --bump patch",
       older: 'this hb is older than the hb that built the release, so hb refuses every command but the way out until hb itself is updated',
       unknown: active.builder?.version ? `hb cannot tell which of the two is newer (${me.version ? unknownWhy(me, active.builder) : 'this hb has no readable version'}); nothing is refused` : 'the release does not record which hb built it; nothing is refused, and hb upgrade --bump patch records it' }[order],
   };
@@ -308,20 +310,21 @@ export function versionsOf(project, me = thisHb()) {
 // What the active release installed into the project, part by part, and whether each part is current with this hb:
 // 'current' (built by this hb, unchanged since), 'older' (built by an older hb), 'newer than this hb', 'unknown', or
 // 'changed after activation' when a file of the part differs from what the release installed.
+const inState = (f, rel) => STATE_DIRS.some((d) => f.startsWith(`${d}/${rel}`));
 const PARTS = [
   ['hooks', (f) => /^\.claude\/skills\/[^/]+\/hooks\//.test(f)],
   ['policy', (f) => /^\.claude\/skills\/[^/]+\/policy\.md$|^\.archon\/workflows\/harness\/\.shared\/policy\.md$/.test(f)],
   ['skills and plugins for Claude Code', (f) => f.startsWith('.claude/skills/')],
   ['skills for Codex', (f) => f.startsWith('.agents/skills/')],
   ['workflows', (f) => f.startsWith('.archon/workflows/harness/')],
-  ['task script', (f) => f.startsWith('.harness/bin/')],
-  ['rules', (f) => f.startsWith('.harness/rules/')],
+  ['task script', (f) => inState(f, 'bin/')],
+  ['rules', (f) => inState(f, 'rules/')],
 ];
 export function partsOf(project, { me = thisHb(), drift = [] } = {}) {
   const active = readActive(project);
   if (!active?.release) return [];
   const base = { same: 'current', newer: 'older', older: 'newer than this hb', unknown: 'unknown' }[releaseOrder(me, active)];
-  const owned = Object.keys(readJson(path.join(project, '.harness/ledger.json'), { files: {} }).files ?? {});
+  const owned = Object.keys(readJson(statePath(project, 'ledger.json'), { files: {} }).files ?? {});
   const changed = new Set(drift.map((p) => p.replace(/^[a-z ]+: /, '')));
   const rows = PARTS.map(([part]) => ({ part, files: [] }));
   for (const f of owned) rows[PARTS.findIndex(([, has]) => has(f))]?.files.push(f);
@@ -329,7 +332,7 @@ export function partsOf(project, { me = thisHb(), drift = [] } = {}) {
     const edited = r.files.filter((f) => changed.has(f)).length;
     return { part: r.part, files: r.files.length, state: edited ? `changed after activation (${edited} file(s))` : base };
   });
-  const lock = readJson(path.join(project, 'harness.lock.json'), null);
+  const lock = readJson(lockPath(project), null);
   if (lock) out.push({ part: 'lock', files: 1, state: lock.fingerprint && lock.fingerprint !== active.lockFingerprint ? "not the active release's lock" : base });
   return out;
 }
@@ -338,7 +341,7 @@ export function partsOf(project, { me = thisHb(), drift = [] } = {}) {
 
 // One file under the hb home lists every project an hb command ran in: its path, its repository identity (the origin
 // URL, else the git folder), the hb that last ran there, its active release and when. Machine-local, never committed.
-export const projectsFile = (env = process.env) => path.join(userHome(env), '.dev-harness', 'projects.json');
+export const projectsFile = (env = process.env) => path.join(storeDir(env), 'projects.json');
 
 function identityOf(project) {
   const dir = commonDir(project);
@@ -350,6 +353,20 @@ function identityOf(project) {
   return path.resolve(dir);
 }
 
+const LOCK_WAIT_MS = 3000;
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+// withLock refuses at once a lock another process holds; the list's writers wait for it a bounded few seconds instead.
+function withProjectsLock(file, fn) {
+  const deadline = performance.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try { return withLock(file, fn); } catch (e) {
+      if (e.code !== 'lock-held' || performance.now() >= deadline) throw e;
+      pause(50);
+    }
+  }
+}
+
 // Records this command; returns an error text when the list cannot be read or written (the command goes on).
 export function touchProject(project, { env = process.env, me = thisHb(), now = new Date().toISOString() } = {}) {
   let active = null;
@@ -357,13 +374,35 @@ export function touchProject(project, { env = process.env, me = thisHb(), now = 
   if (!active?.release) return null;
   const file = projectsFile(env);
   try {
-    const list = readJson(file, { projects: [] });
-    const identity = identityOf(project);
-    const projects = (Array.isArray(list.projects) ? list.projects : []).filter((p) => p.identity !== identity);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    writeJsonAtomic(file, { projects: [...projects, { identity, path: path.resolve(project), hb: { version: me.version, fingerprint: me.fingerprint, source: me.source, sourceContent: me.sourceContent }, release: active.release, builder: active.builder ?? null, activatedBy: active.activatedBy ?? null, at: now }] });
-    return null;
+    return withProjectsLock(`${file}.lock`, () => {
+      const list = readJson(file, { projects: [] });
+      const identity = identityOf(project);
+      const projects = (Array.isArray(list.projects) ? list.projects : []).filter((p) => p.identity !== identity);
+      writeJsonAtomic(file, { projects: [...projects, { identity, path: path.resolve(project), hb: { version: me.version, fingerprint: me.fingerprint, source: me.source, sourceContent: me.sourceContent }, release: active.release, builder: active.builder ?? null, activatedBy: active.activatedBy ?? null, at: now }] });
+      return null;
+    });
   } catch (e) { return `cannot record this project in ${file}: ${e.message.split('\n')[0]}`; }
+}
+
+// An entry of the list is this project's when its path field is the project folder: the identity key (the origin URL) changes
+// once hb uninstall --all has removed origin, so it cannot find the entry then.
+const listedHere = (project) => { const here = path.resolve(project); return (p) => typeof p?.path === 'string' && path.resolve(p.path) === here; };
+const listedEntries = (env) => { const list = readJson(projectsFile(env), { projects: [] }); return { list, entries: Array.isArray(list.projects) ? list.projects : [] }; };
+
+// The list's entries for this project folder. Reads only; a missing or unreadable file has none.
+export const listedProjects = (project, { env = process.env } = {}) => listedEntries(env).entries.filter(listedHere(project));
+
+// hb uninstall --all --yes drops this project's entries (DH-887); other projects' entries stay. Returns how many it dropped and
+// throws when the file cannot be written.
+export function forgetProject(project, { env = process.env } = {}) {
+  const file = projectsFile(env);
+  return withProjectsLock(`${file}.lock`, () => {
+    const { list, entries } = listedEntries(env);
+    const kept = entries.filter((p) => !listedHere(project)(p));
+    if (kept.length === entries.length) return 0;
+    writeJsonAtomic(file, { ...list, projects: kept });
+    return entries.length - kept.length;
+  });
 }
 
 // hb projects: every project the list holds, with its release against this hb: behind when an older hb built it.

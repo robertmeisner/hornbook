@@ -1,6 +1,6 @@
 # hb-archon examples
 
-Verbatim excerpts for the hb-archon skill, at Archon 0.13.2. Line numbers are those of the harness source when this file was written; search for the text if they have moved. In a built release, `{{…}}` tokens are already replaced.
+Except for the current groom excerpt identified below, these are historical verbatim excerpts for the hb-archon skill, at Archon 0.13.2. Their line numbers are those of the harness source when this file was written; search for the text if they have moved. In a built release, `{{…}}` tokens are already replaced.
 
 ## Provenance gate: the first node of every workflow
 
@@ -54,12 +54,12 @@ The output is assigned to a variable before it is quoted.
 
 Round 1 of `draft` starts fresh; round N resumes `draft-r(N-1)`.
 
-`components/workflows/harness-groom/harness-groom.yaml` lines 19-30:
+Current excerpt from `components/workflows/harness-groom/harness-groom.yaml`:
 
 ```yaml
   # Draft, grill and synthesize until no material finding remains; hb build unrolls the rounds and the limit fails the run.
   - id: refine-cycle
-    depends_on: [load]
+    depends_on: [split-state]
     hb_rounds:
       max: 3
       until_bash: node .archon/workflows/harness/.shared/gate.mjs settled "$ARTIFACTS_DIR"
@@ -67,7 +67,8 @@ Round 1 of `draft` starts fresh; round N resumes `draft-r(N-1)`.
         - id: draft
           hb_resume: previous
           systemPrompt: {{policy}}
-          #hb-claude skills: [ds-blueprint, ds-principles]
+          #hb-claude plugins: {{workflowPlugins}}
+          #hb-claude skills: [hb-guide]
           prompt: |
 ```
 

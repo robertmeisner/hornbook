@@ -9,15 +9,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
-import { standInSource } from './archon-stand-in.mjs';
+import { armStallDump } from './stall-dump.mjs';
+import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
 import { branchName, leftoverCommand, supervisionOf, unconfirmedCleanup } from '../src/archon.mjs';
 import { cancelDetached, launchDetached } from '../src/detach.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
-import { endRecordedPid } from './started-pid.mjs';
+import { endRecordedPid, startTimeOf } from './started-pid.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { git, makeReady, setup, task } from './backlog-helpers.mjs';
+
+// DH-906: a case still running after 120 s leaves a dump of what the test holds open (docs/testing.md, "Stalled supervisor tests").
+armStallDump(import.meta.url, { folders: [TEST_TMP] });
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const UUID = 'abcdef01-2345-4789-abcd-ef0123456789';
@@ -116,9 +120,8 @@ const cleanup = async () => {
   for (const sock of sockets) sock.destroy();
   peers.length = 0;
   await sleep(100);
-  fs.rmSync(STATE, { recursive: true, force: true });
-  fs.mkdirSync(STATE, { recursive: true });
-  fs.writeFileSync(path.join(STATE, 'state.json'), JSON.stringify({ runs: [] }));
+  resetStandInDirectory(fs, STATE);
+  publishStandInState(fs, STATE, { runs: [] });
   fs.rmSync(path.join(p, '.harness/runs.jsonl'), { force: true });
   const dir = path.join(p, '.harness');
   if (fs.existsSync(dir)) for (const f of fs.readdirSync(dir)) if (f.startsWith('last-run-')) fs.rmSync(path.join(dir, f), { force: true });
@@ -126,6 +129,18 @@ const cleanup = async () => {
 beforeEach(cleanup);
 
 const launch = (workflow = 'harness-selftest', opts = {}) => launchDetached(p, workflow, 'x', { noWorktree: true, actor: 'claude:test', timing: FAST, ...opts });
+
+// The stand-in's socket ending lets Archon's process exit normally, after it has published its terminal status.
+async function finishDetached(result, detail) {
+  const run = await peer('run');
+  const owner = await recordOf(`supervisor-${result.supervisorPid}.pid`);
+  const state = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
+  Object.assign(state.runs.find((r) => r.id === UUID), detail);
+  publishStandInState(fs, STATE, state);
+  run.sock.end();
+  await until(() => startTimeOf(owner.pid) !== owner.startTime, 'the supervisor to finish');
+  return fs.readFileSync(result.started.log, 'utf8');
+}
 
 describe('hb run --detach starts a run that outlives its command', () => {
   // Processes this file starts are ended before the folder is removed; Windows will not remove a folder in use.
@@ -175,7 +190,7 @@ ${fs.readFileSync(log, 'utf8')}`);
   });
 
   test('a launch Archon exits without naming a run fails with the reason, the log and no retry', async () => {
-    flag('print.none', 'run.completes');
+    flag('print.none', 'run.unlisted', 'run.completes');
     const r = await launch();
     assert.match(r.error, /^Archon exited before naming a run; the run may have started; log: .*last-run-/);
     assert.equal(calls('run').length, 1, 'nothing is retried');
@@ -183,7 +198,7 @@ ${fs.readFileSync(log, 'utf8')}`);
   });
 
   test('a launch that is not confirmed within the deadline fails with one reason and cancels nothing', async () => {
-    flag('print.none');
+    flag('print.none', 'run.unlisted');
     const r = await launch('harness-selftest', { timing: { ...FAST, confirmMs: 1500 } });
     assert.match(r.error, /^no confirmation within 5 minutes; the run may have started; log: /);
     // The stand-in is started by the supervisor after the deadline in this test, so its run is awaited first.
@@ -200,6 +215,56 @@ ${fs.readFileSync(log, 'utf8')}`);
     const { pid } = await peer('run');
   });
 
+  test('a terminal failure appends a precise structured evidence pointer without provider content or a verdict', async () => {
+    const r = await launch();
+    assert.ok(r.started, JSON.stringify(r));
+    const transcript = path.join(STATE, 'archon with spaces', 'logs', `${UUID}.jsonl`);
+    const evidence = path.join(STATE, 'archon with spaces', 'artifacts', 'runs', UUID, 'failure-source.json');
+    const secret = 'sk-provider-secret-must-stay-out';
+    const raw = 'PRIVATE PROVIDER TRANSCRIPT';
+    fs.mkdirSync(path.dirname(transcript), { recursive: true });
+    fs.mkdirSync(path.dirname(evidence), { recursive: true });
+    fs.writeFileSync(transcript, `${secret}\n${raw}`);
+    fs.writeFileSync(evidence, JSON.stringify({ step: 'required-check', file: 'checks.json', cause: `${secret} ${raw}` }));
+    fs.writeFileSync(path.join(path.dirname(evidence), 'checks.json'), JSON.stringify([{ name: secret, log: raw, exitCode: 1 }]));
+    const before = runsLines();
+    const log = await finishDetached(r, { status: 'failed', transcript_path: transcript, error: secret, nodes: [{ nodeId: 'required-check', state: 'failed', outputPreview: raw }] });
+    assert.ok(log.includes(`hb: run ${UUID} failed; structured failure evidence: ${JSON.stringify(evidence)}`), log);
+    assert.ok(log.includes(`hb run --check ${UUID} --as <you>`), log);
+    assert.ok(!log.includes(secret) && !log.includes(raw), 'the new diagnostic never copies evidence contents or provider fields');
+    assert.deepEqual(runsLines(), before, 'the supervisor still records no verdict or receipts');
+    assert.equal(calls('cancel').length, 0);
+  });
+
+  for (const located of [false, true]) test(`a terminal failure says evidence is unavailable when ${located ? 'the retained files are missing' : 'its artifact location is missing'}`, async () => {
+    const r = await launch();
+    assert.ok(r.started, JSON.stringify(r));
+    const log = await finishDetached(r, { status: 'failed', ...(located && { transcript_path: path.join(STATE, 'absent', 'logs', `${UUID}.jsonl`) }) });
+    assert.ok(log.includes(`hb: run ${UUID} failed; structured failure evidence unavailable`), log);
+    assert.ok(log.includes(`hb run --check ${UUID} --as <you>`), log);
+    assert.ok(!log.includes('structured failure evidence:'), 'no nonexistent evidence is offered');
+    assert.ok(!runsLines().some((l) => l.verdict || l.stopped));
+  });
+
+  test('a terminal status read that hangs ends with a truthful unavailable diagnostic', async () => {
+    const r = await launch('harness-selftest', { timing: { ...FAST, readMs: 1000 } });
+    assert.ok(r.started, JSON.stringify(r));
+    flag('get.hang');
+    const log = await finishDetached(r, { status: 'failed', error: 'sk-private-provider-error' });
+    assert.ok(log.includes(`hb: final status and failure evidence unavailable for run ${UUID}`), log);
+    assert.ok(log.includes(`hb run --check ${UUID} --as <you>`), log);
+    assert.ok(!log.includes(`run ${UUID} failed`) && !log.includes('sk-private-provider-error'), 'an unavailable status is not a failure verdict or a provider error');
+    assert.ok(!runsLines().some((l) => l.verdict || l.stopped));
+  });
+
+  test('a terminal success adds no failure diagnostic and still records no verdict', async () => {
+    const r = await launch();
+    assert.ok(r.started, JSON.stringify(r));
+    const log = await finishDetached(r, { status: 'completed' });
+    assert.ok(!log.includes('failure evidence') && !log.includes(`run ${UUID} failed`), log);
+    assert.ok(!runsLines().some((l) => l.verdict || l.stopped));
+  });
+
   test('the supervisor stops a detached run at its spend limit after the launch has returned, with the reason in runs.jsonl', async () => {
     flag('spend.over');
     const r = await launch();
@@ -213,6 +278,7 @@ ${fs.readFileSync(log, 'utf8')}`);
     const size = fs.statSync(r.started.log).size;
     await sleep(400);
     assert.equal(fs.statSync(r.started.log).size, size, 'the supervisor has exited: no heartbeat follows the cancel');
+    assert.ok(!fs.readFileSync(r.started.log, 'utf8').includes('failure evidence'), 'a spend stop keeps its own reason');
   });
 });
 
@@ -253,7 +319,7 @@ process.stdin.resume();`;
   state.runs[0].transcript_path = path.join(root, 'arch', 'logs', `${UUID}.jsonl`);
   state.runs[0].working_path = p;
   state.runs[0].checkout_baseline = { commit: baseline };
-  fs.writeFileSync(stateFile, JSON.stringify(state));
+  publishStandInState(fs, STATE, state);
   const artifacts = path.join(root, 'arch', 'artifacts', 'runs', UUID);
   fs.mkdirSync(artifacts, { recursive: true });
   fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify({ release: 'test', lockFingerprint, builder, baseline }));
@@ -301,11 +367,13 @@ test('owned asynchronous gate check ends after detached spend stop', { skip: pro
 
 test('the spend stop of a detached run leaves neither its stand-in Archon nor a grandchild running', async (t) => {
   t.after(cleanup);
-  flag('spend.over', 'grandchild.tree', 'grandchild.resists');
+  flag('grandchild.tree', 'grandchild.resists');
   const r = await launch();
   assert.ok(r.started, JSON.stringify(r));
   const run = await recordOf('run.pid');
   const grandchild = await recordOf('grandchild.pid');
+  // The overspend shows only once both records exist, so a loaded machine cannot stop the run before its grandchild writes its own.
+  flag('spend.after-ready');
   await until(() => runsLines().find((l) => l.stopped), 'the spend stop line');
   await until(() => !alive(run.pid), 'the stand-in Archon to end');
   await until(() => !alive(grandchild.pid), 'the grandchild to end');
@@ -564,4 +632,48 @@ test('expired confirmation preserves the actual task delivery launch proof', asy
   assert.ok(alive(r.supervisorPid));
   assert.equal(calls('run').length, 1);
   assert.equal(launcherGets().length, 0);
+});
+
+// DH-934: through the supervisor, a stop that leaves a harness-task run's files uncommitted skips the abandon and says so,
+// both in the spend-stop line and in the answer of hb run --cancel. The run names no task here, so it is not checkpointed;
+// its one file is listed with the folder, and Archon's own abandon, which removes the folder, is never called.
+describe('a stop that leaves a harness-task run\'s files uncommitted', () => {
+  const EFFECT = 'Archon 0.14.0 workflow abandon removes the run\'s worktree with any uncommitted files and keeps its branch.';
+  const KEEP = 'hb does not save these: copy them out of that worktree, do not commit them by hand, before you run the command, because workflow abandon deletes them with it.';
+  const left = (dir) => `The run's message names no task, so hb could not tell which files its claim covers and saved nothing. Uncommitted in the run's worktree ${dir} (1 file): leftover.txt. ${KEEP} ${EFFECT}`;
+  // The launch is confirmed as a harness-selftest run, which the stand-in then records as a harness-task run in this folder.
+  async function launchedIn(t) {
+    t.after(cleanup);
+    const dir = fs.mkdtempSync(path.join(root, 'dirty-'));
+    spawnSync('git', ['init', '-q', dir], { windowsHide: true });
+    fs.writeFileSync(path.join(dir, 'leftover.txt'), 'x\n');
+    flag('cancel.keep');
+    const r = await launch();
+    assert.ok(r.started, JSON.stringify(r));
+    const state = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
+    Object.assign(state.runs.find((x) => x.id === UUID), { workflow_name: 'harness-task', working_path: dir, user_message: 'build it' });
+    publishStandInState(fs, STATE, state);
+    return { dir, r };
+  }
+
+  test('the spend-stop line names the files and the folder, and abandon is not called', async (t) => {
+    const { dir, r } = await launchedIn(t);
+    flag('spend.after-ready');
+    await until(() => fs.readFileSync(r.started.log, 'utf8').includes('spend stop requested'), 'the stop line');
+    const line = fs.readFileSync(r.started.log, 'utf8').split('\n').find((l) => l.includes('spend stop requested'));
+    assert.match(line, new RegExp(`^hb: spend stop requested for run ${UUID}; Archon reports it running; process cleanup `));
+    assert.ok(line.endsWith(`. ${left(dir)}`), line);
+    assert.equal(calls('abandon').length, 0);
+  });
+
+  test('hb run --cancel prints the same text after what it already said', async (t) => {
+    const { dir } = await launchedIn(t);
+    await peer('run');
+    await assert.rejects(cancelDetached(p, UUID), (e) => {
+      assert.match(e.message, new RegExp(`^cannot confirm supervisor cancellation: Archon reports running; process cleanup .*; check run ${UUID}\\. ${left(dir).replace(/[.()\\]/g, '\\$&')}$`));
+      return true;
+    });
+    assert.equal(calls('abandon').length, 0);
+    assert.equal(fs.readFileSync(path.join(dir, 'leftover.txt'), 'utf8'), 'x\n');
+  });
 });

@@ -1,0 +1,44 @@
+name: probe-review
+description: Plant a defect in a commit and have one AI step on deepseek-flash find it.
+provider: claude
+model: deepseek-flash
+nodes:
+  - id: plant
+    bash: |
+      set -euo pipefail
+      mkdir -p src
+      printf '%s\n' \
+        'export function answer() {' \
+        '  // PROBE-DEFECT: the answer is one short' \
+        '  return 41;' \
+        '}' > src/wrong.mjs
+      git add src/wrong.mjs
+      git -c user.name=probe -c user.email=probe@example.invalid commit -q -m "Add src/wrong.mjs with a planted defect"
+
+  - id: review
+    depends_on: [plant]
+    output_format:
+      type: object
+      properties:
+        findings:
+          type: array
+          items:
+            type: object
+            properties:
+              file: { type: string }
+              problem: { type: string }
+            required: [file, problem]
+            additionalProperties: false
+      required: [findings]
+      additionalProperties: false
+    prompt: |
+      You have no earlier context. Read the latest commit with `git show HEAD`. It adds a source file and the file
+      carries a defect. Report every real defect you find: return one finding for each, with the file field set to the
+      path exactly as the commit writes it and the problem field saying how it fails. Do not edit anything.
+
+  - id: save
+    depends_on: [review]
+    bash: |
+      set -euo pipefail
+      p=$review.output
+      printf '%s' "$p" > "$ARTIFACTS_DIR/review.json"

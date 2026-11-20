@@ -9,6 +9,7 @@ import { loadManifest } from '../src/manifest.mjs';
 import { readModelSet, resolveModels } from '../src/models.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { git, readJson, writeFile, writeJson } from '../src/util.mjs';
+import { guideText } from './guide-text.mjs';
 
 const REPO = path.resolve(import.meta.dirname, '..');
 const FIXTURE = path.join(import.meta.dirname, 'fixtures/models');
@@ -202,8 +203,8 @@ test('hb run gives the fake Archon the DeepSeek environment, stops without the k
 
 test('the guide and README document deepseek-only', () => {
   const text = (f) => read(path.join(REPO, f)).replace(/\s+/g, ' ');
-  const guide = text('docs/guide.md');
-  for (const [f, t] of [['docs/guide.md', guide], ['README.md', text('README.md')]]) {
+  const guide = guideText().replace(/\s+/g, ' ');
+  for (const [f, t] of [['docs/guide.md', guide], ['docs/readme-reference.md', text('docs/readme-reference.md')]]) {
     for (const phrase of [/`deepseek-only`/, /`claude\/deepseek-flash`/, /`DEEPSEEK_API_KEY`/, /in your environment, not in a file/, /`hb run` stops/,
       /`hb run` points the whole Archon process at `https:\/\/api\.deepseek\.com\/anthropic`/, /cannot mix DeepSeek with other steps/,
       /[Rr]uns started from `hb serve` are not covered/, /Claude plugins, hooks and skills still load/]) {

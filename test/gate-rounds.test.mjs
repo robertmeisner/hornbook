@@ -244,13 +244,13 @@ test('save-review refuses bad evidence and a bad output, writing no review', () 
   assert.deepEqual(r, { n: 1, head: head(good), tree: git(good, 'rev-parse', 'HEAD^{tree}'), verdict: 'changes', findings: [finding('F1', 'should', 't')] });
 });
 
-test('fixed refuses a missing or bad review and clears a stale receipt first', () => {
+test('fixed refuses a missing or bad review and retains stale evidence', () => {
   const cwd = repo();
   writeJson(path.join(art(cwd), 'fixes/01.json'), { n: 1, reviewed: 'a', head: 'b', tree: 't' });
   const missing = fixCheck(cwd, 1);
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /GATE FAILED: round: review 1 is not saved/);
-  assert.ok(!fs.existsSync(path.join(art(cwd), 'fixes/01.json')), 'the old receipt is deleted first');
+  assert.deepEqual(readJson(path.join(art(cwd), 'fixes/01.json')), { n: 1, reviewed: 'a', head: 'b', tree: 't' }, 'invalid old evidence is retained on refusal');
 
   const writeReview = (dir, data) => { writeJson(path.join(art(dir), 'reviews/01.json'), data); };
   const refused = (dir, re) => { const res = fixCheck(dir, 1); assert.equal(res.status, 1); assert.equal(res.stdout, ''); assert.match(res.stderr, re); };
@@ -473,4 +473,20 @@ test('check-proposal keeps every value the drafter wrote, and the filled proposa
   assert.equal(filled.version, taskVersion(parseTask(filled.saved)));
   const unfilled = groomProposal({});
   assert.notEqual(filled.version, unfilled.version);
+});
+
+test('a failing check setup leaves the deferred fix round retryable', () => {
+  const cwd = repo();
+  const setup = path.join(cwd, '.archon/workflows/harness/.shared/check-setup.json');
+  reviewed(cwd, 1);
+  commit(cwd, 'fix');
+  deferredFix(cwd, 1);
+  reviewed(cwd, 2, 'approve');
+  writeJson(setup, ['node', '-e', 'process.exit(3)']);
+  assert.equal(route(cwd, 2).status, 1);
+  assert.ok(fs.existsSync(path.join(art(cwd), 'post-fix/1/check-setup.log')));
+  writeJson(setup, ['node', '-e', '']);
+  assert.equal(ok(route(cwd, 2)).stdout, 'skip\n');
+  assert.equal(readJson(path.join(art(cwd), 'post-fix/1/checks.json'))[0].exitCode, 0);
+  ok(approved(cwd));
 });

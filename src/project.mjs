@@ -1,16 +1,21 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { guardActivation } from './activation.mjs';
+import { claudeConfig, namedFolder } from './claude-config.mjs';
 import { GUIDE_DIR } from './guide.mjs';
+import { LICENCE_MANIFEST, isLicenceFile } from './licences.mjs';
 import { toolInstalled, toolPath } from './tools.mjs';
-import { HARNESS_GITIGNORE, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson } from './util.mjs';
+import { HARNESS_GITIGNORE, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson, writeJsonAtomic } from './util.mjs';
 import { builderIdentity, builderRoot, compareHb, hbId } from './identity.mjs';
+import { assertStoreSeparate, RELEASE_LOCK, stateName, statePath, stateRel } from './names.mjs';
 
 // The hb that activates: version, code fingerprint, commit and source; null when it cannot be told (a copy without
 // package.json).
 const activatingHb = () => { try { const { version, fingerprint, revision, source, sourceContent } = builderIdentity(); return { version, fingerprint, revision, source, sourceContent }; } catch { return null; } };
 
-const stateDir = (p) => path.join(p, '.harness');
+const stateDir = (p) => statePath(p);
+// The managed entry that keeps the machine-local settings file out of Git.
+const localExclude = (p) => `**/${stateName(p)}/local.json`;
 const releasesDir = (p) => path.join(stateDir(p), 'releases');
 const ledgerFile = (p) => path.join(stateDir(p), 'ledger.json');
 const activeFile = (p) => path.join(stateDir(p), 'active.json');
@@ -22,9 +27,34 @@ export const readPending = (p) => readJson(pendingFile(p), null);
 export const readLocal = (p) => readJson(path.join(stateDir(p), 'local.json'), { entries: [], skipped: [] });
 export const releasePath = (p, id) => path.join(releasesDir(p), id);
 
+const SHELL_SAFE = /^[A-Za-z0-9_./@+=,:-]+$/;
+export const shellArg = (arg) => (SHELL_SAFE.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`);
+
+// The files the active ledger names, wherever the release put them (state folder, .archon/, .claude/skills/, .agents/skills/),
+// that a Git tree (a commit, or the index as ':0') lacks, sorted. The workflow gate checks every ledger file, and a run executes
+// these, so a worktree cut from a tree without one fails late (DH-829, DH-898). Presence only; an unreadable ref lacks nothing.
+export function missingFromTree(project, ref) {
+  const tree = git(project, 'ls-tree', '-r', '--name-only', '-z', ref);
+  if (!tree.ok) return [];
+  const have = new Set(tree.stdout.split('\0'));
+  return Object.keys(readLedger(project).files ?? {}).filter((rel) => !have.has(rel)).sort();
+}
+
+// The names the person sees (ten at most, then the count) and the one command that stages them all, forced because a
+// project's own ignore rules may hide these files.
+export function missingText(files) {
+  const shown = files.slice(0, 10).join(', ');
+  return `${shown}${files.length > 10 ? ` and ${files.length - 10} more` : ''}; save them: git add -f -- ${files.map((rel) => shellArg(`:(literal)${rel}`)).join(' ')}`;
+}
+
 const BLOCK_START = '# >>> hornbook (managed, regenerated on activation)';
 const BLOCK_END = '# <<< hornbook';
-const OWN_ROOTS = (rel) => rel.match(/^(\.claude\/skills\/[^/]+|\.agents\/skills\/[^/]+|\.archon\/workflows\/harness|\.harness\/bin|\.harness\/rules\/[^/]+)\//)?.[1];
+// The folder of a project's own surfaces that holds `rel`, or undefined; the state folder is the one the project uses.
+const ownRoots = (project) => {
+  const state = stateName(project).replace('.', '\\.');
+  const own = new RegExp(`^(\\.claude/skills/[^/]+|\\.agents/skills/[^/]+|\\.archon/workflows/harness|${state}/bin|${state}/rules/[^/]+)/`);
+  return (rel) => rel.match(own)?.[1];
+};
 
 // The project folder a surface's skills live in: claude's own, and .agents/skills for every other surface (codex, agents).
 const skillFolder = (surface) => (surface === 'claude' ? '.claude/skills' : '.agents/skills');
@@ -44,14 +74,31 @@ function skillCollisionNote(release, rel) {
   return `; component ${id} supplies the workflow skill ${m[2]}. ${workflowSkillRoute(release, id, [m[2]], `.${m[1]}/skills`)}`;
 }
 
-function userSkillHash(surface, name) {
-  const dir = path.join(userHome(), skillFolder(surface), name);
-  return exists(dir) ? treeHash(fs.realpathSync(dir)) : null;
+// The user-level skills folder of the Claude surface for a release: that of the Claude config folder a run uses (src/claude-config.mjs),
+// the default one when none is named. Null when HB_CLAUDE_CONFIG_DIR is unusable, so no copy is reused from the wrong folder.
+export function claudeSkillsRoot(archon, env = process.env) {
+  try { return path.join(namedFolder(claudeConfig(archon, env)) ?? path.join(userHome(env), '.claude'), 'skills'); } catch { return null; }
+}
+
+// The active release's Archon facts, or undefined when none can be read (a verify must not fail on unreadable state).
+function activeArchon(project) {
+  try {
+    const id = readActive(project).release;
+    return id ? readJson(path.join(releasePath(project, id), 'release.json')).archon : undefined;
+  } catch { return undefined; }
+}
+
+function userSkillHash(surface, name, claudeSkills) {
+  const root = surface === 'claude' ? claudeSkills : path.join(userHome(), skillFolder(surface));
+  const dir = root && path.join(root, name);
+  return dir && exists(dir) ? treeHash(fs.realpathSync(dir)) : null;
 }
 
 // Maps every project path the release owns to its source file in the release.
 // With reuse off, every skill is mapped on every surface, as if no user copy matched.
-function desiredFiles(release, dir, { reuse = true } = {}) {
+function desiredFiles(release, dir, project, { reuse = true } = {}) {
+  const state = stateName(project);
+  const claudeSkills = reuse ? claudeSkillsRoot(release.archon) : null;
   const files = new Map();
   const reused = {};
   const add = (prefix, root) => {
@@ -59,13 +106,15 @@ function desiredFiles(release, dir, { reuse = true } = {}) {
   };
   add('.claude/skills', 'claude');
   add('.archon/workflows/harness', 'archon/harness');
-  add('.harness/bin', 'bin');
-  add('.harness/rules', 'rules');
+  add(`${state}/bin`, 'bin');
+  add(`${state}/rules`, 'rules');
+  // The release's licence manifest, owned so verify reports it missing or modified. Releases built before it have none.
+  if (exists(path.join(dir, LICENCE_MANIFEST))) files.set(`${state}/${LICENCE_MANIFEST}`, path.join(dir, LICENCE_MANIFEST));
   for (const [name, s] of Object.entries(release.skills)) {
     const src = path.join(dir, 'skills', name);
     const hash = treeHash(src);
     for (const surface of s.surfaces) {
-      if (reuse && s.reuse && userSkillHash(surface, name) === hash) {
+      if (reuse && s.reuse && userSkillHash(surface, name, claudeSkills) === hash) {
         reused[`${surface}:${name}`] = hash;
         continue;
       }
@@ -76,6 +125,7 @@ function desiredFiles(release, dir, { reuse = true } = {}) {
 }
 
 function plan(project, desired, ledger, force, pending, release) {
+  const ownRoot = ownRoots(project);
   const preexisting = {};
   const conflicts = [];
   const adopt = new Set();
@@ -85,7 +135,8 @@ function plan(project, desired, ledger, force, pending, release) {
   for (const [rel, src] of desired) {
     const target = path.join(project, rel);
     const want = hashFile(src);
-    roots.add(OWN_ROOTS(rel));
+    // A root-level file such as LICENSES.md in the state folder has no folder of its own to sweep.
+    if (ownRoot(rel)) roots.add(ownRoot(rel));
     if (!exists(target)) continue;
     const have = hashFile(target);
     if (have === want) {
@@ -231,7 +282,7 @@ const SKIP_CONFIG_TRACKED = '.codex/config.toml is tracked; policy not added';
 const SKIP_HOOK_TRACKED = '.codex/hooks.json is tracked; machine-local RTK hook not added';
 const SKIP_HOOK_JSON = '.codex/hooks.json is invalid JSON; hook not added';
 const SKIP_HOOK_SHAPE = '.codex/hooks.json is invalid JSON or has invalid shape; hook not added';
-const RTK_SKIP = 'RTK tool not installed; Codex hook not added (run hb tools)';
+export const RTK_SKIP = 'RTK tool not installed; Codex hook not added (run hb tools)';
 const FILE_SKIPS = new Set([SKIP_DEV_INSTRUCTIONS, SKIP_CONFIG_TRACKED, SKIP_HOOK_TRACKED, SKIP_HOOK_JSON, SKIP_HOOK_SHAPE]);
 
 // One plain action per skip above; a skip recorded by another release has none and is printed alone.
@@ -244,6 +295,8 @@ const SKIP_ADVICE = new Map([
   [RTK_SKIP, 'Run hb tools, then hb sync.'],
 ]);
 export const skipAdvice = (skip) => SKIP_ADVICE.get(skip);
+// The two skips that leave the policy block out of .codex/config.toml (doctor's rules by context says so).
+export const isConfigBlockSkip = (skip) => skip === SKIP_DEV_INSTRUCTIONS || skip === SKIP_CONFIG_TRACKED;
 
 export function liveSkips(project, release, local = readLocal(project)) {
   const live = new Set();
@@ -277,7 +330,7 @@ function applyLocal(project, release, dir, skipHook = hookInvalid(project)) {
     } else if (rtk) skipped.push(RTK_SKIP);
   }
 
-  setGitExclude(project, '**/.harness/local.json', true);
+  setGitExclude(project, localExclude(project), true);
   writeJson(path.join(stateDir(project), 'local.json'), { entries, skipped });
   return { skipped };
 }
@@ -319,7 +372,7 @@ export function readRelease(project, id) {
   // A release with the built-in guide leaves its skills/hb-guide out of the hash, as buildRelease does. Older releases
   // hash every file, including a component's own skill named hb-guide, which has a component entry.
   const builtInGuide = release.skills?.['hb-guide'] && !release.skills['hb-guide'].component;
-  const inHash = (f) => f !== 'release.json' && f !== 'harness.lock.json' && !(builtInGuide && f.startsWith(GUIDE_DIR));
+  const inHash = (f) => f !== 'release.json' && f !== RELEASE_LOCK && !isLicenceFile(f) && !(builtInGuide && f.startsWith(GUIDE_DIR));
   if (treeHash(dir, walk(dir).filter(inHash)) !== release.content) return { mismatch: true };
   // A run is judged by the hashed settings. A release.json whose copy differs from them is no release that was built.
   const hashed = hashedSettings(dir);
@@ -334,8 +387,9 @@ const GUIDE_COPY = /^\.(claude|agents)\/skills\/hb-guide\//;
 const GUIDE_FILES = ['SKILL.md', 'guide.md']; // the files of the built-in guide on each surface
 
 // Paths and reused keys where a ledger does not match what activating the release would record.
-export function ledgerProblems(release, dir, ledger) {
-  const want = desiredFiles(release, dir, { reuse: false }).files;
+// `project` defaults to the project a release folder (<project>/<state folder>/releases/<id>) sits in.
+export function ledgerProblems(release, dir, ledger, project = path.resolve(dir, '..', '..', '..')) {
+  const want = desiredFiles(release, dir, project, { reuse: false }).files;
   // A built-in guide is generated, so a baseline may keep the hash of a guide the release no longer carries; its
   // copies must still be present. A component's own hb-guide is part of the content hash and is compared in full.
   // shortcut: the content hash leaves the built-in guide out, so no release attests its text; a run's own baseline
@@ -376,7 +430,7 @@ export function ledgerProblems(release, dir, ledger) {
 
 // Every activating command (apply, upgrade, install, activate, rollback) ends here, so the run guard is made here and
 // no option skips it; ignoreUnreadableRuns passes only a run list that could not be read, and is recorded.
-export function activate(project, id, { force = false, action = 'activate', ignoreUnreadableRuns = false } = {}) {
+export function activate(project, id, { force = false, action = 'activate', ignoreUnreadableRuns = false, onSwitch = () => {} } = {}) {
   const found = readRelease(project, id);
   if (found.missing) throw new Error(`release ${id} is not installed in ${project}`);
   if (found.mismatch) throw new Error('release content hash mismatch');
@@ -390,7 +444,7 @@ export function activate(project, id, { force = false, action = 'activate', igno
   const unreadRuns = guardActivation(project, { ignoreUnreadableRuns });
   const { release, dir } = found;
   const ledger = readLedger(project);
-  const { files: desired, reused } = desiredFiles(release, dir);
+  const { files: desired, reused } = desiredFiles(release, dir, project);
   const pending = readJson(pendingFile(project), null);
   const prior = pending;
   const { conflicts, stale, adopt, preexisting } = plan(project, desired, ledger, force, prior, release);
@@ -403,7 +457,7 @@ export function activate(project, id, { force = false, action = 'activate', igno
   writeJson(pendingFile(project), { target: id, from: active.release, action, files: writes });
   writeFile(path.join(stateDir(project), '.gitignore'), HARNESS_GITIGNORE);
   // --force replaces edited harness files and removes edited stale ones: keep each edited version first, machine-local
-  // under .harness/replaced/ (ignored), so a person can get an edit back. Unedited files hold nothing to lose.
+  // under the state folder's replaced/ (ignored), so a person can get an edit back. Unedited files hold nothing to lose.
   const lastWritten = (rel) => [ledger.files[rel], ...[prior?.files?.[rel] ?? []].flat()];
   const edited = (rel) => exists(path.join(project, rel)) && !lastWritten(rel).includes(hashFile(path.join(project, rel)));
   // Owned through the ledger or through an interrupted activation's pending record: either way, an edit is kept first.
@@ -435,7 +489,8 @@ export function activate(project, id, { force = false, action = 'activate', igno
   const history = [...active.history, { release: id, action, from: active.release, at: new Date().toISOString(), ...(release.backlog ? { scriptHash: release.backlog.scriptHash } : {}), ...(unreadRuns && { unreadableRuns: unreadRuns }) }];
   // activatedBy: the hb that made this release active. A rollback activates an older release on purpose; the release
   // gate takes the hb that did it as current, so the project's own recovery step does not lock the project.
-  writeJson(activeFile(project), { release: id, content: release.content, lockFingerprint: release.lockFingerprint, builder: release.builder, ...(by && { activatedBy: by }), previous: active.release === id ? active.previous ?? null : active.release, history });
+  writeJsonAtomic(activeFile(project), { release: id, content: release.content, lockFingerprint: release.lockFingerprint, builder: release.builder, ...(by && { activatedBy: by }), previous: active.release === id ? active.previous ?? null : active.release, history });
+  onSwitch(id);
   fs.rmSync(pendingFile(project));
   return { id, written: desired.size - adopt.size, adopted: adopt.size, removed: stale.length, reused: Object.keys(reused).length, skipped, ignored: ignoredPaths(project, Object.keys(owned)),
     forced: kept ? { kept: path.relative(project, kept).replaceAll('\\', '/'), ...forced } : null };
@@ -450,11 +505,11 @@ export const forcedLines = (forced) => (forced ? [
 // Worktrees hold tracked files only, so ignored surfaces would be missing from runs.
 function ignoredPaths(project, rels) {
   if (!git(project, 'rev-parse', '--git-dir').ok) return [];
-  const roots = [...new Set(rels.map((r) => OWN_ROOTS(r)).filter(Boolean))];
+  const roots = [...new Set(rels.map(ownRoots(project)).filter(Boolean))];
   return roots.filter((r) => git(project, 'check-ignore', '-q', `${r}/x`).ok);
 }
 
-export function install(project, releaseDir, { activateNow = true, force = false, ignoreUnreadableRuns = false } = {}) {
+export function install(project, releaseDir, { activateNow = true, force = false, ignoreUnreadableRuns = false, onSwitch } = {}) {
   const release = readJson(path.join(releaseDir, 'release.json'));
   const dest = releasePath(project, release.id);
   if (exists(dest)) {
@@ -474,7 +529,7 @@ export function install(project, releaseDir, { activateNow = true, force = false
     applyLocal(project, found.release, found.dir);
     return { id: release.id, activated: true, noop: true };
   }
-  return { ...activate(project, release.id, { force, ignoreUnreadableRuns }), activated: true };
+  return { ...activate(project, release.id, { force, ignoreUnreadableRuns, onSwitch }), activated: true };
 }
 
 export function rollback(project, { to, force = false, ignoreUnreadableRuns = false } = {}) {
@@ -484,64 +539,104 @@ export function rollback(project, { to, force = false, ignoreUnreadableRuns = fa
   return activate(project, target, { force, action: 'rollback', ignoreUnreadableRuns });
 }
 
-export function uninstall(project) {
+// What the harness needs to run; every other file under the state folder is a record (run log, saved releases, ...).
+const STATE_FILES = ['ledger.json', 'active.json', 'pending.json', 'local.json', 'ui.json', 'providers.json', '.gitignore'];
+
+// The owned files that are there: those unchanged since hb wrote them (uninstall removes them) and the edited ones (it keeps them).
+function ownedFiles(project) {
   const ledger = readLedger(project);
-  const kept = [];
-  let removed = 0;
   const pending = readJson(pendingFile(project), null);
-  const files = new Set([...Object.keys(ledger.files), ...Object.keys(pending?.files ?? {})]);
-  for (const rel of files) {
+  const removable = [];
+  const kept = [];
+  for (const rel of new Set([...Object.keys(ledger.files), ...Object.keys(pending?.files ?? {})])) {
     const file = path.join(project, rel);
     if (!exists(file)) continue;
-    if (![ledger.files[rel], ...[pending?.files?.[rel] ?? []].flat()].includes(hashFile(file))) { kept.push(rel); continue; }
-    fs.rmSync(file);
+    ([ledger.files[rel], ...[pending?.files?.[rel] ?? []].flat()].includes(hashFile(file)) ? removable : kept).push(rel);
+  }
+  return { removable, kept };
+}
+
+// What uninstall(project, { removeRecords: true }) would remove, counted without removing: the owned files, and the other
+// files under the state folder (state files and records) that are not an edited owned file.
+export function uninstallCounts(project) {
+  const { removable, kept } = ownedFiles(project);
+  const owned = new Set([...removable, ...kept]);
+  const records = walk(stateDir(project), new Set()).filter((f) => !owned.has(stateRel(project, f))).length;
+  return { files: removable.length, records };
+}
+
+// Records stay unless removeRecords is set; the result names the top-level entries of the state folder that stayed or went.
+export function uninstall(project, { removeRecords = false } = {}) {
+  assertStoreSeparate(project, userHome(), { inspectStore: removeRecords });
+  if (removeRecords && process.env.HB_READONLY) throw new Error('hb uninstall --remove-records cannot run inside a workflow run (HB_READONLY is set)');
+  const state = stateName(project);
+  const { removable, kept } = ownedFiles(project);
+  let removed = 0;
+  for (const rel of removable) {
+    fs.rmSync(path.join(project, rel));
     removed++;
     pruneEmptyDirs(project, rel);
   }
   revertEntries(project, readLocal(project).entries, kept);
-  setGitExclude(project, '**/.harness/local.json', false);
+  setGitExclude(project, localExclude(project), false);
   setGitExclude(project, '.codex/config.toml', false);
   setGitExclude(project, '.codex/hooks.json', false);
-  // Edited owned files under .harness/ are kept, so only the rest of the state goes.
-  const keep = new Set(kept.filter((rel) => rel.startsWith('.harness/')));
-  for (const rel of walk(stateDir(project), new Set()).map((f) => `.harness/${f}`)) {
-    if (keep.has(rel)) continue;
-    fs.rmSync(path.join(project, rel), { force: true });
-    pruneEmptyDirs(project, rel);
+  // Edited owned files under the state folder are kept and are not records; of the rest, the state files go, and the records only on request.
+  const dir = stateDir(project);
+  const edited = new Set(kept.filter((rel) => rel.startsWith(`${state}/`)).map((rel) => rel.slice(state.length + 1)));
+  const top = (f) => f.split('/')[0];
+  const wentRecords = new Set();
+  for (const f of walk(dir, new Set())) {
+    const isState = STATE_FILES.includes(f);
+    if (edited.has(f) || !(isState || removeRecords)) continue;
+    fs.rmSync(path.join(dir, f), { force: true });
+    pruneEmptyDirs(dir, f);
+    if (!isState) wentRecords.add(top(f));
   }
-  if (!keep.size) fs.rmSync(stateDir(project), { recursive: true, force: true });
-  return { removed, kept };
+  const recordsKept = [...new Set(walk(dir, new Set()).filter((f) => !edited.has(f)).map(top))].sort();
+  // The state folder's own rule, not the repository's shared exclude file: git ignores the records and this file in this working tree.
+  if (recordsKept.length) writeFile(path.join(dir, '.gitignore'), `${HARNESS_GITIGNORE}.gitignore\n`);
+  else if (!edited.size) fs.rmSync(dir, { recursive: true, force: true });
+  return { removed, kept, records: { kept: recordsKept, removed: [...wentRecords].sort() } };
 }
 
 // Differences between the ledger and the project; empty means no drift.
 export function surfaceFiles(project, ledger = readLedger(project)) {
   const root = path.join(project, '.claude/skills');
   const skills = exists(root) ? fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory() && e.name.startsWith('hb-')).map((e) => `.claude/skills/${e.name}`) : [];
-  const owned = Object.keys({ ...ledger.files, ...ledger.preexisting }).map(OWN_ROOTS).filter(Boolean);
-  const rulesRoot = path.join(project, '.harness/rules');
-  const rules = exists(rulesRoot) ? fs.readdirSync(rulesRoot, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => `.harness/rules/${e.name}`) : [];
-  return [...new Set(['.archon/workflows/harness', '.harness/bin', ...rules, ...skills, ...owned])].flatMap((r) => walk(path.join(project, r), new Set()).map((f) => `${r}/${f}`));
+  const owned = Object.keys({ ...ledger.files, ...ledger.preexisting }).map(ownRoots(project)).filter(Boolean);
+  const rulesRoot = statePath(project, 'rules');
+  const rules = exists(rulesRoot) ? fs.readdirSync(rulesRoot, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => `${stateName(project)}/rules/${e.name}`) : [];
+  return [...new Set(['.archon/workflows/harness', stateRel(project, 'bin'), ...rules, ...skills, ...owned])].flatMap((r) => walk(path.join(project, r), new Set()).map((f) => `${r}/${f}`));
+}
+
+// The complete managed-surface set, shared by live recording and the trusted groom proof producer.
+export function surfaceDrift(project, ledger = readLedger(project)) {
+  const problems = [];
+  for (const [rel, hash] of Object.entries({ ...ledger.files, ...ledger.preexisting })) {
+    const file = path.join(project, rel);
+    if (!exists(file)) problems.push({ rel, kind: 'missing' });
+    else if (hashFile(file) !== hash) problems.push({ rel, kind: 'modified' });
+  }
+  for (const rel of surfaceFiles(project, ledger)) {
+    if (!ledger.files[rel] && !ledger.preexisting?.[rel]) problems.push({ rel, kind: 'unowned' });
+  }
+  return problems;
 }
 
 // One line per reused copy that changed or went missing; hb apply writes the release's own copy into the project.
-export function verifyReused(ledger) {
+export function verifyReused(ledger, claudeSkills = claudeSkillsRoot(undefined)) {
   return Object.entries(ledger.reused).flatMap(([key, hash]) => {
     const [surface, name] = key.split(':');
-    return userSkillHash(surface, name) !== hash
+    return userSkillHash(surface, name, claudeSkills) !== hash
       ? [`reused skill ${skillFolder(surface)}/${name}: your own copy changed or is missing; run hb apply`] : [];
   });
 }
 
 export function verify(project) {
   const ledger = readLedger(project);
-  const problems = [];
-  for (const [rel, hash] of Object.entries({ ...ledger.files, ...ledger.preexisting })) {
-    const file = path.join(project, rel);
-    if (!exists(file)) problems.push(`missing: ${rel}`);
-    else if (hashFile(file) !== hash) problems.push(`modified: ${rel}`);
-  }
-  for (const rel of surfaceFiles(project)) if (!ledger.files[rel] && !ledger.preexisting?.[rel]) problems.push(`unowned: ${rel}`);
-  problems.push(...verifyReused(ledger));
+  const problems = surfaceDrift(project, ledger).map(({ rel, kind }) => `${kind}: ${rel}`);
+  problems.push(...verifyReused(ledger, claudeSkillsRoot(Object.keys(ledger.reused ?? {}).length ? activeArchon(project) : undefined)));
   if (exists(pendingFile(project))) problems.push(`interrupted activation: ${readJson(pendingFile(project)).target}`);
   return problems;
 }

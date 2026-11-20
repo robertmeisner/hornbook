@@ -5,14 +5,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test, { before } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { buildRelease } from '../src/build.mjs';
+import { buildRelease, nodeCore } from '../src/build.mjs';
 import { install } from '../src/project.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
+import { guideText } from './guide-text.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
-const SKILLS = ['ds-blast-radius', 'ds-principles', 'hb-testing', 'ponytail'];
+const SKILLS = ['hb-testing', 'hb-engineering', 'ponytail'];
 const SURFACES = ['.claude', '.agents'];
 let project;
 let installed;
@@ -50,9 +51,12 @@ test('AC1 and AC2: the installed policy names the guide paths, the own-surface r
   assert.match(bullet, /cannot find its guide stops its assignment and reports the missing guide to its coordinator, without starting a workflow/i);
 });
 
-test('AC3: the installed workflow reads that policy, and each stated path holds the guide built for this installation', () => {
+test('AC3: the installed implement prompt holds the node core and names no policy file, and each stated path holds the guide built for this installation', () => {
   const workflow = fs.readFileSync(path.join(installed, '.archon/workflows/harness/harness-task/harness-task.yaml'), 'utf8');
-  assert.ok(workflow.includes('.archon/workflows/harness/.shared/policy.md'), 'the installed workflow node reads the policy file');
+  const flat = (text) => text.split('\n').map((l) => l.trim()).join('\n');
+  const core = nodeCore(fs.readFileSync(path.join(components('policy'), 'policy.md'), 'utf8')).text.trimEnd();
+  assert.ok(flat(workflow).includes(flat(core)), 'the installed workflow holds the node core as text');
+  assert.ok(!workflow.includes('.archon/workflows/harness/.shared/policy.md'), 'no installed prompt names the policy file');
   const built = fs.readFileSync(path.join(release.dir, 'skills/hb-guide/SKILL.md'), 'utf8');
   const id = readJson(path.join(release.dir, 'release.json')).id;
   for (const surface of SURFACES) {
@@ -63,8 +67,8 @@ test('AC3: the installed workflow reads that policy, and each stated path holds 
 });
 
 test('AC4: README and docs/guide.md explain the same fallback and missing-guide stop', () => {
-  for (const file of ['README.md', 'docs/guide.md']) {
-    const text = fs.readFileSync(path.join(repoRoot, file), 'utf8');
+  for (const file of ['docs/readme-reference.md', 'docs/guide.md']) {
+    const text = file === 'docs/guide.md' ? guideText() : fs.readFileSync(path.join(repoRoot, file), 'utf8');
     assert.match(text, /skill discovery omits `hb-guide`, read the installed `SKILL\.md` for the surface you run on/, `${file} gives the fallback`);
     assert.match(text, /Claude Code uses `\.claude\/skills\/hb-guide\/SKILL\.md`/, `${file} names the Claude path`);
     assert.match(text, /Codex uses `\.agents\/skills\/hb-guide\/SKILL\.md`/, `${file} names the Codex path`);

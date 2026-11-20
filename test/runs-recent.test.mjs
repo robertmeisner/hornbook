@@ -51,3 +51,16 @@ test('a long build that just ended comes first, and each ended run says what the
   assert.match(text, /^Ended \(UTC\) \| Task \| Title \| Workflow \| Verdict \| Duration \| Next\n2026-11-11 12:30 \| DH-3 \| Task 3 \| harness-groom \| passed \| 10m \| adjudicate: /);
   assert.equal(recentText({ rows: [] }).split('\n').pop(), 'no ended runs');
 });
+
+test('a retired run shows its reason and actor, and owes no check', () => {
+  const { project } = setup(2);
+  const runs = [row('retired-1', 'harness-task', 'Backlog task DH-1', 'completed', 0, 10)];
+  fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), `${JSON.stringify({ run: 'retired-1', workflow: 'harness-task', retired: true, reason: 'its run folder was deleted', by: 'claude:coordinator', retiredAt: at(5) })}\n`);
+  const { rows } = recentRuns(project, { archon: { runs: () => ({ runs }), get: () => ({}) } });
+  assert.deepEqual(rows.map((r) => [r.run, r.verdict, r.next, r.reason, r.by]), [
+    ['retired-1', 'retired', null, 'its run folder was deleted', 'claude:coordinator'],
+  ]);
+  const text = recentText({ rows });
+  assert.match(text, /retired by claude:coordinator: its run folder was deleted/);
+  assert.ok(!text.includes('record: hb run --check'), 'no check is suggested');
+});

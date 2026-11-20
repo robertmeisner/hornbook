@@ -4,11 +4,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
+import { storePath } from './names.mjs';
 
 export const userHome = (env = process.env) => env.HB_HOME ?? os.homedir();
-export const storeDir = (env = process.env) => path.join(userHome(env), '.dev-harness');
+export const storeDir = (env = process.env) => storePath(userHome(env));
 
-export const HARNESS_GITIGNORE = 'build/\nreleases/\nui.json\nproviders.json\npending.json\nlocal.json\nruns.jsonl\nlast-run*.log\nfriction.jsonl\nsteps.jsonl\nretrospective/\nupstream/\nintegration/\ntask-context/\nreplaced/\n';
+export const HARNESS_GITIGNORE = 'build/\nreleases/\nui.json\nproviders.json\npending.json\nlocal.json\nruns.jsonl\nlast-run*.log\nfriction.jsonl\nsteps.jsonl\nretrospective/\nupstream/\nintegration/\ntask-context/\nreplaced/\nprobe-history.jsonl\n';
 
 export const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 

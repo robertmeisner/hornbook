@@ -9,6 +9,7 @@ import { taskIdOf } from './suggestions.mjs';
 import { oneLine } from '../components/backlog/lib/jev.mjs';
 import { readActive, readRelease, releaseJev } from './project.mjs';
 import { exists, readJson, writeFile, writeJson } from './util.mjs';
+import { statePath } from './names.mjs';
 
 export const DEFAULT_IMPROVEMENT = { retrospective: 'blocked-only', file_to: 'split', suggestions: 'keep' };
 export const MODES = ['off', 'blocked-only', 'always'];
@@ -25,8 +26,8 @@ const FACTOR = 3;
 const SLOW_MS = 15 * 60_000;
 const HEAVY_TOKENS = 1_000_000;
 
-const FRICTION = (p) => path.join(p, '.harness/friction.jsonl');
-const STEPS = (p) => path.join(p, '.harness/steps.jsonl');
+const FRICTION = (p) => statePath(p, 'friction.jsonl');
+const STEPS = (p) => statePath(p, 'steps.jsonl');
 
 export function improvementConfig(release) {
   const own = release?.improvement ?? {};
@@ -56,9 +57,10 @@ const median = (xs) => {
 const REPRO = {
   'final-gate-failed': 'Run harness-task on a task whose final-gate command fails, for example a task whose tests fail at the final gate. The run record then has nodes["final-gate"] set to "failed", and hb reports the verdict "blocked".',
   'review-cycle-limit': 'Run harness-task on a task whose review-r1, review-r2 and review-r3 nodes all complete with findings. The run record then has review-cycle set to "failed".',
-  'slow-step': 'Add three earlier rows for the workflow and node named in the cause to .harness/steps.jsonl, each with a 10-minute duration, 200000 input tokens and an earlier start time. Then check a run of that workflow in which that node takes 40 minutes; retrospective.json then lists the cause.',
+  'slow-step': 'Add three earlier rows for the workflow and node named in the cause to steps.jsonl in the state folder of the project, each with a 10-minute duration, 200000 input tokens and an earlier start time. Then check a run of that workflow in which that node takes 40 minutes; retrospective.json then lists the cause.',
 };
 const REFUSAL_REPRO = {
+  'workflow-plugins': 'With a release listing read-guard and a Claude AI step, disable or omit read-guard@skills-dir in the run Claude folder, or leave its folder off origin/<base>. hb run and --preflight refuse before Archon starts, naming the plugin, folder and fixes.',
   'stale-task-branch': 'Claim a task whose hb/task/<id> branch on origin holds an older harness release than the active one, then start a run of that task with --task. hb refuses the run before any paid work.',
   'message-too-long': 'Start a run whose message is longer than its installed workflow accepts: over 24000 characters on the command-line route, or over 200000 through a message file. hb refuses the run before any paid work.',
   'stop-unanswered': 'Let a managed harness-task run stop on a coordinator: item, then start the same task again without answering it in the task notes or in the rerun message. hb refuses the rerun before any paid work.',
@@ -87,7 +89,7 @@ export function detect(record, { artifacts = record.artifacts, history = () => [
     if (route?.route === 'agent') {
       const raw = oneLine(route.cause ?? 'unknown') || 'unknown';
       const why = normalizeCause(raw) || 'unknown';
-      const repro = `Set "jev": true in harness.json and rebuild. Run an adjudication whose Jev call fails with the message "${raw}", for example with HB_JEV_LAUNCHER set to a launcher that exits 1 with that message. jev/route.json then records route "agent" and the same cause.`;
+      const repro = `Set "jev": true in the manifest and rebuild. Run an adjudication whose Jev call fails with the message "${raw}", for example with HB_JEV_LAUNCHER set to a launcher that exits 1 with that message. jev/route.json then records route "agent" and the same cause.`;
       add('jev-fallback', `jev-fallback:${why}`, `Jev fell back to the agent: ${why}`, 'A Jev decision could not be made, so the agent decided instead.', raw, repro);
     }
   }
@@ -245,7 +247,7 @@ const liveHolder = (text) => {
 // processes that want one cause, one takes the claim and the other reports it busy. A claim whose holder has exited, or
 // whose pid now belongs to another process, was interrupted, and the next filing takes the following number. No age limit
 // applies: a holder still in a long Jev call keeps its claim however long the call takes.
-const claimFile = (project, cause, n) => path.join(project, '.harness/retrospective', `${safeCause(cause)}.${n}.claim`);
+const claimFile = (project, cause, n) => statePath(project, 'retrospective', `${safeCause(cause)}.${n}.claim`);
 
 // The number of the newest claim of a cause; 0 when there is none.
 function newestClaim(project, cause) {
@@ -299,7 +301,7 @@ export function fileImprovements(project, { findings, config, jev = false, runTa
       if ((g?.evidence.length ?? 0) < 2) continue;
       // The draft is written once, with an exclusive create, and changes no ledger, so it needs no claim.
       if (config.file_to === 'upstream' || config.file_to === 'both') {
-        const file = path.join(project, '.harness/upstream', `${safeCause(f.cause)}.md`);
+        const file = statePath(project, 'upstream', `${safeCause(f.cause)}.md`);
         fs.mkdirSync(path.dirname(file), { recursive: true });
         try { fs.writeFileSync(file, draft(f, g), { flag: 'wx' }); } catch (e) { if (e.code !== 'EEXIST') throw e; }
         res.upstream.push(file);
@@ -315,7 +317,7 @@ export function fileImprovements(project, { findings, config, jev = false, runTa
       const now = groups(readFriction(project)).get(f.cause);
       if (now.filed) { res.alreadyOpen.push({ cause: f.cause, task: now.filed.evidence }); continue; }
       if (now.judged) continue;
-      const file = path.join(project, '.harness/retrospective', `${safeCause(f.cause)}.md`);
+      const file = statePath(project, 'retrospective', `${safeCause(f.cause)}.md`);
       writeFile(file, body(f, now));
       const out = runTask(['improvement', '--title', f.title, '--body', file, '--cause', f.cause, '--run', now.evidence.map((e) => e.evidence).join(','),
         ...(sourceTask ? ['--source-task', sourceTask] : []), '--as', 'hb:retrospective', '--json', ...(jev ? ['--judge'] : [])]);

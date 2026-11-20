@@ -12,11 +12,9 @@ import { writeFile, writeJson } from '../src/util.mjs';
 // needed. The checks read the skill bodies from the release that was built, the text the agents get.
 const REPO = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(REPO, 'components', c);
-const SKILLS = ['ds-blueprint', 'ds-principles', 'ds-blast-radius', 'ponytail', 'hb-testing'];
+const SKILLS = ['hb-engineering', 'ponytail', 'hb-testing'];
 const PINNED = {
-  'ds-blueprint': '.claude/skills/ds-blueprint/SKILL.md',
-  'ds-principles': '.claude/skills/ds-principles/SKILL.md',
-  'ds-blast-radius': '.claude/skills/ds-blast-radius/SKILL.md',
+  'hb-engineering': 'components/delivery/skills/hb-engineering/SKILL.md',
   ponytail: '.claude/skills/hb-ponytail/skills/ponytail/SKILL.md',
   'hb-testing': 'components/delivery/skills/hb-testing/SKILL.md',
 };
@@ -33,15 +31,14 @@ function project(workflows, models = 'default: codex/gpt-6.1-terra\n') {
   for (const n of SKILLS.filter((x) => x !== 'hb-testing' && x !== 'ponytail')) writeFile(path.join(src, `${n}/SKILL.md`), pinnedText(n));
   const local = (p) => ({ type: 'local', path: p });
   writeJson(path.join(dir, 'harness.json'), {
-    name: 'fixture', version: '1.0.0', agents: ['claude', 'codex'],
+    name: 'fixture', version: '1.0.0', agents: ['claude', 'codex', 'pi'],
     archon: { provider: 'claude', model: 'opus', effort: 'high', workflowSkills: SKILLS },
     components: {
       core: { kind: 'plugin', source: local(components('core')) },
       policy: { kind: 'policy', source: local(components('policy')) },
       backlog: { kind: 'backlog', source: local(components('backlog')) },
-      delivery: { kind: 'plugin', source: local(components('delivery')), codexSkills: ['hb-testing'] },
+      delivery: { kind: 'plugin', source: local(components('delivery')), codexSkills: ['hb-testing', 'hb-engineering'] },
       ponytail: { kind: 'plugin', source: local(ponytail), codexSkills: ['ponytail'] },
-      ds: { kind: 'skills', source: local(src) },
       workflows: { kind: 'workflows', source: local(workflows), include: ['.shared', 'harness-adjudicate', 'harness-groom', 'harness-recheck', 'harness-selftest', 'harness-task'] },
     },
   });
@@ -84,9 +81,9 @@ test('the release being built carries the pinned text of every skill, so the che
   for (const name of SKILLS) assert.equal(bodies[name], skillBody(pinnedText(name)), `${name} in the release is its pinned copy`);
 });
 
-test('AC 1: the implement and fix prompts carry the hb-testing rules, and review carries hb-testing and ds-blast-radius', () => {
+test('AC 1: the implement and fix prompts carry the hb-testing rules, and review carries hb-testing and hb-engineering', () => {
   const nodes = nodesOf(workflows['harness-task']);
-  for (const name of ['ponytail', 'ds-principles', 'hb-testing']) {
+  for (const name of ['ponytail', 'hb-engineering', 'hb-testing']) {
     assert.ok(nodes.implement.includes(uniqueSentence(name)), `implement holds the ${name} sentence`);
     assert.ok(contains(nodes.implement, bodies[name]), `implement holds the whole ${name} body`);
   }
@@ -95,11 +92,58 @@ test('AC 1: the implement and fix prompts carry the hb-testing rules, and review
     assert.ok(nodes[r].includes(uniqueSentence('hb-testing')), `${r} holds the hb-testing sentence`);
   }
   for (const r of ['review-r1', 'review-r2', 'review-r3']) {
-    for (const name of ['hb-testing', 'ds-blast-radius']) assert.ok(contains(nodes[r], bodies[name]), `${r} holds the whole ${name} body`);
-    assert.ok(nodes[r].includes(uniqueSentence('ds-blast-radius')), `${r} holds the ds-blast-radius sentence`);
+    for (const name of ['hb-testing', 'hb-engineering']) assert.ok(contains(nodes[r], bodies[name]), `${r} holds the whole ${name} body`);
+    assert.ok(nodes[r].includes(uniqueSentence('hb-engineering')), `${r} holds the hb-engineering sentence`);
   }
   // Each sentence is found in its own skill's body only.
   for (const name of SKILLS) assert.ok(uniqueSentence(name), `${name} has a sentence no other skill has`);
+});
+
+// DH-779: review and fix get the lean-code rules the implement node holds; leanness in review is advice only.
+test('DH-779: review carries the ponytail rules and the advice-only sentence, fix carries ponytail and hb-engineering, and no node names the plan-audit file, in every model set', () => {
+  for (const [set, build] of Object.entries(builds)) {
+    const nodes = nodesOf(yamlOf(build.dir, 'harness-task'));
+    for (const r of ['review-r1', 'review-r2', 'review-r3']) {
+      assert.ok(contains(nodes[r], bodies.ponytail), `${set} ${r} holds the whole ponytail body`);
+      assert.ok(nodes[r].includes('Put leanness findings in advice only, never in blockers.'), `${set} ${r} holds the advice-only sentence`);
+    }
+    for (const r of ['fix-r1', 'fix-r2', 'fix-r3']) {
+      for (const name of ['ponytail', 'hb-engineering']) assert.ok(contains(nodes[r], bodies[name]), `${set} ${r} holds the whole ${name} body`);
+    }
+    for (const [id, text] of Object.entries(nodes)) assert.ok(!text.includes('implementation_readiness'), `${set} ${id} names implementation_readiness`);
+  }
+});
+
+// DH-984: round 3 of a review may block only on a defect of the latest fix commits or on irreversible data or security loss;
+// the builder gives every round the same text, so each round names its own number and holds the same round-3 paragraph.
+test('DH-984: every built review round names its round and holds the round-3 paragraph; the first-review and re-review sentences stay word for word', () => {
+  const nodes = nodesOf(workflows['harness-task']);
+  const flat = (r) => nodes[r].replace(/\s+/g, ' ');
+  const paragraphOf = (text) => text.match(/Round-3 rule.*?judged exactly as before\./)?.[0] ?? '';
+  const reReview = "If $ARTIFACTS_DIR/reviews/ holds an earlier round's review, this is a re-review: read the latest review file (its `head` and `findings`) and `git diff <its head> HEAD`, recheck each of its findings (and any reasons in $ARTIFACTS_DIR/declined/ for findings the fix declined) and review only the new commits for blocker defects they introduce. Do not raise new findings on code the earlier round already reviewed. Return unresolved earlier blockers in blockers; when they are resolved or validly declined and no new blockers exist, return an empty blockers array.";
+  const firstPass = 'A first review lists every blocker in one pass: go through each acceptance criterion and each changed file before you answer, and hold nothing back for a later round. Every blocker found later costs a whole fix and review round.';
+  const wholeChange = 'On a first review, or when this session does not already hold the change, review the whole change:';
+  for (const [i, r] of ['review-r1', 'review-r2', 'review-r3'].entries()) {
+    const text = flat(r);
+    // AC 1: its own number out of 3, and the paragraph that applies only from round 3.
+    assert.ok(text.includes(`This is review round ${i + 1} of 3.`), `${r} names round ${i + 1} of 3`);
+    for (const other of [1, 2, 3].filter((n) => n !== i + 1)) assert.ok(!text.includes(`This is review round ${other} of 3.`), `${r} does not name round ${other}`);
+    const rule = paragraphOf(text);
+    assert.match(rule, /^Round-3 rule, which applies only from round 3: when the round number above is 3 or more, and never in rounds 1 and 2,/, `${r} holds the paragraph`);
+    // AC 2: a new blocker is a defect of the fix commits after the latest review's head (also on a line they affect), or irreversible data or security loss reachable from an input.
+    assert.match(rule, /a new blocker \(one that `\$ARTIFACTS_DIR\/findings-ledger\.json` does not hold\) is limited to two kinds/);
+    assert.match(rule, /\(a\) A defect that this run's fix commits introduced and no earlier round has reviewed: the commits after the `head` recorded in the latest file of \$ARTIFACTS_DIR\/reviews\/, the base the re-review sentence above uses, including a defect on a line those commits did not edit but affect/);
+    assert.match(rule, /\(b\) Irreversible data loss or security loss that an input can reach, in any code of the change, even code an earlier round reviewed; for \(b\) only, this overrides the sentence "Do not raise new findings on code the earlier round already reviewed"\./);
+    // AC 3: everything else is advice, `task` suggestions stay within the channel's three, earlier blockers stay blockers.
+    assert.match(rule, /Every other new finding, however real, goes in advice, the nonblocking list that has no severity and is the complete record, and never in blockers: it stays visible and nothing is dropped\./);
+    assert.match(rule, /suggestions of kind `task` in the suggestions file the suggestion channel line names, within its limit of three\./);
+    assert.match(rule, /Blockers still open from earlier rounds are returned as blockers, judged exactly as before\.$/);
+    // AC 4: the first-review and re-review sentences are still there, word for word, and the paragraph repeats neither phrase.
+    for (const sentence of [reReview, firstPass, wholeChange]) assert.ok(text.includes(sentence), `${r} still holds "${sentence.slice(0, 40)}..."`);
+    assert.ok(!/this is a re-review|On a first review/.test(rule), `${r}: the paragraph repeats neither phrase`);
+  }
+  // The review schema is unchanged: advice carries id and text only, no severity.
+  assert.match(workflows['harness-task'], /required: \[policy, blockers, advice, coverage\]/);
 });
 
 test('AC 2: every built node on Claude that names a skill holds its rules, or declares the skill in a skills line', () => {
@@ -140,18 +184,40 @@ test('skill lists allow every named workflow skill and the guide', () => {
 });
 
 test('skill list naming detects whole names in prompt forms', () => {
-  for (const form of ['the ds-explain skill', 'the `ds-explain` skill', '$ds-explain', 'use ds-explain']) {
-    assert.deepEqual(missingSkills('workflow', 'step', `  skills: [ds-blueprint]\n  ${form}`), ['workflow step names ds-explain without allowing it']);
-    assert.deepEqual(missingSkills('workflow', 'step', `  skills: [ds-explain]\n  ${form}`), []);
+  for (const form of ['the hb-engineering skill', 'the `hb-engineering` skill', '$hb-engineering', 'use hb-engineering']) {
+    assert.deepEqual(missingSkills('workflow', 'step', `  skills: [ponytail]\n  ${form}`), ['workflow step names hb-engineering without allowing it']);
+    assert.deepEqual(missingSkills('workflow', 'step', `  skills: [hb-engineering]\n  ${form}`), []);
   }
-  assert.deepEqual(missingSkills('workflow', 'step', '  skills: [ds-blueprint]\n  use ds-explainer'), []);
+  assert.deepEqual(missingSkills('workflow', 'step', '  skills: [ponytail]\n  use hb-engineeringer'), []);
+});
+
+// Archon loads a Claude step's skills only from the project's and the user's skill folders, never from inside a plugin, and
+// `archon validate` refuses a node that names another one (DH-880). The release says which skills it installs for Claude.
+test('a skills line on a Claude node names only skills the release installs for Claude as folders of their own', () => {
+  let checked = 0;
+  for (const [set, build] of Object.entries(builds)) {
+    const installed = JSON.parse(fs.readFileSync(path.join(build.dir, 'release.json'), 'utf8')).skills;
+    for (const w of WORKFLOWS) {
+      for (const [id, text] of Object.entries(nodesOf(yamlOf(build.dir, w)))) {
+        if (providerOf(text) !== 'claude') continue;
+        for (const name of skillsLine(text) ?? []) {
+          checked++;
+          assert.ok(installed[name]?.surfaces?.includes('claude'), `${set} ${w} ${id} names ${name}, which the release does not install as a Claude skill folder`);
+        }
+      }
+    }
+  }
+  assert.ok(checked > 0, 'some node on Claude has a skills line');
+  // The draft still gets the engineering rules: they are in its prompt.
+  const draft = nodesOf(yamlOf(builds['claude-only'].dir, 'harness-groom'))['draft-r1'];
+  assert.ok(contains(draft, bodies['hb-engineering']), 'the draft prompt holds the hb-engineering rules');
 });
 
 test('AC 3: no node mapped to Codex has a skills line', () => {
   const claude = builds['claude-only'];
   for (const [workflow, ids] of Object.entries({ 'harness-groom': ['draft-r1', 'draft-r2', 'draft-r3'] })) {
     const nodes = nodesOf(yamlOf(claude.dir, workflow));
-    for (const id of ids) assert.deepEqual(skillsLine(nodes[id]), ['ds-blueprint', 'ds-principles', 'hb-guide'], `${workflow} ${id}`);
+    for (const id of ids) assert.deepEqual(skillsLine(nodes[id]), ['hb-guide'], `${workflow} ${id}`);
     for (const [id, text] of Object.entries(nodes)) if (id.startsWith('review-')) assert.equal(skillsLine(text), null, `${workflow} ${id}`);
   }
   for (const [set, build] of Object.entries(builds)) {
@@ -192,5 +258,5 @@ test('AC 4: a build with a token outside archon.workflowSkills in implement is r
 });
 
 test('AC 12: the hb-archon skill lists the rules token', () => {
-  assert.match(fs.readFileSync(path.join(components('delivery'), 'skills/hb-archon/SKILL.md'), 'utf8'), /\{\{skill-rules:name\}\}/);
+  assert.match(fs.readFileSync(path.join(components('authoring'), 'hb-archon/SKILL.md'), 'utf8'), /\{\{skill-rules:name\}\}/);
 });

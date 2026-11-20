@@ -5,6 +5,7 @@ import test from 'node:test';
 import { buildRelease } from '../src/build.mjs';
 import { writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { guideText } from './guide-text.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
@@ -25,7 +26,6 @@ const ROUTING_STRINGS = [
   '.shared',
   'hb task new',
   'hb task claim <id>',
-  'components/workflows/',
   'hb component add <id> workflows --local <dir>',
   'hb:default',
   'cannot be replaced',
@@ -64,7 +64,7 @@ const occurrences = (text) => text.split('\n').filter((line) => line === POLICY_
 
 function routingSection(file) {
   const text = read(file);
-  const start = text.indexOf('## Which workflow does each job');
+  const start = text.indexOf('## Workflows and emergency fallbacks');
   assert.ok(start >= 0, `${file} has the "## Which workflow does each job" section`);
   const lines = text.slice(start).split('\n');
   const end = lines.findIndex((line, i) => i > 0 && line.startsWith('## '));
@@ -85,14 +85,16 @@ test('the built policy carries the workflow routing line exactly once', () => {
 
 test('both shipped copies of hb-delivery describe which workflow does each job', () => {
   for (const file of ['claude/hb-delivery/skills/hb-delivery/SKILL.md', 'skills/hb-delivery/SKILL.md']) {
-    const { body, next } = routingSection(path.join(built.dir, file));
-    assert.equal(next, '## Rules that do not bend', `${file} places the routing section directly before "## Rules that do not bend"`);
+    const entry = read(path.join(built.dir, file));
+    assert.ok(entry.includes('(coordinator-playbook.md#workflows-and-emergency-fallbacks)'), 'direct mandatory workflow route');
+    assert.ok(entry.includes('Read every matching reference **before**'));
+    const { body } = routingSection(path.join(built.dir, path.dirname(file), 'coordinator-playbook.md'));
     const missing = ROUTING_STRINGS.filter((s) => !body.includes(s));
     assert.deepEqual(missing, [], `${file} routing section is missing: ${missing.join(', ')}`);
   }
 });
 
 test('the guide explains the routing and the README links to it', () => {
-  assert.ok(read(path.join(repoRoot, 'docs/guide.md')).includes('### Which workflow for which job'));
-  assert.ok(read(path.join(repoRoot, 'README.md')).includes('docs/guide.md#which-workflow-for-which-job'));
+  assert.ok(guideText().includes('### Which workflow for which job'));
+  assert.ok(read(path.join(repoRoot, 'README.md')).includes('docs/guide/runs.md#which-workflow-for-which-job'));
 });

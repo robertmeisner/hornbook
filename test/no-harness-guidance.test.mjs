@@ -10,6 +10,8 @@ import { fileURLToPath } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { git, setup } from './backlog-helpers.mjs';
 import { hashFile, walk } from '../src/util.mjs';
+import { statePath, stateRel } from '../src/names.mjs';
+import { guideText } from './guide-text.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const hb = (...args) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), ...args], { encoding: 'utf8', windowsHide: true });
@@ -18,7 +20,7 @@ const hb = (...args) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs
 const IMPORT = 'hb task migrate <file> --stage <ID>=<status> ... --po <po> --coordinator <coordinator> --as human:<name>';
 const PART_HEADINGS = ['release', 'runs in progress', 'runs to record', 'task branches on another release', 'backlog', 'changed', 'spend', 'rules'];
 
-// One commit, optionally pushed to a bare origin; no harness.json, .harness/active.json or .harness/bin/task.mjs.
+// One commit, optionally pushed to a bare origin; no harness.json, .hornbook/active.json or .hornbook/bin/task.mjs.
 function freshRepo({ origin = false } = {}) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'hb-no-harness-'));
   const project = path.join(root, 'p');
@@ -42,15 +44,16 @@ function freshRepo({ origin = false } = {}) {
 
 // The forwarder refuses a script that differs from the active release; this ledger makes the copied files its own.
 function writeInstallLedger(project) {
-  const dir = path.join(project, '.harness/bin');
-  const files = Object.fromEntries(walk(dir).map((rel) => [`.harness/bin/${rel}`, hashFile(path.join(dir, rel))]));
-  fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ files, preexisting: {}, reused: {} }));
+  const dir = statePath(project, 'bin');
+  const files = Object.fromEntries(walk(dir).map((rel) => [stateRel(project, `bin/${rel}`), hashFile(path.join(dir, rel))]));
+  fs.writeFileSync(statePath(project, 'ledger.json'), JSON.stringify({ files, preexisting: {}, reused: {} }));
 }
 
 const briefTextOf = (project, ...extra) => {
   const res = hb('brief', '--project', project, ...extra);
   assert.equal(res.status, 0, res.stderr);
-  assert.equal(res.stderr, '');
+  // An old-name fixture also gets hb's one notice line (DH-803).
+  assert.equal(res.stderr.replace(/^hb: this project still uses .*\n/, ''), '');
   return res.stdout;
 };
 
@@ -145,8 +148,8 @@ describe('hb brief: a project with no harness yet', () => {
 });
 
 test('README and docs/guide.md name the same block, route and JSON shape', () => {
-  for (const file of ['README.md', 'docs/guide.md']) {
-    const text = fs.readFileSync(path.join(ROOT, file), 'utf8');
+  for (const file of ['docs/readme-reference.md', 'docs/guide.md']) {
+    const text = file === 'docs/guide.md' ? guideText() : fs.readFileSync(path.join(ROOT, file), 'utf8');
     assert.ok(text.includes('no harness yet'), file);
     assert.ok(text.includes('--local-remote'), file);
     assert.ok(text.includes(IMPORT), file);
@@ -167,14 +170,15 @@ describe('hb: projects that have part of a harness keep their old output', () =>
     const next = hb('task', 'next', '--project', project);
     assert.equal(next.status, 1);
     assert.equal(next.stdout, '');
-    assert.equal(next.stderr.trimEnd(), 'hb: this project has no backlog component; add it to harness.json and activate');
+    // The fixture holds the old file name, so hb also prints its one notice line (DH-803).
+    assert.equal(next.stderr.trimEnd().split('\n').filter((l) => !l.startsWith('hb: this project still uses ')).join('\n'), 'hb: this project has no backlog component; add it to harness.json and activate');
   });
 
   test('the task script without a manifest or active release keeps its parts and the drift refusal', () => {
     const { project } = setup(0);
     assert.equal(fs.existsSync(path.join(project, 'harness.json')), false);
-    assert.equal(fs.existsSync(path.join(project, '.harness/active.json')), false);
-    assert.equal(fs.existsSync(path.join(project, '.harness/ledger.json')), false);
+    assert.equal(fs.existsSync(statePath(project, 'active.json')), false);
+    assert.equal(fs.existsSync(statePath(project, 'ledger.json')), false);
     const text = briefTextOf(project, '--no-fetch');
     assert.doesNotMatch(text, /no harness yet/);
     assert.match(text, /^release\nunavailable: no active harness in this project$/m);

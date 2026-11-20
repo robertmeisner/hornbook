@@ -56,6 +56,27 @@ test('two tasks at VERIFY are prepared, checked once and landed: origin holds th
   assert.equal(git(p.project, 'worktree', 'list').includes(worktree), false);
 });
 
+// DH-969: a build whose first verify ran the afterFix tier owes the whole suite to the lane. The lane reads no build evidence: with no
+// proof of its own on the lane head it runs the release's full checks, once, and an afterFix or quick command of the release never runs.
+test('a lane head with no proof of its own runs the full tier, never the afterFix tier a build owes the suite after (DH-969)', () => {
+  const p = fixture();
+  const shared = path.join(p.project, '.harness/releases/test/archon/harness/.shared');
+  const full = JSON.parse(fs.readFileSync(path.join(shared, 'checks.json'), 'utf8'));
+  const marker = path.join(p.root, 'smaller-tier.count');
+  const smaller = `"${process.execPath.replaceAll('\\', '/')}" -e "require('fs').appendFileSync('${marker.replaceAll('\\', '/')}', 'x')"`;
+  fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ quick: { test: smaller }, full, afterFix: { test: smaller }, singleTest: ['node', '{test}'] }));
+  const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
+  assert.equal(prep.ok, true, prep.lines.join('\n'));
+  const checked = laneCheck(p.project);
+  assert.equal(checked.ok, true, checked.lines.join('\n'));
+  assert.deepEqual(checked.checks.map((c) => [c.name, c.command, c.exitCode, c.candidate]), [['test', full.test, 0, prep.head]]);
+  assert.equal(checksRun(p), 1);
+  assert.equal(fs.existsSync(marker), false, 'a smaller tier ran on the lane head');
+  // Only the lane's own passing result for this head is proof: it is kept, and nothing else is run again.
+  assert.equal(laneCheck(p.project).reused, true);
+  assert.deepEqual([checksRun(p), fs.existsSync(marker)], [1, false]);
+});
+
 test('different words of one long line are merged word by word; the batch lands only once the reviewer has recorded a recheck of that merge', () => {
   const p = fixture({ file: 'guide.md' });
   const before = originMain(p);
@@ -119,7 +140,12 @@ test('failed checks name the failing test and the task whose file it names; hb l
   assert.deepEqual([failed.ok, failed.suspects], [false, ['DH-2']]);
   assert.match(failed.lines.join('\n'), /not ok 1 - src\/dh-2\/DH-2\.txt[\s\S]*next: hb lane split DH-2 /);
   assert.match(laneStatus(p.project).next, /^hb lane split/);
+  for (const advice of [failed.lines.join('\n'), laneStatus(p.project).next]) {
+    assert.match(advice, /named tasks.*excluded.*later lane/);
+    assert.match(advice, /first half.*rounded up/);
+  }
   assert.match(message(() => laneSplit(p.project, ['DH-3'])), /DH-3 is not on the lane/);
+  assert.match(message(() => laneSplit(p.project, ['DH-1', 'DH-2'])), /leaves no task/);
   const split = laneSplit(p.project, ['DH-2']);
   assert.deepEqual([split.steps.map((s) => s.task), split.left, laneStatus(p.project).checks], [['DH-1'], ['DH-2'], 'not run on this head']);
   assert.match(split.lines.join('\n'), /hb lane prep DH-2 once this one has landed/);
@@ -127,9 +153,90 @@ test('failed checks name the failing test and the task whose file it names; hb l
   // With no task named, the first half stays.
   laneDrop(p.project);
   lanePrep(p.project, ['DH-2', 'DH-1']);
-  assert.deepEqual(laneSplit(p.project, []).steps.map((s) => s.task), ['DH-2']);
+  process.env.FAKE_CHECK_FAIL = 'unrelated-output.txt';
+  let unnamedFailure;
+  try { unnamedFailure = laneCheck(p.project); } finally { delete process.env.FAKE_CHECK_FAIL; }
+  assert.deepEqual(unnamedFailure.suspects, []);
+  assert.match(unnamedFailure.lines.join('\n'), /next: hb lane split \(keeps the first half, rounded up/);
+  const unnamed = laneSplit(p.project, []);
+  assert.deepEqual([unnamed.steps.map((s) => s.task), unnamed.left], [['DH-2'], ['DH-1']]);
   laneDrop(p.project);
   untouched(p, before);
+});
+
+
+test('failed single-task lane advice offers valid recovery without suggesting either impossible split', () => {
+  const p = fixture();
+  const before = originMain(p);
+  const prep = lanePrep(p.project, ['DH-1']);
+  process.env.FAKE_CHECK_FAIL = 'src/dh-1/DH-1.txt';
+  let failed;
+  try { failed = laneCheck(p.project); } finally { delete process.env.FAKE_CHECK_FAIL; }
+  assert.equal(failed.ok, false);
+  const status = laneStatus(p.project);
+  assert.deepEqual(status.steps, prep.steps, 'failed advice does not run a split or change selection');
+  for (const advice of [failed.lines.join('\n'), status.next]) {
+    assert.match(advice, /one-task lane cannot be split/);
+    assert.match(advice, /fix the cause and run hb lane check again/);
+    assert.match(advice, /hb lane drop.*hb lane prep DH-1/);
+    assert.doesNotMatch(advice, /hb lane split/);
+  }
+  assert.match(message(() => laneSplit(p.project, [])), /leaves every task/);
+  assert.match(message(() => laneSplit(p.project, ['DH-1'])), /leaves no task/);
+  assert.equal(laneDrop(p.project).ok, true);
+  assert.deepEqual(lanePrep(p.project, ['DH-1']).steps.map((s) => s.task), ['DH-1']);
+  // The shared fixture normally requires both task files; its existing first-task mode checks this singleton.
+  process.env.FAKE_CHECK_PASS = 'first';
+  try { assert.equal(laneCheck(p.project).ok, true, 'the advised drop/rebuild route remains usable'); }
+  finally { delete process.env.FAKE_CHECK_PASS; }
+  laneDrop(p.project);
+  untouched(p, before);
+});
+
+test('hb lane split keeps the merge commits before the first task left out, and a recheck recorded for one still counts', () => {
+  const p = fixture({ file: 'guide.md', third: true });
+  const first = lanePrep(p.project, ['DH-1', 'DH-2', 'DH-3']).steps;
+  // DH-2's merge is a word-by-word one: its recheck is on the ledger before the split.
+  task(p.project, ['record', 'DH-2', 'recheck', '--file', writeJsonFile(tmp(), 'r.json', { subject: 'code', head: first[1].merge, findings: [] })], { as: 'claude:reviewer' });
+  // #1, #3: without DH-3 the first two merges are the same commits and the ledger asks for no recheck; without DH-2 only DH-1's is kept.
+  const kept = laneSplit(p.project, ['DH-3']);
+  assert.deepEqual(kept.steps, first.slice(0, 2));
+  assert.match(kept.lines.join('\n'), /DH-2: conflict merged word by word: guide\.md; merge [0-9a-f]{12} kept from the earlier lane/);
+  const range = task(p.project, ['integration-check', 'DH-2', '--base', kept.steps[1].base, '--head', kept.steps[1].merge, '--json']);
+  assert.deepEqual([range.ok, range.problems], [true, []]);
+  assert.deepEqual(laneStatus(p.project).steps, first.slice(0, 2));
+  const later = laneSplit(p.project, ['DH-2']);
+  assert.deepEqual(later.steps, first.slice(0, 1));
+  lanePrep(p.project, ['DH-3']);
+  laneDrop(p.project);
+  // #1: a task after the one left out is merged again.
+  lanePrep(p.project, ['DH-1', 'DH-2', 'DH-3']);
+  const three = laneStatus(p.project).steps;
+  const rebuilt = laneSplit(p.project, ['DH-2']).steps;
+  assert.deepEqual(rebuilt.map((s) => s.task), ['DH-1', 'DH-3']);
+  assert.equal(rebuilt[0].merge, three[0].merge);
+  assert.notEqual(rebuilt[1].merge, three[2].merge);
+  assert.equal(git(p.project, 'rev-list', '--parents', '-n', '1', rebuilt[1].merge), `${rebuilt[1].merge} ${rebuilt[0].merge} ${three[2].reviewedHead}`);
+});
+
+test('hb lane split merges a task anew when its earlier merge no longer has the lane head as first parent; with no task named the first half is kept', () => {
+  const p = fixture({ third: true });
+  const first = lanePrep(p.project, ['DH-1', 'DH-2', 'DH-3']).steps;
+  // #4: no task named, the first half (two of three) keeps its merges.
+  const half = laneSplit(p.project, []);
+  assert.deepEqual([half.steps, half.left], [first.slice(0, 2), ['DH-3']]);
+  laneDrop(p.project);
+  // #2: origin's branch moved before the split, so the lane starts elsewhere and DH-1's earlier merge is not reused.
+  const before = lanePrep(p.project, ['DH-1', 'DH-2']).steps;
+  fs.writeFileSync(path.join(p.project, 'moved.txt'), 'moved\n');
+  git(p.project, 'add', 'moved.txt');
+  git(p.project, 'commit', '-qm', 'main moves');
+  git(p.project, 'push', '-q', 'origin', 'main');
+  assert.deepEqual(laneStatus(p.project).steps, before);
+  const after = laneSplit(p.project, ['DH-2']);
+  assert.deepEqual(after.steps.map((s) => s.task), ['DH-1']);
+  assert.equal(after.steps[0].base, originMain(p));
+  assert.notEqual(after.steps[0].merge, before[0].merge);
 });
 
 test('a land whose process died between the push and its record continues from origin; a land after the recording only cleans up', () => {
@@ -505,4 +612,50 @@ test('hb lane through the CLI: prep, check and land of one task run from the rel
   assert.deepEqual(receipts(p, 'DH-1', 'verify').map((v) => [v.integrated, v.batch]), [[originMain(p), ['DH-1']]]);
   assert.match(hb(p, ['lane', 'status']).stdout, /^no lane/);
   assert.equal(hb(p, ['lane', 'land', '--as', COORD, '--recheck-as', 'claude:x']).status, 2);
+});
+
+
+test('DH-869 lane setup evidence controls checks, reuse and landing', () => {
+  const p = fixture(), before = originMain(p);
+  const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
+  const shared = path.join(p.project, '.harness/releases/test/archon/harness/.shared');
+  const marker = path.join(p.root, 'setup-count');
+  const setup = [process.execPath, '-e', `require('fs').appendFileSync(${JSON.stringify(marker)},'s');console.log("setup output")`];
+  fs.writeFileSync(path.join(shared, 'check-setup.json'), JSON.stringify(setup));
+  const first = laneCheck(p.project);
+  assert.equal(first.ok, true, first.lines.join('\n'));
+  assert.equal(fs.readFileSync(marker, 'utf8'), 's');
+  assert.equal(first.checks[0].setup.exitCode, 0);
+  const log = path.join(p.project, first.checks[0].setup.output);
+  assert.match(fs.readFileSync(log, 'utf8'), /setup output/);
+  assert.equal(laneCheck(p.project).reused, true);
+  assert.equal(fs.readFileSync(marker, 'utf8'), 's'); assert.equal(checksRun(p), 1);
+  fs.appendFileSync(log, 'corrupt');
+  assert.match(message(() => laneLand(p.project, { actor: COORD })), /retained log/);
+  assert.equal(originMain(p), before);
+  assert.equal(laneCheck(p.project).ok, true);
+  assert.equal(fs.readFileSync(marker, 'utf8'), 'ss'); assert.equal(checksRun(p), 2);
+  fs.writeFileSync(path.join(shared, 'check-setup.json'), JSON.stringify([...setup, 'changed']));
+  assert.equal(laneCheck(p.project).ok, true);
+  assert.equal(fs.readFileSync(marker, 'utf8'), 'sss'); assert.equal(checksRun(p), 3);
+  assert.equal(laneLand(p.project, { actor: COORD }).integrated, prep.head);
+  assert.deepEqual(receipts(p, 'DH-1', 'verify')[0].checks[0].setup.command, [...setup, 'changed']);
+});
+
+test('DH-869 lane setup failure and timeout retain output and prevent checks and landing', () => {
+  for (const [tag, code, timedOut] of [['failed', 'console.error("setup failed");process.exit(7)', false], ['timeout', 'setInterval(()=>{},1000)', true]]) {
+    const p = fixture(), before = originMain(p);
+    lanePrep(p.project, ['DH-1', 'DH-2']);
+    const shared = path.join(p.project, '.harness/releases/test/archon/harness/.shared');
+    fs.writeFileSync(path.join(shared, 'check-limit.json'), JSON.stringify({ seconds: timedOut ? 0.2 : 120 }));
+    fs.writeFileSync(path.join(shared, 'check-setup.json'), JSON.stringify([process.execPath, '-e', code]));
+    const result = laneCheck(p.project);
+    assert.equal(result.ok, false, tag);
+    assert.equal(checksRun(p), 0);
+    const lane = JSON.parse(fs.readFileSync(path.join(p.project, '.harness/integration/lane/current.json')));
+    assert.equal(lane.result.setup.timedOut, timedOut);
+    assert.ok(fs.existsSync(path.join(p.project, lane.result.setup.output)));
+    assert.match(message(() => laneLand(p.project, { actor: COORD })), /checks did not pass/);
+    untouched(p, before);
+  }
 });

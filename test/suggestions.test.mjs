@@ -11,6 +11,7 @@ import { SUGGESTION_KINDS, collectSuggestions, fileSuggestions, lessonText, pars
 import { readJson, writeJson } from '../src/util.mjs';
 import { setup, task, taskPath } from './backlog-helpers.mjs';
 import { FIXTURE_SKILLS, skillsComponent } from './skill-fixtures.mjs';
+import { guideText } from './guide-text.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
@@ -90,8 +91,8 @@ test('the built harness-selftest is unchanged, and the policy carries the sugges
 });
 
 test('the three documents describe the file, its limits, the summary and where an idea goes', () => {
-  for (const file of ['docs/workflows.md', 'docs/guide.md', 'README.md']) {
-    const text = fs.readFileSync(path.join(repoRoot, file), 'utf8');
+  for (const file of ['docs/workflows.md', 'docs/guide.md', 'docs/readme-reference.md']) {
+    const text = file === 'docs/guide.md' ? guideText() : fs.readFileSync(path.join(repoRoot, file), 'utf8');
     for (const phrase of ['suggestions/<node-id>.json', 'at most 3', '600 characters', 'harness', 'process', 'project', 'task',
       'improvement', 'suggestions: <line>', 'suggestions: failed:']) assert.ok(text.includes(phrase), `${file}: ${phrase}`);
   }

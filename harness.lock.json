@@ -1,7 +1,7 @@
 {
   "lockVersion": 1,
   "name": "hornbook",
-  "fingerprint": "13b956514585effc04330896941b9cee1f81403e89cbc711eeab31a993189bdf",
+  "fingerprint": "a78a6265fc72143fc61ed7d83a77f2b189515e868659af7a46d3b87be2bed013",
   "components": {
     "archon": {
       "kind": "tool",
@@ -34,23 +34,23 @@
       "source": {
         "type": "github-release",
         "repo": "rtk-ai/rtk",
-        "constraint": "1.1.0"
+        "constraint": "1.2.0"
       },
-      "version": "1.1.0",
-      "tag": "v1.1.0",
-      "commit": "753a3b0e939f2e4490fc24e3a1984010f40a103c",
+      "version": "1.2.0",
+      "tag": "v1.2.0",
+      "commit": "e288a18c04452fd26192f59132e5324a8bb6924d",
       "assets": {
         "win32-x64": {
           "name": "rtk-oss-x86_64-pc-windows-msvc.zip",
-          "sha256": "9b076379be9d86011ca3f3a0264d0be4851da5535453a47f67fa46b4e893fbb2"
+          "sha256": "d105aaaa55822252f04ac28989e9069c1ea61755ca561940d887cb0b89c785fc"
         },
         "linux-x64": {
           "name": "rtk-oss-x86_64-unknown-linux-musl.tar.gz",
-          "sha256": "4dec94a64035e08189ae82fd5408fe4ae9ae27a665fc07e3e3ec3c4c2d8e8a3e"
+          "sha256": "a28407dc13038bdc9c2a1f5a047b0c636e0c1d495b15523576e2adb992a06a17"
         },
         "darwin-arm64": {
           "name": "rtk-oss-aarch64-apple-darwin.tar.gz",
-          "sha256": "1623590dd8d65374f61589c599c764c08ba9ce993ebe6b601312a89a3c874558"
+          "sha256": "1959bd6d89a729ccdee176b7141490bbe750820f032c74f29a752576f2495254"
         }
       },
       "license": "Apache-2.0"
@@ -105,34 +105,6 @@
       "treeSha256": "967b4dd68830f8e0718ed260f55dfe99b6d4a001d6839a56dfdbdd8626f9f498",
       "license": "Apache-2.0"
     },
-    "ds": {
-      "kind": "skills",
-      "source": {
-        "type": "git",
-        "repo": "aicodeking/deepseek-stack",
-        "path": "skills",
-        "commit": "d4f1ebe72e8314c3a0c6135bb82f623c650f7218"
-      },
-      "include": [
-        "ds-principles",
-        "ds-blueprint",
-        "ds-blast-radius",
-        "ds-explain",
-        "ds-plan-loop",
-        "ds-verify-loop",
-        "ds-tdd",
-        "ds-unstick",
-        "ds-sharpen",
-        "ds-ledger",
-        "ds-lessons",
-        "ds-unslop"
-      ],
-      "version": "d4f1ebe72e83",
-      "tag": null,
-      "commit": "d4f1ebe72e8314c3a0c6135bb82f623c650f7218",
-      "treeSha256": "918a734d66ed586dfe5e775ac96b302bbbf1535e48c45dfb0a0fb1dd806c18e3",
-      "license": "MIT"
-    },
     "shunt": {
       "kind": "plugin",
       "source": {
@@ -154,9 +126,9 @@
         "type": "local",
         "path": "../../components/core"
       },
-      "version": "local-8bd027758cd7",
+      "version": "local-a5f722e93494",
       "snapshot": "content",
-      "treeSha256": "8bd027758cd790805401c2ec00e6d80031c0cacdf26cbe96c3dd674e6dceef51",
+      "treeSha256": "a5f722e9349425d2e6e4dc54ba7d1687443ee1a25e1e7401f397d87a2f847585",
       "license": "project"
     },
     "read-guard": {
@@ -187,9 +159,9 @@
         "type": "local",
         "path": "../../components/policy"
       },
-      "version": "local-70ef92123f39",
+      "version": "local-00027d1120c7",
       "snapshot": "content",
-      "treeSha256": "70ef92123f397eb64df423e9e01b308d4d4206db045a8dfb845048bec0dbb07f",
+      "treeSha256": "00027d1120c73033ce078896d45fc842e0b726971eddc37327d945b3ddf2c104",
       "license": "project"
     },
     "backlog": {
@@ -198,9 +170,9 @@
         "type": "local",
         "path": "../../components/backlog"
       },
-      "version": "local-2dcd26af6133",
+      "version": "local-6fa9feb0cdaa",
       "snapshot": "content",
-      "treeSha256": "2dcd26af61338418458f073f924c6a878f56ac4ef59c7db93a7882e9e1fcd9e3",
+      "treeSha256": "6fa9feb0cdaaaa3349095d34664d9acaf6d5794ea674667aabfbc17b5acd6cb7",
       "license": "project"
     },
     "delivery": {
@@ -209,9 +181,9 @@
         "type": "local",
         "path": "../../components/delivery"
       },
-      "version": "local-aa29af64ced1",
+      "version": "local-33b7815c3097",
       "snapshot": "content",
-      "treeSha256": "aa29af64ced13456fcb94dcf2f66b63e5aacbc7db8c045584920c7a617a4fcc9",
+      "treeSha256": "33b7815c309714d0aaab5354d35d0d70a6614e7211663f1eff3191d6638aa46d",
       "license": "project"
     },
     "workflows": {
@@ -220,9 +192,20 @@
         "type": "local",
         "path": "../../components/workflows"
       },
-      "version": "local-c296272750f8",
+      "version": "local-88d082fb028a",
       "snapshot": "content",
-      "treeSha256": "c296272750f84cf4745994c9762f9bcbb3f23e958a9d149a7201cfb40f72be02",
+      "treeSha256": "88d082fb028aa6cc6be76e0f9da01b1d7259b09475d945863569a6134877cfff",
+      "license": "project"
+    },
+    "authoring": {
+      "kind": "skills",
+      "source": {
+        "type": "local",
+        "path": "../../components/authoring"
+      },
+      "version": "local-676e3b70444c",
+      "snapshot": "content",
+      "treeSha256": "676e3b70444cd538cd78c38b6ddd159f01285de1e7bea10fe5b5ebfa86675f37",
       "license": "project"
     }
   }

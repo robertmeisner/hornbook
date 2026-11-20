@@ -5,8 +5,10 @@ import path from 'node:path';
 import test from 'node:test';
 import { preflightReport, workflowSteps } from '../src/archon.mjs';
 import { buildRelease, builderIdentity, estimateFromCosts } from '../src/build.mjs';
+import { LIMITS_FILE } from '../src/limits.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { fixtures, git } from './backlog-helpers.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const REPO = path.resolve(import.meta.dirname, '..');
@@ -45,6 +47,54 @@ nodes:
     model: deepseek-flash
     prompt: think
 `;
+// DH-786/DH-949: a capped Claude step, an uncapped Claude loop, Codex rounds and a Pi step; and a workflow whose AI steps are all capped.
+const SPEND_GAP = `name: demo
+nodes:
+  - id: plan
+    provider: claude
+    model: claude-sonnet-5-5
+    maxBudgetUsd: 10
+    prompt: plan it
+  - id: implement
+    provider: claude
+    model: claude-sonnet-5-5
+    loop:
+      prompt: build it
+      until: DONE
+      max_iterations: 3
+  - id: review
+    provider: codex
+    model: gpt-5-codex
+    prompt: review it
+  - id: review-r2
+    provider: codex
+    model: gpt-5-codex
+    prompt: review it again
+  - id: polish
+    provider: pi
+    model: openai/gpt-5
+    prompt: polish it
+`;
+const PI_ONLY = `name: demo
+nodes:
+  - id: write
+    provider: pi
+    model: openai/gpt-5
+    prompt: write it
+`;
+const ALL_CAPPED = `name: demo
+nodes:
+  - id: plan
+    provider: claude
+    model: claude-sonnet-5-5
+    maxBudgetUsd: 10
+    prompt: plan it
+  - id: review
+    provider: claude
+    model: claude-sonnet-5-5
+    maxBudgetUsd: 10
+    prompt: review it
+`;
 const NO_AI = `name: demo
 nodes:
   - id: gather
@@ -58,7 +108,7 @@ const ESTIMATE = {
 };
 const TASK_STUB = "console.log(JSON.stringify({ size: { class: 'S' } }));\n";
 
-function world({ yaml = MAPPED, estimate = ESTIMATE, tools = {}, agents = ['codex'], taskStub = false } = {}) {
+function world({ yaml = MAPPED, estimate = ESTIMATE, tools = {}, agents = ['codex'], taskStub = false, limits } = {}) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'preflight-'));
   const project = path.join(root, 'project');
   const home = path.join(root, 'home');
@@ -66,6 +116,7 @@ function world({ yaml = MAPPED, estimate = ESTIMATE, tools = {}, agents = ['code
   writeJson(path.join(project, `.harness/releases/${RELEASE}/release.json`), release);
   // Built by this hb, as hb apply records it, so hb's release check stays silent.
   writeJson(path.join(project, '.harness/active.json'), { release: RELEASE, builder: builderIdentity() });
+  if (limits) writeJson(path.join(project, `.harness/releases/${RELEASE}`, LIMITS_FILE), limits);
   writeFile(path.join(project, '.archon/workflows/harness/demo/demo.yaml'), yaml);
   if (taskStub) writeFile(path.join(project, '.harness/bin/task.mjs'), TASK_STUB);
   return { root, project, home, release };
@@ -78,11 +129,11 @@ const cli = (w, args, env = {}) => spawnSync(process.execPath, [CLI, 'run', ...a
 
 test('workflowSteps reads a mapped release per node and falls back to the unmapped top level', () => {
   assert.deepEqual(workflowSteps(world({ yaml: MAPPED }).project, 'demo'), [
-    { node: 'plan', provider: 'claude', model: 'claude-sonnet-5-5' },
-    { node: 'write', provider: 'codex', model: 'gpt-5-codex' },
-    { node: 'check', provider: 'claude', model: 'deepseek-flash' },
+    { node: 'plan', provider: 'claude', model: 'claude-sonnet-5-5', loop: false, capped: false },
+    { node: 'write', provider: 'codex', model: 'gpt-5-codex', loop: false, capped: false },
+    { node: 'check', provider: 'claude', model: 'deepseek-flash', loop: false, capped: false },
   ]);
-  assert.deepEqual(workflowSteps(world({ yaml: UNMAPPED }).project, 'demo'), [{ node: 'only', provider: 'codex', model: 'gpt-5-codex' }]);
+  assert.deepEqual(workflowSteps(world({ yaml: UNMAPPED }).project, 'demo'), [{ node: 'only', provider: 'codex', model: 'gpt-5-codex', loop: false, capped: false }]);
 });
 
 test('AC 9: a mapped release names every AI step provider and the sign-in or key it needs, and reports when one is absent', () => {
@@ -147,6 +198,27 @@ test('AC 10: a DeepSeek release prints no USD figure, and a release without evid
   assert.ok(preflightReport(old.project, 'demo', {}).lines.includes('estimate: no estimate is available for this release; original evidence is unavailable'));
   const empty = world({ yaml: NO_AI, estimate: { label: 'estimate', source: 'docs/costs.md', workflows: {}, classes: {} } });
   assert.ok(preflightReport(empty.project, 'demo', {}).lines.includes('estimate: no estimate is available for workflow demo'));
+});
+
+test('DH-786: a preflight names every AI step with no dollar cap inside it, once, with the limits that bind only after it', () => {
+  const w = world({ yaml: SPEND_GAP, limits: { runUsd: 12.5, runTokens: 1000000 } });
+  const spend = preflightReport(w.project, 'demo', { env: {}, auth: () => ({}) }).lines.filter((line) => line.startsWith('spend:'));
+  assert.deepEqual(spend, ["spend: no dollar cap inside step implement (loop on claude), review (codex), polish (pi); hb reads a step's spend only when it ends, so one such step can take a run past its limits of $12.50 and 1000000 tokens by its whole cost (USD limits count provider-reported cost; Codex reports tokens only; Pi reports cost from its price list, or $0 without prices); worst case: no ceiling"]);
+  const unmarked = world({ yaml: SPEND_GAP });
+  assert.match(preflightReport(unmarked.project, 'demo', { env: {}, auth: () => ({}) }).lines.find((line) => line.startsWith('spend:')), /limits of \$30\.00 and 400000000 tokens by/, 'a release without a limits file shows the defaults');
+});
+
+test('DH-949: a Pi-only preflight names its uncapped step and configured limits', () => {
+  const w = world({ yaml: PI_ONLY, limits: { runUsd: 12.5, runTokens: 1000000 } });
+  const spend = preflightReport(w.project, 'demo', { env: {}, auth: () => ({}) }).lines.filter((line) => line.startsWith('spend:'));
+  assert.deepEqual(spend, ["spend: no dollar cap inside step write (pi); hb reads a step's spend only when it ends, so one such step can take a run past its limits of $12.50 and 1000000 tokens by its whole cost (USD limits count provider-reported cost; Codex reports tokens only; Pi reports cost from its price list, or $0 without prices); worst case: no ceiling"]);
+});
+
+test('DH-786: no spend line when every AI step is a capped Claude step, or the only AI step is on DeepSeek', () => {
+  for (const yaml of [ALL_CAPPED, DEEPSEEK, NO_AI]) {
+    const w = world({ yaml });
+    assert.deepEqual(preflightReport(w.project, 'demo', { env: { DEEPSEEK_API_KEY: 'key' }, auth: () => ({ claude: true }) }).lines.filter((line) => line.startsWith('spend:')), []);
+  }
 });
 
 test('estimateFromCosts means completed runs and classes, and gives no USD mean when a sampled run has none', () => {
@@ -271,4 +343,58 @@ test('preflight reports the subject restriction and integration admission', () =
   const integration = preflightReport(w.project, 'harness-integrate', { env: {} });
   assert.equal(integration.ok, false);
   assert.ok(integration.lines.some((line) => line.includes('needs --task')));
+});
+
+
+test('recheck CLI preflight validates subjects and code heads without launching or recording a run', () => {
+  const fx = fixtures.claimed();
+  const w = { ...fx, home: path.join(fx.root, 'home') };
+  const rel = path.join(w.project, '.harness/releases', RELEASE);
+  const exe = path.basename(process.execPath);
+  const archon = { version: '9.9.9', bin: { [plat]: exe } };
+  writeJson(path.join(rel, 'release.json'), { id: RELEASE, agents: [], skills: {}, components: {}, tools: { archon } });
+  const installed = path.join(w.home, '.dev-harness/tools/archon/9.9.9', exe);
+  fs.mkdirSync(path.dirname(installed), { recursive: true });
+  fs.copyFileSync(process.execPath, installed);
+  const shim = path.join(w.root, 'probe.cjs');
+  const marker = path.join(w.root, 'archon-started');
+  const log = path.join(w.root, 'fetch.log');
+  writeFile(shim, PROBE);
+  const nodeOptions = [process.env.NODE_OPTIONS, '--require "' + shim.replaceAll('\\', '/') + '"'].filter(Boolean).join(' ');
+  writeJson(path.join(w.project, '.harness/active.json'), { release: RELEASE, builder: builderIdentity() });
+  for (const workflow of ['harness-recheck', 'harness-adjudicate', 'demo']) {
+    writeFile(path.join(w.project, '.archon/workflows/harness', workflow, workflow + '.yaml'), workflow === 'harness-recheck' ? DEEPSEEK : NO_AI);
+  }
+  git(w.project, 'fetch', '-q', 'origin', '+refs/heads/hb/*:refs/remotes/origin/hb/*');
+  const head = git(w.project, 'rev-parse', 'HEAD');
+  const invoke = (...args) => cli(w, [...args, '--preflight'], { HB_ACTOR: '', HB_FETCH_WINDOW: '0', DEEPSEEK_API_KEY: 'fixture-key', NODE_OPTIONS: nodeOptions, HB_ARCHON_MARKER: marker, HB_FETCH_LOG: log });
+  for (const args of [
+    ['harness-recheck', '--task', 'DH-1', '--subject', 'task'],
+    ['harness-recheck', '--task', 'DH-1', '--subject', 'code'],
+    ['harness-recheck', '--task', 'DH-1', '--subject', 'code', '--head', head],
+  ]) {
+    const result = invoke(...args);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /launch checks:/);
+  }
+  for (const [args, expected] of [
+    [['harness-recheck', '--subject', 'task'], /needs --task/],
+    [['harness-recheck', '--task', 'DH-1'], /needs --subject task or code/],
+    [['harness-recheck', '--task', 'DH-1', '--subject', 'wrong'], /needs --subject task or code/],
+    [['harness-recheck', '--task', 'DH-1', '--subject', 'task', '--head', head], /--head is only for --subject code/],
+    [['harness-recheck', '--task', 'DH-1', '--subject', 'code', '--head', 'bad'], /--head must be a full commit id/],
+    [['harness-recheck', '--task', 'DH-1', '--subject', 'code', '--head', '0'.repeat(40)], /is not a commit/],
+    [['demo', '--subject', 'code'], /--subject is only for/],
+    [['demo', '--head', head], /--head is only for/],
+    [['harness-adjudicate', '--task', 'DH-1', '--head', head], /--head is only for/],
+  ]) {
+    const result = invoke(...args);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stdout, expected);
+  }
+  const adjudication = invoke('harness-adjudicate', '--task', 'DH-1', '--subject', 'task');
+  assert.equal(adjudication.status, 0, adjudication.stdout + adjudication.stderr);
+  assert.equal(fs.existsSync(marker), false, 'no Archon process or provider started');
+  assert.equal(fs.existsSync(log), false, 'no network fetch');
+  assert.equal(fs.existsSync(path.join(w.project, '.harness/runs.jsonl')), false);
 });

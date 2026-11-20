@@ -12,15 +12,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
+import { armStallDump } from './stall-dump.mjs';
 import { runWorkflow, staleRuns, unconfirmedCleanup } from '../src/archon.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
 import { endRecordedPid } from './started-pid.mjs';
 import { ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
-import { standInSource } from './archon-stand-in.mjs';
+import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
 import { git, makeReady, setup, task } from './backlog-helpers.mjs';
+
+// DH-906: a case still running after 120 s leaves a dump of what the test holds open (docs/testing.md, "Stalled supervisor tests").
+armStallDump(import.meta.url, { folders: [TEST_TMP] });
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const UUID = 'abcdef01-2345-4789-abcd-ef0123456789';
@@ -66,7 +70,7 @@ Object.assign(process.env, env);
 after(() => { for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
 
 const flag = (...names) => { for (const n of names) fs.writeFileSync(path.join(STATE, n), ''); };
-const state = (runs) => fs.writeFileSync(path.join(STATE, 'state.json'), JSON.stringify({ runs }));
+const state = (runs) => publishStandInState(fs, STATE, { runs });
 const calls = (sub) => {
   const f = path.join(STATE, 'argv.jsonl');
   const all = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
@@ -118,17 +122,20 @@ const deadPid = () => DEAD_PID;
 // Waits until a pid has ended; Windows reports a killed process as gone only once it has ended, Linux a zombie until it is reaped.
 const gone = (pid) => within(new Promise((resolve) => { const check = () => (alive(pid) ? setTimeout(check, 50) : resolve()); check(); }), `process ${pid} to end`);
 const owner = (pid, host = os.hostname()) => ({ execution_owner: { host, pid } });
+// The sentence every message that gives the abandon command carries (DH-934).
+const EFFECT = 'Archon 0.14.0 workflow abandon removes the run\'s worktree with any uncommitted files and keeps its branch.';
 const message = (status) => `hb: run ${UUID} cancelled after SIGINT; Archon reports it ${status}; nothing recorded; ${unconfirmedCleanup()}`;
 
 // Starts runWorkflow with its own signal emitter and records every stderr line with whether `workflow run` had been called.
-function start(t, queryTimeout = 30000) {
+// `extra` adds options to the call (the naming bound).
+function start(t, queryTimeout = 30000, extra = {}) {
   const signals = new EventEmitter();
   const errors = [];
   const logs = [];
   const said = new EventEmitter();
   t.mock.method(console, 'error', (m) => { errors.push({ m: String(m), afterRun: calls('run').length > 0 }); said.emit('new'); });
   t.mock.method(console, 'log', (m) => { logs.push(String(m)); said.emit('new'); });
-  const run = runWorkflow(p, 'harness-selftest', 'x', { noWorktree: true, signals, queryTimeout });
+  const run = runWorkflow(p, 'harness-selftest', 'x', { noWorktree: true, signals, queryTimeout, ...extra });
   let settled = false, result;
   const runEvents = new EventEmitter();
   const outcome = run.then((value) => ({ value }), (error) => ({ error })).then((r) => {
@@ -176,8 +183,7 @@ function start(t, queryTimeout = 30000) {
 }
 
 beforeEach(() => {
-  fs.rmSync(STATE, { recursive: true, force: true });
-  fs.mkdirSync(STATE);
+  resetStandInDirectory(fs, STATE);
   fs.rmSync(path.join(p, '.harness/runs.jsonl'), { force: true });
   state([]);
 });
@@ -235,9 +241,30 @@ describe('a signal while the Archon run is alive', () => {
     const { pid } = await s.peer('run');
     s.signals.emit('SIGINT');
     r = await s.done();
-    assert.equal(r.message, `hb: run ${UUID} is still running after SIGINT; release it with: "${bin}" workflow abandon ${UUID}; ${unconfirmedCleanup()}`);
+    assert.equal(r.message, `hb: run ${UUID} is still running after SIGINT; release it with: "${bin}" workflow abandon ${UUID}; ${unconfirmedCleanup()}. ${EFFECT}`);
     assert.equal(r.exitCode, 130);
     assert.ok(!alive(pid), 'hb stops its Archon process itself');
+  });
+
+  // DH-934: a build run still active after the cancel, with a file left in its worktree, is not abandoned; the stop result names it.
+  test('a harness-task run left with uncommitted files is not abandoned, and the stop result names the files and the folder', async (t) => {
+    const dir = fs.mkdtempSync(path.join(root, 'dirty-'));
+    spawnSync('git', ['init', '-q', dir], { windowsHide: true });
+    fs.writeFileSync(path.join(dir, 'leftover.txt'), 'x\n');
+    flag('cancel.keep');
+    const s = start(t);
+    await s.peer('run');
+    await s.line(/started/);
+    const runs = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8')).runs;
+    Object.assign(runs[0], { workflow_name: 'harness-task', working_path: dir, user_message: 'build it' });
+    state(runs);
+    s.signals.emit('SIGINT');
+    const r = await s.done();
+    assert.equal(r.status, 'running');
+    assert.ok(r.message.startsWith(`hb: run ${UUID} is still running after SIGINT; release it with: "${bin}" workflow abandon ${UUID}; process cleanup `), r.message);
+    assert.ok(r.message.endsWith(`. The run's message names no task, so hb could not tell which files its claim covers and saved nothing. Uncommitted in the run's worktree ${dir} (1 file): leftover.txt. hb does not save these: copy them out of that worktree, do not commit them by hand, before you run the command, because workflow abandon deletes them with it. ${EFFECT}`), r.message);
+    assert.equal(calls('abandon').length, 0);
+    assert.equal(fs.readFileSync(path.join(dir, 'leftover.txt'), 'utf8'), 'x\n');
   });
 
   test('a hanging status read leads to no abandon and a check command', async (t) => {
@@ -320,6 +347,131 @@ describe('a signal before Archon names the run', () => {
   }
 });
 
+// DH-938: the bound on the wait for Archon to name a run. The test holds the timer runWorkflow registers and fires it itself,
+// after the event its case needs: the stand-in's hello follows its run registration (or its skipping it), so no short real
+// bound races the stand-in's start-up (docs/testing.md, "Time limits on a busy machine").
+describe('the naming bound', () => {
+  const NAMING_MS = 300000;
+  const bound = () => {
+    const timers = [];
+    const named = [];
+    return { timers, named, options: { namingMs: NAMING_MS, namingTimer: (fn, ms) => { timers.push({ fn, ms }); return {}; }, onNamed: (id) => named.push(id) } };
+  };
+  const registered = (b) => assert.deepEqual(b.timers.map((x) => x.ms), [NAMING_MS], 'one timer with the bound');
+
+  test('ends a launch with no run of its own and says no run was named, not that a signal came', async (t) => {
+    flag('print.none', 'run.unlisted');
+    const b = bound();
+    const s = start(t, 30000, b.options);
+    const { pid } = await s.peer('run');
+    registered(b);
+    b.timers[0].fn();
+    const r = await s.done();
+    assert.ok(r.message.startsWith('hb: no run was named within 300 s'), r.message);
+    assert.equal(r.verdict, 'interrupted');
+    assert.equal(r.run, null);
+    assert.equal(r.exitCode, 143);
+    assert.ok(!alive(pid), 'the Archon process has ended');
+    assert.equal(calls('cancel').length + calls('abandon').length, 0);
+    assert.deepEqual(b.named, []);
+    assert.equal(s.lines(/no run was named within 300 s/).length, 1);
+    assert.equal(s.lines(/received|started/).length, 0);
+  });
+
+  test('names the one run its own process owns and lets the launch go on, once', async (t) => {
+    flag('print.none', 'complete.on.signal');
+    const b = bound();
+    const s = start(t, 30000, b.options);
+    const run = await s.peer('run');
+    registered(b);
+    b.timers[0].fn();
+    assert.deepEqual(b.named, [UUID]);
+    assert.deepEqual(s.lines(/started/).map((e) => e.m), [`hb: run ${UUID} started`]);
+    assert.ok(alive(run.pid), 'the Archon process still runs');
+    assert.equal(calls('cancel').length, 0);
+    run.sock.write('complete\n');
+    const r = await s.done();
+    assert.equal(r.run, UUID);
+    assert.equal(r.status, 'completed');
+    assert.equal(r.signal, undefined);
+    assert.deepEqual(b.named, [UUID], 'its exit names it no second time');
+    assert.equal(s.lines(/started/).length, 1);
+  });
+
+  test('refuses a launch when the pre-launch inventory cannot prove a run is new', async (t) => {
+    flag('runs.limit', 'runs.cap', 'run.completes');
+    state(Array.from({ length: 21 }, (_, i) => ({ id: `old-${i}`, status: 'completed', workflow_name: 'other' })));
+    const s = start(t, 30000, bound().options);
+    await assert.rejects(s.done(), /cannot establish complete Archon run inventory/);
+    assert.equal(calls('run').length, 0);
+  });
+
+  test('does not name or cancel from an incomplete post-launch inventory', async (t) => {
+    flag('print.none', 'runs.limit');
+    const b = bound();
+    const s = start(t, 30000, b.options);
+    await s.peer('run');
+    const current = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8')).runs;
+    current.unshift(...Array.from({ length: 21 }, (_, i) => ({ id: `other-${i}`, status: 'completed', workflow_name: 'other' })));
+    state(current);
+    flag('runs.cap');
+    b.timers[0].fn();
+    assert.deepEqual(b.named, [], 'a truncated listing cannot prove a unique owner');
+    const result = await s.done();
+    assert.equal(result.run, null);
+    assert.equal(result.verdict, 'interrupted');
+    assert.equal(calls('cancel').length, 0);
+  });
+
+  for (const route of ['bound', 'signal']) {
+    test(`finds only the new owned run beyond a truncated listing on ${route}`, async (t) => {
+      flag('print.none', 'complete.on.signal', 'runs.limit');
+      const old = Array.from({ length: 1001 }, (_, i) => ({ id: `old-${i}`, status: 'completed', workflow_name: 'other' }));
+      state(old);
+      const b = bound();
+      const s = start(t, 30000, b.options);
+      const run = await s.peer('run');
+      const current = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8')).runs;
+      // Simulate PID reuse for an old run outside the baseline's first 1000, plus newer concurrent runs.
+      current[0].metadata = owner(run.pid);
+      current.push(...Array.from({ length: 25 }, (_, i) => ({ id: `newer-${i}`, status: 'completed', workflow_name: 'other' })));
+      state(current);
+      registered(b);
+      if (route === 'bound') {
+        b.timers[0].fn();
+        assert.deepEqual(b.named, [UUID]);
+        assert.ok(alive(run.pid));
+        run.sock.write('complete\n');
+        assert.equal((await s.done()).run, UUID);
+      } else {
+        s.signals.emit('SIGINT');
+        assert.equal((await s.done()).run, UUID);
+        assert.deepEqual(calls('cancel'), [['cancel', UUID]]);
+      }
+      assert.ok(calls('runs').some((args) => args.includes('10000')), 'the truncated baseline is expanded');
+    });
+  }
+
+  test('leaves a run the output has named alone; a SIGINT then cancels it as without the bound', async (t) => {
+    const b = bound();
+    const s = start(t, 30000, b.options);
+    const { pid } = await s.peer('run');
+    await s.line(/started/);
+    registered(b);
+    const listed = calls('runs').length;
+    b.timers[0].fn();
+    assert.deepEqual(b.named, [UUID]);
+    assert.ok(alive(pid), 'the Archon process still runs');
+    assert.equal(calls('cancel').length, 0);
+    assert.equal(calls('runs').length, listed, 'no lookup of the run');
+    s.signals.emit('SIGINT');
+    const r = await s.done();
+    assert.deepEqual(r, { run: UUID, status: 'cancelled', verdict: 'cancelled', cleanup: 'unknown', signal: 'SIGINT', exitCode: 130, problems: [], recorded: null, message: message('cancelled') });
+    b.timers[0].fn();
+    assert.equal(calls('cancel').length, 1, 'a bound that fires after the stop does nothing more');
+  });
+});
+
 test('readiness reports the actual early run result without waiting for the timeout', async (t) => {
   flag('run.completes');
   const s = start(t);
@@ -373,7 +525,7 @@ describe('stale runs', () => {
     const s = start(t);
     await s.peer('run');
     const stale = s.lines(/marked running/);
-    assert.deepEqual(stale, [{ m: `hb: run run-a (harness-groom) is marked running but its owner, process ${dead} on this machine, has gone; release it with: "${bin}" workflow abandon run-a`, afterRun: false }]);
+    assert.deepEqual(stale, [{ m: `hb: run run-a (harness-groom) is marked running but its owner, process ${dead} on this machine, has gone; release it with: "${bin}" workflow abandon run-a. ${EFFECT}`, afterRun: false }]);
     s.signals.emit('SIGINT');
     await s.done();
     assert.deepEqual(calls('cancel'), [['cancel', UUID]]);
@@ -416,7 +568,7 @@ test('an already failed backend remains failed when cancellation is requested', 
   await s.peer('run');
   const current = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
   current.runs[0].status = 'failed';
-  fs.writeFileSync(path.join(STATE, 'state.json'), JSON.stringify(current));
+  publishStandInState(fs, STATE, current);
   s.signals.emit('SIGINT');
   const result = await s.done();
   assert.equal(result.status, 'failed');
@@ -481,7 +633,7 @@ test('a normal launch returns while the run continues and cancellation by ID sto
 
 test('cancellation refuses a stale supervisor identity without signalling its reused PID', () => {
   const journal = path.join(p, '.harness/runs.jsonl');
-  fs.writeFileSync(journal, JSON.stringify({ launch: 'old', run: UUID, host: os.hostname(), token: 'a'.repeat(24), log: 'old' }) + '\n');
+  fs.writeFileSync(journal, JSON.stringify({ launch: 'old', run: UUID, host: os.hostname(), token: randomBytes(12).toString('hex'), log: 'old' }) + '\n');
   const cancelled = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--cancel', UUID, '--project', p], { env: process.env, windowsHide: true, timeout: 120000 });
   assert.notEqual(cancelled.status, 0);
   assert.match(String(cancelled.stderr), /cannot confirm supervisor cancellation/);

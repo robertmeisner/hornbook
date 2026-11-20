@@ -11,7 +11,7 @@ import { compareHb, compareVersions, hbId, projectsList, releaseChanges, thisHb,
 import { unknownWhy } from '../src/identity.mjs';
 import { activate } from '../src/project.mjs';
 import { agentSession, clearSession, markOriented, orientation, readsOnly, releaseGate, workflowStep } from '../src/session.mjs';
-import { hashFile, sha256, walk } from '../src/util.mjs';
+import { hashFile, sha256, treeHash, walk } from '../src/util.mjs';
 import { fixtures } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -103,7 +103,7 @@ test('an unoriented session: a read gets the notice, a write refuses; hb start s
 
 test('an unwritable hb home neither crashes hb start nor leaves writes refused: the notice is said instead', () => {
   const home = tmp('home-file');
-  fs.writeFileSync(path.join(home, '.dev-harness'), 'a file where the folder should be');
+  fs.writeFileSync(path.join(home, '.hornbook'), 'a file where the folder should be');
   const env = seam(agentTree(), { HB_HOME: home });
   const s = { pid: 200, start: '777' };
   assert.match(markOriented(s, { project: '/p', hb: 'h', release: 'r', env }).error, /\S/);
@@ -152,6 +152,11 @@ test('a workflow step is exempt only with the value its run sets; the run forms 
   assert.equal(readsOnly('run', ['harness-task'], {}), false);
   assert.equal(readsOnly('task', ['new', 'x']), false);
   assert.equal(readsOnly('pump', []), false);
+  // DH-886: hb uninstall --all lists and reads; --yes, a plain uninstall and --remove-records write.
+  assert.equal(readsOnly('uninstall', [], { all: true }), true);
+  assert.equal(readsOnly('uninstall', [], { all: true, yes: true }), false);
+  assert.equal(readsOnly('uninstall', [], {}), false);
+  assert.equal(readsOnly('uninstall', [], { 'remove-records': true }), false);
 });
 
 // The fixture project with a release record and a ledger of the task script, as hb apply leaves them.
@@ -190,7 +195,7 @@ test('a project behind this hb: a ledger command and hb run refuse in three line
     const lines = res.stderr.trimEnd().split('\n');
     assert.equal(lines.length, 3, res.stderr);
     assert.match(lines[0], /^hb: this project's harness is release fx-1\.0\.0, built by hb 0\.0\.1 \(aaaaaaaaaaaa\); the hb you called is /);
-    assert.match(lines[1], /so new runs, hb lane, hb deliver, hb pump and the other task commands that write refuse until the project is updated, while the reads of hb task and its decisions \(accept, reject, ready, .*, save, new\) still run; nothing was written\. The update: hb upgrade --bump patch \(it says itself when a run in progress holds it\)$/);
+    assert.match(lines[1], /so new runs, hb lane commands other than land, hb deliver, hb pump and the other task commands that write refuse until the project is updated, while the reads of hb task and its decisions \(accept, reject, ready, .*, save, new\) still run; nothing was written\. The update: hb upgrade --bump patch \(it says itself when a run in progress holds it\)$/);
     assert.match(lines[2], /^hb: who: hb checks no role for it; by the shipped rules the project's coordinator \(claude:coord\) runs it\. If that is not you, tell them: ".*"\. Then hb start --as /);
   }
   assert.equal(tipOf(remote), before, 'the ledger is unchanged');
@@ -202,6 +207,8 @@ test('a project behind this hb: a ledger command and hb run refuse in three line
     assert.doesNotMatch(res.stderr, GATES, args.join(' '));
   }
   const doctor = hb('doctor');
+  assert.match(doctor.stdout, /hb refuses new runs, hb lane commands other than land, hb deliver, hb pump/);
+  assert.match(doctor.stdout, /hb lane land can finish a checked lane through the verified active-release host/);
   assert.doesNotMatch(doctor.stderr, GATES);
   assert.match(doctor.stdout, /\n {2}task script: older \(\d+ file\(s\)\)\n/);
   assert.match(doctor.stdout, /\n {2}hb compares everything a release takes from it \(its code, components\/, profiles\/ and the guide, .*\); hb tells a newer hb from an older one by the version in package\.json and, at the same version, by git ancestry/);
@@ -212,10 +219,11 @@ const behindGate = (cmd, args, state = 'behind') => releaseGate({ project: tmp('
 
 test('a project behind this hb: the 16 ledger decisions and the reads pass gate 1 and reach the task script; runs, lane, deliver, pump and the other task commands that write still refuse', () => {
   assert.equal(DECISIONS.length, 16);
+  assert.deepEqual(behindGate('lane', ['land']), { state: 'landing', lines: [] });
   for (const sub of DECISIONS) assert.deepEqual(behindGate('task', [sub, 'DH-1']), { state: 'decision', lines: [] }, sub);
   // Reads of the ledger pass too (the PO's decision of 2026-11-12): a bound accept needs next-step, show, status, list.
   for (const sub of ['list', 'show', 'status', 'history', 'who', 'findings', 'next-step']) assert.deepEqual(behindGate('task', [sub, 'DH-1']), { state: 'decision', lines: [] }, sub);
-  for (const [cmd, args] of [['task', ['record', 'DH-1']], ['task', ['scope-change', 'DH-1']], ['task', ['paths', 'DH-1']], ['task', ['acceptx']], ['run', ['harness-task']], ['lane', ['status']], ['deliver', ['DH-1']], ['pump', []]]) {
+  for (const [cmd, args] of [['task', ['record', 'DH-1']], ['task', ['scope-change', 'DH-1']], ['task', ['paths', 'DH-1']], ['task', ['acceptx']], ['run', ['harness-task']], ['lane', ['status']], ['lane', ['prep', 'DH-1']], ['lane', ['check']], ['lane', ['drop']], ['lane', ['split']], ['deliver', ['DH-1']], ['pump', []]]) {
     const gate = behindGate(cmd, args);
     assert.equal(gate.refuse, true, `${cmd} ${args[0]}`);
     assert.equal(gate.lines.length, 3);
@@ -252,6 +260,11 @@ test('the decisions pass only the behind state of gate 1: ahead and branch refus
   // ahead: the release was built by a newer hb than this one.
   const ahead = releaseGate({ project: tmp('gate'), active: { release: 'fx-1.0.0', builder: { version: '9.0.0', fingerprint: 'c'.repeat(64) } }, cmd: 'task', args: ['new', 'x'], me, env: cleanEnv(), origin: () => ({}), terminal: () => false });
   assert.deepEqual([ahead.state, ahead.refuse], ['ahead', true]);
+  const aheadLand = releaseGate({ project: tmp('gate'), active: { release: 'fx-1.0.0', builder: { version: '9.0.0', fingerprint: 'c'.repeat(64) } }, cmd: 'lane', args: ['land'], me, env: cleanEnv(), origin: () => ({}), terminal: () => false });
+  assert.deepEqual([aheadLand.state, aheadLand.refuse], ['ahead', true]);
+  const unknownLand = releaseGate({ project: tmp('gate'), active: { release: 'fx-1.0.0' }, cmd: 'lane', args: ['land'], me, env: cleanEnv() });
+  assert.equal(unknownLand.state, 'unknown');
+  assert.match(unknownLand.lines[0], /nothing is refused/);
   // branch: the integration branch holds a release this hb built that this checkout lacks.
   const { project } = releasedProject(OLD);
   const git = gitIn(project);
@@ -269,6 +282,9 @@ test('the decisions pass only the behind state of gate 1: ahead and branch refus
   const branch = hbIn(wt, noAgent())('task', 'new', 'x', '--as', 'claude:coord');
   assert.equal(branch.status, 1, branch.stderr);
   assert.match(branch.stderr, /git merge /);
+  const branchLand = hbIn(wt, noAgent())('lane', 'land', '--as', 'claude:coord');
+  assert.equal(branchLand.status, 1);
+  assert.match(branchLand.stderr, /git merge /);
   // gate 2 is unchanged: without hb start an agent session is refused a decision in a project behind; after it, accepted.
   const behind = releasedProject(OLD).project;
   const hb = hbIn(behind, withAgent());
@@ -458,6 +474,57 @@ test('an agent inside WSL: its hb start also marks the relay session, so its bac
   assert.doesNotMatch(orphan.stderr, GATES);
 });
 
+test('legacy start guidance permits a decision, and another activation requires it again', () => {
+  const { project } = releasedProject(thisHb(), thisHb());
+  const hb = hbIn(project, withAgent());
+  const script = path.join(project, '.harness/bin/task.mjs');
+  const original = fs.readFileSync(script, 'utf8');
+  const help = original.match(/const HELP = `(usage: task\.mjs <command> \[args\][^`]*?)`;/)[1];
+  const usage = `process.stdout.write(${JSON.stringify(help + '\n')});`;
+  fs.writeFileSync(script, original.replace(/^(#![^\n]*\n)?/, `$1if (process.argv[2] === 'start') { ${usage} process.exit(1); }\n`));
+  const stale = path.join(project, '.agents/skills/hb-guide/SKILL.md');
+  fs.mkdirSync(path.dirname(stale), { recursive: true });
+  fs.writeFileSync(stale, 'Stale unrelated guidance');
+  const missing = hb('start', '--as', 'claude:coord');
+  assert.notEqual(missing.status, 0);
+  assert.doesNotMatch(missing.stdout, /Stale unrelated guidance/);
+  fs.writeFileSync(script, original);
+  assert.match(hb('task', 'new', 'Unoriented', '--as', 'claude:coord').stderr, /has not read how the harness works/);
+  fs.writeFileSync(script, original.replace(/^(#![^\n]*\n)?/, `$1if (process.argv[2] === 'start') { ${usage} process.exit(1); }\n`));
+  const guide = path.join(project, '.harness/releases/fx-1.0.0/skills/hb-guide/SKILL.md');
+  fs.mkdirSync(path.dirname(guide), { recursive: true });
+  fs.writeFileSync(guide, '---\nname: hb-guide\n---\nLegacy guidance');
+  const releaseDir = path.join(project, '.harness/releases/fx-1.0.0');
+  fs.writeFileSync(path.join(releaseDir, 'release.json'), JSON.stringify({ skills: { 'hb-guide': {} }, content: treeHash(releaseDir, []) }));
+  for (const failure of [
+    "process.kill(process.pid, 'SIGTERM');",
+    "console.error('unrelated failure'); process.exit(1);",
+    "console.log('fatal: ledger corrupt'); process.exit(1);",
+  ]) {
+    fs.writeFileSync(script, original.replace(/^(#![^\n]*\n)?/, `$1if (process.argv[2] === 'start') { ${usage} ${failure} }\n`));
+    const failed = hb('start', '--as', 'claude:coord');
+    assert.notEqual(failed.status, 0);
+    assert.doesNotMatch(failed.stdout, /Legacy guidance/);
+    fs.writeFileSync(script, original);
+    assert.match(hb('task', 'new', 'Still unoriented', '--as', 'claude:coord').stderr, /has not read how the harness works/);
+  }
+  const crlfLegacy = original.replace(/const HELP = `(usage: task\.mjs <command> \[args\][^`]*?)`;/, `$&\nif (process.argv[2] === 'start') { console.log(HELP); process.exit(1); }`).replace(/\r?\n/g, '\r\n');
+  fs.writeFileSync(script, crlfLegacy);
+  const start = hb('start', '--as', 'claude:coord');
+  assert.equal(start.status, 0, start.stderr);
+  assert.match(start.stdout, /active release: fx-1\.0\.0/);
+  assert.match(start.stdout, /Legacy guidance/);
+  assert.doesNotMatch(start.stdout, /Stale unrelated guidance/);
+  fs.writeFileSync(script, original);
+  const decision = hb('task', 'new', 'Legacy decision', '--as', 'claude:coord');
+  assert.equal(decision.status, 0, decision.stderr);
+  const activePath = path.join(project, '.harness/active.json');
+  const active = JSON.parse(fs.readFileSync(activePath, 'utf8'));
+  active.history = [{ release: active.release, action: 'rollback', at: '9999-01-01T00:00:00.000Z' }];
+  fs.writeFileSync(activePath, JSON.stringify(active));
+  assert.match(hb('task', 'new', 'Again', '--as', 'claude:coord').stderr, /has not read how the harness works/);
+});
+
 test('after a rollback to a release the session marked before, it is asked again: it learnt newer rules since', () => {
   const { project } = releasedProject(thisHb(), thisHb());
   const hb = hbIn(project, withAgent());
@@ -553,7 +620,7 @@ test('hb projects lists every project with behind or current; the list is update
   touchProject(b, { env: { HB_HOME: home }, me });
   assert.deepEqual(projectsList({ env: { HB_HOME: home }, me }).map((p) => p.state), ['current', 'current']);
   const blocked = tmp('blocked');
-  fs.writeFileSync(path.join(blocked, '.dev-harness'), 'a file where the folder should be');
+  fs.writeFileSync(path.join(blocked, '.hornbook'), 'a file where the folder should be');
   assert.match(touchProject(a, { env: { HB_HOME: blocked }, me }), /^cannot record this project in /);
 });
 
@@ -563,15 +630,15 @@ test('doctor states the versions, what holds when they differ, and what the comp
   fs.writeFileSync(path.join(dir, '.harness/active.json'), JSON.stringify({ release: 'p-1.0.0', builder: { version: '0.0.1', fingerprint: 'a'.repeat(64) } }));
   const v = versionsOf(dir, { version: '0.8.0', fingerprint: 'b'.repeat(64) });
   assert.deepEqual([v.release, v.built, v.differs, v.order], ['p-1.0.0', '0.0.1 (aaaaaaaaaaaa)', true, 'newer']);
-  assert.match(v.note, /refuses new runs, hb lane, hb deliver, hb pump and the other task commands that write until the project is updated \(the reads of hb task and its ledger decisions accept, .*, save and new still run, and the update can run beside runs in progress\): its coordinator runs hb upgrade --bump patch/);
+  assert.match(v.note, /refuses new runs, hb lane commands other than land, hb deliver, hb pump and the other task commands that write until the project is updated \(the reads of hb task and its ledger decisions accept, .*, save and new still run, and the update can run beside runs in progress\): its coordinator runs hb upgrade --bump patch/);
   assert.match(v.limit, /an hb installed without git, or a release built from uncommitted hb files, has no commit/);
   assert.equal(versionsOf(dir, { version: '0.0.1', fingerprint: 'a'.repeat(64) }).differs, false);
 });
 
-test('the source fingerprint: an hb change only in components/ is an update; a file git ignores is not; unknown says why', () => {
-  // A copy of this hb as a git checkout of its own, whose identity a child process computes.
+// A copy of this hb as a git checkout of its own, committed as 'a', whose identity a child process computes.
+function hbCopy() {
   const copy = tmp('hbcopy');
-  for (const p of ['bin', 'src', 'components', 'profiles', 'model-sets', 'package.json', 'docs/guide.md', 'docs/agent-guide.md', 'docs/model-guidance.json']) fs.cpSync(path.join(ROOT, p), path.join(copy, p), { recursive: true });
+  for (const p of ['bin', 'src', 'components', 'profiles', 'model-sets', 'package.json', 'docs/guide.md', 'docs/guide', 'docs/agent-guide.md', 'docs/model-guidance.json']) fs.cpSync(path.join(ROOT, p), path.join(copy, p), { recursive: true });
   const git = gitIn(copy);
   const commit = (m) => { git('add', '-A'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', m); };
   git('init', '-q', '-b', 'main');
@@ -579,6 +646,11 @@ test('the source fingerprint: an hb change only in components/ is an update; a f
   const home = tmp('home');
   const script = `import { builderIdentity } from ${JSON.stringify(pathToFileURL(path.join(copy, 'src/identity.mjs')).href)}; process.stdout.write(JSON.stringify(builderIdentity()))`;
   const identity = () => JSON.parse(spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', env: { ...cleanEnv(), HB_HOME: home }, windowsHide: true }).stdout);
+  return { copy, git, commit, identity };
+}
+
+test('the source fingerprint: an hb change only in components/ is an update; a file git ignores is not; unknown says why', () => {
+  const { copy, git, commit, identity } = hbCopy();
   const a = identity();
   assert.match(a.source, /^git:/);
   // An editor's swap file, which git does not track (and no .gitignore names), changes the code fingerprint but not
@@ -610,6 +682,25 @@ test('the source fingerprint: an hb change only in components/ is an update; a f
   const c = git('rev-parse', 'HEAD');
   assert.equal(compareHb(at(c, 'git:3'), at(a.revision, 'git:1'), copy), 'unknown');
   assert.match(unknownWhy(at(c, 'git:3'), at(a.revision, 'git:1'), copy), /neither of which contains the other here \(different branches/);
+});
+
+test('the source fingerprint takes docs/guide/ in: absent it stays git:, and a committed change under it is another source', () => {
+  const { copy, commit, identity } = hbCopy();
+  fs.rmSync(path.join(copy, 'docs/guide'), { recursive: true }); // the copy holds the guide's topic files; this case starts without them
+  commit('no topic files');
+  const a = identity();
+  assert.match(a.source, /^git:/);
+  const topic = path.join(copy, 'docs/guide/topic.md');
+  fs.mkdirSync(path.dirname(topic));
+  fs.writeFileSync(topic, 'one\n');
+  commit('topic');
+  const b = identity();
+  fs.writeFileSync(topic, 'two\n');
+  commit('edit');
+  const c = identity();
+  assert.deepEqual([b.source, c.source].map((s) => s.slice(0, 4)), ['git:', 'git:']);
+  assert.equal(new Set([a.source, b.source, c.source]).size, 3);
+  assert.ok(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).files.includes('docs/guide'));
 });
 
 test('an hb older than the hb that built a release cannot make it active: refused with nothing written, and how to update hb', () => {

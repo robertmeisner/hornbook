@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { NORMATIVE_SECTIONS, RUN_TEXT_WARN, SECTIONS, openQuestions, taskSize, taskCheckFinding } from './format.mjs';
-import { CLOSED, STAGE, activeClaim, countedReceipts, ended, lastActivity, versionContinues } from './state.mjs';
+import { CLOSED, STAGE, activeClaim, countedReceipts, effectiveRoles, holdsRole, withOwner, ended, lastActivity, versionContinues } from './state.mjs';
+import { SETTINGS_FILES, statePath } from './names.mjs';
 
 const ACTIVE = new Set(['REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE']);
 const days = (a, b) => (Date.parse(b) - Date.parse(a)) / 86400000;
@@ -145,7 +146,7 @@ export function pathClaim(model, id) {
   return FREES_PATHS.has(d.stage) ? null : d.claim;
 }
 
-export const PARALLEL_DEFAULTS = { max: 3, exclusive: ['package.json', 'package-lock.json', 'harness.json', 'harness.lock.json'] };
+export const PARALLEL_DEFAULTS = { max: 3, exclusive: ['package.json', 'package-lock.json', ...SETTINGS_FILES] };
 
 // The backlog-wide parallel settings in the ledger's hb.json, with defaults; an invalid value names its key.
 export function parallelSettings(hb = {}) {
@@ -231,6 +232,7 @@ export function claimChecks(model, t, actor, holders, exclusive) {
   const d = model.derived(id);
   if (d.stage === CLOSED) throw refuse(`${id} is closed (${d.closed?.kind ?? 'its children are closed'}); its PO reopens it with hb task reopen ${id} --channel "<words>" --as <po>`);
   if (!d.claim && STAGE[d.stage] >= STAGE.VERIFY) throw refuse(`${id} is ${d.stage}; finished work needs no claim`);
+  if (model.hb?.legacyIntegration === `hb/task/${id}`) throw refuse(`${id}'s own branch ${model.hb.legacyIntegration} is retired; any remaining work is the owner's decision`);
   const ready = d.gates.find((g) => g.into === 'READY');
   if (!ready?.ok) throw refuse(`${id} is not READY: ${ready?.reasons.join('; ')}`);
   if (d.stage === 'READY' && !t.sections.acceptance.length) throw refuse(`${id} is READY without acceptance criteria; send it back to grooming`);
@@ -251,8 +253,9 @@ export function claimChecks(model, t, actor, holders, exclusive) {
   // Every overlapping holder is named at once, so releasing one does not just uncover the next refusal.
   if (blocked.length) throw refuse(`${id} paths overlap ${blocked.join('; also ')}`);
   const who = actor?.id ?? 'a pool agent';
-  if (!current && !['pool:any', 'pool:agents'].includes(t.meta.implementer) && !(actor && t.meta.implementer.split(',').map((s) => s.trim()).includes(actor.id))) throw refuse(`${who} does not match implementer ${t.meta.implementer}`);
-  if (!current && t.meta.implementer === 'pool:agents' && actor?.kind === 'human') throw refuse('this task is for agents');
+  const implementer = effectiveRoles(model, t).implementer.holder;
+  if (!current && implementer === 'pool:agents' && actor?.kind === 'human') throw refuse('this task is for agents');
+  if (!current && !holdsRole([...(model.receipts.get('*') ?? []), ...countedReceipts(model, id).valid], 'implementer', actor ?? { id: 'pool:agents', kind: 'agent' }, withOwner(model, t))) throw refuse(who + ' does not match implementer ' + implementer);
   return shared;
 }
 
@@ -264,6 +267,8 @@ export const priorityOf = (task) => {
   return text.trim() || null;
 };
 const PRIORITY_RANK = new Map([['high', 0], ['medium', 1], ['low', 2]]);
+// The one ranking of a written priority: high, then medium and any missing or other value, then low. next and the pump share it.
+export const priorityRank = (priority) => PRIORITY_RANK.get(priority) ?? 1;
 
 // Every task in the order next and next --parallel propose them: most unblocked tasks first, then higher priority (a
 // missing or other value ranks as medium), then smaller run text, then id with numbers compared as numbers. Each entry:
@@ -297,10 +302,9 @@ export function proposalOrder(model) {
     }
     return count;
   };
-  const rank = (priority) => PRIORITY_RANK.get(priority) ?? 1;
   return [...model.tasks.values()].map((task) => ({
     task, unblocks: unblocks(task.id), priority: priorityOf(task), chars: taskSize({ ...task, title: task.meta.title }, {}).chars,
-  })).sort((a, b) => b.unblocks - a.unblocks || rank(a.priority) - rank(b.priority) || a.chars - b.chars
+  })).sort((a, b) => b.unblocks - a.unblocks || priorityRank(a.priority) - priorityRank(b.priority) || a.chars - b.chars
     || a.task.id.localeCompare(b.task.id, 'en', { numeric: true }));
 }
 
@@ -329,9 +333,11 @@ function lastHeartbeat(launch) {
   } catch { return null; }
 }
 
-// What hb's own run records in <project>/.harness/runs.jsonl say about the runs of tasks: the task a launch was given
+// What hb's own run records in the state folder's runs.jsonl say about the runs of tasks: the task a launch was given
 // (never a run's message text) and the lines that end a run. null means not known, and the caller then counts every
-// claim: there are no records here, or a run in progress has no recorded task. Otherwise { running, lastSeen }.
+// claim: there are no records here, or a run in progress has no recorded task and its supervisor's last heartbeat is
+// under IDLE_CLAIM_MS old or cannot be read (a no-task run whose last heartbeat is older is set aside as abandoned: it
+// could belong only to a claim that already counts as quiet). Otherwise { running, lastSeen }.
 // running: the tasks with a run that has no recorded end, whatever its age; a supervisor that died or a foreground run
 // that was stopped holds until hb run --check records the run. A managed launch counts from the line hb writes before
 // Archon starts, in the foreground too, so a run counts before Archon names it. lastSeen(task): the latest time, in ms,
@@ -339,7 +345,7 @@ function lastHeartbeat(launch) {
 // latest supervised launch; null when there is none.
 export function runningTasks(project) {
   let text;
-  try { text = fs.readFileSync(path.join(project, '.harness/runs.jsonl'), 'utf8'); } catch { return null; }
+  try { text = fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8'); } catch { return null; }
   const runs = new Map();
   const intents = new Map();
   text.split('\n').forEach((line, index) => {
@@ -380,7 +386,11 @@ export function runningTasks(project) {
       seen.set(st.task, s);
     }
     if (!st.started || st.ended) continue;
-    if (!st.task) return null;
+    if (!st.task) {
+      const beat = lastHeartbeat(st.launch);
+      if (beat !== null && Date.now() - beat > IDLE_CLAIM_MS) continue;
+      return null;
+    }
     running.add(st.task);
   }
   const lastSeen = (task) => {
@@ -472,7 +482,7 @@ export function leaseOf(list, valid, legacy, hb, now) {
 
 // Project rules installed by backlog-rules components, loaded in sorted order.
 export async function loadRules(project) {
-  const root = path.join(project, '.harness/rules');
+  const root = statePath(project, 'rules');
   const rules = [...BUILTIN];
   if (!fs.existsSync(root)) return rules;
   const files = [];

@@ -1,0 +1,86 @@
+// DH-811: the activation check (src/upgrade.mjs) gives a reader that exports a point reader that reader, and a reader that
+// does not the snapshot lookup it was written for, and still refuses a pair that derives a different stage.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { upgrade } from '../src/upgrade.mjs';
+import { writeFile, writeJson } from '../src/util.mjs';
+import { refine, task, tmp } from './backlog-helpers.mjs';
+
+const repoRoot = path.resolve(import.meta.dirname, '..');
+const components = (c) => path.join(repoRoot, 'components', c);
+const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
+const validate = () => ({ ok: true, results: [] });
+const APPOINTEE = 'codex:appointed';
+
+function project() {
+  const root = tmp();
+  git(root, 'init', '-q', '--bare', '-b', 'main', path.join(root, 'remote.git'));
+  git(root, 'clone', '-q', path.join(root, 'remote.git'), 'p');
+  const p = path.join(root, 'p');
+  git(p, 'config', 'user.name', 't');
+  git(p, 'config', 'user.email', 't@t');
+  writeFile(path.join(p, 'AGENTS.md'), 'user agents\n');
+  git(p, 'add', '-A');
+  git(p, 'commit', '-qm', 'user');
+  git(p, 'push', '-q', 'origin', 'main');
+  writeJson(path.join(p, 'harness.json'), {
+    name: 'fixture', version: '1.0.0', agents: ['claude', 'codex'], archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: [] }, checks: { ok: 'node -e 0' },
+    components: { core: { kind: 'plugin', source: { type: 'local', path: components('core') } }, policy: { kind: 'policy', source: { type: 'local', path: components('policy') } },
+      backlog: { kind: 'backlog', source: { type: 'local', path: components('backlog') } } },
+  });
+  return p;
+}
+
+// A copy of the backlog component whose ledger.mjs appends the commit of every readLedger call to `log`; `edit` changes
+// lib/state.mjs or lib/ledger.mjs further. Returns the folder.
+function reader(log, { ledger = (s) => s, state = (s) => s } = {}) {
+  const dir = fs.mkdtempSync(path.join(tmp(), 'reader-'));
+  fs.cpSync(components('backlog'), dir, { recursive: true });
+  const edit = (file, change) => fs.writeFileSync(path.join(dir, file), change(fs.readFileSync(path.join(dir, file), 'utf8')));
+  edit('lib/ledger.mjs', (s) => `${ledger(s).replace('export function readLedger(', 'function readLedgerOnce(')}\nexport function readLedger(repo, commit, cache) { fs.appendFileSync(${JSON.stringify(log)}, \`\${commit}\\n\`); return readLedgerOnce(repo, commit, cache); }\n`);
+  edit('lib/state.mjs', state);
+  return dir;
+}
+const use = (p, dir) => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(p, 'harness.json'), 'utf8'));
+  manifest.components.backlog.source.path = dir;
+  writeJson(path.join(p, 'harness.json'), manifest);
+};
+const calls = (log) => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean) : []);
+
+test('a reader with a point reader gets it and builds no past snapshot; an older reader gets the snapshot lookup; a pair that differs is refused', async () => {
+  const p = project();
+  const [activeLog, candidateLog] = [path.join(tmp(), 'active.log'), path.join(tmp(), 'candidate.log')];
+  use(p, reader(activeLog));
+  const first = await upgrade(p, { validate });
+  assert.equal(first.activated, true);
+  // A ledger in which the appointee's adjudication needs the owner at an old commit.
+  task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+  task(p, ['new', 'A task'], { as: 'claude:coord' });
+  refine(p, 'DH-1', 'human:robert', { owner: 'human:robert' });
+  task(p, ['delegate', '*', '--role', 'owner', '--delegate', APPOINTEE, '--channel', 'chat: delegated'], { as: 'human:robert' });
+  task(p, ['appoint-coordinator', '*', '--delegate', APPOINTEE, '--channel', 'chat: appointed'], { as: APPOINTEE });
+  const file = path.join(tmp(), 'g.json');
+  fs.writeFileSync(file, JSON.stringify({ findings: [{ id: 'F1', severity: 'blocker', text: 'tighten' }] }));
+  task(p, ['record', 'DH-1', 'grill', '--file', file], { as: 'claude:reviewer' });
+  const receipt = task(p, ['history', '--task', 'DH-1', '--json']).history.find((r) => r.type === 'grill').receipt;
+  fs.writeFileSync(file, JSON.stringify({ subject: 'task', dispositions: [{ receipt, finding: 'F1', disposition: 'accepted' }] }));
+  task(p, ['record', 'DH-1', 'adjudication', '--file', file], { as: APPOINTEE });
+  const stage = task(p, ['status', 'DH-1', '--json']).stage;
+  fs.rmSync(activeLog, { force: true });
+  // Candidate: no point reader, so it is given the snapshot lookup; the pair agrees.
+  const old = reader(candidateLog, { ledger: (s) => s.replace('export function pointReader(', 'function pointReader(') });
+  use(p, old);
+  assert.equal((await upgrade(p, { validate })).activated, true);
+  assert.deepEqual(calls(activeLog), [], 'the active reader has a point reader and builds no snapshot');
+  assert.ok(calls(candidateLog).length > 0, 'the older reader reads past commits as snapshots');
+  assert.equal(task(p, ['status', 'DH-1', '--json']).stage, stage);
+  // The same pair with a candidate that derives another stage for DH-1 is refused.
+  const differs = reader(candidateLog, { ledger: (s) => s.replace('export function pointReader(', 'function pointReader('),
+    state: (s) => s.replace('export function deriveTask(', 'function originalDeriveTask(') + "\nexport function deriveTask(...args) { return { ...originalDeriveTask(...args), stage: 'DONE' }; }\n" });
+  use(p, differs);
+  await assert.rejects(upgrade(p, { validate }), /backlog task DH-1: active stage \w+, candidate stage DONE/);
+});

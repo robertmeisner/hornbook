@@ -9,7 +9,7 @@ import path from 'node:path';
 import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { checkTaskBranch, taskRunLimitCheck, preflightRun, prepareRun, readRunInput, releaseSourceWarnings, runChildEnv, runWorkflow } from '../src/archon.mjs';
-import { snapshot } from './backlog-helpers.mjs';
+import { fixtures, snapshot } from './backlog-helpers.mjs';
 
 // An id no real task uses, because the merge route's temporary folder is named after it. The pid and the random part
 // keep two runs of this file apart, so their folders never meet even if the redirect below were removed.
@@ -182,12 +182,25 @@ test('when origin/<integration> does not hold the active release, neither route 
 });
 
 test('a task whose integration branch origin lacks is refused before start, in both run modes', () => {
-  const fix = "origin has no release; push that branch or correct the task's integration field, then run again";
+  const fix = 'origin has no release.';
   for (const noWorktree of [false, true]) {
     const { project } = setup({ integration: 'release' });
     const opts = { task: ID, actor: ACTOR, ...(noWorktree && { noWorktree: true }) };
-    assert.equal(refusal(() => preflightRun(project, 'harness-task', '', opts)), `${fix}\n${POINTER}`, String(noWorktree));
+    const advice = refusal(() => preflightRun(project, 'harness-task', '', opts));
+    assert.ok(advice.startsWith(fix), advice);
+    assert.ok(advice.includes('Branch (literal JSON data): "release"'), advice);
+    assert.ok(advice.includes('Fetch refspec (literal JSON data): "refs/heads/release:refs/remotes/origin/release"'), advice);
+    assert.ok(advice.endsWith(`\n${POINTER}`), advice);
+    for (const part of [`hb task save ${ID}`, `hb run harness-groom --task ${ID}`, '--claimed', 'Scope-change clears the counted claim', `hb task ready ${ID}`, `hb task claim ${ID} --as <original-claimant>`, 'own commits', 'original baseline', 'fully contained', 'new baseline', 'Do not release']) assert.ok(advice.includes(part), `${part} missing: ${advice}`);
   }
+});
+
+test('preflight preserves a shell-sensitive missing integration as literal data rather than a push command', () => {
+  const branch = 'topic$HOME', { project } = setup({ integration: branch });
+  const advice = refusal(() => preflightRun(project, 'harness-task', '', { task: ID, actor: ACTOR, noWorktree: true }));
+  assert.ok(advice.includes(`Branch (literal JSON data): ${JSON.stringify(branch)}`), advice);
+  assert.ok(advice.includes(`Fetch refspec (literal JSON data): ${JSON.stringify(`refs/heads/${branch}:refs/remotes/origin/${branch}`)}`), advice);
+  assert.doesNotMatch(advice, /git (?:fetch|push) origin/);
 });
 
 test('matching releases pass with the task message, the task branch as base and the integration branch', () => {
@@ -353,9 +366,11 @@ test('the branch check runs only for harness-task worktree runs with --task; the
   assert.match(refusal(() => preflightRun(unclaimed, 'harness-task', '', { task: ID, actor: ACTOR, noWorktree: true })), new RegExp(`${ID} must be claimed by ${ACTOR} before a run \\(claim: none\\)`));
 });
 
-test('a groom of a task with no po or owner is refused before any model step', () => {
+test('a groom of a task with no PO is refused before any model step with per-task recovery', () => {
   const { project } = setup({ claim: null, roles: false });
-  assert.match(refusal(() => preflightRun(project, 'harness-groom', '', { task: ID, actor: ACTOR })), new RegExp(`^${ID} has no product owner yet, and a groom proposal must keep the one it has; hb task next-step ${ID} names who fills its role fields`));
+  const advice = refusal(() => preflightRun(project, 'harness-groom', '', { task: ID, actor: ACTOR }));
+  assert.match(advice, new RegExp('^' + ID + ' has no product owner yet.*Nothing launched.*hb task save ' + ID + ' --as <the product owner>'));
+  assert.doesNotMatch(advice, /hb task role-default|has no owner/);
 });
 
 test('a --task run needs a well-formed actor, except harness-adjudicate', () => {
@@ -474,6 +489,8 @@ function captureErrors() {
 }
 
 const RELEASE_WARNING = 'hb: warning: the task branch tracks release source for rel-A under .harness/releases but not the active release rel-B; its fresh worktree will lack the active harness files. Track it with: git add -f .harness/releases/rel-B';
+// These projects hold no earlier run, so a launch also prints the estimate (DH-815); the fixture release has none.
+const ESTIMATE_LINE = 'estimate: no estimate is available for this release; original evidence is unavailable';
 const DELIVERY_WARNING = `hb: warning: a --no-worktree run cannot deliver its task branch automatically: delivery needs a host launch proof that only a managed run records. The run still starts; rerun it as a managed run (hb run harness-task --task ${ID} --as ${ACTOR}) to deliver.`;
 
 test('a managed run whose task branch tracks an older release warns before it starts and keeps its launch plan', () => {
@@ -483,8 +500,8 @@ test('a managed run whose task branch tracks an older release warns before it st
   const cap = captureErrors();
   let prep;
   try { prep = prepareRun(project, 'harness-task', '', { task: ID, actor: ACTOR }); } finally { cap.restore(); }
-  assert.deepEqual(cap.errs, [RELEASE_WARNING]);
-  assert.deepEqual(prep.warnings, [RELEASE_WARNING]);
+  assert.deepEqual(cap.errs, [RELEASE_WARNING, ESTIMATE_LINE]);
+  assert.deepEqual(prep.warnings, [RELEASE_WARNING, ESTIMATE_LINE]);
   // The warning changes neither the launch plan nor the delivery decision.
   assert.equal(prep.where[0], '--branch');
   assert.equal(prep.where[2], '--base');
@@ -498,8 +515,8 @@ test('a managed run whose task branch tracks the active release or no release so
     const cap = captureErrors();
     let prep;
     try { prep = prepareRun(fx.project, 'harness-task', '', { task: ID, actor: ACTOR }); } finally { cap.restore(); }
-    assert.deepEqual(cap.errs, []);
-    assert.deepEqual(prep.warnings, []);
+    assert.deepEqual(cap.errs, [ESTIMATE_LINE]);
+    assert.deepEqual(prep.warnings, [ESTIMATE_LINE]);
   }
 });
 
@@ -516,7 +533,7 @@ test('a --no-worktree task run warns that delivery needs a managed run and still
   const cap = captureErrors();
   try { await assert.rejects(runWorkflow(project, 'harness-task', '', { task: ID, actor: ACTOR, noWorktree: true }), /cannot tell which run this was/); }
   finally { cap.restore(); }
-  assert.deepEqual(cap.errs, [DELIVERY_WARNING]);
+  assert.deepEqual(cap.errs, [DELIVERY_WARNING, ESTIMATE_LINE]);
   // The child recorded its environment, so Archon was started after the warning.
   const recorded = fs.readFileSync(path.join(STATE, 'env.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   assert.deepEqual(recorded, [{ HB_INTEGRATION_BRANCH: 'main' }]);
@@ -620,4 +637,24 @@ test('both launch routes refuse an invalid task run limit before starting Archon
     assert.throws(() => prepareRun(project, 'harness-task', '', { noWorktree: true }), /positive integer/);
     await assert.rejects(runWorkflow(project, 'harness-task', '', { noWorktree: true }), /positive integer/);
   } finally { capture.restore(); }
+});
+
+
+test('launch rejects the same invalid recheck target options before starting a provider', () => {
+  const { project } = fixtures.claimed();
+  const cases = [
+    [{ subject: 'task' }, /needs --task/],
+    [{ task: 'DH-1' }, /needs --subject task or code/],
+    [{ task: 'DH-1', subject: 'wrong' }, /needs --subject task or code/],
+    [{ task: 'DH-1', subject: 'task', head: '0'.repeat(40) }, /--head is only for --subject code/],
+    [{ task: 'DH-1', subject: 'code', head: 'bad' }, /--head must be a full commit id/],
+    [{ task: 'DH-1', subject: 'code', head: '0'.repeat(40) }, /is not a commit/],
+  ];
+  for (const [opts, expected] of cases) {
+    assert.throws(() => prepareRun(project, 'harness-recheck', '', opts), expected);
+  }
+  assert.throws(() => prepareRun(project, 'demo', '', { subject: 'code' }), /--subject is only for/);
+  assert.throws(() => prepareRun(project, 'demo', '', { head: '0'.repeat(40) }), /--head is only for/);
+  assert.throws(() => prepareRun(project, 'harness-adjudicate', '', { task: 'DH-1', head: '0'.repeat(40) }), /--head is only for/);
+  assert.equal(fs.existsSync(path.join(project, '.harness/runs.jsonl')), false);
 });

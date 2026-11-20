@@ -320,8 +320,8 @@ export async function deliver(project, id, actor, {
     // The worktrees and run branches that ended runs left behind, shown before a new run is admitted: a project may
     // limit them, and hb clean removes what is safe. A count that cannot be read is left out and blocks nothing.
     const left = () => { try { const n = countLeftovers(project); return n && { leftovers: n }; } catch { return null; } };
-    // The ledger setting `admission` (hb task set admission auto), carried by status --json with the limit it compares against.
-    const auto = (state) => state.status.admission === 'auto';
+    // The effective ledger setting, carried by status --json with the limit it compares against.
+    const auto = (state) => !state.status.admissionError && state.status.admission === 'auto';
     // One typed admission covers one launch: the first new launch of the call. The integration that follows a build
     // under auto is admitted by the count, never by the build's typed text.
     let typed = typeof admission === 'string' ? admission.trim() : '';
@@ -335,7 +335,7 @@ export async function deliver(project, id, actor, {
         if (Number.isInteger(max) && activeRuns.length < max) basis = `automatic (admission auto): active runs ${activeRuns.length}, fewer than parallel.max ${max}`;
         else limit = `; admission auto does not admit it: ${activeRuns.length} runs are active and parallel.max is ${max ?? 'unreadable'}`;
       }
-      if (!basis) return stop(`new ${workflow} launch needs --admission with the applicable instruction and coordinator's capacity decision; inspect activeRuns and confirm the instruction before retrying${limit}`, state, { activeRuns, ...left() });
+      if (!basis) return stop(`new ${workflow} launch needs --admission with the applicable instruction and coordinator's capacity decision; inspect activeRuns and confirm the instruction before retrying${state.status.admissionError ? `; admission error: ${state.status.admissionError}` : ''}${limit}`, state, { activeRuns, ...left() });
       const entry = { admission: { task: id, actor, workflow, basis, activeRuns, ...left(), at: now() } };
       sayAdmission(entry.admission);
       recordAdmission(project, entry);
@@ -346,7 +346,7 @@ export async function deliver(project, id, actor, {
     // The weighing of open findings (DH-893). At the start of a call, the coordinator's findings stop reads the task's weighing
     // run, or launches one (a call that does this launches nothing else), and returns its proposal with the one command that
     // confirms it; that writes nothing to the ledger. With a digest it confirms that proposal instead and returns null.
-    const weighNext = `hb deliver ${id} --as ${actor} --admission "<instruction and current capacity decision>"`;
+    const weighNext = () => `hb deliver ${id} --as ${actor}${auto(state) ? '' : ' --admission "<instruction and current capacity decision>"'}`;
     // Compare against the same origin-backed selection and validation used by confirmation, not the fetch cache.
     const freshness = (res, subject) => {
       const fetched = refreshRefs(project);
@@ -424,8 +424,8 @@ export async function deliver(project, id, actor, {
       let fresh;
       try { fresh = freshness(res, subject); } catch (e) { return stop(`cannot refresh the adjudication selection: ${e.message}; nothing recorded`, state, { run: res.run }); }
       if (!fresh.eligible) return stop(`the adjudication subject or eligibility changed while weighing; nothing recorded; run hb deliver ${id} --as ${actor} again`, state, { run: res.run });
-      if (p.taskVersion !== state.show.version) return stop(`the proposal of weighing run ${res.run} weighed an older version of ${id}; nothing recorded; run ${weighNext} to weigh the findings again`, state, { run: res.run, nextAction: weighNext });
-      if (!fresh.matches) return stop(`the adjudication selection or confirmation changed while weighing run ${res.run}; nothing recorded; run ${weighNext} to weigh the findings again`, state, { run: res.run, nextAction: weighNext });
+      if (p.taskVersion !== state.show.version) return stop(`the proposal of weighing run ${res.run} weighed an older version of ${id}; nothing recorded; run ${weighNext()} to weigh the findings again`, state, { run: res.run, nextAction: weighNext() });
+      if (!fresh.matches) return stop(`the adjudication selection or confirmation changed while weighing run ${res.run}; nothing recorded; run ${weighNext()} to weigh the findings again`, state, { run: res.run, nextAction: weighNext() });
       const command = `hb deliver ${id} --as ${actor} --digest ${p.digest}`;
       return { outcome: 'confirmation-required', task: id, run: res.run, subject: p.subject ?? subject, status: state.status,
         proposal: { digest: p.digest, findings: p.findings.map((f) => ({ receipt: f.receipt, finding: f.finding, severity: f.severity, disposition: f.disposition, reason: f.reason })) },
@@ -444,7 +444,7 @@ export async function deliver(project, id, actor, {
         const coordinator = state.show.roles?.coordinator?.holder ?? state.show.meta.coordinator ?? '<coordinator>';
         return stop(`findings need coordinator adjudication; the coordinator must weigh them`, state, { source: res, nextAction: `hb run harness-adjudicate --task ${id} --subject code --as ${coordinator}` });
       }
-      const next = auto(state) ? `hb deliver ${id} --as ${actor}` : weighNext;
+      const next = auto(state) ? `hb deliver ${id} --as ${actor}` : weighNext();
       return stop(`findings need coordinator adjudication; the weighing starts at the start of the next call: ${next}${auto(state) ? ' (admission auto applies its capacity check)' : ''}`, state, { source: res, nextAction: next });
     };
     const notReady = (st) => st.status.gates?.find((g) => g.into === 'READY')?.reasons ?? [];
@@ -486,7 +486,7 @@ export async function deliver(project, id, actor, {
       if (res.recorded?.refused || !res.recorded?.proposalApplied) return blocked(`applied no proposal${res.recorded?.refused ? ` (${res.recorded.refused})` : ''}; read it with ${check}`);
       const split = splitStop(run, res.artifacts);
       if (split) return split;
-      if (hasOpen(state)) return stop(`findings need coordinator adjudication; the weighing starts at the start of the next call: ${weighNext}`, state, { run, nextAction: weighNext });
+      if (hasOpen(state)) return stop(`findings need coordinator adjudication; the weighing starts at the start of the next call: ${weighNext()}`, state, { run, nextAction: weighNext() });
       return onlyApproval(state) ? approval() : stop(`${id} is not READY after groom run ${run}: ${notReady(state).join('; ')}`, state, { run });
     };
     // The unfinished groom of the task, if any: waited for and recorded, and never another launched beside it.
@@ -545,7 +545,7 @@ export async function deliver(project, id, actor, {
       if (weighing) return weighing;
       state = read();
       confirmed = true;
-      if (hasOpen(state)) return stop(`the confirmed weighing leaves findings open (a deferred finding stays open); this call weighs nothing again; run ${weighNext} to weigh them again`, state, { nextAction: weighNext });
+      if (hasOpen(state)) return stop(`the confirmed weighing leaves findings open (a deferred finding stays open); this call weighs nothing again; run ${weighNext()} to weigh them again`, state, { nextAction: weighNext() });
     }
     if (digest !== undefined && !confirmed) return stop(`--digest confirms the weighing of open findings, and ${id} has none open; nothing confirmed; run hb deliver ${id} --as ${actor} without --digest`, state);
     if (unready) return refine(rows);
@@ -638,7 +638,7 @@ export async function deliver(project, id, actor, {
         source = await launch(project, 'harness-task', '', { task: id, actor, onNamed: building, namingMs: NAMING_MS });
       }
       state = read();
-      if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) && state.status.open?.code?.length) return stop(`findings need coordinator adjudication; the weighing starts at the start of the next call: ${weighNext}`, state, { source, nextAction: weighNext });
+      if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) && state.status.open?.code?.length) return stop(`findings need coordinator adjudication; the weighing starts at the start of the next call: ${weighNext()}`, state, { source, nextAction: weighNext() });
       if (source.verdict !== 'passed' || !['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) || state.status.stage !== 'VERIFY') {
         const why = source.verdict === 'running'
           ? `source run ${source.run} is still ${source.status}; finish it with hb run --wait ${source.run} --as ${actor}`
@@ -652,7 +652,7 @@ export async function deliver(project, id, actor, {
     }
     if (state.status.condition === 'PAUSED') return stop('task is paused', state, { source });
     if (state.status.claim?.actor?.id !== actor || !(taskRole(state.show, 'coordinator', actor) || taskRole(state.show, 'po', actor))) return stop('claim or integration authority changed', state, { source });
-    if ((state.status.open?.task?.length ?? 0) || (state.status.open?.code?.length ?? 0)) return stop(`material findings need coordinator adjudication; the weighing starts at the start of the next call: ${weighNext}`, state, { source, nextAction: weighNext });
+    if ((state.status.open?.task?.length ?? 0) || (state.status.open?.code?.length ?? 0)) return stop(`material findings need coordinator adjudication; the weighing starts at the start of the next call: ${weighNext()}`, state, { source, nextAction: weighNext() });
     // An accepted finding of a dropped lane candidate is owed repair evidence the VERIFY gate does not see; integrating
     // now would land the reviewed head without it, so name the repair run and launch nothing (DH-883).
     if (state.status.stage === 'VERIFY' && state.status.open?.owed?.length) {

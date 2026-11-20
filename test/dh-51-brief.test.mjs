@@ -14,6 +14,7 @@ import {
   advance, clone, commitOnTaskBranch, git, ledgerTip, link, makeProject, makeReady, refine, run, setup, snapshot,
   task, taskPath, tmp, writeJsonFile,
 } from './backlog-helpers.mjs';
+import { guideText } from './guide-text.mjs';
 
 // The task script reads the ledger on every call unless told otherwise; every backlog read here says --no-fetch, and the
 // fetch tests need a fetch to happen when one is asked for.
@@ -22,7 +23,7 @@ process.env.HB_FETCH_WINDOW = '0';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const NOW = '2000-01-01T00:00:00.000Z';
 const LATER = new Date(Date.parse(NOW) + 5 * 60000).toISOString();
-const KEYS = ['ledger', 'now', 'stages', 'closed', 'claims', 'next', 'plan', 'decisions', 'delegations', 'runs', 'text', 'short'];
+const KEYS = ['ledger', 'now', 'settings', 'stages', 'closed', 'claims', 'next', 'plan', 'decisions', 'delegations', 'runs', 'text', 'short'];
 const PART_KEYS = ['release', 'runs', 'staleBranches', 'backlog', 'changed', 'implementGuidance', 'spend', 'rules', 'goals'];
 const POINTER = 'task: hb brief shows the current claims, runs and next steps';
 const CAP = 'Backlog summary only; run hb brief for runs, releases and changes, and hb start --as <host>:<name> for your role and your next command.';
@@ -115,6 +116,9 @@ describe('hb task brief: the backlog part', () => {
     for (const key of ['claims', 'next', 'decisions', 'delegations', 'runs']) assert.deepEqual(b[key], [], key);
     const headings = b.text.split('\n').filter((line) => !line.startsWith(' '));
     assert.deepEqual(headings, ['backlog', 'stages', 'claims', 'next', 'plan', 'decisions', 'delegations']);
+    // The settings view marks a value the ledger does not store as the default; the read above stored nothing.
+    assert.deepEqual(b.settings, { admission: { value: 'auto', source: 'default' }, pumpConfirm: { value: true, source: 'default' } });
+    assert.match(b.text, /^ {2}admission: auto \(default\)\n {2}pumpConfirm: true \(default\)$/m);
     for (const part of ['stages', 'claims', 'next', 'decisions', 'delegations']) {
       assert.match(b.text, new RegExp(`(?:^|\\n)${part}\\n  none(?:\\n|$)`), part);
     }
@@ -715,7 +719,7 @@ describe('hb brief: the session start hook and the printed rules', () => {
     assert.match(session, /Act on it:/);
     assert.match(session, /A workflow node does not run it/);
     assert.match(fs.readFileSync(path.join(ROOT, 'AGENTS.md'), 'utf8'), /hb brief/);
-    assert.match(fs.readFileSync(path.join(ROOT, 'docs/guide.md'), 'utf8'), /### Seeing what is going on[\s\S]*hb brief/);
+    assert.match(guideText(), /### Seeing what is going on[\s\S]*hb brief/);
     assert.match(fs.readFileSync(path.join(ROOT, 'docs/readme-reference.md'), 'utf8'), /## Everyday commands[\s\S]*hb brief/);
     assert.match(fs.readFileSync(path.join(ROOT, 'bin/hb.mjs'), 'utf8'), /brief \[--json\]/);
   });

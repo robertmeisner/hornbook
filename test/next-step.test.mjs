@@ -12,6 +12,7 @@ import { treeHash } from '../src/util.mjs';
 import { flowOf, flowText } from '../src/report.mjs';
 import { advance, fixtures, git, makeProject, makeReady, refine, run, setup, snapshot, stageOf, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { guideText } from './guide-text.mjs';
 
 const REPO = path.resolve(import.meta.dirname, '..');
 test('recorded exact interpretation and done decisions reach claimant next-step through the real ledger', () => {
@@ -233,7 +234,7 @@ test('the start screen gives the coordinator the foreground route, and an unname
   const { project } = fixtures.ready();
   const coord = start(project, 'claude:coord').stdout;
   assert.match(coord, /\nyou: claude:coord: coordinator of 1 open task\(s\); may claim 1 READY task\(s\)\n/);
-  assert.match(coord, new RegExp(`\n {2}hb task claim DH-1 --as claude:coord\n {2}hb deliver DH-1 --as claude:coord ${ADMISSION.replace(/[()]/g, '\\$&')}\n`));
+  assert.match(coord, /\n {2}hb task claim DH-1 --as claude:coord\n {2}hb deliver DH-1 --as claude:coord\n/);
   assert.match(coord, /\nload \(required for your role\): hb-guide, hb-coordinator, hb-implementer; also hb-delivery \(the stages and gates\); hb-batch/);
   const nobody = start(project).stdout;
   assert.match(nobody, /\nyou: not named yet\./);
@@ -272,12 +273,12 @@ test('a person made every role by hb task role-default gets the one hb deliver l
   const next = lines(run(project, ['next-step', 'DH-1'], { as: me }).stdout);
   const screen = run(project, ['start', '--as', me]).stdout.split('\n');
   // The one line first, then the PO's two close lines; none of the separate steps.
-  for (const l of [created, next]) assert.deepEqual([l[0], l.length], [single(false), 3]);
-  assert.equal(screen[screen.indexOf('next, for DH-1 at IDEA:') + 1], `  ${single(false)}`);
+  for (const l of [created, next]) assert.deepEqual([l[0], l.length], [single(true), 3]);
+  assert.equal(screen[screen.indexOf('next, for DH-1 at IDEA:') + 1], `  ${single(true)}`);
   assert.ok(!screen.some((l) => /hb run harness-groom|hb task goal-fit|hb run --wait/.test(l)), screen.join('\n'));
-  // Under admission auto the argument is left out of the same line, as of the next write.
-  task(project, ['set', 'admission', 'auto', '--channel', 'chat: "one delivery call builds and integrates"'], { as: me });
-  assert.equal(lines(run(project, ['next-step', 'DH-1'], { as: me }).stdout)[0], single(true));
+  // The explicit opt-out restores the typed declaration.
+  task(project, ['set', 'admission', 'declared', '--channel', 'chat: "require a declaration"'], { as: me });
+  assert.equal(lines(run(project, ['next-step', 'DH-1'], { as: me }).stdout)[0], single(false));
   // The owner is part of the setup: where nobody is named owner the same person keeps today's lines.
   const unowned = fixtures.tasks(0).project;
   task(unowned, roles(false), { as: me });
@@ -481,7 +482,7 @@ test('the role table, what stays apart, the naming and the recording rule are on
   const readme = read('docs/readme-reference.md').split('## Start here\n')[1].split('\n## ')[0];
   for (const s of [DEFAULT, NAMES, RECORDING]) assert.ok(readme.includes(s), `README: ${s.slice(0, 50)}`);
   // The default in the same words in the skills of the two roles it gives and in the cold-start chain.
-  for (const f of ['components/delivery/skills/hb-po/SKILL.md', 'components/delivery/skills/hb-coordinator/SKILL.md', 'docs/cold-start.md', 'docs/guide.md']) assert.ok(read(f).includes(DEFAULT), f);
+  for (const f of ['components/delivery/skills/hb-po/SKILL.md', 'components/delivery/skills/hb-coordinator/SKILL.md', 'docs/cold-start.md', 'docs/guide.md']) assert.ok((f === 'docs/guide.md' ? guideText() : read(f)).includes(DEFAULT), f);
   // Every "never" of a role skill names something the code or the shared rules make true for that role.
   assert.doesNotMatch(read('components/delivery/skills/hb-po/SKILL.md'), /^- Build, review or accept/m);
   assert.doesNotMatch(read('components/delivery/skills/hb-owner/SKILL.md'), /Accept a change you built/);
@@ -549,6 +550,21 @@ test('a product owner by delegation is shown as such, with the person who delega
   const out = start(project, 'claude:deputy').stdout;
   assert.match(out, /\nyou: claude:deputy: [^\n]*product owner by delegation of human:robert/);
   assert.doesNotMatch(out, /\nyou: claude:deputy: [^\n]*PO of/);
+});
+
+test('a paused agent-owned task offers the resume to the human owner its accepted handover names (DH-1021)', () => {
+  const { project } = fixtures.tasks(1);
+  refine(project, 'DH-1', 'human:robert', { po: 'claude:coord', owner: 'claude:coord', coordinator: 'claude:coord' });
+  task(project, ['pause', 'DH-1', '--reason', 'owner hold'], { as: 'claude:coord' });
+  const authorization = { owner: 'human:robert', delegate: 'claude:coord', roles: ['po', 'owner', 'coordinator'], tasks: ['DH-1'],
+    words: 'Appoint claude:coord to these roles.', source: 'owner chat 2026-11-20 message 7' };
+  task(project, ['handover', 'DH-1', '--authorization', writeJsonFile(fs.mkdtempSync(path.join(TEST_TMP, 'hb-dh1021-')), 'auth.json', authorization)], { as: 'claude:coord' });
+  const resumeLine = 'hb task resume DH-1 --channel "<your words and where you said them>" --as human:robert';
+  assert.equal(run(project, ['next-step', 'DH-1'], { as: 'human:robert' }).stdout, `next: ${resumeLine}\n`);
+  // Someone the handover does not name is offered nothing, and the write's own next step is not a resume line.
+  assert.doesNotMatch(run(project, ['next-step', 'DH-1'], { as: 'human:mallory' }).stdout, /hb task resume/);
+  const text = briefText(brief(project, { fetch: false, archon: { runs: () => ({ runs: [] }), get: () => ({}) }, as: 'human:robert' }));
+  assert.match(text, new RegExp(`\\n {2}next, for DH-1: ${resumeLine.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n`));
 });
 
 test('hb brief --as under a release whose task script has no start screen says what hb start says, with the upgrade', () => {

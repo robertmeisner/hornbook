@@ -25,6 +25,7 @@ import { installTool, pinnedRtk, toolDownload, toolInstalled, toolPath, toolSize
 import { agentCliProblem, stepEnv } from './node-env.mjs';
 import { exists, git, hashFile, readJson, run, writeJson, writeJsonAtomic } from './util.mjs';
 import { showState, STATE_DIRS, statePath, stateRel } from './names.mjs';
+import { stillWorking, withProgress } from './progress.mjs';
 
 export function activeRelease(project) {
   const { release } = readActive(project);
@@ -372,8 +373,9 @@ function passedBefore(artifacts, wt) {
   return before?.verdict === 'passed' && typeof wt === 'string' && before.workingPath === wt;
 }
 
-// Archon 0.14 records the launch workflow-source digest separately from its archived files.
-function trustedGroomSource(detail, runId, releaseYaml) {
+// Archon 0.14 records the launch workflow-source digest separately from its archived files. Its manifest names the Archon
+// version that captured them, which must be the version the run's release pinned (`pin`; no pin trusts no archive).
+function trustedGroomSource(detail, runId, releaseYaml, pin) {
   const meta = detail.metadata?.workflow_source;
   if (meta?.version !== 1 || detail.metadata?.dispatch?.source !== 'project' ||
       detail.metadata?.dispatch?.pack !== 'harness' || !/^[0-9a-f]{64}$/.test(meta.digest ?? '') ||
@@ -383,7 +385,7 @@ function trustedGroomSource(detail, runId, releaseYaml) {
   const manifestFile = path.join(root, 'manifest.json');
   if (!fs.lstatSync(manifestFile).isFile()) return false;
   const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
-  if (manifest.version !== 1 || manifest.engine_version !== '0.14.0' || manifest.workflow_name !== 'harness-groom') return false;
+  if (manifest.version !== 1 || !pin || manifest.engine_version !== pin || manifest.workflow_name !== 'harness-groom') return false;
   for (const key of ['origin', 'captured_at', 'digest', 'file_count', 'byte_count']) if (manifest[key] !== meta[key]) return false;
   if (JSON.stringify(manifest.source_config) !== JSON.stringify(meta.source_config)) return false;
   const files = [];
@@ -421,7 +423,7 @@ function groomSurfaceProof(project, runId, detail, artifacts, provenance, starte
     const gate = parsed.nodes.find((n) => n.id === 'final-gate' && n.indent === 2);
     const commands = parsed.lines.filter((line, i) => parsed.owner[i] === gate && line.trim() && !line.trim().startsWith('#'));
     if (!gate || !GROOM_SURFACE_PROOF_COMMANDS.includes(commands.at(-1)?.trim())) return false;
-    if (!trustedGroomSource(detail, runId, fs.readFileSync(workflowFile))) return false;
+    if (!trustedGroomSource(detail, runId, fs.readFileSync(workflowFile), started.release?.tools?.archon?.version)) return false;
     const nodes = (detail.nodes ?? []).filter((n) => n.nodeId === 'final-gate');
     if (nodes.length !== 1 || nodes[0].state !== 'completed') return false;
     const line = String(nodes[0].outputPreview ?? '').split(/\r?\n/)[0];
@@ -591,8 +593,8 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
       if (transcript.endsWith('\n')) iterations = transcript.trim().split('\n').map(JSON.parse).filter((e) => /^implement-iteration-/.test(e.step ?? '')
         && (e.type === 'node_complete' || (e.type === 'exec_output' && e.content === '<until_bash>')));
     } catch { /* incomplete evidence cannot establish exhaustion */ }
-    const task = String(detail.user_message ?? '').match(/^Backlog task ([A-Za-z]+-\d+)\b/)?.[1];
-    const named = String(provenance?.task ?? '').match(/^(?:Backlog task )?([A-Za-z]+-\d+)\b/)?.[1];
+    const task = String(detail.user_message ?? '').match(/^Backlog task ([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1];
+    const named = String(provenance?.task ?? '').match(/^(?:Backlog task )?([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1];
     const expectedProblems = new Set(['gate implement-result is failed', 'gate verify is skipped', 'gate final-gate is failed']);
     const ids = new Set();
     const valid = Number.isSafeInteger(limit) && limit > 0 && Array.isArray(attempts) && attempts.length === limit
@@ -669,6 +671,9 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
       const input = n.execution?.spend?.tokens?.value?.input;
       return [n.nodeId, { durationMs: Number.isFinite(n.durationMs) ? n.durationMs : null, inputTokens: Number.isFinite(input) ? input : null, at: n.startedAt ?? detail.started_at ?? null }];
     })),
+    // What Archon says each failed node died of, on one line cut at 300 characters: it tells a provider failure from the others
+    // in the runs report. A failed node with no error text is left out.
+    nodeErrors: Object.fromEntries((detail.nodes ?? []).filter((n) => n.state === 'failed' && typeof n.error === 'string').map((n) => [n.nodeId, n.error.replace(/\s+/g, ' ').trim().slice(0, 300)]).filter(([, text]) => text)),
   };
   recovery?.verify();
   if (exists(artifacts)) writeJsonAtomic(path.join(artifacts, 'run-record.json'), record);
@@ -746,6 +751,16 @@ export function journalLines(project) {
   });
 }
 
+// The spend the harness recorded for each run a spend limit stopped, as a Map from run id: the last journal line of a run
+// with a non-empty `stopped` and a `usd` above 0. The journal's `usd` is 0 both when nothing was metered and when nothing was spent.
+export function stoppedSpend(project) {
+  const spent = new Map();
+  for (const r of journalLines(project)) {
+    if (typeof r.run === 'string' && r.run && typeof r.stopped === 'string' && r.stopped.trim() && Number.isFinite(r.usd) && r.usd > 0) spent.set(r.run, r.usd);
+  }
+  return spent;
+}
+
 export const RECOVERY_MODES = ['resume', 'adopt'];
 const attemptNumber = (value) => (Number.isSafeInteger(value) && value > 0 ? value : 0);
 
@@ -785,6 +800,7 @@ export function latestAttemptOf(project, runId) {
 }
 
 export const taskScript = (project, args, { exec = run, ...opts } = {}) => {
+  stillWorking(`task ${args[0]}`);
   const res = exec(process.execPath, [statePath(project, 'bin/task.mjs'), ...args], { cwd: project, allowFail: true, ...opts });
   if (!res.ok) throw new Error(`task ${args[0]}: ${res.stderr.trim() || (res.status === null ? 'stopped before it finished' : `exited ${res.status}`)}`);
   return args.includes('--json') ? JSON.parse(res.stdout) : res.stdout;
@@ -816,13 +832,18 @@ function ledgerChanges(project, before) {
 }
 
 // Fetches origin's <branch> into its remote-tracking ref, the ref Archon cuts a run from. { missing } | { error } | { ref }.
+// One network trip when the branch is there; only a failed fetch asks ls-remote, to tell a missing branch from an
+// unreachable origin (DH-995). git's own fetch text may be translated, so only ls-remote's status 2 says missing.
 export function fetchBranch(project, branch) {
+  const ref = `refs/remotes/origin/${branch}`;
+  stillWorking(`fetch ${branch} from origin`);
+  const fetched = git(project, 'fetch', '-q', 'origin', `+refs/heads/${branch}:${ref}`);
+  if (fetched.ok) return { ref };
+  stillWorking(`ask origin whether ${branch} exists`);
   const listed = git(project, 'ls-remote', '--exit-code', 'origin', `refs/heads/${branch}`);
   if (listed.status === 2) return { missing: true };
-  const ref = `refs/remotes/origin/${branch}`;
-  const fetched = listed.ok ? git(project, 'fetch', '-q', 'origin', `+refs/heads/${branch}:${ref}`) : listed;
-  if (!fetched.ok) return { error: fetched.stderr.trim() || `git exited ${fetched.status}` };
-  return { ref };
+  const failed = listed.ok ? fetched : listed;
+  return { error: failed.stderr.trim() || `git exited ${failed.status}` };
 }
 
 // Fetches origin's <branch> and reads the release its ledger names.
@@ -1292,7 +1313,11 @@ export function launchEstimateLines(project, release, workflow, { task, deepseek
 
 // `hb run --preflight`: read what the run would need, print it, and stop before any Archon process, run record or
 // model call. Launch refusals are reported as unmet requirements. Returns { ok, lines }; the caller prints and exits.
-export function preflightReport(project, workflow, { task, actor, subject, head, branch, claimed, message = '', noWorktree = false, env = process.env, auth = () => ({}) } = {}) {
+export function preflightReport(project, workflow, options) {
+  return withProgress(() => preflightReportBody(project, workflow, options));
+}
+
+function preflightReportBody(project, workflow, { task, actor, subject, head, branch, claimed, message = '', noWorktree = false, env = process.env, auth = () => ({}) } = {}) {
   const release = activeRelease(project);
   const steps = workflowSteps(project, workflow, release);
   // The login is judged with the environment a run gets, so the folder a run uses is the one asked; an unusable
@@ -1436,7 +1461,11 @@ function selectRecheckTarget(project, task, subject, head) {
   return sel;
 }
 
-export function prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout = 180000, namingMs } = {}) {
+export function prepareRun(project, workflow, message, options) {
+  return withProgress(() => prepareRunBody(project, workflow, message, options));
+}
+
+function prepareRunBody(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout = 180000, namingMs } = {}) {
   validateRunTargetOptions(workflow, { task, subject, head });
   if (workflow === RECHECK) {
     // Capture the task version or the task branch head at launch: fetch both before the selection reads them.
@@ -2149,7 +2178,11 @@ async function settle(project, runId, ms = 60000) {
 // record lock, the lock recovery also takes: a check cannot record a run while a continuation is starting, and a
 // continuation cannot start under a check that is recording. The retrospective runs after the lock is released, so its
 // filing call never holds up a recovery.
-export async function checkRun(project, runId, actor, { digest, reconcile, close, reverify, lock, filingExec, recovery } = {}) {
+export async function checkRun(project, runId, actor, options) {
+  return withProgress(() => checkRunBody(project, runId, actor, options));
+}
+
+async function checkRunBody(project, runId, actor, { digest, reconcile, close, reverify, lock, filingExec, recovery } = {}) {
   const query = recovery ? (_project, args, timeout) => recovery.read(args, timeout) : archonJson;
   recovery?.verify();
   const settled = await withRecordLock(project, runId, async () => {
@@ -2609,9 +2642,11 @@ const cutKey = (line, k) => { const m = /^checks key ([0-9a-f]{16,})\.\.\.$/.exe
 
 // Any step can write checks.json, so a reused result counts only for the final commit's key, printed by a completed gate
 // node: verify for its own result, or final-gate when it reuses a post-fix result at the final commit (DH-55).
+// An entry marked wholeSuiteOwed (DH-931, DH-969) is an afterFix result, whose key is that tier's and not the full tier's: it
+// makes no full-check claim to compare with the final commit's full key, and landing takes it for no full-check proof.
 export function checksProblems(nodes, checks, expected) {
   if (!Array.isArray(checks)) return [];
-  const keys = [...new Set(checks.filter((c) => c?.reused === true).map((c) => c.key))];
+  const keys = [...new Set(checks.filter((c) => c?.reused === true && c.wholeSuiteOwed !== true).map((c) => c.key))];
   const gates = nodes.filter((n) => (n.nodeId === 'verify' || n.nodeId === 'final-gate') && n.state === 'completed');
   const lines = gates.flatMap((n) => String(n.outputPreview ?? '').split(/\r?\n/));
   return keys.flatMap((k) => [
@@ -3253,10 +3288,11 @@ function taskSizes(project) {
   try { return JSON.parse(res.stdout); } catch (e) { throw new Error(`task sizes printed no readable JSON: ${e.message}`); }
 }
 
-// Regenerates the marked part of docs/costs.md from one run-list call and the task sizes. Never throws: the outcome is only
-// reported. The run list is checked before the sizes are read, so a refused list reports its own reason.
+// Regenerates the marked part of docs/costs.md from one run-list call, the task sizes and the known spend of the runs a spend
+// limit stopped. Never throws: the outcome is only reported. The run list is checked before the sizes and the run log are read,
+// so a refused list reports its own reason.
 // Each process writes its own temporary file and renames it, so the record is never half-written.
-export function updateCostRecord(project, listRuns = () => archonJson(project, ['workflow', 'runs', '--limit', '10000']), readSizes = taskSizes, verify = () => {}) {
+export function updateCostRecord(project, listRuns = () => archonJson(project, ['workflow', 'runs', '--limit', '10000']), readSizes = taskSizes, verify = () => {}, readSpent = stoppedSpend) {
   const file = path.join(project, 'docs/costs.md');
   let bytes;
   try { bytes = fs.readFileSync(file); } catch { return { skipped: true }; }
@@ -3272,7 +3308,9 @@ export function updateCostRecord(project, listRuns = () => archonJson(project, [
   if (refused) return { error: refused };
   let sizes;
   try { sizes = readSizes(project); } catch (e) { return { error: `sizes: ${e.message}` }; }
-  const out = renderCosts(list, sizes);
+  let spent;
+  try { spent = readSpent(project); } catch (e) { return { error: `run log: ${e.message}` }; }
+  const out = renderCosts(list, sizes, spent);
   if (out.refused) return { error: out.refused };
   verify();
   const tmp = path.join(path.dirname(file), `.costs.md.${process.pid}.tmp`);
@@ -3287,32 +3325,40 @@ export function updateCostRecord(project, listRuns = () => archonJson(project, [
 }
 
 // The one place a foreground console starts. Tests may pass another start function, but this default always hides the
-// child window on Windows and is the call the static WindowsHide check audits.
-function startUiProcess(bin, args, { cwd, env, stdio }) {
-  return spawn(bin, args, { cwd, env, stdio, windowsHide: true });
+// child window on Windows and is the call the static WindowsHide check audits. Every other option the caller gives,
+// such as the detached process group the hub ends on stop, is forwarded.
+function startUiProcess(bin, args, opts) {
+  return spawn(bin, args, { ...opts, windowsHide: true });
+}
+
+// Starts one console and keeps its start record; the caller holds the child, and `serve` waits for it while the hub
+// (`hb ui` with its page) ends it with the process tree when it stops.
+export function consoleChild(project, port, { spawnImpl = startUiProcess, env, detached = false } = {}) {
+  const release = activeRelease(project);
+  const bin = archonBinFor(release);
+  const file = statePath(project, 'ui.json');
+  const child = spawnImpl(bin, ['serve', ...(port ? ['--port', String(port)] : [])], { cwd: project, env: env ?? archonEnv(), stdio: 'inherit', windowsHide: true, ...(detached && { detached: true }) });
+  // A start record identifies this project, the release and pin it resolved, and the process on this host. Older
+  // records with fewer fields are observed as legacy/unknown rather than assumed to be this project's console.
+  child.once('spawn', () => writeJson(file, {
+    pid: child.pid,
+    port: Number(port ?? 3090),
+    project: realProject(project),
+    host: os.hostname(),
+    release: release.id ?? null,
+    pin: release.tools?.archon?.version ?? null,
+    startedAt: new Date().toISOString(),
+  }));
+  child.on('close', () => {
+    const { record } = readUiMetadata(project);
+    if (record?.pid === child.pid) fs.rmSync(file, { force: true });
+  });
+  return child;
 }
 
 export function serve(project, port, { spawnImpl = startUiProcess, env } = {}) {
   return new Promise((resolve) => {
-    const release = activeRelease(project);
-    const bin = archonBinFor(release);
-    const file = statePath(project, 'ui.json');
-    const child = spawnImpl(bin, ['serve', ...(port ? ['--port', String(port)] : [])], { cwd: project, env: env ?? archonEnv(), stdio: 'inherit', windowsHide: true });
-    // A start record identifies this project, the release and pin it resolved, and the process on this host. Older
-    // records with fewer fields are observed as legacy/unknown rather than assumed to be this project's console.
-    child.once('spawn', () => writeJson(file, {
-      pid: child.pid,
-      port: Number(port ?? 3090),
-      project: realProject(project),
-      host: os.hostname(),
-      release: release.id ?? null,
-      pin: release.tools?.archon?.version ?? null,
-      startedAt: new Date().toISOString(),
-    }));
-    child.on('close', (code) => {
-      const { record } = readUiMetadata(project);
-      if (record?.pid === child.pid) fs.rmSync(file, { force: true });
-      resolve(code);
-    });
+    const child = consoleChild(project, port, { spawnImpl, env });
+    child.on('close', (code) => resolve(code));
   });
 }

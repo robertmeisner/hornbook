@@ -10,7 +10,7 @@ import { initProject, setComponent } from '../src/edit.mjs';
 import { verifyRun } from '../src/archon.mjs';
 import { activate, install, readActive, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
 import { latestStable, resolveComponent } from '../src/resolve.mjs';
-import { hashFile, readJson, writeFile, writeJson } from '../src/util.mjs';
+import { hashFile, readJson, storeDir, writeFile, writeJson } from '../src/util.mjs';
 import { statePath } from '../src/names.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
@@ -478,7 +478,7 @@ test('missing release is rebuilt only when its content matches active state', as
 test('pinned remote snapshot tampering is refused', async () => {
   const b = builderProject(); await lockProject(b);
   const lock = readJson(path.join(b, 'harness.lock.json'));
-  const file = path.join(process.env.HB_HOME, '.dev-harness/cache/git', lock.components.up.commit, 'skills/up-skill/SKILL.md');
+  const file = path.join(storeDir(), 'cache/git', lock.components.up.commit, 'skills/up-skill/SKILL.md');
   const original = fs.readFileSync(file);
   try {
     fs.writeFileSync(file, 'tampered');
@@ -491,7 +491,7 @@ test('pinned remote snapshot tampering is refused', async () => {
 test('changed constraint cannot accept tampered snapshot at the same commit', async () => {
   const b = builderProject(); await lockProject(b);
   const lock = readJson(path.join(b, 'harness.lock.json'));
-  const file = path.join(process.env.HB_HOME, '.dev-harness/cache/git', lock.components.up.commit, 'skills/up-skill/SKILL.md');
+  const file = path.join(storeDir(), 'cache/git', lock.components.up.commit, 'skills/up-skill/SKILL.md');
   const original = fs.readFileSync(file);
   const manifest = readJson(path.join(b, 'harness.json'));
   manifest.components.up.source.constraint = lock.components.up.version;
@@ -546,7 +546,7 @@ test('host run verification blocks undeclared gates and nested stray files', () 
   writeJson(statePath(p, 'active.json'), { release: 'test' });
   writeJson(statePath(p, 'releases/test/release.json'), release);
   writeJson(statePath(p, 'ledger.json'), { files: {}, preexisting: {}, reused: {} });
-  const tool = path.join(process.env.HB_HOME, '.dev-harness/tools/archon/test', path.basename(process.execPath));
+  const tool = path.join(storeDir(), 'tools/archon/test', path.basename(process.execPath));
   fs.mkdirSync(path.dirname(tool), { recursive: true });
   fs.copyFileSync(process.execPath, tool);
   const shim = path.join(tmp, 'archon-fixture.cjs');
@@ -815,6 +815,8 @@ test('own release prepares one version and remains current after its inputs are 
   assert.equal(release.builder.version, '1.2.3');
   assert.equal(readJson(path.join(own, 'package.json')).version, '1.2.3');
   assert.equal(readJson(path.join(own, 'package-lock.json')).packages[''].version, '1.2.3');
+  assert.match(fs.readFileSync(path.join(own, 'docs/guide.md'), 'utf8'), /^Applies to builder 1\.2\.3\.$/m);
+  assert.match(fs.readFileSync(path.join(built.dir, 'skills/hb-guide/guide.md'), 'utf8'), /^Applies to builder 1\.2\.3\.$/m);
   assert.match(execFileSync(process.execPath, [path.join(own, 'bin/hb.mjs'), '--version'], { cwd: own, encoding: 'utf8', windowsHide: true }), /^hb 1\.2\.3 /);
   const { importHost } = await import(new URL(`file://${own}/src/host.mjs`));
   const host = importHost(own, release.builder);
@@ -829,11 +831,13 @@ test('own release prepares one version and remains current after its inputs are 
   assert.equal(result.upToDate, true);
   assert.deepEqual(snapshot(own, Object.keys(before)), before);
   fs.appendFileSync(path.join(own, 'docs/guide.md'), '\nA new guide.\n');
+  const guideBeforeFailure = fs.readFileSync(path.join(own, 'docs/guide.md'), 'utf8');
   const failed = await upgrade(own, { locked: true, bump: 'patch', validate: () => ({ ok: false, results: [{ ok: false }] }) });
   assert.equal(failed.activated, false);
   assert.equal(failed.release, 'hornbook-1.2.4');
   assert.equal(readActive(own).release, 'hornbook-1.2.3');
   assert.deepEqual(snapshot(own, Object.keys(before)), before);
+  assert.equal(fs.readFileSync(path.join(own, 'docs/guide.md'), 'utf8'), guideBeforeFailure);
   const candidate = readJson(statePath(own, 'build/hornbook-1.2.4/release.json'));
   assert.equal(candidate.builder.version, '1.2.4');
   const updated = await upgrade(own, { locked: true, bump: 'patch', validate: () => ({ ok: true, results: [] }) });

@@ -8,8 +8,12 @@ import { guidanceHistory } from '../src/diff.mjs';
 
 const store = path.join(TEST_TMP, 'releases');
 const files = ['skills/hb-guide/SKILL.md', 'skills/hb-delivery/coordinator-playbook.md'];
-function release(id, guide, playbook) {
+function release(id, guide, playbook, topics = {}) {
   const dir = path.join(store, id);
+  for (const [name, value] of Object.entries(topics)) {
+    fs.mkdirSync(path.join(dir, 'skills/hb-guide/guide'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'skills/hb-guide/guide', name), value);
+  }
   for (const [name, value] of [[files[0], guide], [files[1], playbook]]) {
     const file = path.join(dir, name);
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -34,6 +38,16 @@ test('compares each recorded update, including changes in intermediate versions'
   assert.deepEqual(result.changes.map(({ from, to }) => [from, to]), [['r1', 'r2'], ['r2', 'r3']]);
   assert.deepEqual(result.changes[0].documents[0].added, ['Read updated guide']);
   assert.deepEqual(result.changes[1].documents[2].added, ['New handoff']);
+});
+
+test('topic files of the guide are compared after the three documents: held by both, or by one release only', () => {
+  const t1 = release('t1', 'Guide\n', 'Handoff\n', { 'both.md': 'keep\nold line\n', 'gone.md': 'x\ny\n' });
+  const t2 = release('t2', 'Guide\n', 'Handoff\n', { 'both.md': 'keep\nnew line\n', 'new.md': 'p\nq\n' });
+  const docs = guidanceHistory(t1, t2, [{ from: null, release: 't1' }, { from: 't1', release: 't2' }]).changes[0].documents;
+  assert.deepEqual(docs.map((d) => d.file.replace('skills/hb-guide/guide/', 'topic ')), ['skills/hb-guide/SKILL.md', 'skills/hb-guide/guide.md', 'skills/hb-delivery/coordinator-playbook.md', 'topic both.md', 'topic gone.md', 'topic new.md']);
+  assert.deepEqual(docs.slice(3).map((d) => [d.available, d.removed, d.added]), [[true, ['old line'], ['new line']], [true, ['x', 'y'], []], [true, [], ['p', 'q']]]);
+  // With no topic folder in either release the list is the three documents, as it was.
+  assert.equal(guidanceHistory(a, b, history).changes[0].documents.length, 3);
 });
 
 test('unknown, ambiguous, broken and missing history do not claim an empty delta', () => {

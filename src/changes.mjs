@@ -4,8 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { builderIdentity, compareHb, hbId, unknownWhy } from './identity.mjs';
+import { withLock } from './integrate.mjs';
 import { readActive } from './project.mjs';
-import { git, readJson, sha256, userHome, writeJsonAtomic } from './util.mjs';
+import { git, readJson, sha256, storeDir, writeJsonAtomic } from './util.mjs';
 import { lockPath, showState, STATE_DIRS, statePath, stateRel } from './names.mjs';
 
 export { compareHb, compareVersions, hbId } from './identity.mjs';
@@ -340,7 +341,7 @@ export function partsOf(project, { me = thisHb(), drift = [] } = {}) {
 
 // One file under the hb home lists every project an hb command ran in: its path, its repository identity (the origin
 // URL, else the git folder), the hb that last ran there, its active release and when. Machine-local, never committed.
-export const projectsFile = (env = process.env) => path.join(userHome(env), '.dev-harness', 'projects.json');
+export const projectsFile = (env = process.env) => path.join(storeDir(env), 'projects.json');
 
 function identityOf(project) {
   const dir = commonDir(project);
@@ -352,6 +353,20 @@ function identityOf(project) {
   return path.resolve(dir);
 }
 
+const LOCK_WAIT_MS = 3000;
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+// withLock refuses at once a lock another process holds; the list's writers wait for it a bounded few seconds instead.
+function withProjectsLock(file, fn) {
+  const deadline = performance.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try { return withLock(file, fn); } catch (e) {
+      if (e.code !== 'lock-held' || performance.now() >= deadline) throw e;
+      pause(50);
+    }
+  }
+}
+
 // Records this command; returns an error text when the list cannot be read or written (the command goes on).
 export function touchProject(project, { env = process.env, me = thisHb(), now = new Date().toISOString() } = {}) {
   let active = null;
@@ -359,12 +374,13 @@ export function touchProject(project, { env = process.env, me = thisHb(), now = 
   if (!active?.release) return null;
   const file = projectsFile(env);
   try {
-    const list = readJson(file, { projects: [] });
-    const identity = identityOf(project);
-    const projects = (Array.isArray(list.projects) ? list.projects : []).filter((p) => p.identity !== identity);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    writeJsonAtomic(file, { projects: [...projects, { identity, path: path.resolve(project), hb: { version: me.version, fingerprint: me.fingerprint, source: me.source, sourceContent: me.sourceContent }, release: active.release, builder: active.builder ?? null, activatedBy: active.activatedBy ?? null, at: now }] });
-    return null;
+    return withProjectsLock(`${file}.lock`, () => {
+      const list = readJson(file, { projects: [] });
+      const identity = identityOf(project);
+      const projects = (Array.isArray(list.projects) ? list.projects : []).filter((p) => p.identity !== identity);
+      writeJsonAtomic(file, { projects: [...projects, { identity, path: path.resolve(project), hb: { version: me.version, fingerprint: me.fingerprint, source: me.source, sourceContent: me.sourceContent }, release: active.release, builder: active.builder ?? null, activatedBy: active.activatedBy ?? null, at: now }] });
+      return null;
+    });
   } catch (e) { return `cannot record this project in ${file}: ${e.message.split('\n')[0]}`; }
 }
 
@@ -379,11 +395,14 @@ export const listedProjects = (project, { env = process.env } = {}) => listedEnt
 // hb uninstall --all --yes drops this project's entries (DH-887); other projects' entries stay. Returns how many it dropped and
 // throws when the file cannot be written.
 export function forgetProject(project, { env = process.env } = {}) {
-  const { list, entries } = listedEntries(env);
-  const kept = entries.filter((p) => !listedHere(project)(p));
-  if (kept.length === entries.length) return 0;
-  writeJsonAtomic(projectsFile(env), { ...list, projects: kept });
-  return entries.length - kept.length;
+  const file = projectsFile(env);
+  return withProjectsLock(`${file}.lock`, () => {
+    const { list, entries } = listedEntries(env);
+    const kept = entries.filter((p) => !listedHere(project)(p));
+    if (kept.length === entries.length) return 0;
+    writeJsonAtomic(file, { ...list, projects: kept });
+    return entries.length - kept.length;
+  });
 }
 
 // hb projects: every project the list holds, with its release against this hb: behind when an older hb built it.

@@ -376,7 +376,8 @@ function youRows(you) {
   // The skills of the actor's roles that this project's release has not installed; the CLI may know more than it.
   ...(you.missingSkills.length ? [`  this project's release does not have ${you.missingSkills.join(', ')} yet: the coordinator gets ${you.missingSkills.length > 1 ? 'them' : 'it'} with hb upgrade --bump patch`] : []),
   // The first line that stands alone as a command; a lead-in sentence ending in a colon needs the lines after it.
-  ...(titles.length ? [you.next ? `  next, for ${you.next.task}: ${you.next.lines.find((l) => l.startsWith('hb ')) ?? you.next.lines[0]}` : '  next: nothing waits on you now'] : []),
+  // A person the ledger names no role, such as the human owner an agent handover names, still sees the step offered to them (DH-1021).
+  ...(you.next || titles.length ? [you.next ? `  next, for ${you.next.task}: ${you.next.lines.find((l) => l.startsWith('hb ')) ?? you.next.lines[0]}` : '  next: nothing waits on you now'] : []),
   `  hb start --as ${you.actor} shows the whole start screen`];
 }
 

@@ -10,6 +10,7 @@ import { doctor, printDoctor } from '../src/doctor.mjs';
 import { loadManifest } from '../src/manifest.mjs';
 import { SETS_DIR, applyModels, modelSets, readModelSet, resolveModels } from '../src/models.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
+import { guideText } from './guide-text.mjs';
 
 const REPO = path.resolve(import.meta.dirname, '..');
 const FIXTURE = path.join(import.meta.dirname, 'fixtures/models');
@@ -254,11 +255,11 @@ test('switching from an equal file to a set changes the content hash', async () 
 
 test('the Terra Sol API documentation covers setup and Pi safeguards', () => {
   for (const f of ['README.md', 'docs/guide.md', 'docs/readme-reference.md']) {
-    const text = read(path.join(REPO, f)).replace(/\s+/g, ' ');
+    const text = (f === 'docs/guide.md' ? guideText() : read(path.join(REPO, f))).replace(/\s+/g, ' ');
     for (const phrase of [/terra-sol-api/, /hb doctor/, /OPENAI_API_KEY/, /no per-step USD cap/, /read guard/, /shell can see `OPENAI_API_KEY`/, /What guards a Pi step/]) assert.match(text, phrase, `${f}: ${phrase}`);
   }
   for (const f of ['docs/guide.md', 'docs/readme-reference.md']) {
-    const text = read(path.join(REPO, f)).replace(/\s+/g, ' ');
+    const text = (f === 'docs/guide.md' ? guideText() : read(path.join(REPO, f))).replace(/\s+/g, ' ');
     for (const phrase of [/both models.*Pi's catalog with prices/, /workflow-models\.yaml.*wins/, /hb build --bump patch/, /hb apply/, /implement loop takes `archon\.effort`/, /The Pi route/]) assert.match(text, phrase, `${f}: ${phrase}`);
     const switchInstructions = text.match(/(?:To switch to|For) `terra-sol-api`,[^]*?(?= `hb doctor` prints| `HB_CLAUDE_CONFIG_DIR` runs)/)?.[0] ?? '';
     assert.match(switchInstructions, /existing project manifest \(`hornbook\.json`, or legacy `harness\.json`\)/, f);
@@ -266,7 +267,7 @@ test('the Terra Sol API documentation covers setup and Pi safeguards', () => {
 });
 
 test('model-set Pi links lead to unique targets at the guide passages', () => {
-  const guide = read(path.join(REPO, 'docs/guide.md'));
+  const guide = guideText().replace(/\r\n/g, '\n');
   for (const [anchor, title, opening] of [
     ['the-pi-route', 'The Pi route', 'To run a step on an OpenAI model through the API:'],
     ['what-guards-a-pi-step', 'What guards a Pi step', 'A Pi step has less than a Claude step.'],
@@ -276,23 +277,23 @@ test('model-set Pi links lead to unique targets at the guide passages', () => {
     assert.ok(guide.includes(`<a name="${anchor}"></a>\n\n**${title}.** ${opening}`), anchor);
   }
 
-  for (const f of ['README.md', 'docs/guide.md', 'docs/readme-reference.md']) {
-    const paragraph = read(path.join(REPO, f)).split('\n').find((line) => line.includes('terra-sol-api') && line.includes('[What guards a Pi step]')) ?? '';
+  for (const f of ['README.md', 'docs/guide/models.md', 'docs/readme-reference.md']) {
+    const paragraph = read(path.join(REPO, f)).replace(/\r\n/g, '\n').split('\n').find((line) => line.includes('terra-sol-api') && line.includes('[What guards a Pi step]')) ?? '';
     const links = [...paragraph.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)];
     for (const [label, anchor] of [['The Pi route', 'the-pi-route'], ['What guards a Pi step', 'what-guards-a-pi-step']]) {
       const matches = links.filter((link) => link[1] === label);
       assert.equal(matches.length, 1, `${f}: ${label}`);
       const target = new URL(matches[0][2], pathToFileURL(path.join(REPO, f)));
-      assert.equal(fileURLToPath(target), path.join(REPO, 'docs/guide.md'), f);
+      assert.equal(fileURLToPath(target), path.join(REPO, 'docs/guide/models.md'), f);
       assert.equal(target.hash, `#${anchor}`, f);
     }
-    if (f === 'README.md') assert.ok(links.some((link) => link[2] === 'docs/guide.md#choosing-the-model-for-each-step'));
+    if (f === 'README.md') assert.ok(links.some((link) => link[2] === 'docs/guide/models.md#choosing-the-model-for-each-step'));
   }
 });
 
 test('the guide, README and docs/workflows.md describe the model sets', () => {
   const text = (f) => read(path.join(REPO, f)).replace(/\s+/g, ' ');
-  const guide = text('docs/guide.md');
+  const guide = guideText().replace(/\s+/g, ' ');
   const readme = text('docs/readme-reference.md');
   assert.doesNotMatch(guide, /ships no mapping/);
   for (const [f, t] of [['docs/guide.md', guide], ['docs/readme-reference.md', readme]]) {

@@ -117,7 +117,7 @@ export const node = (nodeId, state, durationMs, input, outputPreview = `${nodeId
 
 export function stage({ improvement, stub = { improvement: { filed: true, task: 'DH-9' } }, implementMs = 40 * MIN, gate = 'completed', seed = true, projectSetting,
   release = 'rel-1', workflow = 'harness-task', legacy = false, builder = BUILDER, taskGates = ['final-gate'], extraNodes = [], status = 'completed', diagnostic = null,
-  implementState = 'completed' } = {}) {
+  implementState = 'completed', task = 'DH-1' } = {}) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'run-retro-'));
   const p = project(root, improvement, stub, legacy, builder, taskGates);
   // The project is a repository whose baseline commit holds the ledger naming the release, as a run's baseline does.
@@ -131,11 +131,11 @@ export function stage({ improvement, stub = { improvement: { filed: true, task: 
   const artifacts = path.join(root, 'artifacts/runs', RUN);
   fs.mkdirSync(artifacts, { recursive: true });
   const lockFingerprint = JSON.parse(fs.readFileSync(path.join(p, '.harness/active.json'), 'utf8')).lockFingerprint;
-  writeJson(path.join(artifacts, 'provenance.json'), { run: RUN, workflow, task: 'DH-1', release, lockFingerprint, builder, baseline });
+  writeJson(path.join(artifacts, 'provenance.json'), { run: RUN, workflow, task, release, lockFingerprint, builder, baseline });
   if (diagnostic) writeJson(path.join(artifacts, 'implement-diagnostic.json'), diagnostic);
   const detail = path.join(root, 'detail.json');
   writeJson(detail, {
-    status, workflow_name: workflow, user_message: 'Backlog task DH-1 v', working_path: wt, transcript_path: path.join(root, 'logs', `${RUN}.jsonl`),
+    status, workflow_name: workflow, user_message: `Backlog task ${task} v`, working_path: wt, transcript_path: path.join(root, 'logs', `${RUN}.jsonl`),
     started_at: '2026-11-05T10:00:00.000Z', completed_at: '2026-11-05T11:00:00.000Z', checkout_baseline: { commit: baseline },
     nodes: [node('implement', implementState, implementMs, 200_000), node('final-gate', gate, 1000, 0), ...extraNodes],
   });

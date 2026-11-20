@@ -4,17 +4,18 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkLimitSeconds, loadManifest, readProjectManifest, writeProjectManifest } from './manifest.mjs';
-import { DIGEST_STATE, lockName, lockPath, manifestName, RELEASE_LOCK, statePath, stateRel } from './names.mjs';
+import { assertStoreSeparate, DIGEST_STATE, lockPath, manifestName, RELEASE_LOCK, statePath } from './names.mjs';
 import { componentContent, diffLocks, lockFingerprint, resolveComponent, sourceKey } from './resolve.mjs';
 import { LIMITS_FILE, resolveLimits } from './limits.mjs';
 import { MODELS_FILE, applyModels, parseNodes, providerTable, readModelSet, readModels, resolveModels, writeEffortHints } from './models.mjs';
 import { JEV_MARKER, SETTINGS_FILE } from './project.mjs';
 import { GUIDE_DIR, readGuideSources, renderGuide, sameGuide } from './guide.mjs';
 import { LICENCE_DIR, LICENCE_MANIFEST, collectLicences, isLicenceFile, readOwnLicence, renderLicenseManifest } from './licences.mjs';
-import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, treeHash, walk, writeFile, writeJson } from './util.mjs';
+import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, treeHash, userHome, walk, writeFile, writeJson } from './util.mjs';
 
 // The builder's identity lives in identity.mjs, which every command asks cheaply; build and activation import it here.
 import { builderIdentity, builderRoot } from './identity.mjs';
+import { checkSourcePayload, ownCheckout, prepareSource, prepareSourceManifest, refuseShared, restoreReleaseFiles, saveReleaseFiles } from './source-release.mjs';
 export { builderIdentity, builderRoot };
 export const builderVersion = () => readJson(path.join(builderRoot, 'package.json')).version;
 
@@ -53,6 +54,35 @@ export function policyCore(policy, append = [], rules = [], closingLine = CORE_C
   return { text: head + lines + closing, headingFound: cut >= 0, head: bytes(head), append: bytes(lines), closing: bytes(closing), total: bytes(head + lines + closing) };
 }
 
+// The plan the Claude session hook follows (DH-1011), written beside the whole core as claude/hb-core/POLICY_PARTS_FILE: the text a
+// session gets before the backlog summary, and how many `policy.append` lines it leaves out. The head and the closing line always arrive
+// whole, then the longest prefix of appended lines that fits SESSION_CONTEXT_BUDGET with them; when a line is left out, one pointing line
+// names the file that holds it and the count, and counts against the budget, so one more whole line goes if it must.
+export const POLICY_PARTS_FILE = 'policy-core-parts.json';
+export function policyCoreParts(policy, append = []) {
+  const whole = policyCore(policy, append);
+  if (whole.total <= SESSION_CONTEXT_BUDGET) return { text: whole.text, omitted: 0 };
+  const closing = `\n${CORE_CLOSING}\n`;
+  const base = policyCore(policy);
+  const head = base.text.slice(0, base.text.length - closing.length);
+  const room = SESSION_CONTEXT_BUDGET - base.total;
+  const lineBytes = (line) => Buffer.byteLength(line) + 2;
+  const text = (keep) => head + append.slice(0, keep).map((line) => `\n${line}\n`).join('') + closing;
+  const pointing = (n) => `\n${n} appended policy line${n === 1 ? '' : 's'} left out of this message: the whole policy is in \`.claude/skills/hb-core/policy.md\`.\n`;
+  let keep = 0;
+  let used = 0;
+  while (keep < append.length && used + lineBytes(append[keep]) <= room) used += lineBytes(append[keep++]);
+  let omitted = append.length - keep;
+  let point = omitted ? pointing(omitted) : '';
+  while (omitted && used + Buffer.byteLength(point) > room) {
+    if (keep === 0) { point = ''; break; }
+    used -= lineBytes(append[--keep]);
+    omitted = append.length - keep;
+    point = pointing(omitted);
+  }
+  return { text: text(keep) + point, omitted };
+}
+
 // The two rules of "Further rules" that also bind a workflow node (DH-776 criterion 1, as the PO interpreted it), taken by name at build time.
 export const NODE_RULES = ['Unsafe commands', 'Yielded commands'];
 
@@ -69,19 +99,17 @@ export function nodeCore(policy, append = []) {
   return { text: policyCore(policy, append, missing.length ? [] : found, NODE_CLOSING).text, missing };
 }
 
-// A policy with the heading that is over budget stops the build: its rules would not arrive whole. One without it, such as a base
-// pinned before the heading existed, builds as before with a warning, because its owner can only move the pin. A recovery rebuild never calls this.
+// A policy with the heading never stops the build over its size: the plan beside the core drops whole appended lines that do not fit and
+// names the file that holds them, so a session always receives the head and the closing line whole (DH-1011). One without the heading, such
+// as a base pinned before the heading existed, builds as before with a warning, because its owner can only move the pin. A recovery rebuild
+// never calls this.
 function checkPolicyCore(core) {
-  if (core.total <= SESSION_CONTEXT_BUDGET) return;
+  if (core.total <= SESSION_CONTEXT_BUDGET || core.headingFound) return;
   const n = (x) => x.toLocaleString('en-US');
   const sizes = `${n(core.total)} bytes: ${n(core.head)} of policy text, ${n(core.append)} of policy.append lines and ${n(core.closing)} of closing line`;
   const limit = `${n(SESSION_CONTEXT_BUDGET)}-byte budget, which is the ${n(SESSION_CONTEXT_LIMIT)}-character limit of a Claude Code SessionStart hook less the room kept for the backlog summary the hook adds`;
   const above = `Claude Code saves a longer hook message to a file and shows the session only a 2,000-character preview, so most rules would not arrive`;
-  if (!core.headingFound) {
-    console.error(`hb: the policy has no "${FURTHER_RULES_HEADING}" line, so claude/hb-core/policy-core.md is the whole policy, ${sizes}, over the ${limit}. ${above}. Update the base pin to a release whose policy has that line.`);
-    return;
-  }
-  throw new Error(`claude/hb-core/policy-core.md would be ${sizes}, over the ${limit}. ${above}. Shorten policy.append or move rules below "${FURTHER_RULES_HEADING}" in the policy.`);
+  console.error(`hb: the policy has no "${FURTHER_RULES_HEADING}" line, so claude/hb-core/policy-core.md is the whole policy, ${sizes}, over the ${limit}. ${above}. Update the base pin to a release whose policy has that line.`);
 }
 
 // The estimate a release ships, read from the builder's cost record (`docs/costs.md`). A workflow's sample is its
@@ -139,8 +167,12 @@ export function estimateFromCosts(text) {
 }
 
 // `hb update <component>` names components only, so it leaves every base at its pin.
-export async function lockProject(dir, { refresh = false, only, write = true, locked = false } = {}) {
-  const manifest = loadManifest(dir, { refresh: refresh && !only?.length, locked });
+export async function lockProject(dir, options = {}) {
+  const { refresh = false, only, locked = false } = options;
+  return lockManifest(dir, loadManifest(dir, { refresh: refresh && !only?.length, locked }), options);
+}
+
+async function lockManifest(dir, manifest, { refresh = false, only, write = true, locked = false } = {}) {
   const file = lockPath(dir);
   const saved = readJson(file, { components: {} });
   const before = saved.components ?? {};
@@ -635,37 +667,37 @@ function resolveWorkflowPlugins(manifest, plugins) {
 
 // guideSources is the test seam for renderGuide: when given, the skill and guide.md are built from its texts, not the builder's documents.
 export async function buildRelease(dir, options = {}) {
-  const own = !options.recovery && fs.realpathSync(dir) === fs.realpathSync(builderRoot) && readProjectManifest(dir).name === 'hornbook';
-  const files = [manifestName(dir), lockName(dir), stateRel(dir, '.gitignore'), ...(own ? ['package.json', 'package-lock.json'] : [])];
-  const saved = Object.fromEntries(files.map((f) => [f, exists(path.join(dir, f)) ? fs.readFileSync(path.join(dir, f)) : null]));
+  assertStoreSeparate(dir, userHome());
+  if (!options.recovery) refuseShared(dir, 'build', options.bump ? ['--bump', options.bump] : []);
+  const own = !options.recovery && ownCheckout(dir);
+  const saved = saveReleaseFiles(dir, own);
   try {
-    if (options.bump) { loadManifest(dir); bumpVersion(dir, options.bump); }
-    if (own) {
-      const version = readProjectManifest(dir).version;
-      for (const f of ['package.json', 'package-lock.json']) {
-        const file = path.join(dir, f);
-        if (!exists(file)) continue;
-        const data = readJson(file);
-        if (data.version === version && (!data.packages?.[''] || data.packages[''].version === version)) continue;
-        data.version = version;
-        if (data.packages?.['']) data.packages[''].version = version;
-        writeJson(file, data);
-      }
+    if (options.bump) {
+      const manifest = loadManifest(dir);
+      if (own) prepareSourceManifest(dir, manifest.version);
+      bumpVersion(dir, options.bump);
     }
-    return await buildReleasePrepared(dir, options);
+    return await buildReleasePrepared(dir, options, own);
   } catch (err) {
-    for (const [f, data] of Object.entries(saved)) {
-      if (data !== null) writeFile(path.join(dir, f), data);
-      else fs.rmSync(path.join(dir, f), { force: true });
-    }
+    restoreReleaseFiles(dir, saved, err);
     throw err;
   }
 }
 
-// Recovery-only layouts (recoverRelease's tries, never a new release): `noCore` is the current layout without claude/hb-core/policy-core.md,
-// as releases built from the settings-file change (2026-11-06) until DH-777 hold it; `legacy` is the older one, which has no core either.
-async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = false, noCore = false, guideSources } = {}) {
-  const { manifest, lock, diff } = await lockProject(dir, { write: !recovery });
+// Recovery-only layouts (recoverRelease's tries, never a new release): `noPlan` is the layout without claude/hb-core/policy-core-parts.json,
+// as releases built from DH-777 (0.12.193) until DH-1011 hold it; `noCore` is the layout without claude/hb-core/policy-core.md, as releases
+// built from the settings-file change (2026-11-06) until DH-777 hold it; `legacy` is the older one, which has no core either.
+async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = false, noCore = false, noPlan = false, guideSources } = {}, own = false) {
+  const resolved = own ? loadManifest(dir) : undefined;
+  if (own) {
+    const id = releaseId(resolved);
+    checkSourcePayload(path.resolve(outDir ?? statePath(dir, 'build'), id), id, resolved.version);
+    checkSourcePayload(statePath(dir, 'releases', id), id, resolved.version);
+    prepareSource(dir, resolved.version);
+  }
+  const { manifest, lock, diff } = resolved
+    ? await lockManifest(dir, resolved, { write: !recovery })
+    : await lockProject(dir, { write: !recovery });
   const limits = resolveLimits(manifest.limits, manifestName(dir));
   const id = releaseId(manifest);
   const out = path.resolve(outDir ?? statePath(dir, 'build'), id);
@@ -744,6 +776,8 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
       const core = policyCore(componentPolicy, appended);
       writeFile(path.join(tmp, 'claude/hb-core/policy-core.md'), core.text);
       if (!recovery) checkPolicyCore(core);
+      // The hook follows this plan; policy-core.md stays the whole text, for workflow steps and for recovery (DH-1011).
+      if (!noPlan) writeJson(path.join(tmp, 'claude/hb-core', POLICY_PARTS_FILE), policyCoreParts(componentPolicy, appended));
     }
   }
 
@@ -824,6 +858,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   writeFile(path.join(tmp, GUIDE_DIR, 'SKILL.md'), guide.skill);
   if (guideSources) writeFile(path.join(tmp, GUIDE_DIR, 'guide.md'), guide.guide);
   else copyFile(path.join(builderRoot, 'docs/guide.md'), path.join(tmp, GUIDE_DIR, 'guide.md'));
+  for (const [name, text] of Object.entries(guide.topics)) writeFile(path.join(tmp, GUIDE_DIR, 'guide', name), text);
   skills['hb-guide'] = { surfaces: agents, reuse: false };
 
   copyFile(path.join(builderRoot, 'docs/model-guidance.json'), path.join(tmp, 'model-guidance.json'));
@@ -859,6 +894,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   }
   if (!recovery) writeFile(statePath(dir, '.gitignore'), HARNESS_GITIGNORE);
   fs.renameSync(tmp, out);
+  if (own) checkSourcePayload(out, id, manifest.version);
   return { id, dir: out, diff, unchanged: false, sessionFallbacks, ...source };
 }
 
@@ -893,10 +929,11 @@ export async function recoverRelease(project) {
     return result.id === active.release && release.content === active.content && JSON.stringify(saved) === JSON.stringify(rebuiltLock) ? result : null;
   };
   try {
-    // The current layout first; then the one without the policy core, for a release built from 2026-11-06 until DH-777; then the legacy
-    // one (no core, and no settings file or marker for every Jev project). A layout helps only a release whose builder output differs
-    // from today's by those files alone: builder-owned files such as docs/model-guidance.json are hashed too.
-    const result = (await rebuild({})) ?? (await rebuild({ noCore: true })) ?? (await rebuild({ legacy: true }));
+    // The current layout first; then the one without the policy plan, for a release built from DH-777 until DH-1011; then the one without
+    // the policy core, for a release built from 2026-11-06 until DH-777; then the legacy one (no core, and no settings file or marker for
+    // every Jev project). A layout helps only a release whose builder output differs from today's by those files alone: builder-owned files
+    // such as docs/model-guidance.json are hashed too.
+    const result = (await rebuild({})) ?? (await rebuild({ noPlan: true })) ?? (await rebuild({ noCore: true })) ?? (await rebuild({ legacy: true }));
     if (!result) throw new Error('rebuilt release content or lock mismatch');
     const dest = statePath(project, 'releases', active.release);
     fs.mkdirSync(path.dirname(dest), { recursive: true });

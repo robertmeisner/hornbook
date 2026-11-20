@@ -9,6 +9,7 @@ import { install } from '../src/project.mjs';
 import { readJson, walk, writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
+import { guideText } from './guide-text.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const authoring = path.join(repoRoot, 'components/authoring');
@@ -112,7 +113,7 @@ test('AC4: the default profile alone loads authoring disabled, and this reposito
 
 test('AC5: each guide names hb-archon only with the authoring component, who needs it and how to get it', () => {
   for (const file of ['docs/guide.md', 'docs/agent-guide.md', 'README.md', 'docs/readme-reference.md']) {
-    const text = fs.readFileSync(path.join(repoRoot, file), 'utf8');
+    const text = file === 'docs/guide.md' ? guideText() : fs.readFileSync(path.join(repoRoot, file), 'utf8');
     const lines = text.split('\n');
     assert.match(text, /hb-archon[^\n]*people who create or change harness workflows/, `${file} says who needs hb-archon`);
     const named = lines.filter((l) => l.includes('hb-archon'));

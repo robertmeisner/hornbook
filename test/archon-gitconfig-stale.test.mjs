@@ -9,7 +9,8 @@ import path from 'node:path';
 import { describe, test } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { folderGone, harnessEntries, harnessGitConfig, harnessPath, personalFiles, personalSources, staleEntry, staleSafeDirectories, valuesOf } from '../src/archon-gitconfig.mjs';
-import { doctor, printDoctor } from '../src/doctor.mjs';
+import { doctor, doctorProbe, printDoctor } from '../src/doctor.mjs';
+import { guideText } from './guide-text.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const ROOT_TMP = fs.mkdtempSync(path.join(TEST_TMP, 'gitconfig-stale-'));
@@ -53,7 +54,8 @@ function captured(fn) {
 }
 const spend = { usd: 0, tokens: 0, runs: 0, dayUsd: 0, dayTokens: 0 };
 const external = { spend: () => spend, projects: () => [] };
-const doctorReport = (project, env) => doctor(project, { env, external });
+// The hb on PATH may be an older release whose version check creates the legacy store in this fresh home.
+const doctorReport = (project, env) => doctor(project, { env, external, probe: { ...doctorProbe(project, env), cli: () => ({ state: 'absent' }) } });
 
 describe('removal from the harness', () => {
   test('removes the stale Archon worktree entries, quoted or with backslashes, and leaves every other line byte for byte', () => {
@@ -342,7 +344,9 @@ describe('doctor', () => {
   test('reports zeros for a missing harness, the same counts when GIT_CONFIG_GLOBAL is the harness, and unavailable with a reason', () => {
     const c = setup({ 'home/.gitconfig': '[user]\n\tname = A\n' });
     const harness = harnessPath(personalSources(c.env), c.env);
+    assert.equal(harness, slash(path.join(c.hb, '.hornbook', 'git', path.basename(harness))));
     const zero = doctorReport(c.dir, c.env);
+    assert.equal(fs.existsSync(path.join(c.hb, '.dev-harness')), false);
     assert.deepEqual(zero.harnessGitConfig, { file: harness, entries: 0, stale: 0 });
     assert.deepEqual(JSON.parse(JSON.stringify(zero)).harnessGitConfig, { file: harness, entries: 0, stale: 0 });
     const zeroLines = captured(() => printDoctor(zero));
@@ -377,7 +381,7 @@ describe('doctor', () => {
 describe('the docs say what changed', () => {
   test('the guide and README say what is removed and when, what is never touched, the doctor line and the limit', () => {
     const text = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
-    const guide = text('docs/guide.md');
+    const guide = guideText();
     assert.match(guide, /Archon worktree entries in your Git settings/);
     assert.match(guide, /has not been written for a minute/);
     assert.match(guide, /never edits your own Git files/);

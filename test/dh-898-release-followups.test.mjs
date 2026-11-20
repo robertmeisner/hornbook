@@ -14,6 +14,7 @@ import { readJson, writeFile, writeJson } from '../src/util.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const CORE = 'claude/hb-core/policy-core.md';
+const PLAN = 'claude/hb-core/policy-core-parts.json';
 const exists = (...parts) => fs.existsSync(path.join(...parts));
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true });
 process.env.HB_HOME = path.join(TEST_TMP, 'home');
@@ -52,6 +53,17 @@ test('criterion 2: a legacy-layout recovery build holds no policy core, and the 
   assert.ok(exists(current.dir, CORE));
   assert.ok(!exists(legacy.dir, CORE));
   assert.ok(exists(legacy.dir, 'claude/hb-core/policy.md'), 'only the core file is left out');
+});
+
+test('criterion 1: a release recorded without the policy plan recovers with its recorded content', async () => {
+  const dir = projectOf();
+  const { built, content, restored } = await recordedAs(dir, { noPlan: true });
+  assert.ok(exists(built.dir, CORE));
+  assert.ok(!exists(built.dir, PLAN), 'a release built before DH-1011 has no plan');
+  assert.equal(await recoverRelease(dir), true);
+  assert.equal(readJson(path.join(restored, 'release.json')).content, content);
+  assert.ok(exists(restored, CORE));
+  assert.ok(!exists(restored, PLAN), 'the rebuilt release stays as it was recorded');
 });
 
 test('criterion 1: a release recorded without the policy core but with the settings file recovers with its recorded content', async () => {

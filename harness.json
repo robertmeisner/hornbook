@@ -1,6 +1,6 @@
 {
   "name": "hornbook",
-  "version": "0.12.184",
+  "version": "0.12.208",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -28,8 +28,8 @@
   },
   "archon": {
     "provider": "claude",
-    "model": "sonnet",
-    "effort": "high",
+    "model": "deepseek-flash",
+    "effort": "max",
     "workflowPlugins": [
       "read-guard"
     ]
@@ -44,13 +44,31 @@
       "enabled": true
     }
   },
-  "modelSet": "terra-haiku",
+  "policy": {
+    "append": [
+      "- Project goal: projects that use the harness bring their work to market fast, with top quality and without blocks; the goals are G1 Speed, G2 Quality that holds, G3 No stops, G4 Cheap, G5 Visible, and docs/goals.md is the authoritative list to read when a tradeoff needs weighing.",
+      "- Weighing rule: when shaping, building or reviewing, name which goal a tradeoff serves, and a gate or check is added only where its measured value is worth its cost."
+    ]
+  },
+  "modelSet": "deepseek-only",
   "jev": true,
   "limits": {
     "dayTokens": 4000000000,
     "runUsd": 50
   },
   "implementMaxTries": 15,
+  "release": {
+    "checks": {
+      "release-sensitive": "npm test -- test/backlog.test.mjs test/legacy-names.test.mjs test/rule-contexts.test.mjs test/probe.test.mjs test/dh-787-cli-first-run.test.mjs test/dh-787-doctor-first-run.test.mjs test/dh-787-required-fields.test.mjs test/dh-787-setup-messages.test.mjs"
+    },
+    "include": [
+      "docs/costs.md"
+    ],
+    "after": [
+      "node scripts/sync-legacy-integration.mjs --apply --as \"$HB_RELEASE_ACTOR\"",
+      "if [ -d \"$HOME/tools/hornbook/.git\" ]; then git -C \"$HOME/tools/hornbook\" fetch -q origin \"$HB_RELEASE_BRANCH\" && git -C \"$HOME/tools/hornbook\" checkout -q --detach \"$HB_RELEASE_COMMIT\"; fi"
+    ]
+  },
   "integration": {
     "allow": [
       {

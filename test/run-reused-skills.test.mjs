@@ -10,6 +10,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { verifyRun } from '../src/archon.mjs';
 import { install, verify, verifyReused } from '../src/project.mjs';
 import { treeHash, writeFile, writeJson } from '../src/util.mjs';
+import { guideText } from './guide-text.mjs';
 
 const R = 'reuse-1.0.0';
 const SKILL = { 'my-skill': 'my-skill\n', shared: 'shared skill\n' };
@@ -160,6 +161,6 @@ test('README, the guide and the workflows page name the reused copy and say to r
   assert.equal(line, copyLine('.agents/skills/doc-skill'));
   const text = (file) => fs.readFileSync(path.join(import.meta.dirname, '..', file), 'utf8');
   const docLine = line.replace('.agents/skills/doc-skill', '<folder>');
-  for (const file of ['docs/readme-reference.md', 'docs/guide.md', 'docs/workflows.md']) assert.ok(text(file).includes(docLine), file);
+  for (const file of ['docs/readme-reference.md', 'docs/guide.md', 'docs/workflows.md']) assert.ok((file === 'docs/guide.md' ? guideText() : text(file)).includes(docLine), file);
   assert.match(text('docs/workflows.md'), /^\| Blocked: reused copy \|.*Run hb apply, commit what it writes and run again\. \|$/m);
 });

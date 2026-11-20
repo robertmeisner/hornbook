@@ -35,8 +35,9 @@ export function suiteArgs({ cores, active, timeoutMs = TEST_TIMEOUT_MS, files = 
 }
 
 // The quick tier (DH-824): the four scans, measured fast files and explicit task-required coverage below, so a groom or an
-// implement check runs it instead of the whole suite. `npm run test:quick` runs exactly these files; the full suite still
-// decides at verify and integration. test/check-tier-quick.test.mjs checks that each entry exists.
+// implement check runs it instead of the whole suite. `npm run test:quick` runs exactly these files; the whole suite still
+// runs at landing, and at verify and the final gate unless the afterFix tier (npm run test:changed) stands in for it.
+// test/check-tier-quick.test.mjs checks that each entry exists.
 // Original entries measured under 5 seconds solo on 2026-11-14 (a 10-second cut ran too long at 127-193 s on a busy machine).
 // Task-required additions are noted inline and their actual duration is recorded with that task's checks.
 const QUICK_NAMES = [
@@ -52,6 +53,8 @@ const QUICK_NAMES = [
   'cli-help', 'continuation', 'costs', 'deliver-build-lock', 'dh-161-coordinator-playbook', 'dh-17-git-start-retry', 'dh-227-guide-discovery',
   // DH-829's DoD requires its new regression and the changed apply expectations in quick.
   'dh-31-apply', 'dh-829-untracked-release-files',
+  // DH-1007's usage-line test starts three hb processes in empty folders and ran in 0.4 s solo on 2026-11-19.
+  'dh-849-cli-usage',
   'dh-256-hb-on-path', 'dh-358-status-failure-not-clean', 'dh-432-ui-update', 'dh-624-policy-documentation',
   'dh-627-tracked-codex-hook', 'dh-655-cache-weight', 'dh-712-validation-cause', 'dh-74-backlog-skill',
   'dh-783-init-local-remote', 'diff', 'doctor-tool-state', 'effort-hint', 'failed-check-report', 'groom-split-state',
@@ -64,20 +67,38 @@ const QUICK_NAMES = [
   'situation-skills', 'skill-text', 'snapshot', 'split-drafts-reach-steps',
   // DH-906's stall-dump test ran in 2.4 to 2.7 s wall (2.1 s in node --test) through npm test, solo, on 2026-11-17.
   'stall-dump', 'suggestions-split',
-  'suite-agent-guard', 'suite-files', 'test-concurrency', 'test-proof', 'test-timeout', 'tools-announce', 'validate',
+  // DH-997's reporter test feeds the reporter a hand-made event list and calls two functions of this file: no process, no wait; it ran in 0.2 s in node --test solo on 2026-11-19.
+  'suite-agent-guard', 'suite-files', 'test-concurrency', 'test-durations-reporter', 'test-proof', 'test-timeout', 'tools-announce',
+  // DH-1012's ui-page test uses fake children, injected health and readiness answers and local remotes; it ran in 1.1 s solo on 2026-11-19.
+  'ui-page', 'validate',
   'wordmerge', 'workflow-routing',
 ];
 export const QUICK = [...SCANS, ...QUICK_NAMES.map((name) => `test/${name}.test.mjs`)];
 
 // With HB_TEST_RESULTS set, the run also writes the per-file results list to that file through test/test-results-reporter.mjs,
-// given as the reporter's destination so no test process needs the variable. A reporter given explicitly replaces Node's
-// default one, and reporters on NODE_OPTIONS (the gate's file-times) add to ours, so spec is added only when NODE_OPTIONS names none.
-// A copy of this runner without the reporter file beside it (a probe project) runs without results, and never fails for it.
-export function resultsReporters(env) {
-  const file = path.join(path.dirname(fileURLToPath(import.meta.url)), 'test-results-reporter.mjs');
-  if (!env.HB_TEST_RESULTS || !fs.existsSync(file)) return [];
-  const own = ['--test-reporter=' + pathToFileURL(file).href, '--test-reporter-destination=' + path.resolve(env.HB_TEST_RESULTS)];
+// given as the reporter's destination so no test process needs the variable. Given a destination, it also writes the durations of the
+// slow tests there through test/test-durations-reporter.mjs (DH-997). A reporter given explicitly replaces Node's default one, and
+// reporters on NODE_OPTIONS (the gate's file-times) add to ours, so spec is added only when NODE_OPTIONS names none.
+// A copy of this runner without a reporter file beside it (a probe project) runs without that file, and never fails for it.
+export function resultsReporters(env, durations = null) {
+  const dir = path.dirname(fileURLToPath(import.meta.url));
+  const own = [];
+  for (const [name, destination] of [['test-results-reporter.mjs', env.HB_TEST_RESULTS && path.resolve(env.HB_TEST_RESULTS)], ['test-durations-reporter.mjs', durations]]) {
+    const file = path.join(dir, name);
+    if (destination && fs.existsSync(file)) own.push('--test-reporter=' + pathToFileURL(file).href, '--test-reporter-destination=' + destination);
+  }
+  if (!own.length) return [];
   return /--test-reporter\b/.test(env.NODE_OPTIONS ?? '') ? own : ['--test-reporter=spec', '--test-reporter-destination=stdout', ...own];
+}
+
+// Where this run writes the durations of its slow tests (DH-997), or null: beside the HB_TEST_RESULTS file when it is set (the gate
+// gives each check its own results file, and so does `hb lane check`, so each gets its own), else a whole-suite run (no arguments;
+// only the harness-integrate host checks set no HB_TEST_RESULTS) takes test-durations/<UTC time>-<pid>.json under the test root,
+// and a named, quick or changed run takes none.
+// The suite never deletes these files, as with the stall dumps.
+export function durationsFile({ env, args, root, now, pid }) {
+  if (env.HB_TEST_RESULTS) return path.resolve(env.HB_TEST_RESULTS).replace(/\.json$/, '') + '-durations.json';
+  return args.length ? null : path.join(root, 'test-durations', `${new Date(now).toISOString().replace(/[-:.]/g, '')}-${pid}.json`);
 }
 
 const FORM = 'npm test -- test/<file>.test.mjs';
@@ -87,6 +108,8 @@ const TIERS = { [QUICK_OPTION]: 'the quick tier', [CHANGED_OPTION]: 'the quick t
 
 // The test files the whole suite runs (PATTERN, none in a hidden folder or with a hidden name) that changed between base and HEAD,
 // for npm run test:changed (DH-931). null, which runs the whole suite, when base is not a commit or git cannot list the change.
+// The base is the gate's HB_FULL_PASS_HEAD (the head of a proven whole-suite pass of the run), else its HB_CHANGED_BASE (the claim
+// baseline the gate checked against the host's launch record, DH-969): a base is never the run's start, which a resumed build is past.
 // Not every .test.mjs file: this repository keeps some outside test/ that the whole suite never runs.
 export function changedTests(base, cwd = process.cwd()) {
   const git = (...args) => spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
@@ -98,7 +121,7 @@ export function changedTests(base, cwd = process.cwd()) {
 
 // The most test files a model step may name in one run: naming every file one by one is the whole suite again.
 export const MAX_NAMED = 12;
-export const REFUSAL = `npm test did not run: this is a model step of a workflow run. The workflow gate runs the whole suite once after your step, in a shared full-check slot, and names each failing test to you.\nRun only the test files of your change, at most ${MAX_NAMED} in one run, for example: ${FORM}`;
+export const REFUSAL = `npm test did not run: this is a model step of a workflow run. The workflow gate runs the project's checks once after your step, in a shared check slot, and names each failing test to you: with the project's afterFix tier (npm run test:changed) the quick tier and the test files changed since the claim baseline, else the whole suite, which landing runs again on the integrated result.\nRun only the test files of your change, at most ${MAX_NAMED} in one run, for example: ${FORM}`;
 
 // Why these arguments are not a named run, or null when they are one (DH-364). A named run is existing test files only:
 // an option, a pattern, a folder or another file could start the whole suite again, so none of them reaches node --test.
@@ -209,6 +232,9 @@ export function isolatedEnv(env, dir) {
     // A workflow gate holds this mark from its own hb and a plain shell does not, so tests that compare hb's stderr passed in one and failed in the other (DH-913).
     // Every test process gets it; test/hornbook-names.test.mjs and test/hornbook-state-folder.test.mjs remove it from their own env to see the old-names notice.
     HB_OLD_NAMES_NOTICED: '1',
+    // A launch, a preflight or a check prints a still-working line after ten seconds; at load 30 to 60 a fixture command can pass that,
+    // and a test that compares hb's stderr would gain a line. A day is a value no test reaches; the test of the line sets its own (DH-995).
+    HB_STILL_WORKING_MS: '86400000',
     HB_TEST_TMP: path.dirname(dir), HB_TEST_REAL_HOME: env.HB_TEST_REAL_HOME || realHome(),
     // Marks a test process, so a wrapper a test starts is not taken for a model step's own run (agentOwnRun).
     HB_TEST_IN_SUITE: '1',
@@ -225,8 +251,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const quick = args[0] === QUICK_OPTION;
   // --changed: the quick tier plus the changed test files in one run, or the whole suite (no files) when no base is usable.
-  const changed = args.length === 1 && args[0] === CHANGED_OPTION ? changedTests(process.env.HB_FULL_PASS_HEAD) : undefined;
-  if (changed !== undefined) console.log(changed ? `${CHANGED_OPTION}: the quick tier and ${changed.length} test file(s) changed since ${process.env.HB_FULL_PASS_HEAD}` : `${CHANGED_OPTION}: HB_FULL_PASS_HEAD is unset, not a commit or has no readable diff, so the whole suite runs`);
+  const base = process.env.HB_FULL_PASS_HEAD || process.env.HB_CHANGED_BASE;
+  const changed = args.length === 1 && args[0] === CHANGED_OPTION ? changedTests(base) : undefined;
+  if (changed !== undefined) console.log(changed ? `${CHANGED_OPTION}: the quick tier and ${changed.length} test file(s) changed since ${base}` : `${CHANGED_OPTION}: HB_FULL_PASS_HEAD and HB_CHANGED_BASE are unset, not a commit or have no readable diff, so the whole suite runs`);
   const files = quick ? QUICK : changed === undefined ? args : changed ? [...new Set([...QUICK, ...changed])] : [];
   const problem = argumentProblem(args);
   if (problem || agentOwnRun({ env: process.env, ancestors: ancestorCommands(), files })) {
@@ -252,8 +279,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const registry = path.join(runDir, 'processes');
   fs.mkdirSync(registry);
   const env = isolatedEnv(process.env, runDir);
-  // The results file is the reporter's destination; the tests, and the nested runs they start, must not write it too.
-  const reporters = resultsReporters(env);
+  // The results and durations files are the reporters' destinations; the tests, and the nested runs they start, must not write them too.
+  const durations = durationsFile({ env, args, root, now: new Date(), pid: process.pid });
+  const reporters = resultsReporters(env, durations);
   const stallDir = stallDumpDir(env);
   if (stallDir) env.HB_TEST_STALL_DIR = stallDir;
   delete env.HB_TEST_RESULTS;
@@ -269,6 +297,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.stderr.write(result.stderr || '');
     console.error(`npm test stopped: a quick scan of the source failed (${scans.join(', ')}), and the other tests did not run.`);
   } else {
+    // Node opens a reporter's destination without making its folder; a copy of this runner without the reporter file makes none.
+    if (durations && reporters.includes('--test-reporter-destination=' + durations)) fs.mkdirSync(path.dirname(durations), { recursive: true });
     const child = spawn(process.execPath, suiteArgs({ cores, active, files: files.length ? files : [PATTERN], reporters }), { stdio: 'inherit', env, windowsHide: true });
     if (held && child.pid !== undefined) {
       try {

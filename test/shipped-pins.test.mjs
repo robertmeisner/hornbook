@@ -9,7 +9,8 @@ import { lockProject } from '../src/build.mjs';
 import { checkShippedPins, loadManifest, validate } from '../src/manifest.mjs';
 import { resolveComponent } from '../src/resolve.mjs';
 import { upgrade } from '../src/upgrade.mjs';
-import { readJson, writeFile, writeJson } from '../src/util.mjs';
+import { readJson, storeDir, writeFile, writeJson } from '../src/util.mjs';
+import { guideText } from './guide-text.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const SHIPPED = path.join(repoRoot, 'profiles/default/harness.json');
@@ -136,7 +137,7 @@ const bytes = (dir) => ['harness.json', 'harness.lock.json'].map((f) => (fs.exis
 function builderCopy(name, edit = () => {}) {
   const dir = path.join(tmp, 'builders', name);
   // The built-in hb-guide skill reads these two documents from the builder root, so a build of the copy needs them.
-  for (const f of ['bin', 'src', 'profiles', 'components', 'model-sets', 'package.json', 'docs/agent-guide.md', 'docs/guide.md', 'docs/model-guidance.json', 'LICENSE']) {
+  for (const f of ['bin', 'src', 'profiles', 'components', 'model-sets', 'package.json', 'docs/agent-guide.md', 'docs/guide.md', 'docs/guide', 'docs/model-guidance.json', 'LICENSE']) {
     fs.cpSync(path.join(repoRoot, f), path.join(dir, f), { recursive: true });
   }
   const file = path.join(dir, 'profiles/default/harness.json');
@@ -470,7 +471,7 @@ test('a commit pin keeps its commit under update, and an edit to another commit 
 
 test('the guide, the README and AGENTS.md describe exact pins, the upgrade order, and the task rule', () => {
   const doc = (f) => fs.readFileSync(path.join(repoRoot, f), 'utf8');
-  const guide = doc('docs/guide.md');
+  const guide = guideText();
   assert.match(guide, /^### Keeping the harness up to date$/m);
   assert.match(guide, /a full `commit`/);
   assert.match(guide, /40 lowercase hex characters/);
@@ -487,11 +488,14 @@ test('the guide, the README and AGENTS.md describe exact pins, the upgrade order
     assert.ok(found >= 0, `guide upgrade order is missing ${line}`);
     at += found + 1;
   }
-  const commands = ['hb build --bump patch', 'hb install .harness/build/<release> --no-activate', 'hb activate <release>', 'hb sync', 'hb doctor', 'hb validate .harness/build/<release>'];
+  const commands = ['node bin/hb.mjs build --bump patch', 'node bin/hb.mjs install .harness/build/<release> --no-activate', 'node bin/hb.mjs activate <release>', 'node bin/hb.mjs sync', 'node bin/hb.mjs doctor', 'node bin/hb.mjs validate .harness/build/<release>'];
   let pos = guide.indexOf('Upgrading one outside component on purpose');
+  assert.ok(pos >= 0, 'guide tool upgrade section is missing');
+  const end = guide.indexOf('\n4. **Run the project', pos);
+  assert.ok(end > pos, 'guide tool upgrade section has no end');
   for (const c of commands) {
     const found = guide.indexOf(c, pos);
-    assert.ok(found > pos, `guide tool order is missing ${c} after the previous step`);
+    assert.ok(found > pos && found < end, `guide tool order is missing ${c} after the previous step`);
     pos = found + 1;
   }
   assert.match(guide, /Why `hb sync` and not `hb tools`/);
@@ -499,7 +503,7 @@ test('the guide, the README and AGENTS.md describe exact pins, the upgrade order
   const readme = doc('docs/readme-reference.md');
   assert.match(readme, /"constraint":"5\.3\.3"/);
   assert.match(readme, /hb install \.harness\/build\/my-project-0\.2\.1 --no-activate/);
-  assert.match(readme, /guide\.md#keeping-the-harness-up-to-date/);
+  assert.match(readme, /guide\/updating\.md#keeping-the-harness-up-to-date/);
   assert.match(readme, /a moved release is refused/);
   assert.match(readme, /a range in your own `harness\.json` still moves within that range/);
   assert.match(readme, /checksum file on every refresh, even when its pin is unchanged/);
@@ -519,7 +523,7 @@ test('locked upgrade reuses a cached pin and refuses missing or changed pins and
   releaseSums('a'.repeat(64));
   await lockProject(dir);
   // The cached Archon answers an empty run list, as an activation beside an installed Archon asks it (DH-663).
-  const cached = path.join(process.env.HB_HOME, '.dev-harness/tools/archon/1.0.0/archon');
+  const cached = path.join(storeDir(), 'tools/archon/1.0.0/archon');
   writeFile(cached, '#!/bin/sh\necho \'{"runs":[],"total":0}\'\n');
   fs.chmodSync(cached, 0o755);
   const original = bytes(dir);

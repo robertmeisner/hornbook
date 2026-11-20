@@ -103,7 +103,7 @@ test('an unoriented session: a read gets the notice, a write refuses; hb start s
 
 test('an unwritable hb home neither crashes hb start nor leaves writes refused: the notice is said instead', () => {
   const home = tmp('home-file');
-  fs.writeFileSync(path.join(home, '.dev-harness'), 'a file where the folder should be');
+  fs.writeFileSync(path.join(home, '.hornbook'), 'a file where the folder should be');
   const env = seam(agentTree(), { HB_HOME: home });
   const s = { pid: 200, start: '777' };
   assert.match(markOriented(s, { project: '/p', hb: 'h', release: 'r', env }).error, /\S/);
@@ -620,7 +620,7 @@ test('hb projects lists every project with behind or current; the list is update
   touchProject(b, { env: { HB_HOME: home }, me });
   assert.deepEqual(projectsList({ env: { HB_HOME: home }, me }).map((p) => p.state), ['current', 'current']);
   const blocked = tmp('blocked');
-  fs.writeFileSync(path.join(blocked, '.dev-harness'), 'a file where the folder should be');
+  fs.writeFileSync(path.join(blocked, '.hornbook'), 'a file where the folder should be');
   assert.match(touchProject(a, { env: { HB_HOME: blocked }, me }), /^cannot record this project in /);
 });
 
@@ -635,10 +635,10 @@ test('doctor states the versions, what holds when they differ, and what the comp
   assert.equal(versionsOf(dir, { version: '0.0.1', fingerprint: 'a'.repeat(64) }).differs, false);
 });
 
-test('the source fingerprint: an hb change only in components/ is an update; a file git ignores is not; unknown says why', () => {
-  // A copy of this hb as a git checkout of its own, whose identity a child process computes.
+// A copy of this hb as a git checkout of its own, committed as 'a', whose identity a child process computes.
+function hbCopy() {
   const copy = tmp('hbcopy');
-  for (const p of ['bin', 'src', 'components', 'profiles', 'model-sets', 'package.json', 'docs/guide.md', 'docs/agent-guide.md', 'docs/model-guidance.json']) fs.cpSync(path.join(ROOT, p), path.join(copy, p), { recursive: true });
+  for (const p of ['bin', 'src', 'components', 'profiles', 'model-sets', 'package.json', 'docs/guide.md', 'docs/guide', 'docs/agent-guide.md', 'docs/model-guidance.json']) fs.cpSync(path.join(ROOT, p), path.join(copy, p), { recursive: true });
   const git = gitIn(copy);
   const commit = (m) => { git('add', '-A'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', m); };
   git('init', '-q', '-b', 'main');
@@ -646,6 +646,11 @@ test('the source fingerprint: an hb change only in components/ is an update; a f
   const home = tmp('home');
   const script = `import { builderIdentity } from ${JSON.stringify(pathToFileURL(path.join(copy, 'src/identity.mjs')).href)}; process.stdout.write(JSON.stringify(builderIdentity()))`;
   const identity = () => JSON.parse(spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', env: { ...cleanEnv(), HB_HOME: home }, windowsHide: true }).stdout);
+  return { copy, git, commit, identity };
+}
+
+test('the source fingerprint: an hb change only in components/ is an update; a file git ignores is not; unknown says why', () => {
+  const { copy, git, commit, identity } = hbCopy();
   const a = identity();
   assert.match(a.source, /^git:/);
   // An editor's swap file, which git does not track (and no .gitignore names), changes the code fingerprint but not
@@ -677,6 +682,25 @@ test('the source fingerprint: an hb change only in components/ is an update; a f
   const c = git('rev-parse', 'HEAD');
   assert.equal(compareHb(at(c, 'git:3'), at(a.revision, 'git:1'), copy), 'unknown');
   assert.match(unknownWhy(at(c, 'git:3'), at(a.revision, 'git:1'), copy), /neither of which contains the other here \(different branches/);
+});
+
+test('the source fingerprint takes docs/guide/ in: absent it stays git:, and a committed change under it is another source', () => {
+  const { copy, commit, identity } = hbCopy();
+  fs.rmSync(path.join(copy, 'docs/guide'), { recursive: true }); // the copy holds the guide's topic files; this case starts without them
+  commit('no topic files');
+  const a = identity();
+  assert.match(a.source, /^git:/);
+  const topic = path.join(copy, 'docs/guide/topic.md');
+  fs.mkdirSync(path.dirname(topic));
+  fs.writeFileSync(topic, 'one\n');
+  commit('topic');
+  const b = identity();
+  fs.writeFileSync(topic, 'two\n');
+  commit('edit');
+  const c = identity();
+  assert.deepEqual([b.source, c.source].map((s) => s.slice(0, 4)), ['git:', 'git:']);
+  assert.equal(new Set([a.source, b.source, c.source]).size, 3);
+  assert.ok(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).files.includes('docs/guide'));
 });
 
 test('an hb older than the hb that built a release cannot make it active: refused with nothing written, and how to update hb', () => {

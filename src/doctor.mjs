@@ -11,7 +11,8 @@ import { partsOf, versionsOf } from './changes.mjs';
 // What is shared and what the project pins, said where the versions are shown.
 export const SPLIT = 'hb itself (bin/hb.mjs and src/: init, apply, doctor, run, brief, start, help) is one program, shared on the machine or kept per project; the parts below (skills, workflows, policy, hooks, the task script that runs every hb task command, the lock) were installed into this project by its active release and are pinned by it, so a newer hb can meet an older release. While they are older than this hb, hb refuses new runs, hb lane commands other than land, hb deliver, hb pump and every hb task command that writes except the ledger decisions accept, reject, ready, close, reopen, lesson, goal-fit, claim, release, heartbeat, interpret, delegate, role-default, set, save and new (the reads of hb task run too), which still run through the installed task script of the project; hb lane land can finish a checked lane through the verified active-release host, subject to orientation and landing checks; the way out (apply, upgrade, install, activate, rollback, build, validate, diff, sync, doctor, changes, help, start, --version, projects and the hb run forms that wait for, check, resume or cancel a run) runs too, and an update can run while runs finish on the release they started on:';
 import { harnessEntries, personalFiles, staleSafeDirectories } from './archon-gitconfig.mjs';
-import { builderIdentity, builderRoot } from './build.mjs';
+import { POLICY_PARTS_FILE, builderIdentity, builderRoot } from './build.mjs';
+import { compareVersions } from './identity.mjs';
 import { readRuns, rtkExercised, workflowEvidence } from './evidence.mjs';
 import { launcher } from '../components/backlog/lib/jev.mjs';
 import { spendLine } from './limits.mjs';
@@ -19,10 +20,11 @@ import { loadManifest } from './manifest.mjs';
 import { probeReminder, probeStatus } from './probe.mjs';
 import { PROVIDER_CLI } from './provider-cli.mjs';
 import { MODELS_FILE, deepseekRelease, modelSets, onDeepseek, providerTable, readModelSet, readModels } from './models.mjs';
-import { JEV_MARKER, RTK_SKIP, isConfigBlockSkip, liveSkips, missingFromTree, missingText, readActive, readLedger, readLocal, releasePath, trackedCodexHook, verify } from './project.mjs';
+import { JEV_MARKER, RTK_SKIP, isConfigBlockSkip, liveSkips, missingFromTree, missingText, readActive, readLedger, readLocal, readPending, releasePath, trackedCodexHook, verify } from './project.mjs';
+import { sourceAgrees, sourceCheckout } from './source-release.mjs';
 import { codexPolicyText, contextLines, ruleContexts } from './rule-contexts.mjs';
 import { builderTools, hostPlatform, pinnedRtk, platformRefusal, supportedPlatforms, toolInstalled, toolPath } from './tools.mjs';
-import { exists, git, hashFile, readJson, run, treeHash, userHome } from './util.mjs';
+import { exists, git, hashFile, readJson, run, storeDir, treeHash, userHome } from './util.mjs';
 import { gitVersion } from './git-version.mjs';
 import { manifestName, manifestPath, showState, statePath, stateRel } from './names.mjs';
 
@@ -694,7 +696,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   report.warnings.push(...gitSnapshotWarnings(gitVersion()));
   // Probe and scratch runs leave projects in temporary folders; the person's Archon home is the one listed here.
   try {
-    const roots = [os.tmpdir(), process.env.HB_TEST_TMP, path.join(userHome(), '.dev-harness', 'test-tmp'), path.join(os.homedir(), '.dev-harness', 'test-tmp')];
+    const roots = [os.tmpdir(), process.env.HB_TEST_TMP, path.join(userHome(), '.dev-harness', 'test-tmp'), path.join(os.homedir(), '.dev-harness', 'test-tmp'), path.join(storeDir(), 'test-tmp'), path.join(storeDir({}), 'test-tmp')];
     report.warnings.push(...projectWarnings(projects(), { roots: roots.filter(Boolean), exists }));
   } catch (e) { report.archonProjects = { unavailable: e.message.split('\n')[0].trim() }; }
   try { report.warnings.push(...gitConfigWarnings(staleSafeDirectories(personalFiles(env)))); }
@@ -707,6 +709,9 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
     return report;
   }
   const release = readJson(path.join(releasePath(project, active.release), 'release.json'));
+  // A release built before DH-1011 has no plan; one whose plan leaves appended lines out says how many the session does not receive.
+  const parts = readJson(path.join(releasePath(project, active.release), 'claude/hb-core', POLICY_PARTS_FILE), null);
+  if (parts?.omitted > 0) report.warnings.push(`the session hook leaves out ${parts.omitted} appended policy line${parts.omitted === 1 ? '' : 's'}: shorten policy.append, or move rules into AGENTS.md, which CLAUDE.md loads`);
   report.warnings.push(...workflowPluginWarnings(project, release));
   const checks = readJson(path.join(releasePath(project, active.release), 'archon/harness/.shared/checks.json'), {});
   if (!Object.keys(checks).length) report.warnings.push(`set checks in ${manifestName(project)}`);
@@ -875,6 +880,20 @@ export function hbOrigin(project, argv1 = process.argv[1]) {
 }
 export const originLine = (o) => `hb from ${o.path} (${{ self: "this repository's own checkout", project: "this project's own", shared: 'shared: the hb on the PATH' }[o.kind]})${o.chosen === 'project' ? `; this project chose its own hb (package.json: hornbook ${o.pinned})` : o.chosen === 'central' ? '; this project chose the central hb' : ''}`;
 
+// A source checkout's upgrade that failed before the switch put its version records back but left the pending record
+// of its half-built candidate: activating that candidate directly would not match the records, so the checkout's own
+// upgrade (which prepares them first) is the way through. A rollback, an older target or records that already agree
+// keep the plain activation; so does anything unreadable.
+function ownUpgradeFinishes(project, target) {
+  if (!project || !sourceCheckout(project)) return false;
+  try {
+    const pending = readPending(project);
+    if (pending?.target !== target || pending.action !== 'activate' || !pending.from) return false;
+    const [to, from] = [target, pending.from].map((id) => readJson(path.join(releasePath(project, id), 'release.json')).version);
+    return typeof to === 'string' && typeof from === 'string' && compareVersions(to, from) > 0 && !sourceAgrees(project, to);
+  } catch { return false; }
+}
+
 // What an agent runs next after doctor: each agent step, the command behind each warning that has one, and otherwise
 // the start screen. A person's step stays under "you:" above.
 export function doctorNext(r) {
@@ -902,7 +921,11 @@ export function doctorNext(r) {
   if (kept.length) out.push(`${kept.join(', ')} existed before the harness and changed since: hb apply --force does not replace ${kept.length > 1 ? 'them' : 'it'} (not the harness's file); keep your version by making its folder the component's source, the route hb apply --force names in its collision line (docs/guide.md, "your project already keeps"), or take the adopted version back with git checkout -- <path>; then hb doctor again`);
   if (drifted('unowned').length) out.push(`move ${drifted('unowned').join(', ')} out of the harness folders (a skill or workflow of your own goes in with hb component add); then hb doctor again`);
   if ((r.drift ?? []).some((d) => d.startsWith('reused skill '))) out.push('hb apply');
-  for (const target of drifted('interrupted activation')) out.push(`hb activate ${target} finishes the interrupted activation`);
+  for (const target of drifted('interrupted activation')) {
+    out.push(ownUpgradeFinishes(r.project, target)
+      ? `node bin/hb.mjs upgrade --locked --bump patch (this checkout's own hb, from its root) prepares the version records again and builds and activates a new release in place of the interrupted ${target}`
+      : `hb activate ${target} finishes the interrupted activation`);
+  }
   if (!out.length) out.push('hb start --as <host>:<name>');
   return [...new Set(out)];
 }

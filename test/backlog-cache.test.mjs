@@ -1,12 +1,13 @@
 // DH-77: ledger snapshots and answers about fixed commits are cached on disk, and a read gives what a git read gives.
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import cp, { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { commonDir, openCache } from '../components/backlog/lib/cache.mjs';
-import { addedOrder, casWrite, readLedger, readTree, refs, staleRefs } from '../components/backlog/lib/ledger.mjs';
+import { addedOrder, casWrite, fetchLedger, readLedger, readTree, refs, staleRefs } from '../components/backlog/lib/ledger.mjs';
 import { clone, fixtures, git, makeProject, makeReady, run, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -31,6 +32,18 @@ const cacheRoot = (p) => path.join(commonDir(p), 'hb/cache');
 const versionDirs = (p) => (fs.existsSync(cacheRoot(p)) ? fs.readdirSync(cacheRoot(p)).sort() : []);
 const cacheDir = (p) => path.join(cacheRoot(p), versionDirs(p)[0]);
 const tipOf = (p) => git(p, 'rev-parse', 'origin/hb/backlog');
+
+// The git processes (their arguments) this process starts in `cwd` while fn runs.
+function gitCalls(cwd, fn) {
+  const calls = [];
+  const original = cp.spawnSync;
+  cp.spawnSync = function spawnSync(command, args, options) {
+    if (command === 'git' && options?.cwd === cwd) calls.push(args);
+    return original.call(this, command, args, options);
+  };
+  syncBuiltinESMExports();
+  try { return { result: fn(), calls }; } finally { cp.spawnSync = original; syncBuiltinESMExports(); }
+}
 
 describe('ledger cache', () => {
   test('a cold and a warm read print the same, and a warm read starts no ls-tree, cat-file or log', () => {
@@ -111,6 +124,90 @@ describe('ledger cache', () => {
     const history = JSON.parse(counted(project, ['history', '--json']).out).history;
     fs.rmSync(cacheRoot(project), { recursive: true, force: true });
     assert.deepEqual(JSON.parse(counted(project, ['history', '--json']).out).history, history);
+  });
+
+  test('a tip whose ancestor snapshot is stored is built from it, equal to the full read, with no ls-tree and no log from the root (DH-994)', () => {
+    const { project } = fixtures.tasks(2);
+    const cache = openCache(commonDir(project), 'delta');
+    let prev = tipOf(project);
+    const dh1 = readLedger(project, prev, cache).files.find(([p]) => p.startsWith('tasks/dh-1 '));
+    const receipt = 'receipts/DH-1/20261120T000001000Z-note-00000001.json';
+    // [name, changes, whole]: `whole` for a commit that changes hb.json, which takes the full read.
+    const steps = [
+      ['files and receipts added', [['notes/a.txt', 'a\n'], ['notes/dir/b.txt', 'b\n'], ['notes/Zażółć gęślą.txt', 'z\n'], ['notes/\uFF5E.txt', 'fullwidth\n'], ['notes/\u{1F600}.txt', 'emoji\n'],
+        [receipt, '{}\n'], ['receipts/DH-2/20261120T000002000Z-note-00000002.json', '{}\n']]],
+      ['a task and a note changed', [[dh1[0], `${dh1[2]}More.\n`], ['notes/a.txt', 'a2\n']]],
+      ['a note and a receipt deleted', [['notes/dir/b.txt', null], [receipt, null]]],
+      ['a deleted receipt added again, and a copy of a note', [[receipt, '{"again":true}\n'], ['notes/c.txt', 'c\n'], ['notes/copy.txt', 'a2\n']]],
+      ['hb.json changed', [['hb.json', '{"changed":true}\n']], true],
+      ['a file added after hb.json changed', [['notes/after.txt', 'x\n']]],
+    ];
+    const ran = new Map();
+    for (const [name, changes, whole] of steps) {
+      const commit = casWrite(project, () => ({ message: name, changes: new Map(changes) })).commit;
+      const { result, calls } = gitCalls(project, () => readLedger(project, commit, cache));
+      assert.deepEqual(result, readLedger(project, commit, null), name);
+      const cmds = calls.map((c) => c[0]);
+      ran.set(name, cmds);
+      if (whole) assert.ok(cmds.includes('ls-tree'), name);
+      else {
+        assert.deepEqual(cmds.filter((c) => c === 'ls-tree'), [], name);
+        assert.ok(cmds.includes('diff-tree'), name);
+        assert.deepEqual(calls.filter((c) => c[0] === 'log').map((c) => c.filter((a) => a.includes('..'))), [[`${prev}..${commit}`]], name);
+      }
+      prev = commit;
+    }
+    // Only changed blobs are read: a commit that deletes files reads none.
+    assert.deepEqual(ran.get('a note and a receipt deleted').filter((c) => c === 'cat-file'), []);
+  });
+
+  test('with no stored snapshot of an ancestor, a first read and a read after a rewrite give the full read (DH-994)', () => {
+    const { root, remote, project } = fixtures.tasks(2);
+    const cache = openCache(commonDir(project), 'whole');
+    const check = (commit) => {
+      const { result, calls } = gitCalls(project, () => readLedger(project, commit, cache));
+      assert.deepEqual(result, readLedger(project, commit, null));
+      assert.ok(calls.some((c) => c[0] === 'ls-tree'), JSON.stringify(calls));
+      return result;
+    };
+    check(tipOf(project));
+    // The commit that created DH-1, rewritten with another message: DH-2 is gone, and the stored tip is no ancestor of it.
+    const other = clone(root, remote, 'q');
+    const old = git(other, 'log', '--format=%H', '--diff-filter=A', 'origin/hb/backlog', '--', 'receipts/DH-1').split('\n').pop();
+    const rewritten = git(other, 'commit-tree', `${old}^{tree}`, '-p', `${old}~1`, '-m', 'rewritten');
+    git(other, 'push', '-q', '-f', 'origin', `${rewritten}:refs/heads/hb/backlog`);
+    assert.equal(fetchLedger(project), rewritten);
+    assert.ok(!check(rewritten).files.some(([p]) => p.startsWith('tasks/dh-2 ')));
+  });
+
+  test('an ancestor off the first-parent chain gives the full read, one on it across a merge commit gives the delta (DH-994)', () => {
+    const { root, remote, project } = fixtures.tasks(1);
+    const other = clone(root, remote, 'q');
+    const base = tipOf(project);
+    const commit = (file, text) => {
+      fs.mkdirSync(path.dirname(path.join(other, file)), { recursive: true });
+      fs.writeFileSync(path.join(other, file), text);
+      git(other, 'add', file);
+      git(other, 'commit', '-qm', file);
+      return git(other, 'rev-parse', 'HEAD');
+    };
+    git(other, 'checkout', '-q', '--detach', base);
+    const side = commit('notes/side.txt', 'side\n');
+    git(other, 'checkout', '-q', '--detach', base);
+    const main = commit('notes/main.txt', 'main\n');
+    git(other, 'merge', '-q', '--no-ff', '-m', 'merge', side);
+    const merged = git(other, 'rev-parse', 'HEAD');
+    git(other, 'push', '-q', 'origin', `${side}:refs/heads/hb/side`, `${main}:refs/heads/hb/main`, `${merged}:refs/heads/hb/backlog`);
+    assert.equal(fetchLedger(project), merged);
+    const cmdsFrom = (name, stored) => {
+      const cache = openCache(commonDir(project), name);
+      readLedger(project, stored, cache);
+      const { result, calls } = gitCalls(project, () => readLedger(project, merged, cache));
+      assert.deepEqual(result, readLedger(project, merged, null), name);
+      return calls.map((c) => c[0]);
+    };
+    assert.ok(cmdsFrom('from-side', side).includes('ls-tree'));
+    assert.ok(!cmdsFrom('from-main', main).includes('ls-tree'));
   });
 
   test('the ref listing read from loose and packed ref files, or from git for reftable, equals for-each-ref', () => {

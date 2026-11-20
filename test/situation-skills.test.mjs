@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { readJson } from '../src/util.mjs';
+import { guideText } from './guide-text.mjs';
 
 const REPO = path.resolve(import.meta.dirname, '..');
 const read = (f) => fs.readFileSync(path.join(REPO, f), 'utf8');
@@ -89,7 +90,7 @@ test('no shipped skill, the policy or the guides name a skill the release does n
     'components/policy/policy.md', 'docs/agent-guide.md', 'docs/guide.md',
   ];
   for (const f of texts) {
-    const text = read(f);
+    const text = f === 'docs/guide.md' ? guideText() : read(f);
     assert.doesNotMatch(text, /managed-delivery/, f);
     for (const name of skillNames(text, { spans: f !== 'docs/guide.md' })) if (!known(name)) assert.fail(`${f} names the skill ${name}, which no release ships`);
   }

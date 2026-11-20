@@ -1,5 +1,7 @@
 // Token accounting from Archon's run detail and run list. Pure: no I/O, and no input shape makes it throw.
-// An unknown value stays null; it is never filled in as zero, estimated, or taken from another total.
+// An unknown value stays null; it is never filled in as zero, estimated, or taken from another total. The one exception is
+// a run's USD: when Archon has no total for a run, a caller-given map of known spend (a spend-stopped run's `usd` from the
+// run log) fills it, and that run's own Per run cell says `partial`.
 
 const count = (x) => Number.isInteger(x) && x >= 0;
 const usd = (x) => (Number.isFinite(x) && x >= 0 ? x : null);
@@ -119,14 +121,20 @@ function taskOrder(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function runRow(r) {
+function runRow(r, stoppedUsd) {
   const started = Date.parse(r.started_at);
   const time = Date.parse(r.completed_at) - started;
   const t = runTotals(r.metadata);
+  const id = String(r.id ?? '');
+  // Archon's own total always wins; only a run without one takes the known spend, which is a lower bound, not a total.
+  const known = t.costUsd === null && stoppedUsd instanceof Map ? stoppedUsd.get(id) : undefined;
+  const partial = Number.isFinite(known) && known > 0;
   return {
-    id: String(r.id ?? ''), started: Number.isFinite(started) ? started : Infinity, workflow: String(r.workflow_name ?? ''),
-    task: taskOf(r.user_message), status: r.status, time: Number.isFinite(time) && time >= 0 ? time : null,
-    ...t, nonCached: t.input !== null && t.cacheRead !== null ? t.input - t.cacheRead : null,
+    id, started: Number.isFinite(started) ? started : Infinity, workflow: String(r.workflow_name ?? ''),
+    // A cancelled run's completed_at is when someone cancelled it, hours after it may have stopped working, and the run list
+    // holds no step times: its time is unknown, so it is a dash and counts in no total or mean.
+    task: taskOf(r.user_message), status: r.status, time: r.status !== 'cancelled' && Number.isFinite(time) && time >= 0 ? time : null,
+    ...t, ...(partial && { costUsd: known, partial }), nonCached: t.input !== null && t.cacheRead !== null ? t.input - t.cacheRead : null,
   };
 }
 
@@ -195,21 +203,26 @@ function sizeTables(tasks, byTask) {
     + `## Size per class\n\n${table(['Class', 'Tasks', 'Run text', 'Files', 'Lines', 'Runs', 'Time', 'Non-cached', 'USD'], perClass)}\n\n`;
 }
 
-// The generated part of docs/costs.md, from `archon workflow runs --json` and, when given, the task sizes (`task.mjs sizes`).
-export function renderCosts(list, sizes = null) {
+// The headers stay `USD`: estimateFromCosts (build.mjs) and spendOf (brief.mjs) read the page by them.
+const LEGEND = 'USD in every table below is the list-price estimate the AI client reports, not a bill; – means none was reported.';
+
+// The generated part of docs/costs.md, from `archon workflow runs --json` and, when given, the task sizes (`task.mjs sizes`)
+// and a Map from run id to the known spend of a run Archon has no total for. A run that takes it has `partial` in its own
+// Per run USD cell; Per task, Total and the size tables add the value in the plain form.
+export function renderCosts(list, sizes = null, stoppedUsd = null) {
   const refused = checkRunList(list);
   if (refused) return { refused };
-  const runs = list.runs.filter((r) => SETTLED.includes(r?.status)).map(runRow)
+  const runs = list.runs.filter((r) => SETTLED.includes(r?.status)).map((r) => runRow(r, stoppedUsd))
     .sort((a, b) => (a.started !== b.started ? (a.started < b.started ? -1 : 1) : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const byTask = Map.groupBy(runs, (r) => r.task);
   const perTask = [...byTask.keys()].sort(taskOrder).map((t) => [t, byTask.get(t).length, workflows(byTask.get(t)), ...sums(byTask.get(t))]);
   perTask.push(['**Total**', runs.length, workflows(runs), ...sums(runs)]);
   const perRun = runs.map((r) => [
     r.id.slice(0, 8), Number.isFinite(r.started) ? new Date(r.started).toISOString().slice(0, 16).replace('T', ' ') : '–',
-    r.workflow, r.task, r.status, ...sums([r]),
+    r.workflow, r.task, r.status, ...sums([r]).map((c, i, all) => (r.partial && i === all.length - 1 ? `${c} partial` : c)),
   ]);
   const values = ['Time', 'Input, all', 'Cached', 'Non-cached', 'Output', 'USD'];
   const sized = Array.isArray(sizes?.tasks) ? `${sizeTables(sizes.tasks, byTask)}` : '';
-  const text = `\n## Per task\n\n${table(['Task', 'Runs', 'Workflows', ...values], perTask)}\n\n${sized}## Per run\n\n${table(['Run', 'Started (UTC)', 'Workflow', 'Task', 'Status', ...values], perRun)}\n\n`;
+  const text = `\n## Per task\n\n${LEGEND}\n\n${table(['Task', 'Runs', 'Workflows', ...values], perTask)}\n\n${sized}## Per run\n\n${table(['Run', 'Started (UTC)', 'Workflow', 'Task', 'Status', ...values], perRun)}\n\n`;
   return { text, runs: runs.length };
 }

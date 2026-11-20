@@ -1,0 +1,40 @@
+---
+name: hb-batch
+description: Deliver several backlog tasks at once in a project that uses the Hornbook backlog. Covers choosing a set that can run together, keeping the build and groom places full with hb pump, and landing the tasks at VERIFY as one batch with hb lane. Load it when you coordinate more than one task, before you start a second build, or when two or more tasks wait at VERIFY.
+---
+
+# Delivering several tasks at once
+
+For the coordinator of a project (the `coordinator` field of its tasks). One task at a time is in the hb-delivery skill; this is what changes with several. Name yourself with the same `--as` throughout; every builder gets a name of its own.
+
+## The route
+
+1. **Choose a set.** `hb task next --parallel <n> --as <you>` proposes up to `n` READY tasks whose paths do not overlap, in order (most unblocked first, then priority, then size). It writes nothing. It never proposes more than `parallel.max` minus the tasks in flight.
+2. **Keep the places full.** `hb pump --as <you>` starts builds of READY tasks and grooms of tasks at REFINING as places free, records the runs that end, and starts the adjudication of a groom that passed. `--builds N --grooms M` sets the places; `--once` does one cycle. It decides nothing: each decision that is yours (confirming an adjudication, READY, integration, acceptance) is printed once as a line beginning `NEEDS COORDINATOR`; do it, and the pump carries on. Without the pump, claim each proposed task under its builder's name (`hb task claim <id> --as <builder>`) and start `hb run harness-task --task <id> --as <builder>` for each.
+3. **Land together.** When two or more tasks wait at VERIFY for the same integration branch:
+   ```sh
+   hb lane prep <id> <id>...      # merges them in order on a temporary worktree
+   hb lane check                  # runs the release's checks once on the batch head
+   hb lane land --as <you>        # pushes the head and records one verify receipt per task
+   ```
+   `hb lane status` shows where it stands; `hb lane drop` removes a lane without pushing. The lane accepts no task: `land` ends with each task's acceptance command for its owner, with the real version and receipt.
+
+## Worked example
+
+Two tasks, APP-3 and APP-4, wait at VERIFY on `main`; `hb start --as claude:coordinator` prints `hb lane prep APP-3 APP-4`. Run it, then `hb lane check`. The checks pass, so `hb lane land --as claude:coordinator` pushes and prints, per task, `hb task accept APP-3 --expect-version ... --as <owner>`. Pass those lines to the owner, or run them yourself only under a recorded owner delegation.
+
+## Refusals you will meet
+
+- **`<you> is not the coordinator (...) or PO (...) of <id>`** at land: only the coordinator or PO of every task lands the lane. Drop that task with `hb lane drop` and prep again without it, or have its coordinator land it.
+- **`<id>: ... needs an independent recheck`** at land: the merge changed the patch the reviewer saw. A reviewer who did not build it records the recheck it names; then run `hb lane land` again.
+- **`the checks have not run on the lane head`** or **`the active release changed`**: run `hb lane check` again.
+- **`origin's <branch> is at ... the lane starts at ...`**: another task landed meanwhile. `hb lane drop`, then prep again.
+- **`<id> paths overlap ...`** at claim: take another task from `hb task next --parallel`; never retry the same claim in a loop.
+- **A run stops or a build refuses**: the hb-guide skill's "When something refuses or blocks" section has each case.
+
+## Rules that do not bend
+
+- Never more tasks in flight than `parallel.max`; only the owner changes it (a person, or the agent that is the owner, with `--channel`), with `hb task set parallel.max <n>`.
+- Build a READY task before you groom another, when one is READY.
+- Grooms hold no paths: run them beside the builds.
+- A landed task is not accepted: acceptance stays with each task's owner.

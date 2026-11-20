@@ -53,6 +53,12 @@ test('the tasks with a run in progress come from the run records: the launch tas
   assert.deepEqual(running([{ run: 'r5', workflow: 'harness-task', task: 'DH-5' }]), ['DH-5']);
   // A live run whose task was not recorded: not known, so the caller counts every claim.
   assert.equal(runningTasks(records([launch('r4')])), null);
+  // A no-task run is set aside only when its supervisor's last heartbeat is over six hours old: 5 hours, or a log that
+  // cannot be read, still leave the answer not known; 7 hours leave a known list, with or without a live run for a task.
+  assert.equal(runningTasks(records([launch('r4')], { heartbeatAgeMs: 5 * 3600000 })), null);
+  assert.equal(runningTasks(records([launch('r4', { log: path.join(TEST_TMP, 'dh383-no-such.log') })], { heartbeatAgeMs: 7 * 3600000 })), null);
+  assert.deepEqual(running([launch('r4')], { heartbeatAgeMs: 7 * 3600000 }), []);
+  assert.deepEqual(running([launch('r4'), launch('r1', { task: 'DH-8' })], { heartbeatAgeMs: 7 * 3600000 }), ['DH-8']);
 });
 
 test('the last time the records show for a task: the end of its last run, or a later heartbeat of its latest launch', () => {
@@ -103,6 +109,13 @@ test('a claim with no run holds its place and is named until six hours of silenc
   assert.equal(idle.noRun[0].holds, false);
   assert.match(idle.stderr, /^note: DH-1 claimed by \S+, no run, quiet for 4\d\d min \(over 6 hours, so it holds no build place; its claim and paths stay\): heartbeat, resume or release it$/m);
   assert.ok(task(project, ['status', 'DH-1', '--json']).claim, 'the claim itself is untouched');
+  // An abandoned launch that never recorded a task (its supervisor's last heartbeat is 8 hours old) does not blind the
+  // reader: the same quiet claim is known to have no run, so its place is free. The age is set through the records,
+  // because runningTasks reads the real clock, not --now.
+  records([launch('r9')], { dir: project, heartbeatAgeMs: 8 * 3600000 });
+  const ghost = propose(at(7 * 3600000));
+  assert.deepEqual(ghost.inFlight, []);
+  assert.equal(ghost.noRun[0].holds, false);
 });
 
 test('the status line counts runs, not claims', () => {

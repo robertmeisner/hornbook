@@ -3,8 +3,10 @@ import { describe, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { estimateFromCosts } from '../src/build.mjs';
 import { accounting, renderCosts, stepTable } from '../src/costs.mjs';
-import { updateCostRecord } from '../src/archon.mjs';
+import { stoppedSpend, updateCostRecord } from '../src/archon.mjs';
+import { statePath } from '../src/names.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const provider = (input, cacheRead, output, cost) => ({
@@ -142,6 +144,8 @@ const LIST = { runs: RUNS, total: RUNS.length, counts: {}, scopeFallback: false 
 // and USD sums are exact decimals (1.004999999999 + 1.005 + 1.005000000001 + 0.5 is $3.52, not the float $3.51).
 const GENERATED = `
 ## Per task
+
+USD in every table below is the list-price estimate the AI client reports, not a bill; – means none was reported.
 
 | Task | Runs | Workflows | Time | Input, all | Cached | Non-cached | Output | USD |
 |---|---|---|---|---|---|---|---|---|
@@ -284,6 +288,63 @@ describe('renderCosts with the task sizes', () => {
   });
 });
 
+describe('a cancelled run and the USD legend', () => {
+  // The cancelled runs have a completed_at, which is when someone cancelled them: 10 hours and 2 hours after they started.
+  const metadata = { total_tokens_in: 4000000, total_cache_read_tokens: 1000000, total_tokens_out: 500000, total_cost_usd: 0.25 };
+  const run = (id, task, status, start, minutes, meta = {}) => ({ id: `${id}-x`, workflow_name: 'harness-task', user_message: `${task} x`, status, ...at(start, minutes * 60000), metadata: meta });
+  const RUNS_C = [
+    run('c4444444', 'DH-21', 'cancelled', '2026-11-03T13:00:00.000Z', 120),
+    run('c3333333', 'DH-20', 'failed', '2026-11-03T12:30:00.000Z', 5),
+    run('c2222222', 'DH-20', 'completed', '2026-11-03T12:00:00.000Z', 10),
+    run('c1111111', 'DH-20', 'cancelled', '2026-11-03T00:00:00.000Z', 600, metadata),
+  ];
+  const SIZES_C = { ledger: 'a'.repeat(40), tasks: ['DH-20', 'DH-21'].map((id) => (
+    { id, chars: 1000, class: 'S', criteria: 1, steps: 1, paths: 1, files: 2, lines: { code: 1, tests: 1, docs: 1 }, groomRounds: 0, reviewRounds: null })) };
+  const text = renderCosts({ runs: RUNS_C, total: RUNS_C.length }, SIZES_C).text;
+  const rowsOf = (prefix) => text.split('\n').filter((l) => l.startsWith(prefix));
+
+  test('a cancelled run is a dash in Time and adds no time to its task, the Total row or a class mean; its tokens and USD still count', () => {
+    assert.deepEqual(rowsOf('| c'), [
+      '| c1111111 | 2026-11-03 00:00 | harness-task | DH-20 | cancelled | – | 4.00M | 1.00M | 3.00M | 500k | $0.25 |',
+      '| c2222222 | 2026-11-03 12:00 | harness-task | DH-20 | completed | 10m | – | – | – | – | – |',
+      '| c3333333 | 2026-11-03 12:30 | harness-task | DH-20 | failed | 5m | – | – | – | – | – |',
+      '| c4444444 | 2026-11-03 13:00 | harness-task | DH-21 | cancelled | – | – | – | – | – | – |',
+    ]);
+    assert.deepEqual([...rowsOf('| DH-2'), ...rowsOf('| **Total**'), ...rowsOf('| S |')], [
+      '| DH-20 | 3 | task | 15m | 4.00M | 1.00M | 3.00M | 500k | $0.25 |',
+      '| DH-21 | 1 | task | – | – | – | – | – | – |',
+      '| DH-20 | S | 1,000 | 1 | 1 | 1 | 2 | 1 | 1 | 1 | 0 | – | 3 | 15m | 3.00M | $0.25 |',
+      '| DH-21 | S | 1,000 | 1 | 1 | 1 | 2 | 1 | 1 | 1 | 0 | – | 1 | – | – | – |',
+      '| **Total** | 4 | task | 15m | 4.00M | 1.00M | 3.00M | 500k | $0.25 |',
+      '| S | 2 | 1,000 | 2 | 3 | 2 | 15m | 3.00M | $0.25 |',
+    ]);
+  });
+
+  test('one line under ## Per task calls USD a list-price estimate and not a bill, and all four USD headers stay USD', () => {
+    const lines = text.split('\n');
+    const legend = lines[lines.indexOf('## Per task') + 2];
+    assert.match(legend, /^USD in every table below is the list-price estimate .*, not a bill; – means none was reported\.$/);
+    assert.equal(lines[lines.indexOf('## Per task') + 1], '', 'the legend is directly under the heading, after the blank line');
+    assert.equal(lines[lines.indexOf('## Per task') + 3], '', 'and it is one line');
+    const headers = lines.filter((l) => /^\| (Task|Class|Run) \|/.test(l));
+    assert.equal(headers.length, 4);
+    for (const h of headers) assert.match(h, /\| USD \|$/);
+  });
+
+  test('estimateFromCosts over the generated text reads Time and USD from the completed runs, as before', () => {
+    assert.deepEqual(estimateFromCosts(renderCosts(LIST, SIZES).text), {
+      label: 'estimate',
+      source: 'docs/costs.md',
+      workflows: {
+        'harness-adjudicate': { runs: 1, seconds: 60, usd: 1.01 },
+        'harness-groom': { runs: 1, seconds: 0, usd: 1 },
+        'harness-task': { runs: 1, seconds: 7680, usd: 1.01 },
+      },
+      classes: { S: { tasks: 2, seconds: 7740, usd: 1.26 }, L: { tasks: 1, seconds: 0, usd: 1 } },
+    });
+  });
+});
+
 describe('updateCostRecord with the task sizes', () => {
   const BEGIN = '<!-- hb:costs:begin -->\n';
   const END = '<!-- hb:costs:end -->\n';
@@ -367,5 +428,97 @@ describe('the class USD mean', () => {
     assert.ok(text.includes('| DH-21 | S | 1,000 | 1 | 1 | 1 | – | – | – | – | 0 | – | 1 | 1m | – | $0.00 |'), text);
     assert.ok(text.includes('| DH-22 | S | 1,000 | 1 | 1 | 1 | – | – | – | – | 0 | – | 1 | 1m | – | $0.01 |'), text);
     assert.ok(text.includes('| S | 2 | 1,000 | – | – | 1 | 1m | – | $0.00 |'), text);
+  });
+});
+
+// Runs the spend limit stopped (DH-966): s1 and s4 have no Archon total, s2 and s3 have one.
+const stopped = (id, task, status, cost) => ({ id, workflow_name: 'harness-task', user_message: `Backlog task ${task} (version x): T`, status, ...at('2026-11-03T10:00:00.000Z', 3600000),
+  metadata: { total_tokens_in: 1000, total_cache_read_tokens: 0, total_tokens_out: 100, ...(cost !== undefined && { total_cost_usd: cost }) } });
+const STOPPED = { runs: [stopped('s4444444-x', 'DH-31', 'failed'), stopped('s3333333-x', 'DH-31', 'failed', 2.5), stopped('s2222222-x', 'DH-30', 'completed', 1.5), stopped('s1111111-x', 'DH-30', 'failed')], total: 4 };
+const cells = (text, run) => text.split('\n').find((l) => l.startsWith(`| ${run.slice(0, 8)} |`)).split(' | ').slice(5).join(' | ');
+const row = (text, task) => text.split('\n').find((l) => l.startsWith(`| ${task} |`));
+
+describe('a run the spend limit stopped', () => {
+  test('a run without an Archon total takes the known spend, marked partial in its own cell and plain in the sums, rounded half up', () => {
+    const text = renderCosts(STOPPED, null, new Map([['s1111111-x', 30.384535], ['s4444444-x', 1.005]])).text;
+    assert.match(cells(text, 's1111111'), /\| \$30\.38 partial \|$/);
+    assert.match(cells(text, 's4444444'), /\| \$1\.01 partial \|$/);
+    // 30.384535 + 1.5 is $31.88, 2.5 + 1.005 is $3.51 (3.505 half up), and the total is exact: 35.389535 is $35.39.
+    assert.match(row(text, 'DH-30'), /\| \$31\.88 \|$/);
+    assert.match(row(text, 'DH-31'), /\| \$3\.51 \|$/);
+    assert.match(row(text, '**Total**'), /\| \$35\.39 \|$/);
+    // The marker is in the run's own cell only; the token columns of the run stay as they are.
+    assert.equal(text.match(/partial/g).length, 2);
+    const before = (run, t) => cells(t, run).split(' | ').slice(0, -1).join(' | ');
+    assert.equal(before('s1111111', text), before('s1111111', renderCosts(STOPPED).text));
+  });
+
+  test("Archon's own total wins without a marker; a value that is not above 0, or a run the map does not name, stays a dash", () => {
+    const text = renderCosts(STOPPED, null, new Map([['s3333333-x', 99], ['s1111111-x', 0], ['s4444444-x', Number.NaN], ['gone', 5]])).text;
+    assert.match(cells(text, 's3333333'), /\| \$2\.50 \|$/);
+    assert.match(cells(text, 's1111111'), /\| – \|$/);
+    assert.match(cells(text, 's4444444'), /\| – \|$/);
+    assert.ok(!text.includes('partial'));
+    // Without the map, with an empty one or with something that is not a map, the page is what it is without them.
+    for (const none of [undefined, null, new Map(), {}, [['s1111111-x', 1]]]) assert.equal(renderCosts(STOPPED, null, none).text, renderCosts(STOPPED).text);
+  });
+
+  describe('updateCostRecord', () => {
+    const BEGIN = '<!-- hb:costs:begin -->\n';
+    const tail = '<!-- hb:costs:end -->\n';
+    const project = (log) => {
+      const dir = fs.mkdtempSync(path.join(TEST_TMP, 'costs-stopped-'));
+      fs.mkdirSync(path.join(dir, 'docs'));
+      fs.writeFileSync(path.join(dir, 'docs/costs.md'), `# Costs\n${BEGIN}old\n${tail}`);
+      if (log !== undefined) {
+        fs.mkdirSync(path.dirname(statePath(dir, 'runs.jsonl')), { recursive: true });
+        fs.writeFileSync(statePath(dir, 'runs.jsonl'), log);
+      }
+      return dir;
+    };
+    const record = (dir) => fs.readFileSync(path.join(dir, 'docs/costs.md'), 'utf8');
+    const lines = (...rows) => `${rows.map((r) => (typeof r === 'string' ? r : JSON.stringify(r))).join('\n')}\n`;
+    // s1: an early stop line without usd, then two with it (the last wins), then a line that is no stop; s2 has Archon's total;
+    // s3's stop is empty, s4's usd is 0, and s5 has no stop; s6 is not in the list.
+    const LOG = lines(
+      { run: 's1111111-x', workflow: 'harness-task', stopped: 'run limit $30.00 reached', at: 'a' },
+      { run: 's1111111-x', stopped: 'run limit $30.00 reached', usd: 30.384535 },
+      'not json {',
+      { run: 's1111111-x', stopped: 'run limit $30.00 reached', usd: 31.5 },
+      { run: 's1111111-x', stopped: null, usd: 99 },
+      { run: 's2222222-x', stopped: 'run limit', usd: 12.5 },
+      { run: 's3333333-x', stopped: '', usd: 5 },
+      { run: 's4444444-x', stopped: 'run limit', usd: 0 },
+      { run: 's5555555-x', usd: 8 },
+      { run: 's6666666-x', stopped: 'run limit', usd: '7' },
+      [1, 2],
+    );
+    const LIST4 = { runs: [stopped('s2222222-x', 'DH-30', 'failed', 1.5), stopped('s1111111-x', 'DH-30', 'failed')], total: 2 };
+
+    test('stoppedSpend keeps only run-log lines with a non-empty stop and a usd above 0, the last one of a run winning', () => {
+      assert.deepEqual(stoppedSpend(project(LOG)), new Map([['s1111111-x', 31.5], ['s2222222-x', 12.5]]));
+      assert.deepEqual(stoppedSpend(project()), new Map(), 'a missing run log names nothing');
+    });
+
+    test('the record takes the map from the run log, Archon keeps its own total, and a missing run log leaves the page as it is without the map', () => {
+      const dir = project(LOG);
+      assert.deepEqual(updateCostRecord(dir, () => LIST4), { updated: 2 });
+      assert.equal(record(dir), `# Costs\n${BEGIN}${renderCosts(LIST4, null, new Map([['s1111111-x', 31.5]])).text}${tail}`);
+      assert.match(cells(record(dir), 's1111111'), /\| \$31\.50 partial \|$/);
+      assert.match(cells(record(dir), 's2222222'), /\| \$1\.50 \|$/);
+
+      const bare = project();
+      assert.deepEqual(updateCostRecord(bare, () => LIST4), { updated: 2 });
+      assert.equal(record(bare), `# Costs\n${BEGIN}${renderCosts(LIST4).text}${tail}`);
+    });
+
+    test('a run log that cannot be read leaves the record unchanged and names the reason', () => {
+      const dir = project();
+      const before = record(dir);
+      assert.deepEqual(updateCostRecord(dir, () => LIST4, undefined, undefined, () => { throw new Error('boom'); }), { error: 'run log: boom' });
+      fs.mkdirSync(statePath(dir, 'runs.jsonl'), { recursive: true });
+      assert.match(updateCostRecord(dir, () => LIST4).error, /^run log: EISDIR/);
+      assert.equal(record(dir), before);
+    });
   });
 });

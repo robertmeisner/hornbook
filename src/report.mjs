@@ -228,7 +228,9 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
   }
   numbers.push(...spend);
 
-  if (!ledgerError && data?.tests) numbers.push({ id: 'Tests', outcome: `${data.tests.pass}/${data.tests.total}`, result: `${data.tests.task}, ${data.tests.release || 'release not recorded'}` });
+  // The newest verify receipt names no count when pass and total are null; its completed checks are shown instead (DH-966).
+  const testsOutcome = (t) => (t.pass === null ? `count not recorded (${(t.checks ?? []).map((c) => `${c.name} exit ${c.exitCode}`).join(', ')})` : `${t.pass}/${t.total}`);
+  if (!ledgerError && data?.tests) numbers.push({ id: 'Tests', outcome: testsOutcome(data.tests), result: `${data.tests.task}, ${data.tests.release || 'release not recorded'}` });
 
   let active = null, releasesError = null;
   try { active = JSON.parse(fs.readFileSync(statePath(project, 'active.json'), 'utf8')); } catch (e) { releasesError = e.code === 'ENOENT' ? 'no active release record' : e.message; }

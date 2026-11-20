@@ -130,3 +130,71 @@ test('the committed repository sources refresh in a temporary project with dry-r
   assert.ok(result.changes.some(([file, content]) => file === 'docs/custom.md' && content === null));
   assert.match(result.changes.find(([file]) => file === 'docs/doc-12 - Guide.md')[1], /created_date: 2024-01-01 00:00/);
 });
+
+// A project whose commit holds the nine sources and the given guide files (path under docs/guide/ -> text), with an initialised ledger.
+function guideProject(guide) {
+  const { root, project } = makeProject();
+  const put = (file, text) => { fs.mkdirSync(path.dirname(path.join(project, file)), { recursive: true }); fs.writeFileSync(path.join(project, file), text); };
+  for (const [source] of sources) put(source, 'nine\n');
+  for (const [file, text] of Object.entries(guide)) put(`docs/guide/${file}`, text);
+  git(project, 'add', '.'); git(project, 'commit', '-qm', 'sources');
+  task(project, ['init', '--prefix', 'DH'], { as: 'test:actor' });
+  return { root, project, put, commit: (message) => { git(project, 'add', '-A'); git(project, 'commit', '-qm', message); } };
+}
+
+test('refresh copies each guide topic file as its own document and removes the copy of a deleted topic', () => {
+  const { root, project, put, commit } = guideProject({ 'checks.md': 'Checks\nfirst\n', 'getting-started.md': 'Start\n', 'notes.txt': 'not markdown\n', 'Upper.md': 'upper case\n', 'sub/x.md': 'in a subfolder\n' });
+  try {
+    const ledger = path.join(project, 'backlog'), dir = path.join(ledger, 'docs');
+    const refresh = (...args) => task(project, ['docs', 'refresh', ...args], { as: 'test:actor' }).trim().split('\n');
+    const nine = sources.map(([source], i) => `doc-${i + 1} ${source}`);
+    const read = () => new Map(fs.readdirSync(dir).map((f) => [f, fs.readFileSync(path.join(dir, f), 'utf8')]));
+
+    assert.deepEqual(refresh('--now', '2025-01-01T00:00:00Z'), [...nine.map((l) => `${l} added`), 'doc-10 docs/guide/checks.md added', 'doc-11 docs/guide/getting-started.md added']);
+    const added = read();
+    assert.deepEqual([...added.keys()].sort(), [...sources.map(([, title], i) => `doc-${i + 1} - ${title.replaceAll(' ', '-')}.md`), 'doc-10 - Guide-checks.md', 'doc-11 - Guide-getting-started.md'].sort());
+    const header = (name) => `Copy of docs/guide/${name}.md, last changed at commit ${git(project, 'log', '-1', '--format=%H', '--', `docs/guide/${name}.md`).slice(0, 12)}. Edit the source file, not this copy.`;
+    assert.equal(added.get('doc-10 - Guide-checks.md'), `---\nid: doc-10\ntitle: Guide checks\ntype: guide\ncreated_date: 2025-01-01 00:00\nupdated_date: 2025-01-01 00:00\nsource: docs/guide/checks.md\n---\n${header('checks')}\n\nChecks\nfirst\n`);
+    assert.equal(added.get('doc-11 - Guide-getting-started.md'), `---\nid: doc-11\ntitle: Guide getting started\ntype: guide\ncreated_date: 2025-01-01 00:00\nupdated_date: 2025-01-01 00:00\nsource: docs/guide/getting-started.md\n---\n${header('getting-started')}\n\nStart\n`);
+
+    const ledgerHead = git(ledger, 'rev-parse', 'HEAD');
+    assert.deepEqual(refresh(), [...nine.map((l) => `${l} unchanged`), 'doc-10 docs/guide/checks.md unchanged', 'doc-11 docs/guide/getting-started.md unchanged']);
+    assert.equal(git(ledger, 'rev-parse', 'HEAD'), ledgerHead);
+
+    put('docs/guide/checks.md', 'Checks\nsecond\n'); commit('change a topic');
+    assert.deepEqual(refresh('--now', '2025-01-02T00:00:00Z').slice(9), ['doc-10 docs/guide/checks.md updated', 'doc-11 docs/guide/getting-started.md unchanged']);
+    const updated = read();
+    assert.equal(updated.get('doc-10 - Guide-checks.md'), `---\nid: doc-10\ntitle: Guide checks\ntype: guide\ncreated_date: 2025-01-01 00:00\nupdated_date: 2025-01-02 00:00\nsource: docs/guide/checks.md\n---\n${header('checks')}\n\nChecks\nsecond\n`);
+    for (const [file, text] of added) if (file !== 'doc-10 - Guide-checks.md') assert.equal(updated.get(file), text, file);
+
+    fs.unlinkSync(path.join(project, 'docs/guide/getting-started.md')); commit('remove a topic');
+    assert.deepEqual(refresh().slice(9), ['doc-10 docs/guide/checks.md unchanged', 'doc-11 docs/guide/getting-started.md removed']);
+    const removed = read();
+    assert.deepEqual([...removed.keys()], [...updated.keys()].filter((f) => f !== 'doc-11 - Guide-getting-started.md'));
+    for (const [file, text] of removed) assert.equal(text, updated.get(file), file);
+    const afterRemoval = git(ledger, 'rev-parse', 'HEAD');
+    assert.deepEqual(refresh().slice(9), ['doc-10 docs/guide/checks.md unchanged']);
+    assert.equal(git(ledger, 'rev-parse', 'HEAD'), afterRemoval);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('a refused line in a guide topic file fails the refresh and writes nothing', () => {
+  const { root, project } = guideProject({ 'checks.md': 'fine\na@example.com\n' });
+  try {
+    const ledgerHead = git(path.join(project, 'backlog'), 'rev-parse', 'HEAD');
+    assert.match(task(project, ['docs', 'refresh'], { as: 'test:actor', fail: true }), /docs\/guide\/checks\.md:2/);
+    assert.equal(git(path.join(project, 'backlog'), 'rev-parse', 'HEAD'), ledgerHead);
+    assert.equal(fs.existsSync(path.join(project, 'backlog/docs')), false);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('HEAD yields one guide document for every docs/guide/*.md file', () => {
+  const topics = execFileSync('git', ['ls-tree', '--name-only', 'HEAD', 'docs/guide/'], { cwd: process.cwd(), encoding: 'utf8', windowsHide: true }).split('\n').filter((p) => p.endsWith('.md'));
+  assert.ok(topics.length > 0);
+  const { results, changes } = documents(process.cwd(), 'HEAD', new Map(), '2025-01-01T00:00:00Z');
+  assert.deepEqual(results.slice(sources.length).map((line) => line.split(' ')[1]), topics);
+  for (const [i, topic] of topics.entries()) {
+    const copy = changes.find(([, content]) => content.includes(`\nsource: ${topic}\n`));
+    assert.match(copy[1], new RegExp(`^---\\nid: doc-${sources.length + i + 1}\\ntitle: Guide [a-z0-9 ]+\\ntype: guide\\n`));
+  }
+});

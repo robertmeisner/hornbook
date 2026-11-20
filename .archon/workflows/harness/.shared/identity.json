@@ -1,8 +1,8 @@
 {
-  "release": "hornbook-0.12.184",
-  "lockFingerprint": "f8d1bf6f10f3c6883f146dadf7fa9a7edc7aee66d3ca5f2fce41cd8d6d820a46",
+  "release": "hornbook-0.12.208",
+  "lockFingerprint": "a78a6265fc72143fc61ed7d83a77f2b189515e868659af7a46d3b87be2bed013",
   "provider": "claude",
-  "model": "sonnet",
-  "effort": "high",
-  "modelSource": "workflow-models.yaml"
+  "model": "deepseek-flash",
+  "effort": "max",
+  "modelSource": "set:deepseek-only"
 }

@@ -1,5 +1,6 @@
 // DH-824: the quick check tier (QUICK, npm run test:quick), the HB_TEST_RESULTS list and the checkTiers of harness.json.
 // DH-931: npm run test:changed (--changed), the quick tier plus the test files changed since HB_FULL_PASS_HEAD.
+// DH-969: and, when no whole-suite pass is proven, since HB_CHANGED_BASE, the claim baseline the gate checked.
 // The runner cases run the wrapper in a folder of their own, never on this repository's tests.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -8,7 +9,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadManifest, validate } from '../src/manifest.mjs';
-import { QUICK, SCANS, argumentProblem, changedTests, resultsReporters } from './run-suite.mjs';
+import { QUICK, REFUSAL, SCANS, argumentProblem, changedTests, resultsReporters } from './run-suite.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -60,6 +61,9 @@ function run(dir, extra, ...args) {
   delete env.NODE_TEST_CONTEXT;
   delete env.HB_TEST_RESULTS;
   delete env.NODE_OPTIONS;
+  // The gate sets these two for the run that runs this file; a case names its own base through `extra`, or none.
+  delete env.HB_FULL_PASS_HEAD;
+  delete env.HB_CHANGED_BASE;
   Object.assign(env, extra);
   const r = spawnSync(process.execPath, [WRAPPER, ...args], { cwd: dir, encoding: 'utf8', env, windowsHide: true });
   let ran = [];
@@ -117,8 +121,38 @@ test('--changed runs the whole suite when HB_FULL_PASS_HEAD is unset or not a co
     // The whole suite runs b.test.mjs, which fails, and no file outside its pattern (a hidden folder, or outside test/).
     assert.equal(r.status, 1, r.out);
     assert.deepEqual(r.ran, ['a.test.mjs', 'b.test.mjs', 'c.test.mjs', path.basename(QUICK_ONLY)].sort());
-    assert.match(r.out, /--changed: HB_FULL_PASS_HEAD is unset, not a commit or has no readable diff, so the whole suite runs/);
+    assert.match(r.out, /--changed: HB_FULL_PASS_HEAD and HB_CHANGED_BASE are unset, not a commit or have no readable diff, so the whole suite runs/);
   }
+  // The claim baseline is a base too, and an unusable one runs the whole suite as well, never just the quick tier (DH-969).
+  for (const extra of [{ HB_CHANGED_BASE: 'not-a-commit' }, { HB_CHANGED_BASE: '0'.repeat(40) }, { HB_CHANGED_BASE: '' }]) {
+    fs.rmSync(path.join(dir, 'ran.txt'), { force: true });
+    const r = run(dir, extra, '--changed');
+    assert.equal(r.status, 1, r.out);
+    assert.deepEqual(r.ran, ['a.test.mjs', 'b.test.mjs', 'c.test.mjs', path.basename(QUICK_ONLY)].sort());
+  }
+});
+
+// The claim baseline covers the work of an earlier run and of every fix round: each commit since it adds its changed test files.
+test('--changed starts from HB_CHANGED_BASE, the claim baseline, across every commit since it; a proven whole-suite pass in HB_FULL_PASS_HEAD takes its place (DH-969)', () => {
+  const { dir, base } = changedFixture();
+  const write = (name) => { fs.writeFileSync(path.join(dir, name), body(true)); git(dir, 'add', '-A'); git(dir, 'commit', '-qm', name); };
+  const pass = git(dir, 'rev-parse', 'HEAD');
+  write('test/fix1.test.mjs');
+  write('test/fix2.test.mjs');
+  const ranOf = (extra) => { fs.rmSync(path.join(dir, 'ran.txt'), { force: true }); const r = run(dir, extra, '--changed'); assert.equal(r.status, 0, r.out); return r; };
+  const since = ranOf({ HB_CHANGED_BASE: base });
+  assert.deepEqual(since.ran, ['a.test.mjs', 'c.test.mjs', 'fix1.test.mjs', 'fix2.test.mjs', path.basename(QUICK_ONLY)].sort());
+  assert.match(since.out, new RegExp(`--changed: the quick tier and 4 test file\\(s\\) changed since ${base}`));
+  // The later whole-suite pass is the base, and the claim baseline beside it is not read.
+  const later = ranOf({ HB_CHANGED_BASE: base, HB_FULL_PASS_HEAD: pass });
+  assert.deepEqual(later.ran, ['fix1.test.mjs', 'fix2.test.mjs', path.basename(QUICK_ONLY)].sort());
+  assert.match(later.out, new RegExp(`since ${pass}`));
+});
+
+// What a model step is told the gate runs after it: the check actually performed, and where the whole suite is still owed.
+test('the refusal for a model step names the afterFix tier, the claim baseline and the whole suite landing runs (DH-969)', () => {
+  assert.match(REFUSAL, /afterFix tier \(npm run test:changed\) the quick tier and the test files changed since the claim baseline, else the whole suite, which landing runs again on the integrated result/);
+  assert.doesNotMatch(REFUSAL, /runs the whole suite once after your step/);
 });
 
 test('--changed takes no other argument, like --quick (DH-931)', () => {
@@ -131,35 +165,51 @@ test('--changed takes no other argument, like --quick (DH-931)', () => {
 test('HB_TEST_RESULTS: one {id, status} per test file, also with the file-times reporter on NODE_OPTIONS; none without it', () => {
   const dir = fixture({ 'test/a.test.mjs': true, 'test/sub/b.test.mjs': false });
   const results = path.join(dir, 'results.json');
+  // DH-997: the durations file beside it; the fixture's tests are fast, so only its being a JSON array is checked, not its rows.
+  const durations = path.join(dir, 'results-durations.json');
   const expected = [{ id: 'test/a.test.mjs', status: 'passed' }, { id: 'test/sub/b.test.mjs', status: 'failed' }];
   const sorted = () => JSON.parse(fs.readFileSync(results, 'utf8')).sort((x, y) => x.id.localeCompare(y.id));
 
   const plain = run(dir, { HB_TEST_RESULTS: results });
   assert.equal(plain.status, 1, plain.out);
   assert.deepEqual(sorted(), expected);
+  assert.ok(Array.isArray(JSON.parse(fs.readFileSync(durations, 'utf8'))), 'the durations file is a JSON array beside the results');
   assert.match(plain.out, /✔ case/, 'the spec report is still printed');
   fs.rmSync(results);
+  fs.rmSync(durations);
 
   const flags = `--test-reporter=spec --test-reporter-destination=stdout --test-reporter=${FILE_TIMES} --test-reporter-destination=stdout`;
   const timed = run(dir, { HB_TEST_RESULTS: results, NODE_OPTIONS: flags });
   assert.equal(timed.status, 1, timed.out);
   assert.deepEqual(sorted(), expected);
+  assert.ok(Array.isArray(JSON.parse(fs.readFileSync(durations, 'utf8'))), 'and with the file-times reporter on NODE_OPTIONS');
   assert.match(timed.out, /# hb-test-file \d+ test\/a\.test\.mjs/);
   assert.equal(timed.out.match(/✔ case/g).length, 2, 'the spec report is printed once per file, not twice');
   fs.rmSync(results);
+  fs.rmSync(durations);
 
   // A nested run inside a test must not write the results file: the variable is not passed on to the test files.
   assert.deepEqual(fs.readFileSync(path.join(dir, 'seen.txt'), 'utf8').trim().split('\n'), Array(4).fill('undefined'));
 
+  // Without HB_TEST_RESULTS a named run writes no durations file, and a whole-suite run writes one under the test root (DH-997).
+  const folder = path.join(dir, 'root', 'test-durations');
+  const named = run(dir, {}, 'test/a.test.mjs');
+  assert.equal(named.status, 0, named.out);
+  assert.equal(fs.existsSync(folder), false);
   const none = run(dir, {});
   assert.equal(none.status, 1, none.out);
   assert.equal(fs.existsSync(results), false);
+  assert.equal(fs.existsSync(durations), false);
+  const [written, ...more] = fs.readdirSync(folder);
+  assert.deepEqual(more, [], 'one file for one run');
+  assert.match(written, /^\d{8}T\d{9}Z-\d+\.json$/);
+  assert.ok(Array.isArray(JSON.parse(fs.readFileSync(path.join(folder, written), 'utf8'))));
 });
 
 test('a copy of the runner without the reporter file runs without results and does not fail', () => {
   const dir = fixture({ 'test/a.test.mjs': true });
   fs.mkdirSync(path.join(dir, 'src'));
-  fs.copyFileSync(path.join(repo, 'src/util.mjs'), path.join(dir, 'src/util.mjs'));
+  for (const file of ['util.mjs', 'names.mjs']) fs.copyFileSync(path.join(repo, 'src', file), path.join(dir, 'src', file));
   const lib = path.join(dir, 'components/backlog/lib');
   fs.mkdirSync(lib, { recursive: true });
   fs.copyFileSync(path.join(repo, 'components/backlog/lib/process-tree.mjs'), path.join(lib, 'process-tree.mjs'));
@@ -171,6 +221,30 @@ test('a copy of the runner without the reporter file runs without results and do
   assert.doesNotMatch(r.stdout + r.stderr, /ERR_MODULE_NOT_FOUND/);
   assert.match(r.stdout, /# pass 2|ℹ pass 2/);
   assert.equal(fs.existsSync(results), false);
+});
+
+// DH-997: the results reporter is there and the durations reporter is not, so the results are written and no durations file is.
+test('a copy of the runner without the durations reporter file runs and writes its results, and no durations file', () => {
+  const dir = fixture({ 'test/a.test.mjs': true });
+  fs.mkdirSync(path.join(dir, 'src'));
+  for (const file of ['util.mjs', 'names.mjs']) fs.copyFileSync(path.join(repo, 'src', file), path.join(dir, 'src', file));
+  const lib = path.join(dir, 'components/backlog/lib');
+  fs.mkdirSync(lib, { recursive: true });
+  fs.copyFileSync(path.join(repo, 'components/backlog/lib/process-tree.mjs'), path.join(lib, 'process-tree.mjs'));
+  for (const f of ['run-suite', 'test-root', 'process-leaks', 'test-results-reporter']) fs.copyFileSync(path.join(here, `${f}.mjs`), path.join(dir, 'test', `${f}.mjs`));
+  const results = path.join(dir, 'results.json');
+  const copy = (HB_TEST_RESULTS) => spawnSync(process.execPath, [path.join(dir, 'test/run-suite.mjs')], { cwd: dir, encoding: 'utf8', windowsHide: true,
+    env: { ...process.env, HB_TEST_TMP: path.join(dir, 'root'), HB_TEST_RESULTS, NODE_TEST_CONTEXT: undefined, NODE_OPTIONS: undefined } });
+  const withResults = copy(results);
+  assert.equal(withResults.status, 0, withResults.stdout + withResults.stderr);
+  assert.doesNotMatch(withResults.stdout + withResults.stderr, /ERR_MODULE_NOT_FOUND/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(results, 'utf8')), [{ id: 'test/a.test.mjs', status: 'passed' }]);
+  assert.deepEqual(fs.readdirSync(dir).filter((n) => n.endsWith('-durations.json')), []);
+  // A whole-suite run without HB_TEST_RESULTS has only the durations destination, which it must not make a folder for.
+  const without = copy(undefined);
+  assert.equal(without.status, 0, without.stdout + without.stderr);
+  assert.match(without.stdout, /# pass 2|ℹ pass 2/);
+  assert.equal(fs.existsSync(path.join(dir, 'root', 'test-durations')), false);
 });
 
 test('a whole-suite failing quick scan stops before other tests and leaves results unavailable', () => {

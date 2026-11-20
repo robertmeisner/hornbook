@@ -8,6 +8,7 @@ import test from 'node:test';
 import { buildBatch, roundProblems, verifyRun } from '../src/archon.mjs';
 import { readJson, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
 import { parseTask, proposalProblems, renderTask, SECTIONS, SIZE_CLASSES, setField, taskSize, taskVersion } from '../components/backlog/lib/format.mjs';
+import { guideText } from './guide-text.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const FIXTURE = path.join(import.meta.dirname, 'fixtures/groom-6ae7aef1');
@@ -834,7 +835,7 @@ test('task-fields states the size classes and the split decision, and the drafte
 });
 
 test('task-fields states the build-step limits, the draft prompt has the documentation search, and the three docs say both', () => {
-  const lines = (f) => fs.readFileSync(path.join(repoRoot, f), 'utf8').split('\n').map((l) => l.replace(/\s+/g, ' '));
+  const lines = (f) => (f === 'docs/guide.md' ? guideText() : fs.readFileSync(path.join(repoRoot, f), 'utf8')).split('\n').map((l) => l.replace(/\s+/g, ' '));
   const fieldLines = lines('components/workflows/.shared/task-fields.md');
   const at = fieldLines.findIndex((l) => l.startsWith('- **Build-step limits:**'));
   assert.ok(fieldLines[at - 1]?.startsWith('- **permissions:**'), 'the bullet follows the permissions bullet');
@@ -860,7 +861,7 @@ test('task-fields states the build-step limits, the draft prompt has the documen
 
 test('the README and the guide say which rounds are recorded and what a mismatch does', () => {
   for (const f of ['docs/readme-reference.md', 'docs/guide.md']) {
-    const text = fs.readFileSync(path.join(repoRoot, f), 'utf8').replace(/\s+/g, ' ');
+    const text = (f === 'docs/guide.md' ? guideText() : fs.readFileSync(path.join(repoRoot, f), 'utf8')).replace(/\s+/g, ' ');
     for (const phrase of [/bash nodes printed/, /round mismatch/, /task text unchanged/]) assert.ok(phrase.test(text), `${f}: ${phrase}`);
   }
 });
@@ -963,7 +964,7 @@ test('the drafter and synthesis prompts list every defined section marker and no
 
 test('the README and the guide say that a groom run refuses a proposal whose sections do not read back', () => {
   for (const f of ['docs/readme-reference.md', 'docs/guide.md']) {
-    assert.match(fs.readFileSync(path.join(repoRoot, f), 'utf8').replace(/\s+/g, ' '), /refuses a proposal whose sections do not read back/, f);
+    assert.match((f === 'docs/guide.md' ? guideText() : fs.readFileSync(path.join(repoRoot, f), 'utf8')).replace(/\s+/g, ' '), /refuses a proposal whose sections do not read back/, f);
   }
 });
 

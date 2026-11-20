@@ -56,6 +56,27 @@ test('two tasks at VERIFY are prepared, checked once and landed: origin holds th
   assert.equal(git(p.project, 'worktree', 'list').includes(worktree), false);
 });
 
+// DH-969: a build whose first verify ran the afterFix tier owes the whole suite to the lane. The lane reads no build evidence: with no
+// proof of its own on the lane head it runs the release's full checks, once, and an afterFix or quick command of the release never runs.
+test('a lane head with no proof of its own runs the full tier, never the afterFix tier a build owes the suite after (DH-969)', () => {
+  const p = fixture();
+  const shared = path.join(p.project, '.harness/releases/test/archon/harness/.shared');
+  const full = JSON.parse(fs.readFileSync(path.join(shared, 'checks.json'), 'utf8'));
+  const marker = path.join(p.root, 'smaller-tier.count');
+  const smaller = `"${process.execPath.replaceAll('\\', '/')}" -e "require('fs').appendFileSync('${marker.replaceAll('\\', '/')}', 'x')"`;
+  fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ quick: { test: smaller }, full, afterFix: { test: smaller }, singleTest: ['node', '{test}'] }));
+  const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
+  assert.equal(prep.ok, true, prep.lines.join('\n'));
+  const checked = laneCheck(p.project);
+  assert.equal(checked.ok, true, checked.lines.join('\n'));
+  assert.deepEqual(checked.checks.map((c) => [c.name, c.command, c.exitCode, c.candidate]), [['test', full.test, 0, prep.head]]);
+  assert.equal(checksRun(p), 1);
+  assert.equal(fs.existsSync(marker), false, 'a smaller tier ran on the lane head');
+  // Only the lane's own passing result for this head is proof: it is kept, and nothing else is run again.
+  assert.equal(laneCheck(p.project).reused, true);
+  assert.deepEqual([checksRun(p), fs.existsSync(marker)], [1, false]);
+});
+
 test('different words of one long line are merged word by word; the batch lands only once the reviewer has recorded a recheck of that merge', () => {
   const p = fixture({ file: 'guide.md' });
   const before = originMain(p);

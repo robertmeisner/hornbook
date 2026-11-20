@@ -1,5 +1,7 @@
 # Findings about the outside services
 
+`<store>` is the [selected user store](guide/overview.md#user-store).
+
 The harness depends on three services that can change without warning: Jev (the AI decision service), DeepSeek (the
 model provider a `deepseek-only` release runs every AI step on) and Archon (the workflow tool). This page records what
 the harness learned about each of them, the evidence it learned it from, the probes that re-test it and what a probe
@@ -49,7 +51,7 @@ and the shared launcher alone holds the key.
 
 ## The DeepSeek probes
 
-Each runs one workflow in a disposable scratch project under `~/.dev-harness/probe/<time>/deepseek-<probe>/project`,
+Each runs one workflow in a disposable scratch project under the OS temporary directory at `hb-probe-<id>/deepseek-<probe>/project`,
 created with `hb init --local-remote`, `modelSet: deepseek-only`, `jev: false`, `hb apply` and `hb tools`. The project
 never holds the project's own backlog. The groom probe adds a REFINING fixture task and runs the real `harness-groom`
 with `--no-worktree`. The review probe installs the fixture `probe-review` workflow, whose bash node commits
@@ -65,7 +67,7 @@ difference, and report the cost finding unchanged only when the run record's `co
 ## The Archon probes
 
 The four free probes copy `test/fixtures/probe/archon/` into an isolated project, start the installed Archon with
-`ARCHON_HOME`, `HOME` and `USERPROFILE` in a fresh folder under `~/.dev-harness/probe/<time>/`, with no model key, and
+`ARCHON_HOME`, `HOME` and `USERPROFILE` in a fresh folder under `<store>/probe/<time>/`, with no model key, and
 run no model call. The offline tests start `test/fixtures/probe/archon/stub.mjs` instead, named by `HB_TEST_ARCHON`.
 
 ## Running them

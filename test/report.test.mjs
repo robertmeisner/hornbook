@@ -311,9 +311,47 @@ test('numbers: the windowed runs and provider-native spend', async () => {
     { id: 'Anthropic', outcome: '$0.75 partial', result: '3' },
     { id: 'Codex', outcome: '1.50M in / 500k out', result: '2' },
     { id: 'Unknown', outcome: '100 in / 20 out', result: '1' },
-    { id: 'Tests', outcome: '120/123', result: 'DH-1, rel-ds' },
+    // DH-2's verify is newer than DH-1's and holds a completed check but no count (DH-966).
+    { id: 'Tests', outcome: 'count not recorded (test exit 0)', result: 'DH-2, unknown' },
     { id: 'Releases', outcome: '4', result: 'rel-5, rel-6, rel-4, +1 more' },
   ]);
+});
+
+// Records one more verify receipt on DH-2, which is still in ACCEPTANCE, at a frozen time with the given checks.
+function verifyOn(project, at, checks) {
+  const v = receiptOf(project, 'DH-2', 'verify');
+  const file = writeJson(fs.mkdtempSync(path.join(TEST_TMP, 'report-verify-')), 'v.json', {
+    integrated: v.integrated, integration: v.integration, range: v.range, reviewedHead: v.reviewedHead, checks, harness: { release: 'rel-new' },
+  });
+  freeze(at);
+  try { task(project, ['record', 'DH-2', 'verify', '--file', file], { as: 'claude:coord' }); } finally { mock.timers.reset(); }
+}
+const testsRow = async (project) => (await panel(project)).numbers.find((i) => i.id === 'Tests');
+const JSON_WINDOW = ['report', '--json', '--now', NOW(), '--since', SINCE()];
+
+test('numbers: the Tests row follows the newest verify receipt that names a count or holds a completed check, never an older count', async () => {
+  const { project } = fixture();
+  assert.deepEqual(await testsRow(project), { id: 'Tests', outcome: 'count not recorded (test exit 0)', result: 'DH-2, unknown' });
+  // A newer receipt that names a count shows it.
+  verifyOn(project, AT(6), [{ name: 'test', exitCode: 0, source: '9 tests, 8 pass' }]);
+  assert.deepEqual(await testsRow(project), { id: 'Tests', outcome: '8/9', result: 'DH-2, rel-new' });
+  // A newer one with completed checks and no count replaces it: the count of an older receipt is not carried over.
+  verifyOn(project, AT(7), [{ name: 'test', exitCode: 1 }, { name: 'lint', exitCode: 0 }]);
+  assert.deepEqual(await testsRow(project), { id: 'Tests', outcome: 'count not recorded (test exit 1, lint exit 0)', result: 'DH-2, rel-new' });
+  // A newer one with neither a count nor a completed check is skipped, so the row stays on the receipt before it.
+  verifyOn(project, AT(8), [{ name: 'test', command: 'npm test' }]);
+  assert.equal((await testsRow(project)).outcome, 'count not recorded (test exit 1, lint exit 0)');
+});
+
+test('report: the JSON and text forms of a receipt with no readable count, and of one with a count', async () => {
+  const { project } = fixture();
+  const none = task(project, JSON_WINDOW).tests;
+  assert.deepEqual(none, { at: none.at, task: 'DH-2', pass: null, total: null, release: 'unknown', checks: [{ name: 'test', exitCode: 0 }] });
+  assert.match(task(project, JSON_WINDOW.filter((a) => a !== '--json')), /^tests DH-2: count not recorded \(test exit 0\) unknown$/m);
+  verifyOn(project, AT(6), [{ name: 'test', exitCode: 0, source: '9 tests, 8 pass' }]);
+  const counted = task(project, JSON_WINDOW).tests;
+  assert.deepEqual(counted, { at: counted.at, task: 'DH-2', pass: 8, total: 9, release: 'rel-new' });
+  assert.match(task(project, JSON_WINDOW.filter((a) => a !== '--json')), /^tests DH-2: 8\/9 rel-new$/m);
 });
 
 test('numbers: mixed DeepSeek and other Claude models are Unknown', async () => {

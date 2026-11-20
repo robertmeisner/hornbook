@@ -9,6 +9,7 @@ import { buildRelease, nodeCore } from '../src/build.mjs';
 import { install } from '../src/project.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
+import { guideText } from './guide-text.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
@@ -67,7 +68,7 @@ test('AC3: the installed implement prompt holds the node core and names no polic
 
 test('AC4: README and docs/guide.md explain the same fallback and missing-guide stop', () => {
   for (const file of ['docs/readme-reference.md', 'docs/guide.md']) {
-    const text = fs.readFileSync(path.join(repoRoot, file), 'utf8');
+    const text = file === 'docs/guide.md' ? guideText() : fs.readFileSync(path.join(repoRoot, file), 'utf8');
     assert.match(text, /skill discovery omits `hb-guide`, read the installed `SKILL\.md` for the surface you run on/, `${file} gives the fallback`);
     assert.match(text, /Claude Code uses `\.claude\/skills\/hb-guide\/SKILL\.md`/, `${file} names the Claude path`);
     assert.match(text, /Codex uses `\.agents\/skills\/hb-guide\/SKILL\.md`/, `${file} names the Codex path`);

@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { acquireHeavyCheckSync } from '../components/backlog/lib/heavy-checks.mjs';
+import { acquireHeavyCheckSync, CUSTODY_ENV } from '../components/backlog/lib/heavy-checks.mjs';
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
 import { actorOf, archonJson, checksKey, fetchBranch, gone, integrationFix, taskScript, verifyRun } from './archon.mjs';
 import { checkLimitSeconds } from './manifest.mjs';
@@ -70,7 +70,7 @@ export function journals(project) {
 const finished = (j) => j.phase === 'done' || (j.phase === 'refused' && REFUSALS[j.refusal?.code] === 'final');
 // Any journal that is not finished blocks a new launch: a retryable refusal leaves a run that hb run --check may still
 // finish, and two open integrations of one task would compete for the same target.
-const blocking = (j) => !finished(j);
+export const blocking = (j) => !finished(j);
 // The unfinished harness-integrate journal of a task, if any: a lane leaves such a task to its own run.
 export const openIntegration = (project, task) => journals(project).find((x) => x.j.task === task && blocking(x.j)) ?? null;
 
@@ -393,7 +393,7 @@ export function integrationReuse(record, { tree, head, release, checks, tiers = 
   if (tiers && JSON.stringify(tiers.full) !== JSON.stringify(checks)) return null;
   const list = Object.entries(checks ?? {}), key = checksKey(tree, tiers ? { tier: 'full', contract: tiers } : checks, release);
   if (record?.verdict !== 'passed' || record.provenance?.release !== release || record.nodes?.['final-gate'] !== 'completed' || !String(record.outputs?.['final-gate'] ?? '').split(/\r?\n/).some((line) => line.startsWith(`checks key ${key} reused from `)) || !list.length || !Array.isArray(record.checks) || record.checks.length !== list.length) return null;
-  if (!record.checks.every((c, i) => c.name === list[i][0] && JSON.stringify(c.command) === JSON.stringify(list[i][1]) && c.exitCode === 0 && c.reused === true && !c.timedOut && c.head === head && c.tree === tree && c.key === key && ['node', 'platform', 'arch', 'limitSeconds'].every((k) => c.execution?.[k] === execution[k]) && readable(c.log))) return null;
+  if (!record.checks.every((c, i) => c.name === list[i][0] && c.wholeSuiteOwed !== true && JSON.stringify(c.command) === JSON.stringify(list[i][1]) && c.exitCode === 0 && c.reused === true && !c.timedOut && c.head === head && c.tree === tree && c.key === key && ['node', 'platform', 'arch', 'limitSeconds'].every((k) => c.execution?.[k] === execution[k]) && readable(c.log))) return null;
   return record.checks.map((c) => ({ name: c.name, command: c.command, exitCode: 0, reused: true, sourceRun: record.run, sourceHead: head, tree, key }));
 }
 
@@ -457,9 +457,13 @@ export function runHostCheck(command, { cwd, project, run, env = process.env }) 
   const t = performance.now();
   let status = 1;
   try {
+    if (process.platform === 'linux') {
+      env = { ...env };
+      delete env[CUSTODY_ENV];
+    }
     const fd = fs.openSync(file, 'w');
     try {
-      const held = holder.file ? JSON.stringify({ pid: holder.pid, start: holder.start, slot: holder.slot }) : '';
+      const held = holder.file ? JSON.stringify({ pid: holder.pid, start: holder.start, slot: holder.slot, custody: holder.custody }) : '';
       // The supervisor leads the check's process group, so the identity the slot records names the whole tree even
       // after this host is killed (DH-636).
       const res = spawnSync(process.execPath, [HEAVY_RUN, holder.file ?? '', held, handoff, command], { cwd, stdio: ['ignore', fd, fd], windowsHide: true, detached: process.platform !== 'win32', env });
@@ -482,7 +486,8 @@ export function runHostCheck(command, { cwd, project, run, env = process.env }) 
   } catch { /* no sample: null, as when the platform reports none */ }
   fs.rmSync(file, { force: true });
   fs.rmSync(handoff, { force: true });
-  holder.releaseSync();
+  // A failed version-2 registration ran unmarked; leave any retained slot for a contender to verify.
+  if (!note || !holder.custody) holder.releaseSync();
   if (note) console.error(`heavy checks: ${note}`);
   return { exitCode: status, durationMs, loadAverage, outputSha256: sha256(bytes), output: bytes.toString('utf8'), outputBytes: bytes };
 }
@@ -517,15 +522,31 @@ export function keptSetup(project, run, setup, { command, candidate, execution }
   try { return sha256(fs.readFileSync(path.join(project, setup.output))) === setup.outputSha256; } catch { return false; }
 }
 
-// One host check run in `cwd` and kept: its raw output and its record are written under host-checks/<run>.
-export function keptHostCheck(project, run, { name, command, cwd, candidate, execution, setup }) {
-  const { exitCode, durationMs, loadAverage, outputSha256, outputBytes } = runHostCheck(command, { cwd, project, run });
+// Raw output kept under host-checks/<run>, named by a random id; returns the folder, the id and the output's path from the project.
+export function keepOutput(project, run, bytes) {
   const folder = path.join(dir(project), 'host-checks', run);
   fs.mkdirSync(folder, { recursive: true });
   const id = randomBytes(16).toString('hex');
   const output = stateRel(project, `integration/host-checks/${run}/${id}.log`);
-  fs.writeFileSync(path.join(project, output), outputBytes, { flag: 'wx' });
-  const record = hostCheckRecord({ name, command, candidate, execution, exitCode, durationMs, loadAverage, outputSha256, output, setup });
+  fs.writeFileSync(path.join(project, output), bytes, { flag: 'wx' });
+  return { folder, id, output };
+}
+
+// The release's singleTest command (DH-1000): an argv array with exactly one whole argument {test}; null when it has none or the file is unreadable.
+export function singleTestOf(project, release) {
+  try {
+    const argv = readJson(path.join(releasePath(project, release), 'archon/harness/.shared/check-tiers.json'), {}).singleTest;
+    return Array.isArray(argv) && argv.every((x) => typeof x === 'string' && x.trim()) && argv.filter((x) => x === '{test}').length === 1 && !argv.some((x) => x !== '{test}' && x.includes('{test}')) ? argv : null;
+  } catch { return null; }
+}
+
+// One host check run in `cwd` and kept: its raw output and its record are written under host-checks/<run>. `settle`, when
+// given, sees the record of a check that did not exit 0 and returns the final one (DH-1000); the record file is written once.
+export function keptHostCheck(project, run, { name, command, cwd, candidate, execution, setup, env, settle }) {
+  const { exitCode, durationMs, loadAverage, outputSha256, outputBytes } = runHostCheck(command, { cwd, project, run, env });
+  const { folder, id, output } = keepOutput(project, run, outputBytes);
+  let record = hostCheckRecord({ name, command, candidate, execution, exitCode, durationMs, loadAverage, outputSha256, output, setup });
+  if (exitCode !== 0 && settle) record = settle(record);
   fs.writeFileSync(path.join(folder, `${id}.json`), `${JSON.stringify(record, null, 2)}\n`, { flag: 'wx' });
   return record;
 }

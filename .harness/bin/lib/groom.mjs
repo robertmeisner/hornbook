@@ -267,6 +267,8 @@ export const priorityOf = (task) => {
   return text.trim() || null;
 };
 const PRIORITY_RANK = new Map([['high', 0], ['medium', 1], ['low', 2]]);
+// The one ranking of a written priority: high, then medium and any missing or other value, then low. next and the pump share it.
+export const priorityRank = (priority) => PRIORITY_RANK.get(priority) ?? 1;
 
 // Every task in the order next and next --parallel propose them: most unblocked tasks first, then higher priority (a
 // missing or other value ranks as medium), then smaller run text, then id with numbers compared as numbers. Each entry:
@@ -300,10 +302,9 @@ export function proposalOrder(model) {
     }
     return count;
   };
-  const rank = (priority) => PRIORITY_RANK.get(priority) ?? 1;
   return [...model.tasks.values()].map((task) => ({
     task, unblocks: unblocks(task.id), priority: priorityOf(task), chars: taskSize({ ...task, title: task.meta.title }, {}).chars,
-  })).sort((a, b) => b.unblocks - a.unblocks || rank(a.priority) - rank(b.priority) || a.chars - b.chars
+  })).sort((a, b) => b.unblocks - a.unblocks || priorityRank(a.priority) - priorityRank(b.priority) || a.chars - b.chars
     || a.task.id.localeCompare(b.task.id, 'en', { numeric: true }));
 }
 
@@ -334,7 +335,9 @@ function lastHeartbeat(launch) {
 
 // What hb's own run records in the state folder's runs.jsonl say about the runs of tasks: the task a launch was given
 // (never a run's message text) and the lines that end a run. null means not known, and the caller then counts every
-// claim: there are no records here, or a run in progress has no recorded task. Otherwise { running, lastSeen }.
+// claim: there are no records here, or a run in progress has no recorded task and its supervisor's last heartbeat is
+// under IDLE_CLAIM_MS old or cannot be read (a no-task run whose last heartbeat is older is set aside as abandoned: it
+// could belong only to a claim that already counts as quiet). Otherwise { running, lastSeen }.
 // running: the tasks with a run that has no recorded end, whatever its age; a supervisor that died or a foreground run
 // that was stopped holds until hb run --check records the run. A managed launch counts from the line hb writes before
 // Archon starts, in the foreground too, so a run counts before Archon names it. lastSeen(task): the latest time, in ms,
@@ -383,7 +386,11 @@ export function runningTasks(project) {
       seen.set(st.task, s);
     }
     if (!st.started || st.ended) continue;
-    if (!st.task) return null;
+    if (!st.task) {
+      const beat = lastHeartbeat(st.launch);
+      if (beat !== null && Date.now() - beat > IDLE_CLAIM_MS) continue;
+      return null;
+    }
     running.add(st.task);
   }
   const lastSeen = (task) => {

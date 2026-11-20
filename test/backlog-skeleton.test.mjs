@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseTask, taskVersion } from '../components/backlog/lib/format.mjs';
 import { fixtures, git, ledgerTip, run, task, taskPath } from './backlog-helpers.mjs';
+import { guideText } from './guide-text.mjs';
 
 const CO = 'claude:coord';
 const KEYS = ['id', 'title', 'status', 'created_date', 'labels', 'dependencies', 'ordinal', 'po', 'owner', 'coordinator', 'implementer',
@@ -341,7 +342,7 @@ test('save names a missing Scope BEGIN even when Description contains that marke
 describe('the docs define the fields and say where text goes', () => {
   const root = path.join(import.meta.dirname, '..');
   const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
-  const guide = read('docs/guide.md');
+  const guide = guideText();
   const readme = read('docs/readme-reference.md');
   const skill = read('components/delivery/skills/hb-delivery/SKILL.md');
   const FIELDS = ['title', 'labels', 'dependencies', 'po', 'owner', 'coordinator', 'implementer', 'baseline', 'integration', 'environment', 'paths', 'permissions'];

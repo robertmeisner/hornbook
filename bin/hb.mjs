@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
-import { ACTIVE, archonEnv, archonJson, checkRun, groomCheckLine, recordedFullMessage, reviewContract, retireSettledRun, runArtifacts, proposalRouteLine, serve, installTools, preflightReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
+import { ACTIVE, archonEnv, archonJson, checkRun, groomCheckLine, recordedFullMessage, reviewContract, retireSettledRun, runArtifacts, proposalRouteLine, installTools, preflightReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
+import { openUi } from '../src/ui.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { listRuns, pump } from '../src/pump.mjs';
 import { brief, briefText, noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT, NO_START, OLDER_RELEASE, POINTER_LINES, recentRuns, recentText } from '../src/brief.mjs';
@@ -19,6 +20,7 @@ import { promote } from '../src/promote.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
 import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine } from '../src/build.mjs';
+import { refuseShared } from '../src/source-release.mjs';
 import { platformLine } from '../src/tools.mjs';
 import { addComponent, initProject, newProjectLimitsLine, setComponent } from '../src/edit.mjs';
 import { stopNext, stopNotice } from '../src/limits.mjs';
@@ -36,8 +38,9 @@ import { formatOutdated, outdatedReport } from '../src/outdated.mjs';
 import { createContext, printRecord, probeAfterUpgrade, probeExit, registry, runProbes, selectProbes } from '../src/probe.mjs';
 import { readQueue } from '../src/suggestions.mjs';
 import { report as buildReport, render as renderReport, flowOf, flowText } from '../src/report.mjs';
-import { manifestName, oldNamesNotice, STATE_DIRS, stateName, statePath, stateRel } from '../src/names.mjs';
-import { exists, run } from '../src/util.mjs';
+import { assertStoreSeparate, MANIFEST_NAMES, manifestName, oldNamesNotice, STATE_DIRS, stateName, statePath, stateRel } from '../src/names.mjs';
+import { exists, run, userHome } from '../src/util.mjs';
+import { formatRelease, release as releaseProject } from '../src/release.mjs';
 import { formatUpgrade, updateReport, upgrade } from '../src/upgrade.mjs';
 import { validateRelease } from '../src/validate.mjs';
 
@@ -54,6 +57,8 @@ const USAGE = `hb <command> [--project dir] [--help]
   build [--bump patch|minor|major]      build a candidate release; activates nothing
   upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe]
     update pins, build, validate, activate; one step
+  release [--bump patch|minor|major] [--no-push] --as <host:name> [--json]
+    in a Hornbook source checkout: locked upgrade, release.checks, one commit, one push, then release.after and hb task refresh of claimed task branches; puts the previous release back on a failure before the commit
   update [component...]                 re-resolve remote versions and show the diff
   diff <release-a> <release-b> [--json] compare two releases
   validate <release-dir>                check a candidate in a disposable project
@@ -64,18 +69,20 @@ const USAGE = `hb <command> [--project dir] [--help]
   uninstall [--remove-records]          remove harness-owned content; the run records stay
     removes the files hb installed and its state files (ledger, active, pending, local, ui and providers .json)
     and keeps every other file under ${STATE_DIRS[0]}/ (${STATE_DIRS[1]}/ in a project on the old name): runs.jsonl, last-run*.log, releases/, build/,
-    replaced/ and the rest. hb itself deletes no run log or Archon artifact, apart from a saved release no run
-    used, which hb apply rebuilds. --remove-records removes the kept records too; refused inside a workflow run
+    replaced/ and the rest. hb clean also leaves run records and Archon artifacts and logs. A saved release no run
+    used may be rebuilt by hb apply. --remove-records removes the kept records under the state folder too; it does not
+    separately target an Archon workspace outside the state folder. It is refused inside a workflow run
   uninstall --all [--yes]               list what hb keeps outside the project folder; --yes removes it
     lists the project's run worktrees (under Archon's workspaces folder) and local hb/ branches, each with its size,
     uncommitted changes and the commits no other branch holds; Archon's workspace folder for the project; the project
     files and records --remove-records would remove; and each hb/ branch on origin. It changes nothing.
     --yes is refused while a run of the project is running or paused, and removes nothing then. Otherwise it removes,
     in this order: the clean run worktrees (git worktree remove, never forced), the local hb/ branches that are
-    checked out nowhere (not hb/backlog), the workspace folder when only empty folders are left in its worktrees/,
-    the hb/ branches on origin, the local remote hb init --local-remote made (its folder and the project's origin
-    setting), what --remove-records removes, and the project's entry in hb's list of projects. On any other origin
-    it only prints the git push --delete commands. It then prints what stays: Archon's registration of the project
+    checked out nowhere (not hb/backlog or symbolic refs), the workspace folder with its artifacts, logs and state when only empty
+    folders are left in its worktrees/, the hb/ branches on origin, the local remote hb init --local-remote made (its folder and the project's origin
+    setting), what --remove-records removes, and the project's entry in hb's list of projects. The records sweep can
+    still delete a workspace nested inside the state folder even with a kept worktree. On any other origin it only
+    prints the git push --delete commands. It then prints what stays: Archon's registration of the project
     (delete it in the Archon Web UI), the shared folders under the store, your own hooks, the backlog/ worktree and
     its local hb/backlog branch. --yes is refused inside a workflow run
   doctor [--json]                       report components, drift and blockers
@@ -96,7 +103,8 @@ const USAGE = `hb <command> [--project dir] [--help]
   component set <id> <key> <json>
   host import [--path source] [--check run-id]  retain the recorded local host
   deliver <task> --as host:name [--admission text] [--digest sha256]  groom a task nobody holds up to the PO's approval,
-    or resume or start delivery; confirms a weighing
+    or resume or start delivery; confirms a weighing. Admission defaults to auto below parallel.max; the owner can
+    require typed declarations with hb task set admission declared
   promote <task>... --to <branch>       print the pull request that carries accepted tasks from their integration branch
     to <branch>: its title and body, the gh command that opens it and the hb task landed line to record it once
     merged. It reads origin and the ledger and changes nothing; a task must be DONE and its commit on origin's
@@ -154,7 +162,7 @@ const USAGE = `hb <command> [--project dir] [--help]
   runs report [--days <n>] [--end <date>] [--json]
     report past runs by UTC day and workflow
   guide                                 print the hb-guide skill for the active release
-  ui [--port n]                         open Archon's Web UI server
+  ui [--project <dir>]... [--port <n>]  open one page with Archon's Web UI and each named project's backlog board
   task <command> ...                    backlog commands; hb task help lists them
   brief [--json] [--no-fetch] [--now <iso>] [--as host:name]
     the current state and next steps, and with --as your role here; read only
@@ -213,13 +221,16 @@ function orientationGate(projectDir, name, rest, flags, called = process.argv.sl
 // A drift entry (`modified: <path>`) for the task script or a rule: a path under either state folder.
 const inStateScripts = (p) => STATE_DIRS.some((d) => p.includes(`${d}/bin/`) || p.includes(`${d}/rules/`));
 
-// A project that still uses the old file names gets one notice line on stderr (stdout and --json are untouched); a project
-// holding both names of a file is refused (DH-803).
-{
-  const at = process.argv.findIndex((a) => a === '--project' || a.startsWith('--project='));
-  const value = at < 0 ? '.' : process.argv[at] === '--project' ? process.argv[at + 1] ?? '.' : process.argv[at].slice(10);
-  try { const line = oldNamesNotice(path.resolve(value)); if (line) console.error(line); }
-  catch (e) { console.error(`hb: ${e.message}`); process.exit(1); }
+// A global command in a home that holds no hb project (a settings file or state contents) has no project state to
+// protect: a bare .git does not make the folder a project.
+function guardProject(project, required = true, inspectStore = false) {
+  try {
+    const present = (file) => { try { fs.lstatSync(file); return true; } catch (e) { if (e.code === 'ENOENT') return false; throw e; } };
+    const projectFiles = [...MANIFEST_NAMES, STATE_DIRS[1]].some((name) => present(path.join(project, name)));
+    const stateFiles = ['active.json', 'ledger.json', 'releases', 'build'].some((name) => present(path.join(project, STATE_DIRS[0], name)));
+    if (required || projectFiles || stateFiles) assertStoreSeparate(project, userHome(), { inspectStore });
+    const line = oldNamesNotice(project); if (line) console.error(line);
+  } catch (e) { console.error(`hb: ${e.message}`); process.exit(1); }
 }
 
 // hb task forwards to the project's pinned script, after checking it against the installed release.
@@ -229,6 +240,7 @@ if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--pr
   const called = process.argv.slice(2);
   const flag = process.argv.indexOf('--project');
   const projectDir = path.resolve(flag > 1 ? process.argv[flag + 1] : '.');
+  guardProject(projectDir);
   if (flag > taskAt) process.argv.splice(flag, 2);
   const script = statePath(projectDir, 'bin/task.mjs');
   orientationGate(projectDir, 'task', [], {}, called, true);
@@ -268,6 +280,7 @@ const HELP = {
   apply: 'hb apply [--force] [--as host:name]',
   build: 'hb build [--bump patch|minor|major]',
   upgrade: 'hb upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe]',
+  release: 'hb release [--bump patch|minor|major] [--no-push] --as <host:name> [--json]',
   update: 'hb update [component...]',
   diff: 'hb diff <release-a> <release-b> [--json]',
   validate: 'hb validate <release-dir>',
@@ -289,7 +302,7 @@ const HELP = {
   pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K]',
   run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name | hb run --wait <run-id> --as host:name | hb run --check <run-id> --as host:name [--digest sha256 | --reverify] | hb run --cancel <run-id> | hb run --retire <run-id> --as host:name --reason "<why>"',
   guide: 'hb guide',
-  ui: 'hb ui [--port n]',
+  ui: 'hb ui [--project <dir>]... [--port <n>]',
   brief: 'hb brief [--json] [--no-fetch] [--now <iso>] [--as host:name]',
   version: 'hb version',
   changes: 'hb changes [--since <release>] [--json]',
@@ -308,6 +321,7 @@ const EXAMPLE = {
   apply: 'hb apply',
   build: 'hb build --bump patch',
   upgrade: 'hb upgrade --bump patch',
+  release: 'hb release --bump patch --as claude:dh-coordinator (a Hornbook source checkout on its integration branch, level with origin; --no-push stops after the commit)',
   update: 'hb update',
   diff: 'hb diff {state}/releases/<release-a> {state}/releases/<release-b>',
   validate: 'hb validate {state}/build/<release-id>',
@@ -323,13 +337,13 @@ const EXAMPLE = {
   tools: 'hb tools',
   sync: 'hb sync',
   component: 'hb component add my-flows workflows --local components/my-flows',
-  deliver: 'hb deliver APP-3 --as claude:coordinator --admission "<the instruction you follow and your capacity decision>" (with findings open it weighs them and prints the proposal and one command to confirm it: hb deliver APP-3 --as claude:coordinator --digest <sha256>; on a task nobody has claimed at IDEA or REFINING it grooms the task and stops at approval-required with the hb task ready command)',
+  deliver: 'hb deliver APP-3 --as claude:coordinator (admission defaults to auto below parallel.max; an authorized owner can require --admission for each launch with hb task set admission declared --channel "<why>" --as <owner>; with findings open delivery weighs them and prints the proposal and one command to confirm it: hb deliver APP-3 --as claude:coordinator --digest <sha256>; on an unclaimed IDEA or REFINING task it grooms and stops at approval-required with the hb task ready command)',
   lane: 'hb lane prep APP-3 APP-4, then hb lane check, then hb lane land --as claude:coordinator',
   promote: 'hb promote APP-3 APP-4 --to main',
   pump: 'hb pump --as claude:coordinator --builds 3 --grooms 1',
   run: 'hb run harness-task --task APP-3 --as codex:worker-1, then hb run --wait <the run id it printed> --as codex:worker-1',
   guide: 'hb guide',
-  ui: 'hb ui --port 3090',
+  ui: 'hb ui --project /path/to/shop --project /path/to/lab --port 3090',
   brief: 'hb brief --as claude:coordinator',
   version: 'hb --version',
   changes: 'hb changes --since hornbook-0.12.110',
@@ -356,8 +370,8 @@ try {
     allowPositionals: true,
     options: {
       version: { type: 'boolean' },
-      days: { type: 'string' }, end: { type: 'string' }, project: { type: 'string' }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
-      locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' }, claimed: { type: 'boolean' },
+      days: { type: 'string' }, end: { type: 'string' }, project: { type: 'string', multiple: true }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
+      locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-push': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' }, claimed: { type: 'boolean' },
       detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, 'recover-launch': { type: 'string' }, retire: { type: 'string' }, reason: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
       port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
       preflight: { type: 'boolean' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' },
@@ -372,7 +386,18 @@ try {
   process.exit(2);
 }
 const [cmd, ...args] = positionals;
-const project = path.resolve(opts.project ?? '.');
+// `--project` repeats for `hb ui`; every other command keeps today's single value, resolved from the last one given.
+const namedProjects = opts.project === undefined ? [] : Array.isArray(opts.project) ? opts.project : [opts.project];
+const project = path.resolve(namedProjects.at(-1) ?? '.');
+const globalCommand = opts.version || !cmd || ['version', 'projects', 'suggestions', 'help'].includes(cmd);
+const plainHelp = !cmd && opts.help;
+// A command whose one folder argument is missing says how to call it, before any project or release is read.
+if (!opts.help && (cmd === 'validate' || cmd === 'install') && !args.length) { console.error(`hb: usage: ${HELP[cmd]}`); process.exit(2); }
+if (!plainHelp) guardProject(project, opts.project !== undefined || !globalCommand, cmd === 'uninstall' && (opts['remove-records'] || (opts.all && opts.yes)));
+const retryArgs = () => [
+  ...Object.entries(opts).filter(([key]) => key !== 'project').map(([key, value]) => value === true ? `--${key}` : `--${key}=${value}`),
+  ...(args.length ? ['--', ...args] : []),
+];
 // --message-file replaces the message words: its UTF-8 text, without the leading byte-order mark and trailing carriage
 // returns and newlines. It is read and checked here, before the release is recovered and before any Archon process
 // starts, so a bad file or a conflicting command line refuses the run with nothing done.
@@ -621,6 +646,7 @@ const commands = {
     toStderr('next: hb apply --as <host>:<name> (your own name; a person at a terminal gives human:<their name>)');
   },
   async apply() {
+    refuseShared(project, 'apply', retryArgs());
     const result = await applyProject(project, { force: opts.force, actor: opts.as, ignoreUnreadableRuns: unreadOk });
     const write = opts.json ? toStderr : (line) => console.log(line);
     if (opts.json) { show(result); printNextSteps(result.nextSteps, result.nextStepsNote, toStderr); } else printApply(result);
@@ -628,12 +654,14 @@ const commands = {
     for (const line of applyNext(result)) write(line);
   },
   async build() {
+    refuseShared(project, 'build', retryArgs());
     const b = await buildRelease(project, { bump: opts.bump });
     if (b.modelSetIgnored) console.error(`modelSet ${b.modelSetIgnored} ignored: ${MODELS_FILE} takes precedence`);
     if (b.guideDiffers) console.error(`hb: ${b.id} is already built and keeps its guide; its guide documents differ. Bump the version (hb build --bump patch) to ship them.`);
     show({ release: b.id, dir: b.dir, unchanged: b.unchanged, modelSource: b.modelSource, sessionFallbacks: b.sessionFallbacks, lockDiff: b.diff });
   },
   async upgrade() {
+    refuseShared(project, 'upgrade', retryArgs());
     const r = await upgrade(project, { only: args, bump: opts.bump ?? 'minor', activateNow: !opts['no-activate'], locked: opts.locked, ignoreUnreadableRuns: unreadOk });
     if (opts.json) show(r);
     else console.log(formatUpgrade(r));
@@ -645,6 +673,16 @@ const commands = {
     const print = opts.json ? toStderr : (line) => console.log(line);
     const results = await probeAfterUpgrade(project, { noProbe: opts['no-probe'], noActivate: opts['no-activate'], result: r, print });
     for (const result of results) printRecord(result, print);
+  },
+  async release() {
+    refuseShared(project, 'release', retryArgs());
+    // The shared parser accepts these for other commands; ignored here, --no-activate would still release and push.
+    if (args.length) throw new Error('hb release takes no arguments; nothing written');
+    for (const key of ['no-activate', 'locked', 'no-probe', 'force', 'to']) if (opts[key] !== undefined) throw new Error(`--${key} does not apply to hb release; nothing written`);
+    const steps = await releaseProject(project, { actor: opts.as, bump: opts.bump ?? 'patch', push: !opts['no-push'] });
+    const failed = steps.some((s) => s.status === 'failed');
+    if (opts.json) show({ ok: !failed, steps }); else console.log(formatRelease(steps));
+    if (failed) process.exitCode = 1;
   },
   async update() {
     show(await updateReport(project, { only: args }));
@@ -1012,7 +1050,7 @@ const commands = {
     if (found.mismatch) throw new Error(`release ${id} fails its content hash: a file in ${releasePath(project, id)} no longer matches the hash it was built with. Move that folder out of ${stateRel(project, 'releases')} (keep it for review), then run hb sync: it rebuilds the release for the current commit from the manifest and the lock, and checks it against the active release.`);
     process.stdout.write(readGuide(found.dir));
   },
-  async ui() { process.exitCode = await serve(project, opts.port); },
+  async ui() { process.exitCode = await openUi(namedProjects, { port: opts.port === undefined ? 3090 : Number(opts.port) }); },
   // Read only: the state a new session needs. Every part either answers or says why it could not.
   brief() {
     const now = isoTime('--now', opts.now);
@@ -1089,7 +1127,7 @@ const helpFor = cmd === 'help' ? args[0] : cmd;
 // one of the two streams still shows the version.
 const handler = asked ? undefined : opts.version ? () => { const line = versionLine(builderIdentity()); console.log(line); toStderr(`${line} ${originLine(hbOrigin(project)).replace(/^hb /, '')}`); } : Object.hasOwn(commands, cmd) ? commands[cmd] : undefined;
 if (asked) {
-  const script = statePath(project, 'bin/task.mjs');
+  const script = helpFor ? statePath(project, 'bin/task.mjs') : null;
   if (!helpFor) { console.log(USAGE); process.exitCode = 0; }
   else if (helpFor === 'task' && cmd === 'help' && args[1] && exists(script)) {
     process.exitCode = spawnSync(process.execPath, [script, 'help', args[1]], { stdio: 'inherit', cwd: project, env: { ...process.env, HB_PROJECT: project }, windowsHide: true }).status ?? 1;

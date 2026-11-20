@@ -5,9 +5,12 @@ import { NODE_CORE_MARK } from './build.mjs';
 import { parseNodes } from './models.mjs';
 import { pinnedRtk } from './tools.mjs';
 
-// The Archon version whose Codex provider was read to see that it prepends `systemPrompt` to the turn input (DH-8, DH-93):
-// a static reading of the provider, not a run, and not re-checked on the pinned 0.14.0 (docs/evidence.md).
-export const CODEX_SYSTEM_PROMPT_OBSERVED = '0.13.2';
+// What each Archon version's Codex provider does with a node's `systemPrompt`, from a static reading of the provider, not a run
+// (docs/evidence.md): 0.13.2 DH-8 and DH-93, 0.14.0 DH-910. Data per version read: a version not here stays unmeasured, and a
+// new row is added only after that provider is read.
+// shortcut: only `prepends` is used, so a row read as `ignores` or `undetermined` shows unmeasured; build the `ignores` cell when
+// a version reads so (the implement and fix steps carry the policy as prompt text, so a plain `absent` would be false).
+export const CODEX_SYSTEM_PROMPT_READ = { '0.13.2': 'prepends', '0.14.0': 'prepends' };
 
 export const RULES = ['policy', 'read-guard', 'ponytail', 'shell-guard', 'rtk'];
 export const CONTEXTS = { claudeSession: 'claude session', codexSession: 'codex session', claudeStep: 'claude step', codexStep: 'codex step' };
@@ -101,8 +104,9 @@ function stepCell(rule, provider, f, nodes) {
   if (!mine.length) return cell('absent', `no ${label} AI node in the installed workflow files`);
   if (fixed) return fixed;
   const pinned = f.release?.tools?.archon?.version;
-  if (provider === 'codex' && rule === 'policy' && pinned !== CODEX_SYSTEM_PROMPT_OBSERVED) {
-    return cell('unmeasured', `Archon's Codex provider was read to prepend systemPrompt in ${CODEX_SYSTEM_PROMPT_OBSERVED}; the release pins ${pinned ?? 'no Archon version'}, which was not re-checked`);
+  if (provider === 'codex' && rule === 'policy' && CODEX_SYSTEM_PROMPT_READ[pinned] !== 'prepends') {
+    const read = Object.entries(CODEX_SYSTEM_PROMPT_READ).map(([version, result]) => `${version} ${result}`).join(', ');
+    return cell('unmeasured', `Archon's Codex provider was read for systemPrompt in ${read}; the release pins ${pinned ?? 'no Archon version'}, which has no reading that prepends`);
   }
   const { state, has, what } = NODE_RULES[rule];
   const byId = new Map(nodes.map((n) => [`${n.workflow}.${n.id}`, n]));

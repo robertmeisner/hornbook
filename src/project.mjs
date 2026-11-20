@@ -5,9 +5,9 @@ import { claudeConfig, namedFolder } from './claude-config.mjs';
 import { GUIDE_DIR } from './guide.mjs';
 import { LICENCE_MANIFEST, isLicenceFile } from './licences.mjs';
 import { toolInstalled, toolPath } from './tools.mjs';
-import { HARNESS_GITIGNORE, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson } from './util.mjs';
+import { HARNESS_GITIGNORE, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson, writeJsonAtomic } from './util.mjs';
 import { builderIdentity, builderRoot, compareHb, hbId } from './identity.mjs';
-import { RELEASE_LOCK, stateName, statePath, stateRel } from './names.mjs';
+import { assertStoreSeparate, RELEASE_LOCK, stateName, statePath, stateRel } from './names.mjs';
 
 // The hb that activates: version, code fingerprint, commit and source; null when it cannot be told (a copy without
 // package.json).
@@ -430,7 +430,7 @@ export function ledgerProblems(release, dir, ledger, project = path.resolve(dir,
 
 // Every activating command (apply, upgrade, install, activate, rollback) ends here, so the run guard is made here and
 // no option skips it; ignoreUnreadableRuns passes only a run list that could not be read, and is recorded.
-export function activate(project, id, { force = false, action = 'activate', ignoreUnreadableRuns = false } = {}) {
+export function activate(project, id, { force = false, action = 'activate', ignoreUnreadableRuns = false, onSwitch = () => {} } = {}) {
   const found = readRelease(project, id);
   if (found.missing) throw new Error(`release ${id} is not installed in ${project}`);
   if (found.mismatch) throw new Error('release content hash mismatch');
@@ -489,7 +489,8 @@ export function activate(project, id, { force = false, action = 'activate', igno
   const history = [...active.history, { release: id, action, from: active.release, at: new Date().toISOString(), ...(release.backlog ? { scriptHash: release.backlog.scriptHash } : {}), ...(unreadRuns && { unreadableRuns: unreadRuns }) }];
   // activatedBy: the hb that made this release active. A rollback activates an older release on purpose; the release
   // gate takes the hb that did it as current, so the project's own recovery step does not lock the project.
-  writeJson(activeFile(project), { release: id, content: release.content, lockFingerprint: release.lockFingerprint, builder: release.builder, ...(by && { activatedBy: by }), previous: active.release === id ? active.previous ?? null : active.release, history });
+  writeJsonAtomic(activeFile(project), { release: id, content: release.content, lockFingerprint: release.lockFingerprint, builder: release.builder, ...(by && { activatedBy: by }), previous: active.release === id ? active.previous ?? null : active.release, history });
+  onSwitch(id);
   fs.rmSync(pendingFile(project));
   return { id, written: desired.size - adopt.size, adopted: adopt.size, removed: stale.length, reused: Object.keys(reused).length, skipped, ignored: ignoredPaths(project, Object.keys(owned)),
     forced: kept ? { kept: path.relative(project, kept).replaceAll('\\', '/'), ...forced } : null };
@@ -508,7 +509,7 @@ function ignoredPaths(project, rels) {
   return roots.filter((r) => git(project, 'check-ignore', '-q', `${r}/x`).ok);
 }
 
-export function install(project, releaseDir, { activateNow = true, force = false, ignoreUnreadableRuns = false } = {}) {
+export function install(project, releaseDir, { activateNow = true, force = false, ignoreUnreadableRuns = false, onSwitch } = {}) {
   const release = readJson(path.join(releaseDir, 'release.json'));
   const dest = releasePath(project, release.id);
   if (exists(dest)) {
@@ -528,7 +529,7 @@ export function install(project, releaseDir, { activateNow = true, force = false
     applyLocal(project, found.release, found.dir);
     return { id: release.id, activated: true, noop: true };
   }
-  return { ...activate(project, release.id, { force, ignoreUnreadableRuns }), activated: true };
+  return { ...activate(project, release.id, { force, ignoreUnreadableRuns, onSwitch }), activated: true };
 }
 
 export function rollback(project, { to, force = false, ignoreUnreadableRuns = false } = {}) {
@@ -566,6 +567,7 @@ export function uninstallCounts(project) {
 
 // Records stay unless removeRecords is set; the result names the top-level entries of the state folder that stayed or went.
 export function uninstall(project, { removeRecords = false } = {}) {
+  assertStoreSeparate(project, userHome(), { inspectStore: removeRecords });
   if (removeRecords && process.env.HB_READONLY) throw new Error('hb uninstall --remove-records cannot run inside a workflow run (HB_READONLY is set)');
   const state = stateName(project);
   const { removable, kept } = ownedFiles(project);

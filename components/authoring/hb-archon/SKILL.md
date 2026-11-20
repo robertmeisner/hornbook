@@ -66,7 +66,9 @@ Archon 0.14.0 can complete an exhausted native loop with its last output. The `i
 
 ## From a project workflows component to a run
 
-Prerequisites: Archon installed with `hb tools` (the pinned binary under `~/.dev-harness/tools/archon/0.14.0/`), and Claude Code for the `hb validate` load check.
+`<store>` is selected under `HB_HOME` or the OS home: `.hornbook` wins when present or neither name exists, and `.dev-harness` is used only when it alone exists. It is separate from project state; see the guide’s User store section for overlap refusals and mixed-release cautions.
+
+Prerequisites: Archon installed with `hb tools` (the pinned binary under `<store>/tools/archon/0.14.0/`), and Claude Code for the `hb validate` load check.
 
 1. `hb component add <id> workflows --local <path>`: one folder per workflow, `<path>/<name>/<name>.yaml`.
 2. `hb build`: builds a candidate under `.harness/build/` and also updates the project's `harness.lock.json`. Building activates nothing.

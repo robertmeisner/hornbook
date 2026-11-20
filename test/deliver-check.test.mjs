@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { git, makeReady, setup, task } from './backlog-helpers.mjs';
+import { git, importCommits, makeReady, setup, task } from './backlog-helpers.mjs';
 import { hashFile } from '../src/util.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
@@ -245,6 +245,23 @@ test('hb run --check binds only a corroborated interrupted source intent', () =>
   assert.equal(checked.out.recorded.delivery.outcome, 'pushed', checked.stderr);
   assert.equal(origin(), head);
   assert.ok(fs.readFileSync(journal, 'utf8').split('\n').some((l) => l && JSON.parse(l).deliveryLaunch && JSON.parse(l).run === run));
+});
+
+test('--check checkpoints and records an existing stopped run with an invalid admission setting', () => {
+  const { p, root, hb, runCase, origin, receipts } = project();
+  const r = runCase({ status: 'failed' });
+  const wt = path.join(root, 'wt-1');
+  git(wt, 'checkout', '-q', 'hb/harness-task-1');
+  fs.writeFileSync(path.join(wt, 'src/dh-1/half-done.txt'), 'preserve this work\n');
+  importCommits(path.join(root, 'remote.git'), 'refs/heads/hb/backlog', [{ files: { 'hb.json': '{"admission":null}' } }]);
+  const status = task(p, ['status', 'DH-1', '--json']);
+  assert.equal(status.admission, null);
+  assert.match(status.admissionError, /admission/);
+  const result = hb('--check', r.run, '--as', 'claude:coord');
+  assert.ok(result.out?.recorded?.checkpoint?.commit, result.stderr + result.stdout);
+  assert.equal(result.out.recorded.delivery.outcome, 'pushed');
+  assert.equal(origin(), result.out.recorded.checkpoint.commit);
+  assert.ok(receipts(r.run).some((receipt) => receipt.type === 'run'));
 });
 
 test('--check commits the uncommitted work of a stopped run as a checkpoint and delivers it (DH-656)', () => {

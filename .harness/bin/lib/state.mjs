@@ -122,12 +122,17 @@ export function buildModel(files, order) {
   // Snapshot text, kept by version and parsed only when a path-change receipt needs values for a version no task file
   // holds any more. A large ledger reads with the same cost as before.
   const versionRaw = new Map();
-  let config = {}, hb = {};
+  let config = {}, hb = {}, hbError = [...files.keys()].some((name) => name.startsWith('hb.json/')) ? 'hb.json must be a file containing an object' : null;
   let seq = order.size;
   for (const [name, text] of [...files].sort(([a], [b]) => (a < b ? -1 : 1))) {
     try {
       if (name === 'config.yml') config = parseYaml(text.replace(/\r\n/g, '\n'));
-      else if (name === 'hb.json') hb = JSON.parse(text);
+      else if (name === 'hb.json') {
+        if (text.startsWith('\0hb.json: ')) throw new Error(text.slice('\0hb.json: '.length));
+        const value = JSON.parse(text);
+        if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('must contain an object');
+        hb = value;
+      }
       else if (/^versions\/[0-9a-f]{64}\.json$/.test(name)) {
         const version = name.slice(9, -5);
         versions.add(version);
@@ -160,13 +165,33 @@ export function buildModel(files, order) {
     } catch (e) {
       const diagnostic = `${name}: ${e.message}`;
       errors.push(diagnostic);
+      if (name === 'hb.json') hbError = diagnostic;
       if (/^tasks\/[^/]+\.md$/.test(name)) taskErrors.push(diagnostic);
     }
   }
   for (const list of receipts.values()) list.sort((a, b) => a.order - b.order);
   let defaults = {};
   try { defaults = roleDefaults(files); } catch { /* an invalid setting names nobody */ }
-  return { tasks, receipts, errors, taskErrors, newer, versions, versionRaw, config, hb, defaults, pointState: newPointState(receipts), ...linkTasks(tasks) };
+  return { tasks, receipts, errors, taskErrors, newer, versions, versionRaw, config, hb, hbError, defaults, pointState: newPointState(receipts), ...linkTasks(tasks) };
+}
+
+export function admissionSetting(model) {
+  if (model.hbError) throw new Error(model.hbError);
+  const value = model.hb.admission;
+  if (value === undefined) return { value: 'auto', source: 'default' };
+  if (!['auto', 'declared'].includes(value)) throw new Error('hb.json admission must be declared or auto');
+  return { value, source: 'stored' };
+}
+
+// pumpConfirm is on when absent from a readable hb.json (or when the ledger has none). It never throws, since receipts
+// are counted on every read: a damaged hb.json, a model that read no settings, or a stored value that is not a boolean
+// reports a problem and stays off.
+export function pumpConfirmSetting(model) {
+  if (model.hbError || !model.hb) return { value: false, source: 'invalid', problem: model.hbError ?? 'settings were not read' };
+  const value = model.hb.pumpConfirm;
+  if (value === undefined) return { value: true, source: 'default' };
+  if (typeof value !== 'boolean') return { value: false, source: 'invalid', problem: 'hb.json pumpConfirm must be true or false' };
+  return { value, source: 'stored' };
 }
 
 // Why a task at ACCEPTANCE cannot be accepted yet: no person is named to accept it.
@@ -347,6 +372,18 @@ export function handoverAuthority(receipts, task, authorization, before = Infini
   return !human || human === authorization.owner;
 }
 
+// The human owner an accepted handover names, when an agent holds both the task's po and owner in force: only then does
+// the handover leave no person able to lift a pause (DH-1021). The handover counts only from the accepted receipts the
+// caller already holds, and only when it changes po or owner.
+export function handoverResumeOwner(valid, task, before = Infinity) {
+  const meta = task?.meta ?? {};
+  if (/^human:/.test(meta.po ?? '') || /^human:/.test(meta.owner ?? '')) return null;
+  const handover = valid.filter((r) => r.type === 'handover' && r.task === task?.id && r.order < before
+    && (r.authorization?.roles ?? []).some((role) => role === 'po' || role === 'owner'))
+    .sort((a, b) => a.order - b.order).at(-1);
+  return handover?.authorization.owner ?? null;
+}
+
 export function roleProjection(receipts, task) {
   return Object.fromEntries(HANDOVER_ROLES.map((role) => {
     const holder = roleHolder(receipts, role, task);
@@ -404,9 +441,10 @@ export function validReceipts(list, task, globals = [], { finished = () => false
     }
     if (closed && r.type !== 'delegation') { skip(r, 'written while the task was closed'); continue; }
     if (r.type === 'resume') {
-      // Only a person may lift a pause: the PO, the owner (the one in force when it was written, as for a decision), or a
-      // human delegate of the PO.
-      if (r.actor.kind !== 'human' || !(r.actor.id === meta.po || r.actor.id === (r.owner || meta.owner) || holds('po', r))) { skip(r, `${r.actor.id} may not resume`); continue; }
+      // Only a person may lift a pause: the PO, the owner (the one in force when it was written, as for a decision), a
+      // human delegate of the PO, or the human owner an accepted handover names while agents hold po and owner.
+      if (r.actor.kind !== 'human' || !(r.actor.id === meta.po || r.actor.id === (r.owner || meta.owner) || holds('po', r)
+        || r.actor.id === handoverResumeOwner(valid, task, r.order))) { skip(r, `${r.actor.id} may not resume`); continue; }
       paused = false;
     // A release only ends the claim and the pause stays, so a stopped claimant cannot hold a paused task for ever.
     } else if (paused && !['checkpoint', 'delegation', 'release'].includes(r.type)) { skip(r, 'written while the task was paused'); continue; }
@@ -594,7 +632,7 @@ export function countedReceipts(model, id) {
     }
     return cached.get(key);
   };
-  const res = validReceipts(model.receipts.get(id) ?? [], withOwner(model, task), model.receipts.get('*') ?? [], { finished: (r) => classifyRelease(model, id, r), pumpConfirm: model.hb?.pumpConfirm === true, ownerAt, handoverSelection: (r) => handoverSelectionHolds(model, r) });
+  const res = validReceipts(model.receipts.get(id) ?? [], withOwner(model, task), model.receipts.get('*') ?? [], { finished: (r) => classifyRelease(model, id, r), pumpConfirm: pumpConfirmSetting(model).value, ownerAt, handoverSelection: (r) => handoverSelectionHolds(model, r) });
   return { ...res, finished: new Set(res.valid.filter((r) => r.finished).map((r) => r.file)) };
 }
 
@@ -1295,7 +1333,10 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // A closed task is at CLOSED, keeps the stage it had for its reopening, and has no open gate while it is closed.
   const closure = closed && { kind: closed.kind, reason: closed.reason, ...(closed.duplicateOf && { duplicateOf: closed.duplicateOf }), from: stage, by: closed.actor.id, at: closed.at, receipt: closed.file };
   if (closed) for (const g of gates) Object.assign(g, { ok: false, reasons: [`${id} is closed (${closed.kind}); its PO reopens it with hb task reopen ${id} --channel "<words>" --as <po>`] });
-  const result = { id, roles: roleProjection(delegations, withOwner(model, task)), stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, advice: taskAdvice, toRecheck, recheckExempt, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }) };
+  // The time of the latest counting scope-change when it asked for a regrill; a later one without --regrill ends the request.
+  const scopeChange = valid.findLast((r) => r.type === 'scope-change');
+  const regrill = scopeChange?.regrill ? scopeChange.at : null;
+  const result = { id, roles: roleProjection(delegations, withOwner(model, task)), stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, advice: taskAdvice, toRecheck, recheckExempt, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }) };
   stack.delete(id);
   memo.set(id, result);
   return result;

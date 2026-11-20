@@ -114,6 +114,38 @@ test('DH-779: review carries the ponytail rules and the advice-only sentence, fi
   }
 });
 
+// DH-984: round 3 of a review may block only on a defect of the latest fix commits or on irreversible data or security loss;
+// the builder gives every round the same text, so each round names its own number and holds the same round-3 paragraph.
+test('DH-984: every built review round names its round and holds the round-3 paragraph; the first-review and re-review sentences stay word for word', () => {
+  const nodes = nodesOf(workflows['harness-task']);
+  const flat = (r) => nodes[r].replace(/\s+/g, ' ');
+  const paragraphOf = (text) => text.match(/Round-3 rule.*?judged exactly as before\./)?.[0] ?? '';
+  const reReview = "If $ARTIFACTS_DIR/reviews/ holds an earlier round's review, this is a re-review: read the latest review file (its `head` and `findings`) and `git diff <its head> HEAD`, recheck each of its findings (and any reasons in $ARTIFACTS_DIR/declined/ for findings the fix declined) and review only the new commits for blocker defects they introduce. Do not raise new findings on code the earlier round already reviewed. Return unresolved earlier blockers in blockers; when they are resolved or validly declined and no new blockers exist, return an empty blockers array.";
+  const firstPass = 'A first review lists every blocker in one pass: go through each acceptance criterion and each changed file before you answer, and hold nothing back for a later round. Every blocker found later costs a whole fix and review round.';
+  const wholeChange = 'On a first review, or when this session does not already hold the change, review the whole change:';
+  for (const [i, r] of ['review-r1', 'review-r2', 'review-r3'].entries()) {
+    const text = flat(r);
+    // AC 1: its own number out of 3, and the paragraph that applies only from round 3.
+    assert.ok(text.includes(`This is review round ${i + 1} of 3.`), `${r} names round ${i + 1} of 3`);
+    for (const other of [1, 2, 3].filter((n) => n !== i + 1)) assert.ok(!text.includes(`This is review round ${other} of 3.`), `${r} does not name round ${other}`);
+    const rule = paragraphOf(text);
+    assert.match(rule, /^Round-3 rule, which applies only from round 3: when the round number above is 3 or more, and never in rounds 1 and 2,/, `${r} holds the paragraph`);
+    // AC 2: a new blocker is a defect of the fix commits after the latest review's head (also on a line they affect), or irreversible data or security loss reachable from an input.
+    assert.match(rule, /a new blocker \(one that `\$ARTIFACTS_DIR\/findings-ledger\.json` does not hold\) is limited to two kinds/);
+    assert.match(rule, /\(a\) A defect that this run's fix commits introduced and no earlier round has reviewed: the commits after the `head` recorded in the latest file of \$ARTIFACTS_DIR\/reviews\/, the base the re-review sentence above uses, including a defect on a line those commits did not edit but affect/);
+    assert.match(rule, /\(b\) Irreversible data loss or security loss that an input can reach, in any code of the change, even code an earlier round reviewed; for \(b\) only, this overrides the sentence "Do not raise new findings on code the earlier round already reviewed"\./);
+    // AC 3: everything else is advice, `task` suggestions stay within the channel's three, earlier blockers stay blockers.
+    assert.match(rule, /Every other new finding, however real, goes in advice, the nonblocking list that has no severity and is the complete record, and never in blockers: it stays visible and nothing is dropped\./);
+    assert.match(rule, /suggestions of kind `task` in the suggestions file the suggestion channel line names, within its limit of three\./);
+    assert.match(rule, /Blockers still open from earlier rounds are returned as blockers, judged exactly as before\.$/);
+    // AC 4: the first-review and re-review sentences are still there, word for word, and the paragraph repeats neither phrase.
+    for (const sentence of [reReview, firstPass, wholeChange]) assert.ok(text.includes(sentence), `${r} still holds "${sentence.slice(0, 40)}..."`);
+    assert.ok(!/this is a re-review|On a first review/.test(rule), `${r}: the paragraph repeats neither phrase`);
+  }
+  // The review schema is unchanged: advice carries id and text only, no severity.
+  assert.match(workflows['harness-task'], /required: \[policy, blockers, advice, coverage\]/);
+});
+
 test('AC 2: every built node on Claude that names a skill holds its rules, or declares the skill in a skills line', () => {
   let checked = 0;
   for (const [set, build] of Object.entries(builds)) {

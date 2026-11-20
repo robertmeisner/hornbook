@@ -11,7 +11,7 @@ import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { hbId, releaseOrder } from './changes.mjs';
 import { unknownWhy } from './identity.mjs';
 import { GUIDE_DIR, guideBody } from './guide.mjs';
-import { git, sha256, userHome, writeJsonAtomic } from './util.mjs';
+import { git, sha256, storeDir, writeJsonAtomic } from './util.mjs';
 import { showState, stateRel } from './names.mjs';
 
 // HB_PROC_ROOT and HB_PROC_START point the process walk at a fake tree; they count only under the test runner.
@@ -64,7 +64,7 @@ export function personNameRefusal({ actor, command, name, session, project, env 
 // The way out of gate 1: the commands that bring the project up to date, or only read where it stands. diff and
 // validate look at release folders an update brings (build, validate, activate is the update by hand); neither writes
 // the project.
-const WAY_OUT = new Set(['apply', 'upgrade', 'install', 'activate', 'rollback', 'build', 'validate', 'diff', 'sync', 'doctor', 'changes', 'help', 'version', 'projects', 'suggestions', 'start']);
+const WAY_OUT = new Set(['apply', 'upgrade', 'release', 'install', 'activate', 'rollback', 'build', 'validate', 'diff', 'sync', 'doctor', 'changes', 'help', 'version', 'projects', 'suggestions', 'start']);
 // hb run forms that act on a run that exists: finishing or cancelling a run is what unblocks an update, and a run
 // finishes on the release it started on.
 const RUN_FLAGS = ['wait', 'check', 'cancel', 'resume', 'adopt', 'recover-launch', 'retire'];
@@ -259,7 +259,7 @@ export function agentSession({ env = process.env, start, isTty = () => tty.isatt
   return null;
 }
 
-const dirOf = (env) => path.join(userHome(env), '.dev-harness', 'sessions');
+const dirOf = (env) => path.join(storeDir(env), 'sessions');
 const fileOf = (session, project, env) => path.join(dirOf(env), session.pseudo ? `pseudo-${sha256(projectKey(project)).slice(0, 24)}.json` : `${session.pid}-${session.start}.json`);
 
 // The session's record: per project (its git common dir), each release it ran hb start on, with that hb:

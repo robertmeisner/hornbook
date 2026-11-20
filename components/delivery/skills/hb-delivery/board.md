@@ -2,6 +2,8 @@
 
 Backlog.md 1.55.3 renders the same Markdown task files as a Kanban board in a browser. Serve it from a disposable copy of the ledger's `tasks/` and `config.yml`, never from the `backlog/` checkout: the copy is safe to lose, and nothing done on the board can change the ledger. The board is for viewing, searching and exporting. All editing goes through `hb task save` in the [backlog reference](backlog.md).
 
+For one or several projects at once, `hb ui --project <dir> [--project <dir>...]` serves one read-only page on 127.0.0.1 with a tab for Archon first and one per named project, each labelled with the project's manifest name and active release id. For each project it fetches `origin/hb/backlog`, extracts only `tasks` and `config.yml` into a new folder under the system temporary folder and serves that snapshot with the commands below; it writes nothing in the projects and removes the snapshots when it stops. A new `hb ui` run is the refresh. The scratch route below stays the way to open one project's board alone, with export and search.
+
 The board shows each task's id, title, the `status` copy, labels, milestone, priority and dependencies, and it shows Description, Acceptance Criteria, Definition of Done, Implementation Plan and Implementation Notes. It does not show Scope, Excluded, Open Questions or the front-matter role fields, and its stage copy is only a snapshot. Read those fields with `hb task show <id>`, and the stage of record with `hb task status <id>`.
 
 ## Linux

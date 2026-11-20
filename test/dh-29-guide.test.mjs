@@ -10,9 +10,12 @@ import { install, ledgerProblems, readLedger, readRelease, verify } from '../src
 import { readJson, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
 import { statePath } from '../src/names.mjs';
+import { guideText } from './guide-text.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
+// The guide's topic files (DH-992); each ships beside guide.md on both skill surfaces.
+const topicFiles = fs.readdirSync(path.join(repoRoot, 'docs/guide')).filter((f) => f.endsWith('.md'));
 const hbBin = path.join(repoRoot, 'bin/hb.mjs');
 let tmp;
 let n = 0;
@@ -456,7 +459,7 @@ test('AC12: a damaged stored release is named with the step that rebuilds it, an
 
 test('AC13: README and docs/guide.md name the generated hb-guide skill and hb guide', () => {
   for (const file of ['docs/readme-reference.md', 'docs/guide.md']) {
-    const text = fs.readFileSync(path.join(repoRoot, file), 'utf8');
+    const text = file === 'docs/guide.md' ? guideText() : fs.readFileSync(path.join(repoRoot, file), 'utf8');
     assert.ok(text.includes('hb-guide'), `${file} names hb-guide`);
     assert.ok(text.includes('hb guide'), `${file} names hb guide`);
   }
@@ -559,7 +562,7 @@ test('DH29-01: a run whose baseline ledger recorded an older guide still passes 
   // The ledger a run's baseline commit holds: its guide copies as they were installed then.
   const baseline = readLedger(dir);
   const guideKeys = Object.keys(baseline.files).filter((k) => k.includes('/hb-guide/'));
-  assert.equal(guideKeys.length, 4, 'the ledger holds both surfaces of the guide');
+  assert.equal(guideKeys.length, 4 + 2 * topicFiles.length, 'the ledger holds both surfaces of the guide and its topic files');
   // A guide changed together with its own ledger is accepted as well: no release attests the guide's text, so the
   // run's baseline and the gate's drift check are its evidence (see ledgerProblems).
   const older = { ...baseline, files: { ...baseline.files, ...Object.fromEntries(guideKeys.map((k) => [k, 'f'.repeat(64)])) } };
@@ -638,7 +641,7 @@ test('DH29-01: a release folder without its built-in guide, with a ledger that o
   fs.cpSync(release.dir, bare, { recursive: true });
   fs.rmSync(path.join(bare, GUIDE_DIR), { recursive: true, force: true });
   const baseline = readLedger(dir);
-  const without = { ...baseline, files: Object.fromEntries(Object.entries(baseline.files).filter(([k]) => !guide.includes(k))) };
+  const without = { ...baseline, files: Object.fromEntries(Object.entries(baseline.files).filter(([k]) => !k.includes('/hb-guide/'))) }; // the topic files' keys go too
   assert.deepEqual(ledgerProblems(rel, bare, without).sort(), [...guide].sort());
 });
 
@@ -721,12 +724,12 @@ test('DH-177: the generated and installed hb-guide and playbook carry the update
   };
   const generated = skillOf(release);
   assertCarries(generated, 'the generated hb-guide SKILL.md');
-  const guideDoc = fs.readFileSync(path.join(release.dir, GUIDE_DIR, 'guide.md'), 'utf8');
+  const guideDoc = guideText(path.join(release.dir, GUIDE_DIR));
   assertCarries(guideDoc, 'the generated hb-guide guide.md');
   for (const surface of ['.agents', '.claude']) {
     const skills = path.join(dir, surface, 'skills');
     assert.equal(fs.readFileSync(path.join(skills, 'hb-guide/SKILL.md'), 'utf8'), generated, `${surface}: the installed SKILL.md is the generated one`);
-    assertCarries(fs.readFileSync(path.join(skills, 'hb-guide/guide.md'), 'utf8'), `${surface} hb-guide guide.md`);
+    assertCarries(guideText(path.join(skills, 'hb-guide')), `${surface} hb-guide guide.md`);
     const playbook = surface === '.claude' ? 'hb-delivery/skills/hb-delivery/coordinator-playbook.md' : 'hb-delivery/coordinator-playbook.md';
     assertCarries(fs.readFileSync(path.join(skills, playbook), 'utf8'), `${surface} coordinator playbook`);
     assert.match(fs.readFileSync(path.join(skills, playbook), 'utf8'), /Existing task roles and recorded owner or delegate authority continue to govern acceptance/, `${surface}: recorded acceptance authority is preserved`);

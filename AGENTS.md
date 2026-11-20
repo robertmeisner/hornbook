@@ -56,11 +56,22 @@ At least daily and after each batch of acceptances the coordinator runs `hb runs
 
 A new binding rule from the owner is recorded at once in the notes of the task it concerns, or in a new task, and folded into this file through a task. Private agent memory holds at most a pointer to that record.
 
+## Backlog thinning is every agent's work
+
+The owner (`human:robert`, 2026-11-19, in the coordinator session after a merge of overlapping tasks) said: "such general backlog thinning and grooming should be part of every agents work". Overlapping tasks collided in lanes on 2026-11-18 (DH-972/973, DH-974/983 and DH-959/805). The rule has four parts:
+
+1. **Filing.** An agent about to file a task (`hb task new`, `hb task lesson` without `--task`, `hb task improvement`) first looks for an open task with the same purpose or the same files and adds its context to it with `hb task lesson <text> --task <id>`. A lesson is context and never new scope; new scope for a READY or later task is the PO's `hb task scope-change <id> --reason ... --regrill`.
+2. **The groom's overlap line.** The `draft` step of harness-groom lists the open tasks that overlap the groomed one in paths or purpose, with a proposal for each (merge, close, or keep both and say which lands first), in one `Backlog overlap:` line of the proposal's Implementation Notes, for the PO to decide. The owner's "in its synthesis" is read as the groom's own output: the synthesize step only merges reviewer findings and adds none of its own.
+3. **The coordinator's thinning after every batch.** The coordinator merges tasks with the same outcome or the same change to the same code into the one that goes on (tasks that only share a file are put in order, not merged), puts duplicates and obsolete ideas to the PO to close, and pauses work that waits on an owner decision. A duplicate is closed only after its outcome is in the survivor's criteria.
+4. **The shipped text.** The shipped policy (the `Friction` rule), the hb-coordinator skill (`Keep the backlog worth working from`) and the hb-delivery skill (`backlog.md` and `coordinator-playbook.md`) state it, so agents in every project do it; this section states it for this project.
+
+Workflow steps keep their bounds: they propose, and only the coordinator or PO writes the backlog. An overlap is never a finding, a refusal or a `material:` question, and no command or gate checks it. Tracked by DH-996.
+
 ## Lessons from the 2026-11-08 incident
 
 From [docs/incidents/2026-11-08-builds-stopped-finishing.md](docs/incidents/2026-11-08-builds-stopped-finishing.md), recorded at the owner's request ("Yes, record it"):
 
-1. **Measure outcomes.** A release is judged by real builds, not only by tests and the self-test: track each release's build pass rate, and stop new builds when it falls (DH-248 builds the canary and the alarm).
+1. **Measure outcomes.** A release is judged by real builds, not only by tests and the self-test: track each release's build pass rate (DH-789; `hb runs report` shows it per release), and stop new builds when it falls. The stop-builds alarm and the canary build are deferred (owner, 2026-11-09).
 2. **An agent that cannot finish stops the line.** When an implementer reports a `coordinator:` item, the task is never relaunched unchanged. The coordinator fixes the task first, and changes the acceptance criteria themselves when they are the problem; implementers treat criteria as binding over notes.
 3. **Gate on defects, not opinions.** Only blocker findings, each citing file:line and how it fails, stop a build. Should and nit findings go to adjudication.
 4. **Small tasks.** Work over 6 acceptance criteria or 6 plan steps is split before READY unless the coordinator records a keep-whole decision with its reason. A claimed task, or one whose branch already holds its own commits, is fixed and is never split: groom tightens it and moves what does not fit to Excluded, and needs no coordinator decision.

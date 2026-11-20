@@ -5,9 +5,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { acquireHeavyCheck, groupGone, identityGone, loadAverage, processIdentity } from './heavy-checks.mjs';
+import { acquireHeavyCheck, CUSTODY_ENV, groupGone, identityGone, loadAverage, processIdentity } from './heavy-checks.mjs';
 import { DETACHED, STOP_SIGNALS, endTree, whenReady } from './process-tree.mjs';
-import { DIGEST_STATE, manifestName, stateName, statePath, stateRel } from './names.mjs';
+import { assertStoreSeparate, DIGEST_STATE, manifestName, stateName, statePath, stateRel } from './names.mjs';
 
 const SHARED = '.archon/workflows/harness/.shared';
 // Every process the gate starts hides its console window on Windows (DH-152); the caller's options pass through unchanged.
@@ -172,7 +172,7 @@ const drained = (streams, ms) => new Promise((resolve) => {
 });
 
 // A check has a small owner outside the gate's process group. If the gate is killed, its IPC channel closes and this
-// owner still ends the check's group. It owns only the group it started; separately escaped descendants are not proven.
+// owner still ends the check's group. Detached descendants are tracked by the slot's inherited custody marker.
 // The owner waits for the gate's start message, so the gate can record the owner in the heavy-check slot before any
 // check runs; a gate that dies first leaves no check tree behind (DH-636).
 async function superviseCheck(command) {
@@ -190,11 +190,12 @@ async function superviseCheck(command) {
       try { process.send({ status: code ?? 1, ...(spawnError && { spawnError }) }, stop); } catch { stop(); }
     } else stop();
   };
-  const begin = () => {
+  const begin = (custody) => {
     if (started || finishing) return;
     started = true;
     child = spawn(Array.isArray(command) ? command[0] : command, Array.isArray(command) ? command.slice(1) : [], {
       shell: !Array.isArray(command), stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true,
+      env: custody ? { ...process.env, [CUSTODY_ENV]: custody } : process.env,
     });
     // A check that could not be started is reported as such, not as a check that ran and exited 1.
     child.on('error', (e) => finish(1, typeof e.code === 'string' ? e.code : 'error'));
@@ -202,7 +203,7 @@ async function superviseCheck(command) {
   };
   process.on('disconnect', () => finish(1));
   for (const signal of STOP_SIGNALS) process.on(signal, () => finish(128 + os.constants.signals[signal]));
-  process.on('message', (message) => { if (message?.start === true) begin(); });
+  process.on('message', (message) => { if (message?.start === true) begin(message.custody); });
   if (!process.connected) return finish(1);
   try { process.send({ ready: true, pid: process.pid }); } catch { finish(1); }
 }
@@ -212,6 +213,10 @@ async function superviseCheck(command) {
 // exit, not for its output to close. A check whose own process has already exited keeps its status, and the first exit
 // (or failure to start) settles the result; the limit owns the end once it starts.
 function runCheck(name, command, env, seconds, options = {}) {
+  if (process.platform === 'linux' && options.slot) {
+    env = { ...env };
+    delete env[CUSTODY_ENV];
+  }
   // Test seam (DH-224): with HB_TEST_CHECK_READY naming a folder, the limit starts once the check has written
   // <folder>/<name>.ready, so a check that is still starting under load is not ended before it has recorded itself.
   const readyFile = process.env.HB_TEST_CHECK_READY ? path.join(process.env.HB_TEST_CHECK_READY, `${name}.ready`) : '';
@@ -283,10 +288,12 @@ function runCheck(name, command, env, seconds, options = {}) {
       supervisorRecorded = true;
       // The slot names the supervisor before the check starts, so a killed gate leaves a tree that can be found.
       const supervisor = processIdentity(message.pid) ?? (Number.isInteger(message.pid) && message.pid > 0 ? { pid: message.pid, start: null } : null);
-      if (supervisor && options.slot?.supervise) options.slot.supervise(supervisor);
+      let registered = false;
+      try { if (options.slot?.supervise) registered = options.slot.supervise(supervisor); }
+      catch (e) { supervisorError = e; console.error(`heavy checks: ${e.message}`); void requireEnd(); return; }
       if (stopped) return;
       try { postFixSupervisor(supervisor); } catch (e) { die('post-fix: cannot record check owner: ' + e.message); }
-      try { child.send({ start: true }); } catch { /* the supervisor is gone; its exit settles the result */ }
+      try { child.send({ start: true, custody: registered ? options.slot?.custody : null }); } catch { /* the supervisor is gone; its exit settles the result */ }
     });
     child.on('exit', (code) => settle(process.platform === 'linux' ? supervisorStatus : code, supervisorError));
   });
@@ -402,8 +409,9 @@ function checkLimit(budget) {
 
 // Tier identity includes the whole contract, so a quick result cannot satisfy a full gate.
 const tierConfig = () => fs.existsSync(`${SHARED}/check-tiers.json`) ? readJson(`${SHARED}/check-tiers.json`) : null;
-// A project's optional afterFix tier replaces the full tier at the post-fix step only (DH-931); its results carry their own tier name in the key.
-const tierOf = (tiers, step) => step === 'implement' ? 'quick' : step === 'post-fix' && tiers.afterFix ? 'afterFix' : 'full';
+// A project's optional afterFix tier replaces the full tier at the post-fix step (DH-931) and at verify, the stop check's
+// verify phase and the first verify (DH-969); its results carry their own tier name in the key. The final gate and landing keep the full tier.
+const tierOf = (tiers, step) => step === 'implement' ? 'quick' : (step === 'post-fix' || step === 'verify') && tiers.afterFix ? 'afterFix' : 'full';
 const selectedChecks = (tiers, step) => tiers ? tiers[tierOf(tiers, step)] : readJson(`${SHARED}/checks.json`);
 const checkKeyConfig = (tiers, step, config) => tiers ? { tier: tierOf(tiers, step), contract: tiers } : config;
 const checkKey = (tree, keyConfig, release) => sha256(JSON.stringify([tree, keyConfig, release])).slice(0, 32);
@@ -1017,6 +1025,22 @@ function fullPassHead(root, tiers, release) {
   } catch { return null; }
 }
 
+// The base the changed tier may start from when no whole-suite pass is proven (DH-969): the run's claim baseline, so the work of
+// an earlier run and of every fix round is covered. A step can write provenance.json, so it counts only where it agrees with the launch
+// record the host pinned for this run (runs.jsonl in the project's state folder, outside this checkout), and only as an ancestor of
+// HEAD. null otherwise, and the changed tier then runs the whole suite. It is a base, never proof of a full pass.
+function claimBase(root) {
+  try {
+    const run = process.env.WORKFLOW_ID, project = projectCheckout(), provenance = readJson(path.join(root, 'provenance.json')), base = provenance.claimBaseline;
+    if (!run || !project || provenance.run !== run || !/^[0-9a-f]{40}$/.test(base ?? '')) return null;
+    let pinned = null;
+    for (const line of fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8').split('\n')) {
+      try { const row = JSON.parse(line); if (row.run === run && row.workflow === 'harness-task' && row.deliveryLaunch) pinned = row.deliveryLaunch.claimBaseline; } catch { /* a partial journal line */ }
+    }
+    return pinned === base && git('cat-file', '-t', base).stdout.trim() === 'commit' && git('merge-base', '--is-ancestor', base, 'HEAD').status === 0 ? base : null;
+  } catch { return null; }
+}
+
 async function checks(outDir, step = null, flag) {
   if (step?.startsWith('--')) die('usage: checks <outDir> [<step>] [--reuse]');
   if (step === 'implement' && blocked(outDir)) return console.log('checks passed through: implement needs a coordinator decision');
@@ -1047,8 +1071,10 @@ async function checks(outDir, step = null, flag) {
   try { budget = readJson(`${SHARED}/test-budget.json`); } catch {}
   const seconds = checkLimit(budget);
   const execution = executionOf(seconds);
+  // The afterFix tier at verify owes the whole suite to the lane check (DH-969): its passing results say so, reused or run.
+  const owesSuite = step === 'verify' && !!tiers?.afterFix;
   const reuse = (entries, from) => {
-    fs.writeFileSync(file, JSON.stringify(entries.map((r) => ({ ...r, reused: true })), null, 2));
+    fs.writeFileSync(file, JSON.stringify(entries.map((r) => ({ ...r, reused: true, ...(owesSuite && { wholeSuiteOwed: true }) })), null, 2));
     console.log(`checks key ${key} reused from ${from}`);
     for (const r of entries) { console.log(`reused ${r.name} (${r.command})`); slow(r); }
   };
@@ -1058,13 +1084,15 @@ async function checks(outDir, step = null, flag) {
     // (DH-55). Anything partial, failed, corrupt or unprovable declines reuse and the checks run below.
     const post = step === 'post-fix' ? null : latestPostFix(outDir, list, { key, head, tree, execution, root });
     if (post) return reuse(post, 'post-fix');
-    // With an afterFix tier the final gate accepts its passing post-fix result for this exact commit in place of the full tier,
-    // and marks the whole suite as owed to the lane check, which runs it on the integrated head before anything lands (DH-931).
-    // The entries are not `reused`, so no full-tier gate and no host reuse can take them for a whole-suite result.
-    const owed = step === 'final-gate' && tiers?.afterFix ? latestPostFix(outDir, Object.entries(tiers.afterFix), { key: checkKey(tree, checkKeyConfig(tiers, 'post-fix'), release), head, tree, execution, root }) : null;
+    // With an afterFix tier the final gate accepts the first verify's or the newest fix's passing afterFix result for this exact
+    // commit in place of the full tier, and marks the whole suite as owed to the lane check, which runs it on the integrated head
+    // before anything lands (DH-931, DH-969). The marked entries are no full-tier result: no full-tier gate, no host reuse and no landing takes them for one.
+    const afterFix = step === 'final-gate' && tiers?.afterFix ? Object.entries(tiers.afterFix) : null;
+    const match = afterFix && { key: checkKey(tree, checkKeyConfig(tiers, 'verify'), release), head, tree, execution, root };
+    const owed = afterFix && (reusable(prev, afterFix, match) ? prev : latestPostFix(outDir, afterFix, match));
     if (owed) {
       fs.writeFileSync(file, JSON.stringify(owed.map((r) => ({ ...r, wholeSuiteOwed: true })), null, 2));
-      console.log(`checks key ${owed[0].key} accepted from post-fix (afterFix tier): the whole suite is owed to the lane check`);
+      console.log(`checks key ${owed[0].key} accepted from ${owed[0].step} (afterFix tier): the whole suite is owed to the lane check`);
       for (const r of owed) { console.log(`accepted ${r.name} (${r.command})`); slow(r); }
       return;
     }
@@ -1076,11 +1104,15 @@ async function checks(outDir, step = null, flag) {
   const reporter = pathToFileURL(path.join(import.meta.dirname, 'file-times.mjs')).href;
   const flags = `--test-reporter=spec --test-reporter-destination=stdout --test-reporter=${reporter} --test-reporter-destination=stdout`;
   const env = { ...process.env, ...(timed && { NODE_OPTIONS: [process.env.NODE_OPTIONS, flags].filter(Boolean).join(' ') }) };
-  // The afterFix commands learn where the run's last whole-suite pass was, so they run what changed since (DH-931); unset when none can be proven.
-  if (step === 'post-fix') {
+  // The afterFix commands learn where the run's last whole-suite pass was, so they run what changed since (DH-931), and else the
+  // run's claim baseline (DH-969); each is unset when it cannot be proven, and no value inherited from the caller is evidence.
+  if (step === 'post-fix' || step === 'verify') {
     delete env.HB_FULL_PASS_HEAD;
-    const base = tiers?.afterFix ? fullPassHead(root, tiers, release) : null;
-    if (base) env.HB_FULL_PASS_HEAD = base;
+    delete env.HB_CHANGED_BASE;
+    const full = tiers?.afterFix ? fullPassHead(root, tiers, release) : null;
+    const claim = tiers?.afterFix && !full ? claimBase(root) : null;
+    if (full) env.HB_FULL_PASS_HEAD = full;
+    if (claim) env.HB_CHANGED_BASE = claim;
   }
   const results = [];
   const stopHandlers = stoppable();
@@ -1120,7 +1152,7 @@ async function checks(outDir, step = null, flag) {
       stop = cannotStart(res, text, env, passed.has(command));
       if (res.status === 0 && !passed.has(command)) { passed.add(command); writeJson(path.join(root, PASSED_FILE), [...passed]); }
     } catch { /* reporting must not affect the check */ }
-    const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, execution, durationMs, ...(heavy && { loadAverage: load }), ...(detail && { failureDetail: detail }), ...(stop && { cannotStart: stop.cause }), ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, testConcurrency: testConcurrencyOf(text) };
+    const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, ...(owesSuite && res.status === 0 && { wholeSuiteOwed: true }), execution, durationMs, ...(heavy && { loadAverage: load }), ...(detail && { failureDetail: detail }), ...(stop && { cannotStart: stop.cause }), ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, testConcurrency: testConcurrencyOf(text) };
     // A slow result keeps the budget it was judged against, so a reused result prints the same lines.
     if (slowCheck || slowFiles.length) r.testBudget = { suiteSeconds: budget.suiteSeconds ?? null, fileSeconds: budget.fileSeconds ?? null };
     if (res.timedOut) Object.assign(r, { timedOut: true, reason: `timed out after ${seconds} s` });
@@ -2405,10 +2437,11 @@ const recheck = () => import(pathToFileURL(path.resolve(statePath('.', 'bin/lib/
 
 // The current recheck target for "<id> <subject> <version|commit>": a fresh ledger fetch, then the task script's
 // own selection and coverage. For a task the captured version must still be current; a code commit never changes.
-async function currentRecheck(id, subject, target) {
+// A code run that captured a proof of a full read names it, so it is revalidated and never replaced by a newer one (DH-985).
+async function currentRecheck(id, subject, target, covered) {
   await fetchRefs('cannot fetch', '+refs/heads/*:refs/remotes/origin/*');
   const args = ['recheck-target', id, '--subject', subject, '--ref', 'origin/hb/backlog', '--json',
-    ...(subject === 'task' ? ['--expect-version', target] : ['--head', target])];
+    ...(subject === 'task' ? ['--expect-version', target] : ['--head', target, ...(covered ? ['--covered', covered] : [])])];
   const res = spawnHidden(process.execPath, [statePath('.', 'bin/task.mjs'), ...args], { encoding: 'utf8' });
   if (res.status !== 0) die(`cannot load the recheck target for ${id}: ${(res.stderr ?? '').trim() || res.error?.message || 'the task script failed'}`);
   try { return JSON.parse(res.stdout); } catch (e) { die(`cannot read the recheck target for ${id}: ${e.message}`); }
@@ -2479,7 +2512,7 @@ async function finalRecheck(outDir) {
       || (loaded.subject === 'task' ? typeof loaded.taskVersion !== 'string' : typeof loaded.head !== 'string')) throw new Error('missing the task, subject or target');
   } catch (e) { die(`cannot read selection.json: ${e.message}`); }
   const digest = await checkRecheck(outDir, fs.readFileSync(file));
-  const current = await currentRecheck(loaded.id, loaded.subject, loaded.subject === 'task' ? loaded.taskVersion : loaded.head);
+  const current = await currentRecheck(loaded.id, loaded.subject, loaded.subject === 'task' ? loaded.taskVersion : loaded.head, loaded.covered?.receipt);
   if (current.condition === 'PAUSED') die(`${loaded.id} is paused; nothing was recorded. Resume the task and run harness-recheck again`);
   const stale = freshnessProblems(loaded, current);
   if (stale.length) die(`${stale.join('; ')}; run harness-recheck again and confirm the new proposal`);
@@ -2760,10 +2793,11 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
         items.push(`run: checks gate: ${`${quick.stdout ?? ''}${quick.stderr ?? ''}`.trim() || 'process failed'}`);
       } else if (tierConfig()) {
         fs.rmSync(path.join(outDir, 'checks.json'), { force: true });
-        const full = spawnHidden(process.execPath, [process.argv[1], 'checks', outDir, 'verify'], { encoding: 'utf8' });
-        if (full.status !== 0) {
+        // The verify phase runs the project's afterFix tier when it names one, and the full tier otherwise (DH-969).
+        const verified = spawnHidden(process.execPath, [process.argv[1], 'checks', outDir, 'verify'], { encoding: 'utf8' });
+        if (verified.status !== 0) {
           checksState = 'failed';
-          items.push(`run: full checks failed; read classification/results.json and checks.json: ${`${full.stdout ?? ''}${full.stderr ?? ''}`.trim()}`);
+          items.push(`run: ${tierOf(tierConfig(), 'verify')} checks failed; read classification/results.json and checks.json: ${`${verified.stdout ?? ''}${verified.stderr ?? ''}`.trim()}`);
         } else checksState = 'passed';
       } else checksState = 'passed';
       const now = blockedChecks(outDir);
@@ -2819,6 +2853,12 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
 
 // A project holding both of its state folders is refused before any command writes (DH-804).
 try { stateName('.'); } catch (e) { die(e.message); }
+const home = process.env.HB_HOME ?? os.homedir();
+try { assertStoreSeparate('.', home); } catch (e) {
+  let notDirectory = false;
+  try { notDirectory = !fs.statSync(home).isDirectory(); } catch { /* unknown remains a refusal */ }
+  if (e.code !== 'ENOTDIR' || !notDirectory) die(e.message);
+}
 
 const [cmd, ...args] = process.argv.slice(2);
 if (cmd === 'check-supervisor') await superviseCheck(JSON.parse(args[0]));

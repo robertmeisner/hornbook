@@ -323,6 +323,48 @@ test('retirement requires distinct settings and resolves empty task branches lik
   assert.equal(ledgerTip(remote), tip);
 });
 
+test('retirement compares a one-entry list as the branch it names, so a list naming the integration branch refuses', () => {
+  const { project, remote } = fixtures.tasks(2);
+  const head = remoteHead(project, 'main');
+  const ref = 'refs/heads/hb/backlog';
+  const hb = JSON.parse(git(remote, 'show', `${ref}:hb.json`));
+  importCommits(remote, ref, [{ files: { 'hb.json': `${JSON.stringify({ ...hb, integration: 'main', legacyIntegration: ['main'] }, null, 2)}\n` }, message: 'list-shaped setting fixture' }]);
+  const before = ledgerTip(remote);
+  assert.match(retire(project, head, { ...human, fail: true }), /same branch.*distinct|distinct.*branch/i);
+  assert.equal(ledgerTip(remote), before);
+  assert.equal(settings(remote).legacyRetiredHead, undefined);
+});
+
+test('retirement reads a one-entry legacy list as one branch when it scans unfinished tasks', () => {
+  const { project, remote } = retiredProject();
+  const head = remoteHead(project, 'main');
+  const ref = 'refs/heads/hb/backlog';
+  refine(project, 'DH-1', 'claude:coord', { baseline: 'main', integration: LEGACY });
+  const hb = JSON.parse(git(remote, 'show', `${ref}:hb.json`));
+  importCommits(remote, ref, [{ files: { 'hb.json': `${JSON.stringify({ ...hb, legacyIntegration: [LEGACY] }, null, 2)}\n` }, message: 'list-shaped legacy fixture' }]);
+  const before = ledgerTip(remote);
+  assert.match(retire(project, head, { ...human, fail: true }), /DH-1/);
+  assert.equal(ledgerTip(remote), before);
+  assert.equal(settings(remote).legacyRetiredHead, undefined);
+});
+
+test('retirement refuses a shallow ledger history without writing, and deepens with its cure', () => {
+  const { project, remote } = retiredProject();
+  const head = remoteHead(project, 'main');
+  active(project, 'hornbook-1.2.0');
+  set(project, 'maxRunChars', '115');
+  const before = ledgerTip(remote);
+  git(project, 'fetch', '-q', '--depth=1', 'origin', '+refs/heads/hb/*:refs/remotes/origin/hb/*');
+  assert.equal(git(project, 'rev-parse', '--is-shallow-repository'), 'true');
+  assert.match(retire(project, head, { ...human, fail: true }), /shallow.*deepen|deepen.*shallow/i);
+  assert.equal(ledgerTip(remote), before);
+  assert.equal(settings(remote).legacyRetiredHead, undefined);
+  git(project, 'fetch', '-q', '--unshallow', 'origin');
+  assert.equal(git(project, 'rev-parse', '--is-shallow-repository'), 'false');
+  retire(project, head);
+  assert.equal(settings(remote).legacyRetiredHead, head);
+});
+
 for (const kind of ['duplicate', 'unreadable', 'baseline', 'integration', 'completed baseline']) {
   test(`retirement refuses unsafe task entry: ${kind}`, () => {
     const { project, remote } = retiredProject();

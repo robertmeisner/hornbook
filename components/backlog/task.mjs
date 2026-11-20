@@ -2439,12 +2439,22 @@ const commands = {
       if (key === 'legacyRetiredHead') {
         if (model.hb.legacyRetiredHead === value) return null;
         if (model.hb.legacyRetiredHead != null) throw refuse(`legacyRetiredHead is already recorded as ${model.hb.legacyRetiredHead}; it cannot change`);
-        const { integration, legacyIntegration } = model.hb;
-        if (!integration || !legacyIntegration || integration === legacyIntegration) throw refuse('set distinct integration and legacyIntegration branches before recording legacyRetiredHead');
-        const remote = git(call.project, ['ls-remote', '--heads', 'origin', `refs/heads/${integration}`, `refs/heads/${legacyIntegration}`], { allowFail: true });
+        // A branch setting names one branch: a name, or a hand-written one-entry list. Compare the refs they name, so
+        // the same branch never reads as two; a present setting that names none or several refuses before any write.
+        const branchName = (setting) => {
+          if (setting == null || setting === '') return undefined;
+          const name = Array.isArray(setting) && setting.length === 1 ? setting[0] : setting;
+          return typeof name === 'string' && name ? name : null;
+        };
+        const integration = branchName(model.hb.integration), legacy = branchName(model.hb.legacyIntegration);
+        const malformed = integration === null ? 'integration' : legacy === null ? 'legacyIntegration' : null;
+        if (malformed) throw refuse(`${malformed} must name one branch; make the ledger setting name one branch and retry`);
+        if (!integration || !legacy) throw refuse('set distinct integration and legacyIntegration branches before recording legacyRetiredHead');
+        if (`refs/heads/${integration}` === `refs/heads/${legacy}`) throw refuse(`integration and legacyIntegration name the same branch ${integration}; set distinct branches before recording legacyRetiredHead`);
+        const remote = git(call.project, ['ls-remote', '--heads', 'origin', `refs/heads/${integration}`, `refs/heads/${legacy}`], { allowFail: true });
         if (!remote.ok) throw refuse(`integration comparison unavailable: cannot read origin; restore access to origin (${remote.err || 'Git returned no heads'})`);
         const heads = new Map(remote.out.split(/\r?\n/).map((line) => line.split(/\s+/)).filter(([head, ref]) => /^[a-f0-9]{40,64}$/.test(head) && ref).map(([head, ref]) => [ref, head]));
-        for (const branch of [integration, legacyIntegration]) {
+        for (const branch of [integration, legacy]) {
           const head = heads.get(`refs/heads/${branch}`);
           if (!head) throw refuse(`origin has no ${branch}; restore the branch before retirement`);
           if (head !== value) throw refuse(`origin ${branch} is at ${head}, not ${value}; make both heads equal to the recorded head before retirement`);
@@ -2456,13 +2466,17 @@ const commands = {
         if (taskErrors.length) throw refuse(`cannot check unfinished tasks: ${taskErrors.join('; ')}; repair the ledger first`);
         const unfinished = byOrdinal(model).filter((t) => {
           const target = t.meta.integration || 'main', baseline = t.meta.baseline || target;
-          return !ended(model.derived(t.id).stage) && (target === legacyIntegration || baseline === legacyIntegration);
+          return !ended(model.derived(t.id).stage) && (target === legacy || baseline === legacy);
         }).map((t) => t.id);
-        if (unfinished.length) throw refuse(`unfinished tasks target ${legacyIntegration}: ${unfinished.join(', ')}; finish, retarget or close them first`);
+        if (unfinished.length) throw refuse(`unfinished tasks target ${legacy}: ${unfinished.join(', ')}; finish, retarget or close them first`);
         const min = opts.minRelease;
         if (typeof min !== 'string' || releaseVersion(min).length !== 3) throw refuse('supply --min-release with an x.y.z tail, at or above the first release carrying retirement reads');
         const running = activeRelease();
         if (!running || releaseVersion(running).length !== 3 || compareReleases(running, min) < 0) throw refuse(`active release ${running ?? '(unreadable)'} is unreadable or older than ${min}; activate a compatible release first`);
+        // A shallow ledger history hides commits before its boundary, so the writer scan cannot see an older writer.
+        const shallow = git(call.project, ['rev-parse', '--is-shallow-repository'], { allowFail: true });
+        if (!shallow.ok) throw refuse(`cannot read whether the ledger history is shallow; ${shallow.err || 'Git returned no answer'}; retry when it is readable`);
+        if (shallow.out === 'true') throw refuse('the ledger history is shallow, so an older incompatible writer can be hidden; deepen it with git fetch --unshallow origin and retry');
         const log = git(call.project, ['-c', 'trailer.separators=:', 'log', '--reverse', '--format=%(trailers:unfold)%x00', model.commit], { allowFail: true });
         if (!log.ok) throw refuse('cannot read ledger writer history; restore access to the ledger and retry');
         let anchored = false;

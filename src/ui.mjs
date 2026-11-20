@@ -25,6 +25,7 @@ const ICONS = {
   console: '<svg class="icon console" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="m4.7 6.2 1.9 1.9-1.9 1.9M8.9 10h2.4"/></svg>',
   board: '<svg class="icon board" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="M5.9 2.75v10.5M10.1 2.75v10.5"/></svg>',
   help: '<svg class="icon help" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.25"/><path d="M6.2 6.2a1.8 1.8 0 1 1 2.7 1.6c-.6.35-.9.7-.9 1.35"/><path d="M8 11.9v.01"/></svg>',
+  link: '<svg class="icon link" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 9.5a2.8 2.8 0 0 0 3.95 0l1.6-1.6a2.8 2.8 0 0 0-3.95-3.95l-.9.9"/><path d="M9.5 6.5a2.8 2.8 0 0 0-3.95 0l-1.6 1.6a2.8 2.8 0 0 0 3.95 3.95l.9-.9"/></svg>',
 };
 const BRAND = '<span class="brand"><svg class="brand-mark" viewBox="0 0 16 16" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4.1C6.9 3.1 5.3 2.8 3.1 3v9c2.2-.2 3.8.1 4.9 1 1.1-.9 2.7-1.2 4.9-1V3c-2.2-.2-3.8.1-4.9 1.1Z"/><path d="M8 4.1V13"/></svg>hb ui</span>';
 
@@ -115,8 +116,34 @@ const answersAt = async (url) => {
   try { return (await fetch(url, { signal: AbortSignal.timeout(800) })).ok; } catch { return false; }
 };
 
+// DH-1024: a project's manifest may add entries to the page menu, each becoming a tab that embeds the declared view.
+// Every entry is validated here, before any server starts, and keeps the page's loopback root shape, so every URL the
+// page names still matches it.
+function menuEntries(dir, manifest, ui) {
+  const at = `${dir}: its ${manifest}`;
+  if (ui === undefined) return [];
+  if (!ui || typeof ui !== 'object' || Array.isArray(ui) || (ui.menu !== undefined && !Array.isArray(ui.menu))) {
+    throw new Error(`${at} ui must be an object holding a menu array`);
+  }
+  return (ui.menu ?? []).map((entry, i) => {
+    const named = `${at} ui.menu entry ${i + 1}`;
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error(`${named} must be an object with title and url`);
+    if (typeof entry.title !== 'string' || !entry.title.trim()) throw new Error(`${named} needs a nonempty title`);
+    let url;
+    try { url = new URL(entry.url); } catch { throw new Error(`${named} url must be http://127.0.0.1:<port>/`); }
+    const reason = url.protocol !== 'http:' ? `the scheme is ${url.protocol.slice(0, -1)}`
+      : url.username || url.password ? 'credentials are not allowed'
+        : url.hostname !== '127.0.0.1' ? `the host is ${url.hostname}`
+          : !url.port ? 'the port is missing'
+            : url.pathname !== '/' || url.search || url.hash ? 'only the root path is allowed'
+              : null;
+    if (reason) throw new Error(`${named} url must be http://127.0.0.1:<port>/ (${reason})`);
+    return { title: entry.title, url: `${url.origin}/` };
+  });
+}
+
 // Every named path is resolved and refused by name before any server starts: not a harness project, an unreadable or
-// nameless manifest, no active release, or the same project named twice.
+// nameless manifest, an invalid ui.menu entry, no active release, or the same project named twice.
 function resolveProjects(named, cwd) {
   const seen = new Set();
   return (named.length ? named : ['.']).map((given) => {
@@ -130,10 +157,11 @@ function resolveProjects(named, cwd) {
     let parsed;
     try { parsed = readJson(manifest); } catch (e) { throw new Error(`${dir}: its ${path.basename(manifest)} cannot be read (${e.message})`); }
     if (typeof parsed?.name !== 'string' || !parsed.name.trim()) throw new Error(`${dir}: its ${path.basename(manifest)} names no project (name is missing)`);
+    const menu = menuEntries(dir, path.basename(manifest), parsed.ui);
     let release;
     try { release = readActive(dir).release; } catch (e) { throw new Error(`${dir}: its active release cannot be read (${e.message})`); }
     if (!release) throw new Error(`${dir} has no active release; run hb apply there first`);
-    return { dir, name: parsed.name, release };
+    return { dir, name: parsed.name, release, menu };
   });
 }
 
@@ -317,7 +345,10 @@ export async function openUi(named = [], options = {}) {
     }
     html = renderPage([
       { kind: 'console', label: 'Archon', url: consoleUrl },
-      ...boards.map((board) => ({ kind: 'board', label: `${board.project.name} (${board.project.release})`, url: `http://127.0.0.1:${board.port}/` })),
+      ...boards.flatMap((board) => [
+        { kind: 'board', label: `${board.project.name} (${board.project.release})`, url: `http://127.0.0.1:${board.port}/` },
+        ...board.project.menu.map((entry) => ({ kind: 'link', label: entry.title, url: entry.url })),
+      ]),
       { kind: 'help', label: 'Help', html: helpPane(named) },
     ]);
     // A start that fails (a missing npx, a refused spawn) is heard at once, so it is reported rather than thrown.

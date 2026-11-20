@@ -58,12 +58,12 @@ function sandbox(name) {
   return { root, remote, snapshots };
 }
 
-// A project under this test's root: a copy of the template with this test's manifest name, active release and pinned
-// Archon tool, so a console this command starts can resolve the release before its start is faked.
-function project(root, name, { release = `${name}-1.0.0`, pin = '0.14.0' } = {}) {
+// A project under this test's root: a copy of the template with this test's manifest name, active release, pinned
+// Archon tool and optional ui section, so a console this command starts can resolve the release before its start is faked.
+function project(root, name, { release = `${name}-1.0.0`, pin = '0.14.0', ui } = {}) {
   const dir = path.join(root, name.replace(/[^\w.-]+/g, '-'));
   fs.cpSync(FIX.template, dir, { recursive: true });
-  writeJson(path.join(dir, 'harness.json'), { name, version: '1.0.0' });
+  writeJson(path.join(dir, 'harness.json'), { name, version: '1.0.0', ...(ui === undefined ? {} : { ui }) });
   writeJson(statePath(dir, 'active.json'), { release, content: `${release}-content`, history: [] });
   writeJson(statePath(dir, 'releases', release, 'release.json'), { id: release, tools: { archon: archonTool(pin) } });
   writeFile(toolPath('archon', archonTool(pin)), 'fake archon');
@@ -260,6 +260,84 @@ test('the menu carries the brand mark, one inline icon per tab and the tidied st
   for (const found of urlsOn(body)) assert.match(found, /^http:\/\/127\.0\.0\.1:\d+\/?$/, `every URL on the page is loopback: ${found}`);
   signals.emit('SIGINT');
   assert.equal(await run, 0);
+});
+
+// DH-1024: a manifest's ui.menu entries become link-icon tabs after that project's board tab and before Help, in the
+// order the manifests declare them; each pane embeds its declared loopback view exactly like a board pane.
+test('ui.menu entries render as link tabs after their project board and before Help, in manifest order', async (t) => {
+  const box = sandbox('menu-entries');
+  const first = projectOn(box, 'shop', { ui: { menu: [
+    { title: 'Docs & <b>', url: 'http://127.0.0.1:6591/' },
+    { title: 'Metrics', url: 'http://127.0.0.1:6592/' },
+  ] } });
+  const second = projectOn(box, 'lab', { ui: { menu: [{ title: 'Lab view', url: 'http://127.0.0.1:6593/' }] } });
+  const out = output();
+  const signals = new EventEmitter();
+  const boards = fakeBoards();
+  const run = startUi(t, [first, second], runOptions(box, out, boards, noConsole(), [], signals, { consolePort: async () => 6614 }));
+  const body = await readPage(await pageUrl(out));
+  const buttons = [...body.matchAll(/<button\b[^>]*>.*?<\/button>/gs)].map((match) => match[0]);
+  assert.equal(buttons.length, 7, 'Archon, two project boards, three entries and Help');
+  assert.ok(buttons[1].endsWith('shop (shop-1.0.0)</button>'), 'the first project board tab comes first');
+  assert.match(buttons[2], /^<button type="button" class="tab" data-tab="2"><svg class="icon link"/, 'a declared entry carries the link glyph');
+  assert.ok(buttons[2].endsWith('Docs &amp; &lt;b&gt;</button>'), 'the entry title is HTML-escaped');
+  assert.ok(buttons[3].endsWith('Metrics</button>'), 'a project entries keep manifest order');
+  assert.ok(buttons[4].endsWith('lab (lab-1.0.0)</button>'), 'the second project board follows the first project entries');
+  assert.ok(buttons[5].endsWith('Lab view</button>'), 'entries of several projects render in command order');
+  assert.ok(buttons[6].endsWith('Help</button>'), 'Help stays last');
+  assert.ok(!body.includes('<b>'), 'no entry title is served as markup');
+  assert.ok(body.includes('<iframe class="pane" data-pane="2" title="Docs &amp; &lt;b&gt;" src="http://127.0.0.1:6591/"></iframe>'), 'an entry pane embeds its declared URL like a board pane');
+  for (const url of ['http://127.0.0.1:6592/', 'http://127.0.0.1:6593/']) assert.ok(body.includes(`src="${url}"`), `the page embeds ${url}`);
+  for (const found of urlsOn(body)) assert.match(found, /^http:\/\/127\.0\.0\.1:\d+\/?$/, `every URL on the page is loopback: ${found}`);
+  assert.equal((body.match(/<iframe /g) ?? []).length, 6, 'one frame for Archon, one per board and one per entry');
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+});
+
+// DH-1024: an absent or empty ui.menu leaves the menu exactly as it was, with no extra tab.
+test('an empty ui.menu adds no tab, and the page keeps its three-tab menu', async (t) => {
+  const box = sandbox('menu-empty');
+  const only = projectOn(box, 'shop', { ui: { menu: [] } });
+  const out = output();
+  const signals = new EventEmitter();
+  const boards = fakeBoards();
+  const run = startUi(t, [only], runOptions(box, out, boards, noConsole(), [], signals, { consolePort: async () => 6615 }));
+  const body = await readPage(await pageUrl(out));
+  assert.equal((body.match(/<button\b/g) ?? []).length, 3, 'no entry adds no button');
+  assert.equal((body.match(/<iframe /g) ?? []).length, 2, 'one frame for Archon and one for the board');
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+});
+
+// DH-1024: every invalid ui.menu entry or section refuses the command by project and entry before any server starts.
+test('an invalid ui.menu entry or section is refused by name before any server starts', async () => {
+  const box = sandbox('menu-refusals');
+  const entry = (url, title = 'Bad') => ({ menu: [{ title, url }] });
+  const cases = [
+    ['no-title', entry('http://127.0.0.1:6590/', ''), /ui\.menu entry 1 needs a nonempty title/],
+    ['https', entry('https://127.0.0.1:6590/'), /ui\.menu entry 1 url must be http:\/\/127\.0\.0\.1:<port>\/ \(the scheme is https\)/],
+    ['localhost', entry('http://localhost:6590/'), /ui\.menu entry 1 url must be http:\/\/127\.0\.0\.1:<port>\/ \(the host is localhost\)/],
+    ['ipv6', entry('http://[::1]:6590/'), /ui\.menu entry 1 url must be http:\/\/127\.0\.0\.1:<port>\/ \(the host is \[::1\]\)/],
+    ['portless', entry('http://127.0.0.1/'), /ui\.menu entry 1 url must be http:\/\/127\.0\.0\.1:<port>\/ \(the port is missing\)/],
+    ['path', entry('http://127.0.0.1:6590/board'), /ui\.menu entry 1 url must be http:\/\/127\.0\.0\.1:<port>\/ \(only the root path is allowed\)/],
+    ['not-object', { menu: ['nope'] }, /ui\.menu entry 1 must be an object with title and url/],
+    ['section', 'nope', /ui must be an object holding a menu array/],
+    ['menu-type', { menu: 'nope' }, /ui must be an object holding a menu array/],
+  ];
+  for (const [name, ui, reason] of cases) {
+    const dir = projectOn(box, `bad-${name}`, { ui });
+    const out = output();
+    const boards = fakeBoards();
+    const before = listing(box.snapshots);
+    await assert.rejects(openUi([dir], runOptions(box, out, boards, noConsole(), [], new EventEmitter())), (e) => {
+      assert.ok(e.message.startsWith(`${dir}: its harness.json `), `the refusal names the project: ${e.message}`);
+      assert.match(e.message, reason);
+      return true;
+    });
+    assert.equal(boards.calls.length, 0, `${name}: nothing starts after a refusal`);
+    assert.deepEqual(listing(box.snapshots), before, `${name}: a refusal leaves no snapshot behind`);
+    assert.deepEqual(out.said, []);
+  }
 });
 
 // DH-1022: many tabs scroll horizontally inside the same 46px bar instead of widening the page. The brand stays

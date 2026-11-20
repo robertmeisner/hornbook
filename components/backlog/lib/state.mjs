@@ -372,6 +372,18 @@ export function handoverAuthority(receipts, task, authorization, before = Infini
   return !human || human === authorization.owner;
 }
 
+// The human owner an accepted handover names, when an agent holds both the task's po and owner in force: only then does
+// the handover leave no person able to lift a pause (DH-1021). The handover counts only from the accepted receipts the
+// caller already holds, and only when it changes po or owner.
+export function handoverResumeOwner(valid, task, before = Infinity) {
+  const meta = task?.meta ?? {};
+  if (/^human:/.test(meta.po ?? '') || /^human:/.test(meta.owner ?? '')) return null;
+  const handover = valid.filter((r) => r.type === 'handover' && r.task === task?.id && r.order < before
+    && (r.authorization?.roles ?? []).some((role) => role === 'po' || role === 'owner'))
+    .sort((a, b) => a.order - b.order).at(-1);
+  return handover?.authorization.owner ?? null;
+}
+
 export function roleProjection(receipts, task) {
   return Object.fromEntries(HANDOVER_ROLES.map((role) => {
     const holder = roleHolder(receipts, role, task);
@@ -429,9 +441,10 @@ export function validReceipts(list, task, globals = [], { finished = () => false
     }
     if (closed && r.type !== 'delegation') { skip(r, 'written while the task was closed'); continue; }
     if (r.type === 'resume') {
-      // Only a person may lift a pause: the PO, the owner (the one in force when it was written, as for a decision), or a
-      // human delegate of the PO.
-      if (r.actor.kind !== 'human' || !(r.actor.id === meta.po || r.actor.id === (r.owner || meta.owner) || holds('po', r))) { skip(r, `${r.actor.id} may not resume`); continue; }
+      // Only a person may lift a pause: the PO, the owner (the one in force when it was written, as for a decision), a
+      // human delegate of the PO, or the human owner an accepted handover names while agents hold po and owner.
+      if (r.actor.kind !== 'human' || !(r.actor.id === meta.po || r.actor.id === (r.owner || meta.owner) || holds('po', r)
+        || r.actor.id === handoverResumeOwner(valid, task, r.order))) { skip(r, `${r.actor.id} may not resume`); continue; }
       paused = false;
     // A release only ends the claim and the pause stays, so a stopped claimant cannot hold a paused task for ever.
     } else if (paused && !['checkpoint', 'delegation', 'release'].includes(r.type)) { skip(r, 'written while the task was paused'); continue; }

@@ -1447,6 +1447,15 @@ const SEVERITIES = new Set(['blocker', 'should', 'nit']);
 const oneLine = (s) => String(s).replace(/\r?\n/g, '\\n');
 const roundFile = (outDir, dir, n) => path.join(outDir, dir, `${page(n)}.json`);
 
+// A coverage entry names the source receipt and finding ID apart, or as the exact joined `<receipt>#<finding>` whose
+// part after # is the finding. Any other joined form is mismatched or ambiguous, so the review output is malformed.
+function coverageProblem(c) {
+  if (!c || typeof c.receipt !== 'string' || !c.receipt || typeof c.finding !== 'string' || !c.finding || !['resolved', 'unresolved'].includes(c.result)) return true;
+  if (!c.receipt.includes('#')) return false;
+  const parts = c.receipt.split('#');
+  return parts.length !== 2 || !parts[0] || parts[1] !== c.finding;
+}
+
 // A receipt of round n is well formed when it names that round, carries the named string fields and, when asked,
 // a known verdict and findings that each carry an id, a severity and text. Returns null or a reason.
 function receiptProblem(data, n, { strings = ['head', 'tree'], verdict, findings = false } = {}) {
@@ -1455,7 +1464,7 @@ function receiptProblem(data, n, { strings = ['head', 'tree'], verdict, findings
   for (const k of strings) if (typeof data[k] !== 'string') return `has no string ${k}`;
   if (verdict && !verdict.includes(data.verdict)) return `says ${data.verdict}, not ${verdict.join(' or ')}`;
   if (!findings) return null;
-  if (data.coverage !== undefined && (!Array.isArray(data.coverage) || data.coverage.some((c) => !c || typeof c.receipt !== 'string' || !c.receipt || typeof c.finding !== 'string' || !c.finding || !['resolved', 'unresolved'].includes(c.result)))) return 'has malformed coverage';
+  if (data.coverage !== undefined && (!Array.isArray(data.coverage) || data.coverage.some(coverageProblem))) return 'has malformed coverage';
   if (!Array.isArray(data.findings)) return 'has no findings array';
   for (const f of data.findings) {
     if (!f || typeof f !== 'object' || typeof f.id !== 'string' || !SEVERITIES.has(f.severity) || typeof f.text !== 'string') return 'has a malformed finding';

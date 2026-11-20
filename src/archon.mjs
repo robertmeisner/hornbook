@@ -3270,7 +3270,10 @@ function recordRun(project, record, actor, trustedId, message, recovery) {
   recovery?.verify();
   writeJsonAtomic(file, batch);
   recovery?.verify();
-  const written = taskScript(project, ['record-batch', '--file', file, '--as', actor, '--json']);
+  // A refusal writes nothing; it is reported with the run's own verdict and cause instead of disappearing in an error.
+  let written;
+  try { written = taskScript(project, ['record-batch', '--file', file, '--as', actor, '--json']); }
+  catch (e) { return { task: id, refused: e.message, delivery, ...(checkpoint && { checkpoint }) }; }
   return { task: id, receipts: batch.receipts.length, proposalApplied: !!batch.proposal, ...(written.droppedCoverage?.length && { droppedCoverage: written.droppedCoverage }), ...(questions.length && { questions: questions.map(questionLine) }), status: taskScript(project, ['status', id, '--json']).stage, delivery, deferred, unchanged: !!written.unchanged, ...(checkpoint && { checkpoint }), ...(written.groomedWhileClaimed && { groomedWhileClaimed: written.groomedWhileClaimed }) };
 }
 

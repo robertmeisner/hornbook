@@ -45,6 +45,39 @@ test('node output, blockers, advice and coverage must match the saved evidence',
   assert.deepEqual(reviewProblems([node], old, events({ verdict: 'approve' }), run, 'legacy'), []);
 });
 
+test('coverage accepts the separate fields and an exact joined reference, and refuses a mismatch or ambiguity', () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'review-coverage-'));
+  try {
+    const git = (...args) => { const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8', windowsHide: true }); assert.equal(r.status, 0, r.stderr); };
+    git('init', '-q'); git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.invalid'); git('commit', '--allow-empty', '-qm', 'base');
+    const gate = path.resolve('components/workflows/.shared/gate.mjs');
+    const call = (cmd, n, payload) => spawnSync(process.execPath, [gate, cmd, 'art', String(n), ...(cmd === 'save-review' ? ['defects-only-v1'] : [])], {
+      cwd: dir, input: payload === undefined ? '' : JSON.stringify(payload), encoding: 'utf8', windowsHide: true,
+      env: { ...process.env, WORKFLOW_ID: run, ARCHON_NODE_EXECUTION: JSON.stringify({ runId: run, path: (cmd === 'head' ? 'review-head' : cmd) + '-r' + n }) },
+    });
+    const coverage = [
+      { receipt: 'receipts/DH-1/source.json', finding: 'F1', result: 'resolved' },
+      { receipt: 'run:r1:review-r1#F2', finding: 'F2', result: 'unresolved' },
+    ];
+    assert.equal(call('head', 1).status, 0);
+    const accepted = call('save-review', 1, { ...output, coverage });
+    assert.equal(accepted.status, 0, accepted.stderr);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'art/reviews/01.json'))).coverage, coverage);
+    for (const entry of [
+      { receipt: 'receipts/DH-1/source.json#other', finding: 'F1', result: 'resolved' },
+      { receipt: 'run:r1:review-r1#F2#F3', finding: 'F2', result: 'resolved' },
+      { receipt: '#F1', finding: 'F1', result: 'resolved' },
+    ]) {
+      fs.rmSync(path.join(dir, 'art'), { recursive: true });
+      assert.equal(call('head', 1).status, 0);
+      const refused = call('save-review', 1, { ...output, coverage: [entry] });
+      assert.notEqual(refused.status, 0, `${entry.receipt} is refused`);
+      assert.match(refused.stderr, /malformed coverage/);
+      assert.equal(fs.existsSync(path.join(dir, 'art/reviews/01.json')), false, 'nothing is saved');
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('a gate routes advice-only forward and a blocker to repair', () => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'review-contract-'));
   const git = (...args) => { const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8', windowsHide: true }); assert.equal(r.status, 0, r.stderr); };

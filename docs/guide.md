@@ -51,7 +51,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Delivered outside the workflows](guide/landing.md#delivered-outside-the-workflows)
   - [Recording a later landing](guide/landing.md#recording-a-later-landing)
   - [Landing on a protected branch](guide/landing.md#landing-on-a-protected-branch)
-- [`guide/findings.md`](guide/findings.md): weighing, rechecking and answering review findings.
+- [`guide/findings.md`](guide/findings.md): weighing, rechecking, recording coverage and answering review findings.
   - [Interrupted post-fix checks](guide/findings.md#interrupted-post-fix-checks)
   - [Weighing findings](guide/findings.md#weighing-findings)
   - [Rechecking a repaired version](guide/findings.md#rechecking-a-repaired-version)

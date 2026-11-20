@@ -47,6 +47,45 @@ test('coverage of a finding invalidated by a scope change is dropped, not refuse
   assert.ok(recorded, 'the recheck is recorded');
   // a receipt that never existed is still refused
   assert.throws(() => task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'bad.json', { subject: 'code', head: repaired, findings: [], coverage: [{ receipt: 'receipts/DH-1/nope.json', finding: 'F1', result: 'resolved' }] })], { as: 'claude:reviewer' }), /unknown code finding/);
+  // An invalidated review is validated before its entry is dropped: a joined exact reference is dropped, another
+  // receipt kind keeps the existing drop, and an invented finding refuses the whole batch with nothing written.
+  const before = git(project, 'rev-parse', 'origin/hb/backlog');
+  const decision = task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'scope-change').at(-1).receipt;
+  const entry = (node, coverage) => ({ type: 'recheck', task: 'DH-1', actor: { id: `archon:stale:${node}`, kind: 'agent', host: 'archon', session: 'stale', model: 'unknown' }, role: 'reviewer', run: 'stale', node, subject: 'code', head: repaired, findings: [], coverage });
+  const exact = { receipt: `${source}#F1`, finding: 'F1', result: 'resolved' };
+  const invented = { receipt: `${source}#NOT_A_FINDING`, finding: 'NOT_A_FINDING', result: 'resolved' };
+  const other = { receipt: decision, finding: 'D1', result: 'resolved' };
+  assert.throws(() => task(project, ['record-batch', '--file', writeJsonFile(t, 'stale-batch.json', { receipts: [entry('one', [exact, other]), entry('two', [invented])] })], { as: 'claude:coord' }), /unknown code finding/);
+  assert.throws(() => task(project, ['record-batch', '--file', writeJsonFile(t, 'stale-shape.json', { receipts: [entry('four', [{ ...exact, result: 'maybe' }])] })], { as: 'claude:coord' }), /malformed coverage/);
+  assert.equal(git(project, 'rev-parse', 'origin/hb/backlog'), before, 'a failed stale check writes nothing');
+  const batch = task(project, ['record-batch', '--file', writeJsonFile(t, 'stale-ok.json', { receipts: [entry('three', [exact, other])] }), '--json'], { as: 'claude:coord' });
+  assert.deepEqual(batch.droppedCoverage, [{ receipt: decision, finding: 'D1' }]);
+});
+
+test('an exact joined coverage reference records as the same verified finding', () => {
+  const { project } = fixtures.claimed();
+  const t = tmp();
+  const base = status(project).batchBaseline;
+  const first = commitOnTaskBranch(project, 'DH-1');
+  task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(t, 'source.json', { base, head: first, findings: [{ id: 'A', severity: 'blocker', text: 'a' }, { id: 'B', severity: 'blocker', text: 'b' }] })], { as: 'claude:reviewer' });
+  const source = task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'review').at(-1).receipt;
+  const second = commitOnTaskBranch(project, 'DH-1');
+  task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(t, 'covered.json', { base, head: second, findings: [], coverage: [
+    { receipt: source, finding: 'A', result: 'resolved' },
+    { receipt: `${source}#B`, finding: 'B', result: 'resolved' },
+  ] })], { as: 'claude:reviewer' });
+  const history = task(project, ['history', '--task', 'DH-1', '--json']).history;
+  const covered = JSON.parse(git(project, 'show', `origin/hb/backlog:${history.filter((r) => r.type === 'review').at(-1).receipt}`));
+  assert.deepEqual(covered.coverage.map(({ receipt, finding, result }) => ({ receipt, finding, result })), [
+    { receipt: source, finding: 'A', result: 'resolved' },
+    { receipt: source, finding: 'B', result: 'resolved' },
+  ]);
+  const before = git(project, 'rev-parse', 'origin/hb/backlog');
+  const refused = (coverage) => task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(tmp(), 'bad.json', { subject: 'code', head: second, findings: [], coverage })], { as: 'claude:reviewer', fail: true });
+  assert.match(refused([{ receipt: `${source}#other`, finding: 'A', result: 'resolved' }]), /mismatched or ambiguous/);
+  assert.match(refused([{ receipt: `${source}#A#B`, finding: 'A', result: 'resolved' }]), /mismatched or ambiguous/);
+  assert.match(refused([{ receipt: `${source}#missing`, finding: 'missing', result: 'resolved' }]), /unknown code finding/);
+  assert.equal(git(project, 'rev-parse', 'origin/hb/backlog'), before, 'refusals write nothing');
 });
 
 test('a later unresolved recheck reopens an accepted finding', () => {

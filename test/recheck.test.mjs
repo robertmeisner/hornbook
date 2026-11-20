@@ -841,6 +841,16 @@ describe('hb run harness-recheck', () => {
     assert.equal(r.stdout.toString().trim(), 'DH-1 has no selected task finding and no uncovered task target; nothing to recheck (no independent grill names a version; groom the task before rechecking it)');
     assert.deepEqual(started(), [], 'Archon is never started');
     assert.equal(fs.existsSync(path.join(p, '.harness/runs.jsonl')), false);
+    // --json returns the same no-work result as JSON, with the human message inside it.
+    const json = hb('harness-recheck', '--task', 'DH-1', '--subject', 'task', '--as', 'claude:coord', '--json');
+    assert.equal(json.status, 0, err(json));
+    const out = JSON.parse(json.stdout.toString());
+    assert.equal(out.status, 'no-work');
+    assert.equal(out.verdict, 'no-work');
+    assert.deepEqual(out.problems, []);
+    assert.equal(out.recorded, null);
+    assert.match(out.message, /nothing to recheck/);
+    assert.deepEqual(started(), [], 'Archon is never started');
   });
 
   test('a head that is not a commit is refused before Archon starts', () => {

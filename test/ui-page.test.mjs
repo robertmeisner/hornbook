@@ -329,7 +329,7 @@ test('an invalid ui.menu entry or section is refused by name before any server s
     const out = output();
     const boards = fakeBoards();
     const before = listing(box.snapshots);
-    await assert.rejects(openUi([dir], runOptions(box, out, boards, noConsole(), [], new EventEmitter())), (e) => {
+    await assert.rejects(openUi([dir], runOptions(box, out, boards, noConsole(), [], new EventEmitter(), { timeoutMs: 200, pollMs: 5, lineMs: 10 })), (e) => {
       assert.ok(e.message.startsWith(`${dir}: its harness.json `), `the refusal names the project: ${e.message}`);
       assert.match(e.message, reason);
       return true;

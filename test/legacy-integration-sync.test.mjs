@@ -289,6 +289,29 @@ test('a recorded retirement stops the helper before any comparison or push, with
   }
 });
 
+// DH-1023: --unless-retired turns a recorded retirement into a note and exit 0, so the release after-step continues;
+// nothing is compared, pushed or locked. A run without the flag keeps the DH-890 refusal above.
+test('--unless-retired notes a recorded retirement and exits 0, with and without --apply', () => {
+  const p = drainProject();
+  const { project, remote, root } = p;
+  const other = clone(root, remote, 'retiring-flag');
+  retire(other, headOf(project, MAIN));
+  for (const equal of [true, false]) {
+    if (!equal) commitOn(remote, MAIN, 'moved after retirement');
+    const originBefore = originRefs(remote), localBefore = localRefs(project);
+    for (const args of [['--unless-retired'], ['--apply', '--as', COORD, '--unless-retired']]) {
+      const r = sync(project, args);
+      const label = `${equal ? 'equal' : 'unequal'} ${args.join(' ')}`;
+      assert.equal(r.status, 0, `${label}: ${r.all}`);
+      assert.match(r.out, /note: the legacy branch is retired .*legacyRetiredHead/);
+      assert.doesNotMatch(r.all, /comparison 1|plan:/, `${label}: no comparison runs`);
+      assert.equal(originRefs(remote), originBefore, `${label}: origin`);
+      assert.equal(localRefs(project), localBefore, `${label}: local refs outside refs/remotes/origin/hb/`);
+      assert.ok(!fs.existsSync(lockDirOf(project)), `${label}: no lock`);
+    }
+  }
+});
+
 // DH-890 decision S1: a release older than the retirement reads prints no legacyRetiredHead key, which is unreadable
 // rather than "not retired", so the helper stops before it could move a frozen branch.
 test('a settings read without the legacyRetiredHead key stops the helper as unreadable, with and without --apply', () => {

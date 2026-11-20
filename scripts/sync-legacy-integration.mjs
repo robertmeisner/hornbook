@@ -1,25 +1,29 @@
 // Repository-local helper for the temporary legacy-integration drain (DH-888); it is not part of the shipped package.
-//   node scripts/sync-legacy-integration.mjs [--apply] [--as <actor>]
+//   node scripts/sync-legacy-integration.mjs [--apply] [--unless-retired] [--as <actor>]
 // Run from a project checkout. It compares origin's `integration` and `legacyIntegration` heads and prints the plan.
 // With --apply --as <actor> it also moves the lagging branch forward by one ordinary push of the leading head, holding the
 // target lock of both branches. It writes no ledger state and grants no permission: integration.allow still decides.
 // Once legacyRetiredHead is recorded, or a settings read lacks that key as an older release prints it, it stops before
-// any comparison or push. Exit 0 only when the two heads are equal at the end; every stop exits 1.
+// any comparison or push; with --unless-retired a recorded retirement is a note and exit 0 instead of a stop, so a release
+// after-step continues while a plain run keeps the DH-890 refusal. Exit 0 only when the two heads are equal at the end;
+// every other stop exits 1.
 import { taskScript } from '../src/archon.mjs';
 import { REFUSALS, journals, permission, targetLock, withLock } from '../src/integrate.mjs';
 import { laneStatus } from '../src/lane.mjs';
 import { git } from '../src/util.mjs';
 
 const MAX_COMPARISONS = 3;
-const USAGE = 'usage: node scripts/sync-legacy-integration.mjs [--apply] [--as <actor>]';
+const USAGE = 'usage: node scripts/sync-legacy-integration.mjs [--apply] [--unless-retired] [--as <actor>]';
 
 class Stop extends Error {}
 const stop = (message) => { throw new Stop(message); };
+const retiredNote = (head) => `note: the legacy branch is retired (legacyRetiredHead is recorded as ${head}); nothing is compared or pushed`;
 
 function parse(argv) {
-  const opts = { apply: false, actor: null };
+  const opts = { apply: false, unlessRetired: false, actor: null };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--apply') opts.apply = true;
+    else if (argv[i] === '--unless-retired') opts.unlessRetired = true;
     else if (argv[i] === '--as' && argv[i + 1] && !argv[i + 1].startsWith('-')) opts.actor = argv[++i];
     else stop(`${USAGE}; cannot use ${argv[i]}`);
   }
@@ -29,14 +33,17 @@ function parse(argv) {
 
 // A ledger read that is never answered from an earlier fetch (HB_FETCH_WINDOW=0). It may refresh refs/remotes/origin/hb/*
 // and write FETCH_HEAD; the heads comparison never uses either.
-function settings(project) {
+function settings(project, unlessRetired = false) {
   let read;
   try { read = taskScript(project, ['list', '--json'], { env: { ...process.env, HB_FETCH_WINDOW: '0' } }).settings; } catch (e) { stop(`cannot read the ledger settings: ${e.message}`); }
   for (const key of ['integration', 'legacyIntegration']) if (typeof read?.[key] !== 'string' || !read[key]) stop(`${key} is not set in the ledger`);
   // An older active release does not print the key, so a missing key is unreadable, not "not retired": go on and the
   // helper could still move the frozen branch (DH-890).
   if (!Object.hasOwn(read ?? {}, 'legacyRetiredHead')) stop('the ledger settings do not report legacyRetiredHead (an older release); activate a release that carries the retirement reads, then retry');
-  if (read.legacyRetiredHead != null && read.legacyRetiredHead !== '') stop(`the legacy branch is retired (legacyRetiredHead is recorded as ${read.legacyRetiredHead}); the drain, the helper and the mirror rule are over, so nothing is compared or pushed`);
+  if (read.legacyRetiredHead != null && read.legacyRetiredHead !== '') {
+    if (unlessRetired) return { retired: read.legacyRetiredHead };
+    stop(`the legacy branch is retired (legacyRetiredHead is recorded as ${read.legacyRetiredHead}); the drain, the helper and the mirror rule are over, so nothing is compared or pushed`);
+  }
   return { integration: read.integration, legacyIntegration: read.legacyIntegration, legacyRetiredHead: read.legacyRetiredHead ?? null };
 }
 
@@ -85,11 +92,12 @@ function advance(project, { lead, lag }, actor, branches) {
 }
 
 // Up to three comparisons; a push follows only the first two, so a run makes at most two.
-function drain(project, first, { apply, actor }) {
+function drain(project, first, { apply, actor, unlessRetired }) {
   const branches = [first.integration, first.legacyIntegration];
   for (let n = 1; n <= MAX_COMPARISONS; n++) {
     // Apply mode reads the settings again at every comparison, the first included, which runs after both locks are held; plan mode takes no lock and keeps its one read.
-    const now = apply ? settings(project) : first;
+    const now = apply ? settings(project, unlessRetired) : first;
+    if (now.retired) { console.log(retiredNote(now.retired)); return 0; }
     if (now.integration !== first.integration || now.legacyIntegration !== first.legacyIntegration) {
       stop(`the settings changed during the run: integration ${first.integration} -> ${now.integration}, legacyIntegration ${first.legacyIntegration} -> ${now.legacyIntegration}`);
     }
@@ -114,7 +122,8 @@ function main(argv) {
     const top = git(process.cwd(), 'rev-parse', '--show-toplevel');
     if (!top.ok) stop('run this from a Git checkout of the project');
     const project = top.stdout.trim();
-    const first = settings(project);
+    const first = settings(project, opts.unlessRetired);
+    if (first.retired) { console.log(retiredNote(first.retired)); return 0; }
     // Locks in branch-name order, so two runs never wait for each other in opposite orders.
     const sorted = [first.integration, first.legacyIntegration].sort();
     const run = () => drain(project, first, opts);

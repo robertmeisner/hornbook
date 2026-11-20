@@ -23,6 +23,7 @@ The rows below are for Windows with the Windows-side evidence; platform rows are
 |---|---|---|
 | Windows + Codex + Archon worktree runs | Tested and supported | `docs/evidence.md` run ids |
 | Windows + Claude Code interactive, `hb-*` skills-directory plugins | Tested for loading with an isolated config; `hb validate` repeats it | Needs the workspace trust dialog in each folder; not yet accepted in this repository |
+| Windows + `hb run` / `hb run --preflight` plugin list, npm-installed Claude Code | Fails; the check refuses before any model call | `run('claude', ...)` returned `spawnSync claude ENOENT` and the default preflight reported `claude plugin list --json is unreadable`, while the same `claude.cmd` exited 0 with `[]` through the command processor; a `claude.exe` on PATH is started. One Windows 11 probe, Node v26.13.0, Claude Code 2.1.329; other configurations untested. [DH-951 evidence](evidence.md#dh-951-windows-npm-installed-claudecmd-in-the-plugin-preflight) |
 | Fresh `git clone` + `hb sync` + selftest, Windows default `autocrlf=true` | Tested and supported | Run `867a39cd`, own `ARCHON_HOME` |
 | Archon Web UI on Windows | Tested | `hb ui`, port 3090 |
 | Build, install, activate, rollback, uninstall in temp projects | Tested | `npm test`, acceptance run |

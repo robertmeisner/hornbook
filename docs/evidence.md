@@ -492,3 +492,48 @@ The one-minute average lags a 17 to 30 s series, so the added loops show in the 
 The binary is almost all Bun's runtime; hb's 70 bundled modules are 1.1 MB. Bun 1.4.2 itself is only used here to build; a user of a binary would not need it.
 
 **Recommendation: keep Node.** It rests on these numbers. The unmodified `bun build --compile bin/hb.mjs` gives a binary that does not start (exit 1 on `--version`, `--help` and `task status`, 79 of 79 hb spawns in ten test files, 74 of 266 tests failing with one cause), so today no hb command works as a binary; making it work needs changes to hb's source (the run-as-script guards, the files beside the code that are not in the bundle, the 26 `process.execPath` lines that start scripts), which this spike excludes and did not size. The speed argument is thin on the numbers that exist: a runtime start is 22 to 29 ms cheaper (compiled one-line program 5 ms against 27 ms for `node -e 0`), against 132 ms for `hb --version`, 228 ms for `task status` and 1343 ms for `run --check` under Node, and the size cost is about 82 MB per platform against about 1.4 MB of source (`bin/` and `src/`) plus 1.8 MB of components, profiles, model sets and guide files beside it. "Ship the binary only as an installer convenience" is not recommended yet either, since it needs the same working binary first. What this leaves unmeasured: everything behind startup under the binary (spawning `process.execPath`, process groups and signals, `/proc` scanning, file lookups beside the code, `node:test` against it), `hb task status` and `hb run --check` as binary timings, the module-loading time of a working bundle, and the Windows executable, which was built and not run on any Windows host; also macOS, any Bun other than 1.4.2, and a second machine or more than 9 runs per cell. If the owner wants this pursued, the first follow-up is to get `--version` to exit 0 from a binary built from a patched copy and rerun the ten files, which would show the next cause behind the first.
+
+## DH-951: Windows npm-installed `claude.cmd` in the plugin preflight
+
+2026-11-20 UTC; Windows 11 x64, `Microsoft Windows [Version 10.0.26300.9974]`, reached from WSL2 through `cmd.exe` interop on the owner-authorized host; Node v26.13.0 (`%ProgramFiles%\nodejs\node.exe`); Git 2.56.0.windows.1; npm 11.20.0; global npm package `@anthropic-ai/claude-code` 2.1.329, whose `claude.cmd` (`%APPDATA%\npm\claude.cmd`, sha256 `7999fba95dbffe167d9e0a043f29057979a0518ebe89b60c4fcfc6401ea8c424`) runs `%dp0%\node_modules\@anthropic-ai\claude-code\bin\claude.exe`. The claimed Hornbook baseline is `13242f4ba413c85ef51e19e73b43387be60b5443` (the 0.12.206 activation), and the Linux checkout was clean at it (`git status --porcelain` empty). Ambient `where claude` resolved `%USERPROFILE%\.local\bin\claude.exe` (native installer, 2.1.317) first, then `%APPDATA%\npm\claude` and `%APPDATA%\npm\claude.cmd`; the probe's PATH left the native folder out, so the npm shim was the only `claude` its search path offered. This is one offline probe of the timed shell-free launch path and the default preflight: no model call, no Archon process, no installation and no personal config.
+
+**Setup.** `<T>` is a new disposable folder under the Windows `%TEMP%`, with fresh `<T>\home`, `<T>\config`, `<T>\tmp` and a disposable Git project `<T>\project` (`git init -b main`; only `.git` inside). The launch source is a `git archive` of the claimed commit from the clean Linux checkout, extracted to `<T>\baseline`; the two files the probe imports matched `git show <commit>:<file>` byte for byte, and the probe checked those hashes in-script before using them:
+
+_Recorded terminal output omitted from the public copy._
+
+The probe imported `<T>\baseline\src\util.mjs` (`run`) and `<T>\baseline\src\workflow-plugins.mjs` (`workflowPluginsProblem`) with `pathToFileURL`. Every child got this constructed environment, not the person's:
+
+_Recorded terminal output omitted from the public copy._
+
+(`SystemRoot` is set explicitly because the `cmd.exe` interop launch did not carry it.) Under this PATH `where claude` listed only `%APPDATA%\npm\claude` and `%APPDATA%\npm\claude.cmd`, and `<T>\project` held only `.git`, so no competing `claude` executable was reachable from the working directory or the search path. The proxy variables are a best-effort offline guard, not kernel-level isolation. No installation, personal config, credentials, trust change or publication was involved.
+
+**Control through the command processor (criterion 2).** The exact npm shim, invoked by absolute path through `cmd.exe`, exits 0 with a JSON array in 1,200 ms:
+
+_Recorded terminal output omitted from the public copy._
+
+`cmd.exe /d /s /c ""%APPDATA%\npm\claude.cmd" --version"` printed `2.1.329 (Claude Code)` and exited 0 in 1,092 ms. The genuine shim and its target work on this host, so the result below is not a missing package.
+
+**The actual shell-free path (criterion 3).** The baseline's `run` with the same cwd, environment and 30-second timeout fails with a spawn error, not a timeout, a nonzero exit or invalid JSON:
+
+_Recorded terminal output omitted from the public copy._
+
+The default `workflowPluginsProblem` (no `list` option, so the real `listPlugins`) returned this diagnostic in 39 ms. It is a string, not null, so no check was skipped:
+
+_Recorded terminal output omitted from the public copy._
+
+It was called as `workflowPluginsProblem(<T>\project, <release with archon.provider "claude", archon.workflowPlugins ["probe-guard"], and plugins [{id "probe-guard", name "probe-guard", dir "probe-dir"}]>, [{provider: "claude"}], { base: 'main', noWorktree: true, env: <probe env>, timeoutMs: 30000 })`. It reports the unreadable list, so criterion 3 classifies the path as **not working**. The same message also names the synthetic plugin as missing, which is the "failure mistaken for a missing plugin" case the task describes; the `spawnSync claude ENOENT` text in the same refusal identifies the launch failure.
+
+**Supported cause (supplemental mechanism probe).** Node's shell-free `spawnSync` searches the PATH in the environment it is given and starts `.exe` files, but it does not run a `.cmd` batch shim: named `claude.cmd` it fails with `EINVAL`, and as bare `claude` it finds no `claude.exe` in the npm folder and fails `ENOENT`. The npm package's own `bin\claude.exe` runs when its folder is on PATH or when it is named by its full path. Each line is the same `spawnSync(cmd, args, { env, cwd: '<T>\project', timeout: 30000 })` with the disposable environment above:
+
+| Call | PATH seen by the search | Result |
+|---|---|---|
+| `node --version`, with Node's own folder left out of the env PATH | `%APPDATA%\npm;%SystemRoot%\System32;%SystemRoot%` | 1 ms, status null, `ENOENT`: the search uses the PATH in the given environment |
+| `claude --version` | `%APPDATA%\npm` first | 0 ms, status null, `ENOENT` |
+| `claude --version` | `%USERPROFILE%\.local\bin` first | 39 ms, exit 0, `2.1.317 (Claude Code)` |
+| `claude.cmd --version` | `%APPDATA%\npm` first | 0 ms, status null, `EINVAL` |
+| `claude.exe --version` | `%APPDATA%\npm\node_modules\@anthropic-ai\claude-code\bin` first | 40 ms, exit 0, `2.1.329 (Claude Code)` |
+| full path `...\@anthropic-ai\claude-code\bin\claude.exe --version` | `%APPDATA%\npm` first | 36 ms, exit 0, `2.1.329 (Claude Code)` |
+
+So the failure is in the launch name and its extension handling, not in the npm package, the JSON output or the 30-second limit. The npm install puts only the extensionless `claude` shell script and `claude.cmd` in `%APPDATA%\npm`; its real executable is under `node_modules`, which is not on PATH.
+
+**Outcome and limits.** With an npm-installed Claude Code as the only `claude` on PATH, hb's plugin preflight cannot list plugins on Windows: `run('claude', ...)` returns `spawnSync claude ENOENT`, and the default `workflowPluginsProblem` returns the unreadable-list refusal (with the synthetic plugin also named missing). The command-processor control passes on the same shim, so this is a launch-path defect, not a missing plugin or a missing installation; a Windows user with this install sees the `workflow-plugins` refusal before any Archon process or model call. Per this task's Excluded section no fix is made here: the repair belongs to a separate task, and this observation is not evidence of readiness for a Windows-targeted release. The probe is function-level: it did not run `hb run --preflight` or a workflow on Windows, and with `noWorktree: true` it did not exercise the separate `origin/<base>` folder check. A `claude.exe` earlier on PATH (the native installer on this host, 2.1.317) was only mechanism-probed, not preflighted; the interactive native install, Codex on Windows, other Windows builds, other Node, npm and Claude Code versions, WSL, a PATH without the npm shim, and the workspace trust dialog remain untested. The proxy variables are a best-effort offline guard, not kernel-level isolation. `test/workflow-plugins-preflight.test.mjs` uses a Windows stub and is not evidence for the real npm shim.

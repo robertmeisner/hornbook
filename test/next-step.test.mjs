@@ -552,6 +552,21 @@ test('a product owner by delegation is shown as such, with the person who delega
   assert.doesNotMatch(out, /\nyou: claude:deputy: [^\n]*PO of/);
 });
 
+test('a paused agent-owned task offers the resume to the human owner its accepted handover names (DH-1021)', () => {
+  const { project } = fixtures.tasks(1);
+  refine(project, 'DH-1', 'human:robert', { po: 'claude:coord', owner: 'claude:coord', coordinator: 'claude:coord' });
+  task(project, ['pause', 'DH-1', '--reason', 'owner hold'], { as: 'claude:coord' });
+  const authorization = { owner: 'human:robert', delegate: 'claude:coord', roles: ['po', 'owner', 'coordinator'], tasks: ['DH-1'],
+    words: 'Appoint claude:coord to these roles.', source: 'owner chat 2026-11-20 message 7' };
+  task(project, ['handover', 'DH-1', '--authorization', writeJsonFile(fs.mkdtempSync(path.join(TEST_TMP, 'hb-dh1021-')), 'auth.json', authorization)], { as: 'claude:coord' });
+  const resumeLine = 'hb task resume DH-1 --channel "<your words and where you said them>" --as human:robert';
+  assert.equal(run(project, ['next-step', 'DH-1'], { as: 'human:robert' }).stdout, `next: ${resumeLine}\n`);
+  // Someone the handover does not name is offered nothing, and the write's own next step is not a resume line.
+  assert.doesNotMatch(run(project, ['next-step', 'DH-1'], { as: 'human:mallory' }).stdout, /hb task resume/);
+  const text = briefText(brief(project, { fetch: false, archon: { runs: () => ({ runs: [] }), get: () => ({}) }, as: 'human:robert' }));
+  assert.match(text, new RegExp(`\\n {2}next, for DH-1: ${resumeLine.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n`));
+});
+
 test('hb brief --as under a release whose task script has no start screen says what hb start says, with the upgrade', () => {
   const { project } = fixtures.ready();
   // A task script two releases back: no start command, so it prints its usage and exits 1.

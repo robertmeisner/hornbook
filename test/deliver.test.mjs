@@ -272,6 +272,12 @@ describe('a recording refusal and retained passed coverage', () => {
     assert.match(refused.stderr, new RegExp(`run ${refusedRun.run} recording refused \\(verdict passed\\): .*mismatched or ambiguous`));
     assert.match(refused.stderr, new RegExp(`hb run --check ${refusedRun.run}`));
     assert.deepEqual(receipts(refusedRun.run), []);
+    const refusedJson = hb('--check', refusedRun.run, '--as', 'claude:coord', '--json');
+    assert.equal(refusedJson.status, 1, refusedJson.stderr);
+    assert.equal(refusedJson.out.verdict, 'passed');
+    assert.match(refusedJson.out.actionable.blockers.map((b) => b.message).join('\n'), new RegExp(`Recording refused \\(run ${refusedRun.run}, verdict passed\\): .*mismatched or ambiguous`));
+    assert.match(refusedJson.out.actionable.next_action, new RegExp(`Fix the recording refusal and retry: hb run --check ${refusedRun.run}`));
+    assert.deepEqual(receipts(refusedRun.run), []);
     // A retained passed run whose joined reference the pre-fix recorder refused records now, and a repeat adds nothing.
     const kept = runCase();
     const keptReview = path.join(kept.art, 'reviews/1.json');

@@ -227,6 +227,21 @@ function repairsFrom(model, id, source, head) {
   return head !== reviewed && !!origin(`hb/task/${id}`) && ancestor(reviewed, origin(`hb/task/${id}`)) && ancestor(reviewed, head);
 }
 
+// An exact joined `<receipt>#<finding>` reference names the same coverage entry as its receipt and finding fields apart.
+function coverageReceipt(receipt, finding) {
+  if (typeof receipt !== 'string' || !receipt.includes('#')) return receipt;
+  const parts = receipt.split('#');
+  return parts.length === 2 && parts[0] && parts[1] === finding ? parts[0] : receipt;
+}
+
+// Anything else joined is mismatched or ambiguous; it is refused before any shape, stale or finding check.
+function normalizeCoverage(c) {
+  if (!c || typeof c.receipt !== 'string' || !c.receipt.includes('#')) return c;
+  const receipt = coverageReceipt(c.receipt, c.finding);
+  if (receipt === c.receipt) throw new Error('mismatched or ambiguous coverage reference');
+  return { ...c, receipt };
+}
+
 // Resolve coverage against counted earlier receipts and attest strict ancestry before any ledger write.
 // `dropped` is set only by record-batch: an entry naming no code finding of the task is pushed to it and skipped, not refused.
 function attestCoverage(model, id, fields, actor, earlier = [], type, dropped) {
@@ -252,10 +267,24 @@ function attestCoverage(model, id, fields, actor, earlier = [], type, dropped) {
   const attemptOf = (r) => (Number.isSafeInteger(r?.attempt) && r.attempt > 0 ? r.attempt : 0);
   const runRef = (r) => `run:${r.run}${attemptOf(r) ? `@${attemptOf(r)}` : ''}:${r.node}`;
   const cites = (c) => (r) => r.file === c?.receipt || runRef(r) === c?.receipt;
-  const stale = (c) => typeof c?.receipt === 'string' && !sources.some(cites(c)) && (model.receipts.get(id) ?? []).some(cites(c));
-  const coverage = fields.coverage.filter((c) => !stale(c)).map((c) => {
+  const coverage = fields.coverage.map(normalizeCoverage).map((c) => {
+    // An entry naming a receipt a scope change, reject or release invalidated is dropped, not refused (DH-25, DH-260).
+    // An invalidated review or code recheck has its shape and finding checked first, so a genuine mistake there refuses
+    // the batch instead of vanishing; an entry naming another kind of receipt keeps the existing drop (DH-775).
+    const gone = sources.some(cites(c)) ? [] : (model.receipts.get(id) ?? []).filter(cites(c));
+    if (gone.length) {
+      if (gone.length > 1) throw new Error(`ambiguous code finding ${c?.receipt}#${c?.finding}`);
+      const invalidated = gone[0];
+      if (invalidated.type === 'review' || (invalidated.type === 'recheck' && invalidated.subject === 'code')) {
+        if (!c || typeof c.receipt !== 'string' || typeof c.finding !== 'string' || !['resolved', 'unresolved'].includes(c.result)) throw new Error('malformed coverage');
+        if (!(invalidated.findings ?? []).some((f) => f.id === c.finding)) throw new Error(`unknown code finding ${c.receipt}#${c.finding}`);
+      }
+      return null;
+    }
     if (!c || typeof c.receipt !== 'string' || typeof c.finding !== 'string' || !['resolved', 'unresolved'].includes(c.result)) throw new Error('malformed coverage');
-    const source = sources.find((r) => r.file === c.receipt || runRef(r) === c.receipt);
+    const matches = sources.filter(cites(c));
+    if (matches.length > 1) throw new Error(`ambiguous code finding ${c.receipt}#${c.finding}`);
+    const source = matches[0];
     if (!source || !(source.type === 'review' || (source.type === 'recheck' && source.subject === 'code')) || !(source.findings ?? []).some((f) => f.id === c.finding)) {
       if (!dropped) throw new Error(`unknown code finding ${c.receipt}#${c.finding}`);
       dropped.push({ receipt: c.receipt, finding: c.finding });
@@ -1877,6 +1906,7 @@ const commands = {
       const runRef = (source) => `run:${source.run}${attemptOf(source) ? `@${attemptOf(source)}` : ''}:${source.node}`;
       const value = (key, v, id) => key === 'coverage' && Array.isArray(v)
         ? v.map(({ receipt, finding, result }) => {
+          receipt = coverageReceipt(receipt, finding);
           const source = (model.receipts.get(id) ?? []).find((entry) => entry.file === receipt);
           return { receipt: source?.run && source?.node ? runRef(source) : receipt, finding, result };
         }) : v;

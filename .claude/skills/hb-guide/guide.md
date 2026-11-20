@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s harness-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.208.
+Applies to builder 0.12.209.
 
 The Hornbook builder repository keeps its [logo](assets/logo.png), [hero](assets/hero.png), [social preview](assets/social-preview.png) and [image prompts](assets/prompts.md) under `docs/assets/`. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -51,7 +51,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Delivered outside the workflows](guide/landing.md#delivered-outside-the-workflows)
   - [Recording a later landing](guide/landing.md#recording-a-later-landing)
   - [Landing on a protected branch](guide/landing.md#landing-on-a-protected-branch)
-- [`guide/findings.md`](guide/findings.md): weighing, rechecking and answering review findings.
+- [`guide/findings.md`](guide/findings.md): weighing, rechecking, recording coverage and answering review findings.
   - [Interrupted post-fix checks](guide/findings.md#interrupted-post-fix-checks)
   - [Weighing findings](guide/findings.md#weighing-findings)
   - [Rechecking a repaired version](guide/findings.md#rechecking-a-repaired-version)

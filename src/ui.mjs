@@ -139,8 +139,8 @@ function resolveProjects(named, cwd) {
 
 const lastLine = (text) => String(text ?? '').trim().split('\n').at(-1) ?? '';
 
-// A disposable snapshot under the system temporary folder: fetch the ledger, extract only its tasks and config.yml
-// into the new folder's backlog/ subfolder, and leave nothing else in it.
+// A disposable snapshot under the system temporary folder: fetch the ledger, extract its tasks and config.yml and the
+// documents and decisions it holds into the new folder's backlog/ subfolder, and leave nothing else in it.
 function prepareBoard(project, tempRoot) {
   const dir = fs.mkdtempSync(path.join(tempRoot, 'hb-ui-board-'));
   try {
@@ -148,8 +148,10 @@ function prepareBoard(project, tempRoot) {
     fs.mkdirSync(folder);
     const fetched = run('git', ['fetch', 'origin', '+refs/heads/hb/backlog:refs/remotes/origin/hb/backlog'], { cwd: project, allowFail: true });
     if (!fetched.ok) throw new Error(`git fetch exited ${fetched.status}: ${lastLine(fetched.stderr)}`);
+    // A missing pathspec makes git archive exit 0 with an empty tar, so each optional ledger folder is checked first.
+    const optional = ['decisions', 'docs'].filter((name) => run('git', ['ls-tree', '--name-only', 'origin/hb/backlog', '--', name], { cwd: project, allowFail: true }).stdout.trim() === name);
     const tar = path.join(dir, 'ledger.tar');
-    const archived = run('git', ['archive', '--format=tar', '-o', tar, 'origin/hb/backlog', 'tasks', 'config.yml'], { cwd: project, allowFail: true });
+    const archived = run('git', ['archive', '--format=tar', '-o', tar, 'origin/hb/backlog', 'tasks', 'config.yml', ...optional], { cwd: project, allowFail: true });
     if (!archived.ok) throw new Error(`git archive exited ${archived.status}: ${lastLine(archived.stderr)}`);
     const extracted = run('tar', ['-xf', tar, '-C', folder], { allowFail: true });
     if (!extracted.ok) throw new Error(`tar exited ${extracted.status}: ${lastLine(extracted.stderr)}`);

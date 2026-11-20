@@ -224,13 +224,47 @@ test('the menu carries the brand mark, one inline icon per tab and the tidied st
   assert.ok(buttons[0].endsWith('Archon</button>'), 'the Archon label text is unchanged');
   assert.ok(buttons[1].endsWith('shop (shop-1.0.0)</button>'), 'the project label text is unchanged');
   assert.ok(buttons[2].endsWith('Help</button>'), 'the Help label is last');
-  assert.match(body, /<nav><span class="brand"><svg class="brand-mark".*?<\/svg>hb ui<\/span><button/s, 'the brand mark leads the menu, before the tabs');
+  assert.match(body, /<nav><span class="brand"><svg class="brand-mark".*?<\/svg>hb ui<\/span><div class="tabs" tabindex="0"[^>]*><button/s, 'the brand mark leads the menu outside the tab strip');
   assert.ok(!/<img\b|<link\b|@import|url\(/.test(body), 'the page loads no external asset');
   const css = body.slice(body.indexOf('<style>'), body.indexOf('</style>'));
   assert.match(css, /\.tab\{[^}]*border-radius:999px/, 'the tabs are pills');
   assert.match(css, /\.tab:hover\{[^}]*color:/, 'the tabs have a hover state');
   assert.match(css, /\.tab\.on\{[^}]*color:#fff/, 'the active tab text is brighter');
   assert.match(css, /\.tab\.on::after\{[^}]*background:#7aa2f7/, 'the active tab carries an accent indicator bar');
+  for (const found of urlsOn(body)) assert.match(found, /^http:\/\/127\.0\.0\.1:\d+\/?$/, `every URL on the page is loopback: ${found}`);
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
+});
+
+// DH-1022: many tabs scroll horizontally inside the same 46px bar instead of widening the page. The brand stays
+// outside the focusable strip, the thin scrollbar keeps the bar's height, and arrows and selection scroll the strip.
+test('the tab row scrolls horizontally inside the 46px bar with the brand outside the strip', async (t) => {
+  const box = sandbox('scroll');
+  const projects = ['one', 'two', 'three', 'four', 'five'].map((name) => projectOn(box, name));
+  const out = output();
+  const signals = new EventEmitter();
+  const boards = fakeBoards();
+  const run = startUi(t, projects, runOptions(box, out, boards, noConsole(), [], signals, { consolePort: async () => 6612 }));
+  const body = await readPage(await pageUrl(out));
+  const nav = body.slice(body.indexOf('<nav>'), body.indexOf('</nav>'));
+  assert.match(nav, /^<nav><span class="brand"><svg class="brand-mark".*?<\/svg>hb ui<\/span><div class="tabs" tabindex="0"[^>]*>/, 'the brand stays outside the focusable strip');
+  const strip = nav.slice(nav.indexOf('<div class="tabs"'), nav.indexOf('</div>'));
+  assert.equal((strip.match(/<button\b/g) ?? []).length, projects.length + 2, 'every tab button, Archon and Help included, sits inside the strip');
+  const css = body.slice(body.indexOf('<style>'), body.indexOf('</style>'));
+  assert.match(css, /nav\{[^}]*height:46px/, 'the menu stays one 46px bar');
+  assert.match(css, /\.tabs\{[^}]*overflow-x:auto/, 'the strip scrolls horizontally');
+  assert.match(css, /\.tabs\{[^}]*overflow-y:hidden/, 'the strip never adds a nested vertical scrollbar');
+  assert.match(css, /\.tabs\{[^}]*flex-wrap:nowrap/, 'the tab row never wraps');
+  assert.match(css, /\.tab\{[^}]*flex:none/, 'a tab never shrinks below its label');
+  assert.match(css, /\.tab\{[^}]*white-space:nowrap/, 'a tab label never wraps');
+  assert.match(css, /\.tabs\{[^}]*scrollbar-width:thin/, 'Firefox gets a thin scrollbar');
+  assert.match(css, /\.tabs::-webkit-scrollbar\{[^}]*height:6px/, 'Chromium and WebKit get a thin scrollbar');
+  assert.match(css, /\.pane\{[^}]*height:calc\(100vh - 46px\)/, 'the panes still offset exactly the bar');
+  const script = body.slice(body.indexOf('<script>'), body.indexOf('</script>'));
+  assert.match(script, /reveal=\(tab\)=>tab\.scrollIntoView\(\{block:'nearest',inline:'nearest'\}\)/, 'the active tab is scrolled into view');
+  assert.match(script, /addEventListener\('click'[^)]*\)=>\{.*reveal\(tab\)/, 'selecting a tab scrolls it into view');
+  assert.match(script, /reveal\(tabs\[0\]\)/, 'the active tab is scrolled into view when the page opens');
+  assert.match(script, /keydown.*ArrowLeft.*ArrowRight/, 'the arrow keys scroll the strip');
   for (const found of urlsOn(body)) assert.match(found, /^http:\/\/127\.0\.0\.1:\d+\/?$/, `every URL on the page is loopback: ${found}`);
   signals.emit('SIGINT');
   assert.equal(await run, 0);

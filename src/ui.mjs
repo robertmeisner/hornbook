@@ -70,9 +70,15 @@ html,body{margin:0;height:100%;font:14px system-ui,sans-serif}
 body{background:#181c22}
 /* 46px matches .pane's height offset below, so the page fits the viewport without a scrollbar. */
 nav{display:flex;align-items:center;gap:4px;height:46px;box-sizing:border-box;padding:0 10px;background:#20242c;border-bottom:1px solid #2c323c}
-.brand{display:flex;align-items:center;gap:7px;margin-right:6px;padding-right:14px;border-right:1px solid #343b46;color:#f2f5f9;font-weight:600}
+.brand{display:flex;align-items:center;flex:none;gap:7px;margin-right:6px;padding-right:14px;border-right:1px solid #343b46;color:#f2f5f9;font-weight:600}
 .brand-mark{flex:none;color:#8ab4ff}
-.tab{display:flex;align-items:center;gap:7px;height:30px;padding:0 14px;border:0;border-radius:999px;background:transparent;color:#aab3c0;font:inherit;cursor:pointer;position:relative}
+/* DH-1022: the tab row scrolls inside the fixed 46px bar, so many tabs or a narrow window never widen the page. */
+.tabs{display:flex;align-items:center;gap:4px;flex:1 1 auto;min-width:0;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;scrollbar-color:#3a4250 transparent;outline:none}
+.tabs:focus-visible{outline:1px solid #7aa2f7;outline-offset:-2px}
+.tabs::-webkit-scrollbar{height:6px}
+.tabs::-webkit-scrollbar-track{background:transparent}
+.tabs::-webkit-scrollbar-thumb{background:#3a4250;border-radius:3px}
+.tab{display:flex;align-items:center;flex:none;white-space:nowrap;gap:7px;height:30px;padding:0 14px;border:0;border-radius:999px;background:transparent;color:#aab3c0;font:inherit;cursor:pointer;position:relative}
 .tab:hover{background:#2b323d;color:#e6eaf1}
 .tab.on{background:#323b49;color:#fff}
 .tab.on::after{content:"";position:absolute;left:14px;right:14px;bottom:3px;height:2px;border-radius:1px;background:#7aa2f7}
@@ -91,11 +97,14 @@ nav{display:flex;align-items:center;gap:4px;height:46px;box-sizing:border-box;pa
 .help dd{margin:0}
 </style></head>
 <body>
-<nav>${BRAND}${buttons}</nav>
+<nav>${BRAND}<div class="tabs" tabindex="0" role="group" aria-label="Views">${buttons}</div></nav>
 ${panes}
 <script>
-const tabs=[...document.querySelectorAll('.tab')],panes=[...document.querySelectorAll('.pane')];
-tabs.forEach((tab,i)=>tab.addEventListener('click',()=>tabs.forEach((other,j)=>{other.classList.toggle('on',i===j);panes[j].classList.toggle('on',i===j)})));
+const tabs=[...document.querySelectorAll('.tab')],panes=[...document.querySelectorAll('.pane')],strip=document.querySelector('.tabs');
+const reveal=(tab)=>tab.scrollIntoView({block:'nearest',inline:'nearest'});
+tabs.forEach((tab,i)=>tab.addEventListener('click',()=>{tabs.forEach((other,j)=>{other.classList.toggle('on',i===j);panes[j].classList.toggle('on',i===j)});reveal(tab)}));
+strip.addEventListener('keydown',(e)=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();strip.scrollLeft+=(e.key==='ArrowRight'?1:-1)*strip.clientWidth/2}});
+reveal(tabs[0]);
 </script>
 </body></html>`;
 }

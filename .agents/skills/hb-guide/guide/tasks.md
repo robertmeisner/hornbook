@@ -8,7 +8,7 @@ If a task file cannot be parsed, backlog reads and claims fail with its ledger-r
 
 On a busy computer the system can refuse to start a Git process. The backlog commands try such a start again, up to four times within about 0.4 seconds. If it is still refused, the command stops with `Git could not run` and the reason (`EAGAIN` or `ENOMEM`), instead of reading the missing answer as a Git result. A Git process that started is never run again; when it ends without printing anything, the message gives its exit status or signal.
 
-`hb task resume <id>` counts only from the task's PO, its owner or a person the PO delegated. From anyone else it is refused: it prints `task: <actor> may not resume <id>: ...`, exits 1 and writes nothing, and the task stays paused.
+`hb task resume <id>` counts only from the task's PO, its owner, a person the PO delegated, or, while the task's po and owner are both agents, the human owner its latest accepted handover names (so an owner handover to an agent leaves the pause liftable). From anyone else it is refused: it prints `task: <actor> may not resume <id>: ...`, exits 1 and writes nothing, and the task stays paused.
 
 Every command that changes the backlog names who is making the change, with `--as`. A person uses `human:<name>`, and an agent uses `<tool>:<name>`, such as `claude:me` or `codex:worker-1`.
 

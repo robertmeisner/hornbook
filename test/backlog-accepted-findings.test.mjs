@@ -56,6 +56,7 @@ test('coverage of a finding invalidated by a scope change is dropped, not refuse
   const invented = { receipt: `${source}#NOT_A_FINDING`, finding: 'NOT_A_FINDING', result: 'resolved' };
   const other = { receipt: decision, finding: 'D1', result: 'resolved' };
   assert.throws(() => task(project, ['record-batch', '--file', writeJsonFile(t, 'stale-batch.json', { receipts: [entry('one', [exact, other]), entry('two', [invented])] })], { as: 'claude:coord' }), /unknown code finding/);
+  assert.throws(() => task(project, ['record-batch', '--file', writeJsonFile(t, 'stale-shape.json', { receipts: [entry('four', [{ ...exact, result: 'maybe' }])] })], { as: 'claude:coord' }), /malformed coverage/);
   assert.equal(git(project, 'rev-parse', 'origin/hb/backlog'), before, 'a failed stale check writes nothing');
   const batch = task(project, ['record-batch', '--file', writeJsonFile(t, 'stale-ok.json', { receipts: [entry('three', [exact, other])] }), '--json'], { as: 'claude:coord' });
   assert.deepEqual(batch.droppedCoverage, [{ receipt: decision, finding: 'D1' }]);

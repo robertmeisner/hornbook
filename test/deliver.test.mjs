@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { commitOnTaskBranch, git, makeReady, setup, task } from './backlog-helpers.mjs';
+import { commitOnTaskBranch, git, makeReady, setup, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { buildBatch } from '../src/archon.mjs';
 import { hashFile } from '../src/util.mjs';
 import { builderIdentity } from '../src/build.mjs';
@@ -54,8 +54,9 @@ function project() {
     task(p, ['claim', id], { as: 'codex:w1' });
   }
   const fixture = path.join(root, 'detail.json');
+  const launches = path.join(root, 'provider-launches');
   const shim = path.join(root, 'archon-shim.cjs');
-  fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) { if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } process.stdout.write(require('fs').readFileSync(${JSON.stringify(fixture)}, 'utf8')); process.exit(0); }`);
+  fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) { if (process.argv[1] === 'workflow' && process.argv[2] === 'run') require('fs').appendFileSync(${JSON.stringify(launches)}, 'launch\\n'); if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } process.stdout.write(require('fs').readFileSync(${JSON.stringify(fixture)}, 'utf8')); process.exit(0); }`);
   const env = { ...process.env, HB_HOME: home, HB_ACTOR: '', NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
   let proof;
   const hb = (...args) => {
@@ -106,7 +107,7 @@ function project() {
     const { ledger, history } = task(p, ['history', '--json']);
     return history.map((h) => git(p, 'show', `${ledger}:${h.receipt}`)).filter((t) => { const r = JSON.parse(t); return r.run === run && r.type === 'run'; });
   };
-  return { p, hb, runCase, origin, receipts, runReceipts, fixture, env, root };
+  return { p, hb, runCase, origin, receipts, runReceipts, fixture, launches, env, root };
 }
 
 const short = (s) => s.slice(0, 12);
@@ -247,6 +248,63 @@ describe('hb run keeps per-step token accounting (DH-23)', () => {
     assert.match(refused.recorded.delivery.reason, /message names DH-1.*provenance names DH-99/);
     assert.match(r4.stderr, /task branch not delivered/);
     assert.equal(JSON.parse(fs.readFileSync(path.join(bad.art, 'run-record.json'), 'utf8')).tokens.nodes.find((n) => n.node === 'verify').input, 10);
+  });
+});
+
+// A recording refusal identifies the passed run, the cause and the retry, and a retained passed run that a pre-fix
+// recorder refused for a joined reference records through the active check once, without launching a provider.
+describe('a recording refusal and retained passed coverage', () => {
+  test('the refusal names the run, its verdict, the cause and the retry; the retained run then records joined coverage once', () => {
+    const { p, hb, runCase, receipts, launches } = project();
+    const base = task(p, ['status', 'DH-1', '--json']).batchBaseline;
+    const first = commitOnTaskBranch(p, 'DH-1', 'src/dh-1/source.txt');
+    task(p, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'source-review.json', { base, head: first, findings: [{ id: 'F1', severity: 'blocker', text: 'broken' }] })], { as: 'claude:reviewer' });
+    const source = task(p, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'review').at(-1).receipt;
+    // A mismatched joined reference is a genuine refusal by the active check: nothing is recorded.
+    const refusedRun = runCase();
+    const refusedReview = path.join(refusedRun.art, 'reviews/1.json');
+    fs.writeFileSync(refusedReview, JSON.stringify({ n: 1, head: refusedRun.head, tree: refusedRun.tree, verdict: 'approve', findings: [], coverage: [{ receipt: `${source}#WRONG`, finding: 'F1', result: 'resolved' }] }));
+    const refused = hb('--check', refusedRun.run, '--as', 'claude:coord');
+    assert.equal(refused.status, 1, refused.stderr);
+    assert.equal(refused.out.run, refusedRun.run);
+    assert.equal(refused.out.verdict, 'passed');
+    assert.match(refused.out.recorded.refused, /mismatched or ambiguous coverage reference/);
+    assert.match(refused.stderr, new RegExp(`run ${refusedRun.run} recording refused \\(verdict passed\\): .*mismatched or ambiguous`));
+    assert.match(refused.stderr, new RegExp(`hb run --check ${refusedRun.run}`));
+    assert.deepEqual(receipts(refusedRun.run), []);
+    // A retained passed run whose joined reference the pre-fix recorder refused records now, and a repeat adds nothing.
+    const kept = runCase();
+    const keptReview = path.join(kept.art, 'reviews/1.json');
+    fs.writeFileSync(keptReview, JSON.stringify({ n: 1, head: kept.head, tree: kept.tree, verdict: 'approve', findings: [], coverage: [{ receipt: `${source}#F1`, finding: 'F1', result: 'resolved' }] }));
+    const originalReview = fs.readFileSync(keptReview);
+    const provenance = fs.readFileSync(path.join(kept.art, 'provenance.json'));
+    const script = path.join(p, '.harness/bin/task.mjs');
+    const fixed = fs.readFileSync(script, 'utf8');
+    assert.ok(fixed.includes('fields.coverage.map(normalizeCoverage)'), 'the recorder normalizes joined references');
+    assert.ok(fixed.includes('attestCoverage(model, id, fields, a, earlier, type, dropped)'), 'record-batch passes its dropped list');
+    let refusedEarlier;
+    try {
+      fs.writeFileSync(script, fixed.replace('fields.coverage.map(normalizeCoverage)', 'fields.coverage')
+        .replace('attestCoverage(model, id, fields, a, earlier, type, dropped)', 'attestCoverage(model, id, fields, a, earlier, type)'));
+      refusedEarlier = hb('--check', kept.run, '--as', 'claude:coord');
+    } finally { fs.writeFileSync(script, fixed); }
+    assert.equal(refusedEarlier.status, 1, refusedEarlier.stderr);
+    assert.equal(refusedEarlier.out.verdict, 'passed');
+    assert.match(refusedEarlier.out.recorded.refused, /unknown code finding .*#F1#F1/);
+    assert.deepEqual(receipts(kept.run), []);
+    const recorded = hb('--check', kept.run, '--as', 'claude:coord');
+    assert.equal(recorded.status, 0, recorded.stderr);
+    assert.equal(recorded.out.verdict, 'passed');
+    const saved = receipts(kept.run);
+    const review = saved.find((r) => r.type === 'review');
+    assert.deepEqual(review.coverage.map(({ receipt, finding, result }) => ({ receipt, finding, result })), [{ receipt: source, finding: 'F1', result: 'resolved' }]);
+    const repeat = hb('--check', kept.run, '--as', 'claude:coord', '--json');
+    assert.equal(repeat.status, 0, repeat.stderr);
+    assert.equal(repeat.out.recorded.unchanged, true);
+    assert.deepEqual(receipts(kept.run), saved);
+    assert.deepEqual(fs.readFileSync(keptReview), originalReview);
+    assert.deepEqual(fs.readFileSync(path.join(kept.art, 'provenance.json')), provenance);
+    assert.equal(fs.existsSync(launches), false, 'no provider run was launched');
   });
 });
 

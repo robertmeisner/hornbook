@@ -192,7 +192,8 @@ test('two named projects: one page URL on 127.0.0.1 with Archon first and the pr
   const order = ['Archon', 'shop &amp; &lt;b&gt; (', 'lab ('].map((text) => body.indexOf(text));
   assert.ok(order[0] >= 0 && order[0] < order[1] && order[1] < order[2], `tabs are Archon, then the projects in command order: ${order}`);
   for (const found of urlsOn(body)) assert.match(found, /^http:\/\/127\.0\.0\.1:\d+\/?$/, `every URL on the page is loopback: ${found}`);
-  // The snapshot holds only backlog/config.yml and backlog/tasks, outside the project, until the command stops.
+  // A ledger without decisions or docs: the snapshot holds only backlog/config.yml and backlog/tasks, outside the
+  // project, until the command stops.
   const folder = boards.calls[0].folder;
   assert.deepEqual(listing(folder), ['backlog', 'backlog/config.yml', 'backlog/tasks', 'backlog/tasks/shop-1.md']);
   assert.equal(path.dirname(folder), box.snapshots, 'the snapshot lives under the temp folder, outside the projects');
@@ -204,6 +205,31 @@ test('two named projects: one page URL on 127.0.0.1 with Archon first and the pr
   assert.equal(await run, 0);
   assert.deepEqual(ended, [boards.calls[0].child, boards.calls[1].child, cons.calls[0].child], 'every server this command started was ended');
   for (const call of boards.calls) assert.equal(fs.existsSync(call.folder), false, 'each snapshot folder is removed');
+});
+
+// DH-1013: a ledger that holds documents and decisions gets them in the same disposable snapshot, so the board lists
+// them like a scratch board does; the ledger above without them still prepares tasks and config.yml alone.
+test('the snapshot carries the ledger decisions and documents when the ledger holds them', async (t) => {
+  const box = sandbox('ledger-content');
+  const only = projectOn(box, 'ledger');
+  const seed = path.join(box.root, 'push-seed');
+  git(box.root, 'clone', '-q', box.remote, seed);
+  writeFile(path.join(seed, 'decisions/decision-1.md'), '# A decision\n');
+  writeFile(path.join(seed, 'docs/doc-1.md'), '# A document\n');
+  git(seed, 'add', '-A');
+  git(seed, 'commit', '-qm', 'documents and decisions');
+  git(seed, 'push', '-q', 'origin', 'hb/backlog');
+  const out = output();
+  const signals = new EventEmitter();
+  const boards = fakeBoards();
+  const run = startUi(t, [only], runOptions(box, out, boards, noConsole(), [], signals, { consolePort: async () => 6613 }));
+  await readPage(await pageUrl(out));
+  assert.deepEqual(listing(boards.calls[0].folder), [
+    'backlog', 'backlog/config.yml', 'backlog/decisions', 'backlog/decisions/decision-1.md',
+    'backlog/docs', 'backlog/docs/doc-1.md', 'backlog/tasks', 'backlog/tasks/shop-1.md',
+  ]);
+  signals.emit('SIGINT');
+  assert.equal(await run, 0);
 });
 
 // DH-1017: the upper menu is branded and icon-led, and the tab labels, data-tab attributes and tab/on class names the

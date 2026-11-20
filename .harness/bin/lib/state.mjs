@@ -816,6 +816,17 @@ function gitSha(model, ref) {
   return model.refs?.get(ref) ?? null;
 }
 
+// A task's integration branch tip as the gates compare commits against it. Once the legacy branch's frozen head is
+// recorded, its name reads as the integration branch's tip while the frozen head is an ancestor of it, so finished work
+// that named the old branch keeps its stage without rewriting its receipts; every other name reads as before (DH-890).
+function integrationSha(model, ask, branch) {
+  const hb = model.hb ?? {};
+  const retired = typeof hb.legacyRetiredHead === 'string' ? hb.legacyRetiredHead : null;
+  const mapped = retired && hb.legacyIntegration === branch && typeof hb.integration === 'string' && hb.integration ? hb.integration : branch;
+  const tip = gitSha(model, `refs/remotes/origin/${mapped}`) ?? gitSha(model, `refs/heads/${mapped}`);
+  return mapped !== branch && !(tip && ask().isAncestor(retired, tip)) ? null : tip;
+}
+
 // The gates' questions about commits. Answers about full object ids never change, so each is kept in `store` the first
 // time git gives it; a question with another argument, or one git could not answer (a missing object), is asked again.
 const memoryStore = () => { const m = new Map(); return { answer: (k) => m.get(k), remember: (k, v) => m.set(k, v) }; };
@@ -1148,7 +1159,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // integration branch that records the finding resolved closes it at VERIFY (DH-771). Only resolved results count here,
   // so an unresolved integration recheck still reopens the finding at ACCEPTANCE, never at VERIFY.
   const integrationBranch = task.meta.integration || model.hb?.integration || 'main';
-  const integrationTip = gitSha(model, `refs/remotes/origin/${integrationBranch}`) ?? gitSha(model, `refs/heads/${integrationBranch}`);
+  const integrationTip = integrationSha(model, ask, integrationBranch);
   // Without Git, the last verify's recorded ancestry attestation stands in for membership of the integration branch.
   const onIntegration = (h) => (ledgerOnly ? !!(verify && verify.repairedIntegrationHeads?.includes(h))
     : !!repo && !!integrationTip && ask().isAncestor(h, integrationTip));
@@ -1196,7 +1207,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     const reasons = [];
     // Before the verify receipt, every independent recheck off the task branch is a candidate recheck (range-differs)
     // whose material findings integrate refuses until adjudicated; they are open here, or nothing could weigh them.
-    const integrationHead = verify && (gitSha(model, `refs/remotes/origin/${verify.integration}`) ?? gitSha(model, `refs/heads/${verify.integration}`));
+    const integrationHead = verify && integrationSha(model, ask, verify.integration);
     const relevantIntegration = (r) => !verify || (r.head === verify.range.head || r.head === verify.integrated || (ledgerOnly && r.order > of('verify')[0].order) || (!ledgerOnly && repo && (ask().isAncestor(r.head, verify.integrated) || (integrationHead && ask().isAncestor(verify.integrated, r.head) && ask().isAncestor(r.head, integrationHead)))) || (r.coverage ?? []).some((c) => c.head === verify.integrated || c.head === verify.range.head));
     const integrationSources = independentRechecks.filter((r) => !branchRechecks.includes(r) && relevantIntegration(r));
     const integrationRepairs = repairs.filter((r) => [...integrationSources, ...owedOffIntegration].some((s) => s.file === r.receipt || (s.coverage ?? []).some((c) => c.receipt === r.receipt && c.finding === r.finding)) || (r.repair && (r.repair.head === verify?.integrated || r.repair.head === verify?.range.head)));
@@ -1224,7 +1235,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       if (verify.reviewedHead !== reviewedHead) reasons.push(`verify must name the last reviewed task-branch head ${reviewedHead?.slice(0, 12)}`);
     }
     if (verify && repo) {
-      const target = gitSha(model, `refs/remotes/origin/${verify.integration}`) ?? gitSha(model, `refs/heads/${verify.integration}`);
+      const target = integrationSha(model, ask, verify.integration);
       inputs.integration = target;
       reasons.push(...reachReasons(ctx, target, verify));
       const range = rangeReasons(ctx, verify);
@@ -1284,7 +1295,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // integration branch; otherwise its READY gate names what is missing. A later verify takes its place.
   const direct = last(of('direct', (r) => reaches(r.taskVersion)));
   const directOn = !!direct && !(verify && verify.order > direct.order);
-  const directTarget = directOn && repo ? gitSha(model, `refs/remotes/origin/${direct.integration}`) ?? gitSha(model, `refs/heads/${direct.integration}`) : null;
+  const directTarget = directOn && repo ? integrationSha(model, ask, direct.integration) : null;
   const directMissing = !directOn ? [] : [...directGaps(task, valid, new Set([...direct.implementers, ...implementers])), ...dependencyReasons(),
     ...(valid.some((r) => r.file === direct.review.receipt && approves(r)) ? [] : [`the review ${direct.review.receipt} no longer counts`]),
     ...(repo ? reachReasons({ ask }, directTarget, direct) : [])];

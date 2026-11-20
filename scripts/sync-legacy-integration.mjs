@@ -3,7 +3,8 @@
 // Run from a project checkout. It compares origin's `integration` and `legacyIntegration` heads and prints the plan.
 // With --apply --as <actor> it also moves the lagging branch forward by one ordinary push of the leading head, holding the
 // target lock of both branches. It writes no ledger state and grants no permission: integration.allow still decides.
-// Exit 0 only when the two heads are equal at the end; every stop exits 1.
+// Once legacyRetiredHead is recorded, or a settings read lacks that key as an older release prints it, it stops before
+// any comparison or push. Exit 0 only when the two heads are equal at the end; every stop exits 1.
 import { taskScript } from '../src/archon.mjs';
 import { REFUSALS, journals, permission, targetLock, withLock } from '../src/integrate.mjs';
 import { laneStatus } from '../src/lane.mjs';
@@ -32,7 +33,11 @@ function settings(project) {
   let read;
   try { read = taskScript(project, ['list', '--json'], { env: { ...process.env, HB_FETCH_WINDOW: '0' } }).settings; } catch (e) { stop(`cannot read the ledger settings: ${e.message}`); }
   for (const key of ['integration', 'legacyIntegration']) if (typeof read?.[key] !== 'string' || !read[key]) stop(`${key} is not set in the ledger`);
-  return { integration: read.integration, legacyIntegration: read.legacyIntegration };
+  // An older active release does not print the key, so a missing key is unreadable, not "not retired": go on and the
+  // helper could still move the frozen branch (DH-890).
+  if (!Object.hasOwn(read ?? {}, 'legacyRetiredHead')) stop('the ledger settings do not report legacyRetiredHead (an older release); activate a release that carries the retirement reads, then retry');
+  if (read.legacyRetiredHead != null && read.legacyRetiredHead !== '') stop(`the legacy branch is retired (legacyRetiredHead is recorded as ${read.legacyRetiredHead}); the drain, the helper and the mirror rule are over, so nothing is compared or pushed`);
+  return { integration: read.integration, legacyIntegration: read.legacyIntegration, legacyRetiredHead: read.legacyRetiredHead ?? null };
 }
 
 // Origin's heads of the two branches now, from git ls-remote and never from a cached origin-tracking ref.

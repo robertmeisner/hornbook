@@ -232,7 +232,7 @@ const replaceTaskScript = (project, remote) => {
   const file = path.join(project, '.harness/bin/task.mjs');
   const calls = JSON.stringify(path.join(remote, 'task-calls'));
   fs.rmSync(file);
-  fs.writeFileSync(file, `import fs from 'node:fs';\nfs.appendFileSync(${calls}, 'call\\n');\nconst n = fs.readFileSync(${calls}, 'utf8').split('\\n').filter(Boolean).length;\nconsole.log(JSON.stringify({ settings: { integration: n < 2 ? ${JSON.stringify(MAIN)} : 'third', legacyIntegration: ${JSON.stringify(LEGACY)} } }));\n`);
+  fs.writeFileSync(file, `import fs from 'node:fs';\nfs.appendFileSync(${calls}, 'call\\n');\nconst n = fs.readFileSync(${calls}, 'utf8').split('\\n').filter(Boolean).length;\nconsole.log(JSON.stringify({ settings: { integration: n < 2 ? ${JSON.stringify(MAIN)} : 'third', legacyIntegration: ${JSON.stringify(LEGACY)}, legacyRetiredHead: null } }));\n`);
 };
 
 test('--apply reads the settings again after both locks are held and stops before the first comparison when they differ', () => {
@@ -256,6 +256,54 @@ test('without --apply the settings are read once', () => {
   assert.equal(r.status, 0, r.all);
   assert.match(r.out, /plan: equal/);
   assert.equal(count(remote, 'task-calls'), 1);
+});
+
+// DH-890: a recorded retirement ends the helper before any comparison or push, in either mode and whether the heads
+// are equal or not. The retirement is recorded from a second clone, on a release carrying the retirement reads.
+const active = (project) => fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'hornbook-1.2.0' }));
+const headOf = (project, branch) => git(project, 'ls-remote', '--heads', 'origin', `refs/heads/${branch}`).split(/\s/)[0];
+const retire = (project, head) => {
+  active(project);
+  task(project, ['set', 'maxRunChars', '100'], { as: 'human:robert' }); // the first ledger write on the release the retirement needs
+  task(project, ['set', 'legacyRetiredHead', head, '--min-release', 'hornbook-1.2.0'], { as: 'human:robert' });
+};
+
+test('a recorded retirement stops the helper before any comparison or push, with and without --apply', () => {
+  for (const equal of [true, false]) {
+    const p = drainProject();
+    const { project, remote, root } = p;
+    const other = clone(root, remote, 'retiring');
+    const frozen = headOf(project, MAIN);
+    retire(other, frozen);
+    if (!equal) commitOn(remote, MAIN, 'moved after retirement');
+    const originBefore = originRefs(remote), localBefore = localRefs(project);
+    for (const args of [[], ['--apply', '--as', COORD]]) {
+      const r = sync(project, args);
+      assert.equal(r.status, 1, `${equal ? 'equal' : 'unequal'} ${args.join(' ') || 'plan'}: ${r.all}`);
+      assert.match(r.err, /retired.*legacyRetiredHead|legacyRetiredHead.*retired/, r.all);
+      assert.doesNotMatch(r.all, /comparison 1/, 'no comparison runs');
+      assert.equal(originRefs(remote), originBefore, `${equal ? 'equal' : 'unequal'} ${args.join(' ')}: origin`);
+      assert.equal(localRefs(project), localBefore, `${equal ? 'equal' : 'unequal'} ${args.join(' ')}: local refs outside refs/remotes/origin/hb/`);
+      assert.ok(!fs.existsSync(lockDirOf(project)), 'no lock is taken');
+    }
+  }
+});
+
+// DH-890 decision S1: a release older than the retirement reads prints no legacyRetiredHead key, which is unreadable
+// rather than "not retired", so the helper stops before it could move a frozen branch.
+test('a settings read without the legacyRetiredHead key stops the helper as unreadable, with and without --apply', () => {
+  const { project, remote } = drainProject();
+  commitOn(remote, MAIN, 'ahead');
+  fs.rmSync(path.join(project, '.harness/bin/task.mjs'));
+  fs.writeFileSync(path.join(project, '.harness/bin/task.mjs'), `console.log(JSON.stringify({ settings: { integration: ${JSON.stringify(MAIN)}, legacyIntegration: ${JSON.stringify(LEGACY)} } }));\n`);
+  const before = originRefs(remote);
+  for (const args of [[], ['--apply', '--as', COORD]]) {
+    const r = sync(project, args);
+    assert.equal(r.status, 1, `${args.join(' ') || 'plan'}: ${r.all}`);
+    assert.match(r.err, /legacyRetiredHead/);
+    assert.doesNotMatch(r.all, /comparison 1/);
+    assert.equal(originRefs(remote), before);
+  }
 });
 
 test('--apply stops after a push is refused and tries no second push', () => {

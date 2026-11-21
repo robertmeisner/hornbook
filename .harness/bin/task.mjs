@@ -199,12 +199,49 @@ const coordinatorFor = (model, t, id) => roleFor(model, t, 'coordinator', id);
 
 // --- writing ---
 
+// The Git identity of the checkout writing the receipt: its configured name, and a key derived from its configured e-mail
+// so that no address reaches the ledger. A value Git cannot read is null and never fails the write; the read happens once
+// per call, however many receipts the write records.
+function callerIdentity() {
+  if (!call.identity) {
+    const read = (key) => (git(call.project, ['config', '--get', key], { allowFail: true }).out || null);
+    const email = read('user.email');
+    call.identity = { name: read('user.name'), key: email && createHash('sha256').update(email.toLowerCase()).digest('hex').slice(0, 12) };
+  }
+  return call.identity;
+}
+
 function newReceipt(type, taskId, fields, actor, role, at = new Date().toISOString()) {
-  const data = { at, harness: harness(), ...fields, ...(type === 'adjudication' && fields.subject === 'code' ? { repairEvidenceRule: 1 } : {}), task: taskId, type, actor, role };
+  // `caller` comes after the supplied fields, so a caller a payload names is replaced by the script's own.
+  const data = { at, harness: harness(), ...fields, ...(type === 'adjudication' && fields.subject === 'code' ? { repairEvidenceRule: 1 } : {}), caller: callerIdentity(), task: taskId, type, actor, role };
   const problems = validateReceipt(data);
   if (problems.length) throw new Error(`invalid ${type} receipt: ${problems.join(', ')}`);
   const text = `${JSON.stringify(data, null, 2)}\n`;
   return [`receipts/${taskId === '*' ? '_global' : taskId}/${stamp(at)}-${type}-${sha256(text).slice(0, 8)}.json`, text];
+}
+
+// The recorded caller of a receipt as the ledger means it: a missing or malformed value is null.
+const callerOf = (c) => ({ name: typeof c?.name === 'string' ? c.name : null, key: typeof c?.key === 'string' ? c.key : null });
+// Recorded callers are the same when their trimmed, case-folded name and their key are; two nulls are the one unknown caller.
+const callerKey = (c) => `${(c.name ?? '').trim().toLowerCase()}\0${c.key ?? ''}`;
+const callerLabel = (c) => (c.name === null && c.key === null ? 'unknown' : `${c.name ?? '-'}/${c.key ?? '-'}`);
+
+// Each actor's distinct recorded callers, from the receipts the model already read (no extra git process), and the counts
+// of receipts with and without a caller. A receipt without a caller object does not vote, so an old ledger and a machine
+// with no identity warn of nothing by themselves.
+function callerGroups(model) {
+  const groups = new Map();
+  let recorded = 0, unrecorded = 0;
+  for (const list of model.receipts.values()) for (const r of list) {
+    if (!r.caller || typeof r.caller !== 'object') { unrecorded += 1; continue; }
+    recorded += 1;
+    const actor = r.actor?.id ?? '';
+    const caller = callerOf(r.caller);
+    if (!groups.has(actor)) groups.set(actor, new Map());
+    if (!groups.get(actor).has(callerKey(caller))) groups.get(actor).set(callerKey(caller), caller);
+  }
+  const mismatches = [...groups].filter(([, callers]) => callers.size > 1).map(([actor, callers]) => ({ actor, identities: [...callers.values()] }));
+  return { recorded, unrecorded, mismatches };
 }
 
 // Whether origin's task branch or its integration branch holds `head`; a lane candidate dropped before it landed is held by neither.
@@ -1900,7 +1937,7 @@ const commands = {
       const exists = (r) => matching(r).at(-1);
       // Compare all shared evidence fields; generated receipt metadata and attestations are not input evidence.
       // Missing fields stay compatible with older receipts, as the task contract requires.
-      const generated = new Set(['at', 'harness', 'actor', 'repairedTaskHeads', 'repairedIntegrationHeads']);
+      const generated = new Set(['at', 'harness', 'actor', 'caller', 'repairedTaskHeads', 'repairedIntegrationHeads']);
       const retry = (old, r) => r.type === 'run' && ['pushed', 'unchanged'].includes(r.delivery?.outcome)
         && (old?.delivery?.outcome === 'refused' || (old && !old.delivery && old.verdict !== 'passed'));
       const runRef = (source) => `run:${source.run}${attemptOf(source) ? `@${attemptOf(source)}` : ''}:${source.node}`;
@@ -3364,10 +3401,12 @@ const commands = {
     const model = load(opts);
     // '*' holds the ledger-wide receipts, delegations among them.
     if (only !== undefined && only !== '*') task(model, only);
-    const rows = [...model.receipts.entries()].flatMap(([id, list]) => list.map((r) => ({ order: r.order, task: id, type: r.type, at: r.at, actor: r.actor, role: r.role, outcome: r.outcome ?? r.verdict ?? null, commit: r.commit, receipt: r.file })))
+    const { mismatches } = callerGroups(model);
+    const differing = new Set(mismatches.map((m) => m.actor));
+    const rows = [...model.receipts.entries()].flatMap(([id, list]) => list.map((r) => ({ order: r.order, task: id, type: r.type, at: r.at, actor: r.actor, role: r.role, outcome: r.outcome ?? r.verdict ?? null, commit: r.commit, receipt: r.file, caller: r.caller && typeof r.caller === 'object' ? callerOf(r.caller) : null, mismatch: differing.has(r.actor?.id ?? '') })))
       .filter((r) => (!only || r.task === only) && (!opts.actor || r.actor?.id === opts.actor))
       .sort((a, b) => a.order - b.order || (a.receipt < b.receipt ? -1 : 1)).map(({ order, ...r }) => r);
-    print(opts, { ledger: model.commit, history: rows }, (x) => x.history.map((r) => `${r.at} ${r.task.padEnd(8)} ${r.type.padEnd(15)} ${r.actor?.id ?? ''}${r.outcome ? ` ${r.outcome}` : ''}`).join('\n') || 'no history');
+    print(opts, { ledger: model.commit, history: rows }, (x) => x.history.map((r) => `${r.at} ${r.task.padEnd(8)} ${r.type.padEnd(15)} ${r.actor?.id ?? ''} caller ${r.caller === null ? 'not recorded' : callerLabel(r.caller)}${r.outcome ? ` ${r.outcome}` : ''}${r.mismatch ? ' mismatch' : ''}`).join('\n') || 'no history');
   },
 
   async groom(opts) {
@@ -3437,7 +3476,9 @@ const commands = {
       const t = model.tasks.get(id), d = model.derived(id);
       if (t.meta.status !== d.stage) warnings.push(`${id}: status says ${t.meta.status}, receipts derive ${d.stage}`);
     }
-    print(opts, { ledger: commit, ok: problems.length === 0, problems, warnings }, (x) => [x.ok ? `ledger ${commit.slice(0, 12)} verified` : 'ledger problems:', ...x.problems.map((p) => `  ${p}`), ...x.warnings.map((w) => `  warn ${w}`)].join('\n'));
+    // The recorded callers are reported beside the verdict; a mismatch is evidence, never a problem, and moves no exit status.
+    print(opts, { ledger: commit, ok: problems.length === 0, problems, warnings, identities: callerGroups(model) },
+      (x) => [x.ok ? `ledger ${commit.slice(0, 12)} verified` : 'ledger problems:', ...x.problems.map((p) => `  ${p}`), ...x.warnings.map((w) => `  warn ${w}`)].join('\n'));
     if (problems.length) call.status = 1;
   },
 

@@ -530,6 +530,11 @@ function platformStep(tools, probe) {
   return refusal && nextStep('platform', `this platform (${current}) is not supported`, refusal, 'person', 'use a machine, VM or container of a supported platform (for example a linux/amd64 container), or ask for this platform to be pinned', 'hb doctor shows no platform warning');
 }
 
+// Doctor's two trust steps, used by its rows and printed by hb trust, so the texts cannot drift. The Claude step names the
+// folder only when one is in force; hb trust prints that folder beside it.
+export const claudeTrustStep = (named) => named ? `start claude in this folder with CLAUDE_CONFIG_DIR=${shellFolder(named)} and accept its workspace trust prompt` : "accept Claude Code's workspace trust prompt in this folder";
+export const codexTrustStep = 'accept the Codex trust prompt and approve the hooks with /hooks';
+
 // Rules 6-11: the pinned tools, Jev, and the Claude and Codex trust and RTK hooks. Only a release records these.
 function releaseSteps(release, { tools, agents, plugins, jev, probe, env, codex }) {
   const items = [];
@@ -545,7 +550,7 @@ function releaseSteps(release, { tools, agents, plugins, jev, probe, env, codex 
     const list = probe.plugins();
     if (list && !list.some((p) => p.id === 'hb-core@skills-dir')) {
       const named = probe.claude?.().named;
-      items.push(nextStep('claude-trust', 'Claude Code has not been trusted in this folder', 'without the trust dialog the hb-* plugins do not load', 'person', named ? `start claude in this folder with CLAUDE_CONFIG_DIR=${shellFolder(named)} and accept its workspace trust prompt` : "accept Claude Code's workspace trust prompt in this folder", 'the "hb-* plugins are not loading" warning is gone'));
+      items.push(nextStep('claude-trust', 'Claude Code has not been trusted in this folder', 'without the trust dialog the hb-* plugins do not load', 'person', claudeTrustStep(named), 'the "hb-* plugins are not loading" warning is gone'));
     }
   }
   const rtk = tools.find(([id]) => id === 'rtk')?.[1];
@@ -571,7 +576,7 @@ function releaseSteps(release, { tools, agents, plugins, jev, probe, env, codex 
     else if (!tracked.present) items.push(nextStep('codex-rtk-hook', 'the Codex project hook for RTK is missing', 'the release pins RTK and expects Codex commands to run through it; the project tracks its own .codex/hooks.json, which hb sync never changes', 'agent', `add ${CODEX_HOOK_ENTRY} to the hooks.PreToolUse list of the project's .codex/hooks.json and commit it (rtk must be on PATH)`, 'hb doctor no longer lists codex-rtk-hook'));
   }
   if (codex && agents.includes('codex') && probe.onPath('codex') && probe.codexTrusted() === false) {
-    items.push(nextStep('codex-trust', 'the project is not trusted by Codex', 'without trust Codex does not load the project policy or run its hooks', 'person', 'accept the Codex trust prompt and approve the hooks with /hooks', 'hb doctor no longer lists codex-trust'));
+    items.push(nextStep('codex-trust', 'the project is not trusted by Codex', 'without trust Codex does not load the project policy or run its hooks', 'person', codexTrustStep, 'hb doctor no longer lists codex-trust'));
   }
   return items;
 }

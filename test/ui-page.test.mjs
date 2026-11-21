@@ -14,7 +14,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { consoleChild } from '../src/archon.mjs';
 import { openUi } from '../src/ui.mjs';
 import { toolPath } from '../src/tools.mjs';
-import { writeFile, writeJson } from '../src/util.mjs';
+import { HARNESS_GITIGNORE, writeFile, writeJson } from '../src/util.mjs';
 import { statePath } from '../src/names.mjs';
 
 process.env.HB_HOME = path.join(TEST_TMP, 'home');
@@ -179,6 +179,17 @@ test('two named projects: one page URL on 127.0.0.1 with Archon first and the pr
   const run = startUi(t, [first, second], runOptions(box, out, boards, cons, ended, signals, { consolePort: async () => 6600 }));
   const url = await pageUrl(out);
   assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
+  // DH-1035: each named project holds the page start record the ui line reads, with the bound port (--port 0 here).
+  const pagePort = Number(new URL(url).port);
+  for (const dir of [first, second]) {
+    const record = JSON.parse(fs.readFileSync(statePath(dir, 'ui-page.json'), 'utf8'));
+    assert.equal(record.port, pagePort, `${dir}: the record names the bound page port`);
+    assert.equal(record.pid, process.pid, `${dir}: the record names the command's pid`);
+    assert.equal(record.project, dir, `${dir}: the record names the project path`);
+    assert.equal(record.host, os.hostname(), `${dir}: the record names the host`);
+    assert.match(record.startedAt, /^\d{4}-\d\d-\d\dT/, `${dir}: the record names the start time`);
+  }
+  assert.match(HARNESS_GITIGNORE, /^ui-page\.json$/m, 'a project state folder ignores the page start record');
   const body = await readPage(url);
   assert.equal(boards.calls.length, 2);
   const boardUrls = boards.calls.map((c) => `http://127.0.0.1:${c.port}/`);
@@ -205,6 +216,7 @@ test('two named projects: one page URL on 127.0.0.1 with Archon first and the pr
   assert.equal(await run, 0);
   assert.deepEqual(ended, [boards.calls[0].child, boards.calls[1].child, cons.calls[0].child], 'every server this command started was ended');
   for (const call of boards.calls) assert.equal(fs.existsSync(call.folder), false, 'each snapshot folder is removed');
+  for (const dir of [first, second]) assert.equal(fs.existsSync(statePath(dir, 'ui-page.json')), false, 'the page start record goes when the command stops');
 });
 
 // DH-1013: a ledger that holds documents and decisions gets them in the same disposable snapshot, so the board lists
@@ -435,9 +447,11 @@ test('SIGTERM stops the same way, and a live recorded console is embedded, left 
   assert.ok(body.includes('src="http://127.0.0.1:6601/"'), 'the recorded live console is embedded');
   assert.equal(cons.calls.length, 0, 'a live recorded console is not started again');
   assert.ok(out.noted.some((l) => /ui: restart-required .*running Archon 0\.13\.2, pinned 0\.14\.0; restart required/.test(l)), out.noted.join('\n'));
+  assert.equal(fs.existsSync(statePath(first, 'ui-page.json')), true, 'the page start record is there while the page serves');
   signals.emit('SIGTERM');
   assert.equal(await run, 0);
   assert.deepEqual(ended, [boards.calls[0].child], 'only the board this command started is ended');
+  assert.equal(fs.existsSync(statePath(first, 'ui-page.json')), false, 'SIGTERM removes the page start record too');
 });
 
 test("Archon's own server.json names a live console when the project records none", async (t) => {
@@ -609,6 +623,7 @@ test('a busy page port is refused before anything starts', async () => {
     assert.equal(boards.calls.length, 0, 'no server starts before the busy port is refused');
     assert.deepEqual(listing(box.snapshots), []);
     assert.deepEqual(out.said, []);
+    assert.equal(fs.existsSync(statePath(only, 'ui-page.json')), false, 'a start refused before the page binds writes no record');
   } finally {
     await new Promise((resolve) => holder.close(resolve));
   }
@@ -633,6 +648,7 @@ test('a board that does not answer within the limit is reported with its URL, ev
   assert.deepEqual(listing(box.snapshots), [], 'the snapshot folders are removed');
   assert.ok(!out.said.some((l) => l.startsWith('hb: ui: ')), 'no page URL is printed for a failed page');
   assert.ok(out.noted.some((l) => /^hb: waiting for silent board \(\d+ s so far\)$/.test(l)), 'a progress line names the wait');
+  assert.equal(fs.existsSync(statePath(only, 'ui-page.json')), false, 'a start that fails after the page binds leaves no record');
   // The page this failed run bound is closed, so nothing of it is left serving.
   await assert.rejects(fetch(`http://127.0.0.1:${port}/`), 'the bound page port is closed again');
 });

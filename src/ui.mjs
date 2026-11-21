@@ -96,7 +96,7 @@ function renderPage(tabs) {
 <title>hb ui</title>
 <script>document.addEventListener('load',e=>{const f=e.target;if(f.tagName==='IFRAME')f.parentElement.querySelector('.status')?.remove()},true)</script>
 <style>
-:root{color-scheme:light dark;--bg:#f4f6f9;--surface:#fff;--surface-2:#eef1f6;--line:#e1e5ec;--text:#171d27;--muted:#5a6474;--accent:#2f66d0;--tab-hover:#e9edf3;--tab-on:#fff;--tab-on-text:#121821;--shadow:0 1px 2px rgba(16,24,40,.08)}
+:root{color-scheme:light dark;--bg:#f4f6f9;--surface:#fff;--surface-2:#eef1f6;--line:#e1e5ec;--text:#171d27;--muted:#5a6474;--accent:#2f66d0;--tab-hover:#eef1f6;--tab-on:#e6edf9;--tab-on-text:#121821;--shadow:0 1px 2px rgba(16,24,40,.08)}
 @media (prefers-color-scheme: dark){:root{--bg:#14181e;--surface:#1d222a;--surface-2:#252c36;--line:#2e3641;--text:#f2f5f9;--muted:#a4aebd;--accent:#8ab4ff;--tab-hover:#272e39;--tab-on:#303947;--tab-on-text:#fff;--shadow:0 1px 2px rgba(0,0,0,.4)}}
 html,body{margin:0;height:100%}
 body{background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}

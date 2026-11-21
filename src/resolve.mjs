@@ -168,12 +168,16 @@ class HttpStatusError extends Error {
   }
 }
 
+// The one HTTP request an attempt makes, as a seam a test replaces to answer offline; the default defers to the
+// runtime's fetch, which the existing tests replace.
+export const http = { fetch: (url, init) => globalThis.fetch(url, init) };
+
 // One attempt; its 5-second timeout also covers the body read, and an expiry aborts the request.
 async function fetchOnce(url) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), ATTEMPT_TIMEOUT_MS);
   try {
-    const res = await fetch(url, { signal: controller.signal });
+    const res = await http.fetch(url, { signal: controller.signal });
     if (!res.ok) throw new HttpStatusError(res.status);
     return await res.text();
   } finally {
@@ -183,16 +187,25 @@ async function fetchOnce(url) {
 
 // Delays are fixed, so a Retry-After header cannot stretch them; every other failure is a network, body-read
 // or timeout failure and is retried.
-async function fetchText(id, url) {
+async function fetchText(id, url, what = 'checksum download') {
   for (let attempt = 0; ; attempt++) {
     try {
       return await fetchOnce(url);
     } catch (err) {
       if (err instanceof HttpStatusError && !RETRY_STATUS.has(err.status)) throw new Error(`${id}: ${url}: ${err.message}`);
-      if (attempt === RETRY_DELAYS_MS.length) throw new Error(`${id}: ${url}: checksum download failed after ${attempt + 1} attempts: ${err.message}`);
+      if (attempt === RETRY_DELAYS_MS.length) throw new Error(`${id}: ${url}: ${what} failed after ${attempt + 1} attempts: ${err.message}`);
       await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[attempt]));
     }
   }
+}
+
+// The sha256 GitHub computed for each uploaded asset of the resolved tag, by asset name. undefined when the source
+// names no github.com repo, else a Map whose value is the sha256 hex digest or null when that asset reports none.
+async function releaseDigests(id, source, tag) {
+  if (typeof source.repo !== 'string') return undefined;
+  const body = JSON.parse(await fetchText(id, `https://api.github.com/repos/${source.repo}/releases/tags/${tag}`, 'release metadata read'));
+  const assets = Array.isArray(body?.assets) ? body.assets : [];
+  return new Map(assets.map((a) => [a?.name, typeof a?.digest === 'string' ? a.digest : null]));
 }
 
 const moved = (id, locked, now) => `${id} ${locked.version}: tag ${locked.tag} moved from ${locked.commit} to ${now.commit}; refusing the moved release; to take another release, change source.constraint`;
@@ -205,12 +218,23 @@ async function resolveTool(id, c, pinned, locked) {
   if (!stable) throw new Error(`${id}: ${url}: no stable release`);
   if (locked && stable.commit !== locked.commit) throw new Error(moved(id, locked, stable));
   const sums = await fetchText(id, `${url}/releases/download/${stable.tag}/${c.checksums ?? 'checksums.txt'}`);
+  // The digest GitHub computed for the upload is a second channel beside the checksums file published in the same
+  // release; a failed read keeps the checksum-file result instead of blocking a refresh that works today.
+  const digests = await releaseDigests(id, c.source, stable.tag).catch((err) => err);
   const assets = {};
   for (const [platform, name] of Object.entries(c.assets)) {
     const sum = sums.split('\n').map((l) => l.trim().split(/\s+\*?/)).find((p) => p[1] === name)?.[0];
     if (!sum) throw new Error(`${c.source.repo} ${stable.tag}: no checksum for ${name}`);
     const lockedSum = locked?.assets?.[platform]?.sha256;
     if (lockedSum !== undefined && lockedSum !== sum) throw new Error(`${id} ${stable.version}: ${name} sha256 is ${sum} in the release and ${lockedSum} in the lock; refusing the changed asset`);
+    const digest = (digests instanceof Map ? digests.get(name) : null)?.match(/^sha256:([0-9a-f]{64})$/)?.[1];
+    if (digest !== undefined) {
+      if (digest !== sum) throw new Error(`${id} ${stable.version}: ${name} sha256 is ${sum} in the checksum file and ${digest} in the GitHub asset digest; refusing the changed asset`);
+    } else {
+      const why = digests instanceof Error ? `the release metadata could not be read (${digests.message})`
+        : digests === undefined ? 'the source is not a github.com repository' : 'the release metadata reports no digest';
+      console.error(`hb: ${id} ${stable.version}: ${name}: ${why}; using the checksum file, with the committed lock as the trust anchor`);
+    }
     assets[platform] = { name, sha256: sum };
   }
   return {

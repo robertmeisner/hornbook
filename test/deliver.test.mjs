@@ -5,7 +5,9 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { commitOnTaskBranch, git, makeReady, setup, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { TEST_TMP } from './temp-root.mjs';
 import { buildBatch } from '../src/archon.mjs';
+import { deliver } from '../src/deliver.mjs';
 import { hashFile } from '../src/util.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
@@ -350,5 +352,123 @@ describe('a waited run and a checked run of one passing run record it once', () 
     assert.equal(calls.filter((c) => /already recorded/.test(c.err)).length, 1, 'exactly one call reports already recorded');
     assert.equal(calls.filter((c) => c.summary.recorded?.unchanged).length, 1);
     assert.equal(origin(), run.head);
+  });
+});
+
+// DH-1020: hb deliver adopts the groom the pump started, and waits out a launch proof whose run id binds seconds after it
+// was written. These drive the deliver seam with fixture journals and launches; no project processes are started.
+const AT = 'claude:coord';
+const approvalGate = [{ into: 'READY', ok: false, reasons: ['no PO approval for the current version'] }];
+
+// The injected parts of one delivery over fixtures: the task script, the Archon run list, the journals and the launches.
+// `extra` overrides or, with an undefined value, restores the real implementation that key would default to.
+function deliveryDeps({ stage, claim = { actor: { id: AT } }, gates = [], listing = () => [], resume, launch, extra = {} }) {
+  const at = { stage, claim, gates };
+  const calls = [], resumed = [];
+  const deps = {
+    calls, resumed,
+    admission: 'the coordinator confirmed the instruction and the capacity', recordAdmission: () => {}, sayAdmission: () => {},
+    now: () => '2026-01-01T00:00:00.000Z',
+    task: (_project, args) => {
+      if (args[0] === 'show') return { ledger: 'l', version: 'v', meta: { coordinator: AT, po: 'human:po', owner: 'human:owner' }, sections: { description: '', scope: '', excluded: '', acceptance: '- [ ] #1 criteria' } };
+      if (args[0] === 'history') return { ledger: 'l', history: [] };
+      return { ledger: 'l', version: 'v', stage: at.stage, fastLane: null, claim: at.claim, open: { task: [], code: [] }, children: [], gates: at.gates };
+    },
+    runs: () => { const rows = listing(); return { runs: rows, total: rows.length }; },
+    readJournals: () => [], journal: () => [], readReceipt: () => { throw new Error('no receipt'); },
+    continuation: () => null,
+    launch: async (_project, workflow) => { calls.push(workflow); return launch(workflow, at); },
+    resume: async (_project, runId) => { resumed.push(runId); return resume(runId, at); },
+    ...extra,
+  };
+  return deps;
+}
+
+describe('hb deliver adopts the pump\'s groom and waits for a launch binding (DH-1020)', () => {
+  test('a groom the pump started after the run list was read is adopted and never launched beside (AC 1)', async () => {
+    const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-adopt-'));
+    fs.mkdirSync(path.join(project, '.git'));
+    let listings = 0;
+    const pumpGroom = { id: 'groom-pump', workflow_name: 'harness-groom', status: 'running', started_at: '2026-01-01T00:00:00.000Z', user_message: 'DH-1\nRun input: none' };
+    const deps = deliveryDeps({
+      stage: 'REFINING', claim: null, gates: [{ into: 'READY', ok: false, reasons: ['no groom of the current version'] }],
+      // The first read is the one before the pump starts its groom; every later read is the pump's running groom.
+      listing: () => (++listings === 1 ? [] : [pumpGroom]),
+      resume: (runId, at) => { at.gates = approvalGate; return { run: runId, status: 'completed', verdict: 'passed', recorded: { proposalApplied: true } }; },
+    });
+    const result = await deliver(project, 'DH-1', AT, deps);
+    assert.equal(result.outcome, 'approval-required', JSON.stringify(result));
+    assert.deepEqual(deps.resumed, ['groom-pump']);
+    assert.deepEqual(deps.calls, [], 'two grooms of one version would make the second record-batch refuse');
+  });
+
+  test('with no groom run in the listing, delivery launches its own groom as before (AC 1 regression)', async () => {
+    const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-adopt-'));
+    fs.mkdirSync(path.join(project, '.git'));
+    const deps = deliveryDeps({
+      stage: 'REFINING', claim: null, gates: [{ into: 'READY', ok: false, reasons: ['no groom of the current version'] }],
+      resume: () => assert.fail('nothing is adopted'),
+      launch: (workflow, at) => {
+        assert.equal(workflow, 'harness-groom');
+        at.gates = approvalGate;
+        return { run: 'groom-new', status: 'completed', verdict: 'passed', recorded: { proposalApplied: true } };
+      },
+    });
+    const result = await deliver(project, 'DH-1', AT, deps);
+    assert.equal(result.outcome, 'approval-required', JSON.stringify(result));
+    assert.deepEqual([deps.calls, deps.resumed], [['harness-groom'], []]);
+  });
+
+  // A launch proof already in runs.jsonl without its run id, and the run record the continuation reads once it binds.
+  const binding = (project) => {
+    fs.mkdirSync(path.join(project, '.git'));
+    const state = path.join(project, '.hornbook');
+    const artifacts = path.join(project, 'artifacts');
+    fs.mkdirSync(state, { recursive: true });
+    fs.mkdirSync(artifacts, { recursive: true });
+    const proof = { task: 'DH-1', branch: 'hb/harness-task-1', taskBranch: 'b'.repeat(40), version: 'v', actor: AT, baseline: 'b'.repeat(40), release: 'r' };
+    const file = path.join(state, 'runs.jsonl');
+    fs.writeFileSync(file, `${JSON.stringify({ workflow: 'harness-task', deliveryLaunch: proof })}\n`);
+    fs.writeFileSync(path.join(artifacts, 'run-record.json'), JSON.stringify({ run: 'source-1', status: 'completed', verdict: 'passed', provenance: { criteriaSnapshot: { id: 'DH-1' } } }));
+    return { file, artifacts, proof };
+  };
+
+  test('a build launch whose run id binds within the grace window completes without the unbound-launch stop (AC 2)', async () => {
+    const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-binding-'));
+    const { file, artifacts, proof } = binding(project);
+    const pauses = [];
+    const deps = deliveryDeps({
+      stage: 'IMPLEMENTING',
+      resume: (runId, at) => { at.stage = 'VERIFY'; return { run: runId, status: 'completed', verdict: 'passed', recorded: { delivery: { outcome: 'pushed' } } }; },
+      launch: () => assert.fail('a bound source is resumed, not launched'),
+      extra: {
+        continuation: undefined,
+        bindingMs: 5000, bindingPollMs: 5000,
+        // The binding Archon writes seconds later, on the first poll.
+        pause: async (ms) => { pauses.push(ms); fs.appendFileSync(file, `${JSON.stringify({ run: 'source-1', workflow: 'harness-task', deliveryLaunch: proof, artifacts })}\n`); },
+      },
+    });
+    const result = await deliver(project, 'DH-1', AT, deps);
+    assert.equal(result.outcome, 'admission-required', JSON.stringify(result));
+    assert.deepEqual(pauses, [5000]);
+    assert.deepEqual(deps.resumed, ['source-1']);
+    assert.deepEqual(deps.calls, []);
+  });
+
+  test('after the grace window an unbound launch stops exactly as before (AC 2)', async () => {
+    const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-binding-'));
+    binding(project);
+    const pauses = [];
+    const deps = deliveryDeps({
+      stage: 'IMPLEMENTING',
+      resume: () => assert.fail('an unbound source is never resumed'),
+      launch: () => assert.fail('an unbound launch is never followed by a new one'),
+      extra: { continuation: undefined, bindingMs: 0, pause: async (ms) => { pauses.push(ms); } },
+    });
+    const result = await deliver(project, 'DH-1', AT, deps);
+    assert.equal(result.outcome, 'blocked', JSON.stringify(result));
+    assert.equal(result.reason, 'a source launch has no run id; resolve that launch before continuing');
+    assert.deepEqual(pauses, [], 'a zero window polls nothing');
+    assert.deepEqual([deps.resumed, deps.calls], [[], []]);
   });
 });

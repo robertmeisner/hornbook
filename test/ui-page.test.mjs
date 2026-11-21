@@ -550,8 +550,10 @@ test('no --project carries the current folder, and one --project only that proje
     assert.equal((body.match(/<iframe /g) ?? []).length, 2, 'one frame for Archon and one for the only project; the Help pane is no frame');
     assert.ok(body.includes(`<code>${command}</code>`), 'the help prints the command that opened this page: the plain form without --project');
     assert.equal(boards.calls.length, 1);
+    assert.equal(JSON.parse(fs.readFileSync(statePath(only, 'ui-page.json'), 'utf8')).project, only, 'the current folder holds the page start record');
     signals.emit('SIGINT');
     assert.equal(await run, 0);
+    assert.equal(fs.existsSync(statePath(only, 'ui-page.json')), false, 'the record goes when the command stops');
   }
 });
 

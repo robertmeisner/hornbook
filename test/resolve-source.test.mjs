@@ -32,8 +32,8 @@ function repository(name, files, tag = 'v1.0.0') {
   return bare;
 }
 
-function project(components, extra = {}) {
-  const dir = path.join(TEST_TMP, `project-${++n}`, ...(extra.sub ? [extra.sub] : []));
+function project(components) {
+  const dir = path.join(TEST_TMP, `project-${++n}`);
   writeJson(path.join(dir, 'harness.json'), { name: 'fixture', version: '1.0.0', agents: ['claude'], components });
   return dir;
 }

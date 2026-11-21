@@ -11,7 +11,7 @@ Hornbook builds and installs a versioned AI coding harness for a software projec
 
 ## Why Hornbook
 
-Hornbook runs each task through the same recorded workflow: it is groomed into a small, testable scope before it is built, built against its acceptance criteria, reviewed independently, and integrated only when its checks pass. Decisions, review findings, spend limits and the release each run started on are recorded in the backlog ledger, so any later session can check what happened and why.
+Hornbook runs each task through the same recorded workflow: it is groomed into a small, testable scope before it is built, built against its acceptance criteria, reviewed independently, and integrated only when its checks pass. Decisions and review findings are recorded in the backlog ledger, spend limits are configured in the project manifest, and each run records its spend and the release it started on, so any later session can check what happened and why.
 
 ## Quickstart
 

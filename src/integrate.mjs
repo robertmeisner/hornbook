@@ -388,12 +388,19 @@ const hook = (point, cwd) => {
   if (cmd) spawnSync(cmd, { shell: true, cwd, stdio: 'ignore', windowsHide: true });
 };
 
-// A host-verified source run can supply checks only for the reviewed tree and the same execution contract.
+// A host-verified source run can supply checks only for the reviewed tree and the same execution contract. A completed
+// final gate proves a full-tier pass either by the key-and-log chain of a result it reused (DH-55), or by the bare key it
+// printed for a full-tier pass it ran itself (DH-1026); every other shape runs the host checks.
 export function integrationReuse(record, { tree, head, release, checks, tiers = null, execution, readable = (file) => { try { fs.accessSync(file, fs.constants.R_OK); return fs.statSync(file).isFile(); } catch { return false; } } }) {
   if (tiers && JSON.stringify(tiers.full) !== JSON.stringify(checks)) return null;
   const list = Object.entries(checks ?? {}), key = checksKey(tree, tiers ? { tier: 'full', contract: tiers } : checks, release);
-  if (record?.verdict !== 'passed' || record.provenance?.release !== release || record.nodes?.['final-gate'] !== 'completed' || !String(record.outputs?.['final-gate'] ?? '').split(/\r?\n/).some((line) => line.startsWith(`checks key ${key} reused from `)) || !list.length || !Array.isArray(record.checks) || record.checks.length !== list.length) return null;
-  if (!record.checks.every((c, i) => c.name === list[i][0] && c.wholeSuiteOwed !== true && JSON.stringify(c.command) === JSON.stringify(list[i][1]) && c.exitCode === 0 && c.reused === true && !c.timedOut && c.head === head && c.tree === tree && c.key === key && ['node', 'platform', 'arch', 'limitSeconds'].every((k) => c.execution?.[k] === execution[k]) && readable(c.log))) return null;
+  if (record?.verdict !== 'passed' || record.provenance?.release !== release || record.nodes?.['final-gate'] !== 'completed' || !list.length || !Array.isArray(record.checks) || record.checks.length !== list.length) return null;
+  const lines = String(record.outputs?.['final-gate'] ?? '').split(/\r?\n/);
+  const chain = lines.some((line) => line.startsWith(`checks key ${key} reused from `));
+  // A fresh pass is the final gate's own full-tier result for this tree; the chain's records must not stand in for it.
+  const fresh = !chain && lines.some((line) => line === `checks key ${key}`);
+  if (!fresh && !chain) return null;
+  if (!record.checks.every((c, i) => c.name === list[i][0] && c.wholeSuiteOwed !== true && JSON.stringify(c.command) === JSON.stringify(list[i][1]) && c.exitCode === 0 && c.reused === chain && (!fresh || c.step === 'final-gate') && !c.timedOut && c.head === head && c.tree === tree && c.key === key && ['node', 'platform', 'arch', 'limitSeconds'].every((k) => c.execution?.[k] === execution[k]) && readable(c.log))) return null;
   return record.checks.map((c) => ({ name: c.name, command: c.command, exitCode: 0, reused: true, sourceRun: record.run, sourceHead: head, tree, key }));
 }
 
@@ -414,8 +421,10 @@ export const hostCheckRecord = (fields) => ({
   output: fields.output, execution: fields.execution, ...(fields.setup && { setup: fields.setup }),
 });
 
+// A reviewed run's completed final-gate full-tier result for the candidate tree, for any task (DH-1026); null runs the
+// host checks. The fast lane keeps its own path; both take the exact reviewed head, release and both contracts through
+// integrationReuse.
 function sourceChecks(project, j, candidate) {
-  if (!j.fastLaneDigest) return null;
   try {
     // Source-run records have no retained host setup proof; run fresh when one is required.
     if (j.checkSetup) return null;

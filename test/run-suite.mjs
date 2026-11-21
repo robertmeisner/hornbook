@@ -58,6 +58,8 @@ const QUICK_NAMES = [
   'dh-256-hb-on-path', 'dh-358-status-failure-not-clean', 'dh-432-ui-update', 'dh-624-policy-documentation',
   'dh-627-tracked-codex-hook', 'dh-655-cache-weight', 'dh-712-validation-cause', 'dh-74-backlog-skill',
   'dh-783-init-local-remote', 'diff', 'doctor-tool-state', 'effort-hint', 'failed-check-report', 'groom-split-state',
+  // DH-1048's .gitignore regression spawns one git check-ignore per audited path and ran in 0.2 s solo on 2026-11-21.
+  'dh-1048-gitignore-keys',
   'hb-archon', 'hb-coordinator', 'host-release', 'implement-config', 'integrate-fixture-publication', 'integrate', 'isolation',
   'jev-build', 'jev-evidence', 'model-set-sonnet', 'npm-test-script', 'outdated', 'policy-planted-instructions',
   'process-leaks-start-time', 'process-leaks', 'pump-confirm', 'pump', 'readme-start', 'review-contract', 'review-range',

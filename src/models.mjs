@@ -32,6 +32,12 @@ export function providerTable(manifest) {
 }
 const KEY = /^(?:([A-Za-z0-9_-]+)\.)?([A-Za-z0-9_*-]+)$/;
 
+// Sets whose route authenticates with one ambient variable for every step instead of a config folder's login: work-claude
+// runs the claude CLI on the work Claude account through the ambient ANTHROPIC_API_KEY. hb run stops before Archon starts
+// when it is unset, as it does for a vendor's key.
+export const SET_ROUTE_KEYS = { 'work-claude': 'ANTHROPIC_API_KEY' };
+export const routeKey = (modelSource) => SET_ROUTE_KEYS[String(modelSource ?? '').replace(/^set:/, '')] ?? null;
+
 // DeepSeek's Anthropic-compatible API; Claude steps reach it when hb run points the Archon process at it.
 export const DEEPSEEK = { url: 'https://api.deepseek.com/anthropic', key: 'DEEPSEEK_API_KEY', background: 'deepseek-flash' };
 export const onDeepseek = (pick) => pick.provider === 'claude' && pick.model.startsWith('deepseek-');
@@ -42,11 +48,14 @@ export function deepseekRelease(models) {
 }
 
 // The key variables a release's picks need (a pick carries one as `key`), as Map { variable => first 'workflow.node' that needs it }.
-export function keyNeeds(models) {
+// A set's route key belongs to the whole release, so its set names it.
+export function keyNeeds(models, modelSource) {
   const needs = new Map();
   for (const [workflow, nodes] of Object.entries(models ?? {})) {
     for (const [node, pick] of Object.entries(nodes)) if (pick.key && !needs.has(pick.key)) needs.set(pick.key, `${workflow}.${node}`);
   }
+  const route = routeKey(modelSource);
+  if (route && !needs.has(route)) needs.set(route, `set:${String(modelSource).replace(/^set:/, '')}`);
   return needs;
 }
 

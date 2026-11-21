@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
+import { launchEnv, runEnv } from '../src/archon.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { doctor, printDoctor } from '../src/doctor.mjs';
 import { loadManifest } from '../src/manifest.mjs';
@@ -56,15 +57,23 @@ const every = (pick) => ({ 'fixture-flow': Object.fromEntries(FLOW_NODES.map((n)
 const lineOf = (name, key) => read(path.join(SETS_DIR, `${name}.yaml`)).split('\n').findIndex((l) => l.startsWith(`${key}:`)) + 1;
 const body = (name) => read(path.join(SETS_DIR, `${name}.yaml`)).split('\n').filter((l) => l && !l.startsWith('#'));
 
-test('the builder ships seven model sets, each with one comment line', () => {
-  assert.deepEqual(fs.readdirSync(SETS_DIR).sort(), ['claude-only.yaml', 'deepseek-only.yaml', 'mix.yaml', 'openai-only.yaml', 'sonnet-only.yaml', 'terra-haiku.yaml', 'terra-sol-api.yaml']);
-  assert.deepEqual(modelSets(), ['claude-only', 'deepseek-only', 'mix', 'openai-only', 'sonnet-only', 'terra-haiku', 'terra-sol-api']);
+test('the builder ships eight model sets, each with one comment line', () => {
+  assert.deepEqual(fs.readdirSync(SETS_DIR).sort(), ['claude-only.yaml', 'deepseek-only.yaml', 'mix.yaml', 'openai-only.yaml', 'sonnet-only.yaml', 'terra-haiku.yaml', 'terra-sol-api.yaml', 'work-claude.yaml']);
+  assert.deepEqual(modelSets(), ['claude-only', 'deepseek-only', 'mix', 'openai-only', 'sonnet-only', 'terra-haiku', 'terra-sol-api', 'work-claude']);
   assert.deepEqual(body('sonnet-only'), ['default: claude/sonnet high']);
   for (const name of modelSets()) assert.match(read(path.join(SETS_DIR, `${name}.yaml`)), /^# [^\n]+\n[^#]/, name);
   assert.equal(read(path.join(SETS_DIR, 'terra-sol-api.yaml')).split('\n').filter((line) => line.startsWith('#')).length, 1);
   assert.deepEqual(body('claude-only'), ['default: claude/opus']);
   assert.deepEqual(body('openai-only'), ['default: codex/gpt-6.1-sol']);
   assert.deepEqual(body('deepseek-only'), ['default: claude/deepseek-flash']);
+  assert.deepEqual(body('work-claude'), [
+    'default: claude/claude-sonnet-5-5',
+    'harness-task.review: claude/claude-opus-5-5 high',
+    'harness-recheck.review: claude/claude-opus-5-5 high',
+    'harness-task.fix: claude/claude-haiku-5-5',
+    'harness-groom.synthesize: claude/claude-haiku-5-5',
+    'harness-adjudicate.propose: claude/claude-haiku-5-5',
+  ]);
   assert.deepEqual(body('terra-haiku'), ['default: codex/gpt-6.1-terra', 'harness-groom.draft: claude/haiku medium']);
   assert.deepEqual(body('terra-sol-api'), [
     'default: pi/openai/gpt-6.1-terra',
@@ -96,6 +105,16 @@ test("each set resolves against this repository's workflows; mix gives the mix s
   const claude = resolve(readModelSet('claude-only'));
   all(repo(OPUS), claude);
   assert.ok(Object.keys(claude['harness-task']).includes('implement'));
+  // Work Claude: Sonnet 5.5 by default, Opus 5.5 high on the two reviews, Haiku 5.5 on the supporting steps.
+  const wc = (model, effort) => ({ provider: 'claude', model, effort });
+  assert.deepEqual(resolve(readModelSet('work-claude')), {
+    'harness-adjudicate': { propose: wc('claude-haiku-5-5', manifest.archon.effort) },
+    'harness-groom': { draft: wc('claude-sonnet-5-5', manifest.archon.effort), 'grill-structure': wc('claude-sonnet-5-5', manifest.archon.effort), 'grill-risk': wc('claude-sonnet-5-5', manifest.archon.effort), synthesize: wc('claude-haiku-5-5', 'medium') },
+    'harness-integrate': {},
+    'harness-recheck': { review: wc('claude-opus-5-5', 'high') },
+    'harness-selftest': {},
+    'harness-task': { implement: wc('claude-sonnet-5-5', manifest.archon.effort), review: wc('claude-opus-5-5', 'high'), fix: wc('claude-haiku-5-5', manifest.archon.effort) },
+  });
   const openai = resolve(readModelSet('openai-only'));
   all(repo(SOL), openai);
   for (const w of ['harness-task', 'harness-groom']) {
@@ -164,7 +183,7 @@ test('terra-sol-api builds shipped workflows like an independent file and record
   await assert.rejects(build(shippedProject(['claude', 'codex'], 'terra-sol-api')), /model set terra-sol-api:2: default: provider pi is not in the manifest's agents/);
 });
 
-test('doctor models line lists terra-sol-api', () => {
+test('doctor models line lists the sets, including terra-sol-api and work-claude', () => {
   const dir = path.join(TEST_TMP, 'doctor-set');
   writeJson(path.join(dir, 'harness.json'), { name: 'fixture', version: '1.0.0', archon: { provider: 'claude' } });
   writeJson(path.join(dir, '.harness/active.json'), { release: 'fixture-1.0.0' });
@@ -177,7 +196,69 @@ test('doctor models line lists terra-sol-api', () => {
   console.log = (...args) => lines.push(args.join(' '));
   try { printDoctor(report); } finally { console.log = log; }
   assert.match(lines.find((line) => line.startsWith('models:')) ?? '', /\bterra-sol-api\b/);
+  assert.match(lines.find((line) => line.startsWith('models:')) ?? '', /\bwork-claude\b/);
 });
+
+test('the work-claude set builds on the work Claude account and passes its ambient credentials through', async () => {
+  const built = await build(shippedProject(['claude'], 'work-claude'));
+  const rel = releaseOf(built.dir);
+  assert.equal(rel.archon.modelSource, 'set:work-claude');
+  assert.deepEqual(rel.archon.providers, ['claude']);
+  const pick = (model, effort = 'high') => ({ provider: 'claude', model, effort });
+  assert.deepEqual(rel.archon.models['harness-task'], { implement: pick('claude-sonnet-5-5'), review: pick('claude-opus-5-5'), fix: pick('claude-haiku-5-5') });
+  assert.deepEqual(rel.archon.models['harness-groom'].synthesize, pick('claude-haiku-5-5', 'medium'));
+  assert.deepEqual(rel.archon.models['harness-recheck'].review, pick('claude-opus-5-5'));
+  assert.deepEqual(rel.archon.models['harness-adjudicate'].propose, pick('claude-haiku-5-5'));
+  for (const nodes of Object.values(rel.archon.models)) for (const p of Object.values(nodes)) assert.equal('key' in p, false, 'the route key stays with the set, not the pick');
+
+  const release = { archon: rel.archon };
+  const missing = 'ANTHROPIC_API_KEY is not set; this release runs AI steps that need it. Set it in your environment, not in a file';
+  for (const value of [undefined, '', '   ']) {
+    const env = { PATH: '/bin', CLAUDE_CONFIG_DIR: '/work/claude', DEEPSEEK_API_KEY: 'deepseek-made-up', ...(value !== undefined && { ANTHROPIC_API_KEY: value }) };
+    assert.throws(() => runEnv(release, env), { message: missing }, JSON.stringify(value));
+    assert.throws(() => launchEnv(release, env, false), { message: missing }, JSON.stringify(value));
+  }
+  const ambient = { PATH: '/bin', ANTHROPIC_API_KEY: 'made-up', CLAUDE_CONFIG_DIR: '/work/claude', DEEPSEEK_API_KEY: 'deepseek-made-up', ANTHROPIC_BASE_URL: 'https://example.invalid' };
+  const before = structuredClone(ambient);
+  assert.equal(runEnv(release, ambient), ambient, 'the environment passes through unchanged');
+  assert.deepEqual(ambient, before, 'the input environment is not modified');
+  assert.equal(runEnv(release, ambient).ANTHROPIC_AUTH_TOKEN, undefined);
+  assert.equal(runEnv(release, ambient).ANTHROPIC_API_KEY, 'made-up');
+  assert.equal(runEnv(release, ambient).CLAUDE_CONFIG_DIR, '/work/claude');
+  // The same picks copied into workflow-models.yaml are an ordinary Claude mapping and ask for no ambient key.
+  const own = { archon: { ...rel.archon, modelSource: 'workflow-models.yaml' } };
+  const plain = { PATH: '/bin' };
+  assert.equal(runEnv(own, plain), plain);
+});
+
+test('no shipped set, guide or README holds a credential value', () => {
+  const files = [
+    ...fs.readdirSync(SETS_DIR).sort().map((f) => path.join(SETS_DIR, f)),
+    path.join(REPO, 'docs/guide/models.md'), path.join(REPO, 'docs/readme-reference.md'), path.join(REPO, 'README.md'),
+  ];
+  for (const f of files) {
+    const text = read(f);
+    assert.doesNotMatch(text, /\bsk-[A-Za-z0-9_-]{20,}/, f);
+    assert.doesNotMatch(text, /(?:ANTHROPIC_API_KEY|DEEPSEEK_API_KEY|OPENAI_API_KEY)\s*[:=]\s*\S/, f);
+  }
+  // The set names only the variables.
+  const work = read(path.join(SETS_DIR, 'work-claude.yaml'));
+  assert.match(work, /ANTHROPIC_API_KEY/);
+  assert.match(work, /CLAUDE_CONFIG_DIR/);
+});
+
+test('the work-claude set ships in the package and the guide names it, its tiering and its env prerequisite', () => {
+  assert.ok(readJson(path.join(REPO, 'package.json')).files.includes('model-sets'));
+  assert.ok(fs.existsSync(path.join(SETS_DIR, 'work-claude.yaml')));
+  const text = (f) => read(path.join(REPO, f)).replace(/\s+/g, ' ');
+  const guide = guideText().replace(/\s+/g, ' ');
+  for (const [f, t] of [['docs/guide.md', guide], ['docs/readme-reference.md', text('docs/readme-reference.md')], ['README.md', text('README.md')]]) {
+    for (const phrase of [/`work-claude`/, /ANTHROPIC_API_KEY/, /CLAUDE_CONFIG_DIR/, /modelSet/]) assert.match(t, phrase, `${f}: ${phrase}`);
+  }
+  for (const phrase of [/claude\/claude-sonnet-5-5/, /claude\/claude-opus-5-5` at high/, /claude\/claude-haiku-5-5/,
+    /Source the env file/, /stops before Archon starts/, /modelSet": "work-claude/]) assert.match(guide, phrase, `guide: ${phrase}`);
+});
+
 
 test('a modelSet maps every fixture AI node and records set:<name> as the source', async () => {
   const claude = await build(project({ modelSet: 'claude-only' }));
@@ -238,7 +319,7 @@ test('a set that cannot be applied is refused naming the set and its line', asyn
 });
 
 test('harness.json modelSet must name a shipped set or be null', () => {
-  assert.throws(() => loadManifest(project({ modelSet: 'gemini-only' })), { message: 'harness.json: modelSet gemini-only is not a model set; use one of claude-only, deepseek-only, mix, openai-only, sonnet-only, terra-haiku, terra-sol-api' });
+  assert.throws(() => loadManifest(project({ modelSet: 'gemini-only' })), { message: 'harness.json: modelSet gemini-only is not a model set; use one of claude-only, deepseek-only, mix, openai-only, sonnet-only, terra-haiku, terra-sol-api, work-claude' });
   for (const value of [1, ['mix'], { name: 'mix' }]) {
     assert.throws(() => loadManifest(project({ modelSet: value })), { message: 'harness.json: modelSet must be a set name or null' }, JSON.stringify(value));
   }

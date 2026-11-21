@@ -1,0 +1,8 @@
+{
+  "release": "hornbook-0.12.218",
+  "lockFingerprint": "4fde91892ac021140f351f9b5b185e2438ba7498c0188d13baac687bc628bf7b",
+  "provider": "claude",
+  "model": "claude-sonnet-5-5",
+  "effort": "max",
+  "modelSource": "set:work-claude"
+}

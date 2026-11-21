@@ -27,7 +27,7 @@ before(async () => {
     name: 'fixture', version: '1.0.0', agents: ['claude', 'codex'],
     archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: SKILLS },
     components: {
-      skills: skillsComponent(path.join(tmp, 'skills')),
+      skills: skillsComponent(path.join(project, 'skills')),
       policy: { kind: 'policy', source: { type: 'local', path: components('policy') } },
       workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'harness-task'] },
     },

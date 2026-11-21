@@ -21,19 +21,19 @@ process.env.HB_HOME = fs.mkdtempSync(path.join(TEST_TMP, 'home-'));
 // The test process has an isolated HOME (test/temp-root.mjs); the installed tools and Archon providers are in the person's own.
 const HOME = os.userInfo().homedir;
 const WORKFLOWS = ['harness-groom', 'harness-task', 'harness-adjudicate'];
-const SKILLS = skillsComponent(fs.mkdtempSync(path.join(TEST_TMP, 'wp-skills-')));
 const ARCHON = { provider: 'claude', model: 'opus', effort: 'high', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing'] };
 const local = (p) => ({ kind: 'plugin', source: { type: 'local', path: p } });
 
 // A project that builds the three real workflows with the real read-guard and core plugins and a second fixture plugin.
 function project({ list, extra = {}, models = false, workflows = components('workflows') } = {}) {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-wp-'));
+  if (typeof workflows === 'function') workflows = workflows(dir);
   writeJson(path.join(dir, 'harness.json'), {
     name: 'wp', version: '1.0.0', agents: ['claude', 'codex'],
     archon: { ...ARCHON, ...(list !== undefined && { workflowPlugins: list }) },
     components: {
       policy: { kind: 'policy', source: { type: 'local', path: components('policy') } },
-      skills: SKILLS,
+      skills: skillsComponent(path.join(dir, 'skills')),
       'read-guard': local(components('read-guard')),
       core: local(components('core')),
       extra: local(fixture('extra-plugin')),
@@ -126,15 +126,17 @@ test('a disabled plugin component is left out of every node and out of release.j
 });
 
 test('with the key absent or empty the build is byte-identical to one of sources without the plugins lines', async () => {
-  const stripped = fs.mkdtempSync(path.join(TEST_TMP, 'wp-src-'));
-  fs.cpSync(components('workflows'), stripped, { recursive: true });
-  for (const f of walk(stripped).filter((x) => x.endsWith('.yaml'))) {
-    const file = path.join(stripped, f);
-    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^[ \t]*#hb-claude plugins:.*\r?\n/gm, ''));
-  }
+  const base = await built('stripped', () => project({ workflows: (dir) => {
+    const stripped = path.join(dir, 'workflows');
+    fs.cpSync(components('workflows'), stripped, { recursive: true });
+    for (const f of walk(stripped).filter((x) => x.endsWith('.yaml'))) {
+      const file = path.join(stripped, f);
+      fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^[ \t]*#hb-claude plugins:.*\r?\n/gm, ''));
+    }
+    return stripped;
+  } }));
   const sources = fs.readFileSync(path.join(components('workflows'), 'harness-groom/harness-groom.yaml'), 'utf8');
   assert.ok(sources.includes('#hb-claude plugins: {{workflowPlugins}}'), 'the sources carry the lines');
-  const base = await built('stripped', () => project({ workflows: stripped }));
   for (const [key, list] of [['absent', undefined], ['empty', []]]) {
     const rel = await built(key, () => project({ list }));
     // The provenance line carries a digest that covers the lock fingerprint, which names the source folder, so it is masked.
@@ -158,7 +160,7 @@ const make = (own = {}, drop = {}) => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-wp-default-'));
   writeJson(path.join(dir, 'harness.json'), {
     name: 'wp-default', version: '1.0.0', extends: 'hb:default', ...own,
-    components: { archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, workflows: { shared: {} }, 'fixture-skills': SKILLS, ...drop },
+    components: { archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, workflows: { shared: {} }, 'fixture-skills': skillsComponent(path.join(dir, 'skills')), ...drop },
   });
   return dir;
 };

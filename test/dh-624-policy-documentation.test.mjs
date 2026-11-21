@@ -22,7 +22,7 @@ test('documentation duty remains project-neutral in the release', async () => {
     name: 'fixture', version: '1.0.0', agents: ['claude', 'codex'],
     archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: ['hb-testing', 'hb-engineering', 'ponytail'] },
     components: {
-      skills: skillsComponent(path.join(tmp, 'skills')),
+      skills: skillsComponent(path.join(project, 'skills')),
       core: component('core', 'plugin'), policy: component('policy', 'policy'),
       workflows: { ...component('workflows', 'workflows'), include: ['.shared', 'harness-task', 'harness-groom'] },
     },

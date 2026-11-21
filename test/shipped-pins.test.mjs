@@ -119,7 +119,7 @@ const tool = (url, constraint) => ({ kind: 'tool', source: { type: 'github-relea
 function project(name, components, extra = {}) {
   const dir = path.join(tmp, 'projects', name);
   fs.mkdirSync(dir, { recursive: true });
-  writeJson(path.join(dir, 'harness.json'), { name: 'fixture', version: '1.0.0', components, ...extra });
+  writeJson(path.join(dir, 'harness.json'), { name: 'fixture', version: '1.0.0', components: typeof components === 'function' ? components(dir) : components, ...extra });
   return dir;
 }
 
@@ -517,9 +517,12 @@ test('the guide, the README and AGENTS.md describe exact pins, the upgrade order
 test('locked upgrade reuses a cached pin and refuses missing or changed pins and component arguments', async () => {
   const { upgrade } = await import('../src/upgrade.mjs');
   const upstream = fork('locked');
-  const policy = path.join(tmp, 'locked-policy');
-  fs.cpSync(path.join(repoRoot, 'components/policy'), policy, { recursive: true });
-  const dir = project('locked', { up: gitUp(upstream, { constraint: '1.0.0' }), archon: { ...tool(upstream, '1.0.0'), bin: { 'linux-x64': 'archon' } }, policy: { kind: 'policy', source: { type: 'local', path: policy } } });
+  const dir = project('locked', (dir) => {
+    const policy = path.join(dir, 'policy');
+    fs.cpSync(path.join(repoRoot, 'components/policy'), policy, { recursive: true });
+    return { up: gitUp(upstream, { constraint: '1.0.0' }), archon: { ...tool(upstream, '1.0.0'), bin: { 'linux-x64': 'archon' } }, policy: { kind: 'policy', source: { type: 'local', path: policy } } };
+  });
+  const policy = path.join(dir, 'policy');
   releaseSums('a'.repeat(64));
   await lockProject(dir);
   // The cached Archon answers an empty run list, as an activation beside an installed Archon asks it (DH-663).

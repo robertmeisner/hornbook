@@ -151,7 +151,7 @@ test('fresh adoption and upgrade install the router and reachable references on 
   try {
     const source = path.join(scratch, 'source'), project = path.join(scratch, 'project'), fresh = path.join(scratch, 'fresh');
     mkdirSync(source); mkdirSync(project); mkdirSync(fresh);
-    const legacyDelivery = path.join(scratch, 'legacy-delivery');
+    const legacyDelivery = path.join(project, 'legacy-delivery');
     cpSync(path.join(repo, 'components/delivery'), legacyDelivery, { recursive: true });
     const legacySkill = path.join(legacyDelivery, 'skills/hb-delivery');
     writeFileSync(path.join(legacySkill, 'SKILL.md'), '---\nname: hb-delivery\ndescription: Previous delivery layout\n---\n# Previous delivery entry\n');

@@ -21,7 +21,7 @@ process.env.HB_HOME = path.join(TEST_TMP, 'home');
 // One committed project with the backlog component, which installs .harness/bin/lib; its source is a copy this file adds a
 // file to, so the second release is the one that "adds a file". The tests below run in order on this one project.
 const dir = path.join(TEST_TMP, 'dh829');
-const source = path.join(TEST_TMP, 'dh829-backlog');
+const source = path.join(dir, 'backlog-source');
 fs.mkdirSync(dir, { recursive: true });
 fs.cpSync(path.join(root, 'components/backlog'), source, { recursive: true });
 git(dir, 'init', '-q', '-b', 'main');

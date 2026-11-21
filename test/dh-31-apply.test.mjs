@@ -420,7 +420,8 @@ test('apply adopts an existing ledger and honors explicit home skill reuse', asy
   git(dir, 'remote', 'add', 'origin', remote);
   const manifest = readJson(path.join(project, 'harness.json'));
   manifest.name = 'another-name';
-  manifest.components.skills.source.path = path.join(project, 'skills');
+  fs.cpSync(path.join(project, 'skills'), path.join(dir, 'skills'), { recursive: true });
+  manifest.components.skills.source.path = 'skills';
   manifest.components.skills.reuse = 'user-if-identical';
   writeJson(path.join(dir, 'harness.json'), manifest);
   fs.copyFileSync(path.join(project, 'workflow-models.yaml'), path.join(dir, 'workflow-models.yaml'));

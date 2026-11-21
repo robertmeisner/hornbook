@@ -20,12 +20,13 @@ const PINNED = {
 };
 const pinnedText = (name) => fs.readFileSync(path.join(REPO, PINNED[name]), 'utf8');
 
-// A project whose workflows are the given folder. The skills ship from local folders holding the pinned copies; the ponytail
-// plugin holds its pinned SKILL.md, so every build reads the same text.
+// A project whose workflows are the given folder, or a function making one inside the project. The skills ship from local
+// folders holding the pinned copies; the ponytail plugin holds its pinned SKILL.md, so every build reads the same text.
 function project(workflows, models = 'default: codex/gpt-6.1-terra\n') {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'skill-text-'));
-  const src = fs.mkdtempSync(path.join(TEST_TMP, 'skill-src-'));
-  const ponytail = fs.mkdtempSync(path.join(TEST_TMP, 'skill-plugin-'));
+  const flows = typeof workflows === 'function' ? workflows(dir) : workflows;
+  const src = path.join(dir, 'skill-src');
+  const ponytail = path.join(dir, 'skill-plugin');
   writeJson(path.join(ponytail, '.claude-plugin/plugin.json'), { name: 'ponytail', version: '0.0.1' });
   writeFile(path.join(ponytail, 'skills/ponytail/SKILL.md'), pinnedText('ponytail'));
   for (const n of SKILLS.filter((x) => x !== 'hb-testing' && x !== 'ponytail')) writeFile(path.join(src, `${n}/SKILL.md`), pinnedText(n));
@@ -39,7 +40,7 @@ function project(workflows, models = 'default: codex/gpt-6.1-terra\n') {
       backlog: { kind: 'backlog', source: local(components('backlog')) },
       delivery: { kind: 'plugin', source: local(components('delivery')), codexSkills: ['hb-testing', 'hb-engineering'] },
       ponytail: { kind: 'plugin', source: local(ponytail), codexSkills: ['ponytail'] },
-      workflows: { kind: 'workflows', source: local(workflows), include: ['.shared', 'harness-adjudicate', 'harness-groom', 'harness-recheck', 'harness-selftest', 'harness-task'] },
+      workflows: { kind: 'workflows', source: local(flows), include: ['.shared', 'harness-adjudicate', 'harness-groom', 'harness-recheck', 'harness-selftest', 'harness-task'] },
     },
   });
   writeFile(path.join(dir, 'workflow-models.yaml'), models);
@@ -249,12 +250,14 @@ test('AC 4: the token inlines the body without front matter, indented to its lin
 });
 
 test('AC 4: a build with a token outside archon.workflowSkills in implement is rejected, naming implement', async () => {
-  const bad = path.join(TEST_TMP, 'skill-workflows-bad');
-  fs.cpSync(components('workflows'), bad, { recursive: true });
-  const file = path.join(bad, 'harness-task/harness-task.yaml');
-  const text = fs.readFileSync(file, 'utf8');
-  fs.writeFileSync(file, text.replace('{{skill-rules:ponytail}}', '{{skill-rules:not-listed}}'));
-  await assert.rejects(buildRelease(project(bad), { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'skill-out-')) }), /harness-task\.yaml: implement: skill not-listed is not in archon\.workflowSkills/);
+  await assert.rejects(buildRelease(project((dir) => {
+    const bad = path.join(dir, 'workflows');
+    fs.cpSync(components('workflows'), bad, { recursive: true });
+    const file = path.join(bad, 'harness-task/harness-task.yaml');
+    const text = fs.readFileSync(file, 'utf8');
+    fs.writeFileSync(file, text.replace('{{skill-rules:ponytail}}', '{{skill-rules:not-listed}}'));
+    return bad;
+  }), { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'skill-out-')) }), /harness-task\.yaml: implement: skill not-listed is not in archon\.workflowSkills/);
 });
 
 test('AC 12: the hb-archon skill lists the rules token', () => {

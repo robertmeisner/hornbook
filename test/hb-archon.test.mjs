@@ -21,11 +21,11 @@ const ARCHON_ENTRY = { surfaces: ['claude', 'codex'], component: 'authoring', re
 let off;
 let on;
 test.before(async () => {
-  // The skills the removed ponytail component would ship, as local stand-ins, for the rules the workflow inlines.
-  const standIns = skillsComponent(fs.mkdtempSync(path.join(TEST_TMP, 'hb-archon-skills-')), ['ponytail']);
   const build = async (extra) => {
     const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-archon-'));
     assert.ok(path.relative(repoRoot, dir).startsWith('..'), `${dir} is outside the repository`);
+    // The skills the removed ponytail component would ship, as local stand-ins, for the rules the workflow inlines.
+    const standIns = skillsComponent(path.join(dir, 'skill-stand-ins'), ['ponytail']);
     writeJson(path.join(dir, 'harness.json'), {
       name: 'fixture', version: '1.0.0', extends: 'hb:default',
       components: { archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, workflows: { shared: {} }, 'skill-stand-ins': standIns, ...extra },

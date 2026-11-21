@@ -25,19 +25,19 @@ const FURTHER_RULES = ['Unsafe commands', 'Yielded commands', 'Orchestration', '
 const REAL_POLICY = path.join(ROOT, 'components/policy');
 
 let count = 0;
-const policyDir = (text) => {
-  const dir = path.join(tmp, `policy${count++}`);
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'policy.md'), text);
-  return dir;
-};
 const component = (dir, kind) => ({ kind, source: { type: 'local', path: dir } });
-const projectOf = ({ policy = REAL_POLICY, append, agents = ['claude'] } = {}) => {
+// A local component must stay inside the project that declares it, so a fixture policy is written there.
+const projectOf = ({ policyText, append, agents = ['claude'] } = {}) => {
   const project = path.join(tmp, `project${count++}`);
+  const policy = path.join(project, 'policy');
+  if (policyText !== undefined) {
+    fs.mkdirSync(policy, { recursive: true });
+    fs.writeFileSync(path.join(policy, 'policy.md'), policyText);
+  }
   writeJson(path.join(project, 'harness.json'), {
     name: 'fixture', version: '1.0.0', agents,
     ...(append && { policy: { append } }),
-    components: { core: component(path.join(ROOT, 'components/core'), 'plugin'), policy: component(policy, 'policy') },
+    components: { core: component(path.join(ROOT, 'components/core'), 'plugin'), policy: component(policyText === undefined ? REAL_POLICY : policy, 'policy') },
   });
   return project;
 };
@@ -64,7 +64,7 @@ test('criterion 1: the core is the policy above the heading, the appended lines 
 
 test('criterion 1: a policy with no Further rules line gives its whole text in place of the part above it', async () => {
   const text = '# Whole policy\n\n- One: first.\n- Two: second.\n';
-  const release = await build({ policy: policyDir(text), append: [A, B] });
+  const release = await build({ policyText: text, append: [A, B] });
   assert.equal(coreOf(release), `${text}\n${A}\n\n${B}\n\n${CLOSING}\n`);
 });
 
@@ -152,7 +152,7 @@ test('the hook falls back to policy-core.md only, with no fallback to the whole 
 });
 
 // The fixture's core in bytes with no appended line; a line of n bytes adds n + 2 (newline before and after it).
-const sizeOfBase = async () => Buffer.byteLength(coreOf(await build({ policy: policyDir(FIXTURE) })));
+const sizeOfBase = async () => Buffer.byteLength(coreOf(await build({ policyText: FIXTURE })));
 
 test('criterion 1: the shipped core and 13 appended lines of 7,201 bytes (11,667 in all) build a release', async () => {
   const append = appendedLines();
@@ -208,13 +208,13 @@ test('criterion 3: when the core and every appended line fit, the hook prints th
 });
 
 test('criterion 2: a build at exactly 8,500 bytes delivers every line; one byte more drops that line whole and names the file', async () => {
-  const policy = policyDir(FIXTURE);
+  const policyText = FIXTURE;
   const base = await sizeOfBase();
-  const exact = await build({ policy, append: ['a'.repeat(BUDGET - base - 2)] });
+  const exact = await build({ policyText, append: ['a'.repeat(BUDGET - base - 2)] });
   assert.equal(Buffer.byteLength(coreOf(exact)), BUDGET);
   assert.deepEqual(planOf(exact), { text: coreOf(exact), omitted: 0 }, 'the exact fit needs no pointing line');
 
-  const over = await build({ policy, append: ['a'.repeat(BUDGET - base - 1)] });
+  const over = await build({ policyText, append: ['a'.repeat(BUDGET - base - 1)] });
   assert.equal(Buffer.byteLength(coreOf(over)), BUDGET + 1, 'policy-core.md keeps the whole text');
   const plan = planOf(over);
   assert.equal(plan.omitted, 1);
@@ -224,11 +224,11 @@ test('criterion 2: a build at exactly 8,500 bytes delivers every line; one byte 
 });
 
 test('criterion 2: the size is counted in bytes, so a multibyte line over the budget is dropped whole', async () => {
-  const policy = policyDir(FIXTURE);
+  const policyText = FIXTURE;
   const base = await sizeOfBase();
   const line = 'é'.repeat(BUDGET - base - 2);
   assert.ok(base + line.length + 2 <= BUDGET, 'the character count alone is within the budget');
-  const release = await build({ policy, append: [line] });
+  const release = await build({ policyText, append: [line] });
   const plan = planOf(release);
   assert.equal(plan.omitted, 1);
   assert.ok(!plan.text.includes('é'), 'no delivered line is cut');
@@ -262,7 +262,7 @@ test('criterion 4: hb doctor warns with the count the hook leaves out and both r
 test('a policy with no heading builds with one warning, a recovery rebuild and a Codex-only build never refuse', async (t) => {
   const warn = t.mock.method(console, 'error', () => {});
   const long = ['a'.repeat(BUDGET)];
-  const old = await build({ policy: policyDir('# Old policy\n\n- One: first.\n'), append: long });
+  const old = await build({ policyText: '# Old policy\n\n- One: first.\n', append: long });
   assert.ok(coreOf(old).includes(long[0]), 'the whole policy is the core');
   assert.equal(warn.mock.callCount(), 1);
   assert.match(warn.mock.calls[0].arguments[0], /no "## Further rules" line.*8,500.*Update the base pin/);

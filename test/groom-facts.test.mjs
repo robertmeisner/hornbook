@@ -101,7 +101,7 @@ test('without task.json the command fails and writes nothing', () => {
 
 test('the built groom runs groom-facts after load-task, and the draft and both grills read facts.json as data', async () => {
   const dir = fs.mkdtempSync(path.join(root, 'build-'));
-  const skills = fs.mkdtempSync(path.join(root, 'skills-'));
+  const skills = path.join(dir, 'skills');
   writeJson(path.join(dir, 'harness.json'), {
     name: 'fixture', version: '1.0.0', agents: ['claude', 'codex'],
     archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing'] },

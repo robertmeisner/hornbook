@@ -17,9 +17,9 @@ const SELFTEST = '.archon/workflows/harness/harness-selftest/harness-selftest.ya
 // it ships and once with authoring enabled, which adds the own-folder skill .claude/skills/hb-archon beside the plugins.
 const installed = {};
 test.before(async () => {
-  const standIns = skillsComponent(fs.mkdtempSync(path.join(TEST_TMP, 'gate-digest-skills-')), ['ponytail']);
   for (const [name, extra] of [['default', {}], ['authoring', { authoring: { enabled: true } }]]) {
     const dir = fs.mkdtempSync(path.join(TEST_TMP, `gate-digest-${name}-`));
+    const standIns = skillsComponent(path.join(dir, 'skill-stand-ins'), ['ponytail']);
     writeJson(path.join(dir, 'harness.json'), {
       name: 'fixture', version: '1.0.0', extends: 'hb:default',
       components: { archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, workflows: { shared: {} }, 'skill-stand-ins': standIns, ...extra },

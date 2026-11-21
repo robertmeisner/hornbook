@@ -16,6 +16,7 @@ const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
 
+// A local component must sit inside the project that declares it, so a function extra may make one there.
 function builder(extra = {}, version = '1.0.0') {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-bb-'));
   writeJson(path.join(dir, 'harness.json'), {
@@ -26,7 +27,7 @@ function builder(extra = {}, version = '1.0.0') {
       core: { kind: 'plugin', source: { type: 'local', path: components('core') } },
       policy: { kind: 'policy', source: { type: 'local', path: components('policy') } },
       backlog: { kind: 'backlog', source: { type: 'local', path: components('backlog') } },
-      ...extra,
+      ...(typeof extra === 'function' ? extra(dir) : extra),
     },
   });
   return dir;
@@ -49,9 +50,11 @@ function gitProject() {
 const snapshot = (dir) => Object.fromEntries(walk(dir, new Set(['.git'])).map((f) => [f, hashFile(path.join(dir, f))]));
 
 test('the backlog component installs as owned .hornbook/bin and rules, and records its script hash', async () => {
-  const rulesDir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-rules-'));
-  writeFile(path.join(rulesDir, 'label.mjs'), "export default { id: 'needs-label', check: () => [] };\n");
-  const b = builder({ 'my-rules': { kind: 'backlog-rules', source: { type: 'local', path: rulesDir } } });
+  const b = builder((dir) => {
+    const rulesDir = path.join(dir, 'rules');
+    writeFile(path.join(rulesDir, 'label.mjs'), "export default { id: 'needs-label', check: () => [] };\n");
+    return { 'my-rules': { kind: 'backlog-rules', source: { type: 'local', path: rulesDir } } };
+  });
   const built = await buildRelease(b, { outDir: path.join(b, 'out') });
   const release = JSON.parse(fs.readFileSync(path.join(built.dir, 'release.json'), 'utf8'));
   assert.ok(JSON.parse(fs.readFileSync(path.join(built.dir, 'model-guidance.json'), 'utf8')).entries.length);
@@ -72,9 +75,11 @@ test('the backlog component installs as owned .hornbook/bin and rules, and recor
 });
 
 test('builds refuse duplicate grooming rule ids and a second component writing the same workflow', async () => {
-  const rulesDir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-rules-'));
-  writeFile(path.join(rulesDir, 'stale.mjs'), "export default { id: 'stale', check: () => [] };\n");
-  await assert.rejects(buildRelease(builder({ r: { kind: 'backlog-rules', source: { type: 'local', path: rulesDir } } }), { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) }), /grooming rule stale/);
+  await assert.rejects(buildRelease(builder((dir) => {
+    const rulesDir = path.join(dir, 'rules');
+    writeFile(path.join(rulesDir, 'stale.mjs'), "export default { id: 'stale', check: () => [] };\n");
+    return { r: { kind: 'backlog-rules', source: { type: 'local', path: rulesDir } } };
+  }), { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) }), /grooming rule stale/);
   const wf = { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'harness-selftest'] };
   await assert.rejects(buildRelease(builder({ workflows: wf, again: wf }), { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) }), /already provided by another workflows component/);
   await assert.rejects(buildRelease(builder({ workflows: wf, again: wf }), { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) }), /again: \.shared[\\/][^:]+ is already provided by another workflows component; choose another path for the new component/);
@@ -92,7 +97,7 @@ test('a built release ships harness-adjudicate with its gates', async () => {
 });
 
 test('built harness-groom and harness-task pass each gate call its round number, and the drafter is told not to run the scripts', async () => {
-  const b = builder({ skills: skillsComponent(fs.mkdtempSync(path.join(TEST_TMP, 'skills-'))), workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'harness-groom', 'harness-task'] } });
+  const b = builder((dir) => ({ skills: skillsComponent(path.join(dir, 'skills')), workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'harness-groom', 'harness-task'] } }));
   const m = JSON.parse(fs.readFileSync(path.join(b, 'harness.json'), 'utf8'));
   m.archon.workflowSkills = ['hb-engineering', 'ponytail', 'hb-testing'];
   m.testBudget = { fileSeconds: 60 };
@@ -181,9 +186,11 @@ test('built harness-groom and harness-task pass each gate call its round number,
 });
 
 test('a build fails on {{round}} outside an hb_rounds block', async () => {
-  const bad = fs.mkdtempSync(path.join(TEST_TMP, 'hb-bad-'));
-  writeFile(path.join(bad, 'bad/bad.yaml'), 'name: bad\nnodes:\n  - id: only # hb:gate\n    bash: echo {{round}}\n');
-  const b = builder({ workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'harness-selftest'] }, bad: { kind: 'workflows', source: { type: 'local', path: bad } } });
+  const b = builder((dir) => {
+    const bad = path.join(dir, 'bad');
+    writeFile(path.join(bad, 'bad/bad.yaml'), 'name: bad\nnodes:\n  - id: only # hb:gate\n    bash: echo {{round}}\n');
+    return { workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'harness-selftest'] }, bad: { kind: 'workflows', source: { type: 'local', path: bad } } };
+  });
   await assert.rejects(buildRelease(b, { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) }), /unknown token \{\{round\}\}/);
 });
 
@@ -403,9 +410,11 @@ test('session rules: each broken case fails the build, naming the workflow and t
   assert.throws(() => rules('          context: { resume: author }\n', '  - id: author\n    depends_on: [start]\n    context: fresh\n    prompt: a\n'), /^Error: w\.yaml: review-r1: a read-only node must be fresh or resume its own previous round$/);
   assert.throws(() => rules('          context: maybe\n'), /^Error: w\.yaml: review-r1: context must be fresh or \{ resume: <node> \}$/);
   // The build applies the rules to every workflow it renders.
-  const bad = fs.mkdtempSync(path.join(TEST_TMP, 'hb-bad-'));
-  writeFile(path.join(bad, 'w/w.yaml'), sessionLoop(''));
-  const b = builder({ workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'harness-selftest'] }, bad: { kind: 'workflows', source: { type: 'local', path: bad } } });
+  const b = builder((dir) => {
+    const bad = path.join(dir, 'bad');
+    writeFile(path.join(bad, 'w/w.yaml'), sessionLoop(''));
+    return { workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'harness-selftest'] }, bad: { kind: 'workflows', source: { type: 'local', path: bad } } };
+  });
   await assert.rejects(buildRelease(b, { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) }), /w[\\/]w\.yaml: review-r1: a prompt node must declare context/);
 });
 
@@ -498,7 +507,7 @@ test('hb upgrade: up to date, a failed validation activates nothing, a passing o
   assert.equal(readActive(p).release, first.release);
   assert.equal((await upgrade(p, { validate: () => { throw new Error('must not validate'); } })).upToDate, true);
   // A changed local component makes a candidate; failing validation leaves the active release alone.
-  const extra = fs.mkdtempSync(path.join(TEST_TMP, 'hb-up-'));
+  const extra = path.join(p, 'extra-src');
   writeFile(path.join(extra, 'x/SKILL.md'), '---\nname: x\ndescription: x\n---\nx\n');
   const m = JSON.parse(fs.readFileSync(path.join(p, 'harness.json'), 'utf8'));
   m.components.extra = { kind: 'skills', source: { type: 'local', path: extra } };
@@ -589,7 +598,7 @@ test('upgrade refuses candidate readers that lose tasks, cannot parse, change st
     const first = await upgrade(p, { validate: () => ({ ok: true, results: [] }) });
     task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
     task(p, ['new', 'A task'], { as: 'claude:coord' });
-    const dir = fs.mkdtempSync(path.join(TEST_TMP, `reader-${variant}-`));
+    const dir = path.join(p, `reader-${variant}`);
     fs.cpSync(components('backlog'), dir, { recursive: true });
     const state = path.join(dir, 'lib/state.mjs');
     fs.writeFileSync(state, modify(fs.readFileSync(state, 'utf8')));

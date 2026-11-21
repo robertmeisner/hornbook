@@ -36,8 +36,9 @@ function project() {
 
 // A copy of the backlog component whose ledger.mjs appends the commit of every readLedger call to `log`; `edit` changes
 // lib/state.mjs or lib/ledger.mjs further. Returns the folder.
-function reader(log, { ledger = (s) => s, state = (s) => s } = {}) {
-  const dir = fs.mkdtempSync(path.join(tmp(), 'reader-'));
+// base is the project that declares the reader, which must hold it: a local component stays inside its manifest's layer.
+function reader(log, { ledger = (s) => s, state = (s) => s } = {}, base = tmp()) {
+  const dir = fs.mkdtempSync(path.join(base, 'reader-'));
   fs.cpSync(components('backlog'), dir, { recursive: true });
   const edit = (file, change) => fs.writeFileSync(path.join(dir, file), change(fs.readFileSync(path.join(dir, file), 'utf8')));
   edit('lib/ledger.mjs', (s) => `${ledger(s).replace('export function readLedger(', 'function readLedgerOnce(')}\nexport function readLedger(repo, commit, cache) { fs.appendFileSync(${JSON.stringify(log)}, \`\${commit}\\n\`); return readLedgerOnce(repo, commit, cache); }\n`);
@@ -54,7 +55,7 @@ const calls = (log) => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split(
 test('a reader with a point reader gets it and builds no past snapshot; an older reader gets the snapshot lookup; a pair that differs is refused', async () => {
   const p = project();
   const [activeLog, candidateLog] = [path.join(tmp(), 'active.log'), path.join(tmp(), 'candidate.log')];
-  use(p, reader(activeLog));
+  use(p, reader(activeLog, {}, p));
   const first = await upgrade(p, { validate });
   assert.equal(first.activated, true);
   // A ledger in which the appointee's adjudication needs the owner at an old commit.
@@ -72,7 +73,7 @@ test('a reader with a point reader gets it and builds no past snapshot; an older
   const stage = task(p, ['status', 'DH-1', '--json']).stage;
   fs.rmSync(activeLog, { force: true });
   // Candidate: no point reader, so it is given the snapshot lookup; the pair agrees.
-  const old = reader(candidateLog, { ledger: (s) => s.replace('export function pointReader(', 'function pointReader(') });
+  const old = reader(candidateLog, { ledger: (s) => s.replace('export function pointReader(', 'function pointReader(') }, p);
   use(p, old);
   assert.equal((await upgrade(p, { validate })).activated, true);
   assert.deepEqual(calls(activeLog), [], 'the active reader has a point reader and builds no snapshot');
@@ -80,7 +81,7 @@ test('a reader with a point reader gets it and builds no past snapshot; an older
   assert.equal(task(p, ['status', 'DH-1', '--json']).stage, stage);
   // The same pair with a candidate that derives another stage for DH-1 is refused.
   const differs = reader(candidateLog, { ledger: (s) => s.replace('export function pointReader(', 'function pointReader('),
-    state: (s) => s.replace('export function deriveTask(', 'function originalDeriveTask(') + "\nexport function deriveTask(...args) { return { ...originalDeriveTask(...args), stage: 'DONE' }; }\n" });
+    state: (s) => s.replace('export function deriveTask(', 'function originalDeriveTask(') + "\nexport function deriveTask(...args) { return { ...originalDeriveTask(...args), stage: 'DONE' }; }\n" }, p);
   use(p, differs);
   await assert.rejects(upgrade(p, { validate }), /backlog task DH-1: active stage \w+, candidate stage DONE/);
 });

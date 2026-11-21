@@ -23,7 +23,7 @@ function manifest(jev) {
     components: {
       policy: { kind: 'policy', source: { type: 'local', path: local('policy') } },
       workflows: { kind: 'workflows', source: { type: 'local', path: local('workflows') } },
-      skills: skillsComponent(fs.mkdtempSync(path.join(TEST_TMP, 'jev-build-skills-'))),
+      skills: skillsComponent(path.join(dir, 'skills')),
     },
   });
   return dir;

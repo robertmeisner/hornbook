@@ -1,10 +1,69 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { builderRoot } from './identity.mjs';
 import { exists, git, run, sha256, storeDir, treeHash, walk } from './util.mjs';
 
 export const repoUrl = (s) => s.url ?? `https://github.com/${s.repo}`;
 export const EXACT = /^\d+\.\d+\.\d+$/;
 export const COMMIT = /^[0-9a-f]{40}$/;
+
+const ALLOWED_URL = /^(?:https:\/\/|ssh:\/\/|file:\/\/)/;
+const SCP_URL = /^[^@/:\s]+@[^/:\s]+:\S+$/;
+const ABSOLUTE_PATH = /^(?:[A-Za-z]:[\\/]|[\\/])/;
+const within = (child, parent) => {
+  const rel = path.relative(parent, child);
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+};
+
+// A manifest component's download address is semi-trusted, so only the forms the guide documents pass: an https,
+// ssh or file URL, the user@host:path shape, or a scheme-less absolute local path. Git transports that start a
+// command (ext:: and friends) and a leading dash (read as a git option) are refused before any git command runs.
+export function checkSourceUrl(id, source) {
+  const url = source.url;
+  if (url === undefined) return;
+  const fail = (why) => {
+    throw new Error(`${id}: source.url ${why}; use https://, ssh://, user@host:path, file:// or an absolute local path`);
+  };
+  if (typeof url !== 'string') fail('is not text');
+  if (url.includes('::')) fail('uses a "::" git transport, which can run an arbitrary command');
+  if (url.startsWith('-')) fail('starts with a dash, which git reads as an option');
+  if (!ALLOWED_URL.test(url) && !SCP_URL.test(url) && !ABSOLUTE_PATH.test(url)) fail('is not an allowed download address');
+}
+
+// A remote component is read from inside its fetched snapshot, where nothing legitimate escapes. An absolute path
+// or a dot-dot segment could point at another folder, so both are refused, like the git reference's own subpath.
+function remotePath(id, source) {
+  const sub = source.path ?? '';
+  if (typeof sub !== 'string' || ABSOLUTE_PATH.test(sub) || sub.split(/[\\/]/).includes('..')) {
+    throw new Error(`${id ? `${id}: ` : ''}source.path must stay inside the fetched snapshot: it is absolute or holds a ".." segment`);
+  }
+  return sub;
+}
+
+// The layer that declares a local component: its manifest's project or extended folder, this builder's checkout for a
+// profile under it, or a git base's snapshot root. baseDir is the manifest's folder, so the first two are known from it
+// and the snapshot root is the cache entry the fetched manifest was read from.
+function layerRoot(baseDir) {
+  if (within(baseDir, builderRoot)) return builderRoot;
+  // A profile sits in the tree that holds its profiles folder, which is the builder root this profile's
+  // ../../components/<name> lands in; a copied checkout keeps the same shape.
+  if (path.basename(path.dirname(baseDir)) === 'profiles') return path.dirname(path.dirname(baseDir));
+  const cache = path.join(storeDir(), 'cache', 'git');
+  const fromCache = path.relative(cache, baseDir);
+  if (fromCache && !fromCache.startsWith('..') && !path.isAbsolute(fromCache)) return path.join(cache, fromCache.split(path.sep)[0]);
+  return baseDir;
+}
+
+// A local component is read from the tree of the layer that declares it, or from this builder's checkout, which the
+// shipped profile's ../../components/<name> and the documented git-base profile form both land in. Dot-dot segments
+// that stay inside are legitimate; a path resolving outside both is refused before it is read.
+function localPath(source, id) {
+  const base = path.resolve(source.baseDir);
+  const root = path.resolve(base, source.path);
+  if (within(root, layerRoot(base)) || within(root, builderRoot)) return root;
+  throw new Error(`${id ? `${id}: ` : ''}source.path resolves outside the manifest layer's root and this builder's checkout`);
+}
+
 // An exact pin names one release (x.y.z) or one full commit; anything else is a range or no pin.
 function exactPin(source) {
   if (source.commit !== undefined) return { commit: source.commit };
@@ -49,6 +108,9 @@ export const snapshotComplete = (commit) => exists(path.join(snapshotDir(commit)
 
 // Line endings stay as committed so shell hooks keep working.
 export function snapshotGit(source, commit) {
+  // The commit names the snapshot folder and the recursive remove below, so a value that is not 40 lowercase hex
+  // characters never reaches either, whichever caller supplied it.
+  if (!COMMIT.test(commit ?? '')) throw new Error('the snapshot commit is not 40 lowercase hex characters; refusing to write or remove a snapshot folder from it');
   const dir = snapshotDir(commit);
   if (snapshotComplete(commit)) return dir;
   fs.rmSync(dir, { recursive: true, force: true });
@@ -81,8 +143,8 @@ function detectLicense(snapshot) {
   return 'UNKNOWN';
 }
 
-function resolveLocal(c) {
-  const root = path.resolve(c.source.baseDir, c.source.path);
+function resolveLocal(id, c) {
+  const root = localPath(c.source, id);
   if (!exists(root)) throw new Error(`local component not found: ${root}`);
   const files = selectFiles(root, c.include);
   return {
@@ -165,16 +227,25 @@ async function resolveTool(id, c, pinned, locked) {
 export const sourceKey = (s) => Object.fromEntries(['type', 'repo', 'url', 'path', 'constraint', 'commit'].filter((k) => s[k] !== undefined).map((k) => [k, s[k]]));
 
 export async function resolveComponent(id, c, pinned, refresh = false) {
+  checkSourceUrl(id, c.source);
   const source = sourceKey(c.source);
   const keep = !refresh && pinned && JSON.stringify(pinned.source) === JSON.stringify(source) ? pinned : undefined;
   const exact = exactPin(c.source);
   const locked = pinned && exact && sameRepo(pinned.source, source) && (exact.version ? pinned.version === exact.version : pinned.commit === exact.commit) ? pinned : undefined;
   if (c.kind === 'tool') return { kind: c.kind, ...(await resolveTool(id, c, keep, locked)) };
-  if (c.source.type === 'local') return { kind: c.kind, ...resolveLocal(c) };
+  if (c.source.type === 'local') return { kind: c.kind, ...resolveLocal(id, c) };
+  // The remote path is checked before the first git command, like the download address.
+  const sub = remotePath(id, c.source);
   const pin = keep ?? pinRemote(id, c.source);
   if (locked && pin.commit !== locked.commit) throw new Error(moved(id, locked, pin));
+  // Both the on-disk lock's commit and a manifest-pinned commit are checked here, on every build path, so neither
+  // reaches the snapshot folder or its recursive remove.
+  if (!COMMIT.test(pin.commit ?? '')) {
+    const field = keep ? 'the lock commit' : c.source.commit !== undefined ? 'source.commit' : 'the resolved commit';
+    throw new Error(`${id}: ${field} is not 40 lowercase hex characters; refusing to write a snapshot from it${keep ? ' (run hb update to rewrite the lock)' : ''}`);
+  }
   const snapshot = snapshotGit(c.source, pin.commit);
-  const root = c.source.path ? path.join(snapshot, c.source.path) : snapshot;
+  const root = path.join(snapshot, sub);
   const files = selectFiles(root, c.include);
   if (!files.length) throw new Error(`${id}: nothing selected from ${pin.commit}`);
   const hash = treeHash(root, files);
@@ -196,9 +267,12 @@ export async function resolveComponent(id, c, pinned, refresh = false) {
 
 // Absolute directory and file list of a resolved component's content.
 export function componentContent(c, entry) {
-  const root = c.source.type === 'local'
-    ? path.resolve(c.source.baseDir, c.source.path)
-    : path.join(snapshotGit(c.source, entry.commit), c.source.path ?? '');
+  if (c.source.type === 'local') {
+    const root = localPath(c.source);
+    return { root, files: selectFiles(root, c.include) };
+  }
+  const sub = remotePath(undefined, c.source);
+  const root = path.join(snapshotGit(c.source, entry.commit), sub);
   return { root, files: selectFiles(root, c.include) };
 }
 

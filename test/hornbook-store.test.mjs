@@ -109,7 +109,10 @@ test('heavy-check slots use the selected store and leave the other intact', () =
     fs.mkdirSync(old, { recursive: true });
     fs.writeFileSync(path.join(old, 'keep'), 'old');
     if (both) fs.mkdirSync(path.join(home, '.hornbook'));
-    const holder = acquireHeavyCheckSync({ project, run: 'r', env: { HB_HOME: home }, log: () => {} });
+    // The release waits for two clean scans of the custody process list; the real /proc churns under load, so an empty folder stands in for it.
+    const proc = path.join(home, 'proc');
+    fs.mkdirSync(proc);
+    const holder = acquireHeavyCheckSync({ project, run: 'r', env: { HB_HOME: home, HB_TEST_PROC_ROOT: proc }, log: () => {} });
     assert.equal(holder.slot, 1);
     assert.ok(holder.file.startsWith(path.join(home, both ? '.hornbook' : '.dev-harness') + path.sep));
     assert.equal(holder.releaseSync(), true);

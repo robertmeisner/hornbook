@@ -389,8 +389,8 @@ const hook = (point, cwd) => {
 };
 
 // A host-verified source run can supply checks only for the reviewed tree and the same execution contract. A completed
-// final gate proves a full-tier pass either by the key-and-log chain of a result it reused (DH-55), or by the bare key it
-// printed for a full-tier pass it ran itself (DH-1026); every other shape runs the host checks.
+// final gate proves a full-tier pass either by the key-and-log chain of a result it reused, or by the bare key it printed
+// for a full-tier pass it ran itself (DH-1026); every other shape runs the host checks.
 export function integrationReuse(record, { tree, head, release, checks, tiers = null, execution, readable = (file) => { try { fs.accessSync(file, fs.constants.R_OK); return fs.statSync(file).isFile(); } catch { return false; } } }) {
   if (tiers && JSON.stringify(tiers.full) !== JSON.stringify(checks)) return null;
   const list = Object.entries(checks ?? {}), key = checksKey(tree, tiers ? { tier: 'full', contract: tiers } : checks, release);
@@ -422,8 +422,7 @@ export const hostCheckRecord = (fields) => ({
 });
 
 // A reviewed run's completed final-gate full-tier result for the candidate tree, for any task (DH-1026); null runs the
-// host checks. The fast lane keeps its own path; both take the exact reviewed head, release and both contracts through
-// integrationReuse.
+// host checks. The review, task and release pins below hold a fast-lane task to the same evidence.
 function sourceChecks(project, j, candidate) {
   try {
     // Source-run records have no retained host setup proof; run fresh when one is required.

@@ -4,7 +4,7 @@ These five dispositions become binding when the owner accepts DH-1027, and the c
 
 ## How this was checked
 
-All checks ran in a local worktree of this repository at the claim baseline `1dba51d86d106a3b2eb57ea6f8340a9e9eb92145` of DH-1027, with release `hornbook-0.12.217` active (`.harness/active.json`) and no network.
+All checks ran in a local worktree of this repository at the claim baseline `1dba51d86d106a3b2eb57ea6f8340a9e9eb92145` of DH-1027, with release `hornbook-0.12.217` active (`.harness/active.json`).
 
 - The ledger was read with `hb task list --no-fetch` and `hb task show <id> --no-fetch` at ledger commit `2f07fe6af29e8cc32d29ee39dc3f386eab4ff2e4` (`origin/hb/backlog`). That read showed DH-208, DH-511, DH-591, DH-630, DH-631, DH-634, DH-635, DH-636, DH-648, DH-653, DH-688, DH-707, DH-835 and DH-847 DONE, DH-627 and DH-639 CLOSED, and DH-703 REFINING and paused; every stage given for a task below is the stage that read showed, and a later ledger move can change an open task's stage.
 - No open task planned the role-only edit of request 5, the command of request 3 or the builder shim of request 1: `git grep -i -E "hb trust|builder pin|role-only|id.mapping file"` over the 26 task files on `hb/backlog` whose tasks were open at the ledger read matched only this task's own file; the other matches are in finished or closed tasks, and DH-703 (open; REFINING and paused) plans release promotion and the install and update documents, not a builder shim.

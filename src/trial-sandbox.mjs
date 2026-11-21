@@ -111,6 +111,19 @@ async function rebuildCandidate({ root, source, parentProject, candidate, manife
   await fs.copyFile(lockPath(parentProject), path.join(project, lockName(parentProject)));
   try { await fs.copyFile(path.join(parentProject, 'workflow-models.yaml'), path.join(project, 'workflow-models.yaml')); }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
+  // Absolute local paths name the original tree; point them at the mirrored copies before the rebuild, so the scratch
+  // project reads only inside itself. The fingerprint hashes the component trees, not their source paths.
+  for (const { dest, id, from } of absolutePaths) {
+    const layer = JSON.parse(await fs.readFile(dest, 'utf8'));
+    const relative = path.relative(path.dirname(dest), mapped(from));
+    layer.components[id].source.path = relative;
+    await fs.writeFile(dest, JSON.stringify(layer));
+    if (lock.components[id]?.source?.path === from) lock.components[id].source.path = relative;
+  }
+  if (absolutePaths.length) {
+    lock.fingerprint = lockFingerprint(lock.components, lock.bases);
+    await fs.writeFile(lockPath(project), JSON.stringify(lock));
+  }
   const moduleUrl = pathToFileURL(path.join(path.resolve(source), 'src/build.mjs')).href;
   const output = path.join(root, 'scratch-build');
   const script = `import { buildRelease } from ${JSON.stringify(moduleUrl)}; const result = await buildRelease(process.argv[1], { outDir: process.argv[2], recovery: true }); process.stdout.write(JSON.stringify(result))`;
@@ -134,18 +147,6 @@ async function rebuildCandidate({ root, source, parentProject, candidate, manife
   }
   if (!guideMatches || treeHash(result.dir, files) !== rebuilt.content || !isDeepStrictEqual(rebuiltLock, lock) || !isDeepStrictEqual(rebuilt, release)) {
     throw new Error('sandbox: candidate scratch rebuild metadata or lock mismatch');
-  }
-  // Rewriting follows the fidelity check: absolute paths are part of the parent lock.
-  for (const { dest, id, from } of absolutePaths) {
-    const layer = JSON.parse(await fs.readFile(dest, 'utf8'));
-    const relative = path.relative(path.dirname(dest), mapped(from));
-    layer.components[id].source.path = relative;
-    await fs.writeFile(dest, JSON.stringify(layer));
-    if (lock.components[id]?.source?.path === from) lock.components[id].source.path = relative;
-  }
-  if (absolutePaths.length) {
-    lock.fingerprint = lockFingerprint(lock.components, lock.bases);
-    await fs.writeFile(lockPath(project), JSON.stringify(lock));
   }
   return project;
 }

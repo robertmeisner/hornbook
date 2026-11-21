@@ -45,6 +45,9 @@ function remotePath(id, source) {
 // and the snapshot root is the cache entry the fetched manifest was read from.
 function layerRoot(baseDir) {
   if (within(baseDir, builderRoot)) return builderRoot;
+  // A profile sits in the tree that holds its profiles folder, which is the builder root this profile's
+  // ../../components/<name> lands in; a copied checkout keeps the same shape.
+  if (path.basename(path.dirname(baseDir)) === 'profiles') return path.dirname(path.dirname(baseDir));
   const cache = path.join(storeDir(), 'cache', 'git');
   const fromCache = path.relative(cache, baseDir);
   if (fromCache && !fromCache.startsWith('..') && !path.isAbsolute(fromCache)) return path.join(cache, fromCache.split(path.sep)[0]);

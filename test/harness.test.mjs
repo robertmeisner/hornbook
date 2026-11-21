@@ -38,8 +38,10 @@ function upstream(dir) {
   return dir;
 }
 
-function builderProject(extra = {}) {
+// base names the builder checkout a local component points into: this repository's, or a copy of it that builds the project.
+function builderProject(extra = {}, base = repoRoot) {
   const dir = path.join(tmp, `builder-${++n}`);
+  const at = (c) => path.join(base, 'components', c);
   fs.mkdirSync(dir, { recursive: true });
   writeFile(path.join(dir, 'mine/my-skill/SKILL.md'), '---\nname: my-skill\ndescription: x\n---\nmine\n');
   writeJson(path.join(dir, 'harness.json'), {
@@ -49,10 +51,10 @@ function builderProject(extra = {}) {
     components: {
       up: { kind: 'skills', source: { type: 'git', url: path.join(tmp, 'up'), path: 'skills', constraint: '1' } },
       mine: { kind: 'skills', source: { type: 'local', path: 'mine' } },
-      core: { kind: 'plugin', source: { type: 'local', path: components('core') } },
-      'read-guard': { kind: 'plugin', source: { type: 'local', path: components('read-guard') } },
-      policy: { kind: 'policy', source: { type: 'local', path: components('policy') } },
-      workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'harness-selftest'] },
+      core: { kind: 'plugin', source: { type: 'local', path: at('core') } },
+      'read-guard': { kind: 'plugin', source: { type: 'local', path: at('read-guard') } },
+      policy: { kind: 'policy', source: { type: 'local', path: at('policy') } },
+      workflows: { kind: 'workflows', source: { type: 'local', path: at('workflows') }, include: ['.shared', 'harness-selftest'] },
       ...extra,
     },
   });
@@ -328,7 +330,7 @@ test('reuses an identical user skill instead of copying it', async () => {
 
 test('build rejects a skill outside the workflow allowlist', async () => {
   const b = builderProject();
-  const wf = path.join(tmp, `wf-${++n}`);
+  const wf = path.join(b, 'wf');
   fs.cpSync(components('workflows'), wf, { recursive: true });
   fs.appendFileSync(path.join(wf, 'harness-selftest/harness-selftest.yaml'), '# {{skill:ds-ship}}\n');
   const m = readJson(path.join(b, 'harness.json'));
@@ -851,7 +853,7 @@ test('own release prepares one version and remains current after its inputs are 
   assert.equal(readActive(own).release, 'hornbook-1.2.4');
   assert.deepEqual(snapshot(own, Object.keys(savedAfterUpdate)), savedAfterUpdate);
   assert.match(fs.readFileSync(path.join(own, '.agents/skills/skill/SKILL.md'), 'utf8'), /user edit/);
-  const downstream = builderProject();
+  const downstream = builderProject({}, own);
   const packageBefore = fs.readFileSync(path.join(own, 'package.json'), 'utf8');
   const { releaseGate } = await import(new URL(`file://${own}/src/session.mjs`));
   const { builderIdentity, compareHb } = await import(new URL(`file://${own}/src/identity.mjs`));

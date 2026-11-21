@@ -9,6 +9,7 @@ import { settleLine } from '../components/backlog/lib/format.mjs';
 import { archonBin, archonEnv, taskScript } from './archon.mjs';
 import { onDeepseek } from './models.mjs';
 import { run, writeJsonAtomic } from './util.mjs';
+import { uiState as uiStateOf, uiStateText } from './ui-state.mjs';
 import { statePath } from './names.mjs';
 
 // hb report --flow: where the work stands in its flow, ready for a diagram or a table. One row per stage in order, with
@@ -108,7 +109,7 @@ export function statusOf({ needsYou = [], done = [], running = [], next = [], nu
   return [needsYou, done, running, next, numbers].flat().some((i) => i.id === 'unavailable') ? '0 running · 0 need you · 0 ready' : 'All quiet — nothing needs you';
 }
 
-export async function report(project, { since, now, runs = defaultRuns, balance = defaultBalance, env = process.env } = {}) {
+export async function report(project, { since, now, runs = defaultRuns, balance = defaultBalance, env = process.env, ui = uiStateOf } = {}) {
   now ??= new Date().toISOString();
   since ??= new Date(Date.parse(now) - WINDOW_MS).toISOString();
   const nowMs = Date.parse(now), sinceMs = Date.parse(since);
@@ -246,7 +247,7 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
   }
 
   const status = statusOf({ needsYou, done, running, next, numbers });
-  return { ledger, now, since, status, needsYou, done, running, next, numbers };
+  return { ledger, now, since, status, needsYou, done, running, next, numbers, uiState: await ui(project) };
 }
 
 const cell = (v) => String(v ?? '').replaceAll('|', '\\|').replace(/\r?\n/g, ' ');
@@ -260,5 +261,6 @@ export function render(data) {
     if (items.length < 3) for (const i of items) lines.push(`- ${cell(i.id)} — ${cell(i.outcome)}: ${cell(i.result)}`);
     else lines.push('| ID | Outcome | Result |', '|---|---|---|', ...items.map((i) => `| ${cell(i.id)} | ${cell(i.outcome)} | ${cell(i.result)} |`));
   }
+  if (data.uiState) lines.push(uiStateText(data.uiState));
   return `${lines.join('\n')}\n`;
 }

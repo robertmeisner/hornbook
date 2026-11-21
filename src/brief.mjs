@@ -7,6 +7,7 @@ import { readActive, releasePath, verify } from './project.mjs';
 import { parseNodes } from './models.mjs';
 import { manifestName, manifestPath, showState, STATE_DIRS, statePath, stateRel } from './names.mjs';
 import { exists, git, readJson, run, writeJsonAtomic } from './util.mjs';
+import { uiStateText } from './ui-state.mjs';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { DEFAULT, NAMES, RECORDING } from '../components/backlog/lib/next-step.mjs';
 
@@ -429,8 +430,9 @@ function defaultArchon(project, limit = 100) {
 // --- the brief ---
 
 // `as` (a host:name, or null for an unnamed caller) adds the `you` part: the caller's role and next step. The CLI always
-// passes it; a caller that leaves it out gets the parts as before.
-export function brief(project, { fetch = true, now = new Date().toISOString(), archon, as } = {}) {
+// passes it; a caller that leaves it out gets the parts as before. `ui` is the already-resolved src/ui-state.mjs answer
+// (the one health read is async and happens before this read-only, synchronous read of the rest).
+export function brief(project, { fetch = true, now = new Date().toISOString(), archon, as, ui } = {}) {
   // The no-harness state has nothing to read: one block, before the fetch, the Archon client and the snapshot.
   if (noHarnessProject(project)) return { noHarness: true, text: NO_HARNESS_TEXT };
   // One origin fetch, so release and branch facts read what the remote holds; a failure only affects those parts.
@@ -466,6 +468,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     rules: part(() => rulesOf(project, backlog)),
     goals: part(() => goalsOf(project, tasks)),
     ...(as !== undefined && { you: part(() => youOf(project, as)) }),
+    ...(ui && { uiState: ui }),
   };
 }
 
@@ -597,6 +600,7 @@ export function briefText(result) {
   if (result.noHarness) return result.text;
   const lines = [];
   if (result.you) section(lines, 'you', youRows(result.you));
+  if (result.uiState) section(lines, 'ui', [uiStateText(result.uiState)]);
   section(lines, 'release', releaseRows(result.release));
   section(lines, 'implement guidance', result.implementGuidance.unavailable ? unavailableRows(result.implementGuidance) : [`  ${result.implementGuidance.configuration.provider}/${result.implementGuidance.configuration.model} ${result.implementGuidance.configuration.effort}: ${result.implementGuidance.guidance.observation} Recommendation: ${result.implementGuidance.guidance.recommendation} Evidence: ${result.implementGuidance.guidance.evidence}`]);
   section(lines, 'runs in progress', activeRows(result.runs.active));

@@ -10,6 +10,7 @@ import { openUi } from '../src/ui.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { listRuns, pump } from '../src/pump.mjs';
 import { brief, briefText, noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT, NO_START, OLDER_RELEASE, POINTER_LINES, recentRuns, recentText } from '../src/brief.mjs';
+import { uiState } from '../src/ui-state.mjs';
 import { changesText, countLine, hbId, projectsList, projectsText, readingList, releaseChanges, startChanges, startScreen, thisHb, touchProject } from '../src/changes.mjs';
 import { activatedAt, agentSession, coordinatorOf, lastMark, markOriented, orientation, personNameRefusal, readSession, readsOnly, releaseGate, wayOut } from '../src/session.mjs';
 import { finishingLine, runsInProgress } from '../src/activation.mjs';
@@ -1058,9 +1059,10 @@ const commands = {
   },
   async ui() { process.exitCode = await openUi(namedProjects, { port: opts.port === undefined ? 3090 : Number(opts.port) }); },
   // Read only: the state a new session needs. Every part either answers or says why it could not.
-  brief() {
+  async brief() {
     const now = isoTime('--now', opts.now);
-    const result = brief(project, { fetch: !opts['no-fetch'], ...(now && { now }), as: opts.as ?? (process.env.HB_ACTOR || null) });
+    const ui = noHarnessProject(project) ? undefined : await uiState(project);
+    const result = brief(project, { fetch: !opts['no-fetch'], ...(now && { now }), as: opts.as ?? (process.env.HB_ACTOR || null), ui });
     if (opts.json) show(result);
     else console.log(briefText(result));
   },

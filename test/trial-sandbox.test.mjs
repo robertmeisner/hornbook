@@ -404,6 +404,29 @@ test('setup reports a missing fixture tasks.json and removes its partial root', 
   assert.deepEqual((await fs.readdir(inputs)).sort(), ['external-release', 'fixture', 'source']);
 });
 
+test('setup rebuilds a candidate whose local component is an absolute path inside the builder checkout', async () => {
+  const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'trial-in-builder-'));
+  const project = path.join(inputs, 'candidate-project');
+  await fs.mkdir(project);
+  await fs.mkdir(path.join(project, 'flows', 'sample'), { recursive: true });
+  await fs.writeFile(path.join(project, 'flows', 'sample', 'sample.yaml'), 'name: sample\nprovider: {{provider}}\nnodes:\n  - id: gate # hb:gate\n    bash: true\n');
+  await fs.writeFile(path.join(project, 'harness.json'), JSON.stringify({
+    extends: 'hb:default', name: 'shop', version: '1.0.0', agents: ['codex'],
+    archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: [] },
+    components: {
+      archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, core: null, 'read-guard': null, 'shell-guard': null, authoring: null, delivery: null, workflows: { kind: 'workflows', source: { type: 'local', path: 'flows' }, shared: {} },
+      policy: { kind: 'policy', source: { type: 'local', path: path.resolve('components/policy') } },
+      backlog: { kind: 'backlog', source: { type: 'local', path: path.resolve('components/backlog') } },
+    },
+  }));
+  const { buildRelease } = await import('../src/build.mjs');
+  const candidate = (await buildRelease(project)).dir;
+  const sandbox = await setupSandbox({ candidate, source: path.resolve('.'), fixture: path.resolve('fixtures/shop-api'), scenario: 'deliver', arm: 'codex', tempRoot: inputs });
+  try {
+    assert.notEqual(sandbox.parent.id, sandbox.derived.id);
+  } finally { await cleanupSandbox(sandbox); }
+});
+
 test('setup creates and seeds a disposable trial project', async () => {
   const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'trial-success-'));
   const project = path.join(inputs, 'candidate-project');

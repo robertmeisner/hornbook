@@ -4,7 +4,7 @@ import os from 'node:os';
 import { treeHash, walk } from './util.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { spawn } from 'node:child_process';
-import { lockFingerprint, resolveComponent } from './resolve.mjs';
+import { checkSourceUrl, lockFingerprint, resolveComponent } from './resolve.mjs';
 import { parseGitRef } from './manifest.mjs';
 import { baseManifestPath, lockName, lockPath, manifestPath, RELEASE_LOCK, STATE_DIRS, statePath } from './names.mjs';
 import { GUIDE_DIR } from './guide.mjs';
@@ -45,6 +45,8 @@ async function verifyBases(lock, env) {
 async function verifyRemotePins(manifest, lock, env) {
   for (const [id, component] of Object.entries(manifest.components)) {
     if (component.source.type === 'local') continue;
+    // This check spawns git too, so it takes the same download-address rule the build does.
+    checkSourceUrl(id, component.source);
     const entry = lock.components[id];
     if (!entry) throw new Error(`sandbox: missing lock entry for ${id}`);
     const source = Object.fromEntries(['type', 'repo', 'url', 'path', 'constraint', 'commit'].filter(key => component.source[key] !== undefined).map(key => [key, component.source[key]]));
@@ -76,6 +78,12 @@ async function verifyRemotePins(manifest, lock, env) {
 async function rebuildCandidate({ root, source, parentProject, candidate, manifest, release, lock, env }) {
   const mirror = path.join(root, 'scratch');
   const mapped = file => path.join(mirror, path.resolve(file).slice(path.parse(path.resolve(file)).root.length));
+  // The rebuilt manifest is built by `source`, so an absolute path already inside that checkout still resolves.
+  const builder = path.resolve(source);
+  const inBuilder = (file) => {
+    const rel = path.relative(builder, path.resolve(file));
+    return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+  };
   const copied = new Set();
   const absolutePaths = [];
   async function copyLayer(file) {
@@ -93,7 +101,7 @@ async function rebuildCandidate({ root, source, parentProject, candidate, manife
       if (builtIn || path.isAbsolute(raw.extends)) raw.extends = path.relative(path.dirname(dest), mapped(base));
     }
     for (const [id, component] of Object.entries(raw.components ?? {})) {
-      if (component?.source?.type === 'local' && path.isAbsolute(component.source.path)) {
+      if (component?.source?.type === 'local' && path.isAbsolute(component.source.path) && !inBuilder(component.source.path)) {
         absolutePaths.push({ dest, id, from: component.source.path });
       }
     }
@@ -103,6 +111,9 @@ async function rebuildCandidate({ root, source, parentProject, candidate, manife
   for (const component of Object.values(manifest.components)) {
     if (component.source.type !== 'local') continue;
     const from = path.resolve(component.source.baseDir, component.source.path);
+    // A relative path in the copy resolves inside the mirror and needs its copy; an absolute path inside the builder
+    // keeps pointing at the builder own checkout, so nothing is copied or rewritten for it.
+    if (path.isAbsolute(component.source.path) && inBuilder(from)) continue;
     if (from === path.parse(from).root) throw new Error('sandbox: refusing to copy a filesystem root');
     await fs.mkdir(path.dirname(mapped(from)), { recursive: true });
     await fs.cp(from, mapped(from), { recursive: true });
@@ -111,8 +122,8 @@ async function rebuildCandidate({ root, source, parentProject, candidate, manife
   await fs.copyFile(lockPath(parentProject), path.join(project, lockName(parentProject)));
   try { await fs.copyFile(path.join(parentProject, 'workflow-models.yaml'), path.join(project, 'workflow-models.yaml')); }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
-  // Absolute local paths name the original tree; point them at the mirrored copies before the rebuild, so the scratch
-  // project reads only inside itself. The fingerprint hashes the component trees, not their source paths.
+  // An absolute local path outside the builder names the original tree; point it at the mirrored copy before the
+  // rebuild, so the scratch project reads only inside itself. The fingerprint hashes the component trees, not paths.
   for (const { dest, id, from } of absolutePaths) {
     const layer = JSON.parse(await fs.readFile(dest, 'utf8'));
     const relative = path.relative(path.dirname(dest), mapped(from));

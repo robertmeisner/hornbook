@@ -88,27 +88,46 @@ function payloadChanged(project, rel, changed) {
 // A literal pathspec, so a `*`, `?`, `[` or leading `:` in a project path never widens the staging command. The paths
 // go into a file in the git folder (machine-local, never staged), one NUL-separated literal pathspec each, so the
 // command stays short enough for any shell or wrapper and stages exactly the listed set; hb apply --json lists them.
-// The release folder alone is forced by name, as before.
-function stagingCommands(project, paths, ignored, release, version = gitVersion()) {
+// The release folder alone is forced by name, as before. Older release folders are taken out of the index, not off disk.
+function stagingCommands(project, paths, ignored, release, older = [], version = gitVersion()) {
   const literal = (rel) => `:(literal)${rel}`;
   // --pathspec-from-file came with Git 2.26; an older or unreadable Git gets the long commands with every path.
   const [major, minor] = String(version ?? '0.0').split('.').map(Number);
   if (major < 2 || (major === 2 && minor < 26)) {
     const forced = [...ignored, ...(release ? [release] : [])];
     return [...(paths.length ? [`git add -A -- ${paths.map((rel) => shellArg(literal(rel))).join(' ')}`] : []),
-      ...(forced.length ? [`git add -f -- ${forced.map((rel) => shellArg(literal(rel))).join(' ')}`] : [])];
+      ...(forced.length ? [`git add -f -- ${forced.map((rel) => shellArg(literal(rel))).join(' ')}`] : []),
+      ...(older.length ? [`git rm -r --cached -- ${older.map((rel) => shellArg(literal(rel))).join(' ')}`] : [])];
   }
   const gitDir = git(project, 'rev-parse', '--absolute-git-dir').stdout.trim();
-  const fromFile = (mode, list, name) => {
+  const fromFile = (command, list, name) => {
     const file = path.join(gitDir, name);
     fs.writeFileSync(file, list.map(literal).join('\0'));
-    return `git add ${mode} --pathspec-from-file=${shellArg(file)} --pathspec-file-nul`;
+    return `git ${command} --pathspec-from-file=${shellArg(file)} --pathspec-file-nul`;
   };
   const commands = [];
-  if (paths.length) commands.push(fromFile('-A', paths, 'hb-setup-paths'));
-  if (ignored.length) commands.push(fromFile('-f', [...ignored, ...(release ? [release] : [])], 'hb-setup-paths-forced'));
+  if (paths.length) commands.push(fromFile('add -A', paths, 'hb-setup-paths'));
+  if (ignored.length) commands.push(fromFile('add -f', [...ignored, ...(release ? [release] : [])], 'hb-setup-paths-forced'));
   else if (release) commands.push(`git add -f -- ${shellArg(literal(release))}`);
+  if (older.length) commands.push(fromFile('rm -r --cached', older, 'hb-setup-removals'));
   return commands;
+}
+
+// The release folders Git still tracks under the state folder's releases/, the active one aside: a payload is generated
+// (the state folder's .gitignore says so), and only the active one has to be in Git for a run cut from it. Removing one
+// from the index keeps its files on disk, so a rollback still finds it (docs/guide/updating.md has the restore command).
+function olderReleases(project, active) {
+  const dir = stateRel(project, 'releases');
+  const res = git(project, 'ls-files', '-z', '--', `:(literal)${dir}`);
+  if (!res.ok) return [];
+  const depth = dir.split('/').length + 1;
+  const folders = new Set();
+  for (const rel of res.stdout.split('\0')) {
+    const parts = rel.split('/');
+    if (parts.length > depth) folders.add(parts.slice(0, depth).join('/'));
+  }
+  folders.delete(active ? stateRel(project, `releases/${active}`) : '');
+  return [...folders].sort();
 }
 
 // What a fresh worktree needs from this checkout: the release's files, the state apply writes, the active release
@@ -128,6 +147,7 @@ export function applySetup(project) {
   }
   const payload = id && stateRel(project, `releases/${id}`);
   const release = payload && exists(path.join(project, payload)) && payloadChanged(project, payload, changed) ? payload : null;
+  const older = olderReleases(project, id);
   const branch = git(project, 'symbolic-ref', '--quiet', '--short', 'HEAD');
   const sorted = [...paths].sort();
   // Owned files Git does not track yet, the project's ignored ones too: `git add -u` leaves them out of a commit.
@@ -144,7 +164,8 @@ export function applySetup(project) {
     ignored: [...ignored].sort(),
     untracked,
     release,
-    commands: stagingCommands(project, addable, [...ignored].sort(), release),
+    olderReleases: older,
+    commands: stagingCommands(project, addable, [...ignored].sort(), release, older),
   };
 }
 
@@ -287,13 +308,16 @@ function firstRoles(project, script, name) {
 
 export function setupLines(setup) {
   const where = setup.detached ? 'detached HEAD' : `branch ${setup.branch}`;
-  if (!setup.paths.length && !setup.release) return [`Setup files to save (${where}): none.`];
+  const older = setup.olderReleases ?? [];
+  if (!setup.paths.length && !setup.release && !older.length) return [`Setup files to save (${where}): none.`];
   // The counts here; every path in hb apply --json, which can run to hundreds.
   const removals = setup.removals.length ? `, ${setup.removals.length} of them removals` : '';
   const ignored = setup.ignored?.length ? `, ${setup.ignored.length} the project's .gitignore hides (forced)` : '';
+  const release = setup.release ? `, and the release folder ${setup.release} (forced)` : '';
+  const past = older.length ? `, and ${older.length} older release folder(s) to remove from Git (their files stay on disk)` : '';
   const names = setup.untracked ?? [];
   return [
-    `Setup files to save (${where}): ${setup.paths.length} path(s)${removals}${ignored}${setup.release ? `, and the release folder ${setup.release} (forced)` : ''}; hb apply --json lists them. Stage them with:`,
+    `Setup files to save (${where}): ${setup.paths.length} path(s)${removals}${ignored}${release}${past}; hb apply --json lists them. Stage them with:`,
     ...setup.commands.map((command) => `  ${command}`),
     ...(names.length ? [`New files Git does not track yet (${names.length}): ${names.slice(0, 10).join(', ')}${names.length > 10 ? ` and ${names.length - 10} more` : ''}; \`git add -u\` alone leaves them out.`] : []),
   ];

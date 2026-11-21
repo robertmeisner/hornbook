@@ -67,7 +67,7 @@ function fixture(improvement, jev) {
       policy: { kind: 'policy', source: { type: 'local', path: path.join(repoRoot, 'components/policy') } },
       workflows: { kind: 'workflows', source: { type: 'local', path: path.join(repoRoot, 'components/workflows') } },
       // The stand-in skills, as jev-build.test.mjs has them: the real ponytail comes from a git snapshot the tests may not reach.
-      skills: skillsComponent(fs.mkdtempSync(path.join(TEST_TMP, 'retro-build-skills-'))),
+      skills: skillsComponent(path.join(dir, 'skills')),
     },
   });
   return dir;

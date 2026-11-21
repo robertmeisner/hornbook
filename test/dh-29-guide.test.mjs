@@ -21,7 +21,7 @@ let tmp;
 let n = 0;
 let base; // the default project and its build, made once; tests that install or recover copy it
 let groom; // the project with harness-groom and its build, made on first use and shared by the tests that read it
-const groomRelease = () => (groom ??= buildRelease(guideProject({ include: ['.shared', 'harness-selftest', 'harness-groom'], extra: { skills: skillsComponent(path.join(tmp, `groom-skills-${++n}`)) } })));
+const groomRelease = () => (groom ??= buildRelease(guideProject({ include: ['.shared', 'harness-selftest', 'harness-groom'], extra: (dir) => ({ skills: skillsComponent(path.join(dir, 'groom-skills')) }) })));
 const savedTmp = { TMPDIR: process.env.TMPDIR, TMP: process.env.TMP, TEMP: process.env.TEMP };
 
 before(async () => {
@@ -42,9 +42,12 @@ after(() => {
   }
 });
 
-// A project whose components are all local, with no git component and no extends, modelled on builderProject.
+// A project whose components are all local, with no git component and no extends, modelled on builderProject. A local
+// component must sit inside the project that declares it, so extra components and a workflows copy may be built there.
 function guideProject({ include = ['.shared', 'harness-selftest'], workflowsPath, workflows = true, checks = {}, extra = {} } = {}) {
   const dir = path.join(tmp, `project-${++n}`);
+  const flows = typeof workflowsPath === 'function' ? workflowsPath(dir) : workflowsPath;
+  const extras = typeof extra === 'function' ? extra(dir) : extra;
   writeFile(path.join(dir, 'mine/my-skill/SKILL.md'), '---\nname: my-skill\ndescription: x\n---\nmine\n');
   writeJson(path.join(dir, 'harness.json'), {
     name: 'fixture', version: '1.0.0', agents: ['claude', 'codex'],
@@ -55,8 +58,8 @@ function guideProject({ include = ['.shared', 'harness-selftest'], workflowsPath
       core: { kind: 'plugin', source: { type: 'local', path: components('core') } },
       'read-guard': { kind: 'plugin', source: { type: 'local', path: components('read-guard') } },
       policy: { kind: 'policy', source: { type: 'local', path: components('policy') } },
-      ...(workflows ? { workflows: { kind: 'workflows', source: { type: 'local', path: workflowsPath ?? components('workflows') }, include } } : {}),
-      ...extra,
+      ...(workflows ? { workflows: { kind: 'workflows', source: { type: 'local', path: flows ?? components('workflows') }, include } } : {}),
+      ...extras,
     },
   });
   return dir;
@@ -123,8 +126,7 @@ test('AC2: SKILL.md has front matter naming the skill, a load-when description, 
 
 test('AC2: the map with every shipped workflow stays under the size limit', async () => {
   // harness-task inlines the skills its workflowSkills name, so the fixture ships stand-ins for them.
-  const ds = { ds: skillsComponent(path.join(tmp, `skills-${++n}`)) };
-  const release = await buildRelease(guideProject({ include: ['.shared', 'harness-adjudicate', 'harness-groom', 'harness-selftest', 'harness-task'], extra: ds }));
+  const release = await buildRelease(guideProject({ include: ['.shared', 'harness-adjudicate', 'harness-groom', 'harness-selftest', 'harness-task'], extra: (dir) => ({ ds: skillsComponent(path.join(dir, 'skills')) }) }));
   const bytes = Buffer.byteLength(skillOf(release));
   assert.ok(bytes <= 20000, `SKILL.md is ${bytes} bytes with every shipped workflow`);
   assert.equal(Object.keys(releaseOf(release).gates).length, 4);
@@ -176,11 +178,13 @@ test('AC4: a release holding harness-groom copies its description, DH-3 example 
 });
 
 test('AC4: a workflow with no description gets a row saying so', async () => {
-  const copy = path.join(tmp, `workflows-${++n}`);
-  fs.cpSync(components('workflows'), copy, { recursive: true });
-  const file = path.join(copy, 'harness-selftest', 'harness-selftest.yaml');
-  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^description:.*\n/m, ''));
-  const release = await buildRelease(guideProject({ workflowsPath: copy }));
+  const release = await buildRelease(guideProject({ workflowsPath: (dir) => {
+    const copy = path.join(dir, 'workflows');
+    fs.cpSync(components('workflows'), copy, { recursive: true });
+    const file = path.join(copy, 'harness-selftest', 'harness-selftest.yaml');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^description:.*\n/m, ''));
+    return copy;
+  } }));
   assert.match(entryOf(skillOf(release), 'harness-selftest'), /No description is declared in its workflow file\./);
 });
 
@@ -266,26 +270,16 @@ for (const [label, yaml] of REFUSED) {
   });
 }
 
-// One copy of the workflows component serves every build below: each case rewrites its one file, builds and restores it.
-let refusedCopy;
-const refusedWorkflow = () => {
-  if (!refusedCopy) {
-    refusedCopy = path.join(tmp, `refused-workflows-${++n}`);
-    fs.cpSync(components('workflows'), refusedCopy, { recursive: true });
-  }
-  return path.join(refusedCopy, 'harness-selftest', 'harness-selftest.yaml');
-};
-
+// Each build gets its own copy of the workflows component inside its project, with one file rewritten.
 for (const [label, yaml] of REFUSED) {
   test(`refused form, the build names its workflow file: ${label}`, async () => {
-    const file = refusedWorkflow();
-    const original = fs.readFileSync(file, 'utf8');
-    fs.writeFileSync(file, original.replace(/^description: .*\n/m, () => yaml));
-    try {
-      await assert.rejects(buildRelease(guideProject({ workflowsPath: refusedCopy })), /harness-selftest\.yaml: the description: value is not a form the builder carries byte for byte; rewrite it as a one-line plain value, a one-line quoted value .*or a literal block \(\| or \|-\) with no empty line in it/);
-    } finally {
-      fs.writeFileSync(file, original);
-    }
+    await assert.rejects(buildRelease(guideProject({ workflowsPath: (dir) => {
+      const copy = path.join(dir, 'workflows');
+      fs.cpSync(components('workflows'), copy, { recursive: true });
+      const file = path.join(copy, 'harness-selftest', 'harness-selftest.yaml');
+      fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^description: .*\n/m, () => yaml));
+      return copy;
+    } })), /harness-selftest\.yaml: the description: value is not a form the builder carries byte for byte; rewrite it as a one-line plain value, a one-line quoted value .*or a literal block \(\| or \|-\) with no empty line in it/);
   });
 }
 
@@ -603,21 +597,26 @@ test('DH29-01: a baseline ledger with no built-in guide copies is reported, and 
 });
 
 test('DH29-04: a multi-line description is carried verbatim in its bullet, and the bullet appears once', async () => {
-  const copy = path.join(tmp, `workflows-${++n}`);
-  fs.cpSync(components('workflows'), copy, { recursive: true });
-  const file = path.join(copy, 'harness-selftest', 'harness-selftest.yaml');
-  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^description: .*\n/m, 'description: |\n  Proves the gates.\n  A second line.\n'));
-  const skill = skillOf(await buildRelease(guideProject({ workflowsPath: copy })));
+  const skill = skillOf(await buildRelease(guideProject({ workflowsPath: (dir) => {
+    const copy = path.join(dir, 'workflows');
+    fs.cpSync(components('workflows'), copy, { recursive: true });
+    const file = path.join(copy, 'harness-selftest', 'harness-selftest.yaml');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^description: .*\n/m, 'description: |\n  Proves the gates.\n  A second line.\n'));
+    return copy;
+  } })));
   assert.ok(skill.includes('- `harness-selftest`: Proves the gates.\nA second line.\n  Gates: `'), 'the value is in the generated skill, exactly');
   assert.equal(skill.split('\n').filter((l) => l.startsWith('- `harness-selftest`')).length, 1, 'one bullet');
 });
 
 test('DH29-04: a quoted description key builds, and its value is the bullet text', async () => {
-  const copy = path.join(tmp, `workflows-${++n}`);
-  fs.cpSync(components('workflows'), copy, { recursive: true });
-  const file = path.join(copy, 'harness-selftest', 'harness-selftest.yaml');
-  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^description: .*\n/m, "'description': Valid workflow description\n"));
-  assert.ok(entryOf(skillOf(await buildRelease(guideProject({ workflowsPath: copy }))), 'harness-selftest').includes(': Valid workflow description\n  Gates: '));
+  const release = await buildRelease(guideProject({ workflowsPath: (dir) => {
+    const copy = path.join(dir, 'workflows');
+    fs.cpSync(components('workflows'), copy, { recursive: true });
+    const file = path.join(copy, 'harness-selftest', 'harness-selftest.yaml');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^description: .*\n/m, "'description': Valid workflow description\n"));
+    return copy;
+  } }));
+  assert.ok(entryOf(skillOf(release), 'harness-selftest').includes(': Valid workflow description\n  Gates: '));
 });
 
 test('DH29-04: renderGuide carries each description value verbatim in its bullet, as the skill holds it', () => {
@@ -670,9 +669,11 @@ test('AC15: a missing guide source, an unknown token and a skills/hb-guide colli
   assert.throws(() => renderGuide(facts(), { agent: '---\nname: hb-guide\n---\n{{bogus}} {{map}}', guide: 'g' }), /unknown token \{\{bogus\}\}/);
   assert.throws(() => renderGuide(facts(), { agent: 'no map here', guide: 'g' }), /must hold \{\{map\}\}/);
 
-  const clashDir = path.join(tmp, `clash-src-${++n}`);
-  writeFile(path.join(clashDir, 'hb-guide/SKILL.md'), '---\nname: hb-guide\ndescription: theirs\n---\ntheirs\n');
-  const dir = guideProject({ extra: { clash: { kind: 'skills', source: { type: 'local', path: clashDir } } } });
+  const dir = guideProject({ extra: (dir) => {
+    const clashDir = path.join(dir, 'clash-src');
+    writeFile(path.join(clashDir, 'hb-guide/SKILL.md'), '---\nname: hb-guide\ndescription: theirs\n---\ntheirs\n');
+    return { clash: { kind: 'skills', source: { type: 'local', path: clashDir } } };
+  } });
   await assert.rejects(buildRelease(dir), /already provides hb-guide/);
 });
 

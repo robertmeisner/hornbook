@@ -279,11 +279,11 @@ test('AC 4: the Codex-session policy cell and the policy row text agree, trusted
 // shortcut: no model mapping and no external component is built; the steps keep the provider of harness.json, which is Claude.
 async function renderedWorkflows() {
   const root = path.join(import.meta.dirname, '..');
-  const skills = path.join(TEST_TMP, 'skills');
+  const project = path.join(TEST_TMP, 'project');
+  const skills = path.join(project, 'skills');
   for (const name of ['hb-engineering', 'hb-testing']) writeFile(path.join(skills, name, 'SKILL.md'), fs.readFileSync(path.join(root, 'components/delivery/skills', name, 'SKILL.md'), 'utf8'));
   writeFile(path.join(skills, 'ponytail/SKILL.md'), '---\nname: ponytail\ndescription: stand-in\n---\n\n# Ponytail\nYou are a lazy senior developer.\n');
   const local = (dir, kind) => ({ kind, source: { type: 'local', path: dir } });
-  const project = path.join(TEST_TMP, 'project');
   writeJson(path.join(project, 'harness.json'), {
     name: 'fixture', version: '1.0.0', agents: ['claude'],
     archon: { provider: 'claude', model: 'm', effort: 'low', workflowSkills: ['ponytail', 'hb-engineering', 'hb-testing'], workflowPlugins: ['read-guard'] },

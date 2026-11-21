@@ -35,10 +35,10 @@ function builder(extra = {}) {
 
 // One build per file: every case reads the same release.
 const b = builder({
-  skills: skillsComponent(fs.mkdtempSync(path.join(TEST_TMP, 'skills-'))),
   workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', ...WORKFLOWS, 'harness-selftest'] },
 });
 const manifest = readJson(path.join(b, 'harness.json'));
+manifest.components.skills = skillsComponent(path.join(b, 'skills'));
 manifest.archon.workflowSkills = FIXTURE_SKILLS;
 manifest.testBudget = { fileSeconds: 60 };
 writeJson(path.join(b, 'harness.json'), manifest);

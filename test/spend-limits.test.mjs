@@ -375,7 +375,7 @@ describe('builds beside runs', { concurrency: true }, () => {
           archon: { provider, model: 'm', effort: 'low', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing', 'ds-ship', 'ds-before-ship'] },
           components: {
             policy: { kind: 'policy', source: { type: 'local', path: local('policy') } },
-            skills: skillsComponent(fs.mkdtempSync(path.join(root, 'shipped-skills-'))),
+            skills: skillsComponent(path.join(dir, 'skills')),
             workflows: { kind: 'workflows', source: { type: 'local', path: local('workflows') }, include: ['.shared', ...WORKFLOWS] },
           },
         });

@@ -46,19 +46,19 @@ const UNSAFE = rule('Unsafe commands');
 const YIELDED = rule('Yielded commands');
 const NODE_CORE = nodeCore(POLICY, [APPENDED]).text;
 let count = 0;
-const policyDir = (text) => {
-  const dir = path.join(tmp, `policy${count++}`);
-  writeFile(path.join(dir, 'policy.md'), text);
-  return dir;
-};
-const projectOf = ({ provider = 'claude', policy = components('policy'), append, workflows = {}, agents = ['claude', 'codex'] } = {}) => {
+// A local component must stay inside the project that declares it, so a fixture policy is written there.
+const projectOf = ({ provider = 'claude', policyText, append, workflows = {}, agents = ['claude', 'codex'] } = {}) => {
   const project = path.join(tmp, `project${count++}`);
+  const skills = path.join(project, 'skills');
+  fs.cpSync(skillsDir, skills, { recursive: true });
+  const policy = path.join(project, 'policy');
+  if (policyText !== undefined) writeFile(path.join(policy, 'policy.md'), policyText);
   writeJson(path.join(project, 'harness.json'), {
     name: 'fixture', version: '1.0.0', agents,
     ...(append && { policy: { append } }),
     archon: { provider, model: 'm', effort: 'low', workflowSkills: SKILLS },
     components: {
-      skills: local(skillsDir, 'skills'), core: local(components('core'), 'plugin'), policy: local(policy, 'policy'),
+      skills: local(skills, 'skills'), core: local(components('core'), 'plugin'), policy: local(policyText === undefined ? components('policy') : policy, 'policy'),
       workflows: local(components('workflows'), 'workflows', workflows),
     },
   });
@@ -187,7 +187,7 @@ test('the whole policy file stays in the release and no rendered workflow holds 
 // The nodes of a harness-task built from a fixture policy, and the warnings the build printed.
 const buildFixture = async (t, text) => {
   const warn = t.mock.method(console, 'error', () => {});
-  const release = await buildRelease(projectOf({ policy: policyDir(text), workflows: { include: ['.shared', 'harness-task'] } }));
+  const release = await buildRelease(projectOf({ policyText: text, workflows: { include: ['.shared', 'harness-task'] } }));
   const yaml = read(path.join(release.dir, 'archon/harness/harness-task/harness-task.yaml'));
   const nodes = aiNodes(yaml).filter((n) => n.id === 'implement' || /^fix-r\d+$/.test(n.id));
   assert.ok(nodes.length >= 2);
@@ -268,22 +268,22 @@ const rejects = (options, ...parts) => assert.rejects(() => buildRelease(project
 });
 
 test('criterion 4: a dollar sign or a double brace in the policy text stops the build and names the policy and the text', async () => {
-  await buildRelease(projectWithoutWorkflows({ policy: policyDir(FIXTURE) }));
-  await rejects({ policy: policyDir('# Policy\n\n- Cost: pay $5 first.\n') }, 'policy component policy (policy.md)', 'a dollar sign', '- Cost: pay $5 first.');
-  await rejects({ policy: policyDir('# Policy\n\n- Name: use {{name}} here.\n') }, 'policy component policy (policy.md)', 'a template token', '- Name: use {{name}} here.');
-  await rejects({ policy: policyDir('# Policy\n\n- Close: ends with }} only.\n') }, 'a template token', '- Close: ends with }} only.');
-  await rejects({ policy: policyDir(`# Policy\n\n- Long: ${'a'.repeat(400)} $HOME ${'b'.repeat(400)}\n`) }, 'a dollar sign', 'a'.repeat(70), '$HOME', 'b'.repeat(70));
+  await buildRelease(projectWithoutWorkflows({ policyText: FIXTURE }));
+  await rejects({ policyText: '# Policy\n\n- Cost: pay $5 first.\n' }, 'policy component policy (policy.md)', 'a dollar sign', '- Cost: pay $5 first.');
+  await rejects({ policyText: '# Policy\n\n- Name: use {{name}} here.\n' }, 'policy component policy (policy.md)', 'a template token', '- Name: use {{name}} here.');
+  await rejects({ policyText: '# Policy\n\n- Close: ends with }} only.\n' }, 'a template token', '- Close: ends with }} only.');
+  await rejects({ policyText: `# Policy\n\n- Long: ${'a'.repeat(400)} $HOME ${'b'.repeat(400)}\n` }, 'a dollar sign', 'a'.repeat(70), '$HOME', 'b'.repeat(70));
 });
 
 test('criterion 4: a dollar sign or a double brace in a policy.append line stops the build and names the line', async () => {
-  const policy = policyDir(FIXTURE);
-  await rejects({ policy, append: ['- Fine: nothing special.', '- Env: read $HOME first.'] }, 'harness.json policy.append line 2', 'a dollar sign', '- Env: read $HOME first.');
-  await rejects({ policy, append: ['- Token: {{token}} here.'] }, 'harness.json policy.append line 1', 'a template token', '- Token: {{token}} here.');
-  await rejects({ policy, append: ['- Token: ends }}'] }, 'policy.append line 1', 'a template token');
+  const policyText = FIXTURE;
+  await rejects({ policyText, append: ['- Fine: nothing special.', '- Env: read $HOME first.'] }, 'harness.json policy.append line 2', 'a dollar sign', '- Env: read $HOME first.');
+  await rejects({ policyText, append: ['- Token: {{token}} here.'] }, 'harness.json policy.append line 1', 'a template token', '- Token: {{token}} here.');
+  await rejects({ policyText, append: ['- Token: ends }}'] }, 'policy.append line 1', 'a template token');
 });
 
 test('criterion 4: a recovery rebuild never refuses the policy an older builder accepted', async () => {
-  const project = projectWithoutWorkflows({ policy: policyDir(FIXTURE) });
+  const project = projectWithoutWorkflows({ policyText: FIXTURE });
   await buildRelease(project);
   const manifest = JSON.parse(read(path.join(project, 'harness.json')));
   writeJson(path.join(project, 'harness.json'), { ...manifest, policy: { append: ['- Env: read $HOME first.'] } });

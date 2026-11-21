@@ -79,7 +79,7 @@ test('a branch or comparison that cannot be read is fixed', () => {
 
 test('the built groom prompts read split-state.json and bind its fixed value', async () => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'build-'));
-  const skills = fs.mkdtempSync(path.join(TEST_TMP, 'skills-'));
+  const skills = path.join(dir, 'skills');
   writeJson(path.join(dir, 'harness.json'), {
     name: 'fixture', version: '1.0.0', agents: ['claude', 'codex'],
     archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: ['hb-engineering', 'ponytail', 'hb-testing'] },

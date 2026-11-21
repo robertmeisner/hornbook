@@ -193,7 +193,7 @@ function project(models, include = ['.shared', 'harness-task']) {
       core: { kind: 'plugin', source: { type: 'local', path: components('core') } },
       policy: { kind: 'policy', source: { type: 'local', path: components('policy') } },
       backlog: { kind: 'backlog', source: { type: 'local', path: components('backlog') } },
-      skills: skillsComponent(fs.mkdtempSync(path.join(TEST_TMP, 'skills-'))),
+      skills: skillsComponent(path.join(dir, 'skills')),
       workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include },
     },
   });

@@ -170,6 +170,9 @@ export async function deliver(project, id, actor, {
   // The task script's ledger fetch must see the old tip to audit rewrites.
   refreshRefs = (p) => git(p, 'fetch', '-q', 'origin', '+refs/heads/*:refs/remotes/origin/*', '^refs/heads/hb/backlog'),
   sayLock = (line) => console.error(line), now = () => new Date().toISOString(), beforeTakeover = null, countLeftovers = leftovers, readLockProcess = lockProcess,
+  // A host launch proof is written before Archon names its run, and the binding lands in runs.jsonl seconds later
+  // (DH-1020); run evidence waits this window out. Not settings; the tests pass a zero or one-poll window.
+  bindingMs = NAMING_MS, bindingPollMs = 2000, pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 } = {}) {
   if (!id || !/^[a-z]+:\S+$/.test(actor ?? '')) throw new Error('deliver needs a task id and --as <host>:<name>');
   const common = commonDir(project);
@@ -265,7 +268,23 @@ export async function deliver(project, id, actor, {
     // Only runs of the build workflow count: a run of another workflow (a groom) is never the source attempt. With
     // classify (the REVIEW case), an unsettled attempt that cannot be resumed (spend-stopped, or started on another
     // release than the active one) returns { stale } for a start-over stop instead of an unresolved or resumable attempt.
-    const sourceAttempt = (classify = false) => {
+    // A build launch writes its host launch proof before Archon names the run, and the binding lands in runs.jsonl seconds
+    // later (DH-1020). The run evidence is read only after an unbound proof has had its window, so a launch still being
+    // named is not reported as an unbound one; after the window the stop is exactly the one it was.
+    let bindingsSettled = false;
+    const settleBindings = async () => {
+      if (bindingsSettled) return;
+      bindingsSettled = true;
+      const unbound = () => deliveryRuns(project, id).some((r) => (!r.workflow || r.workflow === 'harness-task') && !r.run);
+      let waited = 0;
+      while (unbound() && waited < bindingMs) {
+        const step = Math.max(1, Math.min(bindingPollMs, bindingMs - waited));
+        await pause(step);
+        waited += step;
+      }
+    };
+    const sourceAttempt = async (classify = false) => {
+      await settleBindings();
       const all = listing();
       const matching = all.filter((r) => r.workflow_name === 'harness-task'
         && String(r.user_message ?? '').startsWith(`Backlog task ${id} `));
@@ -483,7 +502,9 @@ export async function deliver(project, id, actor, {
       const blocked = (why) => stop(`groom run ${run ?? '(not named)'} ${why}`, state, { ...(run && { run }), nextAction: check });
       if (res?.verdict !== 'passed') return blocked(`${res?.verdict === 'running' ? 'is still running' : `did not pass (${res?.verdict ?? 'no verdict'})`}${res?.problems?.length ? `: ${res.problems.join('; ')}` : res?.message ? `: ${res.message}` : ''}; read it with ${check}; delivery starts no second groom for this version of ${id}`);
       if (res.outcome === 'limit-reached') return blocked(`left ${id} unsettled: it reached its round limit${res.limit ? ` of ${res.limit} rounds` : ''}; read it with ${check}`);
-      if (res.recorded?.refused || !res.recorded?.proposalApplied) return blocked(`applied no proposal${res.recorded?.refused ? ` (${res.recorded.refused})` : ''}; read it with ${check}`);
+      // A stored passed verdict (readOnly) is a run the pump already recorded, possibly after retiring its worktree: the
+      // ledger state below, not the re-read, says whether its proposal was applied (DH-1020).
+      if (res.recorded?.refused || (!res.recorded?.proposalApplied && !res.readOnly)) return blocked(`applied no proposal${res.recorded?.refused ? ` (${res.recorded.refused})` : ''}; read it with ${check}`);
       const split = splitStop(run, res.artifacts);
       if (split) return split;
       if (hasOpen(state)) return stop(`findings need coordinator adjudication; the weighing starts at the start of the next call: ${weighNext()}`, state, { run, nextAction: weighNext() });
@@ -507,6 +528,12 @@ export async function deliver(project, id, actor, {
       // A recorded groom that failed or was blocked on this very version: another groom would repeat it.
       const failed = rows.find((r) => r.verdict && !['passed', 'retired'].includes(r.verdict) && groomVersion(r.artifacts) === state.show.version);
       if (failed) return stop(`groom run ${failed.id} of this version of ${id} was recorded ${failed.verdict}; delivery starts no second groom for an unchanged version: read the run with hb run --check ${failed.id} --as ${actor}, then edit the task or start the groom by hand`, state, { run: failed.id, nextAction: `hb run --check ${failed.id} --as ${actor}` });
+      // The pump grooms REFINING tasks in its own cycle, and may have started this one after the rows above were read. A
+      // groom it started is adopted here, immediately before this call would fire, never launched beside it (DH-1020):
+      // two grooms of one version make the second one's record-batch refuse.
+      let adopted;
+      try { adopted = await inFlight(groomRuns()); } catch (e) { return stop(`cannot read the groom runs of ${id}: ${e.message}; nothing launched`, state); }
+      if (adopted) return adopted;
       const denied = admit('harness-groom', state);
       if (denied) return denied;
       // The lock stays held through the launch until Archon names the run, so another delivery's count sees it.
@@ -551,11 +578,13 @@ export async function deliver(project, id, actor, {
     if (unready) return refine(rows);
     if (state.status.stage === 'DONE') return { outcome: 'complete', task: id, reason: `task ${id} is already complete`, status: state.status };
     if (['IMPLEMENTING', 'REVIEW'].includes(state.status.stage)) {
+      // The continuation reads runs.jsonl itself, so a binding still being written is waited out before it does.
+      await settleBindings();
       const continued = continuation(project, { id, version: state.show.version, claim: state.status.claim, decisions: state.show.interpretations ?? [] });
       if (continued) {
         if (continued.action !== 'resume') return stop(continued.reason, state, { nextAction: continued.nextAction, runs: continued.run ? [continued.run] : [] });
         let unfinished, attempt;
-        try { unfinished = integrationRefusal(openIntegrations()); attempt = sourceAttempt(); }
+        try { unfinished = integrationRefusal(openIntegrations()); attempt = await sourceAttempt(); }
         catch (e) { return stop(`cannot establish continuation evidence: ${e.message}; inspect the existing run before any retry`, state); }
         if (unfinished) return unfinished;
         const refused = attemptRefusal(attempt);
@@ -590,7 +619,7 @@ export async function deliver(project, id, actor, {
       let early, attempt;
       try {
         early = openIntegrations();
-        attempt = sourceAttempt(true);
+        attempt = await sourceAttempt(true);
       } catch (e) {
         return stop(`cannot establish the review recovery for ${id}: ${e.message}; inspect ${stateRel(project, 'runs.jsonl')}, ${stateRel(project, 'integration')}/ and hb ui before another run`, state);
       }
@@ -625,7 +654,7 @@ export async function deliver(project, id, actor, {
     const unfinished = integrationRefusal(early);
     if (unfinished) return unfinished;
     if (state.status.stage === 'IMPLEMENTING') {
-      const attempt = sourceAttempt();
+      const attempt = await sourceAttempt();
       const refused = attemptRefusal(attempt);
       if (refused) return refused;
       if (attempt) {

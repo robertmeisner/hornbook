@@ -2,12 +2,12 @@ name: harness-recheck
 description: Recheck one task version or one code commit with a fresh, read-only reviewer. The reviewer reads the whole task or change, marks each selected finding it still finds unresolved, and proposes any new blocker or should finding. It records nothing; the coordinator inspects the proposal with hb run --check and confirms its sha256 with --digest, and hb records one recheck receipt. Message is "<task id> <task|code> <version|commit>", for example "DH-3 code <commit>"; hb run sets it.
 provider: claude
 model: deepseek-flash
-effort: high
+effort: max
 nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.216 c7abe4b977638807f86ba3c1fba1fa4264ce5d8e394b277aab0048f65aff15e2
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.217 db69f4c701fd7ff7e1c3774d5273e4ec66ec8f6895b6c738395bdc037a240229
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-recheck "$ARGUMENTS"
 
   - id: load
@@ -20,7 +20,7 @@ nodes:
   - id: review
     provider: claude
     model: "deepseek-flash"
-    effort: high
+    effort: max
     depends_on: [load]
     context: fresh
     mutates_checkout: false
@@ -85,7 +85,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.216 c7abe4b977638807f86ba3c1fba1fa4264ce5d8e394b277aab0048f65aff15e2
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.217 db69f4c701fd7ff7e1c3774d5273e4ec66ec8f6895b6c738395bdc037a240229
       node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs check-recheck "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

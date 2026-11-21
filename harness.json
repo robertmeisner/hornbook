@@ -54,6 +54,7 @@
   "jev": true,
   "limits": {
     "dayTokens": 4000000000,
+    "stepUsd": 15,
     "runUsd": 50
   },
   "implementMaxTries": 15,

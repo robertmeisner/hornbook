@@ -386,20 +386,26 @@ function deliveryDeps({ stage, claim = { actor: { id: AT } }, gates = [], listin
 
 describe('hb deliver adopts the pump\'s groom and waits for a launch binding (DH-1020)', () => {
   test('a groom the pump started after the run list was read is adopted and never launched beside (AC 1)', async () => {
-    const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-adopt-'));
-    fs.mkdirSync(path.join(project, '.git'));
-    let listings = 0;
-    const pumpGroom = { id: 'groom-pump', workflow_name: 'harness-groom', status: 'running', started_at: '2026-01-01T00:00:00.000Z', user_message: 'DH-1\nRun input: none' };
-    const deps = deliveryDeps({
-      stage: 'REFINING', claim: null, gates: [{ into: 'READY', ok: false, reasons: ['no groom of the current version'] }],
-      // The first read is the one before the pump starts its groom; every later read is the pump's running groom.
-      listing: () => (++listings === 1 ? [] : [pumpGroom]),
-      resume: (runId, at) => { at.gates = approvalGate; return { run: runId, status: 'completed', verdict: 'passed', recorded: { proposalApplied: true } }; },
-    });
-    const result = await deliver(project, 'DH-1', AT, deps);
-    assert.equal(result.outcome, 'approval-required', JSON.stringify(result));
-    assert.deepEqual(deps.resumed, ['groom-pump']);
-    assert.deepEqual(deps.calls, [], 'two grooms of one version would make the second record-batch refuse');
+    for (const [what, result] of [
+      ['still running', (run, at) => ({ run, status: 'completed', verdict: 'passed', recorded: { proposalApplied: true } })],
+      // The pump recorded it, and retired its worktree, before delivery's check: a stored passed verdict, no new receipt.
+      ['already recorded', (run, at) => ({ run, status: 'completed', verdict: 'passed', readOnly: true, recorded: null })],
+    ]) {
+      const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-adopt-'));
+      fs.mkdirSync(path.join(project, '.git'));
+      let listings = 0;
+      const pumpGroom = { id: 'groom-pump', workflow_name: 'harness-groom', status: 'running', started_at: '2026-01-01T00:00:00.000Z', user_message: 'DH-1\nRun input: none' };
+      const deps = deliveryDeps({
+        stage: 'REFINING', claim: null, gates: [{ into: 'READY', ok: false, reasons: ['no groom of the current version'] }],
+        // The first read is the one before the pump starts its groom; every later read is the pump's running groom.
+        listing: () => (++listings === 1 ? [] : [pumpGroom]),
+        resume: (runId, at) => { at.gates = approvalGate; return result(runId, at); },
+      });
+      const outcome = await deliver(project, 'DH-1', AT, deps);
+      assert.equal(outcome.outcome, 'approval-required', `${what}: ${JSON.stringify(outcome)}`);
+      assert.deepEqual(deps.resumed, ['groom-pump'], what);
+      assert.deepEqual(deps.calls, [], `${what}: two grooms of one version would make the second record-batch refuse`);
+    }
   });
 
   test('with no groom run in the listing, delivery launches its own groom as before (AC 1 regression)', async () => {

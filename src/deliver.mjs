@@ -502,7 +502,9 @@ export async function deliver(project, id, actor, {
       const blocked = (why) => stop(`groom run ${run ?? '(not named)'} ${why}`, state, { ...(run && { run }), nextAction: check });
       if (res?.verdict !== 'passed') return blocked(`${res?.verdict === 'running' ? 'is still running' : `did not pass (${res?.verdict ?? 'no verdict'})`}${res?.problems?.length ? `: ${res.problems.join('; ')}` : res?.message ? `: ${res.message}` : ''}; read it with ${check}; delivery starts no second groom for this version of ${id}`);
       if (res.outcome === 'limit-reached') return blocked(`left ${id} unsettled: it reached its round limit${res.limit ? ` of ${res.limit} rounds` : ''}; read it with ${check}`);
-      if (res.recorded?.refused || !res.recorded?.proposalApplied) return blocked(`applied no proposal${res.recorded?.refused ? ` (${res.recorded.refused})` : ''}; read it with ${check}`);
+      // A stored passed verdict (readOnly) is a run the pump already recorded, possibly after retiring its worktree: the
+      // ledger state below, not the re-read, says whether its proposal was applied (DH-1020).
+      if (res.recorded?.refused || (!res.recorded?.proposalApplied && !res.readOnly)) return blocked(`applied no proposal${res.recorded?.refused ? ` (${res.recorded.refused})` : ''}; read it with ${check}`);
       const split = splitStop(run, res.artifacts);
       if (split) return split;
       if (hasOpen(state)) return stop(`findings need coordinator adjudication; the weighing starts at the start of the next call: ${weighNext()}`, state, { run, nextAction: weighNext() });

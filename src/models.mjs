@@ -35,8 +35,8 @@ const KEY = /^(?:([A-Za-z0-9_-]+)\.)?([A-Za-z0-9_*-]+)$/;
 // Sets whose route authenticates with one ambient variable for every step instead of a config folder's login: work-claude
 // runs the claude CLI on the work Claude account through the ambient ANTHROPIC_API_KEY. hb run stops before Archon starts
 // when it is unset, as it does for a vendor's key.
-export const SET_ROUTE_KEYS = { 'work-claude': 'ANTHROPIC_API_KEY' };
-export const routeKey = (modelSource) => SET_ROUTE_KEYS[String(modelSource ?? '').replace(/^set:/, '')] ?? null;
+const SET_ROUTE_KEYS = { 'work-claude': 'ANTHROPIC_API_KEY' };
+const routeKey = (modelSource) => SET_ROUTE_KEYS[String(modelSource ?? '').replace(/^set:/, '')] ?? null;
 
 // DeepSeek's Anthropic-compatible API; Claude steps reach it when hb run points the Archon process at it.
 export const DEEPSEEK = { url: 'https://api.deepseek.com/anthropic', key: 'DEEPSEEK_API_KEY', background: 'deepseek-flash' };

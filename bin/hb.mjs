@@ -58,8 +58,8 @@ const USAGE = `hb <command> [--project dir] [--help]
   build [--bump patch|minor|major]      build a candidate release; activates nothing
   upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe]
     update pins, build, validate, activate; one step
-  release [--bump patch|minor|major] [--no-push] --as <host:name> [--json]
-    in a Hornbook source checkout: locked upgrade, release.checks, one commit, one push, then release.after and hb task refresh of claimed task branches; puts the previous release back on a failure before the commit
+  release [--bump patch|minor|major] [--no-push] [--accept-release-commands] --as <host:name> [--json]
+    in a Hornbook source checkout: locked upgrade, release.checks, one commit, one push, then release.after and hb task refresh of claimed task branches; puts the previous release back on a failure before the commit; --accept-release-commands allows commands that differ from the active release's record
   update [component...]                 re-resolve remote versions and show the diff
   diff <release-a> <release-b> [--json] compare two releases
   validate <release-dir>                check a candidate in a disposable project
@@ -281,7 +281,7 @@ const HELP = {
   apply: 'hb apply [--force] [--as host:name]',
   build: 'hb build [--bump patch|minor|major]',
   upgrade: 'hb upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe]',
-  release: 'hb release [--bump patch|minor|major] [--no-push] --as <host:name> [--json]',
+  release: 'hb release [--bump patch|minor|major] [--no-push] [--accept-release-commands] --as <host:name> [--json]',
   update: 'hb update [component...]',
   diff: 'hb diff <release-a> <release-b> [--json]',
   validate: 'hb validate <release-dir>',
@@ -372,7 +372,7 @@ try {
     options: {
       version: { type: 'boolean' },
       days: { type: 'string' }, end: { type: 'string' }, project: { type: 'string', multiple: true }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
-      locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-push': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' }, claimed: { type: 'boolean' },
+      locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-push': { type: 'boolean' }, 'accept-release-commands': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' }, claimed: { type: 'boolean' },
       detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, 'recover-launch': { type: 'string' }, retire: { type: 'string' }, reason: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
       port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
       preflight: { type: 'boolean' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' },
@@ -680,7 +680,7 @@ const commands = {
     // The shared parser accepts these for other commands; ignored here, --no-activate would still release and push.
     if (args.length) throw new Error('hb release takes no arguments; nothing written');
     for (const key of ['no-activate', 'locked', 'no-probe', 'force', 'to']) if (opts[key] !== undefined) throw new Error(`--${key} does not apply to hb release; nothing written`);
-    const steps = await releaseProject(project, { actor: opts.as, bump: opts.bump ?? 'patch', push: !opts['no-push'] });
+    const steps = await releaseProject(project, { actor: opts.as, bump: opts.bump ?? 'patch', push: !opts['no-push'], acceptReleaseCommands: opts['accept-release-commands'] === true });
     const failed = steps.some((s) => s.status === 'failed');
     if (opts.json) show({ ok: !failed, steps }); else console.log(formatRelease(steps));
     if (failed) process.exitCode = 1;

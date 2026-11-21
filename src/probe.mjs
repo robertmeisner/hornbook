@@ -334,10 +334,28 @@ function archonPin(project) {
   try { return readJson(lockPath(project), {}).components?.archon?.version ?? null; } catch { return null; }
 }
 
-function gitRepo(dir) {
-  spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: dir, encoding: 'utf8', windowsHide: true });
-  spawnSync('git', ['add', '-A'], { cwd: dir, encoding: 'utf8', windowsHide: true });
-  spawnSync('git', ['-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid', 'commit', '-q', '-m', 'probe fixture'], { cwd: dir, encoding: 'utf8', windowsHide: true });
+// The limit every probe subprocess is ended at: the Archon calls, the fixture git calls and the detached spawn at 60 s
+// (the hb calls keep their own 600 s). HB_PROBE_TIMEOUT_MS shortens it for a test, so a test waits no production limit.
+const PROBE_TIMEOUT_MS = 60_000;
+export function probeTimeout(env = process.env) {
+  const raw = env.HB_PROBE_TIMEOUT_MS;
+  if (raw === undefined || raw === '') return PROBE_TIMEOUT_MS;
+  if (!/^[1-9]\d*$/.test(raw)) throw new Error(`HB_PROBE_TIMEOUT_MS must be a positive whole number of milliseconds, not "${raw}"`);
+  return Number(raw);
+}
+
+// One fixture git call, ended at the limit; an overrun is a failed probe that names the limit.
+function fixtureGit(env, dir, ...args) {
+  const timeout = probeTimeout(env);
+  const res = spawnSync('git', args, { cwd: dir, encoding: 'utf8', windowsHide: true, timeout });
+  if (res.error?.code === 'ETIMEDOUT') throw new Error(`git ${args.join(' ')} in the probe fixture ran past its limit of ${timeout} ms`);
+  return res;
+}
+
+function gitRepo(env, dir) {
+  fixtureGit(env, dir, 'init', '-q', '-b', 'main');
+  fixtureGit(env, dir, 'add', '-A');
+  fixtureGit(env, dir, '-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid', 'commit', '-q', '-m', 'probe fixture');
 }
 
 function firstLines(text, n = 1) {
@@ -388,24 +406,25 @@ export function createContext(project, options = {}) {
     return isolated;
   };
   const archon = overrides.archon ?? {};
-  const archonRun = archon.run ?? ((probeId, args, { cwd, timeout = 60_000 } = {}) => {
+  const archonRun = archon.run ?? ((probeId, args, { cwd, timeout = probeTimeout(env) } = {}) => {
     const [cmd, ...pre] = archonCommand();
     const res = spawnSync(cmd, [...pre, ...args], { cwd, env: archonEnv(probeId), encoding: 'utf8', timeout, windowsHide: true });
+    if (res.error?.code === 'ETIMEDOUT') throw new Error(`${cmd} ${args.join(' ')} ran past its limit of ${timeout} ms, so it was ended`);
     return { status: res.status, stdout: res.stdout ?? '', stderr: res.stderr ?? '', output: `${res.stdout ?? ''}${res.stderr ?? ''}`, error: res.error };
   });
   const archonVersion = archon.version ?? (() => {
     if (version !== undefined) return version;
-    const res = archonRun('archon-version', ['--version'], { cwd: work('archon-version'), timeout: 30_000 });
+    const res = archonRun('archon-version', ['--version'], { cwd: work('archon-version'), timeout: Math.min(30_000, probeTimeout(env)) });
     version = (res.output.match(/(\d+\.\d+\.\d+)/)?.[1]) ?? archonPin(project) ?? (firstLines(res.output) || null);
     return version;
   });
-  const archonSpawn = archon.spawn ?? ((probeId, args, { cwd } = {}) => {
+  const archonSpawn = archon.spawn ?? ((probeId, args, { cwd, timeout = probeTimeout(env) } = {}) => {
     const [cmd, ...pre] = archonCommand();
-    const child = spawn(cmd, [...pre, ...args], { cwd, env: archonEnv(probeId), stdio: 'ignore', windowsHide: true, detached: true });
+    const child = spawn(cmd, [...pre, ...args], { cwd, env: archonEnv(probeId), stdio: 'ignore', windowsHide: true, detached: true, timeout, killSignal: 'SIGKILL' });
     const alive = () => child.exitCode === null && child.signalCode === null;
     const stop = async () => {
       if (!alive()) return;
-      if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true });
+      if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true, timeout: probeTimeout(env) });
       else {
         try { process.kill(-child.pid, 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch { /* already gone */ } }
       }
@@ -435,13 +454,14 @@ export function createContext(project, options = {}) {
   const hbPath = options.hbPath ?? process.argv[1];
   const hb = (cwd, args) => {
     const res = spawnSync(process.execPath, [hbPath, ...args], { cwd, env: { ...env, HB_PROJECT: cwd }, encoding: 'utf8', timeout: 600_000, windowsHide: true, maxBuffer: 1 << 28 });
+    if (res.error?.code === 'ETIMEDOUT') throw new Error(`hb ${args.join(' ')} ran past its limit of 600000 ms, so it was ended`);
     if (res.status !== 0) throw new Error(`hb ${args.join(' ')} failed: ${firstLines(res.stderr || res.stdout)}`);
     return res.stdout;
   };
   const scratch = async (probe) => {
     const dir = createScratchProject(probe.id, { home: userHome(env) });
     fs.writeFileSync(path.join(dir, 'README.md'), `# ${probe.id}\n\nA disposable project for hb probe.\n`);
-    gitRepo(dir);
+    gitRepo(env, dir);
     hb(dir, ['init', '--local-remote']);
     const manifest = readJson(manifestPath(dir));
     manifest.modelSet = 'deepseek-only';
@@ -552,7 +572,7 @@ function writeFixtureTask(dir) {
 function prepareArchon(ctx, id, name) {
   const dir = ctx.work(id, 'repo');
   copyTree(ctx.fixturePath('archon', name), dir);
-  gitRepo(dir);
+  gitRepo(ctx.env, dir);
   return dir;
 }
 
@@ -583,7 +603,7 @@ async function archonContextResume(ctx) {
 
 async function archonDefaultAssistant(ctx) {
   const dir = ctx.work('archon-default-assistant', 'repo');
-  spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: dir, encoding: 'utf8', windowsHide: true });
+  fixtureGit(ctx.env, dir, 'init', '-q', '-b', 'main');
   const res = ctx.archon.run('archon-default-assistant', ['validate', 'workflows'], { cwd: dir });
   return {
     version: ctx.archon.version(),

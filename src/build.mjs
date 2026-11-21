@@ -878,6 +878,9 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
     id, name: manifest.name, version: manifest.version, content, lockFingerprint: lock.fingerprint, builder,
     components, plugins, skills, tools, gates, sessions, sessionFallbacks, agents, backlog,
     improvement: manifest.improvement ?? null, jev, estimate,
+    // The release commands as the manifest sets them, so hb release can name a change to them (DH-1041); release.include
+    // is a staging path, not a command.
+    release: { checks: manifest.release?.checks ?? {}, after: manifest.release?.after ?? [] },
     archon: models ? { ...archon, models, modelSource, providers: [...new Set([manifest.archon.provider, ...Object.values(models).flatMap((w) => Object.values(w).map((m) => m.provider))])] } : archon,
   });
   const source = { ...(modelSource && { modelSource }), ...(modelSetIgnored && { modelSetIgnored }) };

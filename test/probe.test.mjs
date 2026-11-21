@@ -3,9 +3,10 @@
 // recorded requests. Every service is a stub (test/fixtures/jev/stub.mjs, test/fixtures/probe/archon/stub.mjs): no
 // network, no key and no spend.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import cp, { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
@@ -13,7 +14,7 @@ import { HARNESS_GITIGNORE } from '../src/util.mjs';
 import { stateName, stateRel } from '../src/names.mjs';
 import {
   DEEPSEEK_MODEL, FINDINGS, HISTORY_FILE, PROBES, ProbeRefusal, appendHistory, createContext, createScratchProject, finding, historyFile,
-  lastByService, lastSuccessful, monthSpend, printRecord, probeExit, probeReminder, probeStatus, readHistory, registry,
+  lastByService, lastSuccessful, monthSpend, printRecord, probeExit, probeReminder, probeStatus, probeTimeout, readHistory, registry,
   runProbe, runProbes, selectProbes,
 } from '../src/probe.mjs';
 
@@ -445,6 +446,65 @@ test('the recorded requests are the claim-baseline fixtures, and their answers n
   for (const hash of ['61b811f99b1ce599a5b40a6bce20a3480b3106b3c54e47d5f1b828c9b4f85165', '3b1b3fb88ac7602a6a697e45929ccdcd781e61f57071b201fc3534a56605144b', recorded.baseline]) {
     assert.ok(page.includes(hash), `docs/findings.md records ${hash}`);
   }
+});
+
+// --- Subprocess limits -----------------------------------------------------------------------------
+
+// The child-process options a probe starts while fn runs, so the limit a probe passes is checked where it is set.
+async function childCalls(fn) {
+  const calls = [];
+  const originalSpawn = cp.spawn;
+  const originalSpawnSync = cp.spawnSync;
+  cp.spawn = function spawn(command, args, options) { calls.push({ kind: 'spawn', command, args, options }); return originalSpawn.call(this, command, args, options); };
+  cp.spawnSync = function spawnSync(command, args, options) { calls.push({ kind: 'spawnSync', command, args, options }); return originalSpawnSync.call(this, command, args, options); };
+  syncBuiltinESMExports();
+  try { return { result: await fn(), calls }; } finally {
+    cp.spawn = originalSpawn;
+    cp.spawnSync = originalSpawnSync;
+    syncBuiltinESMExports();
+  }
+}
+
+test('the probe subprocess limit is 60 s, HB_PROBE_TIMEOUT_MS shortens it, and anything else is refused', () => {
+  assert.equal(probeTimeout({}), 60_000);
+  assert.equal(probeTimeout({ HB_PROBE_TIMEOUT_MS: '' }), 60_000);
+  assert.equal(probeTimeout({ HB_PROBE_TIMEOUT_MS: '250' }), 250);
+  for (const bad of ['0', '-1', '1.5', 'abc', ' 5']) assert.throws(() => probeTimeout({ HB_PROBE_TIMEOUT_MS: bad }), /HB_PROBE_TIMEOUT_MS must be a positive whole number of milliseconds/, bad);
+});
+
+test('the fixture git calls and the detached Archon spawn carry a finite timeout', async () => {
+  const dir = project('timeouts');
+  const ctx = createContext(dir, {
+    env: { ...process.env, HB_TEST_ARCHON: archonStub, HB_PROBE_ROOT: path.join(TEST_TMP, 'probe-timeout-root') },
+    now: fixedNow, print: () => {},
+  });
+  const { result, calls } = await childCalls(async () => [
+    await runProbe(probeOf('archon-ignored-keys'), ctx),
+    await runProbe(probeOf('archon-cancel'), ctx),
+  ]);
+  for (const r of result) assert.equal(r.record.result, 'unchanged', JSON.stringify(r.record));
+  const gitCalls = calls.filter((c) => c.kind === 'spawnSync' && c.command === 'git');
+  assert.ok(gitCalls.length >= 4, `the fixture git calls are recorded: ${gitCalls.length}`);
+  for (const call of gitCalls) assert.ok(Number.isFinite(call.options?.timeout) && call.options.timeout > 0, `git ${call.args[0]} has a finite timeout: ${JSON.stringify(call.options)}`);
+  const spawned = calls.filter((c) => c.kind === 'spawn');
+  assert.equal(spawned.length, 1, 'the detached Archon spawn is recorded');
+  assert.equal(spawned[0].options.detached, true);
+  assert.ok(Number.isFinite(spawned[0].options.timeout) && spawned[0].options.timeout > 0, `the detached spawn has a finite timeout: ${JSON.stringify(spawned[0].options)}`);
+});
+
+test('a probe subprocess that overruns is ended and recorded as failed with the limit named, so the probe run returns', async () => {
+  const dir = project('overrun');
+  const stub = path.join(dir, 'hanging-archon.mjs');
+  fs.writeFileSync(stub, "if (process.argv.includes('--version')) { console.log('archon 0.13.2'); process.exit(0); }\nsetInterval(() => {}, 1000);\n");
+  const ctx = createContext(dir, {
+    env: { ...process.env, HB_TEST_ARCHON: stub, HB_PROBE_TIMEOUT_MS: '250', HB_PROBE_ROOT: path.join(TEST_TMP, 'probe-overrun-root') },
+    now: fixedNow, print: () => {},
+  });
+  const result = await runProbe(probeOf('archon-ignored-keys'), ctx);
+  assert.equal(result.record.result, 'error');
+  assert.match(result.record.detail, /ran past its limit of 250 ms, so it was ended/);
+  assert.equal(probeExit([result]), 1);
+  assert.equal(readHistory(dir).length, 1, 'the overrun is recorded as failed');
 });
 
 // --- CLI -------------------------------------------------------------------------------------------

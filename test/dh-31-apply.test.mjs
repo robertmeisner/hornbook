@@ -255,6 +255,13 @@ function applyLines(result) {
 
 const stage = (dir, commands) => { for (const command of commands) execFileSync('/bin/sh', ['-c', command], { cwd: dir, stdio: 'pipe', windowsHide: true }); };
 
+test('the repository marks release payloads generated and still ignores them', () => {
+  assert.match(fs.readFileSync(path.join(root, '.gitattributes'), 'utf8'), /^\.harness\/releases\/\*\* linguist-generated=true -diff$/m);
+  assert.match(fs.readFileSync(path.join(root, '.harness/.gitignore'), 'utf8'), /^releases\/$/m);
+  const probe = '.harness/releases/hb-attribute-probe/release.json';
+  assert.equal(git(root, 'check-ignore', probe).trim(), probe);
+});
+
 test('apply names the setup files to stage, with removals and the ignored release payload', async () => {
   const dir = stagingFixture('staging-paths');
   const options = { installTools: fakeTools, doctor: fakeDoctor, actor: 'human:test' };
@@ -346,6 +353,50 @@ test('apply names the setup files to stage, with removals and the ignored releas
   assert.equal(detached.setup.branch, null);
   assert.deepEqual(detached.setup.commands, []);
   assert.match(applyLines(detached), /Setup files to save \(detached HEAD\): none\./);
+});
+
+test('an activation takes the older release folders out of Git and keeps their files on disk', async () => {
+  const dir = stagingFixture('staging-older-releases');
+  const options = { installTools: fakeTools, doctor: fakeDoctor, actor: 'human:test' };
+  const first = await applyProject(dir, options);
+  const older = `.hornbook/releases/${first.id}`;
+  // Nothing older is tracked yet: no removal command, and the release folder's forced add is the one it always was.
+  assert.deepEqual(first.setup.olderReleases, []);
+  assert.ok(first.setup.commands.every((command) => !command.startsWith('git rm')), first.setup.commands.join('\n'));
+  assert.ok(first.setup.commands.includes(`git add -f -- ':(literal)${older}'`), first.setup.commands.join('\n'));
+  if (process.platform !== 'win32') stage(dir, first.setup.commands);
+  else { git(dir, 'add', '-A'); git(dir, 'add', '-f', path.join('.hornbook', 'releases', first.id)); }
+  git(dir, 'commit', '-qm', 'first setup');
+  const oldFiles = git(dir, 'ls-files', '-z', '--', older).split('\0').filter(Boolean);
+  assert.ok(oldFiles.length > 1, oldFiles.join('\n'));
+
+  writeJson(path.join(dir, 'harness.json'), { ...readJson(path.join(dir, 'harness.json')), version: '1.0.1' });
+  const next = await applyProject(dir, options);
+  assert.equal(next.id, 'staging-1.0.1');
+  assert.deepEqual(next.setup.olderReleases, [older]);
+  assert.ok(next.setup.commands.includes(`git add -f -- ':(literal).hornbook/releases/${next.id}'`), next.setup.commands.join('\n'));
+  const removal = next.setup.commands.filter((command) => command.startsWith('git rm'));
+  assert.deepEqual(removal, [next.setup.commands.at(-1)]);
+  assert.match(removal[0], /^git rm -r --cached --pathspec-from-file=\S*hb-setup-removals --pathspec-file-nul$/);
+  assert.deepEqual(fs.readFileSync(path.join(dir, '.git', 'hb-setup-removals'), 'utf8').split('\0'), [`:(literal)${older}`]);
+  const text = applyLines(next);
+  assert.match(text, /and 1 older release folder\(s\) to remove from Git \(their files stay on disk\)/);
+  assert.ok(text.includes(removal[0]));
+
+  // The printed commands are the whole setup: after running them and committing, only the active folder is tracked.
+  if (process.platform !== 'win32') stage(dir, next.setup.commands);
+  else { git(dir, 'add', '-A'); git(dir, 'add', '-f', path.join('.hornbook', 'releases', next.id)); git(dir, 'rm', '-r', '--cached', '--', older); }
+  git(dir, 'commit', '-qm', 'only the active release in Git');
+  const tracked = git(dir, 'ls-files', '-z', '.hornbook/releases').split('\0').filter(Boolean);
+  assert.ok(tracked.length > 0);
+  assert.ok(tracked.every((rel) => rel.startsWith(`.hornbook/releases/${next.id}/`)), tracked.slice(0, 5).join('\n'));
+  assert.ok(oldFiles.every((rel) => fs.existsSync(path.join(dir, rel))), 'the older payload stays on disk');
+
+  // With no older folder tracked the section prints no removal command, and the setup is complete.
+  const after = await applyProject(dir, options);
+  assert.deepEqual(after.setup.olderReleases, []);
+  assert.deepEqual(after.setup.commands, []);
+  assert.doesNotMatch(applyLines(after), /older release folder/);
 });
 
 test('the apply that creates the ledger records the roles of the first setup: an agent coordinates and is product owner', async () => {

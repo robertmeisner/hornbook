@@ -1,5 +1,5 @@
-// DH-1014: hb brief and hb report show one read-only ui line. The health answer is injected and the console records are
-// fixture files, so no server is started, stopped or probed over the network.
+// DH-1035: hb brief and hb report show one read-only ui line from this project's page start record. The page answer is
+// injected and the records are fixture files, so no server is started, stopped or probed over the network.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -7,7 +7,7 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { brief, briefText } from '../src/brief.mjs';
 import { report, render } from '../src/report.mjs';
-import { uiState } from '../src/ui-state.mjs';
+import { pageRecordPath, uiState } from '../src/ui-state.mjs';
 import { statePath } from '../src/names.mjs';
 import { writeJson } from '../src/util.mjs';
 
@@ -23,10 +23,13 @@ function fixture(name) {
 
 const command = (dir) => `hb ui --project ${path.resolve(dir)}`;
 
-// The DH-1012 console record: the process, its port and the project it serves.
-const record = (dir, fields) => ({ pid: process.pid, port: 3090, project: path.resolve(dir), host: 'fixture-host', release: 'rel-1', pin: '0.14.0', startedAt: NOW, ...fields });
+// The DH-1035 page start record: the page process, its bound port and the project it serves.
+const record = (dir, fields) => ({ pid: process.pid, port: 3090, project: path.resolve(dir), host: 'fixture-host', startedAt: NOW, ...fields });
 
-// Both outputs of the two commands, with the one health read already resolved.
+// The DH-1012 console record, which no longer decides the line.
+const consoleRecord = (dir) => ({ pid: process.pid, port: 3090, project: path.resolve(dir), host: 'fixture-host', release: 'rel-1', pin: '0.14.0', startedAt: NOW });
+
+// Both outputs of the two commands, with the one page read already resolved.
 const briefFor = (dir, ui) => brief(dir, { fetch: false, now: NOW, archon: { runs: () => ({ runs: [] }), get: () => ({}) }, ui });
 const reportFor = (dir, ui) => report(dir, { now: NOW, since: NOW, runs: async () => ({ runs: [] }), balance: async () => ({ error: 'not read' }), env: {}, ui: async () => ui });
 
@@ -39,49 +42,63 @@ const assertBothOutputs = async (dir, ui, line) => {
   assert.match(render(r), line);
 };
 
-test('a live record with an answering health shows its URL and pid', async () => {
+test('a live page record with an answering page shows its URL and pid', async () => {
   const dir = fixture('live');
-  writeJson(statePath(dir, 'ui.json'), record(dir, {}));
+  writeJson(pageRecordPath(dir), record(dir, {}));
   const urls = [];
-  const fetchImpl = async (url) => { urls.push(url); return { ok: true, json: async () => ({ version: '0.14.0' }) }; };
+  const fetchImpl = async (url) => { urls.push(url); return { ok: true }; };
   const ui = await uiState(dir, { fetchImpl });
-  assert.deepEqual(urls, ['http://127.0.0.1:3090/api/health'], 'one health read, on the recorded port');
+  assert.deepEqual(urls, ['http://127.0.0.1:3090/'], 'one page read, on the recorded port');
   assert.deepEqual(ui, { state: 'live', url: 'http://127.0.0.1:3090/', pid: process.pid });
   await assertBothOutputs(dir, ui, new RegExp(`ui: running at http://127\\.0\\.0\\.1:3090/ \\(pid ${process.pid}\\)`));
 });
 
-test('a dead record shows the proposal, and a dead pid is not probed', async () => {
+test('a dead page record shows the proposal, and a dead pid is not read', async () => {
   const dir = fixture('dead');
-  writeJson(statePath(dir, 'ui.json'), record(dir, { pid: DEAD_PID }));
+  writeJson(pageRecordPath(dir), record(dir, { pid: DEAD_PID }));
   let reads = 0;
-  const ui = await uiState(dir, { fetchImpl: async () => { reads += 1; return { ok: true, json: async () => ({ version: '0.14.0' }) }; } });
-  assert.equal(reads, 0, 'a recorded pid that is gone is not probed');
+  const ui = await uiState(dir, { fetchImpl: async () => { reads += 1; return { ok: true }; } });
+  assert.equal(reads, 0, 'a recorded pid that is gone is not read');
   assert.deepEqual(ui, { state: 'dead', url: 'http://127.0.0.1:3090/', pid: DEAD_PID, command: command(dir), proposal: `to start the page, run: ${command(dir)}` });
   await assertBothOutputs(dir, ui, new RegExp(`ui: not running; to start the page, run: ${command(dir).replaceAll('.', '\\.')}`));
 
-  // A live pid whose health answer fails is equally a dead record, after exactly one read.
-  writeJson(statePath(dir, 'ui.json'), record(dir, {}));
+  // A live pid whose page does not answer is equally a dead record, after exactly one read.
+  writeJson(pageRecordPath(dir), record(dir, {}));
   let failed = 0;
-  const unhealthy = await uiState(dir, { fetchImpl: async () => { failed += 1; return null; } });
+  const unanswered = await uiState(dir, { fetchImpl: async () => { failed += 1; return { ok: false }; } });
   assert.equal(failed, 1);
-  assert.equal(unhealthy.state, 'dead');
-  assert.equal(unhealthy.pid, process.pid);
+  assert.equal(unanswered.state, 'dead');
+  assert.equal(unanswered.pid, process.pid);
+  let thrown = 0;
+  const refused = await uiState(dir, { fetchImpl: async () => { thrown += 1; throw new Error('ECONNREFUSED'); } });
+  assert.equal(thrown, 1, 'a refused connection is one failed read');
+  assert.equal(refused.state, 'dead', 'a refused connection is a dead record');
 });
 
-test('no record shows the proposal', async () => {
+test('no page record shows the proposal', async () => {
   const dir = fixture('empty-record');
-  writeJson(statePath(dir, 'ui.json'), null);
+  writeJson(pageRecordPath(dir), null);
   let reads = 0;
-  const ui = await uiState(dir, { fetchImpl: async () => { reads += 1; return { ok: true, json: async () => ({ version: '0.14.0' }) }; } });
-  assert.equal(reads, 0, 'no record means no health read');
+  const ui = await uiState(dir, { fetchImpl: async () => { reads += 1; return { ok: true }; } });
+  assert.equal(reads, 0, 'no record means no page read');
   assert.deepEqual(ui, { state: 'none', command: command(dir), proposal: `to start the page, run: ${command(dir)}` });
   await assertBothOutputs(dir, ui, new RegExp(`ui: not running; to start the page, run: ${command(dir).replaceAll('.', '\\.')}`));
 });
 
-test('no ui.json at all shows the proposal with the bare command', async () => {
+test('no ui-page.json at all shows the proposal with the bare command', async () => {
   const dir = fixture('no-file');
   const ui = await uiState(dir);
   assert.deepEqual(ui, { state: 'none', command: command(dir), proposal: `to start the page, run: ${command(dir)}` });
   assert.equal(ui.command, `hb ui --project ${path.resolve(dir)}`, 'the bare command is printed exactly');
   await assertBothOutputs(dir, ui, new RegExp(`ui: not running; to start the page, run: hb ui --project ${path.resolve(dir).replaceAll('.', '\\.')}`));
+});
+
+test('a live console record alone does not make the line say running', async () => {
+  const dir = fixture('console-only');
+  writeJson(statePath(dir, 'ui.json'), consoleRecord(dir));
+  let reads = 0;
+  const ui = await uiState(dir, { fetchImpl: async () => { reads += 1; return { ok: true }; } });
+  assert.equal(reads, 0, 'a console is not the page, so nothing is read');
+  assert.deepEqual(ui, { state: 'none', command: command(dir), proposal: `to start the page, run: ${command(dir)}` });
+  await assertBothOutputs(dir, ui, new RegExp(`ui: not running; to start the page, run: ${command(dir).replaceAll('.', '\\.')}`));
 });

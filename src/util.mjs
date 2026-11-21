@@ -9,7 +9,7 @@ import { storePath } from './names.mjs';
 export const userHome = (env = process.env) => env.HB_HOME ?? os.homedir();
 export const storeDir = (env = process.env) => storePath(userHome(env));
 
-export const HARNESS_GITIGNORE = 'build/\nreleases/\nui.json\nproviders.json\npending.json\nlocal.json\nruns.jsonl\nlast-run*.log\nfriction.jsonl\nsteps.jsonl\nretrospective/\nupstream/\nintegration/\ntask-context/\nreplaced/\nprobe-history.jsonl\n';
+export const HARNESS_GITIGNORE = 'build/\nreleases/\nui.json\nui-page.json\nproviders.json\npending.json\nlocal.json\nruns.jsonl\nlast-run*.log\nfriction.jsonl\nsteps.jsonl\nretrospective/\nupstream/\nintegration/\ntask-context/\nreplaced/\nprobe-history.jsonl\n';
 
 export const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 

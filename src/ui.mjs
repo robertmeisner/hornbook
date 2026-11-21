@@ -1,6 +1,7 @@
 // One read-only local page: Archon's console first and one Backlog.md board per named project (DH-1012). Each board
 // serves a disposable snapshot of that project's freshly fetched ledger, so nothing is written in a project or its
-// backlog/; the page and every URL on it stay on 127.0.0.1.
+// backlog/; the page records its own start in each named project's state folder (ui-page.json) and removes it when it
+// stops. The page and every URL on it stay on 127.0.0.1.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -11,7 +12,8 @@ import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { LINE_MS, activeFacts, archonEnv, consoleChild, gone, observeUi, readUiHealth, uiLine } from './archon.mjs';
 import { MANIFEST_NAMES, baseManifestPath } from './names.mjs';
 import { readActive } from './project.mjs';
-import { readJson, run } from './util.mjs';
+import { pageRecordPath } from './ui-state.mjs';
+import { readJson, run, writeJson } from './util.mjs';
 
 const WAIT_MS = 600000;
 const BOARD_PORT = 6420;
@@ -301,6 +303,7 @@ export async function openUi(named = [], options = {}) {
   const projects = resolveProjects(named, cwd);
   const snapshots = [];
   const started = [];
+  const pageRecords = [];
   let page = null;
   let html = startingPage();
   let stopping = false;
@@ -314,6 +317,10 @@ export async function openUi(named = [], options = {}) {
     if (ended) return;
     ended = true;
     off();
+    // Only a record this process wrote is removed: a later page for the same project has replaced it with its own pid.
+    for (const file of pageRecords.splice(0)) {
+      try { if (readJson(file, null)?.pid === process.pid) fs.rmSync(file, { force: true }); } catch { /* leave an unreadable record */ }
+    }
     if (page) {
       const pageClosed = new Promise((resolve) => page.close(() => resolve()));
       page.closeAllConnections?.();
@@ -332,6 +339,14 @@ export async function openUi(named = [], options = {}) {
       res.end(html);
     });
     await bindPage(page, port);
+    const pagePort = page.address().port;
+    // One record per named project, written before the URL is announced so a session that reads the line right after
+    // this start sees the page; a project whose state folder cannot be written stops the start.
+    for (const project of projects) {
+      const file = pageRecordPath(project.dir);
+      writeJson(file, { pid: process.pid, port: pagePort, project: project.dir, host: os.hostname(), startedAt: new Date().toISOString() });
+      pageRecords.push(file);
+    }
     const reused = await liveConsole(projects[0].dir, { health, archonHome });
     const consolePortUsed = reused ? reused.port : await consolePort();
     const consoleUrl = `http://127.0.0.1:${consolePortUsed}/`;
@@ -368,7 +383,7 @@ export async function openUi(named = [], options = {}) {
     // A reused console was probed when it was chosen; it is waited for again with the servers, and never ended.
     if (reused) await waitServer({ label: 'Archon console', url: consoleUrl, child: null, probe: () => health(consolePortUsed) }, { timeoutMs, pollMs, lineMs, note, stopping: () => stopping });
     if (stopping) { await finish(); return 0; }
-    say(`hb: ui: http://127.0.0.1:${page.address().port}/`);
+    say(`hb: ui: http://127.0.0.1:${pagePort}/`);
     await stoppedPromise;
     await finish();
     return 0;

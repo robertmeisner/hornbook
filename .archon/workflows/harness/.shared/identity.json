@@ -1,8 +1,8 @@
 {
-  "release": "hornbook-0.12.219",
+  "release": "hornbook-0.12.220",
   "lockFingerprint": "acaae0bd7757d11fe0c2a85d46bb2848e10feaeac497d7878b92e4f25c570160",
   "provider": "claude",
-  "model": "claude-sonnet-5-5",
+  "model": "deepseek-flash",
   "effort": "max",
-  "modelSource": "set:work-claude"
+  "modelSource": "set:deepseek-only"
 }

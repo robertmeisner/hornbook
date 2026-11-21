@@ -29,7 +29,7 @@
   "archon": {
     "provider": "claude",
     "model": "deepseek-flash",
-    "effort": "max",
+    "effort": "high",
     "workflowPlugins": [
       "read-guard"
     ]

@@ -63,6 +63,7 @@ function localPath(source, id) {
   if (within(root, layerRoot(base)) || within(root, builderRoot)) return root;
   throw new Error(`${id ? `${id}: ` : ''}source.path resolves outside the manifest layer's root and this builder's checkout`);
 }
+
 // An exact pin names one release (x.y.z) or one full commit; anything else is a range or no pin.
 function exactPin(source) {
   if (source.commit !== undefined) return { commit: source.commit };

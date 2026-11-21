@@ -88,6 +88,49 @@ test('AC1 and AC4: a scheme-less absolute path and a file:// URL resolve from th
   assert.match(plain.treeSha256, /^[0-9a-f]{64}$/);
 });
 
+// Git URL rewrites map the documented network forms to the local repository, so no test reaches the network.
+const withUrlRewrite = async (fn) => {
+  const rewrite = {
+    'https://github.com/owner/repo.git': up,
+    'https://github.com/owner/repo': up,
+    'ssh://git@github.com/owner/repo.git': up,
+    'git@github.com:owner/repo.git': up,
+  };
+  const names = ['GIT_CONFIG_COUNT'];
+  Object.keys(rewrite).forEach((prefix, i) => names.push(`GIT_CONFIG_KEY_${i}`, `GIT_CONFIG_VALUE_${i}`));
+  const saved = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+  process.env.GIT_CONFIG_COUNT = String(Object.keys(rewrite).length);
+  Object.entries(rewrite).forEach(([prefix, target], i) => {
+    process.env[`GIT_CONFIG_KEY_${i}`] = `url.${target}.insteadOf`;
+    process.env[`GIT_CONFIG_VALUE_${i}`] = prefix;
+  });
+  try {
+    return await fn();
+  } finally {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+};
+
+test('AC4: https, explicit ssh, scp-like ssh and the repo shorthand resolve through a git URL rewrite', async () => {
+  const base = await resolveComponent('base', gitComponent());
+  const forms = [
+    ['https', { url: 'https://github.com/owner/repo.git' }],
+    ['ssh', { url: 'ssh://git@github.com/owner/repo.git' }],
+    ['scp', { url: 'git@github.com:owner/repo.git' }],
+    ['repo', { repo: 'owner/repo' }],
+  ];
+  await withUrlRewrite(async () => {
+    for (const [name, extra] of forms) {
+      const resolved = await resolveComponent(name, { kind: 'skills', source: { type: 'git', path: 'skills', constraint: '1.0.0', ...extra } });
+      assert.equal(resolved.commit, base.commit, name);
+      assert.equal(resolved.version, '1.0.0', name);
+    }
+  });
+});
+
 // --- HIGH 2: the component path ---
 
 test('AC2: a remote source.path that is absolute or holds a dot-dot segment is refused before git runs', async () => {

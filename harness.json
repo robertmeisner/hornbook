@@ -1,6 +1,6 @@
 {
   "name": "hornbook",
-  "version": "0.12.217",
+  "version": "0.12.219",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -28,7 +28,7 @@
   },
   "archon": {
     "provider": "claude",
-    "model": "deepseek-flash",
+    "model": "claude-sonnet-5-5",
     "effort": "max",
     "workflowPlugins": [
       "read-guard"
@@ -50,7 +50,7 @@
       "- Weighing rule: when shaping, building or reviewing, name which goal a tradeoff serves, and a gate or check is added only where its measured value is worth its cost."
     ]
   },
-  "modelSet": "deepseek-only",
+  "modelSet": "work-claude",
   "jev": true,
   "limits": {
     "dayTokens": 4000000000,

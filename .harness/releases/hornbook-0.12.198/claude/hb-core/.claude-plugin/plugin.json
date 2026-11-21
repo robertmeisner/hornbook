@@ -1,6 +1,0 @@
-{
-  "name": "hb-core",
-  "version": "1.0.0",
-  "description": "Loads the harness's effective policy into Claude Code sessions.",
-  "author": { "name": "Hornbook" }
-}

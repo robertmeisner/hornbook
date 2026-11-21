@@ -298,6 +298,12 @@ export function runArtifacts(detail, runId) {
   return path.join(path.dirname(logs), 'artifacts', 'runs', runId);
 }
 
+// The artifacts folder only from an absolute transcript_path: without one there is no base, and runArtifacts would
+// fall back to a path relative to hb's working directory.
+export function runArtifactsOf(detail, runId) {
+  return typeof detail?.transcript_path === 'string' && path.isAbsolute(detail.transcript_path) ? runArtifacts(detail, runId) : null;
+}
+
 // The completed gate output binds the manifest; its hashes bind every retained log.
 export function groomBaselineEvidence(nodes, artifacts, state = 'completed') {
   try {
@@ -831,10 +837,13 @@ function ledgerChanges(project, before) {
   return git(project, 'log', '--format=%h %(trailers:key=Hb-Actor,valueonly,separator=) %s', range).stdout.trim().split(/\r?\n/).filter(Boolean);
 }
 
-// Fetches origin's <branch> into its remote-tracking ref, the ref Archon cuts a run from. { missing } | { error } | { ref }.
+// Fetches origin's <branch> into its remote-tracking ref, the ref Archon cuts a run from. { invalid } | { missing } |
+// { error } | { ref }. The branch goes into a refspec, so git's own ref-name rule refuses a name git would misread, and a
+// leading dash is refused explicitly because that rule accepts it (as doctor adds beside the same check) (DH-1041).
 // One network trip when the branch is there; only a failed fetch asks ls-remote, to tell a missing branch from an
 // unreachable origin (DH-995). git's own fetch text may be translated, so only ls-remote's status 2 says missing.
 export function fetchBranch(project, branch) {
+  if (typeof branch !== 'string' || branch.startsWith('-') || !git(project, 'check-ref-format', `refs/heads/${branch}`).ok) return { invalid: branch };
   const ref = `refs/remotes/origin/${branch}`;
   stillWorking(`fetch ${branch} from origin`);
   const fetched = git(project, 'fetch', '-q', 'origin', `+refs/heads/${branch}:${ref}`);
@@ -876,6 +885,7 @@ function deliver(project, trustedId, provenanceId, status, head, runBranch, runI
   if (!/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(id)) return refuse(`${id} is not a task id; not pushed`);
   if (!head) return refuse('the run has no head; not pushed');
   const fetched = fetchBranch(project, branch);
+  if (fetched.invalid) return refuse(`${branch} is not a valid refs/heads/ name; not pushed`);
   if (fetched.missing) return refuse(`origin has no ${branch}; not pushed`);
   if (fetched.error) return refuse(`cannot fetch ${branch} from origin: ${fetched.error}; not pushed`);
   const sha = git(project, 'rev-parse', fetched.ref).stdout.trim();
@@ -904,6 +914,7 @@ export function checkTaskBranch(project, id, { integration = 'main', actor } = {
   if (!active) throw new Error('no active harness in this project');
   const branch = `hb/task/${id}`;
   const task = originRelease(project, branch);
+  if (task.invalid) throw new Error(`${branch} is not a valid refs/heads/ name; the run is cut from it, so correct the task id`);
   if (task.missing) throw new Error(`origin has no ${branch}; the run is cut from it, so push it or claim ${id} again`);
   if (task.error) throw new Error(`cannot read ${branch} from origin: ${task.error}`);
   if (!task.release) throw new Error(`${branch} has no readable ${stateRel(project, 'ledger.json')} with a release`);
@@ -913,7 +924,7 @@ export function checkTaskBranch(project, id, { integration = 'main', actor } = {
   const head = `origin's ${branch} holds harness ${task.release}, but this project's active harness is ${active}; the run's provenance check would fail.`;
   const main = originRelease(project, integration);
   if (main.release !== active) {
-    const holds = main.missing ? 'does not exist' : main.error ? `cannot be read (${main.error})` : main.release ? `holds ${main.release}` : 'holds no readable ledger';
+    const holds = main.invalid ? 'is not a valid refs/heads/ name' : main.missing ? 'does not exist' : main.error ? `cannot be read (${main.error})` : main.release ? `holds ${main.release}` : 'holds no readable ledger';
     throw stale([head, `origin/${integration} ${holds}, so merging it would not help.`,
       `Commit and push the activation of ${active} to ${integration}, or bring this checkout to the release origin/${integration} holds, then run again.`].join('\n'));
   }
@@ -1079,6 +1090,7 @@ const originMissing = (branch, id) => `origin has no ${branch}. Branch (literal 
 // at the ref the fetch just made), so both are refused before any paid step. An unreachable origin adds no refusal.
 function refuseOrigin(project, branch, id) {
   const fetched = fetchBranch(project, branch);
+  if (fetched.invalid) throw new Error(`the integration branch ${JSON.stringify(branch)} is not a valid refs/heads/ name, so a run cannot be cut from it. ${integrationFix(id)}`);
   if (fetched.missing) throw new Error(originMissing(branch, id));
   const guarded = fetched.ref ? protectedTarget(project, fetched.ref, branch, id) : { ok: true };
   if (!guarded.ok) throw refused(guarded.reason, 'protected-target');
@@ -2490,6 +2502,13 @@ const progressLine = (runId, status, sup) => {
 // after a fast one stretches that one gap to LINE_MS plus the slow read, about 55 seconds with readMs at 30 seconds.
 export const LINE_MS = 25000;
 export const lineWait = (readTookMs, lineMs = LINE_MS) => Math.max(0, lineMs - readTookMs);
+// The report of a run Archon reports active whose owner process on this machine has gone, without the `hb: ` its
+// printers add; the advice says what workflow abandon removes.
+export function staleReport(project, runId, detail, { bin = archonBin(project), env = archonEnv(), readMs = 30000 } = {}) {
+  const owner = detail.metadata?.execution_owner;
+  const { text } = abandonAdvice(bin, project, runId, env, readMs);
+  return appendAdvice(`run ${runId} (${detail.workflow_name}) is marked ${detail.status} but its owner, process ${owner.pid} on this machine, has gone; release it with: "${bin}" workflow abandon ${runId}`, text);
+}
 export async function waitRun(project, runId, actor, { signals = process, readMs = 30000, lineMs = LINE_MS, onPause = () => {}, lock, say = (m) => console.error(m) } = {}) {
   const bin = archonBin(project);
   const plain = archonEnv();
@@ -2513,9 +2532,8 @@ export async function waitRun(project, runId, actor, { signals = process, readMs
     const owner = detail?.metadata?.execution_owner;
     if (owner?.host === os.hostname() && gone(owner.pid)) {
       off();
-      const { text } = abandonAdvice(bin, project, runId, plain, readMs);
       return { run: runId, status, verdict: 'stale', problems: [], recorded: null, exitCode: 1,
-        message: appendAdvice(`hb: run ${runId} (${detail.workflow_name}) is marked ${status} but its owner, process ${owner.pid} on this machine, has gone; release it with: "${bin}" workflow abandon ${runId}`, text) };
+        message: `hb: ${staleReport(project, runId, detail, { bin, env: plain, readMs })}` };
     }
     say(progressLine(runId, status, supervisionOf(project, runId)));
     const pause = lineWait(took, lineMs);
@@ -2536,18 +2554,38 @@ export async function waitRun(project, runId, actor, { signals = process, readMs
 export const START_LIMIT_MS = 600000;
 export const START_POLL_MS = 2000;
 const fileReadable = (file) => { try { JSON.parse(fs.readFileSync(file, 'utf8')); return true; } catch { return false; } };
-export async function untilStarted(attempt, { runId, actor, limitMs = START_LIMIT_MS, pollMs = START_POLL_MS, readMs = LINE_MS, readable = fileReadable, now = Date.now, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), say = (m) => console.error(m) } = {}) {
-  const limit = `${limitMs / 60000} minutes`;
+// A limit as whole minutes, whole seconds or milliseconds: 10 minutes, 5 seconds, 250 milliseconds.
+const limitText = (ms) => {
+  const [unit, size] = ms >= 60000 && ms % 60000 === 0 ? ['minute', 60000] : ms >= 1000 && ms % 1000 === 0 ? ['second', 1000] : ['millisecond', 1];
+  return `${ms / size} ${unit}${ms === size ? '' : 's'}`;
+};
+export async function untilStarted(attempt, { runId, actor, limitMs = START_LIMIT_MS, pollMs = START_POLL_MS, readMs = LINE_MS, readable = fileReadable, now = Date.now, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), say = (m) => console.error(m), signals = process, onStale = null } = {}) {
+  const limit = limitText(limitMs);
   const end = now() + limitMs;
   let said = false;
-  for (;;) {
-    let file;
-    try { return await attempt(); } catch (e) { if (!e.starting) throw e; file = e.starting; }
-    if (now() >= end) throw new Error(`run ${runId} still has no readable provenance.json after ${limit}; it keeps going and nothing was recorded; wait again with: hb run --wait ${runId} --as ${actor}`);
-    if (!said) { say(`hb: run ${runId} is still starting: its provenance.json is not written yet; waiting up to ${limit} for it`); said = true; }
-    const due = now() + readMs;
-    do { await sleep(pollMs); } while (now() < due && now() < end && !readable(file));
-  }
+  let stop = null;
+  const handlers = {};
+  // A stop signal ends the starting phase at its next poll or read: the run keeps going and nothing is cancelled.
+  for (const s of STOP_SIGNALS) signals.on(s, (handlers[s] = () => { if (!stop) stop = s; }));
+  const off = () => { for (const s of STOP_SIGNALS) if (handlers[s]) signals.off(s, handlers[s]); };
+  const interrupted = () => Object.assign(new Error(`${stop} received; run ${runId} is still starting and keeps going; nothing cancelled; wait again with: hb run --wait ${runId} --as ${actor}`), { exitCode: 128 + os.constants.signals[stop] });
+  try {
+    for (;;) {
+      let host;
+      let starting; // the refusal of a run Archon reports active with no readable provenance yet
+      try { host = await attempt(); } catch (e) { if (e.starting === undefined) throw e; starting = e; }
+      if (stop) throw interrupted();
+      if (!starting) return host;
+      // The starting error names the run's detail, so a local owner that has gone is reported here, not at the limit.
+      const owner = starting.detail?.metadata?.execution_owner;
+      if (onStale && owner?.host === os.hostname() && gone(owner.pid)) throw Object.assign(new Error(onStale(starting.detail)), { exitCode: 1 });
+      if (now() >= end) throw new Error(`run ${runId} still has no readable provenance.json after ${limit}; it keeps going and nothing was recorded; wait again with: hb run --wait ${runId} --as ${actor}`);
+      if (!said) { say(`hb: run ${runId} is still starting: its provenance.json is not written yet; waiting up to ${limit} for it`); said = true; }
+      const due = now() + readMs;
+      // Without a path to watch only the timed full read repeats; no working-directory-relative file is looked at.
+      do { await sleep(pollMs); if (stop) throw interrupted(); } while (now() < due && now() < end && !(starting.starting && readable(starting.starting)));
+    }
+  } finally { off(); }
 }
 
 const ADJUDICATE = 'harness-adjudicate';

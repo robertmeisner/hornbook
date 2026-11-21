@@ -1,0 +1,93 @@
+{
+  "maintenance": "Review optimisation log measurements and source task notes, record dates, sample sizes, uncertainty and observations separately from recommendations. Update through a task; never switch models, effort, size or retries automatically.",
+  "entries": [
+    {
+      "provider": "codex",
+      "model": "gpt-6.1-terra",
+      "effort": "high",
+      "step": "harness-task.implement",
+      "taskSize": "small",
+      "tries": "one or two observed",
+      "observation": "Small tasks: one try, 8–28 minutes; a six-criterion task stopped after 22–48 seconds. Later builds took two tries. Trap: literal reading of stale criteria.",
+      "recommendation": "Review task scope and evidence before selecting; optimal effort and try limit unknown.",
+      "evidence": "2026-11-10–11; O21; DH-640, DH-650, DH-651 notes; replay samples one each, not general performance."
+    },
+    {
+      "provider": "codex",
+      "model": "gpt-6.1-terra",
+      "effort": "medium",
+      "step": "harness-task.implement",
+      "taskSize": "unknown",
+      "tries": "unknown",
+      "observation": "One DH-648 replay stopped after 102 seconds without source changes.",
+      "recommendation": "Review task scope and evidence before selecting; optimal effort and try limit unknown.",
+      "evidence": "2026-11-10–11; O21; DH-640, DH-650, DH-651 notes; replay samples one each, not general performance."
+    },
+    {
+      "provider": "codex",
+      "model": "gpt-6.1-terra",
+      "effort": "xhigh",
+      "step": "harness-task.implement",
+      "taskSize": "unknown",
+      "tries": "unknown",
+      "observation": "One DH-648 replay was still working at the 600-second cap with one commit.",
+      "recommendation": "Review task scope and evidence before selecting; optimal effort and try limit unknown.",
+      "evidence": "2026-11-10–11; O21; DH-640, DH-650, DH-651 notes; replay samples one each, not general performance."
+    },
+    {
+      "provider": "codex",
+      "model": "gpt-6.1-terra",
+      "effort": "max",
+      "step": "harness-task.implement",
+      "taskSize": "unknown",
+      "tries": "unknown",
+      "observation": "One reported similar task stopped on coordinator questions.",
+      "recommendation": "Review task scope and evidence before selecting; optimal effort and try limit unknown.",
+      "evidence": "2026-11-10–11; O21; DH-640, DH-650, DH-651 notes; replay samples one each, not general performance."
+    },
+    {
+      "provider": "claude",
+      "model": "deepseek-flash",
+      "effort": "max",
+      "step": "harness-task.implement",
+      "taskSize": "unknown",
+      "tries": "one observed in five completed builds",
+      "observation": "Five completed builds in 23–73 minutes; ten concurrent builds shared the machine and full checks dominated time.",
+      "recommendation": "Allow for shared-machine checks; optimal task size and try limit unknown.",
+      "evidence": "2026-11-11 release 0.12.104; O21 and DH-650 notes; five finished builds, limited sample."
+    },
+    {
+      "provider": "claude",
+      "model": "deepseek-flash",
+      "effort": "high",
+      "step": "harness-task.implement",
+      "taskSize": "unknown",
+      "tries": "unknown",
+      "observation": "Four harness-task builds completed and passed with this configuration on 2026-11-07 on dev-harness-0.12.47 in 9–50 minutes; run ba92218f started on the deepseek-only set at 0.12.130 on 2026-11-13, pushed two commits to its task branch and ended blocked, and no build has completed since that switch.",
+      "recommendation": "Allow 9–50 minutes per build; the optimal task size and try limit remain unknown.",
+      "evidence": "2026-11-07 and 2026-11-13; runs efd60064, 84b49d6e, 2ad7819c, 43ddbfc5 and ba92218f; activation commit beacd9e40; the four builds predate the deepseek-only switch."
+    },
+    {
+      "provider": "claude",
+      "model": "sonnet",
+      "effort": "high",
+      "step": "harness-task.implement",
+      "taskSize": "unknown",
+      "tries": "unknown",
+      "observation": "No build has run on this configuration yet. Claude Code 2.1.322 resolves sonnet to claude-sonnet-5-5; another Claude Code version may resolve it to another model.",
+      "recommendation": "Not measured: record build time, tries, review rounds, pass rate and cost of the first builds and compare them with the DeepSeek Flash entry; optimal task size and try limit unknown.",
+      "evidence": "2026-11-11; owner decision recorded on DH-38; no finished build, so no sample."
+    },
+    {
+      "provider": "claude",
+      "model": "claude-sonnet-5-5",
+      "effort": "max",
+      "step": "harness-task.implement",
+      "taskSize": "unknown",
+      "tries": "unknown",
+      "observation": "No build has run on this configuration yet. This repository moved to the work-claude set on 2026-11-21 (release 0.12.218): Sonnet 5.5 implements, Opus 5.5 reviews at high, Haiku 5.5 fixes and supports; its first run, a recheck whose review ran on Opus, passed.",
+      "recommendation": "Not measured: record build time, tries, review rounds, pass rate and cost of the first builds and compare them with the DeepSeek Flash entry; optimal task size and try limit unknown.",
+      "evidence": "2026-11-21; owner instruction recorded on DH-1045; recheck run 0c875c06 passed; no finished build, so no sample."
+    }
+  ]
+}

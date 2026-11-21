@@ -8,8 +8,8 @@ import { TEST_TMP } from './temp-root.mjs';
 import { preflightReport, preflightRun } from '../src/archon.mjs';
 import { doctor } from '../src/doctor.mjs';
 import { formatUpgrade, upgrade } from '../src/upgrade.mjs';
-import { writeFile, writeJson } from '../src/util.mjs';
-import { missingFromTree } from '../src/project.mjs';
+import { readJson, writeFile, writeJson } from '../src/util.mjs';
+import { missingFromTree, rollback } from '../src/project.mjs';
 import { git as taskGit, makeReady, setup as taskProject, task as taskCommand } from './backlog-helpers.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -162,4 +162,57 @@ test('task worktree preflight checks the fetched task tree even when HEAD has sa
 
 test('an unreadable source ref supplies no missing-tree evidence', () => {
   assert.deepEqual(missingFromTree(dir, 'refs/heads/no-such-fixture-ref'), []);
+});
+
+test('a payload taken out of Git is restored with the documented command and hb rollback activates it', async () => {
+  const project = path.join(TEST_TMP, 'dh829-restore');
+  const backup = path.join(project, 'backlog-source');
+  fs.mkdirSync(project, { recursive: true });
+  fs.cpSync(path.join(root, 'components/backlog'), backup, { recursive: true });
+  git(project, 'init', '-q', '-b', 'main');
+  git(project, 'config', 'user.name', 'Test');
+  git(project, 'config', 'user.email', 'test@example.com');
+  writeJson(path.join(project, 'harness.json'), {
+    name: 'restore', version: '1.0.0', agents: ['claude'], checks: { test: 'true' },
+    components: {
+      policy: { kind: 'policy', source: { type: 'local', path: path.join(root, 'components/policy') } },
+      backlog: { kind: 'backlog', source: { type: 'local', path: backup } },
+    },
+  });
+  writeFile(path.join(project, '.harness/.gitignore'), 'build/\nreleases/\n');
+  git(project, 'add', '-A');
+  git(project, 'commit', '-qm', 'fixture');
+  const save = (setup) => {
+    for (const command of setup.commands) execFileSync('/bin/sh', ['-c', command], { cwd: project, stdio: 'pipe', windowsHide: true });
+    git(project, 'commit', '-qm', 'setup');
+  };
+
+  const first = await upgrade(project, pass);
+  save(first.setup);
+  const older = `.harness/releases/${first.release}`;
+  const held = git(project, 'rev-parse', 'HEAD').trim();
+  const oldFiles = git(project, 'ls-files', '-z', '--', older).split('\0').filter(Boolean);
+  assert.ok(oldFiles.length > 1, oldFiles.join('\n'));
+
+  // A second release; its activation takes the first payload out of the index, and its files stay on disk.
+  writeFile(path.join(backup, 'lib/rollback.mjs'), 'export const back = 1;\n');
+  const second = await upgrade(project, pass);
+  assert.notEqual(second.release, first.release);
+  assert.deepEqual(second.setup.olderReleases, [older]);
+  save(second.setup);
+  assert.equal(git(project, 'ls-files', '--', older), '');
+  assert.ok(oldFiles.every((rel) => fs.existsSync(path.join(project, rel))));
+
+  // A clone that never held the folder gets it back with the documented command, still untracked.
+  fs.rmSync(path.join(project, older), { recursive: true });
+  assert.equal(fs.existsSync(path.join(project, older, 'release.json')), false);
+  git(project, 'restore', `--source=${held}`, '--', older);
+  assert.ok(oldFiles.every((rel) => fs.existsSync(path.join(project, rel))));
+  assert.equal(git(project, 'ls-files', '--', older), '');
+
+  // hb rollback --to the restored release succeeds and makes it active again.
+  const back = rollback(project, { to: first.release });
+  assert.equal(back.id, first.release);
+  assert.equal(readJson(path.join(project, '.harness/active.json')).release, first.release);
+  assert.equal(fs.existsSync(path.join(project, older, 'release.json')), true);
 });

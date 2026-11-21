@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
-import { ACTIVE, archonEnv, archonJson, checkRun, groomCheckLine, recordedFullMessage, reviewContract, retireSettledRun, runArtifacts, proposalRouteLine, installTools, preflightReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
+import { ACTIVE, archonEnv, archonJson, checkRun, groomCheckLine, recordedFullMessage, reviewContract, retireSettledRun, runArtifacts, runArtifactsOf, proposalRouteLine, installTools, preflightReport, staleReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { openUi } from '../src/ui.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { listRuns, pump } from '../src/pump.mjs';
@@ -58,8 +58,8 @@ const USAGE = `hb <command> [--project dir] [--help]
   build [--bump patch|minor|major]      build a candidate release; activates nothing
   upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe]
     update pins, build, validate, activate; one step
-  release [--bump patch|minor|major] [--no-push] --as <host:name> [--json]
-    in a Hornbook source checkout: locked upgrade, release.checks, one commit, one push, then release.after and hb task refresh of claimed task branches; puts the previous release back on a failure before the commit
+  release [--bump patch|minor|major] [--no-push] [--accept-release-commands] --as <host:name> [--json]
+    in a Hornbook source checkout: locked upgrade, release.checks, one commit, one push, then release.after and hb task refresh of claimed task branches; puts the previous release back on a failure before the commit; --accept-release-commands allows commands that differ from the active release's record
   update [component...]                 re-resolve remote versions and show the diff
   diff <release-a> <release-b> [--json] compare two releases
   validate <release-dir>                check a candidate in a disposable project
@@ -281,7 +281,7 @@ const HELP = {
   apply: 'hb apply [--force] [--as host:name]',
   build: 'hb build [--bump patch|minor|major]',
   upgrade: 'hb upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe]',
-  release: 'hb release [--bump patch|minor|major] [--no-push] --as <host:name> [--json]',
+  release: 'hb release [--bump patch|minor|major] [--no-push] [--accept-release-commands] --as <host:name> [--json]',
   update: 'hb update [component...]',
   diff: 'hb diff <release-a> <release-b> [--json]',
   validate: 'hb validate <release-dir>',
@@ -372,7 +372,7 @@ try {
     options: {
       version: { type: 'boolean' },
       days: { type: 'string' }, end: { type: 'string' }, project: { type: 'string', multiple: true }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
-      locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-push': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' }, claimed: { type: 'boolean' },
+      locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-push': { type: 'boolean' }, 'accept-release-commands': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' }, claimed: { type: 'boolean' },
       detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, 'recover-launch': { type: 'string' }, retire: { type: 'string' }, reason: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
       port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
       preflight: { type: 'boolean' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' },
@@ -507,13 +507,14 @@ function hostForRun(id) {
   const query = hostRelease(project, { query: true });
   releaseTools(query.release, query.dir);
   const detail = archonJson(project, ['workflow', 'get', id, '--verbose'], undefined, query.release);
-  const artifacts = runArtifacts(detail, id);
-  const file = path.join(artifacts, 'provenance.json');
+  const artifacts = runArtifactsOf(detail, id);
+  const file = artifacts && path.join(artifacts, 'provenance.json');
   let provenance;
-  try { provenance = JSON.parse(fs.readFileSync(file, 'utf8')); }
+  try { if (!file) throw new Error('no artifacts folder'); provenance = JSON.parse(fs.readFileSync(file, 'utf8')); }
   catch {
     // A run Archon still reports active may not have written it yet; only hb run --wait polls for it (untilStarted).
-    throw Object.assign(new Error(`run ${id} has no readable provenance; restore its recorded artifacts and retry`), ACTIVE.includes(detail.status) ? { starting: file } : {});
+    // The starting error carries the run's detail and, only when Archon named an absolute transcript path, its file.
+    throw Object.assign(new Error(`run ${id} has no readable provenance; restore its recorded artifacts and retry`), ACTIVE.includes(detail.status) ? { starting: file, detail } : {});
   }
   const baseline = detail.checkout_baseline?.commit;
   if (!baseline || provenance.baseline !== baseline) throw new Error(`run ${id} has missing or mismatched baseline evidence; restore its recorded artifacts and retry`);
@@ -523,7 +524,7 @@ function hostForRun(id) {
 
 // The usage refusals of hb run --wait, read by the dispatcher too so that a call refused here never polls for a starting run.
 function waitRefusal(actor) {
-  const bad = ['check', 'digest', 'reverify', 'subject', 'head', 'task', 'branch', 'no-worktree'].filter((k) => opts[k] !== undefined);
+  const bad = ['check', 'digest', 'reverify', 'subject', 'head', 'task', 'branch', 'no-worktree', 'reconcile', 'close'].filter((k) => opts[k] !== undefined);
   if (bad.length) return `--wait <run-id> does not go with ${bad.map((k) => `--${k}`).join(', ')}`;
   if (!actor) return '--wait <run-id> needs --as host:name: the actor its receipts are recorded as';
   return null;
@@ -680,7 +681,7 @@ const commands = {
     // The shared parser accepts these for other commands; ignored here, --no-activate would still release and push.
     if (args.length) throw new Error('hb release takes no arguments; nothing written');
     for (const key of ['no-activate', 'locked', 'no-probe', 'force', 'to']) if (opts[key] !== undefined) throw new Error(`--${key} does not apply to hb release; nothing written`);
-    const steps = await releaseProject(project, { actor: opts.as, bump: opts.bump ?? 'patch', push: !opts['no-push'] });
+    const steps = await releaseProject(project, { actor: opts.as, bump: opts.bump ?? 'patch', push: !opts['no-push'], acceptReleaseCommands: opts['accept-release-commands'] === true });
     const failed = steps.some((s) => s.status === 'failed');
     if (opts.json) show({ ok: !failed, steps }); else console.log(formatRelease(steps));
     if (failed) process.exitCode = 1;
@@ -1174,8 +1175,11 @@ if (asked) {
       if (cmd === 'run' && (opts.check || opts.wait)) {
         const runId = opts.check ?? opts.wait;
         const actor = opts.as ?? process.env.HB_ACTOR;
-        // A valid --wait on a run that has not written its provenance yet waits for it; --check and a refused --wait do not.
-        const selected = opts.wait !== undefined && !opts.detach && !waitRefusal(actor) ? await untilStarted(() => hostForRun(runId), { runId, actor }) : hostForRun(runId);
+        // A refused --wait goes out before the run is read, so a call it does not take never polls.
+        const refusal = opts.wait !== undefined ? waitRefusal(actor) : null;
+        if (refusal) throw new Error(refusal);
+        // A valid --wait on a run that has not written its provenance yet waits for it; --check and --detach do not.
+        const selected = opts.wait !== undefined && !opts.detach ? await untilStarted(() => hostForRun(runId), { runId, actor, onStale: (detail) => staleReport(project, runId, detail) }) : hostForRun(runId);
         snapshot = await verifiedHost(selected.bound);
         // Finished historical grooms and ordinary failed-task checks use the verified reader. Other older runs keep
         // their recorded host; unqualified engine or inconsistent historical evidence refuses before recording.

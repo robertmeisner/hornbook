@@ -1,6 +1,7 @@
 build/
 releases/
 ui.json
+ui-page.json
 providers.json
 pending.json
 local.json

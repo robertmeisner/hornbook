@@ -162,6 +162,45 @@ test('the preflight refuses with its cause and writes nothing', async () => {
   assert.match(steps[0].detail, /only in a Hornbook source checkout/);
 });
 
+test('a changed release command is refused before any check; the flag runs it and the new release records it', async () => {
+  const { p, bare } = checkout('commands');
+  const { go } = await load(p);
+  const first = `node "${step}" order.log first-changed`, second = `node "${step}" order.log second`, third = `node "${step}" order.log third`;
+  configure(p, { checks: { first, second, third } });
+  const before = snap(p, bare);
+  const refused = await go();
+  assert.deepEqual(states(refused), [['preflight', 'failed']]);
+  assert.match(refused[0].detail, /--accept-release-commands/);
+  assert.match(refused[0].detail, /changed check "first": .*first-changed.*\(was "first": /);
+  assert.match(refused[0].detail, /new check "third": .*order\.log third/);
+  assert.deepEqual(snap(p, bare), before);
+  assert.ok(!fs.existsSync(path.join(p, 'order.log')), 'no check ran');
+  const accepted = await go({ acceptReleaseCommands: true });
+  assert.deepEqual(states(accepted), [['preflight', 'ok'], ['upgrade', 'ok'], ['checks', 'ok'], ['commit', 'ok'], ['push', 'ok']]);
+  assert.equal(read(p, 'order.log'), 'first-changed\nsecond\nthird\n');
+  assert.deepEqual(json(p, '.harness/releases/hornbook-1.2.4/release.json').release, { checks: { first, second, third }, after: [] });
+  // The next release compares against 1.2.4's record, so the same commands need no flag.
+  fs.rmSync(path.join(p, 'order.log'));
+  put(p, 'mine/skill/SKILL.md', '---\nname: skill\ndescription: test\n---\nafter the release\n');
+  git(p, 'commit', '-qam', 'a component change after the release');
+  git(p, 'push', '-q', 'origin', 'main');
+  assert.deepEqual(states(await go()), [['preflight', 'ok'], ['upgrade', 'ok'], ['checks', 'ok'], ['commit', 'ok'], ['push', 'ok']]);
+});
+
+test('an active release that records no release section lets the release run, with one line saying the record is absent', async () => {
+  const { p } = checkout('norecord');
+  const { go } = await load(p);
+  const record = json(p, '.harness/releases/hornbook-1.2.3/release.json');
+  delete record.release;
+  writeJson(p, '.harness/releases/hornbook-1.2.3/release.json', record);
+  const steps = await go({ push: false });
+  assert.deepEqual(states(steps), [['preflight', 'ok'], ['upgrade', 'ok'], ['checks', 'ok'], ['commit', 'ok'], ['push', 'skipped']]);
+  assert.match(steps[0].detail, /hornbook-1\.2\.3 is active but records no release commands, so the manifest's were not compared$/);
+  assert.equal(read(p, 'order.log'), 'first\nsecond\n');
+  const manifest = json(p, 'harness.json').release;
+  assert.deepEqual(json(p, '.harness/releases/hornbook-1.2.4/release.json').release, { checks: manifest.checks, after: [] });
+});
+
 test('a shared hb names its source checkout\'s own command and writes nothing', () => {
   const { p, bare } = checkout('shared');
   const before = snap(p, bare);
@@ -219,7 +258,7 @@ test('a failed check puts the previous release and the saved files back; the ret
   const { go } = await load(p);
   configure(p, { checks: { bad: `node "${step}" order.log bad 3` } });
   const before = snap(p, bare);
-  const steps = await go();
+  const steps = await go({ acceptReleaseCommands: true });
   assert.deepEqual(states(steps), [['preflight', 'ok'], ['upgrade', 'ok'], ['checks', 'failed'], ['rollback', 'ok']]);
   assert.match(steps[2].detail, /^bad \(node .*step\.mjs.* order\.log bad 3\) exited 3 after [\d.]+ s; end of its output:\nran bad$/);
   assert.match(steps[3].detail, /^hornbook-1\.2\.3 is active again; restored /);
@@ -228,7 +267,7 @@ test('a failed check puts the previous release and the saved files back; the ret
   assert.deepEqual(snap(p, bare), before);
   assert.ok(fs.existsSync(path.join(p, '.harness/releases/hornbook-1.2.4/release.json')), 'the failed candidate keeps its folders');
   // The failed check left a file behind, which the preflight names; the retry waits for it to go, then takes the one edit it accepts.
-  const retry = async () => go({ io: { check: passes } });
+  const retry = async () => go({ acceptReleaseCommands: true, io: { check: passes } });
   assert.match((await retry())[0].detail, /order\.log/);
   fs.rmSync(path.join(p, 'order.log'));
   writeJson(p, 'harness.json', { ...json(p, 'harness.json'), version: '1.2.4' });
@@ -245,7 +284,7 @@ test('a check past its limit is ended and fails like a non-zero exit', async () 
   const { go } = await load(p);
   configure(p, { checks: { slow: `node "${hang}"` } }, { checkLimitSeconds: 1 });
   const before = snap(p, bare);
-  const steps = await go();
+  const steps = await go({ acceptReleaseCommands: true });
   assert.deepEqual(states(steps), [['preflight', 'ok'], ['upgrade', 'ok'], ['checks', 'failed'], ['rollback', 'ok']]);
   assert.match(steps[2].detail, /^slow \(node .*hang\.mjs"\) ran past its limit of 1 s after [\d.]+ s; end of its output:/);
   assert.deepEqual(snap(p, bare), before);
@@ -354,6 +393,9 @@ test('the command reads the ledger through the task script, prints the report an
   const text = run();
   assert.equal(text.status, 1);
   assert.match(text.stdout, /^preflight: failed - HEAD is on other, not main, the ledger's integration branch; check main out first$/m);
+  const help = run('--help');
+  assert.equal(help.status, 0);
+  assert.match(`${help.stdout}${help.stderr}`, /^usage: hb release .*--accept-release-commands/m);
   for (const [arg, pattern] of [['--no-activate', /--no-activate does not apply to hb release; nothing written/], ['--locked', /--locked does not apply/], ['extra', /takes no arguments/]]) {
     const refused = run(arg);
     assert.equal(refused.status, 1);

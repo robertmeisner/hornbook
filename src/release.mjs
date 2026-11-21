@@ -11,11 +11,11 @@ import { blocking, journals, permission, targetLock, withLock } from './integrat
 import { laneStatus } from './lane.mjs';
 import { checkLimitSeconds, loadManifest } from './manifest.mjs';
 import { lockName, manifestName, stateRel } from './names.mjs';
-import { readActive, rollback } from './project.mjs';
+import { readActive, releasePath, rollback } from './project.mjs';
 import { listRuns } from './pump.mjs';
 import { ownCheckout, restoreReleaseFiles, saveReleaseFiles } from './source-release.mjs';
 import { upgrade } from './upgrade.mjs';
-import { git, run } from './util.mjs';
+import { git, readJson, run } from './util.mjs';
 
 const tail = (text, lines = 20, chars = 2000) => String(text ?? '').trimEnd().split('\n').slice(-lines).join('\n').slice(-chars);
 const under = (file, dir) => file === dir || file.startsWith(`${dir}/`);
@@ -47,6 +47,35 @@ const originTip = (project, branch) => {
   return listed.ok ? listed.stdout.split(/\s+/)[0] || null : undefined;
 };
 
+// The release commands the active release was built with, or null for a release built before they were recorded.
+function recordedCommands(project, id) {
+  try {
+    const record = readJson(path.join(releasePath(project, id), 'release.json')).release;
+    if (!record || typeof record !== 'object') return null;
+    return { checks: record.checks ?? {}, after: Array.isArray(record.after) ? record.after : [] };
+  } catch { return null; }
+}
+
+// Every release command that differs from the record, by name and text for checks and by position and text for after.
+function changedCommands(recorded, current) {
+  const changes = [];
+  const checks = Object.entries(current.checks);
+  const was = Object.entries(recorded.checks);
+  for (let i = 0; i < Math.max(checks.length, was.length); i++) {
+    const [name, command] = checks[i] ?? [];
+    const [oldName, oldCommand] = was[i] ?? [];
+    if (name === undefined) changes.push(`removed check "${oldName}"`);
+    else if (oldName === undefined) changes.push(`new check "${name}": ${command}`);
+    else if (name !== oldName || command !== oldCommand) changes.push(`changed check "${name}": ${command} (was "${oldName}": ${oldCommand})`);
+  }
+  for (let i = 0; i < Math.max(current.after.length, recorded.after.length); i++) {
+    if (current.after[i] === recorded.after[i]) continue;
+    changes.push(current.after[i] === undefined ? `removed release.after command ${i + 1}: ${recorded.after[i]}`
+      : `changed release.after command ${i + 1}: ${current.after[i]}${recorded.after[i] === undefined ? ' (new)' : ` (was: ${recorded.after[i]})`}`);
+  }
+  return changes;
+}
+
 // A version-only edit of the manifest: the same settings as HEAD's with any version.
 function versionOnly(project) {
   const file = manifestName(project);
@@ -56,7 +85,7 @@ function versionOnly(project) {
 }
 
 // Everything that can refuse the release, before anything is written. Throws the cause.
-function preflight(project, { actor, bump, io }) {
+function preflight(project, { actor, bump, acceptReleaseCommands, io }) {
   if (!actor) throw new Error('--as <host>:<name> is required: an actor that integration.allow names');
   if (!['patch', 'minor', 'major'].includes(bump)) throw new Error(`--bump must be patch, minor or major, not "${bump}"`);
   if (!ownCheckout(project)) throw new Error('hb release works only in a Hornbook source checkout, run with that checkout\'s own hb; a downstream project updates with hb upgrade');
@@ -76,11 +105,19 @@ function preflight(project, { actor, bump, io }) {
   if (!allowed.ok) throw new Error(`${actor} may not release to ${branch}: ${allowed.reason}`);
   const open = openWork(project, branch);
   if (open) throw new Error(open);
+  // A changed release command is a visible decision: the commands run through the shell, so the difference from what the
+  // active release was built with refuses before any check unless the caller accepts it.
+  const commands = { checks: manifest.release?.checks ?? {}, after: manifest.release?.after ?? [] };
+  const recorded = recordedCommands(project, previous);
+  if (recorded && !acceptReleaseCommands) {
+    const changes = changedCommands(recorded, commands);
+    if (changes.length) throw new Error(`the manifest's release commands differ from ${previous}'s record: ${changes.join('; ')}. Pass --accept-release-commands to release with them; the next release records them`);
+  }
   const include = manifest.release?.include ?? [];
   const stray = [...changedPaths(project).keys()].filter((f) => !include.some((dir) => under(f, dir)) && !(f === manifestName(project) && versionOnly(project)));
   if (stray.length) throw new Error(`${stray.length} path${stray.length === 1 ? ' is' : 's are'} changed or untracked and ${stray.length === 1 ? 'is' : 'are'} neither a release.include path nor a version-only edit of ${manifestName(project)}: ${stray.slice(0, 10).join(', ')}${stray.length > 10 ? ', ...' : ''}; commit, stash or remove ${stray.length === 1 ? 'it' : 'them'} first`);
-  return { branch, head: tip, previous, include, checks: manifest.release?.checks ?? {}, after: manifest.release?.after ?? [], limit: checkLimitSeconds(manifest),
-    detail: `${branch} equals origin (${tip.slice(0, 12)}), integration.allow names ${actor}, no integration or lane is open, ${previous} is active` };
+  return { branch, head: tip, previous, include, ...commands, limit: checkLimitSeconds(manifest),
+    detail: `${branch} equals origin (${tip.slice(0, 12)}), integration.allow names ${actor}, no integration or lane is open, ${previous} is active${recorded ? '' : ` but records no release commands, so the manifest's were not compared`}` };
 }
 
 // Stages the upgrade's own setup paths and the release records, then makes the one commit. Past the commit nothing here throws.
@@ -167,18 +204,20 @@ async function stoppedBefore(project, { x, p, actor, env, step }) {
   step('after', 'skipped', `release.after and the refresh of claimed task branches need the push, so neither ran. After the push by hand, run them by hand:${p.after.length ? `\nwith ${facts} set, in the checkout, in order:\n  ${p.after.join('\n  ')}` : ''}\nhb task refresh <id> --as ${actor} for each claimed task with no live run${tasks?.length ? `: ${tasks.join(', ')}` : ''}`);
 }
 
+// acceptReleaseCommands runs the manifest's release commands when they differ from the active release's record (the
+// --accept-release-commands flag); without it such a difference refuses in the preflight.
 // io: { integration(project), upgrade(project, opts), rollback(project, opts), check(command, { cwd, seconds }),
 // command(command, { cwd, seconds, env }), claims(project), runs(project), refresh(project, id, actor) } stand in for the
 // ledger read, the upgrade, the rollback, the check runner, the post-release command runner, the claimed task ids, the
 // project's runs and hb task refresh. Returns the steps; a step with status 'failed' means exit 1. Statuses: ok, failed,
 // skipped (--no-push, a live run), unchanged (nothing newer, nothing released); a refresh line carries hb task refresh's own
 // outcome (pushed, no-op, ineligible, ...), refused or conflict, and none of those fails the release.
-export async function release(project, { actor, bump = 'patch', push = true, io = {} } = {}) {
+export async function release(project, { actor, bump = 'patch', push = true, acceptReleaseCommands = false, io = {} } = {}) {
   const x = { integration: ledgerIntegration, upgrade, rollback, check: runCheck, command: runCheck, claims: claimedTasks, runs: listRuns, refresh: refreshTask, ...io };
   const steps = [];
   const step = (name, status, detail = '') => steps.push({ step: name, status, detail });
   let p;
-  try { p = preflight(project, { actor, bump, io: x }); } catch (e) { step('preflight', 'failed', e.message); return steps; }
+  try { p = preflight(project, { actor, bump, acceptReleaseCommands, io: x }); } catch (e) { step('preflight', 'failed', e.message); return steps; }
   step('preflight', 'ok', p.detail);
   // The tracked tree must equal the pre-call tree after a failure: the records the upgrade rewrites, and the two state files an activation and its rollback rewrite.
   const saved = saveReleaseFiles(project, true);

@@ -28,6 +28,9 @@ import { exists, git, hashFile, readJson, run, storeDir, treeHash, userHome } fr
 import { gitVersion } from './git-version.mjs';
 import { manifestName, manifestPath, showState, statePath, stateRel } from './names.mjs';
 
+// A recorded caller as the warning line names it: the Git name and the e-mail-derived key, the one `unknown` caller.
+const callerText = ({ name, key }) => (name === null && key === null ? 'unknown' : `${name ?? '-'}/${key ?? '-'}`);
+
 function backlogReport(project) {
   const script = statePath(project, 'bin/task.mjs');
   if (!exists(script)) return { state: 'not installed' };
@@ -683,6 +686,9 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   if (cli?.state === 'different' || cli?.state === 'unverified') report.warnings.push(cliWarning(cli, builderIdentity()));
   try { report.spend = spend(); } catch (e) { report.spend = { unavailable: e.message.split('\n')[0].trim() }; }
   if (report.backlog.state === 'ok') report.warnings.push(...report.backlog.verify.problems.map((p) => `backlog: ${p}`));
+  // The recorded callers of each actor, from the verify summary; a mismatch is a warning only and never moves the exit status.
+  if (report.backlog.state === 'ok') report.warnings.push(...(report.backlog.verify.identities?.mismatches ?? [])
+    .map((m) => `backlog identity: ${m.actor} is recorded with ${m.identities.map(callerText).join(', ')}`));
   // The user-level skills of the folder a run uses; none are read while that folder is unusable.
   const claude = probe.claude?.() ?? {};
   const claudeDir = claude.error ? null : claude.named ?? path.join(userHome(), '.claude');

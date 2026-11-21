@@ -75,6 +75,8 @@ Two one-time steps happen in the tools themselves:
 - Accept Claude Code's "trust this folder" prompt, so its plugins load.
 - Trust the project in Codex, and approve its hooks with `/hooks`.
 
+`hb trust <folder>...` prints those two steps, and the Claude config folder they apply to, for each named project folder. It prints them and performs none of them.
+
 A teammate who clones the project runs `hb sync`, which sets up their machine to match.
 
 ## Adding it to a project that already has code

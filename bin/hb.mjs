@@ -38,6 +38,7 @@ import { MODELS_FILE } from '../src/models.mjs';
 import { formatOutdated, outdatedReport } from '../src/outdated.mjs';
 import { createContext, printRecord, probeAfterUpgrade, probeExit, registry, runProbes, selectProbes } from '../src/probe.mjs';
 import { readQueue } from '../src/suggestions.mjs';
+import { trustReport } from '../src/trust.mjs';
 import { report as buildReport, render as renderReport, flowOf, flowText } from '../src/report.mjs';
 import { assertStoreSeparate, MANIFEST_NAMES, manifestName, oldNamesNotice, STATE_DIRS, stateName, statePath, stateRel } from '../src/names.mjs';
 import { exists, run, userHome } from '../src/util.mjs';
@@ -87,6 +88,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     (delete it in the Archon Web UI), the shared folders under the store, your own hooks, the backlog/ worktree and
     its local hb/backlog branch. --yes is refused inside a workflow run
   doctor [--json]                       report components, drift and blockers
+  trust <folder>...                     print the Claude Code and Codex trust steps for each named project folder;
+    performs none of them
   probe [--only <id>[,<id>]] [--paid] [--json] [--list]
     re-check the Jev, DeepSeek and Archon findings; free probes unless --paid or --only
   outdated [--json]                     check pinned components against newest upstream
@@ -290,6 +293,7 @@ const HELP = {
   rollback: 'hb rollback [--to <release-id>] [--force]',
   uninstall: 'hb uninstall [--remove-records] | hb uninstall --all [--yes]',
   doctor: 'hb doctor [--json] | hb doctor --pointer',
+  trust: 'hb trust <folder>...',
   probe: 'hb probe [--only <id>[,<id>]] [--paid] [--json] [--list]',
   outdated: 'hb outdated [--json]',
   report: 'hb report [--since <iso>] [--now <iso>] [--json] | hb report --flow [--since <iso>] [--json]',
@@ -331,6 +335,7 @@ const EXAMPLE = {
   rollback: 'hb rollback',
   uninstall: 'hb uninstall (keeps the run records; --remove-records removes them; --all lists what hb keeps outside the project, --all --yes removes it)',
   doctor: 'hb doctor',
+  trust: 'hb trust /path/to/shop /path/to/lab',
   probe: 'hb probe --list',
   outdated: 'hb outdated',
   report: 'hb report --since 2026-11-10',
@@ -390,10 +395,10 @@ const [cmd, ...args] = positionals;
 // `--project` repeats for `hb ui`; every other command keeps today's single value, resolved from the last one given.
 const namedProjects = opts.project === undefined ? [] : Array.isArray(opts.project) ? opts.project : [opts.project];
 const project = path.resolve(namedProjects.at(-1) ?? '.');
-const globalCommand = opts.version || !cmd || ['version', 'projects', 'suggestions', 'help'].includes(cmd);
+const globalCommand = opts.version || !cmd || ['version', 'projects', 'suggestions', 'help', 'trust'].includes(cmd);
 const plainHelp = !cmd && opts.help;
 // A command whose one folder argument is missing says how to call it, before any project or release is read.
-if (!opts.help && (cmd === 'validate' || cmd === 'install') && !args.length) { console.error(`hb: usage: ${HELP[cmd]}`); process.exit(2); }
+if (!opts.help && (cmd === 'validate' || cmd === 'install' || cmd === 'trust') && !args.length) { console.error(`hb: usage: ${HELP[cmd]}`); process.exit(2); }
 if (!plainHelp) guardProject(project, opts.project !== undefined || !globalCommand, cmd === 'uninstall' && (opts['remove-records'] || (opts.all && opts.yes)));
 const retryArgs = () => [
   ...Object.entries(opts).filter(([key]) => key !== 'project').map(([key, value]) => value === true ? `--${key}` : `--${key}=${value}`),
@@ -477,7 +482,7 @@ function afterActivation(write) {
   if (n > 0) write(finishingLine(n, readActive(project).release));
 }
 
-const invocationGate = orientationGate(project, cmd, args, opts, process.argv.slice(2), !cmd || opts.version || noHarnessProject(project));
+const invocationGate = orientationGate(project, cmd, args, opts, process.argv.slice(2), !cmd || opts.version || cmd === 'trust' || noHarnessProject(project));
 
 // The written parts must be the parsed ones, so a rolled-over date (Feb 30) is refused.
 const ISO = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})?)?$/;
@@ -732,6 +737,14 @@ const commands = {
     if (opts.json) show(r);
     else printDoctor(r);
     if (r.drift.length) process.exitCode = 1;
+  },
+  // Read only: the trust steps a person takes in each named project folder, and the Claude config folder they apply to.
+  // It prints them and performs none: no prompt, no setting, no process.
+  trust() {
+    const { text, refused } = trustReport(args);
+    if (text) console.log(text);
+    for (const { folder, reason } of refused) console.error(`hb: ${folder} ${reason}`);
+    if (refused.length) process.exitCode = 1;
   },
   // Re-check the findings about the outside services. Free probes unless --paid or --only; one history line per
   // attempt; a changed finding exits 0 and names how to file it, an error or refusal exits 1.

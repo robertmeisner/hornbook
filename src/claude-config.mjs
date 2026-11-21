@@ -27,12 +27,9 @@ const inheritedFolder = (env) => {
   return ambient ? { dir: ambient, source: AMBIENT_VAR } : { dir: path.join(os.homedir(), '.claude'), source: 'default' };
 };
 
-// { dir, source } for a release with a Claude AI step, else null. A DeepSeek release runs on the ambient or default folder,
-// which hb did not choose, so HB_CLAUDE_CONFIG_DIR is not read, validated or applied for it. Throws when an applying
-// release's HB_CLAUDE_CONFIG_DIR is set to something unusable.
-export function claudeConfig(archon, env) {
-  if (!hasClaudeStep(archon)) return null;
-  if (deepseekRelease(archon?.models)) return inheritedFolder(env);
+// { dir, source } from the environment alone, with no release: HB_CLAUDE_CONFIG_DIR when it is set and usable, else the
+// ambient or default folder. Throws when HB_CLAUDE_CONFIG_DIR is set to something unusable.
+export function folderInForce(env) {
   const own = set(env[HB_VAR]);
   if (!own) return inheritedFolder(env);
   const fix = `; set ${HB_VAR} to an existing absolute folder, or unset it to use ${AMBIENT_VAR} or the default Claude config folder`;
@@ -42,6 +39,15 @@ export function claudeConfig(archon, env) {
   if (!stat) throw new Error(`${HB_VAR} is ${own}, which does not exist${fix}`);
   if (!stat.isDirectory()) throw new Error(`${HB_VAR} is ${own}, which is not a folder${fix}`);
   return { dir: own, source: HB_VAR };
+}
+
+// { dir, source } for a release with a Claude AI step, else null. A DeepSeek release runs on the ambient or default folder,
+// which hb did not choose, so HB_CLAUDE_CONFIG_DIR is not read, validated or applied for it. Throws when an applying
+// release's HB_CLAUDE_CONFIG_DIR is set to something unusable.
+export function claudeConfig(archon, env) {
+  if (!hasClaudeStep(archon)) return null;
+  if (deepseekRelease(archon?.models)) return inheritedFolder(env);
+  return folderInForce(env);
 }
 
 // The Archon environment for an applying release whose folder hb chose: that folder and none of CLAUDE_STRIPPED.

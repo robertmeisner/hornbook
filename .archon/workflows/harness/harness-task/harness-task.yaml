@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.221 f4b041142481f6b5d7741ce31815cbf68b73d7bbd3d448273e54983237e0ba78
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.222 88277729e030da8d9ca57b12c78fd229da8de0dd0b257f14b4b8ed34724ef5e4
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-task "$ARGUMENTS"
       node .archon/workflows/harness/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 
@@ -230,7 +230,7 @@ nodes:
             additionalProperties: false
       required: [policy, blockers, advice, coverage]
       additionalProperties: false
-    maxBudgetUsd: 10
+    maxBudgetUsd: 15
     prompt: |
       Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/review-r1.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       You did not write this change.
@@ -350,7 +350,7 @@ nodes:
     when: "$save-review-r1.output == 'fix'"
     context: { resume: implement }
     plugins: ["read-guard@skills-dir"]
-    maxBudgetUsd: 10
+    maxBudgetUsd: 15
     prompt: |
       Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/fix-r1.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       Task: $ARTIFACTS_DIR/message.md is the task as hb passed it. Read all of it before you act. If one read is refused or cut short, read it in consecutive line ranges until you reach its last line. If a line is shown shortened, read that line in full another way, for example with a shell command. Do not work from part of it.
@@ -556,7 +556,7 @@ nodes:
             additionalProperties: false
       required: [policy, blockers, advice, coverage]
       additionalProperties: false
-    maxBudgetUsd: 10
+    maxBudgetUsd: 15
     prompt: |
       Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/review-r2.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       You did not write this change.
@@ -676,7 +676,7 @@ nodes:
     when: "$save-review-r2.output == 'fix'"
     context: { resume: implement }
     plugins: ["read-guard@skills-dir"]
-    maxBudgetUsd: 10
+    maxBudgetUsd: 15
     prompt: |
       Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/fix-r2.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       Task: $ARTIFACTS_DIR/message.md is the task as hb passed it. Read all of it before you act. If one read is refused or cut short, read it in consecutive line ranges until you reach its last line. If a line is shown shortened, read that line in full another way, for example with a shell command. Do not work from part of it.
@@ -882,7 +882,7 @@ nodes:
             additionalProperties: false
       required: [policy, blockers, advice, coverage]
       additionalProperties: false
-    maxBudgetUsd: 10
+    maxBudgetUsd: 15
     prompt: |
       Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/review-r3.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       You did not write this change.
@@ -1002,7 +1002,7 @@ nodes:
     when: "$save-review-r3.output == 'fix'"
     context: { resume: implement }
     plugins: ["read-guard@skills-dir"]
-    maxBudgetUsd: 10
+    maxBudgetUsd: 15
     prompt: |
       Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/fix-r3.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       Task: $ARTIFACTS_DIR/message.md is the task as hb passed it. Read all of it before you act. If one read is refused or cut short, read it in consecutive line ranges until you reach its last line. If a line is shown shortened, read that line in full another way, for example with a shell command. Do not work from part of it.
@@ -1168,7 +1168,7 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/harness/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final 15
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.221 f4b041142481f6b5d7741ce31815cbf68b73d7bbd3d448273e54983237e0ba78
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.222 88277729e030da8d9ca57b12c78fd229da8de0dd0b257f14b4b8ed34724ef5e4
       node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse

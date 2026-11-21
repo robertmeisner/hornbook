@@ -50,6 +50,7 @@ Several builds and grooms run at once as a rule, so the machine is busy: the who
 
 - **A wait for an event** (the record a started process writes, a line of output, the end of a process) has a limit of 60 seconds, and a command the test starts and waits for gets 120 seconds. Such a limit only turns a missing event into a failure, so a generous one costs nothing when the event comes.
 - **No fixed sleep is proof.** A test waits for the state it asserts; a sleep followed by an assertion fails on a slow day and passes on a broken one.
+- **A heavy-check slot's release does not watch the machine.** A test that releases a heavy-check slot sets `HB_TEST_PROC_ROOT` to an empty or fixture process list: the release waits for two clean scans of the custody process list, and the real `/proc` churns under load, so that wait can run out and fail a test whose feature works (DH-1044).
 - **A bound that separates a hang from progress stays**, and is sized against the hang it rules out, not against the speed of a quiet machine: below the 120 seconds the process fixtures hold their output, or below the 60 seconds the stand-in Archon hangs. Its comment says which.
 - **Shortened product timings** (`FAST` in the detached-run tests) keep the polling fast and still leave a launch 60 seconds to be confirmed.
 - **A performance requirement** keeps its bound when the bound is the requirement, as in the 30 seconds for 5,000 stale entries in `test/archon-gitconfig-stale.test.mjs`, which takes under a second.

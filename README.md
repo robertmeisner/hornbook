@@ -1,25 +1,17 @@
+<img src="docs/assets/logo.png" alt="Hornbook hb monogram inspired by a handled hornbook" width="96">
+
 # Hornbook
 
-The default harness includes Hornbook's compact engineering guidance alongside hb-testing and hb-review; it no longer bundles DS skills. On upgrade, obsolete skill files owned by the harness are removed while user-owned and external copies remain.
+Hornbook builds and installs a versioned AI coding harness for a software project: one shared way for people and coding agents to define tasks, run checks, review changes and record decisions.
 
-Hornbook builds and installs a versioned AI coding harness for a software project. It is for people and coding agents who want a shared way to define tasks, run checks, review changes and record decisions. For fast-lane integration, a trusted reviewed full-tier check can be reused when the candidate tree, release and check and execution contracts match. Quick-only or invalid evidence and changed trees run host checks, as do non-fast-lane tasks.
+[![ci](https://github.com/robertmeisner/hornbook/actions/workflows/ci.yml/badge.svg)](https://github.com/robertmeisner/hornbook/actions/workflows/ci.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![tests](https://img.shields.io/badge/tests-npm%20test-brightgreen)](docs/testing.md)
+<!-- TODO: a release badge once this repository is public. -->
 
-Archon runs the individual workflow steps; Hornbook supplies the project-specific releases, task records and gates around those runs. A review plugin can inspect a change; Hornbook also coordinates the work before and after review. See the [glossary](#glossary).
+## Why Hornbook
 
-![Builder produces a release containing workflows that use a backlog](docs/assets/readme-architecture.svg)
-
-## User store
-
-The user store holds shared tools, caches and records, separate from a project’s `.hornbook/` (or legacy `.harness/`) state. Its parent is `HB_HOME` when set, otherwise the OS home. If `.hornbook` exists it is selected, including when both names exist; if only `.dev-harness` exists it is reused, and if neither exists `.hornbook` is selected. Selection never copies, moves or deletes either store; an unusable selected path is not replaced by the other store. Writes and record deletion refuse when the selected or prospectively selected store overlaps project state, including through links. Read-only global commands (`hb version`, `hb projects`, `hb suggestions`, plain help) do not refuse in a home folder that holds no hb project (a settings file or state contents), even when that folder is a Git repository; the session hook's removal of its own orientation mark refuses there only when the folder holds project state. Record deletion checks the store's links by their targets, without following them, and refuses when it cannot read a store folder or resolve a link. Do not create `.hornbook` beside an old store while older-release runs are in flight: older releases use the old store, so locks in different stores are not shared and hosts in the unselected store are not found.
-
-See [the guide](docs/guide/overview.md#user-store).
-
-## Requirements
-
-- Node.js 22 or newer and Git; use Git Bash on Windows. Supported platforms: `win32-x64` (Windows) and `linux-x64` (Linux), tested, and `darwin-arm64` (macOS), unverified. See the [support matrix](docs/capabilities.md#supported-platforms).
-- A coding tool such as Codex or Claude Code, installed, signed in and trusted for this project, or Pi, a provider reached with an API key (for example `OPENAI_API_KEY` in your environment, to call OpenAI models directly); the chosen workflow may require a particular provider. Release validation requires Claude Code on PATH.
-- Push rights to a Git remote for shared project work. A local remote can be used to try setup.
-- Model usage can cost money. Expected spend is unknown until measured for your workload; review the default limits and obtain approval before a paid run.
+Hornbook runs each task through the same recorded workflow: it is groomed into a small, testable scope before it is built, built against its acceptance criteria, reviewed independently, and integrated only when its checks pass. Decisions and review findings are recorded in the backlog ledger, spend limits are configured in the project manifest, and each run records its spend and the release it started on, so any later session can check what happened and why.
 
 ## Quickstart
 
@@ -34,6 +26,43 @@ node ../hornbook/bin/hb.mjs apply --as codex:builder
 node ../hornbook/bin/hb.mjs start --as codex:builder
 node ../hornbook/bin/hb.mjs doctor
 ```
+
+`hb apply` installs the release-pinned skills, hooks, workflows and `AGENTS.md` pointers into the project; verify the result with `hb doctor`, mark the session with `hb start`, and read the project's next step from `hb brief`.
+
+If Hornbook makes your project delivery faster, give the repo a star: it helps other teams find it.
+
+## Next reads
+
+- [AGENTS.md](AGENTS.md) — this repository's rules, read before working here.
+- [docs/guide/overview.md](docs/guide/overview.md) — what the harness is and where work goes.
+- [docs/capabilities.md](docs/capabilities.md) — what works, what is blocked, and the support matrix.
+
+## Details
+
+### What a release contains
+
+The default harness includes Hornbook's compact engineering guidance alongside hb-testing and hb-review; it no longer bundles DS skills. On upgrade, obsolete skill files owned by the harness are removed while user-owned and external copies remain.
+
+Hornbook builds and installs a versioned AI coding harness for a software project. It is for people and coding agents who want a shared way to define tasks, run checks, review changes and record decisions. For fast-lane integration, a trusted reviewed full-tier check can be reused when the candidate tree, release and check and execution contracts match. Quick-only or invalid evidence and changed trees run host checks, as do non-fast-lane tasks.
+
+Archon runs the individual workflow steps; Hornbook supplies the project-specific releases, task records and gates around those runs. A review plugin can inspect a change; Hornbook also coordinates the work before and after review. See the [glossary](#glossary).
+
+![Builder produces a release containing workflows that use a backlog](docs/assets/readme-architecture.svg)
+
+### User store
+
+The user store holds shared tools, caches and records, separate from a project’s `.hornbook/` (or legacy `.harness/`) state. Its parent is `HB_HOME` when set, otherwise the OS home. If `.hornbook` exists it is selected, including when both names exist; if only `.dev-harness` exists it is reused, and if neither exists `.hornbook` is selected. Selection never copies, moves or deletes either store; an unusable selected path is not replaced by the other store. Writes and record deletion refuse when the selected or prospectively selected store overlaps project state, including through links. Read-only global commands (`hb version`, `hb projects`, `hb suggestions`, plain help) do not refuse in a home folder that holds no hb project (a settings file or state contents), even when that folder is a Git repository; the session hook's removal of its own orientation mark refuses there only when the folder holds project state. Record deletion checks the store's links by their targets, without following them, and refuses when it cannot read a store folder or resolve a link. Do not create `.hornbook` beside an old store while older-release runs are in flight: older releases use the old store, so locks in different stores are not shared and hosts in the unselected store are not found.
+
+See [the guide](docs/guide/overview.md#user-store).
+
+### Requirements
+
+- Node.js 22 or newer and Git; use Git Bash on Windows. Supported platforms: `win32-x64` (Windows) and `linux-x64` (Linux), tested, and `darwin-arm64` (macOS), unverified. See the [support matrix](docs/capabilities.md#supported-platforms).
+- A coding tool such as Codex or Claude Code, installed, signed in and trusted for this project, or Pi, a provider reached with an API key (for example `OPENAI_API_KEY` in your environment, to call OpenAI models directly); the chosen workflow may require a particular provider. Release validation requires Claude Code on PATH.
+- Push rights to a Git remote for shared project work. A local remote can be used to try setup.
+- Model usage can cost money. Expected spend is unknown until measured for your workload; review the default limits and obtain approval before a paid run.
+
+### Setup, checks and limits
 
 `hb init` creates `hornbook.json` with $10 per run, $5 per step and $25 per day USD limits; it leaves an existing manifest unchanged. Existing projects retain their configured limits; this repository uses `harness.json` with `runUsd` $50 and `dayTokens` 4,000,000,000, and defaults for other keys. `hb run --preflight` warns when an included AI step has no in-step dollar cap (Claude steps on `deepseek-*` models are excluded): spend limits count provider-reported cost, Codex reports tokens only, and Pi reports cost from its price list or $0 without prices. The limits are not a guaranteed ceiling. See [spend limits](docs/guide/models.md#spend-limits) and [preflight](docs/guide/runs.md#checking-a-runs-requirements-before-starting-it) for details.
 
@@ -57,7 +86,7 @@ To remove the harness, ordinary `hb uninstall` keeps project run records, and `h
 
 ![Tasks move through grooming, implementation, review and acceptance](docs/assets/readme-workflow.svg)
 
-## Glossary
+### Glossary
 
 - **Ledger:** the Git branch that stores tasks and their decision records.
 - **Gate:** a requirement that must be met before work moves forward.
@@ -69,7 +98,7 @@ To remove the harness, ordinary `hb uninstall` keeps project run records, and `h
 
 When a reader closes a pipe early, hb exits quietly with the command’s existing status. Other stdout write errors are reported in one line and exit nonzero.
 
-## Preparing a local review candidate
+### Preparing a local review candidate
 
 In a Linux checkout with Node.js 22 or newer and Git, export one explicit commit into a new directory whose parent already exists:
 
@@ -84,7 +113,7 @@ This is an export for local review. Privacy cleanup, independent review of the e
 
 The default profile lists ["read-guard"] in `archon.workflowPlugins`. Only Claude prompt steps load listed plugins; Codex, scripts and the `implement` loop do not. Before any Archon process or model call, `hb run` and `hb run --preflight` list plugins under the run’s Claude config folder from the parent of the common Git directory (the main checkout in an ordinary clone), and separately check each plugin folder for files on `origin/<run base branch>`. The `workflow-plugins` refusal names every failing plugin and the config folder, suggesting trust in the listing folder, committing and pushing the plugin folder, or opting out with `archon.workflowPlugins: []`. With `--no-worktree`, only the pushed-folder check is skipped. In tested separate-git-dir and submodule fixtures the listing folder was not the checkout and lacked the plugin; seeded trust in the common Git directory made the linked-worktree list pass, but not the preflight-folder list. This does not prove what a trust dialog writes or a fix for those layouts. Trust, installation and enablement remain the person’s actions. On Windows with an npm-installed Claude Code, one 2026-11-20 probe (Windows 11, Node 26.13.0, Claude Code 2.1.329) found this check cannot start the npm `claude.cmd` shim: `run('claude', ...)` returned `spawnSync claude ENOENT` and the check reported `claude plugin list --json is unreadable`, while the same shim through the Windows command processor exited 0 with `[]`; a `claude.exe` on PATH is what that launch starts. Other Windows configurations are untested. See [DH-951 evidence](docs/evidence.md#dh-951-windows-npm-installed-claudecmd-in-the-plugin-preflight). Ponytail may be listed, but its hooks remain untested in workflow steps. See [Guards in workflow steps](docs/guide/customising.md#guards-in-workflow-steps).
 
-## Backlog
+### Backlog
 
 For backlog work, see [where work goes from task branch through integration to an activated release](docs/guide/overview.md#where-work-goes-branches-and-releases), including `main` as the landing target and the temporary legacy drain. The optional ledger setting `legacyIntegration` retires the old branch's own task from new claims while the drain runs; it is set with `hb task set legacyIntegration <branch> --channel "<why>" --as <owner>` and cannot be cleared or changed. `legacyRetiredHead` then records the branch's frozen final commit, and the legacy branch stays on origin as retained history. Set the frozen head once with `hb task set legacyRetiredHead <head> --min-release <release> --channel "<why>" --as <actor>`, using a full lowercase 40- or 64-digit hex head; an authorized same-head repeat is a no-op, but a different head cannot be set. A person, the agent owner default or a ledger-wide owner delegate may set either setting, and agents must give a channel.
 
@@ -100,13 +129,15 @@ With `--apply --as <actor>`, it locks both targets, rereads settings at each com
 
 A person who holds every role of a task (product owner, owner, coordinator and implementer) is shown one command, `hb deliver <id> --as <actor>`, by the `next:` lines at an idea, at refining and at a READY task nobody has claimed. The guide's [one actor who holds every role](docs/guide/tasks.md#one-actor-who-holds-every-role) shows the role setup, the whole route and where it stops.
 
-## More documentation
+### More documentation
 
 The [guide](docs/guide.md) is an index: its text sits in topic files under `docs/guide/`, and its topic list links each file and each section.
 
 The [reference](docs/readme-reference.md) preserves the full earlier README, including [requirements](docs/readme-reference.md#requirements), [setup](docs/readme-reference.md#add-it-to-a-project), [extensions](docs/readme-reference.md#extend-it), [everyday commands](docs/readme-reference.md#everyday-commands), [backlog](docs/readme-reference.md#backlog), [workflows](docs/readme-reference.md#run-workflows), and [shared prerequisites](docs/readme-reference.md#shared-prerequisites). See also the [guide](docs/guide.md), [choosing a workflow](docs/guide/runs.md#which-workflow-for-which-job), [workflow reference](docs/workflows.md), [capabilities](docs/capabilities.md), and [testing guide](docs/testing.md).
 
 Delivery guidance uses a concise `hb-delivery` router: read its direct situation link before acting, including refused gates, blocked runs and stale branches. Its installed playbook retains complete rules and a coverage map; see [workflow routing](docs/guide/runs.md#which-workflow-for-which-job). Authorized [direct delivery](docs/guide/landing.md#delivered-outside-the-workflows) recognizes `approve` verdicts in any letter case without replacing the original review receipt.
+
+### Operating notes
 
 A batch check that fails only on test files that each pass when `hb lane check` reruns them alone through `singleTest` counts as passed and lands, with those files named as load-sensitive, each a flaky test to fix with a task of its own; any other failure stops the lane. After a failed unpublished batch check, `hb lane split <task>...` excludes the named tasks for a later lane; no names keeps the first half, rounded up. A failed one-task lane needs repair and `hb lane check` again, or `hb lane drop` then `hb lane prep <task>` to rebuild it. A dropped lane candidate's accepted finding stays owed to its task: it keeps blocking the task's integration check and acceptance, and `hb deliver` stops at VERIFY naming the repair run, until an independent resolved recheck at a task-branch head that descends from the reviewed head closes it ([Weighing findings](docs/guide/findings.md#weighing-findings)).
 
@@ -165,3 +196,5 @@ For workflow authoring, the `hb-archon` skill is for people who create or change
 Backlog Git diagnostics use the C locale so retry classification is independent of the caller's language. If a ledger write exhausts five attempts (exit 75), inspect current state with `hb brief` and rerun the original command after contention clears; the failure is not success and does not call for a larger limit or an automatic retry loop.
 
 A failed detached run's retained log names a structured failure artifact when available, or explicitly says the evidence is unavailable, and gives the command to check and record the run. This diagnostic does not copy provider content or record a verdict. See [detached runs](docs/guide/runs.md#starting-a-run-in-the-background-and-waiting-for-it).
+
+If Hornbook makes your project delivery faster, give the repo a star: it helps other teams find it.

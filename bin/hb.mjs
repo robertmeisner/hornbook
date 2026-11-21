@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
-import { ACTIVE, archonEnv, archonJson, checkRun, groomCheckLine, recordedFullMessage, reviewContract, retireSettledRun, runArtifacts, proposalRouteLine, installTools, preflightReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
+import { ACTIVE, archonEnv, archonJson, checkRun, groomCheckLine, recordedFullMessage, reviewContract, retireSettledRun, runArtifacts, runArtifactsOf, proposalRouteLine, installTools, preflightReport, staleReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { openUi } from '../src/ui.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { listRuns, pump } from '../src/pump.mjs';
@@ -507,13 +507,14 @@ function hostForRun(id) {
   const query = hostRelease(project, { query: true });
   releaseTools(query.release, query.dir);
   const detail = archonJson(project, ['workflow', 'get', id, '--verbose'], undefined, query.release);
-  const artifacts = runArtifacts(detail, id);
-  const file = path.join(artifacts, 'provenance.json');
+  const artifacts = runArtifactsOf(detail, id);
+  const file = artifacts && path.join(artifacts, 'provenance.json');
   let provenance;
-  try { provenance = JSON.parse(fs.readFileSync(file, 'utf8')); }
+  try { if (!file) throw new Error('no artifacts folder'); provenance = JSON.parse(fs.readFileSync(file, 'utf8')); }
   catch {
     // A run Archon still reports active may not have written it yet; only hb run --wait polls for it (untilStarted).
-    throw Object.assign(new Error(`run ${id} has no readable provenance; restore its recorded artifacts and retry`), ACTIVE.includes(detail.status) ? { starting: file } : {});
+    // The starting error carries the run's detail and, only when Archon named an absolute transcript path, its file.
+    throw Object.assign(new Error(`run ${id} has no readable provenance; restore its recorded artifacts and retry`), ACTIVE.includes(detail.status) ? { starting: file, detail } : {});
   }
   const baseline = detail.checkout_baseline?.commit;
   if (!baseline || provenance.baseline !== baseline) throw new Error(`run ${id} has missing or mismatched baseline evidence; restore its recorded artifacts and retry`);
@@ -523,7 +524,7 @@ function hostForRun(id) {
 
 // The usage refusals of hb run --wait, read by the dispatcher too so that a call refused here never polls for a starting run.
 function waitRefusal(actor) {
-  const bad = ['check', 'digest', 'reverify', 'subject', 'head', 'task', 'branch', 'no-worktree'].filter((k) => opts[k] !== undefined);
+  const bad = ['check', 'digest', 'reverify', 'subject', 'head', 'task', 'branch', 'no-worktree', 'reconcile', 'close'].filter((k) => opts[k] !== undefined);
   if (bad.length) return `--wait <run-id> does not go with ${bad.map((k) => `--${k}`).join(', ')}`;
   if (!actor) return '--wait <run-id> needs --as host:name: the actor its receipts are recorded as';
   return null;
@@ -1174,8 +1175,11 @@ if (asked) {
       if (cmd === 'run' && (opts.check || opts.wait)) {
         const runId = opts.check ?? opts.wait;
         const actor = opts.as ?? process.env.HB_ACTOR;
-        // A valid --wait on a run that has not written its provenance yet waits for it; --check and a refused --wait do not.
-        const selected = opts.wait !== undefined && !opts.detach && !waitRefusal(actor) ? await untilStarted(() => hostForRun(runId), { runId, actor }) : hostForRun(runId);
+        // A refused --wait goes out before the run is read, so a call it does not take never polls.
+        const refusal = opts.wait !== undefined ? waitRefusal(actor) : null;
+        if (refusal) throw new Error(refusal);
+        // A valid --wait on a run that has not written its provenance yet waits for it; --check and --detach do not.
+        const selected = opts.wait !== undefined && !opts.detach ? await untilStarted(() => hostForRun(runId), { runId, actor, onStale: (detail) => staleReport(project, runId, detail) }) : hostForRun(runId);
         snapshot = await verifiedHost(selected.bound);
         // Finished historical grooms and ordinary failed-task checks use the verified reader. Other older runs keep
         // their recorded host; unqualified engine or inconsistent historical evidence refuses before recording.

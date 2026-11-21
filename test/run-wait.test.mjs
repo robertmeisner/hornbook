@@ -12,7 +12,7 @@ import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
-import { checkRun, lineWait, untilStarted, waitRun, withRecordLock } from '../src/archon.mjs';
+import { checkRun, lineWait, runArtifactsOf, untilStarted, waitRun, withRecordLock } from '../src/archon.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { treeHash, walk } from '../src/util.mjs';
@@ -357,15 +357,95 @@ describe('hb run --wait on a run that has not written its provenance.json yet', 
     assert.deepEqual([c.said, c.sleeps], [[], []]);
   });
 
+  test('the artifacts folder comes only from an absolute transcript_path', () => {
+    assert.equal(runArtifactsOf({ transcript_path: path.join(root, 'logs', `${UUID}.jsonl`) }, UUID), artifacts);
+    for (const transcript_path of [undefined, null, 'logs/x.jsonl', 'artifacts/runs/provenance.json']) {
+      assert.equal(runArtifactsOf({ transcript_path }, UUID), null, `transcript_path ${transcript_path}`);
+    }
+  });
+
+  test('a starting run without a path to watch is never looked for; only the timed full reads repeat', async () => {
+    const looked = [];
+    const c = fake((f) => { looked.push(f); return true; });
+    let reads = 0;
+    const result = await untilStarted(async () => { reads++; if (reads < 3) throw starting(null); return 'host'; }, c.options);
+    assert.equal(result, 'host');
+    assert.deepEqual(looked, [], 'no file is read');
+    assert.equal(reads, 3);
+    assert.ok(c.t >= 50000, `the full read repeats on its 25-second timer (${c.t} ms)`);
+    assert.equal(c.said.length, 1, 'the still-starting line is printed once');
+  });
+
+  test('a starting run whose local owner is gone is reported stale at its first full read, with nothing said and no polling', async () => {
+    const c = fake();
+    let reported = 0;
+    c.options.onStale = (detail) => { reported++; assert.equal(detail.workflow_name, 'harness-selftest'); return `stale report of ${UUID}`; };
+    await assert.rejects(untilStarted(async () => {
+      throw Object.assign(starting(), { detail: { workflow_name: 'harness-selftest', metadata: { execution_owner: { host: os.hostname(), pid: deadPid() } } } });
+    }, c.options), (e) => {
+      assert.equal(e.message, `stale report of ${UUID}`);
+      assert.equal(e.exitCode, 1);
+      return true;
+    });
+    assert.equal(reported, 1);
+    assert.deepEqual([c.said, c.sleeps], [[], []], 'the limit is never reached and nothing is polled');
+  });
+
+  test('a starting run owned by another host is not stale: the wait keeps polling', async () => {
+    const c = fake();
+    let reported = 0;
+    c.options.onStale = () => { reported++; return 'stale'; };
+    let reads = 0;
+    const result = await untilStarted(async () => {
+      if (++reads === 1) throw Object.assign(starting(), { detail: { metadata: { execution_owner: { host: 'another-host', pid: deadPid() } } } });
+      return 'host';
+    }, c.options);
+    assert.equal(result, 'host');
+    assert.equal(reported, 0);
+    assert.equal(reads, 2);
+  });
+
+  test('a stop signal in the starting phase ends the wait with 128 plus its number, the keeps-going line and the wait-again command', async () => {
+    for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) {
+      const sig = new EventEmitter();
+      const c = fake();
+      c.options.signals = sig;
+      c.options.sleep = async (ms) => { c.t += ms; sig.emit(signal); };
+      await assert.rejects(untilStarted(async () => { throw starting(); }, c.options), (e) => {
+        assert.equal(e.exitCode, code, signal);
+        assert.equal(e.message, `${signal} received; run ${UUID} is still starting and keeps going; nothing cancelled; wait again with: hb run --wait ${UUID} --as claude:wait`);
+        return true;
+      });
+      assert.equal(c.said.length, 1, `${signal}: the still-starting line is printed once`);
+      assert.equal(sig.listenerCount(signal), 0, `${signal}: the handler is removed`);
+      assert.deepEqual(calls('cancel'), [], `${signal}: nothing is cancelled`);
+    }
+  });
+
   describe('through the CLI', () => {
     const HB = path.join(ROOT, 'bin/hb.mjs');
     const file = path.join(artifacts, 'provenance.json');
     const written = fs.readFileSync(file);
     const noActor = (() => { const env = { ...process.env }; delete env.HB_ACTOR; return env; })();
-    const cli = (args, env = process.env) => spawnSync(process.execPath, [HB, 'run', ...args, '--project', p], { encoding: 'utf8', windowsHide: true, env });
+    // Bounded: a refused wait that wrongly polls for a starting run is stopped rather than hanging the file.
+    const cli = (args, env = process.env, timeout = 60000) => spawnSync(process.execPath, [HB, 'run', ...args, '--project', p], { encoding: 'utf8', windowsHide: true, env, timeout });
     const refusal = `hb: run ${UUID} has no readable provenance; restore its recorded artifacts and retry`;
     beforeEach(() => fs.rmSync(file, { force: true }));
     afterEach(() => fs.writeFileSync(file, written));
+    // A child whose stderr is collected and waited on until a line or its exit, whichever comes first.
+    const watched = (args, cwd) => {
+      const child = spawn(process.execPath, [HB, 'run', ...args, '--project', p], { cwd, windowsHide: true });
+      const seen = new EventEmitter();
+      const state = { err: '', child };
+      child.stderr.on('data', (b) => { state.err += b; seen.emit('data'); });
+      const exit = new Promise((resolve, reject) => { child.once('error', reject); child.once('close', resolve); });
+      const line = (re) => new Promise((resolve) => {
+        const check = () => { if (re.test(state.err)) { seen.off('data', check); resolve('line'); } };
+        seen.on('data', check);
+        check();
+      });
+      return { state, exit, line };
+    };
 
     test('a running run without provenance.json is waited for with one still-starting line, then recorded once the file is readable', async () => {
       const proposal = Buffer.from('{"dispositions":[]}\n');
@@ -403,12 +483,56 @@ describe('hb run --wait on a run that has not written its provenance.json yet', 
       }
     });
 
-    test('a --wait that is refused for its usage does not poll for a starting run', () => {
-      for (const args of [['--wait', UUID], ['--wait', UUID, '--as', 'claude:wait', '--task', 'DH-1']]) {
+    test('a --wait that is refused for its usage, including --reconcile and --close, does not poll for a starting run', () => {
+      for (const [args, message] of [
+        [['--wait', UUID], /--wait <run-id> needs --as/],
+        [['--wait', UUID, '--as', 'claude:wait', '--task', 'DH-1'], /--wait <run-id> does not go with --task/],
+        [['--wait', UUID, '--as', 'claude:wait', '--reconcile'], /--wait <run-id> does not go with --reconcile/],
+        [['--wait', UUID, '--as', 'claude:wait', '--close'], /--wait <run-id> does not go with --close/],
+      ]) {
         const r = cli(args, noActor);
-        assert.equal(r.status, 1, r.stderr);
-        assert.doesNotMatch(r.stderr, /still starting/);
+        assert.equal(r.status, 1, `${args.join(' ')}: ${r.stderr}`);
+        assert.match(r.stderr, message, args.join(' '));
+        assert.doesNotMatch(r.stderr, /still starting/, args.join(' '));
+        assert.equal(calls('get').length, 0, `${args.join(' ')}: the run is never read`);
       }
+    });
+
+    test('SIGINT during the starting phase prints that the run keeps going and exits 130, recording nothing', async () => {
+      const { state, exit, line } = watched(['--wait', UUID, '--as', 'claude:wait']);
+      try {
+        assert.equal(await Promise.race([line(/still starting/), exit.then((code) => `exit ${code}: ${state.err}`)]), 'line', state.err);
+        state.child.kill('SIGINT');
+        assert.equal(await exit, 130, state.err);
+        assert.match(state.err, new RegExp(`hb: SIGINT received; run ${UUID} is still starting and keeps going; nothing cancelled; wait again with: hb run --wait ${UUID} --as claude:wait`));
+        assert.ok(!fs.existsSync(path.join(artifacts, 'run-record.json')), 'nothing is recorded');
+        assert.equal(runsLines().filter((l) => l.run === UUID && l.verdict).length, 0);
+      } finally { state.child.kill(); await exit; }
+    });
+
+    test('a starting run whose owner on this machine is gone is reported stale, not waited to the limit', () => {
+      runs([run('running', { metadata: { execution_owner: { host: os.hostname(), pid: deadPid() } } })]);
+      const r = cli(['--wait', UUID, '--as', 'claude:wait']);
+      assert.equal(r.status, 1, r.stderr);
+      assert.match(r.stderr, new RegExp(`hb: run ${UUID} \\(harness-selftest\\) is marked running but its owner, process \\d+ on this machine, has gone; release it with: ".+" workflow abandon ${UUID}\\. Archon 0\\.14\\.0 workflow abandon removes the run's worktree with any uncommitted files and keeps its branch\\.`));
+      assert.doesNotMatch(r.stderr, /still starting/, 'the stale report comes at the first full read');
+      assert.ok(!fs.existsSync(path.join(artifacts, 'run-record.json')), 'nothing is recorded');
+      assert.equal(runsLines().filter((l) => l.run === UUID && l.verdict).length, 0);
+    });
+
+    test('a run without an absolute transcript_path never reads a provenance.json relative to the working directory', async () => {
+      const cwd = path.join(root, 'spawn-cwd');
+      const decoy = path.join(cwd, 'artifacts/runs', UUID, 'provenance.json');
+      fs.mkdirSync(path.dirname(decoy), { recursive: true });
+      fs.writeFileSync(decoy, JSON.stringify({ release: 'test', baseline: '0'.repeat(40) }));
+      runs([{ id: UUID, workflow_name: 'harness-selftest', status: 'running', metadata: {}, transcript_path: undefined, checkout_baseline: { commit: baseline } }]);
+      const { state, exit, line } = watched(['--wait', UUID, '--as', 'claude:wait'], cwd);
+      try {
+        assert.equal(await Promise.race([line(/still starting/), exit.then((code) => `exit ${code}: ${state.err}`)]), 'line', state.err);
+        assert.doesNotMatch(state.err, /mismatched baseline/, 'the working-directory-relative decoy is never read');
+        state.child.kill('SIGINT');
+        assert.equal(await exit, 130, state.err);
+      } finally { state.child.kill(); await exit; }
     });
 
     test('--check on a running run without provenance.json keeps refusing at once', () => {

@@ -453,11 +453,16 @@ test('the recorded requests are the claim-baseline fixtures, and their answers n
 // The child-process options a probe starts while fn runs, so the limit a probe passes is checked where it is set.
 async function childCalls(fn) {
   const calls = [];
-  const original = { spawn: cp.spawn, spawnSync: cp.spawnSync };
-  cp.spawn = function (command, args, options) { calls.push({ kind: 'spawn', command, args, options }); return original.spawn.call(this, command, args, options); };
-  cp.spawnSync = function (command, args, options) { calls.push({ kind: 'spawnSync', command, args, options }); return original.spawnSync.call(this, command, args, options); };
+  const originalSpawn = cp.spawn;
+  const originalSpawnSync = cp.spawnSync;
+  cp.spawn = function spawn(command, args, options) { calls.push({ kind: 'spawn', command, args, options }); return originalSpawn.call(this, command, args, options); };
+  cp.spawnSync = function spawnSync(command, args, options) { calls.push({ kind: 'spawnSync', command, args, options }); return originalSpawnSync.call(this, command, args, options); };
   syncBuiltinESMExports();
-  try { return { result: await fn(), calls }; } finally { Object.assign(cp, original); syncBuiltinESMExports(); }
+  try { return { result: await fn(), calls }; } finally {
+    cp.spawn = originalSpawn;
+    cp.spawnSync = originalSpawnSync;
+    syncBuiltinESMExports();
+  }
 }
 
 test('the probe subprocess limit is 60 s, HB_PROBE_TIMEOUT_MS shortens it, and anything else is refused', () => {

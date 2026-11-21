@@ -454,6 +454,7 @@ export function createContext(project, options = {}) {
   const hbPath = options.hbPath ?? process.argv[1];
   const hb = (cwd, args) => {
     const res = spawnSync(process.execPath, [hbPath, ...args], { cwd, env: { ...env, HB_PROJECT: cwd }, encoding: 'utf8', timeout: 600_000, windowsHide: true, maxBuffer: 1 << 28 });
+    if (res.error?.code === 'ETIMEDOUT') throw new Error(`hb ${args.join(' ')} ran past its limit of 600000 ms, so it was ended`);
     if (res.status !== 0) throw new Error(`hb ${args.join(' ')} failed: ${firstLines(res.stderr || res.stdout)}`);
     return res.stdout;
   };

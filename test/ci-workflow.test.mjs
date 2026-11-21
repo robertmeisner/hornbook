@@ -34,6 +34,15 @@ test('the smoke step runs after a failed suite but not after a cancel, and Linux
   assert.doesNotMatch(steps.join(''), /continue-on-error/);
 });
 
+// DH-1041: a moving tag would let an upstream change run on the paid runners, so each action names a commit object with
+// the version in a comment (the build record shows the commit each v4 tag points at, peeled with refs/tags/v4^{}).
+test('both action steps name a 40-hex commit with the version in a comment', () => {
+  const uses = fs.readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8')
+    .split(/\r?\n/).filter((line) => line.trimStart().startsWith('- uses:'));
+  assert.deepEqual(uses.map((line) => line.trim().split('@')[0]), ['- uses: actions/checkout', '- uses: actions/setup-node']);
+  for (const line of uses) assert.match(line.trim(), /^- uses: actions\/[a-z-]+@[0-9a-f]{40} # v4\.\d+\.\d+$/);
+});
+
 test('the smoke script runs init, apply, doctor and run harness-selftest in order and names the failing step', () => {
   const lists = ["'init', '--local-remote'", "'apply'", "'doctor'", "'run', 'harness-selftest'"];
   const at = lists.map((l) => smoke.indexOf(`hb(${l}`));

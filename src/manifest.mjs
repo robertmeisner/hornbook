@@ -5,7 +5,7 @@ import { PROVIDER_TABLE, modelSets } from './models.mjs';
 import { ALLOWED } from './retrospect.mjs';
 import { COMMIT, EXACT, pinRemote, snapshotComplete, snapshotDir, snapshotGit } from './resolve.mjs';
 import { baseManifestPath, lockPath, manifestName, manifestPath } from './names.mjs';
-import { exists, readJson, writeJson } from './util.mjs';
+import { bareFileName, exists, readJson, writeJson } from './util.mjs';
 
 const KINDS = new Set(['plugin', 'skills', 'workflows', 'policy', 'tool', 'backlog', 'backlog-rules']);
 const GIT = 'git:';
@@ -233,6 +233,21 @@ export function loadManifest(projectDir, { refresh = false, locked = false, offl
   return { ...manifest, bases };
 }
 
+// A patch must never write one of these keys: an assignment to it reaches a prototype, directly or through a
+// constructor. mergePatch refuses them too, so an overlay that bypassed this check still cannot pollute.
+export const PROTOTYPE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+// An overlay file key is relative to the component's destination folder, so an absolute or drive path or a `..`
+// segment would write outside the release.
+const overlayPath = (key) => !key || /^[\\/]/.test(key) || /^[A-Za-z]:/.test(key) || key.split(/[/\\]/).includes('..');
+
+function checkPatchKeys(id, file, patch, fail, at = '') {
+  for (const [k, v] of Object.entries(patch)) {
+    if (PROTOTYPE_KEYS.has(k)) fail(`${id}: overlay.${file}${at}: patch key "${k}" must not name a prototype`);
+    if (v !== null && typeof v === 'object' && !Array.isArray(v)) checkPatchKeys(id, file, v, fail, `${at}.${k}`);
+  }
+}
+
 export function validate(m, MANIFEST = 'the manifest') {
   const fail = (msg) => {
     throw new Error(`${MANIFEST}: ${msg}`);
@@ -248,11 +263,20 @@ export function validate(m, MANIFEST = 'the manifest') {
     if (!KINDS.has(c.kind)) fail(`${id}: unknown kind ${c.kind}`);
     if (!['git', 'local', 'github-release'].includes(c.source?.type)) fail(`${id}: unknown source type`);
     if (c.kind === 'tool' && c.source.type !== 'github-release') fail(`${id}: tools need a github-release source`);
-    if (c.source.type === 'github-release' && !c.assets) fail(`${id}: assets required`);
+    if (c.source.type === 'github-release') {
+      if (!c.assets) fail(`${id}: assets required`);
+      if (typeof c.assets !== 'object' || Array.isArray(c.assets)) fail(`${id}: assets must be an object of platform to file name`);
+      // The name is joined into the release URL and the tool folder, so it must be one file name and not a path.
+      for (const [platform, name] of Object.entries(c.assets)) {
+        if (!bareFileName(name)) fail(`${id}: assets.${platform} "${name}" must be a bare file name: not empty, no folder or drive, and not "." or ".."`);
+      }
+    }
     // null is the natural way to extend a component that has an overlay with none; a patch object still deletes a key with null.
     if (c.overlay !== undefined && c.overlay !== null && (typeof c.overlay !== 'object' || Array.isArray(c.overlay))) fail(`${id}: overlay must be null or an object of file patches`);
     for (const [file, patch] of Object.entries(c.overlay ?? {})) {
+      if (overlayPath(file)) fail(`${id}: overlay file key "${file}" must be a relative path inside the component's folder`);
       if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) fail(`${id}: overlay.${file} must be an object patch`);
+      checkPatchKeys(id, file, patch, fail);
     }
     if (c.licenseDecision !== undefined && !(typeof c.licenseDecision === 'string' && c.licenseDecision.trim())) fail(`${id}: licenseDecision must be a reason string`);
     if (c.source.commit !== undefined) {

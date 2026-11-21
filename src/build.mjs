@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { checkLimitSeconds, loadManifest, readProjectManifest, writeProjectManifest } from './manifest.mjs';
+import { checkLimitSeconds, loadManifest, PROTOTYPE_KEYS, readProjectManifest, writeProjectManifest } from './manifest.mjs';
 import { assertStoreSeparate, DIGEST_STATE, lockPath, manifestName, RELEASE_LOCK, statePath } from './names.mjs';
 import { componentContent, diffLocks, lockFingerprint, resolveComponent, sourceKey } from './resolve.mjs';
 import { LIMITS_FILE, resolveLimits } from './limits.mjs';
@@ -205,11 +205,14 @@ function diffBases(before = {}, after = {}) {
   return lines;
 }
 
-function mergePatch(target, patch) {
+// A patch never names a prototype key, and every other key is written as the target's own data property, so a patch
+// from JSON cannot reach a prototype; null still deletes a key and an array still replaces one.
+export function mergePatch(target, patch) {
   for (const [k, v] of Object.entries(patch)) {
+    if (PROTOTYPE_KEYS.has(k)) continue;
     if (v === null) delete target[k];
-    else if (typeof v === 'object' && !Array.isArray(v) && target[k]) mergePatch(target[k], v);
-    else target[k] = v;
+    else if (typeof v === 'object' && !Array.isArray(v) && Object.hasOwn(target, k) && target[k] !== null && typeof target[k] === 'object' && !Array.isArray(target[k])) mergePatch(target[k], v);
+    else Object.defineProperty(target, k, { value: v, writable: true, enumerable: true, configurable: true });
   }
   return target;
 }
@@ -723,7 +726,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
       continue;
     }
     if (!enabled) continue;
-    const content = componentContent(c, entry);
+    const content = componentContent(cid, c, entry);
     if (c.kind === 'plugin') {
       if (agents.includes('claude')) {
         copyComponent(content, path.join(tmp, 'claude', `hb-${cid}`), c.overlay);
@@ -816,7 +819,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
     if (file && set) modelSetIgnored = set;
     for (const [sub, from] of Object.entries(workflows.shared ?? {})) {
       const [cid, rel] = from.split(':');
-      const src = componentContent(manifest.components[cid], lock.components[cid]);
+      const src = componentContent(cid, manifest.components[cid], lock.components[cid]);
       for (const f of src.files.filter((x) => x.startsWith(`${rel}/`))) {
         copyFile(path.join(src.root, f), path.join(tmp, 'archon/harness/.shared', sub, f.slice(rel.length + 1)));
       }

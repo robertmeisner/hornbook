@@ -49,11 +49,11 @@ export function archonEnv() {
 // Archon 0.13.2 has no per-step base URL or key, so a DeepSeek release points the whole Archon process at DeepSeek.
 // An applying release whose HB_CLAUDE_CONFIG_DIR is set runs on that Claude config folder instead (src/claude-config.mjs);
 // a DeepSeek release is never an applying one, so it keeps its own path below.
-// A key variable a mapped step needs (a pick's `key`) must reach the run: it is judged in the environment the run gets, after
-// that folder's removals, whichever workflow is launched.
+// A key variable a mapped step needs (a pick's `key`), or a set's route key, must reach the run: it is judged in the
+// environment the run gets, after that folder's removals, whichever workflow is launched.
 export function runEnv(release, env) {
   const chosen = claudeEnv(claudeConfig(release.archon, env), env);
-  for (const name of keyNeeds(release.archon?.models).keys()) {
+  for (const name of keyNeeds(release.archon?.models, release.archon?.modelSource).keys()) {
     if (!(chosen.env[name] ?? '').trim()) throw new Error(`${name} is not set; this release runs AI steps that need it. Set it in your environment, not in a file${removedNote(name, chosen.removed)}`);
   }
   if (chosen.env !== env) return chosen.env;
@@ -1341,7 +1341,7 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   // A launch asks for every key variable of the release, whichever workflow it runs, except a harness-integrate that maps no step
   // (launchEnv skips it), so the variables no step of this workflow names are reported too.
   if (workflow !== INTEGRATE || Object.keys(release.archon?.models?.[INTEGRATE] ?? {}).length) {
-    for (const [name, by] of keyNeeds(release.archon?.models)) {
+    for (const [name, by] of keyNeeds(release.archon?.models, release.archon?.modelSource)) {
       if (needs.has(name)) continue;
       const need = stepNeed({ key: name }, authState, claude.env, claude.named, claude.removed);
       needs.set(name, need);

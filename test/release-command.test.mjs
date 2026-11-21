@@ -187,6 +187,16 @@ test('a changed release command is refused before any check; the flag runs it an
   assert.deepEqual(states(await go()), [['preflight', 'ok'], ['upgrade', 'ok'], ['checks', 'ok'], ['commit', 'ok'], ['push', 'ok']]);
 });
 
+test('a new release.after command is refused like a changed check, naming it and the flag', async () => {
+  const { p } = checkout('after');
+  const { go } = await load(p);
+  configure(p, { after: [`node "${step}" order.log after`] });
+  const steps = await go();
+  assert.deepEqual(states(steps), [['preflight', 'failed']]);
+  assert.match(steps[0].detail, /changed release\.after command 1: .*order\.log after \(new\)/);
+  assert.match(steps[0].detail, /--accept-release-commands/);
+});
+
 test('an active release that records no release section lets the release run, with one line saying the record is absent', async () => {
   const { p } = checkout('norecord');
   const { go } = await load(p);

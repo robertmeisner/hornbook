@@ -28,7 +28,7 @@
   },
   "archon": {
     "provider": "claude",
-    "model": "claude-sonnet-5-5",
+    "model": "deepseek-flash",
     "effort": "max",
     "workflowPlugins": [
       "read-guard"
@@ -50,7 +50,7 @@
       "- Weighing rule: when shaping, building or reviewing, name which goal a tradeoff serves, and a gate or check is added only where its measured value is worth its cost."
     ]
   },
-  "modelSet": "work-claude",
+  "modelSet": "deepseek-only",
   "jev": true,
   "limits": {
     "dayTokens": 4000000000,

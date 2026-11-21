@@ -1,16 +1,16 @@
 {
-  "id": "hornbook-0.12.219",
+  "id": "hornbook-0.12.220",
   "name": "hornbook",
-  "version": "0.12.219",
-  "content": "0a958cd8966bb3c3b17d07f705386858609e00faf9e38cab24613137bdc53266",
+  "version": "0.12.220",
+  "content": "a06b883ba2d1f43a8d71a4057d758a7db841ca1d26d5ce13382b544dfa1068e8",
   "lockFingerprint": "acaae0bd7757d11fe0c2a85d46bb2848e10feaeac497d7878b92e4f25c570160",
   "builder": {
-    "version": "0.12.219",
-    "fingerprint": "99dd3ccbc553c4a4c978d54439711ef98143d95b09b9e838c535441d1efbdb21",
-    "hostFingerprint": "3517382c2d5fae8ceefe308eaca3039e8eb665d6ea150214a2f5160de47c22bd",
+    "version": "0.12.220",
+    "fingerprint": "6fa3cfa8143252e4c34bb8ab09d12e7a7e67b4a9b9f7c4d03d103cb04765edaf",
+    "hostFingerprint": "d978435392db0c9e7113baaf5deac3929030b48200bf76567a27179437eb1fe4",
     "revision": null,
-    "sourceContent": "5b9b178abfc8a35cb86f2d201d3cbd6acddd510c6f41233628ab4eabcba75fb9",
-    "source": "files:5b9b178abfc8a35cb86f2d201d3cbd6acddd510c6f41233628ab4eabcba75fb9"
+    "sourceContent": "7a06ac9434af847c37e0f6334629d379178dd728bd3c88bff47658f78a44f188",
+    "source": "files:7a06ac9434af847c37e0f6334629d379178dd728bd3c88bff47658f78a44f188"
   },
   "components": {
     "archon": {
@@ -349,25 +349,24 @@
     "harness-selftest": {},
     "harness-task": {
       "review-r1": "fresh",
-      "fix-r1": "fresh",
+      "fix-r1": {
+        "resume": "implement"
+      },
       "review-r2": {
         "resume": "review-r1"
       },
-      "fix-r2": "fresh",
+      "fix-r2": {
+        "resume": "implement"
+      },
       "review-r3": {
         "resume": "review-r2"
       },
-      "fix-r3": "fresh"
+      "fix-r3": {
+        "resume": "implement"
+      }
     }
   },
-  "sessionFallbacks": {
-    "harness-task": [
-      {
-        "node": "fix",
-        "source": "implement"
-      }
-    ]
-  },
+  "sessionFallbacks": {},
   "agents": [
     "claude",
     "codex",
@@ -462,7 +461,7 @@
   },
   "archon": {
     "provider": "claude",
-    "model": "claude-sonnet-5-5",
+    "model": "deepseek-flash",
     "effort": "max",
     "workflowSkills": [
       "hb-engineering",
@@ -476,29 +475,29 @@
       "harness-adjudicate": {
         "propose": {
           "provider": "claude",
-          "model": "claude-haiku-5-5",
+          "model": "deepseek-flash",
           "effort": "max"
         }
       },
       "harness-groom": {
         "draft": {
           "provider": "claude",
-          "model": "claude-sonnet-5-5",
+          "model": "deepseek-flash",
           "effort": "max"
         },
         "grill-structure": {
           "provider": "claude",
-          "model": "claude-sonnet-5-5",
+          "model": "deepseek-flash",
           "effort": "max"
         },
         "grill-risk": {
           "provider": "claude",
-          "model": "claude-sonnet-5-5",
+          "model": "deepseek-flash",
           "effort": "max"
         },
         "synthesize": {
           "provider": "claude",
-          "model": "claude-haiku-5-5",
+          "model": "deepseek-flash",
           "effort": "medium"
         }
       },
@@ -506,30 +505,30 @@
       "harness-recheck": {
         "review": {
           "provider": "claude",
-          "model": "claude-opus-5-5",
-          "effort": "high"
+          "model": "deepseek-flash",
+          "effort": "max"
         }
       },
       "harness-selftest": {},
       "harness-task": {
         "implement": {
           "provider": "claude",
-          "model": "claude-sonnet-5-5",
+          "model": "deepseek-flash",
           "effort": "max"
         },
         "review": {
           "provider": "claude",
-          "model": "claude-opus-5-5",
-          "effort": "high"
+          "model": "deepseek-flash",
+          "effort": "max"
         },
         "fix": {
           "provider": "claude",
-          "model": "claude-haiku-5-5",
+          "model": "deepseek-flash",
           "effort": "max"
         }
       }
     },
-    "modelSource": "set:work-claude",
+    "modelSource": "set:deepseek-only",
     "providers": [
       "claude"
     ]

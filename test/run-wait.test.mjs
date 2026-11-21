@@ -321,6 +321,17 @@ describe('hb run --wait on a run that has not written its provenance.json yet', 
     assert.ok(reads > 2 && reads <= 26, `${reads} full reads in ten minutes`);
   });
 
+  test('a short limit reads in whole seconds in the still-starting line and the limit message', async () => {
+    const c = fake();
+    c.options.limitMs = 5000;
+    await assert.rejects(untilStarted(async () => { throw starting(); }, c.options), (e) => {
+      assert.equal(e.message, `run ${UUID} still has no readable provenance.json after 5 seconds; it keeps going and nothing was recorded; wait again with: hb run --wait ${UUID} --as claude:wait`);
+      return true;
+    });
+    assert.deepEqual(c.said, [`hb: run ${UUID} is still starting: its provenance.json is not written yet; waiting up to 5 seconds for it`]);
+    assert.ok(c.t >= 5000, `the limit was reached (${c.t} ms)`);
+  });
+
   test('when the file turns readable the full read is repeated at once and the wait carries on', async () => {
     const file = path.join(root, 'fake/provenance.json');
     const looked = [];

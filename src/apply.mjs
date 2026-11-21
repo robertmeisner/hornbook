@@ -91,13 +91,13 @@ function payloadChanged(project, rel, changed) {
 // The release folder alone is forced by name, as before. Older release folders are taken out of the index, not off disk.
 function stagingCommands(project, paths, ignored, release, older = [], version = gitVersion()) {
   const literal = (rel) => `:(literal)${rel}`;
-  const remove = older.length ? [`git rm -r --cached -- ${older.map((rel) => shellArg(literal(rel))).join(' ')}`] : [];
   // --pathspec-from-file came with Git 2.26; an older or unreadable Git gets the long commands with every path.
   const [major, minor] = String(version ?? '0.0').split('.').map(Number);
   if (major < 2 || (major === 2 && minor < 26)) {
     const forced = [...ignored, ...(release ? [release] : [])];
     return [...(paths.length ? [`git add -A -- ${paths.map((rel) => shellArg(literal(rel))).join(' ')}`] : []),
-      ...(forced.length ? [`git add -f -- ${forced.map((rel) => shellArg(literal(rel))).join(' ')}`] : []), ...remove];
+      ...(forced.length ? [`git add -f -- ${forced.map((rel) => shellArg(literal(rel))).join(' ')}`] : []),
+      ...(older.length ? [`git rm -r --cached -- ${older.map((rel) => shellArg(literal(rel))).join(' ')}`] : [])];
   }
   const gitDir = git(project, 'rev-parse', '--absolute-git-dir').stdout.trim();
   const fromFile = (command, list, name) => {

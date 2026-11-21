@@ -2,7 +2,7 @@ import { GROOM_SURFACE_PROOF_COMMAND } from './groom-proof-command.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { checkLimitSeconds, loadManifest, readProjectManifest, writeProjectManifest } from './manifest.mjs';
 import { assertStoreSeparate, DIGEST_STATE, lockPath, manifestName, RELEASE_LOCK, statePath } from './names.mjs';
 import { componentContent, diffLocks, lockFingerprint, resolveComponent, sourceKey } from './resolve.mjs';
@@ -785,7 +785,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   const halfLife = manifest.optimisation?.halfLifeDays;
   if (halfLife !== undefined && exists(path.join(tmp, 'bin'))) writeJson(path.join(tmp, 'bin/optimisation-setting.json'), { halfLifeDays: halfLife });
   const backlog = exists(path.join(tmp, 'bin')) ? { scriptHash: treeHash(path.join(tmp, 'bin')), rules: ruleSets } : null;
-  if (backlog) await checkRuleIds(tmp);
+  if (backlog) checkRuleIds(tmp);
 
   // In every release, before the hashes, so changing any limit changes the release.
   writeJson(path.join(tmp, LIMITS_FILE), limits);
@@ -898,16 +898,29 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   return { id, dir: out, diff, unchanged: false, sessionFallbacks, ...source };
 }
 
-// Built-in and component grooming rules share one id space.
-async function checkRuleIds(releaseDir) {
-  const { BUILTIN } = await import(`${pathToFileURL(path.join(releaseDir, 'bin/lib/groom.mjs')).href}?${Date.now()}`);
-  const seen = new Map(BUILTIN.map((r) => [r.id, 'backlog']));
+// Built-in and component grooming rules share one id space. A rule id is read from the source text and never by importing
+// the file: a backlog-rules component is project content and must not run in the builder process (DH-1039).
+const literalIds = (text) => [...text.matchAll(/\bid\s*:\s*(['"])([^'"\n]+)\1\s*(?=[,}])/g)].map((m) => m[2]);
+
+function ruleIds(file, text) {
+  const ids = literalIds(text);
+  if (!ids.length) throw new Error(`${file}: no literal rule id; write every rule id as a literal, like { id: 'name', check: ... }, because the build reads rule ids from the file text and does not execute the file`);
+  return ids;
+}
+
+function checkRuleIds(releaseDir) {
+  const builtinFile = 'bin/lib/groom.mjs';
+  const text = fs.readFileSync(path.join(releaseDir, builtinFile), 'utf8');
+  // Only the BUILTIN list holds rules; another object in the file, such as the actor { id: 'pool:agents' }, is not a rule.
+  const at = text.indexOf('export const BUILTIN');
+  const end = at < 0 ? -1 : text.indexOf('\n];', at);
+  const seen = new Map(ruleIds(builtinFile, end < 0 ? '' : text.slice(at, end)).map((id) => [id, 'backlog']));
   for (const set of exists(path.join(releaseDir, 'rules')) ? fs.readdirSync(path.join(releaseDir, 'rules')).sort() : []) {
     for (const f of walk(path.join(releaseDir, 'rules', set)).filter((x) => x.endsWith('.mjs'))) {
-      const mod = await import(`${pathToFileURL(path.join(releaseDir, 'rules', set, f)).href}?${Date.now()}`);
-      for (const rule of [mod.default, ...(mod.rules ?? [])].flat().filter(Boolean)) {
-        if (seen.has(rule.id)) throw new Error(`grooming rule ${rule.id} from ${set} duplicates one from ${seen.get(rule.id)}`);
-        seen.set(rule.id, set);
+      const file = `rules/${set}/${f}`;
+      for (const id of ruleIds(file, fs.readFileSync(path.join(releaseDir, file), 'utf8'))) {
+        if (seen.has(id)) throw new Error(`grooming rule ${id} from ${set} duplicates one from ${seen.get(id)}`);
+        seen.set(id, set);
       }
     }
   }

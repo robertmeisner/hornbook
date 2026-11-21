@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { baseManifestPath } from './names.mjs';
-import { exists, readJson, run, sha256, storeDir } from './util.mjs';
+import { bareFileName, exists, readJson, run, sha256, storeDir } from './util.mjs';
 
 const platform = () => `${process.platform}-${process.arch}`;
 export const hostPlatform = platform;
@@ -48,6 +48,9 @@ export const pinnedRtk = (release) => (release?.components?.rtk?.enabled === fal
 export function toolDownload(name, tool) {
   const asset = tool.assets[platform()];
   if (!asset) throw new Error(`${name} has no pinned asset for ${platform()}`);
+  // The name comes from the lock and is joined into the release URL and the tool folder, so a hand-made lock must not
+  // escape either: check it before a URL or store path is built.
+  if (!bareFileName(asset.name)) throw new Error(`${name} ${platform()}: the lock's asset name "${asset.name}" is not a bare file name; run hb update to rewrite the lock`);
   return { asset, url: `https://github.com/${tool.repo}/releases/download/${tool.tag}/${asset.name}`, dir: path.join(storeDir(), 'tools', name, tool.version) };
 }
 

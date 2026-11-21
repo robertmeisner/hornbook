@@ -54,13 +54,26 @@ function layerRoot(baseDir) {
   return baseDir;
 }
 
+// A root is read only when it resolves, through any symbolic links, inside the tree that sanctions it: the layer's tree
+// or this builder's checkout for a local source, the fetched snapshot for a remote one. A missing root is left to the
+// caller's not-found refusal.
+function checkedRoot(root, parents, id) {
+  if (!exists(root)) return root;
+  const real = fs.realpathSync(root);
+  if (!parents.some((p) => within(real, fs.realpathSync(p)))) {
+    throw new Error(`${id ? `${id}: ` : ''}component root ${root} resolves through a symbolic link to ${real}, outside ${[...new Set(parents)].join(' or ')}; refusing to read it`);
+  }
+  return real;
+}
+
 // A local component is read from the tree of the layer that declares it, or from this builder's checkout, which the
 // shipped profile's ../../components/<name> and the documented git-base profile form both land in. Dot-dot segments
 // that stay inside are legitimate; a path resolving outside both is refused before it is read.
 function localPath(source, id) {
   const base = path.resolve(source.baseDir);
   const root = path.resolve(base, source.path);
-  if (within(root, layerRoot(base)) || within(root, builderRoot)) return root;
+  const layer = layerRoot(base);
+  if (within(root, layer) || within(root, builderRoot)) return checkedRoot(root, [layer, builderRoot], id);
   throw new Error(`${id ? `${id}: ` : ''}source.path resolves outside the manifest layer's root and this builder's checkout`);
 }
 
@@ -127,9 +140,17 @@ export function snapshotGit(source, commit) {
 
 const SKIP = new Set(['.git', 'node_modules', '.hb-complete']);
 
-// `include` entries are path prefixes relative to the component root.
-function selectFiles(root, include) {
+// `include` entries are path prefixes relative to the component root. A symbolic link is refused rather than followed,
+// so a component copies only the regular files it holds and never a link target; any other non-regular entry is
+// refused the same way, like the host workflow source.
+function selectFiles(root, include, id) {
   const files = walk(root, SKIP);
+  for (const f of files) {
+    const file = path.join(root, f);
+    const stat = fs.lstatSync(file);
+    if (stat.isSymbolicLink()) throw new Error(`${id ? `${id}: ` : ''}${file} is a symbolic link to ${fs.readlinkSync(file)}; refusing to copy through it`);
+    if (!stat.isFile()) throw new Error(`${id ? `${id}: ` : ''}${file} is not a regular file; refusing to copy it`);
+  }
   if (!include) return files;
   return files.filter((f) => include.some((p) => f === p || f.startsWith(`${p}/`)));
 }
@@ -146,7 +167,7 @@ function detectLicense(snapshot) {
 function resolveLocal(id, c) {
   const root = localPath(c.source, id);
   if (!exists(root)) throw new Error(`local component not found: ${root}`);
-  const files = selectFiles(root, c.include);
+  const files = selectFiles(root, c.include, id);
   return {
     source: { type: 'local', path: c.source.path },
     version: `local-${treeHash(root, files).slice(0, 12)}`,
@@ -269,8 +290,8 @@ export async function resolveComponent(id, c, pinned, refresh = false) {
     throw new Error(`${id}: ${field} is not 40 lowercase hex characters; refusing to write a snapshot from it${keep ? ' (run hb update to rewrite the lock)' : ''}`);
   }
   const snapshot = snapshotGit(c.source, pin.commit);
-  const root = path.join(snapshot, sub);
-  const files = selectFiles(root, c.include);
+  const root = checkedRoot(path.join(snapshot, sub), [snapshot], id);
+  const files = selectFiles(root, c.include, id);
   if (!files.length) throw new Error(`${id}: nothing selected from ${pin.commit}`);
   const hash = treeHash(root, files);
   // A constraint change can land on the same tree; a repo or path change selects a different one.
@@ -290,14 +311,15 @@ export async function resolveComponent(id, c, pinned, refresh = false) {
 }
 
 // Absolute directory and file list of a resolved component's content.
-export function componentContent(c, entry) {
+export function componentContent(id, c, entry) {
   if (c.source.type === 'local') {
-    const root = localPath(c.source);
-    return { root, files: selectFiles(root, c.include) };
+    const root = localPath(c.source, id);
+    return { root, files: selectFiles(root, c.include, id) };
   }
   const sub = remotePath(undefined, c.source);
-  const root = path.join(snapshotGit(c.source, entry.commit), sub);
-  return { root, files: selectFiles(root, c.include) };
+  const snapshot = snapshotGit(c.source, entry.commit);
+  const root = checkedRoot(path.join(snapshot, sub), [snapshot], id);
+  return { root, files: selectFiles(root, c.include, id) };
 }
 
 // Bases join the fingerprint only when there are some, so a harness without them keeps its value.

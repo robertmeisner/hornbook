@@ -20,6 +20,9 @@ export function hashFile(file) {
 
 export const exists = (p) => fs.existsSync(p);
 
+// One path segment, such as a release asset's file name: no separator, no drive or UNC form, and not `.` or `..`.
+export const bareFileName = (n) => typeof n === 'string' && !['', '.', '..'].includes(n) && !/[/\\]/.test(n) && !/^[A-Za-z]:/.test(n);
+
 export function readJson(file, fallback) {
   if (fallback !== undefined && !exists(file)) return fallback;
   return JSON.parse(fs.readFileSync(file, 'utf8'));

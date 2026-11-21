@@ -1,7 +1,8 @@
 // One read-only local page: Archon's console first and one Backlog.md board per named project (DH-1012). Each board
 // serves a disposable snapshot of that project's freshly fetched ledger, so nothing is written in a project or its
 // backlog/; the page records its own start in each named project's state folder (ui-page.json) and removes it when it
-// stops. The page and every URL on it stay on 127.0.0.1.
+// stops. The page and every URL on it stay on 127.0.0.1. It follows the system's light or dark setting and exposes its
+// tabs as an accessible tab list with a loading and failed state per embedded pane (DH-1037).
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -41,73 +42,123 @@ const HELP_COMMANDS = [
   ['hb doctor', 'checks this harness and project setup, and names what to fix'],
 ];
 
-// The help pane is written into the page itself, and prints back the command that opened it: the plain form when this
-// page was started without --project, otherwise each named path in the order given.
+// DH-1037: Help answers the person already using the page. Five short sections say what each tab shows, how to read a
+// board, who decides what, what to do when something looks wrong, and which commands a project checkout offers. The exact
+// rerun command stays because rerunning is how the boards refresh; the old "what this page is" and "command that opened
+// this page" sections are gone.
 function helpPane(named) {
   const command = ['hb ui', ...named.map((dir) => `--project ${dir}`)].join(' ');
   const commands = HELP_COMMANDS.map(([name, line]) => `<dt><code>${name}</code></dt><dd>${line}</dd>`).join('');
   return `<div class="help-inner">
-<h1>What this page is</h1>
-<p>This page opens one read-only view per named project: Archon's console first, then one Backlog.md board for each project. Nothing on it changes a project or its ledger.</p>
-<h2>Boards are snapshots</h2>
-<p>Each board is a read-only snapshot of that project's ledger, taken when the command started. A board does not follow later changes: stop the command and run it again to refresh it.</p>
-<h2>The command that opened this page</h2>
-<p>Press Ctrl+C to stop it, and run it again to refresh the boards:</p>
+<h1>Help</h1>
+<h2>What each tab shows</h2>
+<p><strong>Archon</strong> is the harness console: the runs it is working on now. Each <strong>project tab</strong> shows that project's task board, a read-only snapshot of its ledger taken when this page started; its label carries the project name and the active release. A <strong>link-icon tab</strong> opens an extra view the project declares in its manifest, and <strong>Help</strong> is this tab.</p>
+<h2>How to read a board</h2>
+<p>Each column is a stage and each card is a task. A task moves from left to right as it is prepared, built and checked:</p>
+<ul>
+<li><strong>IDEA</strong> — a wish, not yet shaped or agreed.</li>
+<li><strong>REFINING</strong> — being turned into a clear, testable task.</li>
+<li><strong>READY</strong> — approved; a builder can claim it.</li>
+<li><strong>IMPLEMENTING</strong> — the change is being built on its own branch.</li>
+<li><strong>REVIEW</strong> — a reviewer checks the change against the task.</li>
+<li><strong>VERIFY</strong> — the integrated result is checked and verified.</li>
+<li><strong>ACCEPTANCE</strong> — waiting for the owner's decision.</li>
+<li><strong>DONE</strong> — accepted and finished.</li>
+</ul>
+<h2>Who decides what</h2>
+<p>The <strong>owner</strong> sets scope, spend and publication. The <strong>product owner</strong> approves a task as READY and accepts the result where the owner delegates it. The <strong>coordinator</strong> runs the workflow: it refines tasks, weighs findings, integrates branches and records decisions. The <strong>implementer</strong> builds the change, and the <strong>reviewer</strong> checks it.</p>
+<h2>When something looks wrong or stale</h2>
+<p>Boards are snapshots, so they do not follow later ledger changes. Stop the command with Ctrl+C and run it again to refresh them:</p>
 <p><code>${escape(command)}</code></p>
+<p>If a view stays blank, read the terminal that started the page: it names the server that failed. <code>hb doctor</code> checks the harness and project setup, <code>hb report</code> sums up the current state, and <code>hb task show &lt;id&gt;</code> shows one task in full.</p>
 <h2>Commands for a project checkout</h2>
 <dl>${commands}</dl>
 </div>`;
 }
 
+// DH-1037: the strip is one accessible tab list. Exactly one tab is selected: it carries aria-selected="true", names its
+// pane with aria-controls, and is the strip's only focus stop (tabindex 0, the others -1, no tabindex on the strip), so
+// Tab enters on it and Left and Right move the selection, scrolling the chosen tab into view. Each embedded pane carries
+// a status layer that shows while its frame loads, clears on load, and turns into a failed state naming the frame's
+// address and a refresh hint when the frame fires an error or has not loaded within ten seconds. Help has no frame and
+// no status layer. Both palettes follow the system setting and the help column is capped near 78 characters.
 function renderPage(tabs) {
-  const buttons = tabs.map((t, i) => `<button type="button" class="${i ? 'tab' : 'tab on'}" data-tab="${i}">${ICONS[t.kind]}${escape(t.label)}</button>`).join('');
-  const panes = tabs.map((t, i) => (t.html
-    ? `<div class="${i ? 'pane' : 'pane on'} help" data-pane="${i}">${t.html}</div>`
-    : `<iframe class="${i ? 'pane' : 'pane on'}" data-pane="${i}" title="${escape(t.label)}" src="${escape(t.url)}"></iframe>`)).join('');
+  const buttons = tabs.map((t, i) => `<button type="button" role="tab" id="tab-${i}" class="tab${i ? '' : ' on'}" aria-selected="${i === 0}" aria-controls="pane-${i}" tabindex="${i === 0 ? 0 : -1}">${ICONS[t.kind]}${escape(t.label)}</button>`).join('');
+  const panes = tabs.map((t, i) => {
+    const open = i ? '' : ' on';
+    const label = escape(t.label);
+    if (t.html) return `<div class="pane${open} help" id="pane-${i}" role="tabpanel" aria-labelledby="tab-${i}">${t.html}</div>`;
+    return `<div class="pane${open}" id="pane-${i}" role="tabpanel" aria-labelledby="tab-${i}"><iframe title="${label}" src="${escape(t.url)}"></iframe><div class="status" role="status">Loading ${label}…</div></div>`;
+  }).join('');
   return `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>hb ui</title>
+<script>document.addEventListener('load',e=>{const f=e.target;if(f.tagName==='IFRAME')f.parentElement.querySelector('.status')?.remove()},true)</script>
 <style>
-html,body{margin:0;height:100%;font:14px system-ui,sans-serif}
-body{background:#181c22}
+:root{color-scheme:light dark;--bg:#f4f6f9;--surface:#fff;--surface-2:#eef1f6;--line:#e1e5ec;--text:#171d27;--muted:#5a6474;--accent:#2f66d0;--tab-hover:#eef1f6;--tab-on:#e6edf9;--tab-on-text:#121821;--shadow:0 1px 2px rgba(16,24,40,.08)}
+@media (prefers-color-scheme: dark){:root{--bg:#14181e;--surface:#1d222a;--surface-2:#252c36;--line:#2e3641;--text:#f2f5f9;--muted:#a4aebd;--accent:#8ab4ff;--tab-hover:#272e39;--tab-on:#303947;--tab-on-text:#fff;--shadow:0 1px 2px rgba(0,0,0,.4)}}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
 /* 46px matches .pane's height offset below, so the page fits the viewport without a scrollbar. */
-nav{display:flex;align-items:center;gap:4px;height:46px;box-sizing:border-box;padding:0 10px;background:#20242c;border-bottom:1px solid #2c323c}
-.brand{display:flex;align-items:center;flex:none;gap:7px;margin-right:6px;padding-right:14px;border-right:1px solid #343b46;color:#f2f5f9;font-weight:600}
-.brand-mark{flex:none;color:#8ab4ff}
+nav{display:flex;align-items:center;gap:6px;height:46px;box-sizing:border-box;padding:0 clamp(10px,2vw,20px);background:var(--surface);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;flex:none;gap:8px;margin-right:8px;padding-right:14px;border-right:1px solid var(--line);color:var(--text);font-weight:600;letter-spacing:-.01em}
+.brand-mark{flex:none;color:var(--accent)}
 /* DH-1022: the tab row scrolls inside the fixed 46px bar, so many tabs or a narrow window never widen the page. */
-.tabs{display:flex;align-items:center;gap:4px;flex:1 1 auto;min-width:0;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;scrollbar-color:#3a4250 transparent;outline:none}
-.tabs:focus-visible{outline:1px solid #7aa2f7;outline-offset:-2px}
+.tabs{display:flex;align-items:center;gap:4px;flex:1 1 auto;min-width:0;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 .tabs::-webkit-scrollbar{height:6px}
 .tabs::-webkit-scrollbar-track{background:transparent}
-.tabs::-webkit-scrollbar-thumb{background:#3a4250;border-radius:3px}
-.tab{display:flex;align-items:center;flex:none;white-space:nowrap;gap:7px;height:30px;padding:0 14px;border:0;border-radius:999px;background:transparent;color:#aab3c0;font:inherit;cursor:pointer;position:relative}
-.tab:hover{background:#2b323d;color:#e6eaf1}
-.tab.on{background:#323b49;color:#fff}
-.tab.on::after{content:"";position:absolute;left:14px;right:14px;bottom:3px;height:2px;border-radius:1px;background:#7aa2f7}
+.tabs::-webkit-scrollbar-thumb{background:var(--line);border-radius:3px}
+.tab{display:flex;align-items:center;flex:none;white-space:nowrap;gap:7px;height:30px;padding:0 13px;border:0;border-radius:999px;background:transparent;color:var(--muted);font:inherit;cursor:pointer;position:relative}
+.tab:hover{background:var(--tab-hover);color:var(--text)}
+.tab.on{background:var(--tab-on);color:var(--tab-on-text);box-shadow:var(--shadow)}
+.tab.on::after{content:"";position:absolute;left:13px;right:13px;bottom:3px;height:2px;border-radius:1px;background:var(--accent)}
 .icon{flex:none}
-.pane{display:none;width:100%;height:calc(100vh - 46px);border:0}
+.pane{display:none;position:relative;width:100%;height:calc(100vh - 46px);border:0}
 .pane.on{display:block}
+.pane iframe{display:block;width:100%;height:100%;border:0;background:var(--surface)}
+.status{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;background:var(--bg);color:var(--muted);text-align:center}
+.status-title{margin:0;font-weight:600;color:var(--text)}
+.status code{background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:2px 8px;color:var(--text);font:13px ui-monospace,SFMono-Regular,Menlo,monospace}
 /* DH-1018: the Help pane is a div, so it scrolls inside itself and the page keeps no body scrollbar. */
 .pane.help{overflow:auto}
-.help-inner{max-width:720px;margin:0 auto;padding:28px 24px 48px;line-height:1.55;color:#aab3c0}
-.help h1{margin:0 0 6px;font-size:20px;color:#f2f5f9}
-.help h2{margin:26px 0 6px;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:#8ab4ff}
-.help p{margin:0 0 8px;color:#c3cad5}
-.help code{background:#20242c;border:1px solid #2c323c;border-radius:6px;padding:2px 6px;color:#f2f5f9;font:13px ui-monospace,SFMono-Regular,Menlo,monospace}
+.help-inner{max-width:78ch;margin:0 auto;padding:clamp(20px,4vw,40px) clamp(16px,4vw,32px) 56px;line-height:1.6;color:var(--muted)}
+.help h1{margin:0 0 4px;font-size:clamp(22px,3vw,28px);line-height:1.2;letter-spacing:-.02em;color:var(--text)}
+.help h2{margin:32px 0 8px;font-size:15px;line-height:1.3;color:var(--text)}
+.help p{margin:0 0 10px}
+.help ul{margin:0 0 12px;padding-left:20px}
+.help li{margin:3px 0}
+.help strong{color:var(--text);font-weight:600}
+.help code{background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:2px 6px;color:var(--text);font:13px ui-monospace,SFMono-Regular,Menlo,monospace}
 .help dl{margin:0}
 .help dt{margin:12px 0 1px}
 .help dd{margin:0}
+/* Narrow windows: tighter chrome and page padding, so the header and the help text still read well. */
+@media (max-width:640px){.brand{padding-right:10px;margin-right:2px}.tab{padding:0 10px}.help-inner{padding:20px 16px 40px}}
 </style></head>
 <body>
-<nav>${BRAND}<div class="tabs" tabindex="0" role="group" aria-label="Views">${buttons}</div></nav>
+<nav>${BRAND}<div class="tabs" role="tablist" aria-label="Views">${buttons}</div></nav>
 ${panes}
 <script>
-const tabs=[...document.querySelectorAll('.tab')],panes=[...document.querySelectorAll('.pane')],strip=document.querySelector('.tabs');
+const tabs=[...document.querySelectorAll('[role="tab"]')],panes=[...document.querySelectorAll('[role="tabpanel"]')];
 const reveal=(tab)=>tab.scrollIntoView({block:'nearest',inline:'nearest'});
-tabs.forEach((tab,i)=>tab.addEventListener('click',()=>{tabs.forEach((other,j)=>{other.classList.toggle('on',i===j);panes[j].classList.toggle('on',i===j)});reveal(tab)}));
-strip.addEventListener('keydown',(e)=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();strip.scrollLeft+=(e.key==='ArrowRight'?1:-1)*strip.clientWidth/2}});
+const select=(i,focus)=>{tabs.forEach((tab,j)=>{const on=i===j;tab.classList.toggle('on',on);tab.setAttribute('aria-selected',on);tab.tabIndex=on?0:-1;panes[j].classList.toggle('on',on)});reveal(tabs[i]);if(focus)tabs[i].focus()};
+tabs.forEach((tab,i)=>{tab.addEventListener('click',()=>select(i,false));tab.addEventListener('keydown',(e)=>{const step=e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:0;if(!step)return;e.preventDefault();select((i+step+tabs.length)%tabs.length,true)})});
 reveal(tabs[0]);
+document.querySelectorAll('iframe').forEach((frame)=>{
+  const status=frame.parentElement.querySelector('.status');
+  if(!status)return;
+  const fail=()=>{
+    if(!status.isConnected)return;
+    const title=document.createElement('p'),at=document.createElement('code'),hint=document.createElement('p');
+    title.className='status-title';title.textContent='This view did not load';
+    at.textContent=frame.getAttribute('src');
+    hint.textContent='Refresh the page to try again, or rerun the hb ui command.';
+    status.className='status failed';status.replaceChildren(title,at,hint);
+  };
+  frame.addEventListener('error',fail);
+  setTimeout(fail,10000);
+});
 </script>
 </body></html>`;
 }

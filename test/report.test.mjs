@@ -517,7 +517,7 @@ test('deepseek: an invalid response leaves the previous snapshot unchanged', asy
 test('json: the same object keys and item shapes as the panel, status without Markdown', async () => {
   const { project } = readOnlyFixture();
   const data = await panel(project);
-  assert.deepEqual(Object.keys(data), ['ledger', 'now', 'since', 'status', 'needsYou', 'done', 'running', 'next', 'numbers']);
+  assert.deepEqual(Object.keys(data), ['ledger', 'now', 'since', 'status', 'needsYou', 'done', 'running', 'next', 'numbers', 'uiState']);
   assert.match(data.ledger, /^[0-9a-f]{40}$/);
   assert.equal(data.now, NOW());
   assert.equal(data.since, SINCE());

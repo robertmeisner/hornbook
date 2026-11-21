@@ -223,7 +223,7 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns, pr
     if (!d.reviewedHead || d.reviewedHead !== d.inputs?.taskBranch) throw new Refusal('reviewed-head-mismatch', `the reviewed head ${d.reviewedHead ?? 'none'} is not the task branch head ${d.inputs?.taskBranch ?? 'none'}`);
     if (!meta.integration) throw new Refusal('no-integration', `${task} has no integration branch`);
     const fetched = fetchBranch(project, meta.integration);
-    if (!fetched.ref) throw new Refusal('no-origin-target', `origin has no readable ${meta.integration}${fetched.error ? `: ${fetched.error}` : ''}`);
+    if (!fetched.ref) throw new Refusal('no-origin-target', `${fetched.invalid ? `${meta.integration} is not a valid refs/heads/ name` : `origin has no readable ${meta.integration}`}${fetched.error ? `: ${fetched.error}` : ''}`);
     const open = journals(project).find((x) => x.j.task === task && blocking(x.j));
     // An unbound journal blocks new launches until its run can be identified.
     const stuck = open?.j.phase === 'launching' ? `; recover it with hb run --recover-launch ${open.j.launch} --as ${open.j.actor}`

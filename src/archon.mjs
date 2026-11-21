@@ -831,10 +831,13 @@ function ledgerChanges(project, before) {
   return git(project, 'log', '--format=%h %(trailers:key=Hb-Actor,valueonly,separator=) %s', range).stdout.trim().split(/\r?\n/).filter(Boolean);
 }
 
-// Fetches origin's <branch> into its remote-tracking ref, the ref Archon cuts a run from. { missing } | { error } | { ref }.
+// Fetches origin's <branch> into its remote-tracking ref, the ref Archon cuts a run from. { invalid } | { missing } |
+// { error } | { ref }. The branch goes into a refspec, so git's own ref-name rule refuses a name git would misread, and a
+// leading dash is refused explicitly because that rule accepts it (as doctor adds beside the same check) (DH-1041).
 // One network trip when the branch is there; only a failed fetch asks ls-remote, to tell a missing branch from an
 // unreachable origin (DH-995). git's own fetch text may be translated, so only ls-remote's status 2 says missing.
 export function fetchBranch(project, branch) {
+  if (typeof branch !== 'string' || branch.startsWith('-') || !git(project, 'check-ref-format', `refs/heads/${branch}`).ok) return { invalid: branch };
   const ref = `refs/remotes/origin/${branch}`;
   stillWorking(`fetch ${branch} from origin`);
   const fetched = git(project, 'fetch', '-q', 'origin', `+refs/heads/${branch}:${ref}`);
@@ -876,6 +879,7 @@ function deliver(project, trustedId, provenanceId, status, head, runBranch, runI
   if (!/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(id)) return refuse(`${id} is not a task id; not pushed`);
   if (!head) return refuse('the run has no head; not pushed');
   const fetched = fetchBranch(project, branch);
+  if (fetched.invalid) return refuse(`${branch} is not a valid refs/heads/ name; not pushed`);
   if (fetched.missing) return refuse(`origin has no ${branch}; not pushed`);
   if (fetched.error) return refuse(`cannot fetch ${branch} from origin: ${fetched.error}; not pushed`);
   const sha = git(project, 'rev-parse', fetched.ref).stdout.trim();
@@ -904,6 +908,7 @@ export function checkTaskBranch(project, id, { integration = 'main', actor } = {
   if (!active) throw new Error('no active harness in this project');
   const branch = `hb/task/${id}`;
   const task = originRelease(project, branch);
+  if (task.invalid) throw new Error(`${branch} is not a valid refs/heads/ name; the run is cut from it, so correct the task id`);
   if (task.missing) throw new Error(`origin has no ${branch}; the run is cut from it, so push it or claim ${id} again`);
   if (task.error) throw new Error(`cannot read ${branch} from origin: ${task.error}`);
   if (!task.release) throw new Error(`${branch} has no readable ${stateRel(project, 'ledger.json')} with a release`);
@@ -913,7 +918,7 @@ export function checkTaskBranch(project, id, { integration = 'main', actor } = {
   const head = `origin's ${branch} holds harness ${task.release}, but this project's active harness is ${active}; the run's provenance check would fail.`;
   const main = originRelease(project, integration);
   if (main.release !== active) {
-    const holds = main.missing ? 'does not exist' : main.error ? `cannot be read (${main.error})` : main.release ? `holds ${main.release}` : 'holds no readable ledger';
+    const holds = main.invalid ? 'is not a valid refs/heads/ name' : main.missing ? 'does not exist' : main.error ? `cannot be read (${main.error})` : main.release ? `holds ${main.release}` : 'holds no readable ledger';
     throw stale([head, `origin/${integration} ${holds}, so merging it would not help.`,
       `Commit and push the activation of ${active} to ${integration}, or bring this checkout to the release origin/${integration} holds, then run again.`].join('\n'));
   }
@@ -1079,6 +1084,7 @@ const originMissing = (branch, id) => `origin has no ${branch}. Branch (literal 
 // at the ref the fetch just made), so both are refused before any paid step. An unreachable origin adds no refusal.
 function refuseOrigin(project, branch, id) {
   const fetched = fetchBranch(project, branch);
+  if (fetched.invalid) throw new Error(`the integration branch ${JSON.stringify(branch)} is not a valid refs/heads/ name, so a run cannot be cut from it. ${integrationFix(id)}`);
   if (fetched.missing) throw new Error(originMissing(branch, id));
   const guarded = fetched.ref ? protectedTarget(project, fetched.ref, branch, id) : { ok: true };
   if (!guarded.ok) throw refused(guarded.reason, 'protected-target');

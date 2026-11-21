@@ -42,14 +42,14 @@ function gitCalls(fn, cwd = project) {
 test('a branch origin has takes one git fetch and no ls-remote, and gives its tracking ref', () => {
   const { result, calls } = gitCalls(() => fetchBranch(project, TASK));
   assert.deepEqual(result, { ref: `refs/remotes/origin/${TASK}` });
-  assert.deepEqual(calls, ['fetch']);
+  assert.deepEqual(calls, ['check-ref-format', 'fetch']);
   assert.equal(git(project, 'rev-parse', result.ref), git(remote, 'rev-parse', `refs/heads/${TASK}`));
 });
 
 test('a branch origin lacks is missing, after the failed fetch and one ls-remote', () => {
   const { result, calls } = gitCalls(() => fetchBranch(project, 'hb/task/DH-404'));
   assert.deepEqual(result, { missing: true });
-  assert.deepEqual(calls, ['fetch', 'ls-remote']);
+  assert.deepEqual(calls, ['check-ref-format', 'fetch', 'ls-remote']);
 });
 
 test('an unreachable origin is an error with ls-remote\'s own text, after the failed fetch and one ls-remote', () => {
@@ -61,7 +61,20 @@ test('an unreachable origin is an error with ls-remote\'s own text, after the fa
   const { result, calls } = gitCalls(() => fetchBranch(lost, TASK), lost);
   assert.deepEqual(result, { error: asked.stderr.trim() });
   assert.match(result.error, /no-such-origin/);
-  assert.deepEqual(calls, ['fetch', 'ls-remote']);
+  assert.deepEqual(calls, ['check-ref-format', 'fetch', 'ls-remote']);
+});
+
+test('an invalid branch name or a leading dash is refused before any refspec, naming the branch, and leaves origin untouched', () => {
+  const before = git(remote, 'for-each-ref', '--format=%(refname) %(objectname)');
+  for (const branch of ['bad:name', 'a..b', '', '-x']) {
+    const { result, calls } = gitCalls(() => fetchBranch(project, branch));
+    assert.deepEqual(result, { invalid: branch }, JSON.stringify(branch));
+    assert.ok(!calls.includes('fetch') && !calls.includes('ls-remote'), `no fetch or ls-remote for ${JSON.stringify(branch)}: ${calls}`);
+  }
+  assert.equal(git(remote, 'for-each-ref', '--format=%(refname) %(objectname)'), before, 'origin holds the same refs');
+  const valid = gitCalls(() => fetchBranch(project, TASK));
+  assert.deepEqual(valid.calls, ['check-ref-format', 'fetch'], 'a valid branch still fetches');
+  assert.equal(valid.result.ref, `refs/remotes/origin/${TASK}`);
 });
 
 test('the still-working line comes once the threshold has passed since the start or since the last line, and only inside an entry', () => {

@@ -20,14 +20,14 @@ From the parent directory of an existing Git project with a test command, clone 
 ```sh
 git clone <hornbook-url> hornbook
 cd your-project
-node ../hornbook/bin/hb.mjs init --local-remote
+node ../hornbook/bin/hb.mjs init --local-remote --as codex:builder
 # Review checks and modelSet in hornbook.json.
 node ../hornbook/bin/hb.mjs apply --as codex:builder
 node ../hornbook/bin/hb.mjs start --as codex:builder
 node ../hornbook/bin/hb.mjs doctor
 ```
 
-`hb apply` installs the release-pinned skills, hooks, workflows and `AGENTS.md` pointers into the project; verify the result with `hb doctor`, mark the session with `hb start`, and read the project's next step from `hb brief`.
+`init --local-remote --as <host>:<name>` creates a local bare origin with `main` as its default branch, publishes the current commit as `main`, tracks `origin/main`, and records that actor in `integration.allow` for `main`, so the first integration does not refuse. `hb apply` installs the release-pinned skills, hooks, workflows and `AGENTS.md` pointers into the project, refusing before activation when a check's runner is missing and printing the exact command that accepts the Claude workspace trust when the plugin list for the config folder in force lacks `hb-core@skills-dir`; verify the result with `hb doctor`, mark the session with `hb start`, and read the project's next step from `hb brief`.
 
 If Hornbook makes your project delivery faster, give the repo a star: it helps other teams find it.
 
@@ -82,7 +82,7 @@ If creation with `--source-task` finds that source's integration branch missing 
 
 If doctor cannot choose among fetched branches, it names the ledger integration branch and the command to set the local origin default; if the ledger is unavailable, inspect it before choosing a branch.
 
-Use `--local-remote` only if the project has no remote. Follow the setup commands printed by apply to save the release, then configure your real remote and push. For existing projects, installation choices, trust, accounts and next steps, see [Start here](docs/readme-reference.md#start-here) and the [guide](docs/guide.md).
+Use `--local-remote` only if the project has no remote: it creates a local bare origin whose default branch is `main`, publishes the current commit as `main`, tracks `origin/main`, and renames a lone non-`main` branch to `main` first, so a plain `git push` keeps publishing there. It refuses a detached HEAD before creating anything and leaves an origin that already exists alone. Pass `--as <host>:<name>` to `hb init` too: it records that actor in the new `hornbook.json` as `integration.allow` for `main`, so the first integration does not refuse. Follow the setup commands printed by apply to save the release, then configure your real remote and push. For existing projects, installation choices, trust, accounts and next steps, see [Start here](docs/readme-reference.md#start-here) and the [guide](docs/guide.md).
 
 To remove the harness, ordinary `hb uninstall` keeps project run records, and `hb clean` leaves run records and Archon artifacts and logs alone. `hb uninstall --remove-records` also removes the kept records under `.hornbook/` or legacy `.harness/`; it does not separately target an Archon workspace outside the state folder. A successful `hb uninstall --all --yes` removes project-local run records even when the workspace is kept by the workspace-removal step, and can remove an eligible workspace with its artifacts and logs. The records sweep can also delete a workspace nested inside the state folder, including a kept worktree's files. Local symbolic refs under `hb/` are kept. On the local remote `hb init --local-remote` made, `--yes` keeps the remote's folder and the project's `origin` setting while the remote holds a branch outside `hb/` or a tag the project lacks, and the plan says why: it names a lacked commit or, for an annotated tag, a lacked tag object. Preview with `hb uninstall --all` and see [Removing it](docs/guide/uninstall.md#removing-it).
 

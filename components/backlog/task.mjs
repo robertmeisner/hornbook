@@ -1894,7 +1894,7 @@ const commands = {
             actor, roleFor(model, current, 'po', actor.id) ? 'po' : coordinatorFor(model, current, actor.id) ? 'coordinator' : 'owner');
           const stage = model.derived(id).stage;
           const changesWithBridge = [[rel, content], ...(snap.present ? [] : [snapshotFile(current)]), receipt];
-          return { message: `Change roles of ${id}`, changes: changesWithBridge, result: version, check(afterModel) {
+          return { message: `Change roles of ${id}${words}`, changes: changesWithBridge, result: version, check(afterModel) {
             const now = afterModel.derived(id).stage;
             if (STAGE[now] < STAGE[stage]) {
               const reasons = afterModel.derived(id).gates.filter((g) => !g.ok).map((g) => `${g.into}: ${g.reasons.join('; ')}`).join('; ');

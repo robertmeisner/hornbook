@@ -5,6 +5,9 @@ export const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 
 export const STATUSES = ['IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE'];
 
+// The thinking efforts a task card may name, the same levels model mappings and the build accept (DH-1032).
+export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
 // Section key -> heading and Backlog.md sentinel id. Checklists use AC/DOD markers. `hint` is the line under the heading
 // of a new task's form; the parser never reads it.
 export const SECTIONS = {

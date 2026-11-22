@@ -413,7 +413,7 @@ export function effectiveRoles(model, task) {
 // `globals` holds ledger-wide receipts such as delegations with scope "*". `finished(release)` says whether a release
 // ended finished work; such a release only ends the claim and keeps everything recorded before it.
 // `rejection` is the latest authorized rejection no later acceptance has cleared: its receipt, return stage and reason.
-export function validReceipts(list, task, globals = [], { finished = () => false, pumpConfirm = false, ownerAt = () => task?.meta?.owner, handoverSelection = () => false, valuesAt = () => null } = {}) {
+export function validReceipts(list, task, globals = [], { finished = () => false, pumpConfirm = false, ownerAt = () => task?.meta?.owner, handoverSelection = () => false, valuesAt = () => null, defaultOwner = '' } = {}) {
   let valid = [];
   let legacy = null;
   let paused = false;
@@ -431,7 +431,10 @@ export function validReceipts(list, task, globals = [], { finished = () => false
     let t = role === 'owner' && r.owner ? { ...(task ?? { id: null }), meta: { ...meta, owner: r.owner } } : task ?? { id: null, meta };
     const v = valuesAt(r);
     if (v && (r.type === 'role-change' || role === 'po' || role === 'coordinator' || role === 'implementer')) {
-      t = { ...t, meta: { ...t.meta, [role]: role === 'owner' && !v[role] ? t.meta.owner : v[role] ?? '' } };
+      // An empty owner at a role change's version means the owner in force was the project default then (ownerOf), not
+      // whatever owner the current file names.
+      const value = role === 'owner' ? (v.owner || defaultOwner || t.meta.owner) : v[role] ?? '';
+      t = { ...t, meta: { ...t.meta, [role]: value } };
     }
     if (role === 'coordinator' && delegations().some((a) => a.type === 'appointment' && a.delegate === r.actor.id && (a.scope === '*' || a.scope === t.id) && a.order < r.order)) {
       t = { ...t, meta: { ...t.meta, owner: ownerAt(r) } };
@@ -659,7 +662,7 @@ export function countedReceipts(model, id) {
     }
     return cached.get(key);
   };
-  const res = validReceipts(model.receipts.get(id) ?? [], withOwner(model, task), model.receipts.get('*') ?? [], { finished: (r) => classifyRelease(model, id, r), pumpConfirm: pumpConfirmSetting(model).value, ownerAt, handoverSelection: (r) => handoverSelectionHolds(model, r), valuesAt: (r) => roleValuesFor(model, task, r) });
+  const res = validReceipts(model.receipts.get(id) ?? [], withOwner(model, task), model.receipts.get('*') ?? [], { finished: (r) => classifyRelease(model, id, r), pumpConfirm: pumpConfirmSetting(model).value, ownerAt, handoverSelection: (r) => handoverSelectionHolds(model, r), valuesAt: (r) => roleValuesFor(model, task, r), defaultOwner: model.defaults?.owner ?? '' });
   return { ...res, finished: new Set(res.valid.filter((r) => r.finished).map((r) => r.file)) };
 }
 

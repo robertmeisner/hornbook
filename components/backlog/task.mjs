@@ -1191,6 +1191,19 @@ const ownerInForce = (model, t) => (!t || t.meta.owner || !ownerOf(model, t) ? {
 const agentOwner = (value) => /^[a-z][a-z0-9-]*:\S+$/.test(value ?? '') && !/^(human|pool):/.test(value);
 const agentOwnerHow = (owner) => `a person makes an agent the owner with their own command (--as human:<name>), or an agent's command carries the person's words: --channel "<the person's words and where they said them>"${/^human:/.test(owner ?? '') ? `; ${owner} is the owner, so the words must be ${owner}'s` : ''}`;
 
+// A save may not link a task under an accepted one, directly or through a chain: the accepted task could then be moved
+// back by its child's reopen. Every save runs this, including a role-only save that also edits parent_task_id.
+function parentGuard(model, after) {
+  for (const [child, target] of after.parents) {
+    if (model.parents.get(child) === target) continue;
+    for (let affected = target; affected; affected = after.parents.get(affected)) {
+      if (decisionOf(model, affected) && (affected === target || !decisionOf(after, affected))) {
+        throw new Error(`cannot link ${child} to ${target}: accepted task ${affected} is protected; use a dependency or separate follow-up`);
+      }
+    }
+  }
+}
+
 // A task with no PO: its product owner sets the field under their own name; an agent writes no person's name (RECORDING).
 const EMPTY_PO = (id) => `its product owner (by default the agent that set the harness up) sets po in the task file and saves it under its own name: hb task save ${id} --as <the product owner>; an agent never writes a person's name into a role`;
 
@@ -1347,7 +1360,7 @@ const RECORD_EXAMPLES = {
 };
 const RECORD_EXAMPLE_TYPES = Object.keys(RECORD_EXAMPLES).join(', ');
 // A resume carries the owner in force (ownerInForce), which only hb task resume may write.
-const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'interpretation', 'close', 'reopen', 'direct', 'goal-fit', 'resume', 'answer', 'handover', 'landing'];
+const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'direct', 'goal-fit', 'resume', 'answer', 'handover', 'landing'];
 
 // --- refreshing a task branch after a release ---
 
@@ -1888,32 +1901,28 @@ const commands = {
         const bridges = rolesOnly && groomed && (coordinatorFor(model, current, actor.id) || roleFor(model, current, 'po', actor.id)
           || roleFor(model, current, 'owner', actor.id) || roleFor(model, named, 'owner', actor.id));
         if (bridges) {
+          const d = model.derived(id);
+          // A role change while closed or paused would be recorded but never count (a role-change is administrative,
+          // like a handover, but these two states ignore it), so ask for the reopen or resume first, as hb task paths does.
+          if (d.stage === CLOSED) throw refuse(`${id} is closed; reopen it with hb task reopen ${id} --channel "<words>" --as <the PO> before its roles change`);
+          if (d.condition === 'PAUSED') throw refuse(`${id} is paused; resume it before its roles change`);
           const snap = versionSnapshot(model, current.version);
           if (snap.present && !snap.values) throw refuse(`${id} version ${current.version.slice(0, 12)} has a version snapshot that does not verify; its history cannot be bridged, so its roles cannot be changed this way`);
           const receipt = newReceipt('role-change', id, { from: current.version, to: version, roles: Object.fromEntries(ROLE_FIELDS.map((k) => [k, newValues[k]])), attestation: 'roles-only' },
             actor, roleFor(model, current, 'po', actor.id) ? 'po' : coordinatorFor(model, current, actor.id) ? 'coordinator' : 'owner');
-          const stage = model.derived(id).stage;
-          const changesWithBridge = [[rel, content], ...(snap.present ? [] : [snapshotFile(current)]), receipt];
-          return { message: `Change roles of ${id}${words}`, changes: changesWithBridge, result: version, check(afterModel) {
+          const withBridge = [...changes, ...(snap.present ? [] : [snapshotFile(current)]), receipt];
+          return { message: `Save ${id}${words}`, changes: withBridge, result: version, check(afterModel) {
+            parentGuard(model, afterModel);
             const now = afterModel.derived(id).stage;
-            if (STAGE[now] < STAGE[stage]) {
+            if (STAGE[now] < STAGE[d.stage]) {
               const reasons = afterModel.derived(id).gates.filter((g) => !g.ok).map((g) => `${g.into}: ${g.reasons.join('; ')}`).join('; ');
-              throw refuse(`changing the roles of ${id} would move it from ${stage} to ${now}; ${reasons}; nothing was written`);
+              throw refuse(`changing the roles of ${id} would move it from ${d.stage} to ${now}; ${reasons}; nothing was written`);
             }
           } };
         }
         changes.push(newReceipt('draft', id, { taskVersion: version }, actor, 'drafter'));
       }
-      return { message: `Save ${id}${words}`, changes, result: changed ? version : null, check(after) {
-        for (const [child, target] of after.parents) {
-          if (model.parents.get(child) === target) continue;
-          for (let affected = target; affected; affected = after.parents.get(affected)) {
-            if (decisionOf(model, affected) && (affected === target || !decisionOf(after, affected))) {
-              throw new Error(`cannot link ${child} to ${target}: accepted task ${affected} is protected; use a dependency or separate follow-up`);
-            }
-          }
-        }
-      } };
+      return { message: `Save ${id}${words}`, changes, result: changed ? version : null, check(after) { parentGuard(model, after); } };
     }, saved);
     if (res.viewed.has(id)) out('stderr', `note: ${id}: the ticks and Final Summary record were set from the owner's acceptance in the ledger, not as saved\n`);
     print(opts, { id, version: res.result ?? null, ledger: res.commit, unchanged: !!res.unchanged }, res.unchanged ? `${id} unchanged` : `saved ${id}`);
@@ -1928,7 +1937,7 @@ const commands = {
       if (refused) throw new Error(`${refused}; record --example takes one of ${RECORD_EXAMPLE_TYPES}`);
       return print(opts, RECORD_EXAMPLES[opts.example]);
     }
-    if (OWN_COMMANDS.includes(type)) throw new Error(`${type} has its own command${{ resume: `: hb task resume ${id} --channel "<your words>" --as <you>`, landing: ': hb task landed <id>... --on <branch> --commit <sha> --channel "<your words>" --as <coordinator>' }[type] ?? ''}`);
+    if (OWN_COMMANDS.includes(type)) throw new Error(`${type} has its own command${{ resume: `: hb task resume ${id} --channel "<your words>" --as <you>`, landing: ': hb task landed <id>... --on <branch> --commit <sha> --channel "<your words>" --as <coordinator>', 'role-change': `: edit the role fields in the task file and run hb task save ${id} --as <the coordinator, PO, owner or a delegate they recorded>` }[type] ?? ''}`);
     const actor = makeActor(opts, call.env);
     const fields = JSON.parse(fs.readFileSync(opts.file, 'utf8'));
     const res = write(opts, actor, (model) => {

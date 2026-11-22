@@ -109,6 +109,14 @@ describe('backlog role changes', () => {
     assert.match(gate(project, 'DH-1', 'READY').reasons.join(), /no PO approval for the current version/);
   });
 
+  test('a delegate the PO recorded may record a role-only save', () => {
+    const { project } = fixtures.ready();
+    task(project, ['delegate', '*', '--role', 'po', '--delegate', 'claude:deputy', '--channel', 'chat: roles'], { as: 'human:robert' });
+    setRole(project, 'DH-1', 'po', 'human:alice', 'claude:deputy');
+    assert.equal(status(project, 'DH-1').stage, 'READY');
+    assert.equal(roleChanges(project, 'DH-1').length, 1);
+  });
+
   test('a role-only owner move after the owner accepted is refused with the gate reasons and writes nothing', () => {
     const { project, remote } = fixtures.at('DONE');
     assert.equal(status(project, 'DH-1').stage, 'DONE');
@@ -211,9 +219,9 @@ function roleModel({ fromRoles = {}, toRoles = {}, receiptRoles, actorId = 'clau
   add('receipts/DH-1/01-grill.json', { type: 'grill', actor: actor('claude:reviewer'), taskVersion: oldVersion, findings: [] });
   add('receipts/DH-1/02-po.json', { type: 'po-decision', actor: actor('human:robert'), outcome: 'approve', taskVersion: oldVersion, channel: 'c' });
   if (claim) add('receipts/DH-1/03-claim.json', { type: 'claim', actor: actor('codex:w1'), taskVersion: oldVersion, branch: 'hb/task/DH-1', baseline: 'abc' });
-  const to = parseTask(newText);
+  const to = parseTask(newText), toValues = normativeValues(to);
   add('receipts/DH-1/04-role.json', { type: 'role-change', actor: actor(actorId), from: oldVersion, to: newVersion,
-    roles: receiptRoles ?? Object.fromEntries(ROLE_FIELDS.map((k) => [k, normativeValues(to)[k]])), attestation: 'roles-only' });
+    roles: receiptRoles ?? Object.fromEntries(ROLE_FIELDS.map((k) => [k, toValues[k]])), attestation: 'roles-only' });
   if (snapshotOld) files.set(`versions/${oldVersion}.json`, JSON.stringify({ version: oldVersion, values: normativeValues(parseTask(oldText)) }));
   files.set(`versions/${newVersion}.json`, JSON.stringify({ version: newVersion, values: normativeValues(to) }));
   const model = buildModel(files, order);
@@ -250,7 +258,7 @@ test('a role change by anyone but the coordinator, PO, owner or a delegate is ig
 test('the owner in force may move the owner, and a cleared role is a valid value', () => {
   const moved = roleModel({ toRoles: { owner: 'human:alice' }, actorId: 'human:robert' });
   assert.equal(moved.d.stage, 'IMPLEMENTING');
-  assert.deepEqual(moved.d.claim.actor.id, 'codex:w1');
+  assert.equal(moved.d.claim.actor.id, 'codex:w1');
   // The newly named owner may record the change too.
   const named = roleModel({ toRoles: { owner: 'human:alice' }, actorId: 'human:alice' });
   assert.equal(named.d.stage, 'IMPLEMENTING');

@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { CHECKLIST, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, settleLine, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
+import { CHECKLIST, EFFORTS, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, settleLine, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, assertCheckoutFree, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, gitPath, isLockRace, lockRetry, pointReader, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
@@ -1876,6 +1876,10 @@ const commands = {
       const changes = [[rel, content]];
       if (current && current.file !== rel) { changes.push([current.file, null]); saved.set(current.file, null); }
       const parsed = parseTask(content);
+      // The card's optional effort names a thinking level (DH-1032); an empty value reads as absent. It stays outside the
+      // versioned fields, so setting it keeps the version, grill, reviews and READY approval as they are.
+      const effort = parsed.meta.effort === undefined || parsed.meta.effort === null ? '' : String(parsed.meta.effort).trim();
+      if (effort && !EFFORTS.includes(effort)) throw new Error(`${id} names effort ${JSON.stringify(parsed.meta.effort)} on its card; use one of ${EFFORTS.join(', ')}; nothing was written`);
       const words = ownerWrite(actor, id, ownerOf(model, current), ownerOf(model, parsed), opts.channel);
       // expected_children restrains the claim (DH-269): from READY on only the PO, the coordinator or a delegate they
       // recorded may change it, so the claimant cannot lift the refusal that restrains it.

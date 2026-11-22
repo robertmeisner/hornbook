@@ -275,6 +275,20 @@ test('running: runs in flight for this checkout newest first, then claims with e
   ]);
 });
 
+test('running: a run launched from a per-run workflow source stays this checkout\'s run when its launch line names it', async () => {
+  // DH-1032: a task card's effort makes hb read the workflow from a temporary source, so the origin is that folder.
+  const { project } = fixture();
+  const here = 'ffffffff-1111-2222-3333-444444444444', elsewhere = 'gggggggg-1111-2222-3333-444444444444';
+  const runOf = (id, message) => ({ id, workflow_name: 'harness-task', status: 'running', user_message: message,
+    started_at: new Date(BASE_MS - 5 * 60000).toISOString(), current_step_name: 'implement',
+    metadata: { workflow_source: { origin: path.join(TEST_TMP, `hb-workflow-source-${id.slice(0, 6)}`) } } });
+  fs.appendFileSync(path.join(project, '.harness/runs.jsonl'), `${JSON.stringify({ run: here, workflow: 'harness-task', at: AT(2) })}\n`);
+  const { running } = await panel(project, { runs: async () => ({ runs: [runOf(here, 'Backlog task DH-4 (version 8847127a7e77): build it'), runOf(elsewhere, 'DH-99: elsewhere')] }) });
+  assert.deepEqual(running[0], { id: 'ffffffff', outcome: 'task', result: 'implement, 5m' });
+  // A temporary source names no project by itself, so a run this project's launch log does not name stays out.
+  assert.ok(!running.some((i) => i.id === 'DH-99'));
+});
+
 test('running: an unreadable run list is an unavailable item and the claims still print', async () => {
   const { project } = readOnlyFixture();
   const { running } = await panel(project, { runs: async () => ({ error: 'archon unreachable' }) });

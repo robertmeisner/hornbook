@@ -133,6 +133,15 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
   const done = fromLedger(data?.done);
   const next = fromLedger(data?.next);
 
+  // The run log: launch lines name each run hb started, and verdict lines carry the window's numbers below.
+  let lines = [], logError = null;
+  try {
+    lines = fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8').split('\n').filter((l) => l.trim())
+      .map((l) => JSON.parse(l));
+    if (lines.some((l) => !l || typeof l !== 'object' || Array.isArray(l))) { lines = []; logError = 'run log is unreadable'; }
+  } catch (e) { logError = e.code === 'ENOENT' ? 'no run log in this project' : e instanceof SyntaxError ? 'run log is unreadable' : e.message; }
+  const launched = new Set(lines.flatMap((l) => (typeof l?.run === 'string' ? [l.run] : [])));
+
   // Running: Archon's in-flight runs for this checkout first, newest start first, then the active claims.
   const running = [];
   let listed = await runs(project, env);
@@ -140,8 +149,14 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
   if (listed?.error) running.push(unavailable('Runs', listed.error));
   else {
     const checkout = normPath(path.dirname(commonDir(project) ?? path.join(project, '.git')));
-    const inFlight = (listed.runs ?? [])
-      .filter((x) => IN_FLIGHT.has(x?.status) && x?.metadata?.workflow_source?.origin && normPath(x.metadata.workflow_source.origin) === checkout)
+    // A harness-task run with a task card's effort reads its workflow from a temporary source (DH-1032), so the origin of
+    // its workflow source is that folder; the launch line in this project's log is what still makes it this checkout's run.
+    const own = (x) => {
+      const origin = x?.metadata?.workflow_source?.origin;
+      if (typeof origin !== 'string' || !origin) return false;
+      return normPath(origin) === checkout || (launched.has(x.id) && path.basename(origin).startsWith('hb-workflow-source-'));
+    };
+    const inFlight = (listed.runs ?? []).filter((x) => IN_FLIGHT.has(x?.status) && own(x))
       .sort((a, b) => time(b.started_at) - time(a.started_at));
     for (const x of inFlight) {
       const first = String(x.user_message ?? '').trim().split(/\s+/)[0];
@@ -160,12 +175,6 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
 
   // Numbers: the windowed run log, then provider spend, the newest test count and the release activations.
   const numbers = [];
-  let lines = [], logError = null;
-  try {
-    lines = fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8').split('\n').filter((l) => l.trim())
-      .map((l) => JSON.parse(l));
-    if (lines.some((l) => !l || typeof l !== 'object' || Array.isArray(l))) { lines = []; logError = 'run log is unreadable'; }
-  } catch (e) { logError = e.code === 'ENOENT' ? 'no run log in this project' : e instanceof SyntaxError ? 'run log is unreadable' : e.message; }
   const windowRuns = lines.filter((l) => Date.parse(l.at) >= sinceMs);
   const verdict = (v) => windowRuns.filter((l) => l.verdict === v).length;
   numbers.push(logError ? unavailable('Runs', logError)

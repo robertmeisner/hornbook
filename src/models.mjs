@@ -1,9 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { EFFORTS } from '../components/backlog/lib/format.mjs';
 import { exists } from './util.mjs';
 
+// The levels a mapping value or a task card may name; one list, shared with the task script (DH-1032).
+export { EFFORTS };
 export const MODELS_FILE = 'workflow-models.yaml';
-export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 // The providers the pinned Archon can register with `archon provider add`, and what hb knows of each. `unsupported` lists the
 // node keys the provider cannot load (Codex fails at launch on `skills`); `nodeLines` are lines every step on it is written with.
 // `keys` maps each vendor of a provider that reaches several (Pi) to the variable Pi reads for its key, null for none, so a model

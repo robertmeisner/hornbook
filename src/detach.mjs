@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ACTIVE, RUN_ID, appendAdvice, appendRunsLine, archonEnv, archonTry, cancelRun, checkSpend, cleanupResult, lastAttemptOf, launchLine, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, restoreMessageFile, runArtifacts, runMessageRoute, unconfirmedCleanup, withRecordLock } from './archon.mjs';
+import { ACTIVE, RUN_ID, appendAdvice, appendRunsLine, archonEnv, archonTry, cancelRun, checkSpend, cleanupResult, lastAttemptOf, launchLine, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, restoreMessageFile, runArtifacts, runMessageRoute, unconfirmedCleanup, withRecordLock } from './archon.mjs';
 import { settleLaunch } from './integrate.mjs';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { statePath } from './names.mjs';
@@ -93,8 +93,10 @@ export async function launchDetached(project, workflow, message, opts = {}) {
     // The task the launch was given goes into the run's launch line, so hb's records say which task a run works on.
     launch, token, host: os.hostname(), project, bin: prep.bin, workflow, task: opts.task, args: [...prep.where, prep.message],
     limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, deliveryLaunch: prep.deliveryLaunch, claudeConfig: prep.claudeConfig, log, timing,
-    // The supervisor owns the run message folder once it starts; it removes the folder when Archon exits.
+    // The supervisor owns the run message folder and the per-run workflow source once it starts; it removes them when
+    // Archon exits.
     ...(prep.messageFile && { messageDir: prep.messageFile.dir }),
+    ...(prep.workflowSourceDir && { workflowSourceDir: prep.workflowSourceDir }),
   };
   let child;
   try {
@@ -105,19 +107,21 @@ export async function launchDetached(project, workflow, message, opts = {}) {
     } finally { fs.closeSync(fd); }
   } catch (e) {
     removeMessageFile(prep.messageFile?.dir);
+    removeTempDir(prep.workflowSourceDir);
     throw e;
   }
   let exit = null;
-  // Until the supervisor writes its pid line it has not taken the message folder; a supervisor that never started, or
-  // exited before that line, leaves the folder to this launcher.
-  const removeUnownedMessage = () => {
-    if (!prep.messageFile) return;
+  // Until the supervisor writes its pid line it has taken neither folder; a supervisor that never started, or exited
+  // before that line, leaves them to this launcher.
+  const removeUnowned = () => {
     let owned = false;
     try { owned = fs.readFileSync(log, 'utf8').includes(`supervisor-pid ${child.pid}`); } catch { /* no log yet */ }
-    if (!owned) removeMessageFile(prep.messageFile.dir);
+    if (owned) return;
+    removeMessageFile(prep.messageFile?.dir);
+    removeTempDir(prep.workflowSourceDir);
   };
-  child.on('exit', (code, signal) => { exit = { code, signal }; removeUnownedMessage(); });
-  child.on('error', (e) => { exit = { error: e.message }; removeUnownedMessage(); });
+  child.on('exit', (code, signal) => { exit = { code, signal }; removeUnowned(); });
+  child.on('error', (e) => { exit = { error: e.message }; removeUnowned(); });
   child.stdin.on('error', () => {});
   child.stdin.end(JSON.stringify(spec));
   // The pipe must not keep this command alive once the run is confirmed.
@@ -342,10 +346,11 @@ const readStdin = () => new Promise((resolve, reject) => {
 // exits when Archon exits. Its log is the only place the wait reads from; nothing here writes a verdict.
 export async function supervise() {
   const spec = JSON.parse(await readStdin());
-  const { project, bin, token, launch, workflow, task, args, argv, expectedRun, continuation, log, limits, dayBefore, ledgerBefore, deliveryLaunch, claudeConfig, messageDir, timing } = spec;
-  // The detached launcher created the run message folder and hands it to this supervisor, which removes it after Archon
-  // has exited, on every exit path the supervisor itself takes.
+  const { project, bin, token, launch, workflow, task, args, argv, expectedRun, continuation, log, limits, dayBefore, ledgerBefore, deliveryLaunch, claudeConfig, messageDir, workflowSourceDir, timing } = spec;
+  // The detached launcher created the run message folder and the per-run workflow source and hands them to this supervisor,
+  // which removes them after Archon has exited, on every exit path the supervisor itself takes.
   if (messageDir) process.on('exit', () => removeMessageFile(messageDir));
+  if (workflowSourceDir) process.on('exit', () => removeTempDir(workflowSourceDir));
   const out = (text) => fs.writeSync(1, text);
   const env = runEnvOf(process.env);
   delete process.env.HB_RUN_GIT_CONFIG_GLOBAL;

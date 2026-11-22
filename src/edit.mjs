@@ -58,22 +58,35 @@ function addLocalRemote(dir) {
   const top = git(dir, 'rev-parse', '--show-toplevel').stdout.trim();
   if (fs.realpathSync(top) !== fs.realpathSync(dir)) throw new Error(`${dir} is inside the git work tree ${top}, not its root; run git init in ${dir} to make it its own repository, then hb init --local-remote (no remote was added to ${top})`);
   if (git(dir, 'remote', 'get-url', 'origin').ok) return null;
+  // A detached HEAD has no branch to publish: refused before the store folder is made (DH-1050).
+  const current = git(dir, 'symbolic-ref', '--quiet', '--short', 'HEAD');
+  if (!current.ok) throw new Error('detached HEAD; run git switch -c main (or git switch -c <branch>) first, then hb init --local-remote');
+  let branch = current.stdout.trim();
+  // A lone branch that is not main becomes main, so a plain git push keeps publishing to the bare's main (DH-1050).
+  if (branch !== 'main' && git(dir, 'for-each-ref', '--format=%(refname:short)', 'refs/heads').stdout.split('\n').filter(Boolean).length === 1) {
+    run('git', ['branch', '-m', 'main'], { cwd: dir });
+    branch = 'main';
+  }
   const bare = localRemotePath(dir);
-  const branch = git(dir, 'branch', '--show-current').stdout.trim();
-  // A folder without a valid bare repository counts as absent, so a rerun after a failed attempt repairs it.
+  // The bare's default branch is main, so a clone of it starts there (DH-1050).
   if (git(bare, 'rev-parse', '--is-bare-repository').stdout.trim() !== 'true') {
     const created = !exists(bare);
     try {
       fs.mkdirSync(bare, { recursive: true });
-      run('git', ['init', '-q', '--bare', '-b', branch, bare]);
+      run('git', ['init', '-q', '--bare', '-b', 'main', bare]);
     } catch (err) {
       if (created) fs.rmSync(bare, { recursive: true, force: true });
       throw err;
     }
   }
   run('git', ['remote', 'add', 'origin', bare], { cwd: dir });
-  // Archon needs origin/HEAD to pick a worktree base.
-  if (git(dir, 'push', '-q', '-u', 'origin', branch).ok) git(dir, 'remote', 'set-head', 'origin', branch);
+  run('git', ['symbolic-ref', 'HEAD', 'refs/heads/main'], { cwd: bare });
+  // A project without a commit has nothing to publish yet; otherwise the current commit lands on main, tracking it, and
+  // Archon's origin/HEAD names it too.
+  if (git(dir, 'rev-parse', '--verify', '--quiet', 'HEAD').ok) {
+    run('git', ['push', '-q', '-u', 'origin', `${branch}:main`], { cwd: dir });
+    run('git', ['remote', 'set-head', 'origin', 'main'], { cwd: dir });
+  }
   return bare;
 }
 
@@ -92,8 +105,13 @@ export function newProjectLimitsLine(dir) {
   return `spend limits: $${runUsd} a run, $${stepUsd} a step, $${dayUsd} a day; to raise them, edit limits in ${manifestName(dir)}, then run hb build --bump patch and hb apply`;
 }
 
-export function initProject(dir, { localRemote, platform = hostPlatform(), probe = agentAuth } = {}) {
+// A person is human:<name> and an agent <host>:<name>; the same shape integration.allow accepts.
+const ACTOR = /^[a-z]+:\S+$/;
+
+export function initProject(dir, { localRemote, platform = hostPlatform(), probe = agentAuth, as } = {}) {
   assertStoreSeparate(dir, userHome());
+  // An --as that is not <host>:<name> is refused before anything is written (DH-1050).
+  if (as !== undefined && !ACTOR.test(as)) throw new Error(`init refused, nothing written: --as must be <host>:<name>, such as claude:setup, not ${JSON.stringify(as)}`);
   // Before the remote and the manifest: an unsupported machine is refused with nothing written.
   const tools = builderTools();
   assertPlatform(tools, platform);
@@ -104,7 +122,12 @@ export function initProject(dir, { localRemote, platform = hostPlatform(), probe
   const name = path.basename(dir).toLowerCase().replace(/[^a-z0-9-]+/g, '-');
   const detected = detectChecks(dir);
   const models = chooseModels(probe());
-  writeJson(file, { name, version: '0.1.0', extends: 'hb:default', checks: detected.checks, limits: NEW_PROJECT_LIMITS, ...(models.set && { modelSet: models.set }) });
+  writeJson(file, {
+    name, version: '0.1.0', extends: 'hb:default', checks: detected.checks, limits: NEW_PROJECT_LIMITS,
+    ...(models.set && { modelSet: models.set }),
+    // The setup actor may integrate the project's branches, so the first merge does not refuse (DH-1050).
+    ...(as && { integration: { allow: [{ target: 'main', actors: [as] }] } }),
+  });
   return { manifest: 'created', checks: detected.checks, remote, checksNote: noteFor(detected, path.basename(file)), platforms, models };
 }
 

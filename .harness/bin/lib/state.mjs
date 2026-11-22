@@ -18,9 +18,11 @@ const TYPE_STAGE = {
   // A delivery outside the workflows (hb task direct) stands where a verify stands, so what clears a verify clears it.
   direct: 'VERIFY',
 };
-const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'appointment', 'handover', 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'interpretation', 'close', 'reopen', 'goal-fit', 'answer', 'landing']);
+const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'appointment', 'handover', 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'goal-fit', 'answer', 'landing']);
 export const TYPES = new Set([...Object.keys(TYPE_STAGE), 'adjudication', 'recheck', ...CONTROL]);
 const MATERIAL = new Set(['blocker', 'should']);
+// The four role fields: a save that changes only these keeps the task's version evidence through a role-change receipt.
+export const ROLE_FIELDS = ['po', 'owner', 'coordinator', 'implementer'];
 export const DISPOSITIONS = ['accepted', 'rejected', 'deferred'];
 
 export function receiptStage(r) {
@@ -35,7 +37,7 @@ const REQUIRED = {
   'owner-decision': ['outcome', 'channel'], 'scope-change': ['reason'], checkpoint: ['condition', 'reason'], resume: ['channel'],
   handover: ['scope', 'authorization', 'selection'], release: ['reason'], delegation: ['role', 'delegate', 'scope', 'channel'], appointment: ['delegate', 'scope', 'channel', 'owner'], 'dependency-override': ['dependency', 'reason'],
   migrated: ['legacyStage', 'history'], 'fast-lane': ['taskVersion', 'attestation'], 'fast-lane-diff': ['taskVersion', 'selection', 'base', 'head', 'digest', 'attestation'],
-  'path-change': ['from', 'to', 'paths', 'attestation'],
+  'path-change': ['from', 'to', 'paths', 'attestation'], 'role-change': ['from', 'to', 'roles', 'attestation'],
   interpretation: ['taskVersion', 'run', 'question'],
   close: ['kind', 'reason'], reopen: ['channel'], 'goal-fit': ['verdict', 'reason'], answer: ['receipt', 'finding'],
   landing: ['branch', 'commit', 'verify', 'integrated', 'channel'],
@@ -60,6 +62,19 @@ export function validateReceipt(r) {
     if (r.attestation !== 'paths-only') problems.push('invalid path-change attestation');
     if (!Array.isArray(r.paths) || !r.paths.length || r.paths.some((p) => typeof p !== 'string' || !p.trim())) problems.push('paths must be a nonempty list of paths');
     else if (r.from === r.to) problems.push('from and to must differ');
+  }
+  if (r.type === 'role-change') {
+    if (!/^[0-9a-f]{64}$/.test(r.from ?? '') || !/^[0-9a-f]{64}$/.test(r.to ?? '')) problems.push('from and to must be full task versions');
+    if (r.attestation !== 'roles-only') problems.push('invalid role-change attestation');
+    // A role may be empty (a cleared role), so `roles` is checked here rather than through REQUIRED's no-empty rule.
+    const roles = r.roles;
+    if (!roles || typeof roles !== 'object' || Array.isArray(roles) || Object.keys(roles).sort().join('\0') !== [...ROLE_FIELDS].sort().join('\0')
+      || ROLE_FIELDS.some((k) => typeof roles[k] !== 'string')) problems.push(`roles must name ${ROLE_FIELDS.slice(0, -1).join(', ')} and ${ROLE_FIELDS.at(-1)} as text`);
+    else if (r.from === r.to) problems.push('from and to must differ');
+    // The owner in force at the from version, and the effective owner after the edit, pinned when the change was
+    // recorded: a later role default cannot move either.
+    if (typeof r.ownerInForce !== 'string') problems.push('ownerInForce must name the owner in force at the from version as text');
+    if (typeof r.ownerAfter !== 'string') problems.push('ownerAfter must name the owner in force after the edit as text');
   }
   if (r.type === 'fast-lane' && !['observable', 'full'].includes(r.attestation)) problems.push('fast lane requires observability attestation');
   if (r.type === 'interpretation' && (!/^[0-9a-f]{64}$/.test(r.taskVersion ?? '') || !['run', 'question'].every((k) => typeof r[k] === 'string' && r[k].trim()) || !(Number.isInteger(r.criterion) && r.criterion > 0 && typeof r.answer === 'string' && r.answer.trim() && r.done === undefined || r.criterion === undefined && r.answer === undefined && typeof r.done === 'string' && r.done.trim()))) problems.push('invalid interpretation');
@@ -402,7 +417,7 @@ export function effectiveRoles(model, task) {
 // `globals` holds ledger-wide receipts such as delegations with scope "*". `finished(release)` says whether a release
 // ended finished work; such a release only ends the claim and keeps everything recorded before it.
 // `rejection` is the latest authorized rejection no later acceptance has cleared: its receipt, return stage and reason.
-export function validReceipts(list, task, globals = [], { finished = () => false, pumpConfirm = false, ownerAt = () => task?.meta?.owner, handoverSelection = () => false } = {}) {
+export function validReceipts(list, task, globals = [], { finished = () => false, pumpConfirm = false, ownerAt = () => task?.meta?.owner, handoverSelection = () => false, valuesAt = () => null } = {}) {
   let valid = [];
   let legacy = null;
   let paused = false;
@@ -411,9 +426,19 @@ export function validReceipts(list, task, globals = [], { finished = () => false
   const ignored = [];
   const meta = task?.meta ?? {};
   const delegations = () => [...globals, ...valid].filter((r) => r.type === 'delegation' || r.type === 'appointment' || r.type === 'handover');
-  // An owner decision is judged by the owner its receipt names, when it names one (ownerOf).
+  // An owner decision is judged by the owner its receipt names, when it names one (ownerOf). po, coordinator and
+  // implementer authority is judged by the version the receipt names, and a role-change's owner and other roles by its
+  // `from` version, so a role moved later does not unseat the holder who decided or made the change. A role change pins
+  // the owner in force at that version into its receipt, so a later project default owner cannot unseat it either; the
+  // pin is not read from a receipt or version the ledger cannot verify, which keeps today's fields. Owner decisions keep
+  // their own rule (the owner the receipt names, else the owner in force).
   const holds = (role, r) => {
     let t = role === 'owner' && r.owner ? { ...(task ?? { id: null }), meta: { ...meta, owner: r.owner } } : task ?? { id: null, meta };
+    const v = valuesAt(r);
+    if (v && (r.type === 'role-change' || role === 'po' || role === 'coordinator' || role === 'implementer')) {
+      const value = r.type === 'role-change' && role === 'owner' ? r.ownerInForce : v[role] ?? '';
+      t = { ...t, meta: { ...t.meta, [role]: value } };
+    }
     if (role === 'coordinator' && delegations().some((a) => a.type === 'appointment' && a.delegate === r.actor.id && (a.scope === '*' || a.scope === t.id) && a.order < r.order)) {
       t = { ...t, meta: { ...t.meta, owner: ownerAt(r) } };
     }
@@ -459,6 +484,13 @@ export function validReceipts(list, task, globals = [], { finished = () => false
     }
     // A path correction is a decision about approved scope, so only the coordinator or PO (or a delegate) may make it.
     if (r.type === 'path-change' && !(holds('coordinator', r) || holds('po', r))) { skip(r, `${r.actor.id} is not the coordinator or PO`); continue; }
+    // A role change keeps earlier evidence across a decision about approved work: the coordinator, the PO, the owner in
+    // force before or after the edit, or a delegate they recorded records one. The owner after the edit is the receipt's
+    // pin (ownerAfter), so a later project default change cannot unseat the holder who recorded it.
+    if (r.type === 'role-change') {
+      const asNamedOwner = holdsRole(delegations(), 'owner', r.actor, { ...(task ?? { id: null }), meta: { ...meta, owner: r.ownerAfter } }, r.order);
+      if (!(holds('coordinator', r) || holds('po', r) || holds('owner', r) || asNamedOwner)) { skip(r, `${r.actor.id} is not the coordinator, the PO, the owner or a delegate`); continue; }
+    }
     // A delivery outside the workflows stands for approval, review and verification at once: only the PO or owner (or a delegate) records it.
     if (r.type === 'direct' && !(holds('po', r) || holds('owner', r))) { skip(r, `${r.actor.id} is not the PO, the owner or a delegate`); continue; }
     // A landing records where an accepted task's change later arrived: the coordinator's or PO's (or a delegate's), after an
@@ -632,7 +664,7 @@ export function countedReceipts(model, id) {
     }
     return cached.get(key);
   };
-  const res = validReceipts(model.receipts.get(id) ?? [], withOwner(model, task), model.receipts.get('*') ?? [], { finished: (r) => classifyRelease(model, id, r), pumpConfirm: pumpConfirmSetting(model).value, ownerAt, handoverSelection: (r) => handoverSelectionHolds(model, r) });
+  const res = validReceipts(model.receipts.get(id) ?? [], withOwner(model, task), model.receipts.get('*') ?? [], { finished: (r) => classifyRelease(model, id, r), pumpConfirm: pumpConfirmSetting(model).value, ownerAt, handoverSelection: (r) => handoverSelectionHolds(model, r), valuesAt: (r) => roleValuesFor(model, task, r) });
   return { ...res, finished: new Set(res.valid.filter((r) => r.finished).map((r) => r.file)) };
 }
 
@@ -663,12 +695,14 @@ export function versionValues(model, version) {
 // is also the version a write is creating before its snapshot has joined the change set.
 const valuesFor = (model, task, version) => (task && version === task.version ? normativeValues(task) : versionValues(model, version));
 
-const sameButPaths = (a, b) => {
+const sameBut = (a, b, exempt) => {
   if (!a || !b) return false;
   const keys = Object.keys(a).sort();
   if (keys.join('\0') !== Object.keys(b).sort().join('\0')) return false;
-  return keys.every((k) => k === 'paths' || canonical(a[k]) === canonical(b[k]));
+  return keys.every((k) => exempt.includes(k) || canonical(a[k]) === canonical(b[k]));
 };
+const sameButPaths = (a, b) => sameBut(a, b, ['paths']);
+const sameButRoles = (a, b) => sameBut(a, b, ROLE_FIELDS);
 
 // A path-change receipt bridges its two versions only when both values are known and differ in nothing but the paths,
 // which the receipt repeats exactly: a receipt that merely claims "paths-only" does not count.
@@ -680,12 +714,25 @@ export function pathChangeHolds(model, task, r) {
   return canonical(after.paths) === canonical((r.paths ?? []).map((p) => String(p).trim()));
 }
 
-// The versions a counted chain of held path changes reaches from `from`, that version included. Direction follows the
-// receipts, so evidence about a newer version is not evidence about an older one.
+// A role-change receipt bridges its two versions only when both values are known, differ in nothing but the four role
+// fields, and it repeats the resulting four values exactly: a receipt that merely claims "roles-only" does not count.
+export function roleChangeHolds(model, task, r) {
+  if (r.type !== 'role-change' || r.attestation !== 'roles-only') return false;
+  const before = valuesFor(model, task, r.from);
+  const after = valuesFor(model, task, r.to);
+  if (!sameButRoles(before, after)) return false;
+  return ROLE_FIELDS.every((k) => typeof r.roles?.[k] === 'string' && canonical(r.roles[k]) === canonical(after[k]));
+}
+
+// Either kind of continuity receipt; `claimPaths` stays path-change only, because a role change moves no paths.
+const continuityHolds = (model, task, r) => pathChangeHolds(model, task, r) || roleChangeHolds(model, task, r);
+
+// The versions a counted chain of held continuity receipts reaches from `from`, that version included. Direction
+// follows the receipts, so evidence about a newer version is not evidence about an older one.
 function pathReachable(model, task, valid, from) {
   const seen = new Set([from]);
   const queue = [from];
-  const edges = valid.filter((r) => pathChangeHolds(model, task, r));
+  const edges = valid.filter((r) => continuityHolds(model, task, r));
   while (queue.length) {
     const at = queue.shift();
     for (const r of edges) if (r.from === at && !seen.has(r.to)) { seen.add(r.to); queue.push(r.to); }
@@ -693,12 +740,12 @@ function pathReachable(model, task, valid, from) {
   return seen;
 }
 
-// Versions joined to `version` by held path changes in either direction: the versions of one drafting history, whose
-// drafters a recheck must therefore be independent of.
+// Versions joined to `version` by held continuity receipts in either direction: the versions of one drafting history,
+// whose drafters a recheck must therefore be independent of.
 function pathConnected(model, task, valid, version) {
   const seen = new Set([version]);
   const queue = [version];
-  const edges = valid.filter((r) => pathChangeHolds(model, task, r));
+  const edges = valid.filter((r) => continuityHolds(model, task, r));
   while (queue.length) {
     const at = queue.shift();
     for (const r of edges) for (const next of [r.from, r.to]) if ((r.from === at || r.to === at) && !seen.has(next)) { seen.add(next); queue.push(next); }
@@ -706,8 +753,17 @@ function pathConnected(model, task, valid, version) {
   return seen;
 }
 
-// Whether `to`, the task's version by default, holds the same normative content as `from` apart from paths, across
-// counted path-change receipts.
+// The version a receipt's role authority is judged by: the one it names, or a bridging change's `from`.
+const receiptVersion = (r) => (r.type === 'path-change' || r.type === 'role-change' ? r.from : r.taskVersion);
+// The values of that version, or null when the receipt names none or the ledger cannot verify the snapshot, so today's
+// fields judge it.
+function roleValuesFor(model, task, r) {
+  const version = receiptVersion(r);
+  return version ? valuesFor(model, task, version) : null;
+}
+
+// Whether `to`, the task's version by default, holds the same normative content as `from` apart from paths and the four
+// roles, across counted path-change and role-change receipts.
 export function versionContinues(model, id, from, to = model.tasks.get(id)?.version) {
   const task = model.tasks.get(id);
   if (!task || !from || !to) return false;
@@ -962,9 +1018,9 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const of = (type, pred = () => true) => valid.filter((r) => r.type === type && pred(r));
   const last = (arr) => arr[arr.length - 1];
 
-  // The versions counted path changes bridge, in either direction, and the ones `ver` reaches forward. A path correction
-  // keeps the content of the approved task, so evidence about a bridged version still counts for the current one.
-  const pathEdges = valid.filter((r) => pathChangeHolds(model, task, r));
+  // The versions counted path or role changes bridge, in either direction, and the ones `ver` reaches forward. Such a
+  // change keeps the content of the approved task, so evidence about a bridged version still counts for the current one.
+  const edges = valid.filter((r) => continuityHolds(model, task, r));
   const classes = new Map();
   const linked = (a, b) => {
     if (!a || !b) return false;
@@ -977,22 +1033,30 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     const seen = new Set([ver]);
     const queue = [ver];
     while (queue.length) {
-      const at = queue.shift();
-      for (const r of pathEdges) if (r.from === at && !seen.has(r.to)) { seen.add(r.to); queue.push(r.to); }
+      const cur = queue.shift();
+      for (const r of edges) if (r.from === cur && !seen.has(r.to)) { seen.add(r.to); queue.push(r.to); }
     }
     return seen.has(V);
   };
+  // The task with the po, coordinator and implementer a receipt's own version saw, so a role moved later does not
+  // unseat the holder who recorded the decision. A receipt naming no readable version keeps today's fields.
+  const at = (r) => {
+    const v = roleValuesFor(model, task, r);
+    return v ? { ...task, meta: { ...task.meta, po: v.po ?? '', coordinator: v.coordinator ?? '', implementer: v.implementer ?? '' } } : task;
+  };
 
   // A migrated stage belongs to the version the migration imported, and a fast-lane selection to the version it
-  // inspected; both must keep counting across a verified path-only chain, as the READY approval and the claim do.
+  // inspected; both must keep counting across a verified path-only or role-only chain, as the READY approval and the
+  // claim do.
   const legacyAt = (stage) => legacy && STAGE[legacy.legacyStage] >= STAGE[stage] && (!legacy.taskVersion || reaches(legacy.taskVersion));
   const selected = last(of('fast-lane', (r) => reaches(r.taskVersion)));
   const fastSelected = selected?.attestation === 'observable' && fastLaneSettings(model.hb).enabled;
 
   // READY
   const drafts = of('draft');
-  // A version's drafters are those whose draft receipts wrote it or a version a path-only chain joins to it, and a
-  // migration's actor for a version imported without one, so a migrated task can still be reviewed by someone else.
+  // A version's drafters are those whose draft receipts wrote it or a version a path-only or role-only chain joins to
+  // it, and a migration's actor for a version imported without one, so a migrated task can still be reviewed by someone
+  // else.
   const draftActors = (ver) => [...drafts, ...of('migrated')].filter((d) => d.taskVersion === ver || linked(d.taskVersion, ver)).map((d) => d.actor);
   // A review by a drafter of the version it covers does not count.
   const independent = (r, ver) => draftActors(ver).length > 0 && draftActors(ver).every((a) => a.id !== r.actor.id && (a.session === 'unknown' || a.session !== r.actor.session));
@@ -1000,7 +1064,8 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // A PO's answer settles its finding like an adjudication that decides it, at any version, but it is not one: the
   // approval check and advice below keep reading taskAdjudications alone (DH-728).
   const taskDecisions = taskFindingDecisions(valid);
-  // A counted task recheck of the current version, or of a version a path-only chain reaches it from, reviews it.
+  // A counted task recheck of the current version, or of a version a path-only or role-only chain reaches it from,
+  // reviews it.
   const versionRechecks = of('recheck', (r) => r.subject === 'task' && reaches(r.taskVersion)).filter((r) => independent(r, V));
   // Which task findings are open (DH-684). Every material finding a counted Grill or task recheck recorded, at any version
   // and in any run, is open until an adjudication decides it or it is settled: a later reviewer result of a workflow round
@@ -1021,7 +1086,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // while it stands; this keeps the approvals given under the earlier rule. hb task ready needs an empty list first. It
   // stands only when the PO or a delegate gave it and no adjudication came after it.
   const standing = last(of('po-decision', (r) => reaches(r.taskVersion)));
-  const stands = standing?.outcome === 'approve' && holdsRole(delegations, 'po', standing.actor, task, standing.order)
+  const stands = standing?.outcome === 'approve' && holdsRole(delegations, 'po', standing.actor, at(standing), standing.order)
     && standing.order > (last(taskAdjudications)?.order ?? -1);
   const since = stands ? standing.order : -1;
   const taskOpen = materialUnresolved(findingSources.filter((r) => r.order > since).map((r) => blockersOf({ ...r, findings: (r.findings ?? []).filter((f) => !settled(r, f)) })), taskDecisions);
@@ -1035,7 +1100,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   });
   // A version the PO or a recorded PO delegate drafted, with no blocker open, needs no recheck: nothing is left to
   // check (DH-727). Any other drafter's version still needs an independent one.
-  const recheckExempt = draftActors(V).length > 0 && !taskOpen.length && [...drafts, ...of('migrated')].filter((r) => r.taskVersion === V || linked(r.taskVersion, V)).every((r) => holdsRole(delegations, 'po', r.actor, task, r.order));
+  const recheckExempt = draftActors(V).length > 0 && !taskOpen.length && [...drafts, ...of('migrated')].filter((r) => r.taskVersion === V || linked(r.taskVersion, V)).every((r) => holdsRole(delegations, 'po', r.actor, at(r), r.order));
   let ok;
   if (legacyAt('READY') && !taskOpen.length) ok = gate('READY', [], { legacy: true });
   else {
@@ -1056,7 +1121,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       if (!decision || decision.outcome !== 'approve') reasons.push(decision ? 'the PO declined this version' : 'no PO approval for the current version');
       else {
         if (decision.order < (last(taskAdjudications)?.order ?? -1)) reasons.push('the PO approval predates the last adjudication');
-        if (!holdsRole(delegations, 'po', decision.actor, task, decision.order)) reasons.push(`${decision.actor.id} is not the PO (${task.meta.po}) or a delegate`);
+        if (!holdsRole(delegations, 'po', decision.actor, at(decision), decision.order)) reasons.push(`${decision.actor.id} is not the PO (${task.meta.po}) or a delegate`);
       }
     } else {
       const grills = of('grill');
@@ -1079,7 +1144,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
         if (!decision || decision.outcome !== 'approve') reasons.push(decision ? 'the PO declined this version' : 'no PO approval for the current version');
         else {
           if (decision.order < lastAdj) reasons.push('the PO approval predates the last adjudication');
-          if (!holdsRole(delegations, 'po', decision.actor, task, decision.order)) reasons.push(`${decision.actor.id} is not the PO (${task.meta.po}) or a delegate`);
+          if (!holdsRole(delegations, 'po', decision.actor, at(decision), decision.order)) reasons.push(`${decision.actor.id} is not the PO (${task.meta.po}) or a delegate`);
         }
       }
     }
@@ -1112,7 +1177,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       else {
         if (!held.legacy && !reaches(held.taskVersion)) reasons.push('the claim is for another version');
         if (held.branch !== `hb/task/${id}`) reasons.push(`the claim names branch ${held.branch}, not hb/task/${id}`);
-        if (!held.legacy && !holdsRole(delegations, 'implementer', held.actor, task, held.order)) reasons.push(`${held.actor.id} does not match implementer ${task.meta.implementer}`);
+        if (!held.legacy && !holdsRole(delegations, 'implementer', held.actor, at(held), held.order)) reasons.push(`${held.actor.id} does not match implementer ${task.meta.implementer}`);
       }
       ok = gate('IMPLEMENTING', reasons);
     }
@@ -1318,7 +1383,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
 
   const passed = gates.filter((g, i) => gates.slice(0, i + 1).every((x) => x.ok));
   // Changing role holders is administrative and does not start refinement of an idea.
-  const worked = list.some((r) => r.type !== 'migrated' && r.type !== 'handover') || (legacy && legacy.legacyStage !== 'IDEA');
+  const worked = list.some((r) => !['migrated', 'handover', 'role-change'].includes(r.type)) || (legacy && legacy.legacyStage !== 'IDEA');
   const stage = passed.length ? passed[passed.length - 1].into : worked || (!legacy && task.meta.status !== 'IDEA') ? 'REFINING' : 'IDEA';
   let fastLane = null;
   if (selected?.attestation === 'observable' && fastLaneSettings(model.hb).enabled) {
@@ -1326,18 +1391,19 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     const attestation = last(of('fast-lane-diff', (r) => r.taskVersion === V && r.selection === selected.file && r.base === batchBaseline && r.head === reviewedHead && r.digest === diff.digest && r.attestation === 'eligible'));
     fastLane = { selected: true, eligible: !!attestation && !diff.reason && reviewedHead === taskHead, reason: diff.reason ?? (!attestation ? 'diff attestation missing or stale' : reviewedHead !== taskHead ? 'revision changed after review' : null), ...(!diff.reason && { digest: diff.digest }) };
   }
-  // A claim's paths follow the counted path changes recorded after it, so every reader of the claim (who, path-ownership,
-  // a later claim's overlap check, the shared-path notes) sees the claim's current path snapshot.
+  // A claim's paths follow the counted path changes recorded after it; a role change moves no paths but still joins the
+  // versions the walk crosses, so a path change after a role-only save is found. Every reader of the claim (who,
+  // path-ownership, a later claim's overlap check, the shared-path notes) therefore sees the claim's current snapshot.
   const claimPaths = (c) => {
     let version = c.taskVersion;
     let paths = c.paths ?? [];
     if (!version) return paths;
     const seen = new Set([version]);
     for (;;) {
-      const edge = [...valid].reverse().find((r) => r.type === 'path-change' && r.order > c.order && r.from === version && !seen.has(r.to) && pathChangeHolds(model, task, r));
+      const edge = [...valid].reverse().find((r) => continuityHolds(model, task, r) && r.order > c.order && r.from === version && !seen.has(r.to));
       if (!edge) return paths;
       version = edge.to;
-      paths = edge.paths;
+      if (edge.type === 'path-change') paths = edge.paths;
       seen.add(version);
     }
   };

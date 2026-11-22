@@ -1,6 +1,6 @@
 {
-  "release": "hornbook-0.12.222",
-  "lockFingerprint": "acaae0bd7757d11fe0c2a85d46bb2848e10feaeac497d7878b92e4f25c570160",
+  "release": "hornbook-0.12.223",
+  "lockFingerprint": "2229bc6f23f9ab677d92af80d7bab2a2f0875035ae253a3f10140fd7d207d2ba",
   "provider": "claude",
   "model": "deepseek-flash",
   "effort": "max",

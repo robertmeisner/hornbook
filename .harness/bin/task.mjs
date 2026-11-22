@@ -9,12 +9,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { CHECKLIST, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, settleLine, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
+import { CHECKLIST, EFFORTS, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, settleLine, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, assertCheckoutFree, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, gitPath, isLockRace, lockRetry, pointReader, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { GRILLS, childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
-import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, delegated, delegationHolds, effectiveRoles, handoverAuthority, handoverResumeOwner, holdsRole, roleHolder, deriveTask, directGaps, ended, guardInput, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
+import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, ROLE_FIELDS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, delegated, delegationHolds, effectiveRoles, handoverAuthority, handoverResumeOwner, holdsRole, roleHolder, deriveTask, directGaps, ended, guardInput, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines } from './lib/next-step.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from './lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from './lib/recheck.mjs';
@@ -407,8 +407,8 @@ function write(opts, actor, prepare, saved) {
       const r = JSON.parse(c);
       touched.add(r.task);
       const t = after.tasks.get(r.task);
-      // A path change names its resulting version in `to`; every other receipt names it in `taskVersion`.
-      const named = r.taskVersion ?? (r.type === 'path-change' ? r.to : undefined);
+      // A path or role change names its resulting version in `to`; every other receipt names it in `taskVersion`.
+      const named = r.taskVersion ?? (r.type === 'path-change' || r.type === 'role-change' ? r.to : undefined);
       if (t && named === t.version && !after.versions.has(t.version)) {
         const [vf, vc] = snapshotFile(t);
         changes.set(vf, vc);
@@ -1191,6 +1191,19 @@ const ownerInForce = (model, t) => (!t || t.meta.owner || !ownerOf(model, t) ? {
 const agentOwner = (value) => /^[a-z][a-z0-9-]*:\S+$/.test(value ?? '') && !/^(human|pool):/.test(value);
 const agentOwnerHow = (owner) => `a person makes an agent the owner with their own command (--as human:<name>), or an agent's command carries the person's words: --channel "<the person's words and where they said them>"${/^human:/.test(owner ?? '') ? `; ${owner} is the owner, so the words must be ${owner}'s` : ''}`;
 
+// A save may not link a task under an accepted one, directly or through a chain: the accepted task could then be moved
+// back by its child's reopen. Every save runs this, including a role-only save that also edits parent_task_id.
+function parentGuard(model, after) {
+  for (const [child, target] of after.parents) {
+    if (model.parents.get(child) === target) continue;
+    for (let affected = target; affected; affected = after.parents.get(affected)) {
+      if (decisionOf(model, affected) && (affected === target || !decisionOf(after, affected))) {
+        throw new Error(`cannot link ${child} to ${target}: accepted task ${affected} is protected; use a dependency or separate follow-up`);
+      }
+    }
+  }
+}
+
 // A task with no PO: its product owner sets the field under their own name; an agent writes no person's name (RECORDING).
 const EMPTY_PO = (id) => `its product owner (by default the agent that set the harness up) sets po in the task file and saves it under its own name: hb task save ${id} --as <the product owner>; an agent never writes a person's name into a role`;
 
@@ -1347,7 +1360,7 @@ const RECORD_EXAMPLES = {
 };
 const RECORD_EXAMPLE_TYPES = Object.keys(RECORD_EXAMPLES).join(', ');
 // A resume carries the owner in force (ownerInForce), which only hb task resume may write.
-const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'interpretation', 'close', 'reopen', 'direct', 'goal-fit', 'resume', 'answer', 'handover', 'landing'];
+const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'direct', 'goal-fit', 'resume', 'answer', 'handover', 'landing'];
 
 // --- refreshing a task branch after a release ---
 
@@ -1863,6 +1876,10 @@ const commands = {
       const changes = [[rel, content]];
       if (current && current.file !== rel) { changes.push([current.file, null]); saved.set(current.file, null); }
       const parsed = parseTask(content);
+      // The card's optional effort names a thinking level (DH-1032); an empty value reads as absent. It stays outside the
+      // versioned fields, so setting it keeps the version, grill, reviews and READY approval as they are.
+      const effort = parsed.meta.effort === undefined || parsed.meta.effort === null ? '' : String(parsed.meta.effort).trim();
+      if (effort && !EFFORTS.includes(effort)) throw new Error(`${id} names effort ${JSON.stringify(parsed.meta.effort)} on its card; use one of ${EFFORTS.join(', ')}; nothing was written`);
       const words = ownerWrite(actor, id, ownerOf(model, current), ownerOf(model, parsed), opts.channel);
       // expected_children restrains the claim (DH-269): from READY on only the PO, the coordinator or a delegate they
       // recorded may change it, so the claimant cannot lift the refusal that restrains it.
@@ -1874,17 +1891,46 @@ const commands = {
       }
       const version = taskVersion(parsed);
       const changed = !current || current.version !== version;
-      if (changed) changes.push(newReceipt('draft', id, { taskVersion: version }, actor, 'drafter'));
-      return { message: `Save ${id}${words}`, changes, result: changed ? version : null, check(after) {
-        for (const [child, target] of after.parents) {
-          if (model.parents.get(child) === target) continue;
-          for (let affected = target; affected; affected = after.parents.get(affected)) {
-            if (decisionOf(model, affected) && (affected === target || !decisionOf(after, affected))) {
-              throw new Error(`cannot link ${child} to ${target}: accepted task ${affected} is protected; use a dependency or separate follow-up`);
+      if (changed) {
+        // A save that changes only the four role fields records a role-change receipt instead of a draft one, joining
+        // the two versions so the earlier grill, rechecks, READY approval and claim keep counting and the saver does
+        // not become a drafter of the new version. Only the coordinator, the PO, the owner in force before the edit or
+        // named by it, or a delegate they recorded may record one; any other saver keeps today's draft receipt. The
+        // receipt pins the owner in force at the from version, so a later change of the project default leaves it be.
+        const newValues = normativeValues(parsed);
+        const before = current && normativeValues(current);
+        const diff = before ? Object.keys(before).filter((k) => canonical(before[k]) !== canonical(newValues[k])) : [];
+        const rolesOnly = diff.length > 0 && diff.every((k) => ROLE_FIELDS.includes(k));
+        const groomed = !!current && countedReceipts(model, id).valid.some((r) => r.type === 'draft' || r.type === 'migrated');
+        const named = current && { ...current, meta: { ...current.meta, owner: parsed.meta.owner ?? '' } };
+        const bridges = rolesOnly && groomed && (coordinatorFor(model, current, actor.id) || roleFor(model, current, 'po', actor.id)
+          || roleFor(model, current, 'owner', actor.id) || roleFor(model, named, 'owner', actor.id));
+        if (bridges) {
+          const d = model.derived(id);
+          // A role change while closed or paused would be recorded but never count (a role-change is administrative,
+          // like a handover, but these two states ignore it), so ask for the reopen or resume first, as hb task paths does.
+          if (d.stage === CLOSED) throw refuse(`${id} is closed; reopen it with hb task reopen ${id} --channel "<words>" --as <the PO> before its roles change`);
+          if (d.condition === 'PAUSED') throw refuse(`${id} is paused; resume it before its roles change`);
+          const snap = versionSnapshot(model, current.version);
+          if (snap.present && !snap.values) throw refuse(`${id} version ${current.version.slice(0, 12)} has a version snapshot that does not verify; its history cannot be bridged, so its roles cannot be changed this way`);
+          const receipt = newReceipt('role-change', id, { from: current.version, to: version, roles: Object.fromEntries(ROLE_FIELDS.map((k) => [k, newValues[k]])), ownerInForce: ownerOf(model, current), ownerAfter: ownerOf(model, parsed), attestation: 'roles-only' },
+            actor, roleFor(model, current, 'po', actor.id) ? 'po' : coordinatorFor(model, current, actor.id) ? 'coordinator' : 'owner');
+          const withBridge = [...changes, ...(snap.present ? [] : [snapshotFile(current)]), receipt];
+          return { message: `Save ${id}${words}`, changes: withBridge, result: version, check(afterModel) {
+            parentGuard(model, afterModel);
+            const now = afterModel.derived(id).stage;
+            // A role change must keep the stage: a lower one would undo an owner acceptance, and a higher one means a
+            // versionless decision judged by the moved role (a scope change or release) stopped counting, reviving the
+            // evidence it had invalidated. The ordinary commands reconcile either state first.
+            if (STAGE[now] !== STAGE[d.stage]) {
+              const reasons = afterModel.derived(id).gates.filter((g) => !g.ok).map((g) => `${g.into}: ${g.reasons.join('; ')}`).join('; ');
+              throw refuse(`changing the roles of ${id} would move it from ${d.stage} to ${now}; ${reasons}; nothing was written`);
             }
-          }
+          } };
         }
-      } };
+        changes.push(newReceipt('draft', id, { taskVersion: version }, actor, 'drafter'));
+      }
+      return { message: `Save ${id}${words}`, changes, result: changed ? version : null, check(after) { parentGuard(model, after); } };
     }, saved);
     if (res.viewed.has(id)) out('stderr', `note: ${id}: the ticks and Final Summary record were set from the owner's acceptance in the ledger, not as saved\n`);
     print(opts, { id, version: res.result ?? null, ledger: res.commit, unchanged: !!res.unchanged }, res.unchanged ? `${id} unchanged` : `saved ${id}`);
@@ -1899,7 +1945,7 @@ const commands = {
       if (refused) throw new Error(`${refused}; record --example takes one of ${RECORD_EXAMPLE_TYPES}`);
       return print(opts, RECORD_EXAMPLES[opts.example]);
     }
-    if (OWN_COMMANDS.includes(type)) throw new Error(`${type} has its own command${{ resume: `: hb task resume ${id} --channel "<your words>" --as <you>`, landing: ': hb task landed <id>... --on <branch> --commit <sha> --channel "<your words>" --as <coordinator>' }[type] ?? ''}`);
+    if (OWN_COMMANDS.includes(type)) throw new Error(`${type} has its own command${{ resume: `: hb task resume ${id} --channel "<your words>" --as <you>`, landing: ': hb task landed <id>... --on <branch> --commit <sha> --channel "<your words>" --as <coordinator>', 'role-change': `: edit the role fields in the task file and run hb task save ${id} --as <the coordinator, PO, owner or a delegate they recorded>` }[type] ?? ''}`);
     const actor = makeActor(opts, call.env);
     const fields = JSON.parse(fs.readFileSync(opts.file, 'utf8'));
     const res = write(opts, actor, (model) => {
@@ -2220,8 +2266,8 @@ const commands = {
     const inspect = (model) => {
       const t = task(model, id);
       const valid = countedReceipts(model, id).valid;
-      // The selection belongs to a task version; a verified path-only change keeps it, while an exact-diff attestation
-      // stays bound to the version it assessed and must be recorded again for the version the path change created.
+      // The selection belongs to a task version; a verified path-only or role-only change keeps it, while an exact-diff
+      // attestation stays bound to the version it assessed and must be recorded again for the version the change created.
       const selection = valid.filter((r) => r.type === 'fast-lane' && versionContinues(model, id, r.taskVersion)).at(-1);
       if (!selection || selection.attestation !== 'observable') throw refuse('no authorized fast lane selection for this task version');
       const d = model.derived(id);

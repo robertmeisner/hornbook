@@ -186,6 +186,69 @@ export function spendGapLine(steps, limits) {
   return `spend: no dollar cap inside step ${[...names].join(', ')}; hb reads a step's spend only when it ends, so one such step can take a run past its limits of ${usd(limits.runUsd)} and ${tokens(limits.runTokens)} tokens by its whole cost (USD limits count provider-reported cost; Codex reports tokens only; Pi reports cost from its price list, or $0 without prices); worst case: no ceiling`;
 }
 
+// DH-1051: the cap each Claude step gets follows what that step has cost in this project's newest passed runs, and stays
+// at the configured stepUsd until at least STEP_CAP_SAMPLES runs measured it. A sample is one node's provider-reported
+// USD in a readable run record whose binding for that node names the same provider, model and effort; at most
+// STEP_CAP_RUNS runs are read, the newest first, and a run counts once (its newest journal line).
+export const STEP_CAP_SAMPLES = 5;
+export const STEP_CAP_RUNS = 20;
+
+// The measured sample one run record gives for each of its AI nodes: the provider-reported USD with the binding the
+// record names for it. Only a positive USD of a node whose binding the record names counts.
+export function recordSamples(record) {
+  const samples = {};
+  for (const [node, spend] of Object.entries(record?.spend?.nodes ?? {})) {
+    const usd = Number(spend?.usd);
+    if (!(usd > 0)) continue;
+    const binding = record.bindings?.[node];
+    const step = record.steps?.[node];
+    const provider = binding?.provider ?? step?.provider ?? null;
+    const model = binding?.requestedModel ?? step?.model ?? null;
+    if (!provider || !model) continue;
+    samples[node] = { provider, model, effort: binding?.effort ?? null, usd };
+  }
+  return samples;
+}
+
+// The same provider, model and effort: an effort the record does not name is not compared, because a record without a
+// model mapping names only the run's own.
+const sameBinding = (sample, step) => sample.provider === step.provider && sample.model === step.model
+  && (!sample.effort || !step.effort || sample.effort === step.effort);
+
+// Rounded up to the cent without the float noise of a product such as 2.1 x 100.
+const ceilCent = (x) => Math.ceil(Number((x * 100).toFixed(6))) / 100;
+
+// The cap the measured samples give a step: min(stepUsd, max(2 x p90, the largest sample)) rounded up to the cent, with
+// p90 the nearest-rank 90th percentile (the ascending sample at 1-based position ceil(0.9 x n)); so a step whose largest
+// measured cost is above twice p90 keeps that largest cost as its cap and is never cut below a cost it has paid.
+// `samples[node]` are that node's measured samples, newest first.
+export function measuredCap(samples, stepUsd) {
+  const sorted = samples.map((s) => s.usd).sort((a, b) => a - b);
+  return Math.min(stepUsd, ceilCent(Math.max(2 * sorted[Math.ceil(0.9 * sorted.length) - 1], sorted.at(-1))));
+}
+
+// Each capped Claude step's cap and the sample count it used, as a release records them: { node: { usd, samples } }.
+// `steps` are the rendered workflow's capped Claude steps ({ node, provider, model, effort, capUsd }) and
+// `samples[node]` the measured samples of that node; the configured cap (stepUsd, or a lower cap the workflow sets) is
+// the ceiling, and a lower cap the workflow itself sets is never raised.
+export function stepCaps(steps, samples = {}, stepUsd) {
+  const caps = {};
+  for (const step of steps) {
+    const configured = Math.min(step.capUsd ?? stepUsd, stepUsd);
+    const measured = (samples[step.node] ?? []).filter((s) => s.usd > 0 && sameBinding(s, step)).slice(0, STEP_CAP_RUNS);
+    caps[step.node] = measured.length < STEP_CAP_SAMPLES ? { usd: configured, samples: 0 } : { usd: Math.min(configured, measuredCap(measured, stepUsd)), samples: measured.length };
+  }
+  return caps;
+}
+
+// The one `caps:` line before and after a run (DH-1051): each capped Claude step with its cap and where the cap came
+// from, or null when the release's limits record has none, as a release built before derived caps has none.
+export function capsLine(workflow, stepCaps) {
+  const caps = stepCaps?.[workflow];
+  if (!caps || !Object.keys(caps).length) return null;
+  return `caps: ${Object.entries(caps).map(([node, c]) => `${node} ${usd(c.usd)} (${c.samples ? `from ${c.samples} measured runs` : 'configured'})`).join(', ')}`;
+}
+
 // DH-741: what the next build run does with a task branch that already holds commits, as the implement step and the
 // workflow order really run: implement first (it continues from the commits and adds only what the criteria still lack),
 // then the checks and the independent review on those commits.

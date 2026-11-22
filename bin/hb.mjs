@@ -24,7 +24,7 @@ import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine
 import { refuseShared } from '../src/source-release.mjs';
 import { platformLine } from '../src/tools.mjs';
 import { addComponent, initProject, newProjectLimitsLine, setComponent } from '../src/edit.mjs';
-import { stopNext, stopNotice } from '../src/limits.mjs';
+import { capsLine, stopNext, stopNotice } from '../src/limits.mjs';
 import { cleanPlan, cleanRemove, formatClean, retireRun } from '../src/clean.mjs';
 import { CODEX_QUESTION, agentAuth, doctor, hbOrigin, nextSteps, originLine, printDoctor, printNextSteps } from '../src/doctor.mjs';
 import { diffReleases, printDiff } from '../src/diff.mjs';
@@ -975,6 +975,9 @@ const commands = {
       show(summary);
       taskRecordFailure(r);
       if (stopNotice(r)) console.error(stopNotice(r));
+      // The step caps the run's release was built with (DH-1051); a release built before derived caps prints no line.
+      const caps = capsLine(r.workflow, r.limits?.stepCaps);
+      if (caps) console.error(caps);
       if (r.readOnly) return console.error(STORED_VERDICT(r.run));
       if (r.verdict !== 'running' && r.tokens) {
         console.error(stepTable(r.tokens));
@@ -1017,6 +1020,9 @@ const commands = {
     };
     // The step table and the cost-record outcome go to stderr after the summary; neither changes the exit code.
     const costs = () => {
+      // The step caps the run's release was built with (DH-1051); a release built before derived caps prints no line.
+      const caps = capsLine(r.workflow, r.limits?.stepCaps);
+      if (caps) console.error(caps);
       console.error(stepTable(r.tokens));
       if (r.retrospective?.line) console.error(r.retrospective.line);
       const c = recoveryCosts ?? updateCostRecord(project);

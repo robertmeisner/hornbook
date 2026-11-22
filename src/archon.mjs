@@ -1268,7 +1268,7 @@ function cardEffort(shown) {
   const raw = shown?.meta?.effort;
   const level = raw === undefined || raw === null ? '' : String(raw).trim();
   if (!level) return null;
-  if (!EFFORTS.includes(level)) throw refused(`${shown.id} names effort ${JSON.stringify(raw)} on its card; use one of ${EFFORTS.join(', ')}. Correct it and save: hb task save ${shown.id} --as <actor>`, 'effort-invalid');
+  if (!EFFORTS.includes(level)) throw new Error(`${shown.id} names effort ${JSON.stringify(raw)} on its card; use one of ${EFFORTS.join(', ')}. Correct it and save: hb task save ${shown.id} --as <actor>`);
   return level;
 }
 

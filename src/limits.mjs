@@ -221,7 +221,7 @@ const ceilCent = (x) => Math.ceil(Number((x * 100).toFixed(6))) / 100;
 // The cap the measured samples give a step: min(stepUsd, max(2 x p90, the largest sample)) rounded up to the cent, with
 // p90 the nearest-rank 90th percentile (the ascending sample at 1-based position ceil(0.9 x n)); so a step whose largest
 // measured cost is above twice p90 keeps that largest cost as its cap and is never cut below a cost it has paid.
-// `samples[node]` are that node's measured samples, newest first.
+// `samples` are the step's measured samples.
 export function measuredCap(samples, stepUsd) {
   const sorted = samples.map((s) => s.usd).sort((a, b) => a - b);
   return Math.min(stepUsd, ceilCent(Math.max(2 * sorted[Math.ceil(0.9 * sorted.length) - 1], sorted.at(-1))));

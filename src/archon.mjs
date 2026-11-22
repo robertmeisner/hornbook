@@ -2973,7 +2973,7 @@ export function releasedGroomWorkflow(project, releaseId) {
 
 // The tool-call budgets a groom run's own release declares, by the unrolled node id the run recorded (DH-1053). The
 // release copy is unrolled, so each round's node carries the budget of its prompt; empty when the copy has none.
-export function groomToolBudgets(project, releaseId) {
+function groomToolBudgets(project, releaseId) {
   const file = path.join(releasePath(project, releaseId), 'archon/harness/harness-groom/harness-groom.yaml');
   if (!exists(file)) return {};
   const budgets = {};

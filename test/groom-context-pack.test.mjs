@@ -64,14 +64,42 @@ test('AC 4: the pack is always written, and each list it cannot fill says so', (
     // A helper kept under test/ is not a test file, so it names no naming convention.
     fs.mkdirSync(path.join(repo, 'test'));
     fs.writeFileSync(path.join(repo, 'test/helpers.mjs'), 'export const helper = 1;\n');
+    // A hidden env file is never read, even where git cannot tell it is ignored.
+    fs.writeFileSync(path.join(repo, '.env'), 'QUANTUM_ZEPPELIN_SECRET=secretvalue\n');
     task(art, { meta: { id: 'DH-2', title: 'Quantum zeppelin', paths: [] }, sections: { description: 'Quantum zeppelin orbits.', scope: '' } });
     const res = run(repo, art);
     assert.equal(res.status, 0, res.stderr);
     const pack = fs.readFileSync(path.join(art, 'context-pack.md'), 'utf8');
     assert.match(pack, /^No repository file matches the task's distinctive words\.$/m);
-    assert.match(pack, /^No test file was found, so the repository's test-file naming convention is unknown\.$/m);
+    assert.doesNotMatch(pack, /secretvalue/, 'a hidden env file never reaches the pack');
+    assert.match(pack, /^The repository's test-file naming convention is unknown: no test file named in a common pattern was found\.$/m);
     assert.doesNotMatch(pack, /Test files are named `helpers\.mjs`/);
     assert.match(pack, /^The project's manifest names no check command\.$/m);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('AC 4: a gitignored env file and a key file never reach the pack', () => {
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'context-pack-secrets-'));
+  try {
+    const repo = path.join(root, 'repo'), art = path.join(root, 'art');
+    fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
+    fs.mkdirSync(art);
+    fs.writeFileSync(path.join(repo, '.env'), 'STRIPE_SECRET_KEY=sk_live_secretvalue\nDATABASE_URL=postgres://user:pw@db/payments\n');
+    fs.writeFileSync(path.join(repo, '.gitignore'), '.env\n');
+    fs.writeFileSync(path.join(repo, 'id_rsa'), 'stripe payments private key\n');
+    fs.writeFileSync(path.join(repo, 'src/payments.mjs'), '// The payments webhook verifies the stripe signature.\nexport const verify = () => true;\n');
+    const git = (...args) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: repo, encoding: 'utf8', windowsHide: true });
+    assert.equal(git('init', '-q', '-b', 'main').status, 0, 'a checkout git can list');
+    // The key file is added on purpose: the name filter, not only git's ignore rule, must keep it out.
+    assert.equal(git('add', '.gitignore', 'id_rsa', 'src/payments.mjs').status, 0);
+    task(art, { meta: { id: 'DH-3', title: 'Stripe payments webhook', paths: [] }, sections: { description: 'Verify the stripe payments signature.', scope: '' } });
+    const res = run(repo, art);
+    assert.equal(res.status, 0, res.stderr);
+    const pack = fs.readFileSync(path.join(art, 'context-pack.md'), 'utf8');
+    assert.doesNotMatch(pack, /sk_live_secretvalue|user:pw/, 'a secret value never reaches the pack');
+    assert.doesNotMatch(pack, /`\.env`|`id_rsa`/, 'an ignored env file or a key file is never listed');
+    assert.match(pack, /^- `src\/payments\.mjs`$/m, 'a tracked file still matches');
+    assert.doesNotMatch(res.stdout, /sk_live_secretvalue/, 'the summary line names no secret');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 

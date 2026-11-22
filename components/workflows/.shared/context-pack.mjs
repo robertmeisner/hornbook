@@ -2,6 +2,7 @@
 // The groom's scripted context pack (DH-1053): a deterministic, model-free summary of the repository files a task names,
 // the test-file naming convention and the project's check command, so the drafter starts from it instead of exploring
 // freely. It always writes the pack, and a list it cannot fill says so in its own words.
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -36,16 +37,29 @@ function taskWords(task) {
 
 const taskPaths = (task) => (Array.isArray(task?.meta?.paths) ? task.meta.paths : []).filter((p) => typeof p === 'string' && p.trim()).map((p) => p.trim().toLowerCase());
 
+// A file the pack may read: never hidden, a key, a binary or a generated harness path.
+const KEY_FILE = /^(?:id_(?:rsa|dsa|ecdsa|ed25519)|.*\.(?:pem|key|p12|pfx|jks|keystore))$/i;
+const readable = (rel) => {
+  const parts = rel.split('/');
+  const base = parts.at(-1);
+  return !parts.some((p) => p.startsWith('.') || SKIP_DIRS.has(p)) && !SKIP_FILE.test(base) && !KEY_FILE.test(base);
+};
+
+// The files the project tracks or has added, but not those git ignores: a local env file or key is never read into the pack.
+function tracked(root) {
+  const res = spawnSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8', windowsHide: true });
+  return res.status === 0 && typeof res.stdout === 'string' ? res.stdout.split('\0').filter(Boolean) : null;
+}
+
 function walk(root) {
   const out = [];
   const visit = (rel) => {
     let entries;
     try { entries = fs.readdirSync(path.join(root, rel), { withFileTypes: true }); } catch { return; }
     for (const entry of entries) {
-      if (SKIP_DIRS.has(entry.name)) continue;
       const child = rel ? `${rel}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) { if (!entry.name.startsWith('.')) visit(child); }
-      else if (entry.isFile() && !SKIP_FILE.test(entry.name)) out.push(child);
+      if (entry.isDirectory()) { if (!entry.name.startsWith('.') && !SKIP_DIRS.has(entry.name)) visit(child); }
+      else if (entry.isFile() && readable(child)) out.push(child);
     }
   };
   visit('');
@@ -106,7 +120,7 @@ function convention(files) {
     entry.dirs.set(dir, (entry.dirs.get(dir) ?? 0) + 1);
     patterns.set(pattern, entry);
   }
-  if (!patterns.size) return { line: "No test file was found, so the repository's test-file naming convention is unknown.", pattern: null };
+  if (!patterns.size) return { line: "The repository's test-file naming convention is unknown: no test file named in a common pattern was found.", pattern: null };
   const best = [...patterns.values()].sort((a, b) => b.count - a.count || a.pattern.localeCompare(b.pattern))[0];
   const [dir] = [...best.dirs].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
   const where = dir === '.' ? 'at the repository root' : `under \`${dir}/\``;
@@ -141,7 +155,7 @@ try { task = JSON.parse(fs.readFileSync(path.join(artifacts, 'task.json'), 'utf8
 
 const words = task ? taskWords(task) : [];
 const needles = task ? taskPaths(task) : [];
-const files = walk(root);
+const files = (tracked(root) ?? walk(root)).filter(readable).sort();
 const { frequency, rows } = scan(root, files, words, needles);
 // A word most files hold is not distinctive; one no file holds matches nothing.
 const common = Math.max(20, Math.ceil(files.length / 20));

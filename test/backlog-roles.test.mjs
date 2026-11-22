@@ -5,11 +5,9 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { canonical, normativeValues, parseTask, renderTask, sha256, taskVersion } from '../components/backlog/lib/format.mjs';
-import { buildModel, deriveTask } from '../components/backlog/lib/state.mjs';
-import { fixtures, gate, git, importCommits, ledgerTip, makeProject, run, task, taskPath } from './backlog-helpers.mjs';
-
-const ROLE_FIELDS = ['po', 'owner', 'coordinator', 'implementer'];
+import { canonical, normativeValues, parseTask, renderTask, setField, sha256, taskVersion } from '../components/backlog/lib/format.mjs';
+import { buildModel, deriveTask, ROLE_FIELDS } from '../components/backlog/lib/state.mjs';
+import { fixtures, gate, git, importCommits, ledgerTip, makeProject, makeReady, refine, run, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const history = (project, id) => task(project, ['history', '--task', id, '--json']).history;
 const roleChanges = (project, id) => history(project, id).filter((r) => r.type === 'role-change');
@@ -177,6 +175,77 @@ describe('backlog role changes', () => {
     assert.match(stderr, /has a version snapshot that does not verify; its history cannot be bridged/);
     assert.equal(ledgerTip(remote), tip);
     assert.equal(roleChanges(project, 'DH-1').length, 0);
+  });
+
+  test('a READY task keeps a task recheck recorded on the from version', () => {
+    const { project } = fixtures.ready();
+    task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(tmp(), 'recheck.json', { subject: 'task', findings: [] })], { as: 'claude:reviewer2' });
+    assert.equal(status(project, 'DH-1').stage, 'READY');
+    setRole(project, 'DH-1', 'po', 'human:alice', 'claude:coord');
+    const after = status(project, 'DH-1');
+    assert.equal(after.stage, 'READY');
+    assert.equal(gate(project, 'DH-1', 'READY').ok, true);
+    assert.equal(roleChanges(project, 'DH-1').length, 1);
+  });
+
+  test('a role-only save that renames the task file removes the old one', () => {
+    const { project } = fixtures.ready();
+    const old = taskPath(project, 'DH-1');
+    const renamed = path.join(path.dirname(old), 'DH-1 - Renamed file.md');
+    fs.renameSync(old, renamed);
+    fs.writeFileSync(renamed, fs.readFileSync(renamed, 'utf8').replace(/^po:.*$/m, 'po: human:alice'));
+    task(project, ['save', 'DH-1'], { as: 'claude:coord' });
+    const files = git(project, 'ls-tree', '-r', '--name-only', 'origin/hb/backlog', '--', 'tasks/').split('\n').filter((f) => /dh-1 - /i.test(f));
+    assert.deepEqual(files, ['tasks/DH-1 - Renamed file.md']);
+    assert.equal(status(project, 'DH-1').stage, 'READY');
+    assert.equal(roleChanges(project, 'DH-1').length, 1);
+  });
+
+  test('a role-only save cannot link a child to an accepted task', () => {
+    const { project } = fixtures.at('DONE');
+    task(project, ['new', 'Second task'], { as: 'claude:coord' });
+    refine(project, 'DH-2', 'claude:coord');
+    const file = taskPath(project, 'DH-2');
+    fs.writeFileSync(file, setField(fs.readFileSync(file, 'utf8'), 'parent_task_id', 'DH-1').replace(/^po:.*$/m, 'po: human:alice'));
+    const stderr = refused(project, ['save', 'DH-2'], { as: 'claude:coord' });
+    assert.match(stderr, /cannot link DH-2 to DH-1: accepted task DH-1 is protected; use a dependency or separate follow-up/);
+  });
+
+  test('the owner in force from the project default may move the owner', () => {
+    const { project } = makeProject();
+    task(project, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+    task(project, ['role-default', 'owner=human:ann'], { as: 'human:ann' });
+    task(project, ['new', 'Task 1'], { as: 'claude:coord' });
+    refine(project, 'DH-1', 'claude:coord', { owner: '' });
+    makeReady(project, 'DH-1');
+    assert.equal(task(project, ['show', 'DH-1', '--json']).owner, 'human:ann');
+    const file = taskPath(project, 'DH-1');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^owner:.*$/m, 'owner: human:alice'));
+    task(project, ['save', 'DH-1'], { as: 'human:ann' });
+    assert.equal(status(project, 'DH-1').stage, 'READY');
+    assert.equal(roleChanges(project, 'DH-1').length, 1);
+  });
+
+  test('a role-only save on a closed or paused task is refused before anything is written', () => {
+    const closed = fixtures.ready();
+    task(closed.project, ['close', 'DH-1', '--kind', 'obsolete', '--reason', 'no longer needed'], { as: 'human:robert' });
+    assert.equal(status(closed.project, 'DH-1').stage, 'CLOSED');
+    let file = taskPath(closed.project, 'DH-1');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^po:.*$/m, 'po: human:alice'));
+    assert.match(refused(closed.project, ['save', 'DH-1'], { as: 'claude:coord' }), /is closed; reopen it with hb task reopen DH-1 .* before its roles change/);
+
+    const paused = fixtures.ready();
+    task(paused.project, ['pause', 'DH-1', '--reason', 'waiting for input'], { as: 'claude:coord' });
+    assert.equal(status(paused.project, 'DH-1').condition, 'PAUSED');
+    file = taskPath(paused.project, 'DH-1');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^po:.*$/m, 'po: human:alice'));
+    assert.match(refused(paused.project, ['save', 'DH-1'], { as: 'claude:coord' }), /is paused; resume it before its roles change/);
+  });
+
+  test('hb task record refuses to write a role-change receipt by hand', () => {
+    const { project } = fixtures.ready();
+    const stderr = refused(project, ['record', 'DH-1', 'role-change', '--file', writeJsonFile(tmp(), 'role.json', {})], { as: 'claude:coord' });
+    assert.match(stderr, /role-change has its own command: edit the role fields in the task file and run hb task save/);
   });
 
   test('a role-only save records a missing from-version snapshot so the change verifies', () => {

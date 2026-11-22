@@ -27,6 +27,12 @@ function nodeBlock(text, id) {
 const task = (dir, body) => fs.writeFileSync(path.join(dir, 'task.json'), JSON.stringify(body));
 const run = (repo, art) => spawnSync(process.execPath, [SCRIPT, art], { cwd: repo, encoding: 'utf8', windowsHide: true });
 
+// A symbolic link needs a privilege on Windows; the pack never reads one either way.
+const canLink = (() => {
+  const probe = path.join(TEST_TMP, `link-probe-${process.pid}`);
+  try { fs.symlinkSync('x', probe); fs.rmSync(probe); return true; } catch { return false; }
+})();
+
 test('AC 4: the pack lists the matching files with their lines, the test naming convention and the check command', () => {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'context-pack-'));
   try {
@@ -100,6 +106,27 @@ test('AC 4: a gitignored env file and a key file never reach the pack', () => {
     assert.doesNotMatch(pack, /`\.env`|`id_rsa`/, 'an ignored env file or a key file is never listed');
     assert.match(pack, /^- `src\/payments\.mjs`$/m, 'a tracked file still matches');
     assert.doesNotMatch(res.stdout, /sk_live_secretvalue/, 'the summary line names no secret');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('AC 4: a tracked symbolic link is never read, so its target cannot reach the pack', { skip: !canLink && 'symlinks need a privilege here' }, () => {
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'context-pack-link-'));
+  try {
+    const repo = path.join(root, 'repo'), art = path.join(root, 'art');
+    fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
+    fs.mkdirSync(art);
+    fs.writeFileSync(path.join(repo, 'src/payments.mjs'), '// The payments webhook verifies the stripe signature.\n');
+    fs.writeFileSync(path.join(root, 'outside.txt'), 'stripe payments secretvalue\n');
+    fs.symlinkSync(path.join(root, 'outside.txt'), path.join(repo, 'notes.txt'));
+    const git = (...args) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: repo, encoding: 'utf8', windowsHide: true });
+    assert.equal(git('init', '-q', '-b', 'main').status, 0, 'a checkout git can list');
+    assert.equal(git('add', 'src/payments.mjs', 'notes.txt').status, 0);
+    task(art, { meta: { id: 'DH-4', title: 'Stripe payments webhook', paths: [] }, sections: { description: 'Verify the stripe payments signature.', scope: '' } });
+    const res = run(repo, art);
+    assert.equal(res.status, 0, res.stderr);
+    const pack = fs.readFileSync(path.join(art, 'context-pack.md'), 'utf8');
+    assert.match(pack, /^- `src\/payments\.mjs`$/m, 'a tracked regular file still matches');
+    assert.doesNotMatch(pack, /notes\.txt|secretvalue/, 'a tracked link and its target never reach the pack');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 

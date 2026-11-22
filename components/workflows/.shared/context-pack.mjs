@@ -45,9 +45,12 @@ const readable = (rel) => {
   return !parts.some((p) => p.startsWith('.') || SKIP_DIRS.has(p)) && !SKIP_FILE.test(base) && !KEY_FILE.test(base);
 };
 
-// The files the project tracks or has added, but not those git ignores: a local env file or key is never read into the pack.
+// A regular file only: a tracked symbolic link could copy its target, even one outside the checkout, into the pack.
+const regular = (root, rel) => { try { return fs.lstatSync(path.join(root, rel)).isFile(); } catch { return false; } };
+
+// The files the project tracks, plus the untracked files git lists, but not those git ignores: a local env file or key is never read into the pack.
 function tracked(root) {
-  const res = spawnSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8', windowsHide: true });
+  const res = spawnSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 5000 });
   return res.status === 0 && typeof res.stdout === 'string' ? res.stdout.split('\0').filter(Boolean) : null;
 }
 
@@ -155,7 +158,7 @@ try { task = JSON.parse(fs.readFileSync(path.join(artifacts, 'task.json'), 'utf8
 
 const words = task ? taskWords(task) : [];
 const needles = task ? taskPaths(task) : [];
-const files = (tracked(root) ?? walk(root)).filter(readable).sort();
+const files = (tracked(root) ?? walk(root)).filter((rel) => readable(rel) && regular(root, rel)).sort();
 const { frequency, rows } = scan(root, files, words, needles);
 // A word most files hold is not distinctive; one no file holds matches nothing.
 const common = Math.max(20, Math.ceil(files.length / 20));

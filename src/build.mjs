@@ -861,6 +861,13 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   // `no-checks`; the declaration travels in its own record, which names the manifest file and line that carried it.
   const checksNone = manifest.checks === 'none' ? manifest.checksNone ?? null : null;
   const checksMap = manifest.checks === 'none' ? {} : manifest.checkTiers?.full ?? manifest.checks ?? {};
+  // A declared release writes its empty check map and its declaration with or without a workflows component, beside the
+  // limits file: every refusal and hb doctor read the declaration from the active release, and a declared project may
+  // carry only a policy and a backlog.
+  if (checksNone) {
+    writeJson(path.join(tmp, 'archon/harness/.shared/checks.json'), checksMap);
+    writeJson(path.join(tmp, 'archon/harness/.shared/checks-declaration.json'), { checks: 'none', ...checksNone });
+  }
   // The settings file hashes the retrospective setting and the Jev switch, Jev off included, so release.json cannot change either
   // unseen. The legacy layout (recoverRelease's third try) writes it only when the manifest sets an improvement, as before.
   if (!legacy || manifest.improvement !== undefined) writeJson(path.join(tmp, SETTINGS_FILE), { improvement: manifest.improvement ?? null, jev });
@@ -898,7 +905,6 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
       console.error(`hb: the policy has no ${names} rule below its "${FURTHER_RULES_HEADING}" line, so the implement and fix prompts of harness-task carry the session core alone and not ${node.missing.length > 1 ? 'those rules' : 'that rule'}. Update the base pin to a release whose policy has ${node.missing.length > 1 ? 'them' : 'it'}.`);
     }
     writeJson(path.join(tmp, 'archon/harness/.shared/checks.json'), checksMap);
-    if (checksNone) writeJson(path.join(tmp, 'archon/harness/.shared/checks-declaration.json'), { checks: 'none', ...checksNone });
     if (manifest.checkSetup !== undefined) writeJson(path.join(tmp, 'archon/harness/.shared/check-setup.json'), manifest.checkSetup);
     if (manifest.checkTiers) writeJson(path.join(tmp, 'archon/harness/.shared/check-tiers.json'), manifest.checkTiers);
     writeJson(path.join(tmp, 'archon/harness/.shared/test-budget.json'), manifest.testBudget ?? {});

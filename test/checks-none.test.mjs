@@ -97,7 +97,7 @@ test('the manifest accepts only the exact string none, merges it through extends
 });
 
 // A git project with an origin, as hb apply needs.
-function applyProjectFixture() {
+function applyProjectFixture(harness = manifest({ checks: 'none' })) {
   const dir = tmp('hb-none-apply');
   const remote = path.join(dir, '..', `${path.basename(dir)}-remote.git`);
   gitQuiet(path.dirname(dir), 'init', '-q', '--bare', remote);
@@ -105,7 +105,7 @@ function applyProjectFixture() {
   git(dir, 'config', 'user.name', 't');
   git(dir, 'config', 'user.email', 't@t');
   git(dir, 'remote', 'add', 'origin', remote);
-  writeIn(dir, 'hornbook.json', manifest({ checks: 'none' }));
+  writeIn(dir, 'hornbook.json', harness);
   git(dir, 'add', 'hornbook.json');
   git(dir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'initial');
   return dir;
@@ -151,6 +151,29 @@ test('a declared release builds, records the declaration, says so in the guide a
   assert.equal(readJson(path.join(realBuilt.dir, 'release.json')).checks, undefined);
   assert.ok(!fs.existsSync(path.join(realBuilt.dir, 'archon/harness/.shared/checks-declaration.json')));
   assert.equal(checksNotApplicable(real, realBuilt.id), null);
+});
+
+test('a declared release with no workflows component still records the declaration and refuses check evidence', async () => {
+  // A policy-only project ships no gate, but hb doctor and every receipt refusal read the declaration from the active
+  // release, so the build must write it outside the workflows block (DH-1052 N1).
+  const noWorkflows = { ...manifest({ checks: 'none' }), components: { policy: manifest().components.policy } };
+  const dir = applyProjectFixture(noWorkflows);
+  const built = await buildRelease(dir, { outDir: path.join(dir, 'out') });
+  assert.deepEqual(readJson(path.join(built.dir, 'archon/harness/.shared/checks.json')), {});
+  assert.deepEqual(readJson(path.join(built.dir, 'archon/harness/.shared/checks-declaration.json')), { checks: 'none', file: 'hornbook.json', line: 'checks: none' });
+  assert.equal(readJson(path.join(built.dir, 'release.json')).checks, 'none');
+  await applyProject(dir, { installTools: async () => ({}), doctor: () => ({ manual: [] }) });
+  assert.deepEqual(checksNotApplicable(dir, built.id), { state: 'not-applicable', file: 'hornbook.json', line: 'checks: none' });
+  assert.deepEqual(doctor(dir).checks, { file: 'hornbook.json', line: 'checks: none' });
+
+  // The declaration every refusal reads comes from that build, so the fast lane is not offered (AC #4).
+  const p = setup(1);
+  fs.cpSync(built.dir, statePath(p.project, 'releases', built.id), { recursive: true });
+  writeJson(statePath(p.project, 'active.json'), { release: built.id });
+  task(p.project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
+  const refusal = task(p.project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord', fail: true });
+  assert.match(refusal, /checks: none/);
+  assert.match(refusal, /hornbook\.json/);
 });
 
 // A gate repo that is its own project: the release copy declares checks none, while the worktree copies would run a

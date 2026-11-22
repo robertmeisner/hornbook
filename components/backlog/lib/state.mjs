@@ -71,6 +71,8 @@ export function validateReceipt(r) {
     if (!roles || typeof roles !== 'object' || Array.isArray(roles) || Object.keys(roles).sort().join('\0') !== [...ROLE_FIELDS].sort().join('\0')
       || ROLE_FIELDS.some((k) => typeof roles[k] !== 'string')) problems.push(`roles must name ${ROLE_FIELDS.slice(0, -1).join(', ')} and ${ROLE_FIELDS.at(-1)} as text`);
     else if (r.from === r.to) problems.push('from and to must differ');
+    // The owner in force at the from version, pinned when the change was recorded: a later role default cannot move it.
+    if (typeof r.ownerInForce !== 'string') problems.push('ownerInForce must name the owner in force at the from version as text');
   }
   if (r.type === 'fast-lane' && !['observable', 'full'].includes(r.attestation)) problems.push('fast lane requires observability attestation');
   if (r.type === 'interpretation' && (!/^[0-9a-f]{64}$/.test(r.taskVersion ?? '') || !['run', 'question'].every((k) => typeof r[k] === 'string' && r[k].trim()) || !(Number.isInteger(r.criterion) && r.criterion > 0 && typeof r.answer === 'string' && r.answer.trim() && r.done === undefined || r.criterion === undefined && r.answer === undefined && typeof r.done === 'string' && r.done.trim()))) problems.push('invalid interpretation');
@@ -413,7 +415,7 @@ export function effectiveRoles(model, task) {
 // `globals` holds ledger-wide receipts such as delegations with scope "*". `finished(release)` says whether a release
 // ended finished work; such a release only ends the claim and keeps everything recorded before it.
 // `rejection` is the latest authorized rejection no later acceptance has cleared: its receipt, return stage and reason.
-export function validReceipts(list, task, globals = [], { finished = () => false, pumpConfirm = false, ownerAt = () => task?.meta?.owner, handoverSelection = () => false, valuesAt = () => null, defaultOwner = '' } = {}) {
+export function validReceipts(list, task, globals = [], { finished = () => false, pumpConfirm = false, ownerAt = () => task?.meta?.owner, handoverSelection = () => false, valuesAt = () => null } = {}) {
   let valid = [];
   let legacy = null;
   let paused = false;
@@ -424,16 +426,15 @@ export function validReceipts(list, task, globals = [], { finished = () => false
   const delegations = () => [...globals, ...valid].filter((r) => r.type === 'delegation' || r.type === 'appointment' || r.type === 'handover');
   // An owner decision is judged by the owner its receipt names, when it names one (ownerOf). po, coordinator and
   // implementer authority is judged by the version the receipt names, and a role-change's owner and other roles by its
-  // `from` version, so a role moved later does not unseat the holder who decided or made the change. Owner decisions
-  // keep their own rule (the owner the receipt names, else the owner in force); a receipt naming no version, or one the
-  // ledger cannot verify, is judged by the current fields, as before.
+  // `from` version, so a role moved later does not unseat the holder who decided or made the change. A role change pins
+  // the owner in force at that version into its receipt, so a later project default owner cannot unseat it either; the
+  // pin is not read from a receipt or version the ledger cannot verify, which keeps today's fields. Owner decisions keep
+  // their own rule (the owner the receipt names, else the owner in force).
   const holds = (role, r) => {
     let t = role === 'owner' && r.owner ? { ...(task ?? { id: null }), meta: { ...meta, owner: r.owner } } : task ?? { id: null, meta };
     const v = valuesAt(r);
     if (v && (r.type === 'role-change' || role === 'po' || role === 'coordinator' || role === 'implementer')) {
-      // An empty owner at a role change's version means the owner in force was the project default then (ownerOf), not
-      // whatever owner the current file names.
-      const value = role === 'owner' ? (v.owner || defaultOwner || t.meta.owner) : v[role] ?? '';
+      const value = r.type === 'role-change' && role === 'owner' ? r.ownerInForce : v[role] ?? '';
       t = { ...t, meta: { ...t.meta, [role]: value } };
     }
     if (role === 'coordinator' && delegations().some((a) => a.type === 'appointment' && a.delegate === r.actor.id && (a.scope === '*' || a.scope === t.id) && a.order < r.order)) {
@@ -662,7 +663,7 @@ export function countedReceipts(model, id) {
     }
     return cached.get(key);
   };
-  const res = validReceipts(model.receipts.get(id) ?? [], withOwner(model, task), model.receipts.get('*') ?? [], { finished: (r) => classifyRelease(model, id, r), pumpConfirm: pumpConfirmSetting(model).value, ownerAt, handoverSelection: (r) => handoverSelectionHolds(model, r), valuesAt: (r) => roleValuesFor(model, task, r), defaultOwner: model.defaults?.owner ?? '' });
+  const res = validReceipts(model.receipts.get(id) ?? [], withOwner(model, task), model.receipts.get('*') ?? [], { finished: (r) => classifyRelease(model, id, r), pumpConfirm: pumpConfirmSetting(model).value, ownerAt, handoverSelection: (r) => handoverSelectionHolds(model, r), valuesAt: (r) => roleValuesFor(model, task, r) });
   return { ...res, finished: new Set(res.valid.filter((r) => r.finished).map((r) => r.file)) };
 }
 
@@ -1381,7 +1382,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
 
   const passed = gates.filter((g, i) => gates.slice(0, i + 1).every((x) => x.ok));
   // Changing role holders is administrative and does not start refinement of an idea.
-  const worked = list.some((r) => r.type !== 'migrated' && r.type !== 'handover') || (legacy && legacy.legacyStage !== 'IDEA');
+  const worked = list.some((r) => !['migrated', 'handover', 'role-change'].includes(r.type)) || (legacy && legacy.legacyStage !== 'IDEA');
   const stage = passed.length ? passed[passed.length - 1].into : worked || (!legacy && task.meta.status !== 'IDEA') ? 'REFINING' : 'IDEA';
   let fastLane = null;
   if (selected?.attestation === 'observable' && fastLaneSettings(model.hb).enabled) {
@@ -1389,18 +1390,19 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     const attestation = last(of('fast-lane-diff', (r) => r.taskVersion === V && r.selection === selected.file && r.base === batchBaseline && r.head === reviewedHead && r.digest === diff.digest && r.attestation === 'eligible'));
     fastLane = { selected: true, eligible: !!attestation && !diff.reason && reviewedHead === taskHead, reason: diff.reason ?? (!attestation ? 'diff attestation missing or stale' : reviewedHead !== taskHead ? 'revision changed after review' : null), ...(!diff.reason && { digest: diff.digest }) };
   }
-  // A claim's paths follow the counted path changes recorded after it, so every reader of the claim (who, path-ownership,
-  // a later claim's overlap check, the shared-path notes) sees the claim's current path snapshot.
+  // A claim's paths follow the counted path changes recorded after it; a role change moves no paths but still joins the
+  // versions the walk crosses, so a path change after a role-only save is found. Every reader of the claim (who,
+  // path-ownership, a later claim's overlap check, the shared-path notes) therefore sees the claim's current snapshot.
   const claimPaths = (c) => {
     let version = c.taskVersion;
     let paths = c.paths ?? [];
     if (!version) return paths;
     const seen = new Set([version]);
     for (;;) {
-      const edge = [...valid].reverse().find((r) => r.type === 'path-change' && r.order > c.order && r.from === version && !seen.has(r.to) && pathChangeHolds(model, task, r));
+      const edge = [...valid].reverse().find((r) => continuityHolds(model, task, r) && r.order > c.order && r.from === version && !seen.has(r.to));
       if (!edge) return paths;
       version = edge.to;
-      paths = edge.paths;
+      if (edge.type === 'path-change') paths = edge.paths;
       seen.add(version);
     }
   };

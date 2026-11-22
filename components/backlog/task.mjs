@@ -1895,7 +1895,8 @@ const commands = {
         // A save that changes only the four role fields records a role-change receipt instead of a draft one, joining
         // the two versions so the earlier grill, rechecks, READY approval and claim keep counting and the saver does
         // not become a drafter of the new version. Only the coordinator, the PO, the owner in force before the edit or
-        // named by it, or a delegate they recorded may record one; any other saver keeps today's draft receipt.
+        // named by it, or a delegate they recorded may record one; any other saver keeps today's draft receipt. The
+        // receipt pins the owner in force at the from version, so a later change of the project default leaves it be.
         const newValues = normativeValues(parsed);
         const before = current && normativeValues(current);
         const diff = before ? Object.keys(before).filter((k) => canonical(before[k]) !== canonical(newValues[k])) : [];
@@ -1912,7 +1913,7 @@ const commands = {
           if (d.condition === 'PAUSED') throw refuse(`${id} is paused; resume it before its roles change`);
           const snap = versionSnapshot(model, current.version);
           if (snap.present && !snap.values) throw refuse(`${id} version ${current.version.slice(0, 12)} has a version snapshot that does not verify; its history cannot be bridged, so its roles cannot be changed this way`);
-          const receipt = newReceipt('role-change', id, { from: current.version, to: version, roles: Object.fromEntries(ROLE_FIELDS.map((k) => [k, newValues[k]])), attestation: 'roles-only' },
+          const receipt = newReceipt('role-change', id, { from: current.version, to: version, roles: Object.fromEntries(ROLE_FIELDS.map((k) => [k, newValues[k]])), ownerInForce: ownerOf(model, current), attestation: 'roles-only' },
             actor, roleFor(model, current, 'po', actor.id) ? 'po' : coordinatorFor(model, current, actor.id) ? 'coordinator' : 'owner');
           const withBridge = [...changes, ...(snap.present ? [] : [snapshotFile(current)]), receipt];
           return { message: `Save ${id}${words}`, changes: withBridge, result: version, check(afterModel) {

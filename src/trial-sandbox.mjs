@@ -137,7 +137,9 @@ async function rebuildCandidate({ root, source, parentProject, candidate, manife
   }
   const moduleUrl = pathToFileURL(path.join(path.resolve(source), 'src/build.mjs')).href;
   const output = path.join(root, 'scratch-build');
-  const script = `import { buildRelease } from ${JSON.stringify(moduleUrl)}; const result = await buildRelease(process.argv[1], { outDir: process.argv[2], recovery: true }); process.stdout.write(JSON.stringify(result))`;
+  // The candidate's own step caps (DH-1051): the scratch project mirrors no runs, so deriving there would record none and
+  // the rebuilt release would differ from the candidate. A candidate built before derived caps has none and adds no key.
+  const script = `import { buildRelease } from ${JSON.stringify(moduleUrl)}; const result = await buildRelease(process.argv[1], { outDir: process.argv[2], recovery: true, stepCaps: ${JSON.stringify(release.stepCaps ?? null)} }); process.stdout.write(JSON.stringify(result))`;
   let result;
   try {
     result = JSON.parse((await execFileAsync(process.execPath, ['--input-type=module', '-e', script, project, output], { env })).stdout);

@@ -148,6 +148,9 @@ test('AC1: the built release records the measured cap and renders it on the step
   assert.equal(capOf(builtText(dir, out), 'draft'), 'maxBudgetUsd: 3');
   // The step the runs did not measure keeps the configured cap.
   assert.equal(capOf(builtText(dir, out), 'judge'), 'maxBudgetUsd: 10');
+  // Derived caps are release content: a rebuild of the same version after new measured runs refuses.
+  passedRun(dir, 'later', { draft: 9 });
+  await assert.rejects(buildRelease(dir, { outDir: path.join(dir, 'out') }), /already exists with different content; bump the version/);
 });
 
 test('AC2: a measured tail above twice p90 becomes the step cap', async () => {

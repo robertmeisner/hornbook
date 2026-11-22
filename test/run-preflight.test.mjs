@@ -91,7 +91,7 @@ function build({ ownCommit = false, claim = ACTOR, integration = '', roles = tru
   // The active release names the stand-in Archon, so runWorkflow can spawn: its shim records the child environment.
   fs.mkdirSync(path.join(project, '.harness/releases/rel-B'), { recursive: true });
   fs.writeFileSync(path.join(project, '.harness/releases/rel-B/release.json'), JSON.stringify({
-    id: 'rel-B', tools: { archon: { version: 'test', bin: { [platform]: path.basename(process.execPath) } } },
+    id: 'rel-B', archon: { effort: 'max' }, tools: { archon: { version: 'test', bin: { [platform]: path.basename(process.execPath) } } },
   }));
   const other = clone(root, remote, 'other');
   git(other, 'checkout', '-q', BRANCH);
@@ -491,6 +491,8 @@ function captureErrors() {
 const RELEASE_WARNING = 'hb: warning: the task branch tracks release source for rel-A under .harness/releases but not the active release rel-B; its fresh worktree will lack the active harness files. Track it with: git add -f .harness/releases/rel-B';
 // These projects hold no earlier run, so a launch also prints the estimate (DH-815); the fixture release has none.
 const ESTIMATE_LINE = 'estimate: no estimate is available for this release; original evidence is unavailable';
+// Every harness-task task run prints the effort it applies and its source (DH-1032); a card without the field takes the manifest's.
+const EFFORT_LINE = 'effort: max (manifest)';
 const DELIVERY_WARNING = `hb: warning: a --no-worktree run cannot deliver its task branch automatically: delivery needs a host launch proof that only a managed run records. The run still starts; rerun it as a managed run (hb run harness-task --task ${ID} --as ${ACTOR}) to deliver.`;
 
 test('a managed run whose task branch tracks an older release warns before it starts and keeps its launch plan', () => {
@@ -500,7 +502,7 @@ test('a managed run whose task branch tracks an older release warns before it st
   const cap = captureErrors();
   let prep;
   try { prep = prepareRun(project, 'harness-task', '', { task: ID, actor: ACTOR }); } finally { cap.restore(); }
-  assert.deepEqual(cap.errs, [RELEASE_WARNING, ESTIMATE_LINE]);
+  assert.deepEqual(cap.errs, [RELEASE_WARNING, ESTIMATE_LINE, EFFORT_LINE]);
   assert.deepEqual(prep.warnings, [RELEASE_WARNING, ESTIMATE_LINE]);
   // The warning changes neither the launch plan nor the delivery decision.
   assert.equal(prep.where[0], '--branch');
@@ -515,7 +517,7 @@ test('a managed run whose task branch tracks the active release or no release so
     const cap = captureErrors();
     let prep;
     try { prep = prepareRun(fx.project, 'harness-task', '', { task: ID, actor: ACTOR }); } finally { cap.restore(); }
-    assert.deepEqual(cap.errs, [ESTIMATE_LINE]);
+    assert.deepEqual(cap.errs, [ESTIMATE_LINE, EFFORT_LINE]);
     assert.deepEqual(prep.warnings, [ESTIMATE_LINE]);
   }
 });
@@ -533,7 +535,7 @@ test('a --no-worktree task run warns that delivery needs a managed run and still
   const cap = captureErrors();
   try { await assert.rejects(runWorkflow(project, 'harness-task', '', { task: ID, actor: ACTOR, noWorktree: true }), /cannot tell which run this was/); }
   finally { cap.restore(); }
-  assert.deepEqual(cap.errs, [DELIVERY_WARNING, ESTIMATE_LINE]);
+  assert.deepEqual(cap.errs, [DELIVERY_WARNING, ESTIMATE_LINE, EFFORT_LINE]);
   // The child recorded its environment, so Archon was started after the warning.
   const recorded = fs.readFileSync(path.join(STATE, 'env.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   assert.deepEqual(recorded, [{ HB_INTEGRATION_BRANCH: 'main' }]);

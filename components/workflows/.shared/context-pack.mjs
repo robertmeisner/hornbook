@@ -5,6 +5,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { MANIFEST_NAMES, STATE_DIRS } from './names.mjs';
 
 const MAX_FILES = 40;
 const MAX_LINES = 3;
@@ -12,7 +13,7 @@ const MAX_LINE_CHARS = 200;
 const MAX_STORED_LINES = 40;
 const MAX_WORDS = 80;
 const MAX_FILE_BYTES = 200_000;
-const SKIP_DIRS = new Set(['.git', 'node_modules', '.harness', '.archon']);
+const SKIP_DIRS = new Set(['.git', 'node_modules', '.archon', ...STATE_DIRS]);
 const SKIP_FILE = /\.(png|jpe?g|gif|webp|ico|pdf|zip|gz|tgz|7z|rar|exe|dll|so|dylib|bin|woff2?|ttf|eot|mp[34]|avi|mov|lock)$/i;
 const STOP = new Set(`a about above after again against all also an and any are as at be because been before being below
   between both but by can could did do does doing down during each few for from further had has have having he her here
@@ -132,7 +133,7 @@ function convention(files) {
 
 // The check command the project's manifest names; the quick tier's command stands in when the plain one is absent.
 function checkCommand(root) {
-  for (const name of ['hornbook.json', 'harness.json']) {
+  for (const name of MANIFEST_NAMES) {
     let manifest;
     try { manifest = JSON.parse(fs.readFileSync(path.join(root, name), 'utf8')); } catch { continue; }
     const found = [[manifest?.checks?.test, 'checks.test'], [manifest?.checkTiers?.quick?.test, 'checkTiers.quick.test'],

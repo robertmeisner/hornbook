@@ -851,8 +851,8 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   const backlog = exists(path.join(tmp, 'bin')) ? { scriptHash: treeHash(path.join(tmp, 'bin')), rules: ruleSets } : null;
   if (backlog) checkRuleIds(tmp);
 
-  // In every release, before the hashes, so changing any limit changes the release. A release with workflows writes it
-  // below, with the step caps derived from the project's runs; both writes land before the content hash.
+  // The limits file is written before the hashes, so changing any limit changes the release: below, with the step caps
+  // derived from the project's runs when it has workflows, or at the end of that block when it has none.
   // The Jev switch is the configured one, in release.json and in the settings file. The marker, which jev-check reads, is written
   // for every Jev release; the legacy layout (recoverRelease's third try) writes it only with a workflows component, as releases
   // built before this did, so their content hashes the same.

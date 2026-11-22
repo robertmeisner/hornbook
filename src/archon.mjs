@@ -33,6 +33,18 @@ export function activeRelease(project) {
   return readJson(path.join(releasePath(project, release), 'release.json'));
 }
 
+// The release's declaration that no internal check runs, read from the release copy in the project's state folder and
+// never from a run-written artifact. Its own place keeps `checks` null for every consumer, since no check ran.
+export function checksNotApplicable(project, releaseId) {
+  try {
+    const dir = releasePath(project, releaseId);
+    if (readJson(path.join(dir, 'release.json'), null)?.checks !== 'none') return null;
+    const declaration = readJson(path.join(dir, 'archon/harness/.shared/checks-declaration.json'), null);
+    return declaration?.checks === 'none' && typeof declaration.file === 'string' && typeof declaration.line === 'string'
+      ? { state: 'not-applicable', file: declaration.file, line: declaration.line } : null;
+  } catch { return null; }
+}
+
 // The codex lookup takes over a second on Windows, and the daily spend check makes one Archon call per run of the day,
 // so it is done once per process.
 let codexBin;
@@ -644,6 +656,8 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
   const continuation = workflow === 'harness-task' ? latestAttemptOf(project, runId) : null;
   // Every problem is gathered by now: a refused run with none is the settled run its rounds show, whatever Archon reports.
   const repaired = refused && !problems.length;
+  // A run on a release that declares checks: none records the declaration from that release, in its own field.
+  const notApplicable = release && started.problems.length === 0 ? checksNotApplicable(project, started.id) : null;
   const record = {
     run: runId, workflow, status: repaired ? 'completed' : detail.status,
     ...(continuation && { attempt: continuation.attempt, continuation: {
@@ -665,6 +679,7 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
     provenance,
     ...(baselineEvidence && { baselineEvidence: baselineEvidence.digest, baselineSource: { source: baselineEvidence.source, run: baselineEvidence.run }, baselineFailures: baselineEvidence.failures }),
     checks: readJson(path.join(artifacts, 'checks.json'), null),
+    ...(notApplicable && { checksNotApplicable: notApplicable }),
     tokens, costUsd: tokens.run.costUsd, startedAt: detail.started_at, completedAt: detail.completed_at,
     spend: { usd: spend.usd, tokens: spend.tokens, nodes: spend.nodes, unmetered: spend.unmetered }, limits, stopped: stopped || null,
     // What the run's token limit counted: cache reads at their weight. spend.tokens stays the raw count.

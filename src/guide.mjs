@@ -53,7 +53,7 @@ const code = (s) => `\`${s}\``;
 
 // The generated part of the skill: built only from the facts passed in, so a changed release changes the map.
 function renderMap(facts) {
-  const { id, lockFingerprint, builder, components, gates, descriptions, checks } = facts;
+  const { id, lockFingerprint, builder, components, gates, descriptions, checks, checksNone } = facts;
   const out = [
     `- Release: ${code(id)}.`,
     `- Lock fingerprint: ${code(lockFingerprint)}.`,
@@ -78,7 +78,8 @@ function renderMap(facts) {
   }
   out.push('', '### Project checks', '');
   const checkNames = Object.keys(checks);
-  if (!checkNames.length) out.push(`None. Set ${code('checks')} in the project's manifest, or the gates that run them will not pass.`);
+  if (checksNone) out.push(`None. ${code(checksNone.file)} declares ${code(checksNone.line)}, so no internal check runs; the project's checks are judged outside the harness.`);
+  else if (!checkNames.length) out.push(`None. Set ${code('checks')} in the project's manifest, or the gates that run them will not pass.`);
   for (const k of checkNames) out.push(`- ${code(k)}: ${code(checks[k])}`);
   out.push(
     '',

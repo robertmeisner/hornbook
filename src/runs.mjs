@@ -48,6 +48,9 @@ export function calculateReport(content, records, { days = '7', end, now = new D
     // cache writes come from the binding, the only place the run record keeps them.
     const nodes = Array.isArray(record.tokens?.nodes) ? record.tokens.nodes : [];
     const outer = new Set(nodes.map((n) => n?.includedIn).filter((x) => typeof x === 'string'));
+    // Tool calls a run recorded (DH-1053): a step row reads its own count, the (all steps) row the run's total.
+    const usage = Object.fromEntries(Object.entries(objectOf(record.stepUsage)).filter(([, s]) => Number.isInteger(s?.toolCalls) && s.toolCalls >= 0));
+    const runToolCalls = Object.values(usage).reduce((sum, s) => sum + s.toolCalls, 0);
     const counted = new Set();
     for (const n of nodes) {
       if (typeof n?.node !== 'string' || n.use === 'none' || outer.has(n.node)) continue;
@@ -55,8 +58,12 @@ export function calculateReport(content, records, { days = '7', end, now = new D
       const write = record.bindings?.[n.node]?.tokens?.cacheWrite;
       for (const step of [ALL_STEPS, n.node]) {
         const k = JSON.stringify([workflow, step]);
-        const c = cache.get(k) ?? { workflow, step, runs: 0, steps: 0, input: 0, cacheRead: 0, cacheWrite: 0, writeReported: 0, unknown: 0 };
-        if (!counted.has(k)) { counted.add(k); c.runs++; }
+        const c = cache.get(k) ?? { workflow, step, runs: 0, steps: 0, input: 0, cacheRead: 0, cacheWrite: 0, writeReported: 0, unknown: 0, toolCalls: [] };
+        if (!counted.has(k)) {
+          counted.add(k); c.runs++;
+          const value = step === ALL_STEPS ? (Object.keys(usage).length ? runToolCalls : null) : usage[n.node]?.toolCalls ?? null;
+          if (value !== null) c.toolCalls.push(value);
+        }
         if (!reported) c.unknown++;
         else {
           c.steps++; c.input += n.input; c.cacheRead += n.cacheRead;
@@ -77,7 +84,7 @@ export function calculateReport(content, records, { days = '7', end, now = new D
       wallMs: vals(r => Date.parse(r.completedAt) - Date.parse(r.startedAt), true), rounds: vals(r => rounds(workflow, r), true), usd: vals(r => r.costUsd), input: vals(r => r.tokens?.run?.input), cached: vals(r => r.tokens?.run?.cacheRead), nonCached: vals(r => { const t = r.tokens?.run; return Number.isInteger(t?.input) && Number.isInteger(t?.cacheRead) && t.cacheRead >= 0 && t.input >= t.cacheRead ? t.input - t.cacheRead : null; }), output: vals(r => r.tokens?.run?.output) };
   }).sort((a, b) => a.day.localeCompare(b.day) || a.workflow.localeCompare(b.workflow));
   const steps = [...bindings].map(([k, runs]) => { const [day, workflow, step, provider, model, effort] = JSON.parse(k); return { day, workflow, step, provider, model, effort, runs }; }).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
-  const caching = [...cache.values()].map((c) => ({ ...c, share: c.input ? Number((c.cacheRead / c.input).toFixed(4)) : null }))
+  const caching = [...cache.values()].map(({ toolCalls, ...c }) => ({ ...c, share: c.input ? Number((c.cacheRead / c.input).toFixed(4)) : null, toolCalls: metric(toolCalls, true) }))
     .sort((a, b) => a.workflow.localeCompare(b.workflow) || (b.step === ALL_STEPS) - (a.step === ALL_STEPS) || a.step.localeCompare(b.step, 'en', { numeric: true }));
   const releases = [...byRelease.values()].sort((a, b) => (a.release === UNRECORDED) - (b.release === UNRECORDED) || a.release.localeCompare(b.release, 'en', { numeric: true }));
   return { first, last: end, missing: content === null, notReported, unreadableLines, rows, steps, caching, releases };
@@ -143,10 +150,10 @@ export function formatReport(r) {
   for (const x of r.rows) lines.push([x.day, x.workflow, x.runs, x.passed, x.passedFirstTime, ...['wallMs', 'rounds', 'usd', 'input', 'cached', 'nonCached', 'output'].map(k => cell(x[k], x.runs))].join(' | '));
   lines.push('', 'Day | Workflow | Step | Provider | Requested model | Effort | Runs');
   for (const x of r.steps) lines.push([x.day, x.workflow, x.step, x.provider ?? '–', x.model ?? '–', x.effort ?? '–', x.runs].join(' | '));
-  lines.push('', 'Workflow | Step | Runs | Input (all) | Cache read | Cache write | Cached share | Steps without counts');
+  lines.push('', 'Workflow | Step | Runs | Input (all) | Cache read | Cache write | Cached share | Median tool calls | Steps without counts');
   for (const x of r.caching) {
     const write = x.writeReported ? `${x.cacheWrite}${x.writeReported < x.steps ? ` (${x.writeReported} of ${x.steps} steps)` : ''}` : '–';
-    lines.push([x.workflow, x.step, x.runs, x.steps ? x.input : '–', x.steps ? x.cacheRead : '–', write, x.share === null ? '–' : `${(x.share * 100).toFixed(1)}%`, x.unknown].join(' | '));
+    lines.push([x.workflow, x.step, x.runs, x.steps ? x.input : '–', x.steps ? x.cacheRead : '–', write, x.share === null ? '–' : `${(x.share * 100).toFixed(1)}%`, cell(x.toolCalls, x.runs), x.unknown].join(' | '));
   }
   lines.push('', 'Release | Builds | Passed | Passed first time | Paused | Blocked | Not applicable | Harness | Provider | Task | Unclassified');
   for (const x of r.releases.filter((x) => x.builds)) lines.push([x.release, x.builds, x.passed, x.passedFirstTime, x.paused, x.blocked, x.notApplicable, ...['harness', 'provider', 'task', 'unclassified'].map(k => x.causes[k])].join(' | '));

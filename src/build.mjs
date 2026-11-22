@@ -664,8 +664,9 @@ export function workflowDescription(yaml, file) {
 }
 
 // With a workflow-models.yaml, node lines and per-node skill syntax go into the source before hb_rounds expansion,
-// so every round instance inherits its logical node's provider.
-function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd, nodeCore, caps) {
+// so every round instance inherits its logical node's provider. It renders from the source files each time, so a
+// learning render (`write: false`, DH-1051) reads the same sources the final one does and writes nothing.
+function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd, nodeCore, { caps, write = true } = {}) {
   const { provider, workflowSkills = [] } = manifest.archon;
   const gates = {};
   const sessions = {};
@@ -712,7 +713,7 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd,
     gates[name(f)] = checkGateRules(f, text);
     sessions[name(f)] = checkSessionRules(f, text);
     descriptions[name(f)] = workflowDescription(text, f);
-    writeFile(path.join(dir, f), text);
+    if (write) writeFile(path.join(dir, f), text);
   }
   return { gates, models, sessions, sessionFallbacks, descriptions, steps };
 }
@@ -911,12 +912,12 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
     // into the limits file, whose hash the second render's core digest carries. A recovery rebuild reproduces the record
     // its release was built with (or none, for a release built before derived caps), never deriving from later runs.
     if (stepCaps === undefined) {
-      const configured = renderWorkflows(manifest, tmp, renderTokens(), mapping, agents, limits.stepUsd, node.text).steps;
+      const configured = renderWorkflows(manifest, tmp, renderTokens(), mapping, agents, limits.stepUsd, node.text, { write: false }).steps;
       const runs = journalRuns(dir);
       stepCaps = Object.fromEntries(Object.entries(configured).map(([workflow, steps]) => [workflow, capsForSteps(steps, measuredSamples(runs, workflow), limits.stepUsd)]));
     }
     writeJson(path.join(tmp, LIMITS_FILE), stepCaps ? { ...limits, stepCaps } : limits);
-    ({ gates, models, sessions, sessionFallbacks, descriptions } = renderWorkflows(manifest, tmp, renderTokens(), mapping, agents, limits.stepUsd, node.text, renderedCaps(stepCaps)));
+    ({ gates, models, sessions, sessionFallbacks, descriptions } = renderWorkflows(manifest, tmp, renderTokens(), mapping, agents, limits.stepUsd, node.text, { caps: renderedCaps(stepCaps) }));
   } else {
     writeJson(path.join(tmp, LIMITS_FILE), limits);
   }

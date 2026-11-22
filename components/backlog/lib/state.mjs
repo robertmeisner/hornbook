@@ -752,13 +752,13 @@ function pathConnected(model, task, valid, version) {
 const receiptVersion = (r) => (r.type === 'path-change' || r.type === 'role-change' ? r.from : r.taskVersion);
 // The values of that version, or null when the receipt names none or the ledger cannot verify the snapshot, so today's
 // fields judge it.
-export function roleValuesFor(model, task, r) {
+function roleValuesFor(model, task, r) {
   const version = receiptVersion(r);
   return version ? valuesFor(model, task, version) : null;
 }
 
-// Whether `to`, the task's version by default, holds the same normative content as `from` apart from paths, across
-// counted path-change receipts.
+// Whether `to`, the task's version by default, holds the same normative content as `from` apart from paths and the four
+// roles, across counted path-change and role-change receipts.
 export function versionContinues(model, id, from, to = model.tasks.get(id)?.version) {
   const task = model.tasks.get(id);
   if (!task || !from || !to) return false;
@@ -1041,15 +1041,17 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   };
 
   // A migrated stage belongs to the version the migration imported, and a fast-lane selection to the version it
-  // inspected; both must keep counting across a verified path-only chain, as the READY approval and the claim do.
+  // inspected; both must keep counting across a verified path-only or role-only chain, as the READY approval and the
+  // claim do.
   const legacyAt = (stage) => legacy && STAGE[legacy.legacyStage] >= STAGE[stage] && (!legacy.taskVersion || reaches(legacy.taskVersion));
   const selected = last(of('fast-lane', (r) => reaches(r.taskVersion)));
   const fastSelected = selected?.attestation === 'observable' && fastLaneSettings(model.hb).enabled;
 
   // READY
   const drafts = of('draft');
-  // A version's drafters are those whose draft receipts wrote it or a version a path-only chain joins to it, and a
-  // migration's actor for a version imported without one, so a migrated task can still be reviewed by someone else.
+  // A version's drafters are those whose draft receipts wrote it or a version a path-only or role-only chain joins to
+  // it, and a migration's actor for a version imported without one, so a migrated task can still be reviewed by someone
+  // else.
   const draftActors = (ver) => [...drafts, ...of('migrated')].filter((d) => d.taskVersion === ver || linked(d.taskVersion, ver)).map((d) => d.actor);
   // A review by a drafter of the version it covers does not count.
   const independent = (r, ver) => draftActors(ver).length > 0 && draftActors(ver).every((a) => a.id !== r.actor.id && (a.session === 'unknown' || a.session !== r.actor.session));
@@ -1057,7 +1059,8 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // A PO's answer settles its finding like an adjudication that decides it, at any version, but it is not one: the
   // approval check and advice below keep reading taskAdjudications alone (DH-728).
   const taskDecisions = taskFindingDecisions(valid);
-  // A counted task recheck of the current version, or of a version a path-only chain reaches it from, reviews it.
+  // A counted task recheck of the current version, or of a version a path-only or role-only chain reaches it from,
+  // reviews it.
   const versionRechecks = of('recheck', (r) => r.subject === 'task' && reaches(r.taskVersion)).filter((r) => independent(r, V));
   // Which task findings are open (DH-684). Every material finding a counted Grill or task recheck recorded, at any version
   // and in any run, is open until an adjudication decides it or it is settled: a later reviewer result of a workflow round

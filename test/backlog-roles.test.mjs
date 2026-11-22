@@ -4,9 +4,10 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import { canonical, normativeValues, parseTask, renderTask, sha256, taskVersion } from '../components/backlog/lib/format.mjs';
 import { buildModel, deriveTask } from '../components/backlog/lib/state.mjs';
-import { fixtures, gate, git, ledgerTip, run, task, taskPath } from './backlog-helpers.mjs';
+import { fixtures, gate, git, importCommits, ledgerTip, makeProject, run, task, taskPath } from './backlog-helpers.mjs';
 
 const ROLE_FIELDS = ['po', 'owner', 'coordinator', 'implementer'];
 
@@ -139,6 +140,48 @@ describe('backlog role changes', () => {
     const change = roleChanges(project, 'DH-1')[0];
     const paths = history(project, 'DH-1').filter((r) => r.type === 'path-change');
     assert.equal(receiptOf(project, change.receipt).from, receiptOf(project, paths[0].receipt).to);
+  });
+
+  test('a migrated READY task keeps its imported stage across a role-only save', () => {
+    const { root, project } = makeProject();
+    task(project, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+    const md = path.join(root, 'legacy.md');
+    fs.writeFileSync(md, '## DH-1: Legacy work\n\n- **Outcome:** it worked.\n');
+    task(project, ['migrate', md, '--stage', 'DH-1=READY', '--po', 'human:robert', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
+    assert.equal(status(project, 'DH-1').stage, 'READY');
+    setRole(project, 'DH-1', 'coordinator', 'claude:other', 'claude:coord');
+    const after = status(project, 'DH-1');
+    assert.equal(after.stage, 'READY');
+    assert.equal(after.gates.find((g) => g.into === 'READY').legacy, true);
+    assert.equal(roleChanges(project, 'DH-1').length, 1);
+  });
+
+  test('a role-only save refuses a from-version snapshot the ledger holds but cannot verify, writing nothing', () => {
+    const { project, remote } = fixtures.ready();
+    const version = status(project, 'DH-1').version;
+    git(project, 'fetch', '-q', 'origin');
+    importCommits(project, 'refs/remotes/origin/hb/backlog', [{ files: { [`versions/${version}.json`]: JSON.stringify({ version, values: {} }) } }]);
+    git(project, 'push', '-q', 'origin', 'refs/remotes/origin/hb/backlog:refs/heads/hb/backlog');
+    const tip = ledgerTip(remote);
+    const file = taskPath(project, 'DH-1');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^po:.*$/m, 'po: human:alice'));
+    const stderr = refused(project, ['save', 'DH-1'], { as: 'claude:coord' });
+    assert.match(stderr, /has a version snapshot that does not verify; its history cannot be bridged/);
+    assert.equal(ledgerTip(remote), tip);
+    assert.equal(roleChanges(project, 'DH-1').length, 0);
+  });
+
+  test('a role-only save records a missing from-version snapshot so the change verifies', () => {
+    const { project } = fixtures.ready();
+    const version = status(project, 'DH-1').version;
+    git(project, 'fetch', '-q', 'origin');
+    importCommits(project, 'refs/remotes/origin/hb/backlog', [{ files: { [`versions/${version}.json`]: null } }]);
+    git(project, 'push', '-q', 'origin', 'refs/remotes/origin/hb/backlog:refs/heads/hb/backlog');
+    setRole(project, 'DH-1', 'po', 'human:alice', 'claude:coord');
+    assert.equal(status(project, 'DH-1').stage, 'READY');
+    const restored = snapshotOf(project, version);
+    assert.equal(sha256(canonical(restored.values)), version);
+    assert.equal(roleChanges(project, 'DH-1').length, 1);
   });
 });
 

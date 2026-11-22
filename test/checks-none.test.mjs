@@ -62,6 +62,14 @@ test('the manifest accepts only the exact string none, merges it through extends
   assert.equal(inheritedMap.checks, 'none');
   assert.equal(inheritedMap.checksNone.file, 'hornbook.json');
 
+  // A project with no checks key inherits none from a base, and the declaration names the base file.
+  const fromBase = tmp('hb-none-from-base');
+  writeIn(fromBase, 'base.json', { name: 'base', version: '0.1.0', checks: 'none' });
+  writeIn(fromBase, 'hornbook.json', manifest({ extends: 'base.json' }));
+  const inheritedOnly = loadManifest(fromBase);
+  assert.equal(inheritedOnly.checks, 'none');
+  assert.deepEqual(inheritedOnly.checksNone, { file: 'base.json', line: 'checks: none' });
+
   // A project's own check map overrides an inherited none, including an empty one.
   const inheritedNone = tmp('hb-none-inherited');
   writeIn(inheritedNone, 'base.json', { name: 'base', version: '0.1.0', checks: 'none' });
@@ -189,6 +197,20 @@ test('verify, final-gate, required-check and post-fix record not-applicable and 
   assert.deepEqual(readJson(path.join(r.out, 'post-fix/1/checks-not-applicable.json')), { gate: 'post-fix', state: 'not-applicable', declaration: { file: 'hornbook.json', line: 'checks: none' } });
   assert.ok(!fs.existsSync(path.join(r.out, 'post-fix/1/checks.json')));
   assert.deepEqual(r.ran(), [], 'no check command and no check setup ran');
+});
+
+test('a forged not-applicable record is not a pass on a release with real checks', () => {
+  const r = gateRepo({ declaration: false });
+  r.writeIn(`${SHARED}/checks.json`, { test: 'false' });
+  const head = r.git('rev-parse', 'HEAD');
+  const tree = r.git('rev-parse', 'HEAD^{tree}');
+  // A review that approved HEAD after a fix, and a run-written record that claims its post-fix checks did not apply.
+  writeIn(r.out, 'reviews/02.json', { n: 2, head, tree, verdict: 'approve', findings: [] });
+  writeIn(r.out, 'fixes/01.json', { n: 1, reviewed: head, head, tree });
+  writeIn(r.out, 'post-fix/1/checks-not-applicable.json', { gate: 'post-fix', state: 'not-applicable', declaration: { file: 'hornbook.json', line: 'checks: none' } });
+  const res = r.gate(['approved', r.out]);
+  assert.equal(res.status, 1, res.stdout);
+  assert.match(res.stderr, /not-applicable evidence on a release that does not declare checks: none/);
 });
 
 test('a release with no declaration keeps the set-checks refusal and a lone declaration is not a declaration', () => {

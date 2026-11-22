@@ -1747,12 +1747,16 @@ function postFixEvidence(outDir, n) {
   if (!fs.existsSync(dir)) return { pending: true };
   const attempt = postFixAttempt(outDir, n);
   if (attempt?.error) return attempt;
-  // A declared `checks: none` release records the post-fix gate as not applicable instead of any check evidence.
+  // A declared `checks: none` release records the post-fix gate as not applicable instead of any check evidence. The
+  // record is a run-written file, so it counts only with the release's own declaration, from the project state.
   let none = null;
   try { none = readJson(path.join(dir, 'checks-not-applicable.json')); } catch { /* no record */ }
   if (none) {
-    return none.state === 'not-applicable' && none.gate === 'post-fix' && typeof none.declaration?.file === 'string' && typeof none.declaration?.line === 'string'
-      ? { notApplicable: true, dir } : { error: `post-fix ${n}: invalid not-applicable evidence` };
+    const declaration = declaredNone();
+    return declaration && none.state === 'not-applicable' && none.gate === 'post-fix'
+      && none.declaration?.file === declaration.file && none.declaration?.line === declaration.line
+      ? { notApplicable: true, dir }
+      : { error: `post-fix ${n}: not-applicable evidence on a release that does not declare checks: none` };
   }
   if (!fs.existsSync(path.join(dir, 'checks.json'))) {
     if (attempt?.state === 'running') return { pending: true };

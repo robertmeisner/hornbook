@@ -237,7 +237,7 @@ The three drift lines that did occur were each shown by an edit, an extra file o
 
 Warn lines a new project can meet:
 
-- `warn  set checks in harness.json`: `checks` is empty. The code's line covers a release with an empty map; a new project does not reach it because `hb apply` refuses an empty map first. See [No tests](#no-tests).
+- `warn  set checks in harness.json`: `checks` is empty. The code's line covers a release with an undeclared empty map; a new project does not reach it because `hb apply` refuses an empty map first, and a release that declares `"checks": "none"` ships an empty map but prints no such warning ([Checks judged outside the harness](checks.md#checks-judged-outside-the-harness)). See [No tests](#no-tests).
 - `warn  no project instruction file: commit an AGENTS.md (and a CLAUDE.md that imports it) so every agent, machine and workflow worktree sees the project's rules`: commit those files.
 - `warn  hb-* plugins are not loading: accept the Claude Code workspace trust dialog in this folder`: open the project in Claude Code and accept its trust dialog.
 - `warn  .codex/config.toml is tracked; policy not added` and `warn  .codex/hooks.json is invalid JSON or has invalid shape; hook not added`: the entries `hb sync` prints in its `skipped` array (and `hb apply --json` under `local.skipped`), repeated by doctor. The code's `RTK tool not installed; Codex hook not added (run hb tools)` line covers a release without the RTK tool; a normal apply installs RTK before it writes the hook. See [Projects with files of their own](#projects-with-files-of-their-own).

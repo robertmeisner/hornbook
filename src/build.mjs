@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { checkLimitSeconds, loadManifest, PROTOTYPE_KEYS, readProjectManifest, writeProjectManifest } from './manifest.mjs';
 import { assertStoreSeparate, DIGEST_STATE, lockPath, manifestName, RELEASE_LOCK, statePath } from './names.mjs';
 import { componentContent, diffLocks, lockFingerprint, resolveComponent, sourceKey } from './resolve.mjs';
-import { LIMITS_FILE, resolveLimits } from './limits.mjs';
+import { LIMITS_FILE, recordSamples, resolveLimits, stepCaps as capsForSteps, STEP_CAP_RUNS } from './limits.mjs';
 import { MODELS_FILE, applyModels, parseNodes, providerTable, readModelSet, readModels, resolveModels, writeEffortHints } from './models.mjs';
 import { JEV_MARKER, SETTINGS_FILE } from './project.mjs';
 import { GUIDE_DIR, readGuideSources, renderGuide, sameGuide } from './guide.mjs';
@@ -521,22 +521,80 @@ const scalar = (v) => {
   return m ? (m[1] ?? m[2] ?? m[3]) : v;
 };
 
+// The prompt or command a step runs, if it has one.
+const stepBody = (n) => n.keys.find((k) => !k.claudeOnly && ['prompt', 'command'].includes(k.name));
+// A node's own provider: line wins over the workflow's.
+const stepProvider = (lines, n, provider) => scalar(keyValue(lines, n, 'provider')) || provider;
+// The steps capSteps caps: a prompt or command node that is not a loop, on Claude.
+const claudeStep = (lines, n, provider) => !n.loop && Boolean(stepBody(n)) && stepProvider(lines, n, provider) === 'claude';
+
 // Claude stops a step at its maxBudgetUsd. Loop nodes do not get it: `archon validate workflows` on the pinned 0.14.0 says "'maxBudgetUsd' is not supported on this node type (loop) —
 // it is ignored at run time" (checked 2026-11-17, no run made; an earlier read of the binary suggested otherwise, and the shipped-workflows test fails on that warning). A stepUsd cap would also cut implement steps that finish above it today (owner's decision, DH-740).
-// A node's own provider: line wins over the workflow's. A lower cap a node already sets is kept.
-export function capSteps(text, provider, stepUsd) {
+// `caps` holds the cap derived for each rendered node (DH-1051); a node it does not name keeps stepUsd. A lower cap a node already sets is kept.
+export function capSteps(text, provider, stepUsd, caps = {}) {
   const { lines, nodes } = parseNodes(text);
   for (const n of [...nodes].reverse()) {
-    const body = n.keys.find((k) => !k.claudeOnly && ['prompt', 'command'].includes(k.name));
-    if (n.loop || !body) continue;
-    if ((scalar(keyValue(lines, n, 'provider')) || provider) !== 'claude') continue;
-    const line = `${' '.repeat(n.keyIndent)}maxBudgetUsd: ${stepUsd}`;
+    if (!claudeStep(lines, n, provider)) continue;
+    const cap = caps[n.id] ?? stepUsd;
+    const line = `${' '.repeat(n.keyIndent)}maxBudgetUsd: ${cap}`;
     const own = n.keys.find((k) => k.name === 'maxBudgetUsd' && !k.claudeOnly);
     // Next to the prompt, so the lines after the id (depends_on, when) keep their order.
-    if (!own) lines.splice(body.line, 0, line);
-    else if (!(Number(scalar(keyValue(lines, n, 'maxBudgetUsd'))) <= stepUsd)) lines[own.line] = line;
+    if (!own) lines.splice(stepBody(n).line, 0, line);
+    else if (!(Number(scalar(keyValue(lines, n, 'maxBudgetUsd'))) <= cap)) lines[own.line] = line;
   }
   return lines.join('\n');
+}
+
+// The steps capSteps caps in a rendered workflow, as the step-cap derivation reads them (DH-1051): the node, its
+// provider, model and effort, and the cap the workflow itself sets, if any.
+function cappedSteps(text, provider) {
+  const { lines, nodes } = parseNodes(text);
+  const top = {};
+  for (const line of lines) {
+    const m = /^(provider|model|effort):\s*(.*)$/.exec(line);
+    if (m) top[m[1]] = scalar(m[2]);
+  }
+  return nodes.filter((n) => claudeStep(lines, n, provider)).map((n) => {
+    const cap = Number(scalar(keyValue(lines, n, 'maxBudgetUsd')));
+    return { node: n.id, provider: 'claude', model: scalar(keyValue(lines, n, 'model')) ?? top.model ?? null,
+      effort: scalar(keyValue(lines, n, 'effort')) ?? top.effort ?? null, ...(Number.isFinite(cap) && cap > 0 && { capUsd: cap }) };
+  });
+}
+
+// The cap each rendered node gets in maxBudgetUsd from the release's step-caps record; null renders the configured caps alone.
+const renderedCaps = (stepCaps) => (stepCaps ? Object.fromEntries(Object.entries(stepCaps).map(([workflow, caps]) =>
+  [workflow, Object.fromEntries(Object.entries(caps).map(([node, c]) => [node, c.usd]))])) : null);
+
+// DH-1051: the project's run journal with only the newest line of each run, newest last, because a resumed run appends
+// lines of its own and only its newest says how the run ended.
+function journalRuns(dir) {
+  let text;
+  try { text = fs.readFileSync(statePath(dir, 'runs.jsonl'), 'utf8'); } catch { return []; }
+  const runs = new Map();
+  for (const line of text.split('\n')) {
+    let row;
+    try { row = JSON.parse(line); } catch { continue; }
+    if (typeof row?.run !== 'string' || !row.run) continue;
+    runs.delete(row.run);
+    runs.set(row.run, row);
+  }
+  return [...runs.values()];
+}
+
+// The measured samples a workflow's steps get, from the newest STEP_CAP_RUNS passed runs of that workflow whose record is
+// readable. A missing journal, unreadable record or unknown cost adds no sample and never fails the build.
+function measuredSamples(runs, workflow) {
+  const samples = {};
+  let readable = 0;
+  for (const row of [...runs].reverse()) {
+    if (readable >= STEP_CAP_RUNS) break;
+    if (row.workflow !== workflow || row.verdict !== 'passed' || typeof row.artifacts !== 'string') continue;
+    let record;
+    try { record = readJson(path.join(row.artifacts, 'run-record.json')); } catch { continue; }
+    readable += 1;
+    for (const [node, sample] of Object.entries(recordSamples(record))) (samples[node] ??= []).push(sample);
+  }
+  return samples;
 }
 
 // The description: value of a workflow file, in the forms this reader carries byte for byte: a one-line plain value; a
@@ -606,13 +664,15 @@ export function workflowDescription(yaml, file) {
 }
 
 // With a workflow-models.yaml, node lines and per-node skill syntax go into the source before hb_rounds expansion,
-// so every round instance inherits its logical node's provider.
-function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd, nodeCore) {
+// so every round instance inherits its logical node's provider. It renders from the source files each time, so a
+// learning render (`write: false`, DH-1051) reads the same sources the final one does and writes nothing.
+function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd, nodeCore, { caps, write = true } = {}) {
   const { provider, workflowSkills = [] } = manifest.archon;
   const gates = {};
   const sessions = {};
   const sessionFallbacks = {};
   const descriptions = {};
+  const steps = {};
   const dir = path.join(releaseDir, 'archon/harness');
   const files = walk(dir).filter((x) => x.endsWith('.yaml'));
   const name = (f) => path.basename(f, '.yaml');
@@ -648,13 +708,14 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd,
         return tokens[k];
       });
     text = addSuggestionInstructions(text);
-    text = capSteps(text, provider, stepUsd);
+    steps[name(f)] = cappedSteps(text, provider);
+    text = capSteps(text, provider, stepUsd, caps?.[name(f)]);
     gates[name(f)] = checkGateRules(f, text);
     sessions[name(f)] = checkSessionRules(f, text);
     descriptions[name(f)] = workflowDescription(text, f);
-    writeFile(path.join(dir, f), text);
+    if (write) writeFile(path.join(dir, f), text);
   }
-  return { gates, models, sessions, sessionFallbacks, descriptions };
+  return { gates, models, sessions, sessionFallbacks, descriptions, steps };
 }
 
 // archon.workflowPlugins names plugin components; the ones Claude workflow steps load are those enabled and built for Claude.
@@ -690,7 +751,7 @@ export async function buildRelease(dir, options = {}) {
 // Recovery-only layouts (recoverRelease's tries, never a new release): `noPlan` is the layout without claude/hb-core/policy-core-parts.json,
 // as releases built from DH-777 (0.12.193) until DH-1011 hold it; `noCore` is the layout without claude/hb-core/policy-core.md, as releases
 // built from the settings-file change (2026-11-06) until DH-777 hold it; `legacy` is the older one, which has no core either.
-async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = false, noCore = false, noPlan = false, guideSources } = {}, own = false) {
+async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = false, noCore = false, noPlan = false, guideSources, stepCaps } = {}, own = false) {
   const resolved = own ? loadManifest(dir) : undefined;
   if (own) {
     const id = releaseId(resolved);
@@ -790,8 +851,8 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   const backlog = exists(path.join(tmp, 'bin')) ? { scriptHash: treeHash(path.join(tmp, 'bin')), rules: ruleSets } : null;
   if (backlog) checkRuleIds(tmp);
 
-  // In every release, before the hashes, so changing any limit changes the release.
-  writeJson(path.join(tmp, LIMITS_FILE), limits);
+  // The limits file is written before the hashes, so changing any limit changes the release: below, with the step caps
+  // derived from the project's runs when it has workflows, or at the end of that block when it has none.
   // The Jev switch is the configured one, in release.json and in the settings file. The marker, which jev-check reads, is written
   // for every Jev release; the legacy layout (recoverRelease's third try) writes it only with a workflows component, as releases
   // built before this did, so their content hashes the same.
@@ -846,11 +907,24 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
       release: id, lockFingerprint: lock.fingerprint, provider: manifest.archon.provider,
       model: manifest.archon.model, effort: manifest.archon.effort, ...(modelSource && { modelSource }),
     });
-    ({ gates, models, sessions, sessionFallbacks, descriptions } = renderWorkflows(manifest, tmp, {
+    const renderTokens = () => ({
       provider: manifest.archon.provider, model: manifest.archon.model, effort: manifest.archon.effort, groomProofCommand: GROOM_SURFACE_PROOF_COMMAND,
       workflowPlugins: `[${workflowPlugins.map((p) => JSON.stringify(`${p.name}@skills-dir`)).join(', ')}]`,
       implementMaxTries: manifest.implementMaxTries ?? 20, releaseId: id, coreDigest: coreDigest(tmp), policy: JSON.stringify(policy),
-    }, mapping, agents, limits.stepUsd, node.text));
+    });
+    // DH-1051: the caps follow what each step has cost in this project's newest passed runs, and they are release content,
+    // so a first render with the configured caps alone learns each workflow's capped Claude steps; the record then goes
+    // into the limits file, whose hash the second render's core digest carries. A recovery rebuild reproduces the record
+    // its release was built with (or none, for a release built before derived caps), never deriving from later runs.
+    if (stepCaps === undefined) {
+      const configured = renderWorkflows(manifest, tmp, renderTokens(), mapping, agents, limits.stepUsd, node.text, { write: false }).steps;
+      const runs = journalRuns(dir);
+      stepCaps = Object.fromEntries(Object.entries(configured).map(([workflow, steps]) => [workflow, capsForSteps(steps, measuredSamples(runs, workflow), limits.stepUsd)]));
+    }
+    writeJson(path.join(tmp, LIMITS_FILE), stepCaps ? { ...limits, stepCaps } : limits);
+    ({ gates, models, sessions, sessionFallbacks, descriptions } = renderWorkflows(manifest, tmp, renderTokens(), mapping, agents, limits.stepUsd, node.text, { caps: renderedCaps(stepCaps) }));
+  } else {
+    writeJson(path.join(tmp, LIMITS_FILE), limits);
   }
 
   // The built-in hb-guide skill has no component: nothing enables, disables or versions it. Its files are left out of
@@ -887,6 +961,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
     components, plugins, skills, tools, gates, sessions, sessionFallbacks, agents, backlog,
     ...(checksNone && { checks: 'none' }),
     improvement: manifest.improvement ?? null, jev, estimate,
+    ...(stepCaps && { stepCaps }),
     // The release commands as the manifest sets them, so hb release can name a change to them (DH-1041); release.include
     // is a staging path, not a command.
     release: { checks: manifest.release?.checks ?? {}, after: manifest.release?.after ?? [] },
@@ -945,10 +1020,11 @@ export async function recoverRelease(project) {
   const saved = readJson(lockPath(project));
   const temps = [];
   // A rebuild in its own temp folder: its result when its content and lock are the recorded ones, otherwise null.
+  // A release reproduces the step caps it was built with, and a release built before derived caps has none (DH-1051).
   const rebuild = async (layout) => {
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-recovery-'));
     temps.push(temp);
-    const result = await buildRelease(project, { outDir: temp, recovery: true, ...layout });
+    const result = await buildRelease(project, { outDir: temp, recovery: true, stepCaps: active.stepCaps ?? null, ...layout });
     const release = readJson(path.join(result.dir, 'release.json'));
     const rebuiltLock = readJson(path.join(result.dir, RELEASE_LOCK));
     return result.id === active.release && release.content === active.content && JSON.stringify(saved) === JSON.stringify(rebuiltLock) ? result : null;

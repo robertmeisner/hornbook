@@ -292,11 +292,12 @@ describe('builds beside runs', { concurrency: true }, () => {
   describe('the release copy of the limits', { concurrency: false }, () => {
     test('a release has the defaults, or the base profile and the project merged key by key', async () => {
       const plain = await buildRelease(tiny());
-      assert.deepEqual(readJson(path.join(plain.dir, LIMITS_FILE)), { runUsd: 30, runTokens: 400000000, stepUsd: 10, dayUsd: 1000, dayTokens: 4000000000 });
+      // DH-1051: a release with a workflows component records every capped Claude step, with the configured cap until runs measure it.
+      assert.deepEqual(readJson(path.join(plain.dir, LIMITS_FILE)), { runUsd: 30, runTokens: 400000000, stepUsd: 10, dayUsd: 1000, dayTokens: 4000000000, stepCaps: { w: {} } });
       const profile = fs.mkdtempSync(path.join(root, 'profile-'));
       writeJson(path.join(profile, 'harness.json'), { name: 'base', version: '0.1.0', limits: { dayUsd: 100 }, components: {} });
       const merged = await buildRelease(tiny({ extend: profile, limits: { runUsd: 10 } }));
-      assert.deepEqual(readJson(path.join(merged.dir, LIMITS_FILE)), { ...DEFAULT_LIMITS, dayUsd: 100, runUsd: 10 });
+      assert.deepEqual(readJson(path.join(merged.dir, LIMITS_FILE)), { ...DEFAULT_LIMITS, dayUsd: 100, runUsd: 10, stepCaps: { w: {} } });
     });
 
     test('a bad limit fails the build, names the key and writes no release', async () => {
@@ -804,7 +805,7 @@ describe('builds beside runs', { concurrency: true }, () => {
       spawnSync('git', ['init', '-q', '-b', 'main', dir], { windowsHide: true });
       const apply = async () => install(dir, (await buildRelease(dir)).dir);
       await apply();
-      assert.deepEqual(readJson(path.join(dir, '.archon/workflows/harness/.shared/limits.json')), DEFAULT_LIMITS);
+      assert.deepEqual(readJson(path.join(dir, '.archon/workflows/harness/.shared/limits.json')), { ...DEFAULT_LIMITS, stepCaps: { w: {} } });
       const active = fs.readFileSync(statePath(dir, 'active.json'), 'utf8');
 
       put('listing.json', { runs: [today('a', 1500)] });

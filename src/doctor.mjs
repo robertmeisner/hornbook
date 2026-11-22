@@ -686,6 +686,12 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   ];
   report.nextSteps = steps.items;
   report.nextStepsNote = steps.note;
+  // The same claude-trust detection, with the exact command hb apply prints (DH-1050): none when the plugin is listed
+  // or the list cannot be read.
+  if (steps.items.some((item) => item.id === 'claude-trust')) {
+    const named = probe.claude?.()?.named;
+    report.claudeTrust = `Claude Code has not been trusted in ${project}; accept its workspace trust prompt with: ${named ? `CLAUDE_CONFIG_DIR=${shellFolder(named)} claude` : 'claude'}`;
+  }
   // A warning only: it never changes the drift exit code.
   const cli = probe.cli?.();
   if (cli?.state === 'different' || cli?.state === 'unverified') report.warnings.push(cliWarning(cli, builderIdentity()));

@@ -20,14 +20,14 @@ From the parent directory of an existing Git project with a test command, clone 
 ```sh
 git clone <hornbook-url> hornbook
 cd your-project
-node ../hornbook/bin/hb.mjs init --local-remote
+node ../hornbook/bin/hb.mjs init --local-remote --as codex:builder
 # Review checks and modelSet in hornbook.json.
 node ../hornbook/bin/hb.mjs apply --as codex:builder
 node ../hornbook/bin/hb.mjs start --as codex:builder
 node ../hornbook/bin/hb.mjs doctor
 ```
 
-`hb apply` installs the release-pinned skills, hooks, workflows and `AGENTS.md` pointers into the project; verify the result with `hb doctor`, mark the session with `hb start`, and read the project's next step from `hb brief`.
+`init --local-remote --as <host>:<name>` creates a local bare origin with `main` as its default branch, publishes the current commit as `main`, tracks `origin/main`, and records that actor in `integration.allow` for `main`, so the first integration does not refuse. `hb apply` installs the release-pinned skills, hooks, workflows and `AGENTS.md` pointers into the project, refusing before activation when a check's runner is missing and printing the exact command that accepts the Claude workspace trust when the plugin list for the config folder in force lacks `hb-core@skills-dir`; verify the result with `hb doctor`, mark the session with `hb start`, and read the project's next step from `hb brief`.
 
 If Hornbook makes your project delivery faster, give the repo a star: it helps other teams find it.
 
@@ -64,7 +64,7 @@ See [the guide](docs/guide/overview.md#user-store).
 
 ### Setup, checks and limits
 
-`hb init` creates `hornbook.json` with $10 per run, $5 per step and $25 per day USD limits; it leaves an existing manifest unchanged. Existing projects retain their configured limits; this repository uses `harness.json` with `runUsd` $50, `stepUsd` $15 and `dayTokens` 4,000,000,000, and defaults for its other keys. `hb run --preflight` warns when an included AI step has no in-step dollar cap (Claude steps on `deepseek-*` models are excluded): spend limits count provider-reported cost, Codex reports tokens only, and Pi reports cost from its price list or $0 without prices. The limits are not a guaranteed ceiling. See [spend limits](docs/guide/models.md#spend-limits) and [preflight](docs/guide/runs.md#checking-a-runs-requirements-before-starting-it) for details.
+`hb init` creates `hornbook.json` with $10 per run, $5 per step and $25 per day USD limits; it leaves an existing manifest unchanged. Existing projects retain their configured limits; this repository uses `harness.json` with `runUsd` $50, `stepUsd` $15 and `dayTokens` 4,000,000,000, and defaults for its other keys. Each Claude step's in-step cap follows what that step has measured in the project's newest passed runs, kept under `stepUsd`, and `hb run` prints the caps in one `caps:` line before and after a run. `hb run --preflight` warns when an included AI step has no in-step dollar cap (Claude steps on `deepseek-*` models are excluded): spend limits count provider-reported cost, Codex reports tokens only, and Pi reports cost from its price list or $0 without prices. The limits are not a guaranteed ceiling. See [spend limits](docs/guide/models.md#spend-limits) and [preflight](docs/guide/runs.md#checking-a-runs-requirements-before-starting-it) for details.
 
 `hb doctor` shows the last recorded Archon and Jev probes, and DeepSeek too unless a nonempty model mapping excludes it. With no mapping, DeepSeek remains visible; its reminder appears when no successful observation is recorded or the last one is over seven days old. Doctor makes no service call. See [Behaviour probes](docs/guide/updating.md#behaviour-probes).
 
@@ -84,7 +84,7 @@ If creation with `--source-task` finds that source's integration branch missing 
 
 If doctor cannot choose among fetched branches, it names the ledger integration branch and the command to set the local origin default; if the ledger is unavailable, inspect it before choosing a branch.
 
-Use `--local-remote` only if the project has no remote. Follow the setup commands printed by apply to save the release, then configure your real remote and push. For existing projects, installation choices, trust, accounts and next steps, see [Start here](docs/readme-reference.md#start-here) and the [guide](docs/guide.md).
+Use `--local-remote` only if the project has no remote: it creates a local bare origin whose default branch is `main`, publishes the current commit as `main`, tracks `origin/main`, and renames a lone non-`main` branch to `main` first, so a plain `git push` keeps publishing there. It refuses a detached HEAD before creating anything and leaves an origin that already exists alone. Pass `--as <host>:<name>` to `hb init` too: it records that actor in the new `hornbook.json` as `integration.allow` for `main`, so the first integration does not refuse. Follow the setup commands printed by apply to save the release, then configure your real remote and push. For existing projects, installation choices, trust, accounts and next steps, see [Start here](docs/readme-reference.md#start-here) and the [guide](docs/guide.md).
 
 To remove the harness, ordinary `hb uninstall` keeps project run records, and `hb clean` leaves run records and Archon artifacts and logs alone. `hb uninstall --remove-records` also removes the kept records under `.hornbook/` or legacy `.harness/`; it does not separately target an Archon workspace outside the state folder. A successful `hb uninstall --all --yes` removes project-local run records even when the workspace is kept by the workspace-removal step, and can remove an eligible workspace with its artifacts and logs. The records sweep can also delete a workspace nested inside the state folder, including a kept worktree's files. Local symbolic refs under `hb/` are kept. On the local remote `hb init --local-remote` made, `--yes` keeps the remote's folder and the project's `origin` setting while the remote holds a branch outside `hb/` or a tag the project lacks, and the plan says why: it names a lacked commit or, for an annotated tag, a lacked tag object. Preview with `hb uninstall --all` and see [Removing it](docs/guide/uninstall.md#removing-it).
 

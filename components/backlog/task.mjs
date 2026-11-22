@@ -14,7 +14,7 @@ import { BRANCH, RECOVERY, assertCheckoutFree, casWrite, checkLastSeen, checkout
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { GRILLS, childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
-import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, delegated, delegationHolds, effectiveRoles, handoverAuthority, handoverResumeOwner, holdsRole, roleHolder, deriveTask, directGaps, ended, guardInput, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
+import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, ROLE_FIELDS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, delegated, delegationHolds, effectiveRoles, handoverAuthority, handoverResumeOwner, holdsRole, roleHolder, deriveTask, directGaps, ended, guardInput, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskObservations, validateReceipt, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines } from './lib/next-step.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from './lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from './lib/recheck.mjs';
@@ -407,8 +407,8 @@ function write(opts, actor, prepare, saved) {
       const r = JSON.parse(c);
       touched.add(r.task);
       const t = after.tasks.get(r.task);
-      // A path change names its resulting version in `to`; every other receipt names it in `taskVersion`.
-      const named = r.taskVersion ?? (r.type === 'path-change' ? r.to : undefined);
+      // A path or role change names its resulting version in `to`; every other receipt names it in `taskVersion`.
+      const named = r.taskVersion ?? (r.type === 'path-change' || r.type === 'role-change' ? r.to : undefined);
       if (t && named === t.version && !after.versions.has(t.version)) {
         const [vf, vc] = snapshotFile(t);
         changes.set(vf, vc);
@@ -1874,7 +1874,36 @@ const commands = {
       }
       const version = taskVersion(parsed);
       const changed = !current || current.version !== version;
-      if (changed) changes.push(newReceipt('draft', id, { taskVersion: version }, actor, 'drafter'));
+      if (changed) {
+        // A save that changes only the four role fields records a role-change receipt instead of a draft one, joining
+        // the two versions so the earlier grill, rechecks, READY approval and claim keep counting and the saver does
+        // not become a drafter of the new version. Only the coordinator, the PO, the owner in force before the edit or
+        // named by it, or a delegate they recorded may record one; any other saver keeps today's draft receipt.
+        const newValues = normativeValues(parsed);
+        const before = current && normativeValues(current);
+        const diff = before ? Object.keys(before).filter((k) => canonical(before[k]) !== canonical(newValues[k])) : [];
+        const rolesOnly = diff.length > 0 && diff.every((k) => ROLE_FIELDS.includes(k));
+        const groomed = !!current && countedReceipts(model, id).valid.some((r) => r.type === 'draft' || r.type === 'migrated');
+        const named = current && { ...current, meta: { ...current.meta, owner: parsed.meta.owner ?? '' } };
+        const bridges = rolesOnly && groomed && (coordinatorFor(model, current, actor.id) || roleFor(model, current, 'po', actor.id)
+          || roleFor(model, current, 'owner', actor.id) || roleFor(model, named, 'owner', actor.id));
+        if (bridges) {
+          const snap = versionSnapshot(model, current.version);
+          if (snap.present && !snap.values) throw refuse(`${id} version ${current.version.slice(0, 12)} has a version snapshot that does not verify; its history cannot be bridged, so its roles cannot be changed this way`);
+          const receipt = newReceipt('role-change', id, { from: current.version, to: version, roles: Object.fromEntries(ROLE_FIELDS.map((k) => [k, newValues[k]])), attestation: 'roles-only' },
+            actor, roleFor(model, current, 'po', actor.id) ? 'po' : coordinatorFor(model, current, actor.id) ? 'coordinator' : 'owner');
+          const stage = model.derived(id).stage;
+          const changesWithBridge = [[rel, content], ...(snap.present ? [] : [snapshotFile(current)]), receipt];
+          return { message: `Change roles of ${id}`, changes: changesWithBridge, result: version, check(afterModel) {
+            const now = afterModel.derived(id).stage;
+            if (STAGE[now] < STAGE[stage]) {
+              const reasons = afterModel.derived(id).gates.filter((g) => !g.ok).map((g) => `${g.into}: ${g.reasons.join('; ')}`).join('; ');
+              throw refuse(`changing the roles of ${id} would move it from ${stage} to ${now}; ${reasons}; nothing was written`);
+            }
+          } };
+        }
+        changes.push(newReceipt('draft', id, { taskVersion: version }, actor, 'drafter'));
+      }
       return { message: `Save ${id}${words}`, changes, result: changed ? version : null, check(after) {
         for (const [child, target] of after.parents) {
           if (model.parents.get(child) === target) continue;

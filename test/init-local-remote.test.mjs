@@ -1,0 +1,119 @@
+// DH-1050: hb init --local-remote prepares a new project's origin itself: a bare with main as its default branch, the
+// current commit published as main and tracked, and the setup actor in integration.allow. A detached HEAD is refused
+// before anything is made, and an origin that already exists is never re-created, re-pointed or pushed to.
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test, { after, before } from 'node:test';
+import { TEST_TMP } from './temp-root.mjs';
+import { localRemotePath } from '../src/edit.mjs';
+import { manifestPath } from '../src/names.mjs';
+import { readJson, writeJson } from '../src/util.mjs';
+
+const REPO = path.resolve(import.meta.dirname, '..');
+const HB = path.join(REPO, 'bin/hb.mjs');
+const sh = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
+const home = path.join(TEST_TMP, 'init-local-remote-home');
+const savedHome = process.env.HB_HOME;
+let n = 0;
+
+before(() => { process.env.HB_HOME = home; });
+after(() => {
+  if (savedHome === undefined) delete process.env.HB_HOME; else process.env.HB_HOME = savedHome;
+});
+
+const project = () => {
+  const dir = path.join(TEST_TMP, `init-local-remote-${++n}`, 'proj');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+};
+const identify = (dir) => {
+  sh(dir, 'config', 'user.name', 'Test');
+  sh(dir, 'config', 'user.email', 'test@example.com');
+};
+const commit = (dir) => {
+  fs.writeFileSync(path.join(dir, 'README.md'), '# project\n');
+  sh(dir, 'add', '-A');
+  sh(dir, 'commit', '-q', '-m', 'first');
+};
+const setup = (dir, ...args) => spawnSync(process.execPath, [HB, ...args, '--project', dir], { encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_HOME: home } });
+const allowEntry = (actor) => ({ allow: [{ target: 'main', actors: [actor] }] });
+
+test('AC 1: a lone non-main branch becomes main, is published to a bare origin with main as its default, and --as records integration.allow', () => {
+  const dir = project();
+  sh(dir, 'init', '-q', '-b', 'trunk');
+  identify(dir);
+  commit(dir);
+  const head = sh(dir, 'rev-parse', 'HEAD');
+  const r = setup(dir, 'init', '--local-remote', '--as', 'claude:setup');
+  assert.equal(r.status, 0, r.stderr);
+  const remote = sh(dir, 'remote', 'get-url', 'origin');
+  assert.equal(sh(remote, 'rev-parse', '--is-bare-repository'), 'true');
+  assert.equal(sh(remote, 'symbolic-ref', 'HEAD'), 'refs/heads/main');
+  assert.equal(sh(dir, 'branch', '--show-current'), 'main');
+  assert.equal(sh(dir, 'ls-remote', 'origin', 'refs/heads/main').split('\t')[0], head);
+  assert.equal(sh(dir, 'rev-parse', '--abbrev-ref', 'origin/HEAD'), 'origin/main');
+  assert.equal(sh(dir, 'rev-parse', '--abbrev-ref', '@{upstream}'), 'origin/main');
+  assert.deepEqual(readJson(manifestPath(dir)).integration, allowEntry('claude:setup'));
+});
+
+test('AC 1: an existing origin is neither re-created nor pushed to, and the created manifest still records the main entry', () => {
+  const dir = project();
+  sh(dir, 'init', '-q', '-b', 'main');
+  identify(dir);
+  commit(dir);
+  const origin = path.join(TEST_TMP, `init-local-remote-origin-${++n}.git`);
+  sh(TEST_TMP, 'init', '--bare', '-q', origin);
+  sh(dir, 'remote', 'add', 'origin', origin);
+  const refsBefore = sh(origin, 'for-each-ref');
+  const r = setup(dir, 'init', '--local-remote', '--as', 'claude:setup');
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(sh(dir, 'remote').split('\n'), ['origin']);
+  assert.equal(sh(dir, 'remote', 'get-url', 'origin'), origin);
+  assert.equal(sh(origin, 'for-each-ref'), refsBefore);
+  assert.deepEqual(readJson(manifestPath(dir)).integration, allowEntry('claude:setup'));
+});
+
+test('an --as records the actor without --local-remote, and an existing manifest is left unchanged', () => {
+  const dir = project();
+  sh(dir, 'init', '-q', '-b', 'main');
+  identify(dir);
+  commit(dir);
+  assert.equal(setup(dir, 'init', '--as', 'claude:setup').status, 0);
+  assert.deepEqual(readJson(manifestPath(dir)).integration, allowEntry('claude:setup'));
+  // A second init writes nothing over the manifest it finds, whatever it now holds.
+  const manifest = readJson(manifestPath(dir));
+  writeJson(manifestPath(dir), { ...manifest, integration: { allow: [{ target: 'main', actors: ['human:pat'] }] } });
+  assert.equal(setup(dir, 'init', '--as', 'claude:other').status, 0);
+  assert.deepEqual(readJson(manifestPath(dir)).integration, allowEntry('human:pat'));
+});
+
+test('a malformed --as is refused before anything is written', () => {
+  for (const args of [['init', '--local-remote', '--as', 'setup'], ['init', '--as', 'setup']]) {
+    const dir = project();
+    sh(dir, 'init', '-q', '-b', 'main');
+    identify(dir);
+    commit(dir);
+    const r = setup(dir, ...args);
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /^hb: init refused, nothing written: --as must be <host>:<name>, such as claude:setup, not "setup"$/m);
+    assert.equal(fs.existsSync(manifestPath(dir)), false);
+    assert.throws(() => sh(dir, 'remote', 'get-url', 'origin'));
+    assert.equal(fs.existsSync(localRemotePath(dir)), false);
+  }
+});
+
+test('a detached HEAD is refused before the store folder or anything else is made, naming the branch command', () => {
+  const dir = project();
+  sh(dir, 'init', '-q', '-b', 'main');
+  identify(dir);
+  commit(dir);
+  sh(dir, 'checkout', '-q', '--detach');
+  const r = setup(dir, 'init', '--local-remote', '--as', 'claude:setup');
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /detached HEAD; run git switch -c main .*then hb init --local-remote/);
+  assert.equal(fs.existsSync(manifestPath(dir)), false);
+  assert.throws(() => sh(dir, 'remote', 'get-url', 'origin'));
+  assert.equal(fs.existsSync(localRemotePath(dir)), false);
+});

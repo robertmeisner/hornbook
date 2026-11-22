@@ -91,7 +91,7 @@ const SAFE_SKILL = /^[A-Za-z0-9._-]{1,64}(:[A-Za-z0-9._-]{1,64})?$/;
 
 // Counts over one node's own records. Each tool call counts once by its id, however many later records repeat it.
 export function countStep(rows) {
-  const counts = { shell: 0, rewritten: 0, piped: 0, rewrittenPart: 0, partly: 0, fully: 0, raw: 0, alignmentUnknown: 0, unmatchedHook: 0, unreadableHook: 0, skills: [], otherSkillCalls: 0 };
+  const counts = { toolCalls: 0, shell: 0, rewritten: 0, piped: 0, rewrittenPart: 0, partly: 0, fully: 0, raw: 0, alignmentUnknown: 0, unmatchedHook: 0, unreadableHook: 0, skills: [], otherSkillCalls: 0 };
   const bash = new Map();
   const owned = new Set();
   const skillCalls = new Map();
@@ -138,6 +138,7 @@ export function countStep(rows) {
     else if (!counts.skills.includes(name)) counts.skills.push(name);
   }
   counts.skills.sort();
+  counts.toolCalls = owned.size;
   return counts;
 }
 

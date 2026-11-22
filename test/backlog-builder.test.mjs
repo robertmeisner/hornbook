@@ -358,9 +358,10 @@ test('hb_rounds: the real task and groom workflows chain later rounds to the loo
   assert.deepEqual(checkGateRules('harness-task.yaml', task), ['provenance', 'verify', 'final-gate']);
   const groom = expand('harness-groom');
   assert.equal(deps(groom, 'split-state'), 'baseline-check');
-  assert.equal(deps(groom, 'draft-r1'), 'split-state');
-  assert.equal(deps(groom, 'draft-r2'), 'refine-cycle-check-r1, split-state');
-  assert.equal(deps(groom, 'draft-r3'), 'refine-cycle-check-r2, split-state');
+  assert.equal(deps(groom, 'context-pack'), 'split-state');
+  assert.equal(deps(groom, 'draft-r1'), 'context-pack');
+  assert.equal(deps(groom, 'draft-r2'), 'refine-cycle-check-r1, context-pack');
+  assert.equal(deps(groom, 'draft-r3'), 'refine-cycle-check-r2, context-pack');
   assert.deepEqual(checkGateRules('harness-groom.yaml', groom), ['provenance', 'baseline-check', 'split-state', 'integrity', 'final-gate']);
   // Session keys change no depends_on or when line.
   const graph = (text) => text.split('\n').filter((l) => /^(  - id: |    depends_on: |    when: )/.test(l));

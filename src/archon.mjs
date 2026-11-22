@@ -12,7 +12,7 @@ import { timeoutFrom } from '../components/backlog/lib/jev.mjs';
 import { DETACHED, STOP_SIGNALS, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { capStop, dayRefusal, daySpend, releaseLimits, runSpend, spendGapLine, spendStop, weighedRunTokens } from './limits.mjs';
 import { accounting, checkRunList, renderCosts } from './costs.mjs';
-import { readRuns } from './evidence.mjs';
+import { readRuns, stepRead, transcriptFolder } from './evidence.mjs';
 import { workflowPluginsProblem } from './workflow-plugins.mjs';
 import { HB_VAR, claudeConfig, claudeConfigLine, claudeConfigMismatch, claudeEnv, claudeLoginCommand, namedFolder, removedNote } from './claude-config.mjs';
 import { DEEPSEEK, EFFORTS, PROVIDER_TABLE, deepseekRelease, keyNeeds, onDeepseek, parseNodes } from './models.mjs';
@@ -642,6 +642,14 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
   // A continuation is identified by its durable attempt; a legacy run has none and is attempt zero. A run whose latest
   // attempt failed still records under that attempt, so the failure and a later success never merge.
   const continuation = workflow === 'harness-task' ? latestAttemptOf(project, runId) : null;
+  const steps = stepRecords(detail.nodes ?? [], release?.sessions?.[workflow] ?? {});
+  // Tool calls are recorded for the groom only (DH-1053): reading each step's transcript costs time, and the measured
+  // problem is the groom's free exploration. The folder is the launch's own, as evidence.mjs reads it.
+  const groomTools = workflow === 'harness-groom' ? {
+    steps,
+    budgets: release ? groomToolBudgets(project, started.id) : {},
+    folder: wt ? transcriptFolder(wt, typeof claudeConfig?.dir === 'string' ? claudeConfig.dir : path.join(os.homedir(), '.claude')) : null,
+  } : null;
   // Every problem is gathered by now: a refused run with none is the settled run its rounds show, whatever Archon reports.
   const repaired = refused && !problems.length;
   const record = {
@@ -657,7 +665,7 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
     problems, failedChecks: failedCheckDetails(workflow, detail.nodes ?? [], artifacts), gates: Object.fromEntries(required.map((g) => [g, states[g] ?? 'absent'])), nodes: states,
     outputs: Object.fromEntries((detail.nodes ?? []).map((n) => [n.nodeId, n.outputPreview ?? null])),
     ...(bindings && { bindings }),
-    steps: stepRecords(detail.nodes ?? [], release?.sessions?.[workflow] ?? {}),
+    steps,
     ...(deliveredLaunch?.recovery && { recovery: deliveredLaunch.recovery }),
     ...(modelSource && { modelSource }),
     baseline: detail.checkout_baseline?.commit ?? null, workingPath: wt,
@@ -675,7 +683,10 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
       ? { improvement: improvementConfig(release), jev: releaseJev(releasePath(project, started.id), release) } : null,
     stepUsage: Object.fromEntries((detail.nodes ?? []).filter((n) => n.state === 'completed').map((n) => {
       const input = n.execution?.spend?.tokens?.value?.input;
-      return [n.nodeId, { durationMs: Number.isFinite(n.durationMs) ? n.durationMs : null, inputTokens: Number.isFinite(input) ? input : null, at: n.startedAt ?? detail.started_at ?? null }];
+      const entry = { durationMs: Number.isFinite(n.durationMs) ? n.durationMs : null, inputTokens: Number.isFinite(input) ? input : null, at: n.startedAt ?? detail.started_at ?? null };
+      // A groom's model step carries its tool-call count and, where its release declares one, its budget (DH-1053).
+      if (groomTools?.steps[n.nodeId]) Object.assign(entry, groomStepTools(n.nodeId, groomTools));
+      return [n.nodeId, entry];
     })),
     // What Archon says each failed node died of, on one line cut at 300 characters: it tells a provider failure from the others
     // in the runs report. A failed node with no error text is left out.
@@ -2957,6 +2968,33 @@ export function releasedGroomWorkflow(project, releaseId) {
   const nodes = [...text.matchAll(/^  - id: ([\w-]+)/gm)].map((m) => m[1]);
   if (!limit || !nodes.length) return null;
   return { cycle: limit[1], limit: Number(limit[2]), nodes };
+}
+
+// The tool-call budgets a groom run's own release declares, by the unrolled node id the run recorded (DH-1053). The
+// release copy is unrolled, so each round's node carries the budget of its prompt; empty when the copy has none.
+export function groomToolBudgets(project, releaseId) {
+  const file = path.join(releasePath(project, releaseId), 'archon/harness/harness-groom/harness-groom.yaml');
+  if (!exists(file)) return {};
+  const budgets = {};
+  for (const block of fs.readFileSync(file, 'utf8').split(/^(?=  - id: )/m)) {
+    const id = block.match(/^  - id: ([\w-]+)/)?.[1];
+    const budget = Number(block.match(/^ *Tool-call budget: (\d+)\b/m)?.[1]);
+    if (id && Number.isSafeInteger(budget)) budgets[id] = budget;
+  }
+  return budgets;
+}
+
+// A groom step's tool calls, counted from its own transcript records, beside the budget its release declares for it. The
+// count is null when the transcript cannot be read (never measured, resumed from a missing source, or the wrong provider);
+// overBudget is true only when a known count is above the budget.
+function groomStepTools(nodeId, { steps, folder, budgets }) {
+  let toolCalls = null;
+  try {
+    const read = stepRead(nodeId, steps, folder);
+    if (read.boundary === 'known') toolCalls = read.counts.toolCalls;
+  } catch { /* an unreadable transcript leaves the count unknown */ }
+  const budget = budgets[nodeId];
+  return Number.isSafeInteger(budget) ? { toolCalls, toolBudget: budget, overBudget: toolCalls !== null && toolCalls > budget } : { toolCalls };
 }
 
 const sameBytes = (a, b) => exists(a) && exists(b) && fs.readFileSync(a).equals(fs.readFileSync(b));

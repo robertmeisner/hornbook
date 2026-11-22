@@ -178,7 +178,7 @@ test('the printed report ends with the Builds and Selftest tables, after the ear
   const data = await j.report('1');
   const text = formatReport(data).split('\n');
   const at = text.indexOf(BUILDS);
-  assert.ok(at > text.indexOf('Workflow | Step | Runs | Input (all) | Cache read | Cache write | Cached share | Steps without counts'));
+  assert.ok(at > text.indexOf('Workflow | Step | Runs | Input (all) | Cache read | Cache write | Cached share | Median tool calls | Steps without counts'));
   assert.deepEqual(text.slice(at), [
     BUILDS,
     'rel-9 | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0',

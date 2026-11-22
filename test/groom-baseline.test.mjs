@@ -695,7 +695,8 @@ test('workflow gates model rounds and instructs reviewers on all three premise o
   const yaml = fs.readFileSync(path.resolve('components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
   assert.match(yaml, /id: baseline-check # hb:gate/);
   assert.match(yaml, /id: split-state # hb:gate\n    depends_on: \[baseline-check\]/);
-  assert.match(yaml, /depends_on: \[split-state\]\s+hb_rounds:/);
+  assert.match(yaml, /id: context-pack\n    depends_on: \[split-state\]/);
+  assert.match(yaml, /depends_on: \[context-pack\]\s+hb_rounds:/);
   assert.match(yaml, /expected pre-change failure/);
   assert.equal(yaml.split('an expected pre-change failure on a red check is not evidence').length - 1, 3);
   assert.match(yaml, /contradicted prerequisite or invariant/);

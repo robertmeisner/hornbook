@@ -62,8 +62,10 @@ function addLocalRemote(dir) {
   const current = git(dir, 'symbolic-ref', '--quiet', '--short', 'HEAD');
   if (!current.ok) throw new Error('detached HEAD; run git switch -c main (or git switch -c <branch>) first, then hb init --local-remote');
   let branch = current.stdout.trim();
-  // A lone branch that is not main becomes main, so a plain git push keeps publishing to the bare's main (DH-1050).
-  if (branch !== 'main' && git(dir, 'for-each-ref', '--format=%(refname:short)', 'refs/heads').stdout.split('\n').filter(Boolean).length === 1) {
+  // A lone branch that is not main becomes main, so a plain git push keeps publishing to the bare's main (DH-1050); an
+  // unborn branch counts as lone. A repository with other branches keeps the branch it is on.
+  const branches = git(dir, 'for-each-ref', '--format=%(refname:short)', 'refs/heads').stdout.split('\n').filter(Boolean);
+  if (branch !== 'main' && branches.length <= 1) {
     run('git', ['branch', '-m', 'main'], { cwd: dir });
     branch = 'main';
   }

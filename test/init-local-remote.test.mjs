@@ -58,6 +58,17 @@ test('AC 1: a lone non-main branch becomes main, is published to a bare origin w
   assert.deepEqual(readJson(manifestPath(dir)).integration, allowEntry('claude:setup'));
 });
 
+test('a repository with no commit yet still gets a main bare origin and has its lone unborn branch renamed', () => {
+  const dir = project();
+  sh(dir, 'init', '-q', '-b', 'trunk');
+  const r = setup(dir, 'init', '--local-remote', '--as', 'claude:setup');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(sh(dir, 'branch', '--show-current'), 'main');
+  const remote = sh(dir, 'remote', 'get-url', 'origin');
+  assert.equal(sh(remote, 'symbolic-ref', 'HEAD'), 'refs/heads/main');
+  assert.deepEqual(readJson(manifestPath(dir)).integration, allowEntry('claude:setup'));
+});
+
 test('AC 1: an existing origin is neither re-created nor pushed to, and the created manifest still records the main entry', () => {
   const dir = project();
   sh(dir, 'init', '-q', '-b', 'main');

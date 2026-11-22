@@ -1,0 +1,229 @@
+// DH-1047: a save that changes only a task's four role fields records one new version and one role-change receipt
+// joining it to the saved one, so a READY task keeps its grill, rechecks and READY approval, a claimed task keeps its
+// claim and stage, and a REVIEW task stays REVIEW. Every other save keeps today's draft receipt and stage drop.
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { canonical, normativeValues, parseTask, renderTask, sha256, taskVersion } from '../components/backlog/lib/format.mjs';
+import { buildModel, deriveTask } from '../components/backlog/lib/state.mjs';
+import { fixtures, gate, git, ledgerTip, run, task, taskPath } from './backlog-helpers.mjs';
+
+const ROLE_FIELDS = ['po', 'owner', 'coordinator', 'implementer'];
+
+const history = (project, id) => task(project, ['history', '--task', id, '--json']).history;
+const roleChanges = (project, id) => history(project, id).filter((r) => r.type === 'role-change');
+const drafts = (project, id) => history(project, id).filter((r) => r.type === 'draft');
+const receiptOf = (project, file) => JSON.parse(git(project, 'show', `origin/hb/backlog:${file}`));
+const snapshotOf = (project, version) => JSON.parse(git(project, 'show', `origin/hb/backlog:versions/${version}.json`));
+const status = (project, id) => task(project, ['status', id, '--json']);
+const refused = (project, args, opts) => { const res = run(project, args, opts); assert.equal(res.status, 1, res.stdout + res.stderr); return res.stderr; };
+
+// Edits one role field of the task file in backlog/ and saves it.
+function setRole(project, id, field, value, as) {
+  const file = taskPath(project, id);
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(new RegExp(`^${field}:.*$`, 'm'), `${field}: ${value}`));
+  return task(project, ['save', id, '--json'], { as });
+}
+
+describe('backlog role changes', () => {
+  test('a READY task keeps its stage, grill and READY approval, and records one role-change receipt', () => {
+    const { project } = fixtures.ready();
+    const before = status(project, 'DH-1');
+    const saved = setRole(project, 'DH-1', 'po', 'human:alice', 'claude:coord');
+    const after = status(project, 'DH-1');
+    assert.equal(after.stage, 'READY');
+    assert.notEqual(after.version, before.version);
+    assert.equal(saved.version, after.version);
+    assert.equal(gate(project, 'DH-1', 'READY').ok, true);
+    assert.deepEqual(gate(project, 'DH-1', 'READY').reasons, []);
+    // One new version and one role-change receipt, and no new draft receipt: the saver did not draft the new version.
+    const changes = roleChanges(project, 'DH-1');
+    assert.equal(changes.length, 1);
+    assert.equal(drafts(project, 'DH-1').length, 1);
+    const receipt = receiptOf(project, changes[0].receipt);
+    assert.deepEqual([receipt.from, receipt.to, receipt.attestation], [before.version, after.version, 'roles-only']);
+    assert.deepEqual(receipt.roles, { po: 'human:alice', owner: 'human:robert', coordinator: 'claude:coord', implementer: 'pool:agents' });
+    // Both versions are on the ledger as snapshots that hash to their names, so the receipt can be verified later.
+    for (const version of [receipt.from, receipt.to]) {
+      const snapshot = snapshotOf(project, version);
+      assert.equal(snapshot.version, version);
+      assert.equal(sha256(canonical(snapshot.values)), version);
+    }
+    assert.ok(!task(project, ['groom', 'DH-1', '--json']).findings.some((f) => f.rule === 'ready-invalidated'));
+  });
+
+  test('a READY task keeps its stage when the implementer or the coordinator moves', () => {
+    const { project } = fixtures.ready();
+    setRole(project, 'DH-1', 'implementer', 'human:robert', 'claude:coord');
+    assert.equal(status(project, 'DH-1').stage, 'READY');
+    setRole(project, 'DH-1', 'coordinator', 'claude:other', 'claude:coord');
+    const after = status(project, 'DH-1');
+    assert.equal(after.stage, 'READY');
+    assert.equal(roleChanges(project, 'DH-1').length, 2);
+  });
+
+  test('a claimed task keeps its claim and stays IMPLEMENTING when po, then implementer, move', () => {
+    const { project } = fixtures.claimed();
+    const claim = history(project, 'DH-1').find((r) => r.type === 'claim');
+    assert.equal(status(project, 'DH-1').stage, 'IMPLEMENTING');
+    setRole(project, 'DH-1', 'po', 'human:alice', 'claude:coord');
+    let now = status(project, 'DH-1');
+    assert.equal(now.stage, 'IMPLEMENTING');
+    assert.equal(now.claim.actor.id, 'codex:w1');
+    assert.equal(now.claim.receipt, claim.receipt);
+    // The claim is judged by the implementer its own version named, so moving the field does not unseat it.
+    setRole(project, 'DH-1', 'implementer', 'human:robert', 'claude:coord');
+    now = status(project, 'DH-1');
+    assert.equal(now.stage, 'IMPLEMENTING');
+    assert.equal(now.claim.actor.id, 'codex:w1');
+    assert.equal(roleChanges(project, 'DH-1').length, 2);
+  });
+
+  test('a REVIEW task stays REVIEW when its coordinator moves', () => {
+    const { project } = fixtures.at('REVIEW');
+    assert.equal(status(project, 'DH-1').stage, 'REVIEW');
+    setRole(project, 'DH-1', 'coordinator', 'claude:other', 'claude:coord');
+    const after = status(project, 'DH-1');
+    assert.equal(after.stage, 'REVIEW');
+    assert.equal(roleChanges(project, 'DH-1').length, 1);
+  });
+
+  test('a save that also changes another field or section text keeps today\'s draft and drops the approval', () => {
+    const { project } = fixtures.ready();
+    const file = taskPath(project, 'DH-1');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^po:.*$/m, 'po: human:alice').replace('Do DH-1.', 'Do DH-1 and more.'));
+    task(project, ['save', 'DH-1'], { as: 'claude:coord' });
+    assert.equal(roleChanges(project, 'DH-1').length, 0);
+    assert.equal(status(project, 'DH-1').stage, 'REFINING');
+    assert.equal(drafts(project, 'DH-1').length, 2);
+    assert.match(gate(project, 'DH-1', 'READY').reasons.join(), /differs from the grilled one|no PO approval/);
+  });
+
+  test('a role-only save by anyone else keeps the draft receipt and moves a READY task back to REFINING', () => {
+    const { project } = fixtures.ready();
+    setRole(project, 'DH-1', 'po', 'human:alice', 'codex:w1');
+    assert.equal(roleChanges(project, 'DH-1').length, 0);
+    assert.equal(drafts(project, 'DH-1').length, 2);
+    assert.equal(status(project, 'DH-1').stage, 'REFINING');
+    assert.match(gate(project, 'DH-1', 'READY').reasons.join(), /no PO approval for the current version/);
+  });
+
+  test('a role-only owner move after the owner accepted is refused with the gate reasons and writes nothing', () => {
+    const { project, remote } = fixtures.at('DONE');
+    assert.equal(status(project, 'DH-1').stage, 'DONE');
+    const tip = ledgerTip(remote);
+    const file = taskPath(project, 'DH-1');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^owner:.*$/m, 'owner: human:alice'));
+    const stderr = refused(project, ['save', 'DH-1'], { as: 'human:robert' });
+    assert.match(stderr, /^task: changing the roles of DH-1 would move it from DONE to ACCEPTANCE; DONE: .*not the owner/);
+    assert.equal(ledgerTip(remote), tip);
+    assert.equal(status(project, 'DH-1').stage, 'DONE');
+    assert.equal(roleChanges(project, 'DH-1').length, 0);
+  });
+
+  test('a DONE task whose po moves stays DONE instead of reopening', () => {
+    const { project } = fixtures.at('DONE');
+    setRole(project, 'DH-1', 'po', 'human:alice', 'claude:coord');
+    const after = status(project, 'DH-1');
+    assert.equal(after.stage, 'DONE');
+    assert.equal(roleChanges(project, 'DH-1').length, 1);
+  });
+
+  test('a role-only save after a path change chains both receipts and keeps the READY stage', () => {
+    const { project } = fixtures.ready();
+    task(project, ['paths', 'DH-1', 'src/moved.mjs'], { as: 'claude:coord' });
+    setRole(project, 'DH-1', 'po', 'human:alice', 'claude:coord');
+    const after = status(project, 'DH-1');
+    assert.equal(after.stage, 'READY');
+    assert.equal(roleChanges(project, 'DH-1').length, 1);
+    const change = roleChanges(project, 'DH-1')[0];
+    const paths = history(project, 'DH-1').filter((r) => r.type === 'path-change');
+    assert.equal(receiptOf(project, change.receipt).from, receiptOf(project, paths[0].receipt).to);
+  });
+});
+
+// --- the gate's own reading of a role-change receipt ---
+
+const SECTIONS = { description: 'Do it.', scope: 'The change.', excluded: 'Nothing else.', acceptance: [{ checked: false, text: 'It works' }], dod: [{ checked: false, text: 'Tests pass' }], plan: '1. Build it', questions: '' };
+const actor = (id) => ({ id, kind: id.startsWith('human:') ? 'human' : 'agent', host: id.split(':')[0], session: `s-${id}`, model: 'm' });
+
+// A READY and claimed task at the `from` roles and a task file at the `to` roles, with the receipts that count for
+// both and one role-change receipt bridging them. `receiptRoles` overrides the receipt's four values,
+// `snapshotOld: false` leaves the old snapshot out, `describeNext` makes the versions differ in more than the roles,
+// and `actorId` is who wrote the role change.
+function roleModel({ fromRoles = {}, toRoles = {}, receiptRoles, actorId = 'claude:coord', snapshotOld = true, describeNext, claim = true } = {}) {
+  const base = { id: 'DH-1', title: 'DH-1', status: 'IDEA', created_date: '2026-01-01', labels: [], dependencies: [], ordinal: 1,
+    po: 'human:robert', owner: 'human:robert', coordinator: 'claude:coord', implementer: 'pool:agents', baseline: 'main', integration: 'main', environment: 'local', permissions: 'none', paths: ['src/a.mjs'] };
+  const oldText = renderTask({ ...base, ...fromRoles }, SECTIONS);
+  const newText = renderTask({ ...base, ...toRoles }, { ...SECTIONS, ...(describeNext ? { description: describeNext } : {}) });
+  const oldVersion = taskVersion(parseTask(oldText)), newVersion = taskVersion(parseTask(newText));
+  const files = new Map([['tasks/dh-1 - dh-1.md', newText]]);
+  const order = new Map();
+  let n = 0;
+  const add = (name, data) => {
+    files.set(name, JSON.stringify({ task: 'DH-1', at: `2026-01-01T00:00:0${n}.000Z`, role: 'r', harness: { release: 't', scriptHash: 'x' }, ...data }));
+    order.set(name, { index: n++, commit: null });
+  };
+  add('receipts/DH-1/00-draft.json', { type: 'draft', actor: actor('claude:coord'), taskVersion: oldVersion });
+  add('receipts/DH-1/01-grill.json', { type: 'grill', actor: actor('claude:reviewer'), taskVersion: oldVersion, findings: [] });
+  add('receipts/DH-1/02-po.json', { type: 'po-decision', actor: actor('human:robert'), outcome: 'approve', taskVersion: oldVersion, channel: 'c' });
+  if (claim) add('receipts/DH-1/03-claim.json', { type: 'claim', actor: actor('codex:w1'), taskVersion: oldVersion, branch: 'hb/task/DH-1', baseline: 'abc' });
+  const to = parseTask(newText);
+  add('receipts/DH-1/04-role.json', { type: 'role-change', actor: actor(actorId), from: oldVersion, to: newVersion,
+    roles: receiptRoles ?? Object.fromEntries(ROLE_FIELDS.map((k) => [k, normativeValues(to)[k]])), attestation: 'roles-only' });
+  if (snapshotOld) files.set(`versions/${oldVersion}.json`, JSON.stringify({ version: oldVersion, values: normativeValues(parseTask(oldText)) }));
+  files.set(`versions/${newVersion}.json`, JSON.stringify({ version: newVersion, values: normativeValues(to) }));
+  const model = buildModel(files, order);
+  const d = deriveTask(model, 'DH-1', { repo: null, memo: new Map() });
+  return { model, d, oldVersion, newVersion, receipt: 'receipts/DH-1/04-role.json' };
+}
+
+test('a verified role change keeps the READY approval and the claim counting', () => {
+  const { d } = roleModel({ toRoles: { po: 'human:alice', implementer: 'human:alice' } });
+  assert.equal(d.stage, 'IMPLEMENTING');
+  assert.equal(d.gates.find((g) => g.into === 'READY').ok, true);
+  assert.equal(d.gates.find((g) => g.into === 'IMPLEMENTING').ok, true);
+  assert.equal(d.claim.actor.id, 'codex:w1');
+});
+
+test('a role change whose values differ from the new version, or whose versions differ in more, bridges nothing', () => {
+  for (const options of [
+    { receiptRoles: { po: 'human:wrong', owner: 'human:robert', coordinator: 'claude:coord', implementer: 'pool:agents' } },
+    { describeNext: 'Something else entirely.' },
+    { snapshotOld: false },
+  ]) {
+    const { d } = roleModel({ toRoles: { po: 'human:alice' }, ...options });
+    assert.equal(d.stage, 'REFINING', JSON.stringify(options));
+    assert.match(d.gates.find((g) => g.into === 'READY').reasons.join(), /no PO approval for the current version/);
+  }
+});
+
+test('a role change by anyone but the coordinator, PO, owner or a delegate is ignored', () => {
+  const { d, receipt } = roleModel({ toRoles: { po: 'human:alice' }, actorId: 'claude:someone' });
+  assert.equal(d.stage, 'REFINING');
+  assert.ok(d.ignored.some((x) => x.receipt === receipt && x.reason === 'claude:someone is not the coordinator, the PO, the owner or a delegate'));
+});
+
+test('the owner in force may move the owner, and a cleared role is a valid value', () => {
+  const moved = roleModel({ toRoles: { owner: 'human:alice' }, actorId: 'human:robert' });
+  assert.equal(moved.d.stage, 'IMPLEMENTING');
+  assert.deepEqual(moved.d.claim.actor.id, 'codex:w1');
+  // The newly named owner may record the change too.
+  const named = roleModel({ toRoles: { owner: 'human:alice' }, actorId: 'human:alice' });
+  assert.equal(named.d.stage, 'IMPLEMENTING');
+  // An empty role is a value like any other: clearing the owner keeps the bridge.
+  const cleared = roleModel({ fromRoles: { owner: 'human:robert' }, toRoles: { owner: '' }, actorId: 'human:robert' });
+  assert.equal(cleared.d.stage, 'IMPLEMENTING');
+});
+
+test('a role change is refused in the ledger when its roles are missing or malformed', () => {
+  const base = { id: 'DH-1', title: 'DH-1', status: 'IDEA', created_date: '2026-01-01', labels: [], dependencies: [], ordinal: 1,
+    po: 'human:robert', owner: 'human:robert', coordinator: 'claude:coord', implementer: 'pool:agents', baseline: 'main', integration: 'main', environment: 'local', permissions: 'none', paths: ['src/a.mjs'] };
+  const text = renderTask(base, SECTIONS);
+  const version = taskVersion(parseTask(text));
+  for (const roles of [{ po: 'a', owner: 'b', coordinator: 'c' }, { po: 'a', owner: 'b', coordinator: 'c', implementer: 1 }, 'roles']) {
+    const files = new Map([['tasks/dh-1 - dh-1.md', text], ['receipts/DH-1/00-role.json', JSON.stringify({ at: '2026-01-01T00:00:00.000Z', role: 'r', harness: {}, task: 'DH-1', type: 'role-change', actor: actor('claude:coord'), from: version, to: 'f'.repeat(64), roles, attestation: 'roles-only' })]]);
+    const model = buildModel(files, new Map([['receipts/DH-1/00-role.json', { index: 0, commit: null }]]));
+    assert.ok(model.errors.some((e) => /roles must name po, owner, coordinator and implementer as text/.test(e)), JSON.stringify(roles));
+  }
+});

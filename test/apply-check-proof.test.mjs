@@ -141,9 +141,10 @@ test('AC 4: hb apply prints one line naming the folder and the exact trust comma
   const namedProbe = trustProbe(dir, { named: work, plugins: () => [{ id: 'other@market' }] });
   const named = doctor(dir, { external, probe: namedProbe });
   assert.equal(named.claudeTrust, `Claude Code has not been trusted in ${dir}; accept its workspace trust prompt with: CLAUDE_CONFIG_DIR=${shellFolder(work)} claude`);
-  // The plugin is listed: no line, and no manual "cannot be checked" line either.
+  // The plugin is listed: no line. An unreadable list prints none either.
   const listedProbe = trustProbe(dir, { plugins: () => [{ id: 'hb-core@skills-dir', enabled: true }] });
   const listed = await applyWithTrustProbe(dir, listedProbe);
   assert.equal(listed.claudeTrust, null);
   assert.equal(printed(listed).some((l) => l.includes('workspace trust')), false);
+  assert.equal(doctor(dir, { external, probe: trustProbe(dir, { plugins: () => null }) }).claudeTrust, undefined);
 });

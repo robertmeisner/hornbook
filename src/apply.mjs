@@ -223,7 +223,8 @@ async function applyPrepared(project, { force, actor, ignoreUnreadableRuns, inst
   if (!workTree.ok || workTree.stdout.trim() !== 'true') throw new Error('not a git work tree; run git init, then hb init --local-remote');
   if (!git(project, 'remote', 'get-url', 'origin').ok) throw new Error('no origin remote; run hb init --local-remote or git remote add origin');
   const manifest = loadManifest(project);
-  if (!Object.keys(manifest.checks ?? {}).length) throw new Error(noChecks(project));
+  // `checks: none` is the project's declaration that no internal check runs; an empty map with no declaration stays refused.
+  if (manifest.checks !== 'none' && !Object.keys(manifest.checks ?? {}).length) throw new Error(noChecks(project));
   // The backlog init after activation refuses this folder; refuse it now, before anything is written.
   if (Object.values(manifest.components ?? {}).some((c) => c.kind === 'backlog' && c.enabled !== false)) foreignBacklog();
   // The apply that creates the ledger also records the roles of the first setup (below), under the name it was given.

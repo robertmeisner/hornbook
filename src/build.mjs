@@ -796,6 +796,10 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   // for every Jev release; the legacy layout (recoverRelease's third try) writes it only with a workflows component, as releases
   // built before this did, so their content hashes the same.
   const jev = manifest.jev === true;
+  // A declared `checks: none` ships an empty shared check map, so every consumer that reads a check map keeps refusing
+  // `no-checks`; the declaration travels in its own record, which names the manifest file and line that carried it.
+  const checksNone = manifest.checks === 'none' ? manifest.checksNone ?? null : null;
+  const checksMap = manifest.checks === 'none' ? {} : manifest.checkTiers?.full ?? manifest.checks ?? {};
   // The settings file hashes the retrospective setting and the Jev switch, Jev off included, so release.json cannot change either
   // unseen. The legacy layout (recoverRelease's third try) writes it only when the manifest sets an improvement, as before.
   if (!legacy || manifest.improvement !== undefined) writeJson(path.join(tmp, SETTINGS_FILE), { improvement: manifest.improvement ?? null, jev });
@@ -832,7 +836,8 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
       const names = node.missing.map((n) => `"${n}"`).join(' and ');
       console.error(`hb: the policy has no ${names} rule below its "${FURTHER_RULES_HEADING}" line, so the implement and fix prompts of harness-task carry the session core alone and not ${node.missing.length > 1 ? 'those rules' : 'that rule'}. Update the base pin to a release whose policy has ${node.missing.length > 1 ? 'them' : 'it'}.`);
     }
-    writeJson(path.join(tmp, 'archon/harness/.shared/checks.json'), manifest.checkTiers?.full ?? manifest.checks ?? {});
+    writeJson(path.join(tmp, 'archon/harness/.shared/checks.json'), checksMap);
+    if (checksNone) writeJson(path.join(tmp, 'archon/harness/.shared/checks-declaration.json'), { checks: 'none', ...checksNone });
     if (manifest.checkSetup !== undefined) writeJson(path.join(tmp, 'archon/harness/.shared/check-setup.json'), manifest.checkSetup);
     if (manifest.checkTiers) writeJson(path.join(tmp, 'archon/harness/.shared/check-tiers.json'), manifest.checkTiers);
     writeJson(path.join(tmp, 'archon/harness/.shared/test-budget.json'), manifest.testBudget ?? {});
@@ -856,7 +861,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   const guideDocs = guideSources ?? readGuideSources();
   const guide = renderGuide({
     id, lockFingerprint: lock.fingerprint, builder: { version: builder.version }, components, gates, descriptions,
-    checks: manifest.checkTiers?.full ?? manifest.checks ?? {},
+    checks: checksMap, checksNone,
   }, guideDocs);
   writeFile(path.join(tmp, GUIDE_DIR, 'SKILL.md'), guide.skill);
   if (guideSources) writeFile(path.join(tmp, GUIDE_DIR, 'guide.md'), guide.guide);
@@ -880,6 +885,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   writeJson(path.join(tmp, 'release.json'), {
     id, name: manifest.name, version: manifest.version, content, lockFingerprint: lock.fingerprint, builder,
     components, plugins, skills, tools, gates, sessions, sessionFallbacks, agents, backlog,
+    ...(checksNone && { checks: 'none' }),
     improvement: manifest.improvement ?? null, jev, estimate,
     // The release commands as the manifest sets them, so hb release can name a change to them (DH-1041); release.include
     // is a staging path, not a command.

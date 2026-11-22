@@ -24,7 +24,7 @@ import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine
 import { refuseShared } from '../src/source-release.mjs';
 import { platformLine } from '../src/tools.mjs';
 import { addComponent, initProject, newProjectLimitsLine, setComponent } from '../src/edit.mjs';
-import { stopNext, stopNotice } from '../src/limits.mjs';
+import { capsLine, stopNext, stopNotice } from '../src/limits.mjs';
 import { cleanPlan, cleanRemove, formatClean, retireRun } from '../src/clean.mjs';
 import { CODEX_QUESTION, agentAuth, doctor, hbOrigin, nextSteps, originLine, printDoctor, printNextSteps } from '../src/doctor.mjs';
 import { diffReleases, printDiff } from '../src/diff.mjs';
@@ -54,7 +54,7 @@ process.stdout.on('error', (e) => {
 
 const USAGE = `hb <command> [--project dir] [--help]
 
-  init [--local-remote]                 write the project's manifest, hornbook.json
+  init [--local-remote] [--as <host:name>]  write the project's manifest, hornbook.json
   apply                                 install and configure the complete harness
   build [--bump patch|minor|major]      build a candidate release; activates nothing
   upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe]
@@ -280,7 +280,7 @@ if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--pr
 const HELP = {
   host: 'hb host import [--path source] [--check run-id]',
   runs: 'hb runs report [--days <n>] [--end <date>] [--json] | hb runs recent [--limit <n>] [--json]',
-  init: 'hb init [--local-remote]',
+  init: 'hb init [--local-remote] [--as <host:name>]',
   apply: 'hb apply [--force] [--as host:name]',
   build: 'hb build [--bump patch|minor|major]',
   upgrade: 'hb upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe]',
@@ -322,7 +322,7 @@ const HELP = {
 const EXAMPLE = {
   host: 'hb host import',
   runs: 'hb runs report --days 7',
-  init: 'hb init --local-remote',
+  init: 'hb init --local-remote --as claude:setup',
   apply: 'hb apply',
   build: 'hb build --bump patch',
   upgrade: 'hb upgrade --bump patch',
@@ -636,7 +636,7 @@ const commands = {
     if (opts.json) show(result); else console.log(formatReport(result));
   },
   init: () => {
-    const result = initProject(project, { localRemote: opts['local-remote'] });
+    const result = initProject(project, { localRemote: opts['local-remote'], as: opts.as });
     const { items, note } = nextSteps(project, { manifestOnly: true });
     show({ ...result, nextSteps: items, nextStepsNote: note });
     if (typeof result.checksNote === 'string') toStderr(result.checksNote);
@@ -975,6 +975,9 @@ const commands = {
       show(summary);
       taskRecordFailure(r);
       if (stopNotice(r)) console.error(stopNotice(r));
+      // The step caps the run's release was built with (DH-1051); a release built before derived caps prints no line.
+      const caps = capsLine(r.workflow, r.limits?.stepCaps);
+      if (caps) console.error(caps);
       if (r.readOnly) return console.error(STORED_VERDICT(r.run));
       if (r.verdict !== 'running' && r.tokens) {
         console.error(stepTable(r.tokens));
@@ -1017,6 +1020,9 @@ const commands = {
     };
     // The step table and the cost-record outcome go to stderr after the summary; neither changes the exit code.
     const costs = () => {
+      // The step caps the run's release was built with (DH-1051); a release built before derived caps prints no line.
+      const caps = capsLine(r.workflow, r.limits?.stepCaps);
+      if (caps) console.error(caps);
       console.error(stepTable(r.tokens));
       if (r.retrospective?.line) console.error(r.retrospective.line);
       const c = recoveryCosts ?? updateCostRecord(project);

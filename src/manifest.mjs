@@ -21,6 +21,30 @@ function absolutize(components, baseDir) {
   return components;
 }
 
+// The exact string `none` is a project's declaration that no internal check runs; any other string is refused. Checked
+// per layer, before the merge, so an invalid inherited value cannot hide behind a valid override.
+const CHECK_FORMS = 'checks must be a map of check names to commands, or the single string "none" to declare that no internal check runs';
+function checkChecks(value, MANIFEST) {
+  if (typeof value === 'string' && value !== 'none') throw new Error(`${MANIFEST}: ${CHECK_FORMS}; it is "${value}"`);
+}
+
+// A project's own `none` overrides an inherited check map, and its own map (an empty one included) overrides an inherited `none`.
+function mergeChecks(base, own) {
+  if (own === 'none') return 'none';
+  if (own !== null && typeof own === 'object' && !Array.isArray(own)) return { ...(base !== null && typeof base === 'object' ? base : {}), ...own };
+  return base === 'none' ? 'none' : { ...base, ...own };
+}
+
+// The layer that carried `checks: none`, as the release names it: relative to the project when it is inside it, and the
+// shipped profile form `hb:<name>` when it comes from there.
+function declarationFile(file, projectDir) {
+  for (const [root, prefix] of [[projectDir, ''], [PROFILES, 'hb:']]) {
+    const rel = path.relative(root, file);
+    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return `${prefix}${rel.split(path.sep).join('/')}`;
+  }
+  return file.split(path.sep).join('/');
+}
+
 // Checked per layer, before the merge, so an invalid inherited value cannot hide behind a valid override.
 function checkOptimisation(o, MANIFEST) {
   if (o === null || typeof o !== 'object' || Array.isArray(o)) throw new Error(`${MANIFEST}: optimisation must be an object`);
@@ -151,6 +175,9 @@ export function loadManifest(projectDir, { refresh = false, locked = false, offl
   let pinsRead;
   const pinsOf = () => (pinsRead ??= readJson(lockPath(projectDir), {}).bases ?? {});
   const bases = {};
+  // The most derived layer that carried `checks: none`, which is the one the merged declaration comes from when the
+  // merge keeps it. A git base is named by its reference, not by the cache path it was read from.
+  let checksNoneAt = null;
   // A repeated link is named with the links from its first appearance, so the message reads A -> B -> A.
   const link = (chain, id, label) => {
     const at = chain.findIndex((l) => l.id === id);
@@ -183,6 +210,9 @@ export function loadManifest(projectDir, { refresh = false, locked = false, offl
     if (rel && rel.split(path.sep)[0] !== '..' && !path.isAbsolute(rel)) checkShippedPins(file, raw.components ?? {});
     const tb = raw.testBudget;
     if ('testBudget' in raw && (tb === null || typeof tb !== 'object' || Array.isArray(tb))) throw new Error(`${MANIFEST}: testBudget must be an object`);
+    if ('checks' in raw) checkChecks(raw.checks, MANIFEST);
+    // Layers load from the most derived to the base, so the first one that says none is the one the project's own text wins from.
+    if (raw.checks === 'none' && !checksNoneAt) checksNoneAt = from ? { ref: from } : { file };
     if ('optimisation' in raw) checkOptimisation(raw.optimisation, MANIFEST);
     if ('providers' in raw) checkProviders(raw.providers, MANIFEST);
     const lim = raw.limits;
@@ -218,7 +248,7 @@ export function loadManifest(projectDir, { refresh = false, locked = false, offl
       ...own,
       components,
       archon,
-      checks: { ...base.checks, ...own.checks },
+      checks: mergeChecks(base.checks, own.checks),
       testBudget: { ...base.testBudget, ...own.testBudget },
       optimisation: { ...base.optimisation, ...own.optimisation },
       limits: { ...base.limits, ...own.limits },
@@ -230,7 +260,9 @@ export function loadManifest(projectDir, { refresh = false, locked = false, offl
   const root = path.resolve(projectDir, MANIFEST);
   const manifest = load(root, [{ id: root, label: root }], null);
   validate(manifest, MANIFEST);
-  return { ...manifest, bases };
+  const checksNone = manifest.checks === 'none' && checksNoneAt
+    ? { file: checksNoneAt.ref ?? declarationFile(checksNoneAt.file, path.resolve(projectDir)), line: 'checks: none' } : null;
+  return { ...manifest, bases, ...(checksNone && { checksNone }) };
 }
 
 // A patch must never write one of these keys: an assignment to it reaches a prototype, directly or through a
@@ -299,6 +331,8 @@ export function validate(m, MANIFEST = 'the manifest') {
     if (!['suiteSeconds', 'fileSeconds'].includes(k)) fail(`testBudget.${k} is not a setting`);
     if (v !== null && !(typeof v === 'number' && v > 0)) fail(`testBudget.${k} must be a positive number or null`);
   }
+  // `none` declares that no internal check runs, so a tier map has nothing to run: the two forms cannot be combined.
+  if (m.checks === 'none' && m.checkTiers !== undefined) fail(`${CHECK_FORMS}; "none" cannot be combined with checkTiers, so keep one form`);
   if (m.checkSetup !== undefined && !(Array.isArray(m.checkSetup) && m.checkSetup.length && m.checkSetup.every((x) => typeof x === 'string' && x.trim()))) fail('checkSetup must be a nonempty argv array of nonempty strings');
   if (m.checkTiers !== undefined) {
     const tiers = m.checkTiers;

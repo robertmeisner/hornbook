@@ -1041,9 +1041,36 @@ function claimBase(root) {
   } catch { return null; }
 }
 
+// The release's declaration that no internal check runs, read from the release copy in the project's state folder: a run
+// step can write the worktree copy of the shared files, so that copy is never the authority. null when it declares none.
+function declaredNone() {
+  try {
+    const release = fs.existsSync(`${SHARED}/identity.json`) ? readJson(`${SHARED}/identity.json`).release : null;
+    const project = release ? projectCheckout() : null;
+    if (!project) return null;
+    const dir = statePath(project, 'releases', release);
+    if (readJson(path.join(dir, 'release.json')).checks !== 'none') return null;
+    const declaration = readJson(path.join(dir, 'archon/harness/.shared/checks-declaration.json'));
+    return declaration?.checks === 'none' && typeof declaration.file === 'string' && typeof declaration.line === 'string'
+      ? { file: declaration.file, line: declaration.line } : null;
+  } catch { return null; }
+}
+
+// A check gate on a declared `checks: none` release records itself not applicable and runs nothing: no check command, no
+// check setup, no heavy-check slot and no pass. Returns the record when that is the case, null otherwise.
+function notApplicable(outDir, gate) {
+  const declaration = declaredNone();
+  if (!declaration) return null;
+  const record = { gate, state: 'not-applicable', declaration };
+  writeJson(path.join(outDir, 'checks-not-applicable.json'), record);
+  console.log(`check gate ${gate} not applicable: ${declaration.file} declares ${declaration.line}; no internal check runs`);
+  return record;
+}
+
 async function checks(outDir, step = null, flag) {
   if (step?.startsWith('--')) die('usage: checks <outDir> [<step>] [--reuse]');
   if (step === 'implement' && blocked(outDir)) return console.log('checks passed through: implement needs a coordinator decision');
+  if (notApplicable(outDir, step ?? 'required-check')) return;
   const out = (...a) => { const r = git(...a); return r.status === 0 ? r.stdout.trim() || null : null; };
   const head = out('rev-parse', 'HEAD'), tree = out('rev-parse', 'HEAD^{tree}');
   const st = git('status', '--porcelain');
@@ -1720,6 +1747,17 @@ function postFixEvidence(outDir, n) {
   if (!fs.existsSync(dir)) return { pending: true };
   const attempt = postFixAttempt(outDir, n);
   if (attempt?.error) return attempt;
+  // A declared `checks: none` release records the post-fix gate as not applicable instead of any check evidence. The
+  // record is a run-written file, so it counts only with the release's own declaration, from the project state.
+  let none = null;
+  try { none = readJson(path.join(dir, 'checks-not-applicable.json')); } catch { /* no record */ }
+  if (none) {
+    const declaration = declaredNone();
+    return declaration && none.state === 'not-applicable' && none.gate === 'post-fix'
+      && none.declaration?.file === declaration.file && none.declaration?.line === declaration.line
+      ? { notApplicable: true, dir }
+      : { error: `post-fix ${n}: not-applicable evidence on a release that does not declare checks: none` };
+  }
   if (!fs.existsSync(path.join(dir, 'checks.json'))) {
     if (attempt?.state === 'running') return { pending: true };
     return { error: `post-fix ${n}: missing or malformed evidence: no checks.json and no proven interrupted attempt` };
@@ -1761,7 +1799,7 @@ function postFix(outDir, n) {
   const state = postFixEvidence(outDir, n);
   if (state === null || state.pending) return null;
   if (state.error) die(state.error);
-  return state.entries.every((r) => r.exitCode === 0);
+  return state.notApplicable ? true : state.entries.every((r) => r.exitCode === 0);
 }
 
 // Full checks for fix n on its clean committed head, with proven interrupted retries. The last allowed round's fix is never reviewed, so its
@@ -2792,6 +2830,9 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
     const result = spawnHidden(process.execPath, [process.argv[1], 'commits', outDir], { encoding: 'utf8' });
     if (result.status !== 0) items.push(`run: commits gate: ${`${result.stdout ?? ''}${result.stderr ?? ''}`.trim() || 'process failed'}`);
     else if (notClean()) items.push('run: the worktree is not clean: commit the remaining changes, then report complete again');
+    // A declared `checks: none` release has no check to run: the stop check records the gate not applicable and runs no
+    // suite, setup or heavy-check slot.
+    else if (notApplicable(outDir, 'implement')) checksState = 'not-applicable';
     else {
       fs.rmSync(path.join(outDir, 'checks.json'), { force: true });
       const before = blockedChecks(outDir);

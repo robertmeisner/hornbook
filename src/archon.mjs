@@ -10,7 +10,7 @@ import { canonical, parseTask, runMessage, taskVersion } from '../components/bac
 import { harnessGitConfig, personalFiles, precheck } from './archon-gitconfig.mjs';
 import { timeoutFrom } from '../components/backlog/lib/jev.mjs';
 import { DETACHED, STOP_SIGNALS, endTree } from '../components/backlog/lib/process-tree.mjs';
-import { capStop, dayRefusal, daySpend, releaseLimits, runSpend, spendGapLine, spendStop, weighedRunTokens } from './limits.mjs';
+import { capsLine, capStop, dayRefusal, daySpend, releaseLimits, runSpend, spendGapLine, spendStop, weighedRunTokens } from './limits.mjs';
 import { accounting, checkRunList, renderCosts } from './costs.mjs';
 import { readRuns, stepRead, transcriptFolder } from './evidence.mjs';
 import { workflowPluginsProblem } from './workflow-plugins.mjs';
@@ -31,6 +31,18 @@ export function activeRelease(project) {
   const { release } = readActive(project);
   if (!release) throw new Error('no active harness in this project');
   return readJson(path.join(releasePath(project, release), 'release.json'));
+}
+
+// The release's declaration that no internal check runs, read from the release copy in the project's state folder and
+// never from a run-written artifact. Its own place keeps `checks` null for every consumer, since no check ran.
+export function checksNotApplicable(project, releaseId) {
+  try {
+    const dir = releasePath(project, releaseId);
+    if (readJson(path.join(dir, 'release.json'), null)?.checks !== 'none') return null;
+    const declaration = readJson(path.join(dir, 'archon/harness/.shared/checks-declaration.json'), null);
+    return declaration?.checks === 'none' && typeof declaration.file === 'string' && typeof declaration.line === 'string'
+      ? { state: 'not-applicable', file: declaration.file, line: declaration.line } : null;
+  } catch { return null; }
 }
 
 // The codex lookup takes over a second on Windows, and the daily spend check makes one Archon call per run of the day,
@@ -652,6 +664,8 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
   } : null;
   // Every problem is gathered by now: a refused run with none is the settled run its rounds show, whatever Archon reports.
   const repaired = refused && !problems.length;
+  // A run on a release that declares checks: none records the declaration from that release, in its own field.
+  const notApplicable = release && started.problems.length === 0 ? checksNotApplicable(project, started.id) : null;
   const record = {
     run: runId, workflow, status: repaired ? 'completed' : detail.status,
     ...(continuation && { attempt: continuation.attempt, continuation: {
@@ -673,6 +687,7 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
     provenance,
     ...(baselineEvidence && { baselineEvidence: baselineEvidence.digest, baselineSource: { source: baselineEvidence.source, run: baselineEvidence.run }, baselineFailures: baselineEvidence.failures }),
     checks: readJson(path.join(artifacts, 'checks.json'), null),
+    ...(notApplicable && { checksNotApplicable: notApplicable }),
     tokens, costUsd: tokens.run.costUsd, startedAt: detail.started_at, completedAt: detail.completed_at,
     spend: { usd: spend.usd, tokens: spend.tokens, nodes: spend.nodes, unmetered: spend.unmetered }, limits, stopped: stopped || null,
     // What the run's token limit counted: cache reads at their weight. spend.tokens stays the raw count.
@@ -1429,8 +1444,12 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   for (const need of needs.values()) if (!need.present && !(refusal && need.id === 'claude')) lines.push(`unmet: ${need.label} is missing; ${need.how}`);
   lines.push(...estimateText(release.estimate, { workflow, sizeClass: taskSizeClass(project, task), deepseek }));
   // A DeepSeek step is left out as the estimate leaves out DeepSeek dollar figures: its reported cost is not its price (docs/findings.md F-DS-3).
-  const gap = spendGapLine(steps.filter((s) => !onDeepseek(s)), releaseLimits(releasePath(project, release.id)));
+  const limits = releaseLimits(releasePath(project, release.id));
+  const gap = spendGapLine(steps.filter((s) => !onDeepseek(s)), limits);
   if (gap) lines.push(gap);
+  // The caps the release was built with (DH-1051); a release built before derived caps has no record and prints no line.
+  const caps = capsLine(workflow, limits.stepCaps);
+  if (caps) lines.push(caps);
   lines.push(noWorktree
     ? 'worktree: --no-worktree was requested; the run works in the current checkout, which it may change'
     : 'worktree: the run uses its own git worktree; the current checkout is left unchanged');
@@ -1641,6 +1660,9 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   if (deliveryLaunch) writeDeliveryLine(project, { workflow, deliveryLaunch });
   // Printed here, so every launcher shows the warning before the run it starts.
   for (const warning of prep.warnings) console.error(warning);
+  // The step caps this run starts with (DH-1051); a release built before derived caps has no record and prints no line.
+  const caps = capsLine(workflow, limits.stepCaps);
+  if (caps) console.error(caps);
   if (effort) console.error(effortLine(effort));
   return prep;
   } catch (error) {

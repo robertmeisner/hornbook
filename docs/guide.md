@@ -34,9 +34,10 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
     - [Your first task](guide/getting-started.md#your-first-task)
     - [Projects with files of their own](guide/getting-started.md#projects-with-files-of-their-own)
     - [Checked on](guide/getting-started.md#checked-on)
-- [`guide/checks.md`](guide/checks.md): check tiers and check setup.
+- [`guide/checks.md`](guide/checks.md): check tiers, check setup and projects graded outside the harness.
   - [Check tiers](guide/checks.md#check-tiers)
   - [Check setup](guide/checks.md#check-setup)
+  - [Checks judged outside the harness](guide/checks.md#checks-judged-outside-the-harness)
 - [`guide/tasks.md`](guide/tasks.md): the fields of a task, its stages from idea to done, closing and splitting.
   - [Everyday use](guide/tasks.md#everyday-use)
     - [The fields of a task](guide/tasks.md#the-fields-of-a-task)

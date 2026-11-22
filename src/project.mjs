@@ -489,7 +489,8 @@ export function activate(project, id, { force = false, action = 'activate', igno
   const history = [...active.history, { release: id, action, from: active.release, at: new Date().toISOString(), ...(release.backlog ? { scriptHash: release.backlog.scriptHash } : {}), ...(unreadRuns && { unreadableRuns: unreadRuns }) }];
   // activatedBy: the hb that made this release active. A rollback activates an older release on purpose; the release
   // gate takes the hb that did it as current, so the project's own recovery step does not lock the project.
-  writeJsonAtomic(activeFile(project), { release: id, content: release.content, lockFingerprint: release.lockFingerprint, builder: release.builder, ...(by && { activatedBy: by }), previous: active.release === id ? active.previous ?? null : active.release, history });
+  // stepCaps is the release's derived step-cap record, which a recovery rebuild reproduces instead of deriving again (DH-1051).
+  writeJsonAtomic(activeFile(project), { release: id, content: release.content, lockFingerprint: release.lockFingerprint, builder: release.builder, ...(release.stepCaps && { stepCaps: release.stepCaps }), ...(by && { activatedBy: by }), previous: active.release === id ? active.previous ?? null : active.release, history });
   onSwitch(id);
   fs.rmSync(pendingFile(project));
   return { id, written: desired.size - adopt.size, adopted: adopt.size, removed: stale.length, reused: Object.keys(reused).length, skipped, ignored: ignoredPaths(project, Object.keys(owned)),

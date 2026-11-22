@@ -185,6 +185,41 @@ function noChecks(project) {
   return `no checks were found at the project root; add the command that runs your tests to ${manifestName(project)}, for example "checks": { "test": "<command>" }, then run hb apply again${workspaces ? '. This project has a workspaces field in package.json: hb does not detect the checks of workspace packages, so write the root command that runs them yourself' : ''}`;
 }
 
+// The check's runner is missing here, without running the project's test (DH-1050): a python module import, a
+// package.json test script, or an npx tool name. A command it cannot judge yields null; so does a present runner.
+function missingRunner(project, command) {
+  const words = command.trim().split(/\s+/);
+  if ((words[0] === 'python' || words[0] === 'python3') && words[1] === '-m' && /^[A-Za-z_][A-Za-z0-9_.]*$/.test(words[2] ?? '')) {
+    const module = words[2];
+    const res = spawnSync(words[0], ['-c', `import ${module}`], { cwd: project, stdio: 'ignore', windowsHide: true });
+    if (res.status === 0) return null;
+    return res.error?.code === 'ENOENT'
+      ? { what: `${words[0]} is not installed`, fix: `install Python 3, or change checks in ${manifestName(project)}` }
+      : { what: `the Python module ${module} is not importable`, fix: `install it with ${words[0]} -m pip install ${module}` };
+  }
+  if (command.trim() === 'npm test' || command.trim() === 'npm run test') {
+    let scripts;
+    try { scripts = readJson(path.join(project, 'package.json'), {}).scripts; } catch { scripts = null; }
+    if (typeof scripts?.test === 'string' && scripts.test.trim()) return null;
+    return { what: 'package.json declares no "test" script', fix: 'add one to package.json, for example "scripts": { "test": "<your test command>" }' };
+  }
+  if (words.length === 2 && words[0] === 'npx' && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(words[1])) {
+    const tool = words[1];
+    if (exists(path.join(project, 'node_modules/.bin', tool)) || run(process.platform === 'win32' ? 'where' : 'which', [tool], { allowFail: true }).ok) return null;
+    return { what: `the tool ${tool} is not in node_modules/.bin or on PATH`, fix: `install it with npm install --save-dev ${tool} (or npm install -g ${tool})` };
+  }
+  return null;
+}
+
+// Before activation: every check whose runner can be judged must be runnable here, and the refusal names the check,
+// the command, the missing part and the fix. A pipeline, a script path or a scoped tool name is left alone.
+function proveChecks(project, checks) {
+  for (const [name, command] of Object.entries(checks)) {
+    const missing = missingRunner(project, command);
+    if (missing) throw new Error(`apply refused before activation: check "${name}" cannot run here: ${command}; ${missing.what}. Fix: ${missing.fix}, or change checks.${name} in ${manifestName(project)}, then run hb apply again`);
+  }
+}
+
 export async function applyProject(project, options = {}) {
   refuseShared(project, 'apply', [...(options.force ? ['--force'] : []), ...(options.actor ? ['--as', options.actor] : [])]);
   const own = ownCheckout(project);
@@ -216,14 +251,17 @@ async function applyPrepared(project, { force, actor, ignoreUnreadableRuns, inst
     foreignBacklog();
     if (unnamed && createsLedger(project)) throw noName();
   }
-  if (!exists(manifestPath(project)) && initProject(project, { platform }).manifest === 'created') {
+  if (!exists(manifestPath(project)) && initProject(project, { platform, as: actor ?? process.env.HB_ACTOR }).manifest === 'created') {
     console.error(newProjectLimitsLine(project));
   }
   const workTree = git(project, 'rev-parse', '--is-inside-work-tree');
   if (!workTree.ok || workTree.stdout.trim() !== 'true') throw new Error('not a git work tree; run git init, then hb init --local-remote');
   if (!git(project, 'remote', 'get-url', 'origin').ok) throw new Error('no origin remote; run hb init --local-remote or git remote add origin');
   const manifest = loadManifest(project);
-  if (!Object.keys(manifest.checks ?? {}).length) throw new Error(noChecks(project));
+  // `checks: none` is the project's declaration that no internal check runs; an empty map with no declaration stays refused.
+  if (manifest.checks !== 'none' && !Object.keys(manifest.checks ?? {}).length) throw new Error(noChecks(project));
+  // Before any build or activation: a check whose runner is not installed here is refused with its fix (DH-1050).
+  if (manifest.checks !== 'none') proveChecks(project, manifest.checks);
   // The backlog init after activation refuses this folder; refuse it now, before anything is written.
   if (Object.values(manifest.components ?? {}).some((c) => c.kind === 'backlog' && c.enabled !== false)) foreignBacklog();
   // The apply that creates the ledger also records the roles of the first setup (below), under the name it was given.
@@ -282,12 +320,15 @@ async function applyPrepared(project, { force, actor, ignoreUnreadableRuns, inst
   const roles = creating && exists(script) ? firstRoles(project, script, actor ?? process.env.HB_ACTOR) : null;
   const report = doctor(project);
   const { manual, nextSteps, nextStepsNote } = report;
+  // The doctor's claude-trust detection, with the exact command: hb apply prints it when Claude Code's plugin list for
+  // the folder in force can be read and lacks hb-core, and prints nothing when it is listed or unreadable (DH-1050).
+  const claudeTrust = report.claudeTrust ?? null;
   const restartWarning = warning();
   if (record.pending) { delete record.pending; writeJson(state, record); }
   const noop = Boolean(activation.noop && !missingTools && registeredBefore === record.registered.length && previousLocal === fs.readFileSync(localFile, 'utf8') && (hadBacklog || !exists(script)));
   const setup = applySetup(project);
   const integration = creating ? backlog?.integration ?? null : null;
-  return { ...activation, noop, replaced, tools, providers: release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : []), local, backlog, integration, roles, restartWarning, manual, nextSteps, nextStepsNote, setup };
+  return { ...activation, noop, replaced, tools, providers: release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : []), local, backlog, integration, roles, restartWarning, claudeTrust, manual, nextSteps, nextStepsNote, setup };
 }
 
 // The roles of the first setup, recorded by the apply that created the ledger, under the name it was given. By default
@@ -343,6 +384,7 @@ export function printApply(result) {
   }
   if (result.integration) console.log(`Integration branch recorded: ${result.integration}; change it with hb task set integration <branch>`);
   if (result.restartWarning) console.log(result.restartWarning);
+  if (result.claudeTrust) console.log(result.claudeTrust);
   if (result.manual?.length) console.log('Manual steps:');
   for (const step of result.manual ?? []) console.log(`  ${step}`);
   const skipped = result.local?.skipped ?? [];

@@ -1382,6 +1382,20 @@ function activeRelease() {
   } catch { return null; }
 }
 
+// The active release's declaration that no internal check runs, from the release copy in the state folder; null when it
+// has none. On such a release a receipt can neither record nor claim check evidence.
+function checksNoneDeclaration() {
+  const id = activeRelease();
+  if (!id) return null;
+  try {
+    const dir = statePath(call.project, 'releases', id);
+    if (JSON.parse(fs.readFileSync(path.join(dir, 'release.json'), 'utf8')).checks !== 'none') return null;
+    const declaration = JSON.parse(fs.readFileSync(path.join(dir, 'archon/harness/.shared/checks-declaration.json'), 'utf8'));
+    return declaration?.checks === 'none' && typeof declaration.file === 'string' && typeof declaration.line === 'string' ? declaration : null;
+  } catch { return null; }
+}
+const checksNoneRefusal = (d) => `the active release declares checks: none in ${d.file} (${d.line}): the project's checks are judged outside the harness, so no check evidence can be recorded or claimed`;
+
 // Fetches origin's branch into its remote-tracking ref: { ref }, { missing } or { error }.
 function fetchBranch(branch) {
   const listed = git(call.project, ['ls-remote', '--exit-code', 'origin', `refs/heads/${branch}`], { allowFail: true });
@@ -1956,6 +1970,8 @@ const commands = {
       const extra = type === 'draft' || (type === 'grill' && !fields.taskVersion) || (type === 'recheck' && fields.subject === 'task' && !fields.taskVersion) ? { taskVersion: t.version } : {};
       const data = { ...extra, ...fields };
       if (type === 'verify') {
+        const none = checksNoneDeclaration();
+        if (none) throw refuse(`${id}: ${checksNoneRefusal(none)}`);
         const heads = [...new Set(countedReceipts(model, id).valid.flatMap((r) => (r.coverage ?? []).map((c) => c.head)).filter(Boolean))];
         data.repairedTaskHeads = heads.filter((head) => git(call.project, ['merge-base', '--is-ancestor', head, data.reviewedHead], { allowFail: true }).ok);
         data.repairedIntegrationHeads = heads.filter((head) => git(call.project, ['merge-base', '--is-ancestor', head, data.integrated], { allowFail: true }).ok);
@@ -1976,6 +1992,11 @@ const commands = {
     let dropped = [];
     const res = write(opts, actor, (model) => {
       const changes = [];
+      // A declared `checks: none` release has no check evidence to record, in a batch as in a single receipt.
+      if ((batch.receipts ?? []).some((r) => r?.type === 'verify' || r?.type === 'direct')) {
+        const none = checksNoneDeclaration();
+        if (none) throw refuse(checksNoneRefusal(none));
+      }
       // A receipt belongs to one attempt of a run: legacy receipts without an attempt are attempt zero.
       const attemptOf = (r) => (Number.isSafeInteger(r?.attempt) && r.attempt > 0 ? r.attempt : 0);
       const sameNode = (x, r) => x.task === r.task && x.type === r.type && x.run === r.run && x.node === r.node && attemptOf(x) === attemptOf(r);
@@ -2249,6 +2270,8 @@ const commands = {
       if (STAGE[status.stage] >= STAGE.ACCEPTANCE) throw refuse('owner acceptance authority must decide work at ACCEPTANCE or later');
       if (!opts.full && (status.claim || status.released)) throw refuse('select the fast lane before the task is claimed or implemented');
       if (opts.full) return { message: `Select full route for ${id}`, changes: [newReceipt('fast-lane', id, { taskVersion: t.version, attestation: 'full' }, actor, 'coordinator')] };
+      const none = checksNoneDeclaration();
+      if (none) throw refuse(checksNoneRefusal(none));
       if (opts.attest !== 'observable') throw refuse('use --attest observable after inspecting every criterion');
       const criteria = t.sections.acceptance;
       if (!t.sections.description.trim() || !t.sections.scope.trim()) throw refuse('description and scope are required');
@@ -2835,6 +2858,8 @@ const commands = {
     const usage = 'usage: direct <id> --range <base>..<head> --implementer <actor>[,<actor>] | direct --from <file of "<id> <base> <head> <implementer>[,<implementer>]" lines>, with --checks <file> --channel "<the owner\'s authorisation and where it was given>" --as <PO, owner or a delegate>';
     if ((opts.range === undefined) === (opts.from === undefined) || (opts.range !== undefined ? opts._.length !== 1 : opts._.length > 0 || opts.implementer !== undefined)
       || !opts.checks || !String(opts.channel ?? '').trim() || opts.review !== undefined || opts.integrated !== undefined) throw new Error(usage);
+    const none = checksNoneDeclaration();
+    if (none) throw refuse(checksNoneRefusal(none));
     if (opts.range !== undefined && !opts.implementer) throw refuse(`${opts._[0]}: no implementer named; give --implementer <actor>[,<actor>], whoever built the change`);
     if (!Array.isArray(call.live)) throw refuse('direct needs the tasks of the runs that have not ended, which hb task direct reads from Archon; run it as hb task direct, not through the script alone');
     const read = (file, what) => { try { return fs.readFileSync(path.resolve(call.cwd, file), 'utf8'); } catch (e) { throw refuse(`cannot read the ${what} file ${file}: ${e.message}`); } };

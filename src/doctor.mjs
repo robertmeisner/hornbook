@@ -686,6 +686,12 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   ];
   report.nextSteps = steps.items;
   report.nextStepsNote = steps.note;
+  // The same claude-trust detection, with the exact command hb apply prints (DH-1050): none when the plugin is listed
+  // or the list cannot be read.
+  if (steps.items.some((item) => item.id === 'claude-trust')) {
+    const named = probe.claude?.()?.named;
+    report.claudeTrust = `Claude Code has not been trusted in ${project}; accept its workspace trust prompt with: ${named ? `CLAUDE_CONFIG_DIR=${shellFolder(named)} claude` : 'claude'}`;
+  }
   // A warning only: it never changes the drift exit code.
   const cli = probe.cli?.();
   if (cli?.state === 'different' || cli?.state === 'unverified') report.warnings.push(cliWarning(cli, builderIdentity()));
@@ -724,8 +730,16 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const parts = readJson(path.join(releasePath(project, active.release), 'claude/hb-core', POLICY_PARTS_FILE), null);
   if (parts?.omitted > 0) report.warnings.push(`the session hook leaves out ${parts.omitted} appended policy line${parts.omitted === 1 ? '' : 's'}: shorten policy.append, or move rules into AGENTS.md, which CLAUDE.md loads`);
   report.warnings.push(...workflowPluginWarnings(project, release));
-  const checks = readJson(path.join(releasePath(project, active.release), 'archon/harness/.shared/checks.json'), {});
-  if (!Object.keys(checks).length) report.warnings.push(`set checks in ${manifestName(project)}`);
+  const shared = (rel) => path.join(releasePath(project, active.release), 'archon/harness/.shared', rel);
+  const checks = readJson(shared('checks.json'), {});
+  // A declared `checks: none` gets one line naming the declaration, and never the `set checks` warning an undeclared empty
+  // map gets; a release whose record is missing still says it declares none rather than asking for checks.
+  const declaredNone = release.checks === 'none';
+  const declaration = declaredNone ? readJson(shared('checks-declaration.json'), null) : null;
+  report.checks = declaredNone
+    ? (declaration?.checks === 'none' && typeof declaration.file === 'string' && typeof declaration.line === 'string' ? { file: declaration.file, line: declaration.line } : { file: `${active.release}/release.json`, line: 'checks: none' })
+    : null;
+  if (!declaredNone && !Object.keys(checks).length) report.warnings.push(`set checks in ${manifestName(project)}`);
   // Where the workflow models come from, what else could be chosen, and the file that overrides it.
   const source = release.archon?.modelSource ?? 'default profile';
   report.models = { source, sets: modelSets(), file: MODELS_FILE };
@@ -734,7 +748,8 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
     const manifest = loadManifest(project);
     const sorted = (o) => JSON.stringify(Object.entries(o ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
     const built = typeof release.archon?.modelSource === 'string' && release.archon.modelSource.startsWith('set:') ? release.archon.modelSource.slice(4) : null;
-    const edited = [...(sorted(manifest.checkTiers?.full ?? manifest.checks) !== sorted(checks) ? ['checks'] : []), ...((source !== MODELS_FILE || !exists(path.join(project, MODELS_FILE))) && (manifest.modelSet ?? null) !== built ? ['modelSet'] : [])];
+    const checksEdited = (manifest.checks === 'none') !== declaredNone || (!declaredNone && sorted(manifest.checkTiers?.full ?? manifest.checks) !== sorted(checks));
+    const edited = [...(checksEdited ? ['checks'] : []), ...((source !== MODELS_FILE || !exists(path.join(project, MODELS_FILE))) && (manifest.modelSet ?? null) !== built ? ['modelSet'] : [])];
     if (edited.length) report.warnings.push(`${manifestName(project)} changed since ${release.id} was built (${edited.join(', ')}); it takes effect in a new release: hb build --bump patch, then hb apply`);
   } catch { /* an unreadable manifest is reported by the build that reads it */ }
   const local = probe.local();
@@ -835,6 +850,7 @@ export function printDoctor(r) {
   if (r.backlog.state === 'ok') for (const m of r.backlog.mismatches) console.log(`branch mismatch ${m.task} ${m.field}: ${m.actual}; configured ${m.configured}`);
   if (r.backlog.state === 'ok') for (const c of r.backlog.claims) console.log(`claim ${c.task} ${c.actor} expires=${c.expires ?? 'none'} expired=${c.expired}`);
   if (r.models) console.log(`models: ${r.models.source}; sets ${r.models.sets.join(', ')}; override file ${r.models.file}`);
+  if (r.checks) console.log(`checks none declared in ${r.checks.file} (${r.checks.line}); no internal check runs, the project's checks are judged outside the harness`);
   console.log(r.claimReleases.guidance);
   if (r.claimReleases.state !== 'ok') console.log(`claim release comparison unavailable: ${r.claimReleases.reason}`);
   for (const c of r.claimReleases.claims.filter((c) => c.state !== 'matching')) console.log(`claim release ${c.state}: ${c.task} ${c.actor} ${c.branch} branch=${c.branchRelease ?? 'unavailable'} active=${c.activeRelease}${c.reason ? ` (${c.reason})` : ''}`);

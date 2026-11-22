@@ -25,13 +25,17 @@ export function calculateReport(content, records, { days = '7', end, now = new D
     const rows = groups.get(key) ?? []; rows.push({ record, verdict: entry.verdict }); groups.set(key, rows);
     if (workflow === 'harness-task' || workflow === 'harness-selftest') {
       const release = [entry.release, record.provenance?.release].find((r) => typeof r === 'string' && r) ?? UNRECORDED;
-      const row = byRelease.get(release) ?? { release, builds: 0, passed: 0, passedFirstTime: 0, paused: 0, blocked: 0, causes: { harness: 0, provider: 0, task: 0, unclassified: 0 }, selftest: { passed: 0, probeBlocks: 0, other: 0 } };
+      const row = byRelease.get(release) ?? { release, builds: 0, passed: 0, passedFirstTime: 0, paused: 0, blocked: 0, notApplicable: 0, causes: { harness: 0, provider: 0, task: 0, unclassified: 0 }, selftest: { passed: 0, probeBlocks: 0, other: 0 } };
       byRelease.set(release, row);
       if (workflow === 'harness-selftest') row.selftest[selftestKind(record, entry.verdict)]++;
       else {
         row.builds++;
-        if (firstTime(workflow, { record, verdict: entry.verdict })) row.passedFirstTime++;
-        if (entry.verdict === 'passed') row.passed++; else if (entry.verdict === 'paused') row.paused++; else { row.blocked++; row.causes[blockCause(record)]++; }
+        // A build on a release that declares checks: none is counted apart rather than as a pass: no check ran, so its
+        // checks evidence cannot be claimed. A paused or blocked build keeps its own count.
+        if (entry.verdict === 'paused') row.paused++;
+        else if (entry.verdict !== 'passed') { row.blocked++; row.causes[blockCause(record)]++; }
+        else if (record.checksNotApplicable?.state === 'not-applicable') row.notApplicable++;
+        else { row.passed++; if (firstTime(workflow, { record, verdict: entry.verdict })) row.passedFirstTime++; }
       }
     }
     const seen = new Set();
@@ -151,8 +155,8 @@ export function formatReport(r) {
     const write = x.writeReported ? `${x.cacheWrite}${x.writeReported < x.steps ? ` (${x.writeReported} of ${x.steps} steps)` : ''}` : '–';
     lines.push([x.workflow, x.step, x.runs, x.steps ? x.input : '–', x.steps ? x.cacheRead : '–', write, x.share === null ? '–' : `${(x.share * 100).toFixed(1)}%`, cell(x.toolCalls, x.runs), x.unknown].join(' | '));
   }
-  lines.push('', 'Release | Builds | Passed | Passed first time | Paused | Blocked | Harness | Provider | Task | Unclassified');
-  for (const x of r.releases.filter((x) => x.builds)) lines.push([x.release, x.builds, x.passed, x.passedFirstTime, x.paused, x.blocked, ...['harness', 'provider', 'task', 'unclassified'].map(k => x.causes[k])].join(' | '));
+  lines.push('', 'Release | Builds | Passed | Passed first time | Paused | Blocked | Not applicable | Harness | Provider | Task | Unclassified');
+  for (const x of r.releases.filter((x) => x.builds)) lines.push([x.release, x.builds, x.passed, x.passedFirstTime, x.paused, x.blocked, x.notApplicable, ...['harness', 'provider', 'task', 'unclassified'].map(k => x.causes[k])].join(' | '));
   lines.push('', 'Release | Passed | Probe blocks | Other');
   for (const x of r.releases.filter((x) => x.selftest.passed + x.selftest.probeBlocks + x.selftest.other)) lines.push([x.release, x.selftest.passed, x.selftest.probeBlocks, x.selftest.other].join(' | '));
   return lines.join('\n');

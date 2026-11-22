@@ -684,8 +684,9 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
     stepUsage: Object.fromEntries((detail.nodes ?? []).filter((n) => n.state === 'completed').map((n) => {
       const input = n.execution?.spend?.tokens?.value?.input;
       const entry = { durationMs: Number.isFinite(n.durationMs) ? n.durationMs : null, inputTokens: Number.isFinite(input) ? input : null, at: n.startedAt ?? detail.started_at ?? null };
-      // A groom's model step carries its tool-call count and, where its release declares one, its budget (DH-1053).
-      if (groomTools?.steps[n.nodeId]) Object.assign(entry, groomStepTools(n.nodeId, groomTools));
+      // A groom's model step carries its tool-call count and, where its release declares one, its budget (DH-1053). A
+      // bash step records a binding too, with no provider, and is not a model step.
+      if (groomTools?.steps[n.nodeId]?.provider) Object.assign(entry, groomStepTools(n.nodeId, groomTools));
       return [n.nodeId, entry];
     })),
     // What Archon says each failed node died of, on one line cut at 300 characters: it tells a provider failure from the others
@@ -2986,7 +2987,7 @@ export function groomToolBudgets(project, releaseId) {
 
 // A groom step's tool calls, counted from its own transcript records, beside the budget its release declares for it. The
 // count is null when the transcript cannot be read (never measured, resumed from a missing source, or the wrong provider);
-// overBudget is true only when a known count is above the budget.
+// overBudget is true or false only for a known count, and null too otherwise, so an unmeasured step never reads as within budget.
 function groomStepTools(nodeId, { steps, folder, budgets }) {
   let toolCalls = null;
   try {
@@ -2994,7 +2995,7 @@ function groomStepTools(nodeId, { steps, folder, budgets }) {
     if (read.boundary === 'known') toolCalls = read.counts.toolCalls;
   } catch { /* an unreadable transcript leaves the count unknown */ }
   const budget = budgets[nodeId];
-  return Number.isSafeInteger(budget) ? { toolCalls, toolBudget: budget, overBudget: toolCalls !== null && toolCalls > budget } : { toolCalls };
+  return Number.isSafeInteger(budget) ? { toolCalls, toolBudget: budget, overBudget: toolCalls === null ? null : toolCalls > budget } : { toolCalls };
 }
 
 const sameBytes = (a, b) => exists(a) && exists(b) && fs.readFileSync(a).equals(fs.readFileSync(b));

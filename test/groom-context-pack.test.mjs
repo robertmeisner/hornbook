@@ -61,12 +61,16 @@ test('AC 4: the pack is always written, and each list it cannot fill says so', (
     fs.mkdirSync(repo);
     fs.mkdirSync(art);
     fs.writeFileSync(path.join(repo, 'README.md'), 'Nothing is written here yet.\n');
+    // A helper kept under test/ is not a test file, so it names no naming convention.
+    fs.mkdirSync(path.join(repo, 'test'));
+    fs.writeFileSync(path.join(repo, 'test/helpers.mjs'), 'export const helper = 1;\n');
     task(art, { meta: { id: 'DH-2', title: 'Quantum zeppelin', paths: [] }, sections: { description: 'Quantum zeppelin orbits.', scope: '' } });
     const res = run(repo, art);
     assert.equal(res.status, 0, res.stderr);
     const pack = fs.readFileSync(path.join(art, 'context-pack.md'), 'utf8');
     assert.match(pack, /^No repository file matches the task's distinctive words\.$/m);
     assert.match(pack, /^No test file was found, so the repository's test-file naming convention is unknown\.$/m);
+    assert.doesNotMatch(pack, /Test files are named `helpers\.mjs`/);
     assert.match(pack, /^The project's manifest names no check command\.$/m);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

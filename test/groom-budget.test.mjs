@@ -52,6 +52,8 @@ test('AC 2: a groom run records each model step\'s tool calls beside the budget 
     '      Tool-call budget: 60. Stop rule: when the budget is spent, stop exploring and finish this step with what you have.',
     '  - id: grill-risk-r1', '    context: fresh', '    prompt: |',
     '      Tool-call budget: 7. Stop rule: when the budget is spent, stop exploring and finish this step with what you have.',
+    '  - id: grill-structure-r1', '    context: fresh', '    prompt: |',
+    '      Tool-call budget: 5. Stop rule: when the budget is spent, stop exploring and finish this step with what you have.',
     '  - id: synthesize-r1', '    context: fresh', '    prompt: |', '      Merge the two reviews.',
     '  - id: refine-cycle', '    bash: |',
     '      if true; then echo "refine-cycle reached its limit of 3 rounds without settling"; exit 1; fi', '',
@@ -104,7 +106,9 @@ test('AC 2: a groom run records each model step\'s tool calls beside the budget 
       writeJson(detailFile, {
         status: 'completed', workflow_name: 'harness-groom', working_path: p, transcript_path: path.join(root, 'logs', `${runId}.jsonl`),
         started_at: '2026-11-22T10:00:00.000Z', completed_at: '2026-11-22T10:05:00.000Z', checkout_baseline: { commit: baseline },
-        nodes: [{ nodeId: 'provenance', state: 'completed' }, node('draft-r1', `${runId}-draft`), node('grill-risk-r1', `${runId}-grill`), node('synthesize-r1', `${runId}-missing`)],
+        // A bash node carries a binding too, with no provider, as Archon 0.14 records it; it is not a model step.
+        nodes: [{ nodeId: 'provenance', state: 'completed', execution: { binding: { provider: null, model: null, sessionOrigin: 'fresh' } } },
+          node('draft-r1', `${runId}-draft`), node('grill-risk-r1', `${runId}-grill`), node('grill-structure-r1', `${runId}-missing-grill`), node('synthesize-r1', `${runId}-missing`)],
       });
       return verifyRun(p, runId, 'harness-groom');
     };
@@ -116,6 +120,7 @@ test('AC 2: a groom run records each model step\'s tool calls beside the budget 
     assert.deepEqual([steps['grill-risk-r1'].toolCalls, steps['grill-risk-r1'].toolBudget, steps['grill-risk-r1'].overBudget], [8, 7, true]);
     assert.equal(steps['synthesize-r1'].toolCalls, null, 'a transcript that cannot be read records null');
     assert.ok(!('toolBudget' in steps['synthesize-r1']), 'a step without a budget declares none');
+    assert.deepEqual([steps['grill-structure-r1'].toolCalls, steps['grill-structure-r1'].toolBudget, steps['grill-structure-r1'].overBudget], [null, 5, null], 'an unmeasured step is not reported as within budget');
     assert.ok(!('toolCalls' in steps.provenance), 'a bash step is not a model step');
     assert.deepEqual(readJson(path.join(over.artifacts, 'run-record.json')).stepUsage['draft-r1'].overBudget, true);
 

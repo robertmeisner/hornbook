@@ -13,7 +13,6 @@ const MAX_WORDS = 80;
 const MAX_FILE_BYTES = 200_000;
 const SKIP_DIRS = new Set(['.git', 'node_modules', '.harness', '.archon']);
 const SKIP_FILE = /\.(png|jpe?g|gif|webp|ico|pdf|zip|gz|tgz|7z|rar|exe|dll|so|dylib|bin|woff2?|ttf|eot|mp[34]|avi|mov|lock)$/i;
-const TEST_DIRS = new Set(['test', 'tests', 'spec', 'specs', '__tests__']);
 const STOP = new Set(`a about above after again against all also an and any are as at be because been before being below
   between both but by can could did do does doing down during each few for from further had has have having he her here
   hers him his how i if in into is it its itself just me more most my no nor not now of off on once only or other our
@@ -82,10 +81,10 @@ function scan(root, files, words, needles) {
   return { frequency, rows };
 }
 
+// A test file is named like one, not merely kept in a test folder: a helper under test/ has no naming convention to report.
 const isTestFile = (rel) => {
-  const parts = rel.split('/');
-  const base = parts.at(-1);
-  return parts.slice(0, -1).some((s) => TEST_DIRS.has(s)) || /\.(test|spec)\.[^.]+$/.test(base) || /^test[_-][^/]+$/.test(base) || /[_-]test\.[^.]+$/.test(base);
+  const base = rel.split('/').at(-1);
+  return /\.(test|spec)\.[^.]+$/.test(base) || /^test[_-][^/]+$/.test(base) || /[_-]test\.[^.]+$/.test(base);
 };
 
 const patternOf = (rel) => {
@@ -93,8 +92,7 @@ const patternOf = (rel) => {
   const dotted = base.match(/\.(?:test|spec)\.[^.]+$/);
   if (dotted) return `*${dotted[0]}`;
   if (/^test[_-]/.test(base)) return `test_*${path.extname(base)}`;
-  if (/[_-]test\.[^.]+$/.test(base)) return `*_test${path.extname(base)}`;
-  return base;
+  return `*_test${path.extname(base)}`;
 };
 
 // The naming convention most of the repository's own test files follow, and where they sit.

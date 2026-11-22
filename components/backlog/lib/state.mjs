@@ -71,8 +71,10 @@ export function validateReceipt(r) {
     if (!roles || typeof roles !== 'object' || Array.isArray(roles) || Object.keys(roles).sort().join('\0') !== [...ROLE_FIELDS].sort().join('\0')
       || ROLE_FIELDS.some((k) => typeof roles[k] !== 'string')) problems.push(`roles must name ${ROLE_FIELDS.slice(0, -1).join(', ')} and ${ROLE_FIELDS.at(-1)} as text`);
     else if (r.from === r.to) problems.push('from and to must differ');
-    // The owner in force at the from version, pinned when the change was recorded: a later role default cannot move it.
+    // The owner in force at the from version, and the effective owner after the edit, pinned when the change was
+    // recorded: a later role default cannot move either.
     if (typeof r.ownerInForce !== 'string') problems.push('ownerInForce must name the owner in force at the from version as text');
+    if (typeof r.ownerAfter !== 'string') problems.push('ownerAfter must name the owner in force after the edit as text');
   }
   if (r.type === 'fast-lane' && !['observable', 'full'].includes(r.attestation)) problems.push('fast lane requires observability attestation');
   if (r.type === 'interpretation' && (!/^[0-9a-f]{64}$/.test(r.taskVersion ?? '') || !['run', 'question'].every((k) => typeof r[k] === 'string' && r[k].trim()) || !(Number.isInteger(r.criterion) && r.criterion > 0 && typeof r.answer === 'string' && r.answer.trim() && r.done === undefined || r.criterion === undefined && r.answer === undefined && typeof r.done === 'string' && r.done.trim()))) problems.push('invalid interpretation');
@@ -483,11 +485,10 @@ export function validReceipts(list, task, globals = [], { finished = () => false
     // A path correction is a decision about approved scope, so only the coordinator or PO (or a delegate) may make it.
     if (r.type === 'path-change' && !(holds('coordinator', r) || holds('po', r))) { skip(r, `${r.actor.id} is not the coordinator or PO`); continue; }
     // A role change keeps earlier evidence across a decision about approved work: the coordinator, the PO, the owner in
-    // force before or named by it, or a delegate they recorded records one.
+    // force before or after the edit, or a delegate they recorded records one. The owner after the edit is the receipt's
+    // pin (ownerAfter), so a later project default change cannot unseat the holder who recorded it.
     if (r.type === 'role-change') {
-      const named = r.roles?.owner;
-      const asNamedOwner = typeof named === 'string'
-        && holdsRole(delegations(), 'owner', r.actor, { ...(task ?? { id: null }), meta: { ...meta, owner: named || meta.owner } }, r.order);
+      const asNamedOwner = holdsRole(delegations(), 'owner', r.actor, { ...(task ?? { id: null }), meta: { ...meta, owner: r.ownerAfter } }, r.order);
       if (!(holds('coordinator', r) || holds('po', r) || holds('owner', r) || asNamedOwner)) { skip(r, `${r.actor.id} is not the coordinator, the PO, the owner or a delegate`); continue; }
     }
     // A delivery outside the workflows stands for approval, review and verification at once: only the PO or owner (or a delegate) records it.

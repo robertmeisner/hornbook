@@ -42,8 +42,8 @@ describe('backlog role changes', () => {
     const receipt = receiptOf(project, changes[0].receipt);
     assert.deepEqual([receipt.from, receipt.to, receipt.attestation], [before.version, after.version, 'roles-only']);
     assert.deepEqual(receipt.roles, { po: 'human:alice', owner: 'human:robert', coordinator: 'claude:coord', implementer: 'pool:agents' });
-    // The owner in force at the from version is pinned, so a later change of the project default cannot unseat it.
-    assert.equal(receipt.ownerInForce, 'human:robert');
+    // The owner in force at the from version, and after the edit, is pinned, so a later default change cannot unseat it.
+    assert.deepEqual([receipt.ownerInForce, receipt.ownerAfter], ['human:robert', 'human:robert']);
     // Both versions are on the ledger as snapshots that hash to their names, so the receipt can be verified later.
     for (const version of [receipt.from, receipt.to]) {
       const snapshot = snapshotOf(project, version);
@@ -154,6 +154,36 @@ describe('backlog role changes', () => {
     assert.match(stderr, /^task: changing the roles of DH-1 would move it from DONE to ACCEPTANCE; DONE: .*not the owner/);
     assert.equal(ledgerTip(remote), tip);
     assert.equal(status(project, 'DH-1').stage, 'DONE');
+    assert.equal(roleChanges(project, 'DH-1').length, 0);
+  });
+
+  test('a role-only save that would revive a scope-changed approval is refused', () => {
+    const { project, remote } = fixtures.ready();
+    task(project, ['scope-change', 'DH-1', '--reason', 'scope grew'], { as: 'human:robert' });
+    assert.equal(status(project, 'DH-1').stage, 'REFINING');
+    const tip = ledgerTip(remote);
+    const file = taskPath(project, 'DH-1');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^po:.*$/m, 'po: human:alice'));
+    // The moved po would stop the scope change counting, reviving the approval it invalidated: the save is refused.
+    const stderr = refused(project, ['save', 'DH-1'], { as: 'claude:coord' });
+    assert.match(stderr, /^task: changing the roles of DH-1 would move it from REFINING to READY;/);
+    assert.equal(ledgerTip(remote), tip);
+    assert.equal(status(project, 'DH-1').stage, 'REFINING');
+    assert.equal(roleChanges(project, 'DH-1').length, 0);
+  });
+
+  test('a role-only save that would revive a released claim is refused', () => {
+    const { project, remote } = fixtures.claimed();
+    task(project, ['release', 'DH-1', '--reason', 'stale claim'], { as: 'claude:coord' });
+    assert.equal(status(project, 'DH-1').stage, 'REFINING');
+    const tip = ledgerTip(remote);
+    const file = taskPath(project, 'DH-1');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^coordinator:.*$/m, 'coordinator: claude:other'));
+    // The moved coordinator would stop the release counting and bring the released claim back: the save is refused.
+    const stderr = refused(project, ['save', 'DH-1'], { as: 'claude:coord' });
+    assert.match(stderr, /^task: changing the roles of DH-1 would move it from REFINING to IMPLEMENTING;/);
+    assert.equal(ledgerTip(remote), tip);
+    assert.equal(status(project, 'DH-1').stage, 'REFINING');
     assert.equal(roleChanges(project, 'DH-1').length, 0);
   });
 
@@ -274,6 +304,27 @@ describe('backlog role changes', () => {
     assert.equal(roleChanges(project, 'DH-1').length, 1);
   });
 
+  test('a cleared owner recorded by the default owner keeps its authority when the default later changes', () => {
+    const { project } = makeProject();
+    task(project, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+    task(project, ['role-default', 'owner=human:ann'], { as: 'human:ann' });
+    task(project, ['new', 'Task 1'], { as: 'claude:coord' });
+    refine(project, 'DH-1', 'human:robert');
+    makeReady(project, 'DH-1');
+    const file = taskPath(project, 'DH-1');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^owner:.*$/m, 'owner:'));
+    task(project, ['save', 'DH-1'], { as: 'human:ann' });
+    assert.equal(status(project, 'DH-1').stage, 'READY');
+    // human:ann is the effective owner after the edit, so the receipt pins it and the new default does not unseat it.
+    const receipt = receiptOf(project, roleChanges(project, 'DH-1')[0].receipt);
+    assert.deepEqual([receipt.ownerInForce, receipt.ownerAfter], ['human:robert', 'human:ann']);
+    task(project, ['role-default', 'owner=human:bob', '--channel', 'chat: bob takes over'], { as: 'human:ann' });
+    const after = status(project, 'DH-1');
+    assert.equal(after.stage, 'READY');
+    assert.equal(gate(project, 'DH-1', 'READY').ok, true);
+    assert.equal(roleChanges(project, 'DH-1').length, 1);
+  });
+
   test('a role-only save on a closed or paused task is refused before anything is written', () => {
     const closed = fixtures.ready();
     task(closed.project, ['close', 'DH-1', '--kind', 'obsolete', '--reason', 'no longer needed'], { as: 'human:robert' });
@@ -338,7 +389,8 @@ function roleModel({ fromRoles = {}, toRoles = {}, receiptRoles, actorId = 'clau
   if (claim) add('receipts/DH-1/03-claim.json', { type: 'claim', actor: actor('codex:w1'), taskVersion: oldVersion, branch: 'hb/task/DH-1', baseline: 'abc' });
   const to = parseTask(newText), toValues = normativeValues(to);
   add('receipts/DH-1/04-role.json', { type: 'role-change', actor: actor(actorId), from: oldVersion, to: newVersion,
-    roles: receiptRoles ?? Object.fromEntries(ROLE_FIELDS.map((k) => [k, toValues[k]])), ownerInForce: parseTask(oldText).meta.owner ?? '', attestation: 'roles-only' });
+    roles: receiptRoles ?? Object.fromEntries(ROLE_FIELDS.map((k) => [k, toValues[k]])), ownerInForce: parseTask(oldText).meta.owner ?? '',
+    ownerAfter: to.meta.owner ?? '', attestation: 'roles-only' });
   if (snapshotOld) files.set(`versions/${oldVersion}.json`, JSON.stringify({ version: oldVersion, values: normativeValues(parseTask(oldText)) }));
   files.set(`versions/${newVersion}.json`, JSON.stringify({ version: newVersion, values: normativeValues(to) }));
   const model = buildModel(files, order);
@@ -384,17 +436,24 @@ test('the owner in force may move the owner, and a cleared role is a valid value
   assert.equal(cleared.d.stage, 'IMPLEMENTING');
 });
 
-test('a role change is refused in the ledger when its roles or its owner pin are malformed', () => {
+test('a role change is refused in the ledger when its roles or its owner pins are malformed', () => {
   const base = { id: 'DH-1', title: 'DH-1', status: 'IDEA', created_date: '2026-01-01', labels: [], dependencies: [], ordinal: 1,
     po: 'human:robert', owner: 'human:robert', coordinator: 'claude:coord', implementer: 'pool:agents', baseline: 'main', integration: 'main', environment: 'local', permissions: 'none', paths: ['src/a.mjs'] };
   const text = renderTask(base, SECTIONS);
   const version = taskVersion(parseTask(text));
   const fields = { at: '2026-01-01T00:00:00.000Z', role: 'r', harness: {}, task: 'DH-1', type: 'role-change', actor: actor('claude:coord'), from: version, to: 'f'.repeat(64), attestation: 'roles-only' };
   const roles = { po: 'a', owner: 'b', coordinator: 'c', implementer: 'd' };
-  for (const bad of [{ roles: { ...roles, implementer: 1 }, ownerInForce: 'human:robert' }, { roles: { po: 'a', owner: 'b', coordinator: 'c' }, ownerInForce: 'human:robert' }, { roles: 'roles', ownerInForce: 'human:robert' }, { roles, ownerInForce: 1 }]) {
+  const pins = { ownerInForce: 'human:robert', ownerAfter: 'human:robert' };
+  const cases = [
+    [{ roles: { ...roles, implementer: 1 }, ...pins }, /roles must name po, owner, coordinator and implementer as text/],
+    [{ roles: { po: 'a', owner: 'b', coordinator: 'c' }, ...pins }, /roles must name po, owner, coordinator and implementer as text/],
+    [{ roles: 'roles', ...pins }, /roles must name po, owner, coordinator and implementer as text/],
+    [{ roles, ownerAfter: 'human:robert', ownerInForce: 1 }, /ownerInForce must name the owner in force/],
+    [{ roles, ownerInForce: 'human:robert', ownerAfter: 1 }, /ownerAfter must name the owner in force/],
+  ];
+  for (const [bad, expected] of cases) {
     const files = new Map([['tasks/dh-1 - dh-1.md', text], ['receipts/DH-1/00-role.json', JSON.stringify({ ...fields, ...bad })]]);
     const model = buildModel(files, new Map([['receipts/DH-1/00-role.json', { index: 0, commit: null }]]));
-    const expected = bad.ownerInForce === 1 ? /ownerInForce must name the owner in force/ : /roles must name po, owner, coordinator and implementer as text/;
     assert.ok(model.errors.some((e) => expected.test(e)), JSON.stringify(bad));
   }
 });

@@ -1913,13 +1913,16 @@ const commands = {
           if (d.condition === 'PAUSED') throw refuse(`${id} is paused; resume it before its roles change`);
           const snap = versionSnapshot(model, current.version);
           if (snap.present && !snap.values) throw refuse(`${id} version ${current.version.slice(0, 12)} has a version snapshot that does not verify; its history cannot be bridged, so its roles cannot be changed this way`);
-          const receipt = newReceipt('role-change', id, { from: current.version, to: version, roles: Object.fromEntries(ROLE_FIELDS.map((k) => [k, newValues[k]])), ownerInForce: ownerOf(model, current), attestation: 'roles-only' },
+          const receipt = newReceipt('role-change', id, { from: current.version, to: version, roles: Object.fromEntries(ROLE_FIELDS.map((k) => [k, newValues[k]])), ownerInForce: ownerOf(model, current), ownerAfter: ownerOf(model, parsed), attestation: 'roles-only' },
             actor, roleFor(model, current, 'po', actor.id) ? 'po' : coordinatorFor(model, current, actor.id) ? 'coordinator' : 'owner');
           const withBridge = [...changes, ...(snap.present ? [] : [snapshotFile(current)]), receipt];
           return { message: `Save ${id}${words}`, changes: withBridge, result: version, check(afterModel) {
             parentGuard(model, afterModel);
             const now = afterModel.derived(id).stage;
-            if (STAGE[now] < STAGE[d.stage]) {
+            // A role change must keep the stage: a lower one would undo an owner acceptance, and a higher one means a
+            // versionless decision judged by the moved role (a scope change or release) stopped counting, reviving the
+            // evidence it had invalidated. The ordinary commands reconcile either state first.
+            if (STAGE[now] !== STAGE[d.stage]) {
               const reasons = afterModel.derived(id).gates.filter((g) => !g.ok).map((g) => `${g.into}: ${g.reasons.join('; ')}`).join('; ');
               throw refuse(`changing the roles of ${id} would move it from ${d.stage} to ${now}; ${reasons}; nothing was written`);
             }
@@ -2263,8 +2266,8 @@ const commands = {
     const inspect = (model) => {
       const t = task(model, id);
       const valid = countedReceipts(model, id).valid;
-      // The selection belongs to a task version; a verified path-only change keeps it, while an exact-diff attestation
-      // stays bound to the version it assessed and must be recorded again for the version the path change created.
+      // The selection belongs to a task version; a verified path-only or role-only change keeps it, while an exact-diff
+      // attestation stays bound to the version it assessed and must be recorded again for the version the change created.
       const selection = valid.filter((r) => r.type === 'fast-lane' && versionContinues(model, id, r.taskVersion)).at(-1);
       if (!selection || selection.attestation !== 'observable') throw refuse('no authorized fast lane selection for this task version');
       const d = model.derived(id);

@@ -15,7 +15,7 @@ import { accounting, checkRunList, renderCosts } from './costs.mjs';
 import { readRuns } from './evidence.mjs';
 import { workflowPluginsProblem } from './workflow-plugins.mjs';
 import { HB_VAR, claudeConfig, claudeConfigLine, claudeConfigMismatch, claudeEnv, claudeLoginCommand, namedFolder, removedNote } from './claude-config.mjs';
-import { DEEPSEEK, PROVIDER_TABLE, deepseekRelease, keyNeeds, onDeepseek, parseNodes } from './models.mjs';
+import { DEEPSEEK, EFFORTS, PROVIDER_TABLE, deepseekRelease, keyNeeds, onDeepseek, parseNodes } from './models.mjs';
 import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, readRelease, releaseJev, releasePath, surfaceDrift, verifyReused, claudeSkillsRoot } from './project.mjs';
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
@@ -1033,9 +1033,11 @@ export function prepareMessage(message) {
   const first = text.split('\n')[0].slice(0, 200);
   return { text: `${first}\nRun message: sha256 ${hash} at ${file.split(path.sep).join('/')}`, file, dir, sha256: hash };
 }
-export function removeMessageFile(dir) {
+// A disposable temp folder hb created directly under the system temp folder: a run message, a per-run workflow source.
+export function removeTempDir(dir) {
   if (dir) try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* a disposable temp folder; the run result stands */ }
 }
+export const removeMessageFile = removeTempDir;
 // The full message a file-route run recorded only as a pointer, read from the artifacts copy the gate wrote. Null when
 // the recorded message is not a pointer, or the copy is missing or its bytes no longer match the pointer.
 export function recordedFullMessage(artifacts, message) {
@@ -1116,7 +1118,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
   let base = git(project, 'branch', '--show-current').stdout.trim();
   // A harness-task run checks the task branch it is cut from; any other worktree run is cut from this checkout's commit.
   if (!noWorktree && !(task && workflow === 'harness-task')) refuseUnsaved(project, 'HEAD');
-  let integration, sourceFacts, recovery;
+  let integration, sourceFacts, recovery, effortCard;
   const warnings = [];
   const originalMessage = message ?? '';
   if (task && workflow === 'harness-task') {
@@ -1129,6 +1131,8 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     if (status.version !== show.version || !status.gates?.some((g) => g.into === 'IMPLEMENTING' && g.ok)) throw refused(`${task} claim is not authorized for the current task version`, 'claim-version');
     integration = show.meta.integration || 'main';
     sourceFacts = { version: show.version, claimBaseline: status.claim.baseline ?? null, claimReceipt: status.claim.receipt ?? null };
+    // The card's optional effort; a hand-edited value outside the levels is refused before any Archon process.
+    effortCard = cardEffort(show);
     // The run's gate resolves origin/<integration>, so a missing branch is refused here, before any Archon call.
     refuseOrigin(project, integration, task);
     // A managed run (no --branch, no --no-worktree) alone records the host launch proof delivery needs and cuts a fresh
@@ -1202,7 +1206,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     const problem = workflowPluginsProblem(project, release, steps, { base, noWorktree, env, list: pluginList });
     if (problem) throw refused(problem, 'workflow-plugins');
   }
-  return { message, base, integration, sourceFacts, warnings, ...(recovery && { recovery }) };
+  return { message, base, integration, sourceFacts, warnings, ...(effortCard !== undefined && { effortCard }), ...(recovery && { recovery }) };
 }
 
 // The line every preflight refusal ends with: where a session reads the state that explains the refusal.
@@ -1256,6 +1260,53 @@ export function renderedSteps(text) {
       capped: provider === 'claude' && !node.loop && node.keys.some((k) => k.name === 'maxBudgetUsd' && !k.claudeOnly),
     };
   });
+}
+
+// The effort a task's card names, validated: an empty value reads as absent, and a hand-edited value outside the levels
+// is refused before any launch. The field is not versioned, so setting it leaves the task's approval as it is.
+function cardEffort(shown) {
+  const raw = shown?.meta?.effort;
+  const level = raw === undefined || raw === null ? '' : String(raw).trim();
+  if (!level) return null;
+  if (!EFFORTS.includes(level)) throw refused(`${shown.id} names effort ${JSON.stringify(raw)} on its card; use one of ${EFFORTS.join(', ')}. Correct it and save: hb task save ${shown.id} --as <actor>`, 'effort-invalid');
+  return level;
+}
+
+// The effort a task's harness-task run applies, and where it came from: the card's level when it names one, else the
+// release's manifest level.
+function runEffort(release, task, level) {
+  return level ? { level, source: `task ${task}` } : { level: release?.archon?.effort ?? null, source: 'manifest' };
+}
+const effortLine = ({ level, source }) => `effort: ${level} (${source})`;
+
+// The release's rendered harness-task YAML with one run's effort: the top-level effort and every AI step whose value is the
+// release's archon.effort carry `to`, while a step a model mapping or an effort hint gave another effort keeps it. Only the
+// replaced effort values change.
+export function rewriteEffort(text, { from, to }) {
+  const { lines, nodes } = parseNodes(text);
+  const value = (line) => scalar((line.match(/:\s*(.*)$/) ?? [])[1]);
+  const replace = (line) => line.slice(0, line.indexOf(':') + 1) + ` ${to}`;
+  const top = lines.findIndex((line) => /^effort:/.test(line));
+  if (top >= 0 && value(lines[top]) === from) lines[top] = replace(lines[top]);
+  for (const node of nodes.filter((n) => n.ai)) {
+    const key = node.keys.find((k) => k.name === 'effort' && !k.claudeOnly);
+    if (key && value(lines[key.line]) === from) lines[key.line] = replace(lines[key.line]);
+  }
+  return lines.join('\n');
+}
+
+// A temporary workflow source (the folder `--workflow-source` reads) holding the release's harness-task workflow with the
+// task's effort. The installed tree and the release are never edited; the caller removes the folder when the run ends.
+export function writeWorkflowSource(project, release, level) {
+  const file = path.join(releasePath(project, release.id), 'archon', 'harness', 'harness-task', 'harness-task.yaml');
+  const text = fs.readFileSync(file, 'utf8');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-workflow-source-'));
+  try {
+    const target = path.join(dir, '.archon', 'workflows', 'harness', 'harness-task');
+    fs.mkdirSync(target, { recursive: true });
+    fs.writeFileSync(path.join(target, 'harness-task.yaml'), rewriteEffort(text, { from: release.archon?.effort, to: level }));
+  } catch (e) { removeTempDir(dir); throw e; }
+  return dir;
 }
 
 // The AI steps the run would take, as the installed release renders them.
@@ -1388,7 +1439,9 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
       launchIntegrate(project, { task, actor, noWorktree, preflight: true, listRuns: () => ({ runs: [] }) });
       lines.push('launch checks: Archon run-state checks unknown without an Archon process');
     } else {
-      preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed, env });
+      const checked = preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed, env });
+      // The same line the run preparation prints: the effort this task's harness-task run would apply and its source.
+      if (workflow === 'harness-task' && task && checked.effortCard !== undefined) lines.push(effortLine(runEffort(release, task, checked.effortCard)));
       lines.push('launch checks: Archon run-state checks unknown without an Archon process');
     }
   } catch (err) {
@@ -1495,7 +1548,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
     // Both subjects run on the current branch: a code finding is read at its own head from the shared object store.
     message = `${task} ${sel.subject}`;
   }
-  let pre, launch, messageFile = null;
+  let pre, launch, messageFile = null, workflowSourceDir = null;
   try {
     precheck(personalFiles(process.env));
     launch = workflow === INTEGRATE
@@ -1512,6 +1565,8 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   if (pre.recovery?.action === 'resume') throw new Error('this release reports a cross-run implement resume mechanism, but this hb has no launch wiring for it; nothing launched');
   const plain = archonEnv();
   const release = activeRelease(project);
+  // The effort this task's implementation run applies: the card's level, else the release's manifest level.
+  const effort = workflow === 'harness-task' && task ? runEffort(release, task, pre.effortCard) : null;
   const { env, claude } = launchEnv(release, plain, launch && !Object.keys(release.archon?.models?.[INTEGRATE] ?? {}).length);
   const bin = archonBin(project);
   // A workflow hb cannot read names no agent CLI, so nothing is asked for it.
@@ -1558,17 +1613,27 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
       baseline, release: readActive(project).release ?? null,
       messageHash: createHash('sha256').update(launchMessage).digest('hex') };
   }
+  // A task whose card names an effort runs the release's harness-task workflow from a temporary workflow source carrying
+  // that level; the installed tree and the release stay byte-identical. It is written once every other refusal passed, and
+  // removing it belongs to the launcher that owns the run.
+  if (effort && effort.source !== 'manifest') {
+    workflowSourceDir = writeWorkflowSource(project, release, effort.level);
+    // After the branch and base, so the managed delivery launch keeps reading its branch from where[1].
+    where.push('--workflow-source', workflowSourceDir);
+  }
   const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: stepEnv(runChildEnv(env, origin, pre.integration), { rtk: pinnedRtk(release) }), gitConfig,
-    limits, dayBefore, where, before, ledgerBefore: ledgerTip(project), deliveryLaunch, warnings: [...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...estimateLines],
+    limits, dayBefore, where, before, ledgerBefore: ledgerTip(project), deliveryLaunch, workflowSourceDir, warnings: [...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...estimateLines],
     claudeConfig: claude.config };
   // Both foreground and detached launchers use this preparation. Persist before
   // either can start a supervisor or Archon.
   if (deliveryLaunch) writeDeliveryLine(project, { workflow, deliveryLaunch });
   // Printed here, so every launcher shows the warning before the run it starts.
   for (const warning of prep.warnings) console.error(warning);
+  if (effort) console.error(effortLine(effort));
   return prep;
   } catch (error) {
     removeMessageFile(messageFile?.dir);
+    removeTempDir(workflowSourceDir);
     if (launch) settleFailedLaunch(project, { ...launch, started: false }, workflow, error);
     throw error;
   }
@@ -1594,8 +1659,10 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     if (launch) settleFailedLaunch(project, launch, workflow, e);
     throw e;
   } finally {
-    // The full message stays readable until the Archon workflow process has exited; the run settles above first.
+    // The full message stays readable, and the per-run workflow source stays readable to Archon, until the Archon workflow
+    // process has exited; the run settles above first.
     removeMessageFile(prep.messageFile?.dir);
+    removeTempDir(prep.workflowSourceDir);
   }
   async function startRun() {
   const log = statePath(project, `last-run-${process.pid}.log`);

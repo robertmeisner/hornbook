@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s harness-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.223.
+Applies to builder 0.12.224.
 
 The Hornbook builder repository keeps its [logo](assets/logo.png), [hero](assets/hero.png), [social preview](assets/social-preview.png) and [image prompts](assets/prompts.md) under `docs/assets/`. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -34,9 +34,10 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
     - [Your first task](guide/getting-started.md#your-first-task)
     - [Projects with files of their own](guide/getting-started.md#projects-with-files-of-their-own)
     - [Checked on](guide/getting-started.md#checked-on)
-- [`guide/checks.md`](guide/checks.md): check tiers and check setup.
+- [`guide/checks.md`](guide/checks.md): check tiers, check setup and projects graded outside the harness.
   - [Check tiers](guide/checks.md#check-tiers)
   - [Check setup](guide/checks.md#check-setup)
+  - [Checks judged outside the harness](guide/checks.md#checks-judged-outside-the-harness)
 - [`guide/tasks.md`](guide/tasks.md): the fields of a task, its stages from idea to done, closing and splitting.
   - [Everyday use](guide/tasks.md#everyday-use)
     - [The fields of a task](guide/tasks.md#the-fields-of-a-task)

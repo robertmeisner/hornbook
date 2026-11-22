@@ -1,21 +1,137 @@
 {
-  "release": "hornbook-0.12.223",
-  "content": "ce0d6f1de76aed55760b1e702e9e3c60372e2a11a79ec78673d5aafe126a9944",
-  "lockFingerprint": "2229bc6f23f9ab677d92af80d7bab2a2f0875035ae253a3f10140fd7d207d2ba",
+  "release": "hornbook-0.12.224",
+  "content": "a959dda40d7fb5832c4d338962029226d2e09c4ca5a921c2fdb47584f861ec34",
+  "lockFingerprint": "1724155487e5dfa54769e8bbf18987e3e8112e91fe864f8b4627f62502e49365",
   "builder": {
-    "version": "0.12.223",
-    "fingerprint": "eb0fcf4338833a6e7f43c225e7fb7622926ecf43f31a21783ab3ead4c86d5acb",
-    "hostFingerprint": "b74375425befa3c7180fe2855e5821788e2e713058465e82788d3d0e006366cf",
+    "version": "0.12.224",
+    "fingerprint": "eba7e374ae7b43b5ebca83e250dbb0640ba7101ae4422338b32f549fe33afae3",
+    "hostFingerprint": "399161917ff5d6af4033a3b0c06a14a49cdafcf70ff1d43a3675acb1bb59e13d",
     "revision": null,
-    "sourceContent": "8947cac29e9f02a9949feebc610f228110c2442ddb6318e2f5dd9080df679345",
-    "source": "files:8947cac29e9f02a9949feebc610f228110c2442ddb6318e2f5dd9080df679345"
+    "sourceContent": "17292fcf5776c0eba2ab50c117adac158a6113e43f5158dac76b44793dee8bb0",
+    "source": "files:17292fcf5776c0eba2ab50c117adac158a6113e43f5158dac76b44793dee8bb0"
+  },
+  "stepCaps": {
+    "harness-adjudicate": {
+      "propose": {
+        "usd": 4.31,
+        "samples": 8
+      }
+    },
+    "harness-groom": {
+      "draft-r1": {
+        "usd": 15,
+        "samples": 18
+      },
+      "grill-structure-r1": {
+        "usd": 15,
+        "samples": 18
+      },
+      "grill-risk-r1": {
+        "usd": 15,
+        "samples": 18
+      },
+      "synthesize-r1": {
+        "usd": 0.66,
+        "samples": 5
+      },
+      "draft-r2": {
+        "usd": 15,
+        "samples": 0
+      },
+      "grill-structure-r2": {
+        "usd": 15,
+        "samples": 0
+      },
+      "grill-structure-fresh-r2": {
+        "usd": 15,
+        "samples": 0
+      },
+      "grill-risk-r2": {
+        "usd": 15,
+        "samples": 0
+      },
+      "grill-risk-fresh-r2": {
+        "usd": 15,
+        "samples": 0
+      },
+      "synthesize-r2": {
+        "usd": 15,
+        "samples": 0
+      },
+      "synthesize-fresh-r2": {
+        "usd": 15,
+        "samples": 0
+      },
+      "draft-r3": {
+        "usd": 15,
+        "samples": 0
+      },
+      "grill-structure-r3": {
+        "usd": 15,
+        "samples": 0
+      },
+      "grill-structure-fresh-r3": {
+        "usd": 15,
+        "samples": 0
+      },
+      "grill-risk-r3": {
+        "usd": 15,
+        "samples": 0
+      },
+      "grill-risk-fresh-r3": {
+        "usd": 15,
+        "samples": 0
+      },
+      "synthesize-r3": {
+        "usd": 15,
+        "samples": 0
+      },
+      "synthesize-fresh-r3": {
+        "usd": 15,
+        "samples": 0
+      }
+    },
+    "harness-integrate": {},
+    "harness-recheck": {
+      "review": {
+        "usd": 15,
+        "samples": 8
+      }
+    },
+    "harness-selftest": {},
+    "harness-task": {
+      "review-r1": {
+        "usd": 15,
+        "samples": 20
+      },
+      "fix-r1": {
+        "usd": 15,
+        "samples": 0
+      },
+      "review-r2": {
+        "usd": 15,
+        "samples": 0
+      },
+      "fix-r2": {
+        "usd": 15,
+        "samples": 0
+      },
+      "review-r3": {
+        "usd": 15,
+        "samples": 0
+      },
+      "fix-r3": {
+        "usd": 15,
+        "samples": 0
+      }
+    }
   },
   "activatedBy": {
-    "version": "0.12.223",
-    "fingerprint": "eb0fcf4338833a6e7f43c225e7fb7622926ecf43f31a21783ab3ead4c86d5acb",
+    "version": "0.12.224",
+    "fingerprint": "eba7e374ae7b43b5ebca83e250dbb0640ba7101ae4422338b32f549fe33afae3",
     "revision": null,
-    "source": "files:8947cac29e9f02a9949feebc610f228110c2442ddb6318e2f5dd9080df679345",
-    "sourceContent": "8947cac29e9f02a9949feebc610f228110c2442ddb6318e2f5dd9080df679345"
+    "source": "files:17292fcf5776c0eba2ab50c117adac158a6113e43f5158dac76b44793dee8bb0",
+    "sourceContent": "17292fcf5776c0eba2ab50c117adac158a6113e43f5158dac76b44793dee8bb0"
   },
   "previous": null,
   "history": []

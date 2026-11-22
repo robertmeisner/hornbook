@@ -47,3 +47,19 @@ if (!existsSync('node_modules')) {
 ```
 
 This assumes the worktrees are on the same filesystem and that `node_modules` is ignored by the pattern `node_modules` or `/node_modules`, with no trailing slash: Git treats the link as a file, so `node_modules/` does not match it, the setup would leave the worktree dirty. Running `checks` directly can still execute setup and checks: it prints `checks key none` and records `key: null`, which cannot be reused. Task completion (`implement-complete`) and post-fix gates still require a clean, current tree. If your `.gitignore` uses the trailing-slash form, change it or add the link name to `.git/info/exclude`. When a task changes dependencies, use an offline install instead, such as `pnpm install --frozen-lockfile --offline --silent`, or the project's equivalent.
+
+## Checks judged outside the harness
+
+Some projects are graded by a benchmark runner or an outside evaluator rather than by tests the harness can run. Such a project declares that no internal check runs with the exact string:
+
+```json
+"checks": "none"
+```
+
+Only that exact string is the declaration. A map of checks is a normal project, and an empty map `{}` is not a declaration: no check was found, so `hb apply` refuses with the `no checks were found` message and each check gate still fails with `set checks in <manifest>`. `"checks": "none"` cannot be combined with `checkTiers`, and any other string is refused with a message naming the two accepted forms. A project's own `none` overrides a `checks` map inherited through `extends`, and its own check map overrides an inherited `none`.
+
+`hb build` accepts the declaration: the release ships an empty `.shared/checks.json` and a `.shared/checks-declaration.json` naming the manifest file and the `checks: none` line that carried it, and `release.json` records `"checks": "none"`. `hb apply` activates such a release. `hb doctor` prints one line naming the declaration and no `set checks` warning.
+
+On such a release every check gate records itself `not-applicable` with that declaration and runs nothing: no check command, no `checkSetup` and no heavy-check slot. The implement stop check records `checks: not-applicable` in `implement-diagnostic.json`, `verify`, `post-fix` and `final-gate` write `checks-not-applicable.json`, and `harness-selftest`'s `required-check` records the same. No `checks.json` and no check log is written, so the run record keeps `checks: null` and records the declaration in its own `checksNotApplicable` field, taken from the release rather than from a run artifact. `hb runs report` counts a passing build on such a release in the Builds table's Not applicable column, apart from passed, paused and blocked.
+
+The declaration never turns a skipped check into a passed one. A task cannot record or claim check evidence on such a release: `hb task direct --checks`, a `verify` receipt and a `hb task fast-lane --attest` selection are refused with a reason naming the declaration, and only the full route is offered. Integration and the lane keep their `no-checks` refusal, because the release's check map is empty. What the outside evaluator does with the code is the project's own responsibility; the harness records only that its own check did not apply.

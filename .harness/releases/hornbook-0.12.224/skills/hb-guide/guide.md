@@ -1,0 +1,132 @@
+# Hornbook guide
+
+`hb brief` (also `--json`) shows evidence and guidance for the active release’s harness-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
+
+
+Applies to builder 0.12.224.
+
+The Hornbook builder repository keeps its [logo](assets/logo.png), [hero](assets/hero.png), [social preview](assets/social-preview.png) and [image prompts](assets/prompts.md) under `docs/assets/`. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
+
+## Topics
+
+The guide is this index and the topic files under `guide/`. Each topic file holds whole sections, and each section title below links to its section.
+
+- [`guide/overview.md`](guide/overview.md): what Hornbook is, why it is worth having and how it works.
+  - [User store](guide/overview.md#user-store)
+  - [Fast lane for small changes](guide/overview.md#fast-lane-for-small-changes)
+  - [In one paragraph](guide/overview.md#in-one-paragraph)
+  - [Why it is worth having](guide/overview.md#why-it-is-worth-having)
+  - [How it works](guide/overview.md#how-it-works)
+    - [The pieces](guide/overview.md#the-pieces)
+    - [The people on a task](guide/overview.md#the-people-on-a-task)
+    - [Where things run](guide/overview.md#where-things-run)
+    - [Where work goes: branches and releases](guide/overview.md#where-work-goes-branches-and-releases)
+- [`guide/getting-started.md`](guide/getting-started.md): install it in a new project or one that already has code.
+  - [Getting started](guide/getting-started.md#getting-started)
+  - [Adding it to a project that already has code](guide/getting-started.md#adding-it-to-a-project-that-already-has-code)
+    - [Prerequisites](guide/getting-started.md#prerequisites)
+    - [Before you start](guide/getting-started.md#before-you-start)
+    - [Install and initialise](guide/getting-started.md#install-and-initialise)
+    - [What hb adds and never touches](guide/getting-started.md#what-hb-adds-and-never-touches)
+    - [Checks](guide/getting-started.md#checks)
+    - [Commit and push](guide/getting-started.md#commit-and-push)
+    - [Reading hb doctor](guide/getting-started.md#reading-hb-doctor)
+    - [Your first task](guide/getting-started.md#your-first-task)
+    - [Projects with files of their own](guide/getting-started.md#projects-with-files-of-their-own)
+    - [Checked on](guide/getting-started.md#checked-on)
+- [`guide/checks.md`](guide/checks.md): check tiers, check setup and projects graded outside the harness.
+  - [Check tiers](guide/checks.md#check-tiers)
+  - [Check setup](guide/checks.md#check-setup)
+  - [Checks judged outside the harness](guide/checks.md#checks-judged-outside-the-harness)
+- [`guide/tasks.md`](guide/tasks.md): the fields of a task, its stages from idea to done, closing and splitting.
+  - [Everyday use](guide/tasks.md#everyday-use)
+    - [The fields of a task](guide/tasks.md#the-fields-of-a-task)
+    - [Handing existing tasks to another agent](guide/tasks.md#handing-existing-tasks-to-another-agent)
+    - [A task from idea to done](guide/tasks.md#a-task-from-idea-to-done)
+    - [One actor who holds every role](guide/tasks.md#one-actor-who-holds-every-role)
+    - [Closing an idea](guide/tasks.md#closing-an-idea)
+    - [Splitting a task](guide/tasks.md#splitting-a-task)
+    - [Viewing the backlog on a scratch board](guide/tasks.md#viewing-the-backlog-on-a-scratch-board)
+- [`guide/landing.md`](guide/landing.md): the integration target, work delivered outside the workflows and protected branches.
+  - [Correcting a task's integration target](guide/landing.md#correcting-a-tasks-integration-target)
+  - [Delivered outside the workflows](guide/landing.md#delivered-outside-the-workflows)
+  - [Recording a later landing](guide/landing.md#recording-a-later-landing)
+  - [Landing on a protected branch](guide/landing.md#landing-on-a-protected-branch)
+- [`guide/findings.md`](guide/findings.md): weighing, rechecking, recording coverage and answering review findings.
+  - [Interrupted post-fix checks](guide/findings.md#interrupted-post-fix-checks)
+  - [Weighing findings](guide/findings.md#weighing-findings)
+  - [Rechecking a repaired version](guide/findings.md#rechecking-a-repaired-version)
+  - [Answering a finding with a dated note](guide/findings.md#answering-a-finding-with-a-dated-note)
+- [`guide/runs.md`](guide/runs.md): which workflow to run, watching a run and continuing a stopped one.
+  - [Which workflow for which job](guide/runs.md#which-workflow-for-which-job)
+  - [Running hb inside a workflow node](guide/runs.md#running-hb-inside-a-workflow-node)
+  - [Seeing what is going on](guide/runs.md#seeing-what-is-going-on)
+  - [Host snapshots and recovery](guide/runs.md#host-snapshots-and-recovery)
+  - [Checking a run's requirements before starting it](guide/runs.md#checking-a-runs-requirements-before-starting-it)
+  - [Long run messages and the message file](guide/runs.md#long-run-messages-and-the-message-file)
+  - [Starting a run in the background, and waiting for it](guide/runs.md#starting-a-run-in-the-background-and-waiting-for-it)
+  - [Continuing a stopped task run](guide/runs.md#continuing-a-stopped-task-run)
+- [`guide/parallel.md`](guide/parallel.md): several agents at once, unsafe commands and integrating batches.
+  - [Several agents at once](guide/parallel.md#several-agents-at-once)
+  - [Unsafe commands](guide/parallel.md#unsafe-commands)
+  - [Working in parallel](guide/parallel.md#working-in-parallel)
+  - [Integrating several tasks in one batch](guide/parallel.md#integrating-several-tasks-in-one-batch)
+  - [Keeping the places full](guide/parallel.md#keeping-the-places-full)
+- [`guide/roles.md`](guide/roles.md): guards, the coordinator and the role skills, goals and the optimisation log.
+  - [Claude Code guard](guide/roles.md#claude-code-guard)
+  - [Instructions planted in content](guide/roles.md#instructions-planted-in-content)
+  - [The coordinator's duties](guide/roles.md#the-coordinators-duties)
+  - [Roles and the skill of each role](guide/roles.md#roles-and-the-skill-of-each-role)
+  - [Skills by situation](guide/roles.md#skills-by-situation)
+  - [Goals and goal fit](guide/roles.md#goals-and-goal-fit)
+  - [The optimisation log](guide/roles.md#the-optimisation-log)
+  - [Decisions in the Backlog.md browser](guide/roles.md#decisions-in-the-backlogmd-browser)
+- [`guide/updating.md`](guide/updating.md): keeping the harness up to date and behaviour probes.
+  - [Keeping the harness up to date](guide/updating.md#keeping-the-harness-up-to-date)
+  - [Behaviour probes](guide/updating.md#behaviour-probes)
+- [`guide/uninstall.md`](guide/uninstall.md): taking it out again and removing it.
+  - [Taking it out again](guide/uninstall.md#taking-it-out-again)
+  - [Removing it](guide/uninstall.md#removing-it)
+- [`guide/customising.md`](guide/customising.md): your own workflows and skills, guards, Archon projects and domain harnesses.
+  - [Making it yours](guide/customising.md#making-it-yours)
+    - [Your own version of a workflow skill](guide/customising.md#your-own-version-of-a-workflow-skill)
+    - [Guards in workflow steps](guide/customising.md#guards-in-workflow-steps)
+    - [Archon projects and probes](guide/customising.md#archon-projects-and-probes)
+    - [Archon worktree entries in your Git settings](guide/customising.md#archon-worktree-entries-in-your-git-settings)
+    - [Building a domain harness](guide/customising.md#building-a-domain-harness)
+    - [Licences in a release](guide/customising.md#licences-in-a-release)
+- [`guide/models.md`](guide/models.md): spend limits, choosing the model for each step, Jev mode and learning from runs.
+  - [Spend limits](guide/models.md#spend-limits)
+  - [Choosing the model for each step](guide/models.md#choosing-the-model-for-each-step)
+  - [Jev mode](guide/models.md#jev-mode)
+  - [Learning from its own runs](guide/models.md#learning-from-its-own-runs)
+- [`guide/maintainers.md`](guide/maintainers.md): for maintainers of this guide and preparing a local review candidate.
+  - [For maintainers of this guide](guide/maintainers.md#for-maintainers-of-this-guide)
+    - [Documents in the Backlog.md browser](guide/maintainers.md#documents-in-the-backlogmd-browser)
+    - [Trial driver](guide/maintainers.md#trial-driver)
+      - [Delivery lock recovery](guide/maintainers.md#delivery-lock-recovery)
+    - [Agent guidance after an update](guide/maintainers.md#agent-guidance-after-an-update)
+    - [Yielded commands](guide/maintainers.md#yielded-commands)
+  - [Preparing a local review candidate](guide/maintainers.md#preparing-a-local-review-candidate)
+
+## What it does not promise
+
+- **Tamper-evident, not tamper-proof.** Agents can edit files, so the harness detects and reports changes to its records but cannot prevent them. Names such as `--as claude:me` are declared by whoever runs the command.
+- **Workflows never approve for you.** Archon cannot tell who clicked a button, so approvals come from you directly.
+- **Supported platforms are `win32-x64`, `linux-x64` and `darwin-arm64`, and macOS is untested.** These are the platforms the pinned tools (Archon, RTK) have a download for. Windows and Linux x64 have been tested; `darwin-arm64` has pinned assets but nothing has run on it. On any other platform (`darwin-x64`, `linux-arm64`, `win32-arm64`) `hb init` refuses before it writes `hornbook.json` or adds a remote, giving the list in its error; `hb apply` refuses after the build and before the release is activated (the build has already written `harness.lock.json`, `.harness/.gitignore` and the build folder); `hb doctor` prints a platform line, warns and gives one next step in place of the `hb tools` steps. On a supported platform, successful `hb init` prints the list on stderr and includes it as `platforms` in its JSON result. Each refusal names this platform, the list and the options: use a machine, VM or container of a supported platform (for example a linux/amd64 container), or ask for the platform to be pinned. The [support matrix](capabilities.md#supported-platforms) has the evidence per platform. One known Windows gap: the Claude plugin preflight with an npm-installed Claude Code cannot start the npm `claude.cmd` shim and refuses before any model call; the [support matrix](capabilities.md#support-matrix) has the row and the [DH-951 evidence](evidence.md#dh-951-windows-npm-installed-claudecmd-in-the-plugin-preflight) has the probe.
+- **Detached runs survive the command, not a machine restart.** A run whose supervisor stopped is reported as unsupervised, and nothing cancels it. A supervisor killed with `kill -9`, or by hand on Linux, leaves its Archon process running, because nothing is left to end it. Recovery after a shutdown is not promised; `--wait` and `--check` report what Archon records. Interrupting a wait cancels nothing.
+- **Records are written once, under a lock, and a lock is reclaimed only from a dead local holder.** A record lock (`refs/hb/record/<run-id>`) left by a process that is gone is reclaimed by the next call that finds it, and the run is then recorded once. A lock held by a live process, by another machine, or unreadable is never removed; its caller refuses after 60 seconds, records nothing and says so. Nothing else is locked: a run that is not waited for or checked is not recorded at all.
+- **Same commands, not yet identical protections.** Some protections, such as the large-file read guard, run only in Claude Code today. `docs/capabilities.md` lists, per tool, what is enforced, what is only guidance, and what is unavailable.
+- **The Claude Code guard covers only its listed forms.** An unsafe command outside them runs unchecked.
+
+## Where to read more
+
+- [README](../README.md): introduction and quickstart; [command reference](readme-reference.md): the longer routes.
+- `hb guide` prints the agent guide of the active release, the same text as the generated `hb-guide` skill in `skills/hb-guide/` of that release: a map of the installation, the route for improving the harness, and the recovery steps for a refused gate, a blocked run or a stale branch. The guide files sit outside the release content hash, so `hb guide` prints the copy in the release folder without checking it; a stored release is never rewritten to change its guide, so to restore a changed copy, move its folder out of `.harness/releases` (keep it for review), then run `hb sync`, which rebuilds the release from the project's lock with the builder's current guide. The skill shows each workflow's `description:` verbatim, so `hb build` accepts it only as a one-line plain value, a one-line quoted value, or a literal block with no empty line in it, and names the workflow file when it refuses another form.
+- [docs/workflows.md](workflows.md): each workflow step by step, every way it can end and what to do next.
+- [docs/capabilities.md](capabilities.md): what works where, and how it was checked.
+- [docs/decision-record.md](decision-record.md): why it is built this way.
+- [docs/designs/DH-2-backlog.md](designs/DH-2-backlog.md): how the backlog and its gates work in detail.
+- [docs/testing.md](testing.md): working on this repository's tests. Its `npm test` runs the files named `*.test.mjs` under `test/`, and `npm test -- <file>...` only the existing `*.test.mjs` files it names, wherever they are; helpers and fixtures may live there too. Each test may run for at most 30 minutes; a test that does not settle by then fails, and its file's other tests still run.
+- This repository's `npm test -- test/<file>.test.mjs` runs only the files it names, and the whole suite runs its quick source scans first and stops when one fails. A launch is confirmed within 5 minutes and a status read is given 60 seconds, because the machine is busy as a rule; [docs/testing.md](testing.md#time-limits-on-a-busy-machine) gives the rules for time limits.
+- The tool itself explains what is missing: run `hb task status <id>`, `hb doctor`, or `hb` with no arguments.

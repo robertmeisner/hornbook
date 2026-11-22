@@ -59,7 +59,7 @@ Current excerpt from `components/workflows/harness-groom/harness-groom.yaml`:
 ```yaml
   # Draft, grill and synthesize until no material finding remains; hb build unrolls the rounds and the limit fails the run.
   - id: refine-cycle
-    depends_on: [split-state]
+    depends_on: [context-pack]
     hb_rounds:
       max: 3
       until_bash: node .archon/workflows/harness/.shared/gate.mjs settled "$ARTIFACTS_DIR"

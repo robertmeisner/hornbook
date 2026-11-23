@@ -189,7 +189,8 @@ export function spendGapLine(steps, limits) {
 // DH-1051: the cap each Claude step gets follows what that step has cost in this project's newest passed runs, and stays
 // at the configured stepUsd until at least STEP_CAP_SAMPLES runs measured it. A sample is one node's provider-reported
 // USD in a readable run record whose binding for that node names the same provider, model and effort; at most
-// STEP_CAP_RUNS runs are read, the newest first, and a run counts once (its newest journal line).
+// STEP_CAP_RUNS passed runs are read, the newest first, and a run counts once (its newest journal line). A run a cap
+// stopped gives its stopped node's sample too (DH-1054), kept beside the newest STEP_CAP_RUNS passed ones.
 export const STEP_CAP_SAMPLES = 5;
 export const STEP_CAP_RUNS = 20;
 
@@ -208,6 +209,18 @@ export function recordSamples(record) {
     samples[node] = { provider, model, effort: binding?.effort ?? null, usd };
   }
   return samples;
+}
+
+// DH-1054: the node a run's stop reason reports as having reached its cap, or null. The recorded reason carries no
+// `spend limit: ` prefix, so a cap stop is the whole reason: `step <node> reached its $<cap> cap`.
+const CAP_STOP = /^step (\S+) reached its \$\d+(?:\.\d+)? cap$/;
+export const capStoppedNode = (stopped) => CAP_STOP.exec(typeof stopped === 'string' ? stopped : '')?.[1] ?? null;
+
+// The one sample a cap-stopped run gives: its stopped node's, under recordSamples' checks, marked so stepCaps keeps it
+// beside the newest STEP_CAP_RUNS passed samples. Its other nodes give no sample.
+export function capStopSample(record, node) {
+  const sample = recordSamples(record)[node];
+  return sample ? { ...sample, capStopped: true } : null;
 }
 
 // The same provider, model and effort: an effort the record does not name is not compared, because a record without a
@@ -235,8 +248,10 @@ export function stepCaps(steps, samples = {}, stepUsd) {
   const caps = {};
   for (const step of steps) {
     const configured = Math.min(step.capUsd ?? stepUsd, stepUsd);
-    const measured = (samples[step.node] ?? []).filter((s) => s.usd > 0 && sameBinding(s, step)).slice(0, STEP_CAP_RUNS);
-    caps[step.node] = measured.length < STEP_CAP_SAMPLES ? { usd: configured, samples: 0 } : { usd: Math.min(configured, measuredCap(measured, stepUsd)), samples: measured.length };
+    const measured = (samples[step.node] ?? []).filter((s) => s.usd > 0 && sameBinding(s, step));
+    // A cap-stopped sample sits beside the newest STEP_CAP_RUNS passed ones: the window never cuts away a run a cap killed.
+    const kept = [...measured.filter((s) => s.capStopped), ...measured.filter((s) => !s.capStopped).slice(0, STEP_CAP_RUNS)];
+    caps[step.node] = kept.length < STEP_CAP_SAMPLES ? { usd: configured, samples: 0 } : { usd: Math.min(configured, measuredCap(kept, stepUsd)), samples: kept.length };
   }
   return caps;
 }

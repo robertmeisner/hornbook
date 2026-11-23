@@ -42,11 +42,14 @@ Before any model call, with one line naming the missing part and the fix:
 
 For each instance the harness arm clones the instance's repository into the work folder, removes the clone's `origin`
 so no run can publish upstream, puts the base commit on a local `main`, runs `hb init --local-remote` and `hb apply`,
-sets the throwaway manifest's `checks` to `python3 -m compileall -q .`, its `archon` to the chosen provider, model and
-effort, and its `limits` to the benchmark figures (`stepUsd` 50, `runUsd` 150, `dayUsd` 300, as the hand runs used) so
-a groom is not stopped at a new project's small step cap, and clears any inherited `modelSet` and
-`workflow-models.yaml`. A mapping in their place runs every AI step on that one model at the step's own effort; it is
-also what makes `hb run` route the release to that model's provider, so a DeepSeek model gets the DeepSeek environment.
+declares `checks: none` in the throwaway manifest, sets its `archon` to the chosen provider, model and effort, and its
+`limits` to the benchmark figures (`stepUsd` 50, `runUsd` 150, `dayUsd` 300, as the hand runs used) so a groom is not
+stopped at a new project's small step cap, and clears any inherited `modelSet` and `workflow-models.yaml`. A mapping in
+their place runs every AI step on that one model at the step's own effort; it is also what makes `hb run` route the
+release to that model's provider, so a DeepSeek model gets the DeepSeek environment. It declares `checks: none` because
+the instance repository's own checks are not this comparison's gate: they can fail at the base commit (pytest's Python 2
+example fails a whole-checkout syntax check), so the build records the checks as not applicable and the official grader
+judges both patches; the report records the declaration.
 The command commits and pushes that setup as the pre-task `main`,
 including the release files the instance's own ignore rules would hide. A task card from the problem statement carries
 all four roles set to `claude:bench`, and the task then takes the real delivery route: groom, READY approval, claim,
@@ -91,7 +94,8 @@ grader's container runs.
 All of the command's artifacts (clones, throwaway projects, streams, predictions, grade folders and the report) live
 under the one work folder, kept for inspection; each throwaway project runs with an `ARCHON_HOME` under it. It uses
 the local bare origin `hb init` creates and the shared store and tool cache as any project does, and it removes
-nothing outside its work folder. The project it runs in and every other project are left unchanged. A project whose
-work is graded outside the harness declares `checks: none`; the [checks judged outside the harness](checks.md#checks-judged-outside-the-harness)
-section and the [README's setup, checks and limits](../../README.md#setup-checks-and-limits) note keep that statement
-true, and this command does not change it.
+nothing outside its work folder. The project it runs in and every other project are left unchanged. Each throwaway
+project is a project whose work is graded outside the harness and declares `checks: none`; the
+[checks judged outside the harness](checks.md#checks-judged-outside-the-harness) section and the
+[README's setup, checks and limits](../../README.md#setup-checks-and-limits) note explain that declaration, and the
+report records it.

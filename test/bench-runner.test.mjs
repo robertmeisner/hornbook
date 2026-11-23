@@ -311,6 +311,9 @@ test('the fixture run exits 0, keeps its files under the work folder and leaves 
   assert.ok(tree.includes('.hornbook/bin/lib/acceptance.mjs'), 'the ignored release file is in the setup commit');
   assert.ok(tree.includes('.hornbook/releases/fixture-1/release.json'), 'the release folder is in the setup commit');
   assert.match(git(harness, 'show', `${setup}:workflow-models.yaml`), /^default: claude\/bench-model$/m);
+  // The throwaway project declares checks: none: the instance repository's own checks are not this comparison's gate
+  // (pytest's Python 2 example fails a whole-checkout syntax check at the base commit), and the grader judges the work.
+  assert.equal(readJson(path.join(harness, 'hornbook.json')).checks, 'none');
   // Both arms ran with the Archon home under the work folder.
   const logRows = calls(log);
   const hbRows = logRows.filter((row) => row.prog === 'hb');
@@ -348,6 +351,7 @@ test('the report holds every field, the sorted sample, 4 of 5 resolved with its 
   assert.match(report, /^- Provider and model: claude\/bench-model$/m);
   assert.match(report, /^- Direct session effort: max$/m);
   assert.match(report, /^- Per-step efforts: harness-groom\.draft claude\/bench-model max; harness-task\.implement claude\/bench-model max$/m);
+  assert.match(report, /^- Throwaway project checks: none declared \(the instance repository's checks do not run; the official grader judges both patches\)$/m);
   assert.match(report, /^- Cost cap per arm: \$150\.00 each \(the throwaway project's limits\.runUsd\)$/m);
   assert.match(report, new RegExp(`^- Dataset: ${DATASET.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));
   // The sample takes the first five ids after sorting, in that order, and leaves the sixth out.

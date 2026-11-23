@@ -264,16 +264,18 @@ function manifestCap(dir) {
   } catch { return NEW_PROJECT_LIMITS.runUsd; }
 }
 
-// The throwaway manifest installs the harness as it is, changing only what the comparison needs: a syntax check that
-// passes in this repository, the chosen provider, model and effort, and the spend limits the hand runs used. The
-// inherited model set or mapping is cleared, and one mapping in its place names exactly the chosen model for every AI
-// step: it keeps each step's own effort, and it is what makes hb run the release on that model's provider (a DeepSeek
+// The throwaway manifest installs the harness as it is, changing only what the comparison needs: `checks: none`, the
+// chosen provider, model and effort, and the spend limits the hand runs used. The instance repository's own checks are
+// not this comparison's gate: they can fail at the base commit (pytest's Python 2 example fails a syntax check) and the
+// official grader judges both patches, so the throwaway project declares them outside the harness, as DH-1052 ships.
+// The inherited model set or mapping is cleared, and one mapping in its place names exactly the chosen model for every
+// AI step: it keeps each step's own effort, and it is what makes hb run the release on that model's provider (a DeepSeek
 // release gets hb run's environment rewrite).
 function rewriteManifest(dir, { provider, model, effort }) {
   const file = manifestPath(dir);
   let manifest;
   try { manifest = readJson(file); } catch (e) { fail(`bench cannot read the throwaway manifest ${file}: ${e.message}`); }
-  manifest.checks = { test: 'python3 -m compileall -q .' };
+  manifest.checks = 'none';
   manifest.archon = { provider, model, effort };
   manifest.limits = { ...(manifest.limits ?? {}), ...BENCH_LIMITS };
   delete manifest.modelSet;
@@ -473,6 +475,7 @@ function writeReport({ work, ids, rows, choice, effort, cap, hbVersion, runningV
     `- Provider and model: ${choice.provider}/${choice.model}`,
     `- Direct session effort: ${effort}`,
     `- Per-step efforts: ${steps.length ? steps.join('; ') : 'n/a'}`,
+    `- Throwaway project checks: none declared (the instance repository's checks do not run; the official grader judges both patches)`,
     `- Cost cap per arm: $${cap.toFixed(2)} each (the throwaway project's limits.runUsd)`,
     `- Dataset: ${dataset}`,
     `- Instances: ${ids.join(', ')}`,

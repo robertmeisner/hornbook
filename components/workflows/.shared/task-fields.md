@@ -4,6 +4,8 @@ Drafters and reviewers of a backlog task use these meanings.
 
 - **Description:** always starts with a short summary for a person who knows nothing about the work. It is two to four plain sentences: what the task achieves, for whom and why it matters. It has no jargon, file paths or code. The detailed outcome follows after a blank line.
 
+- **Acceptance criteria:** A criterion names a check a person can run: the command or the stated inspection, and the result expected before the change and after it, red then green for a change and pass at both for a prerequisite. A criterion that cannot be a command states the observation that settles it, and one that names neither expected result is a should finding for the grills, which run no command to establish it.
+
 - **baseline:** the branch or commit the implementation starts from. A branch name is enough. The claim records the exact commit when work starts, so a branch that moves before the claim is not a finding.
 - **integration:** the branch the finished work lands in.
 - **environment:** where the acceptance checks run.

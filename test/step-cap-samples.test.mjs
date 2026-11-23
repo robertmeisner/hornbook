@@ -109,13 +109,15 @@ test('only the stopped node of a cap-stopped run gives a sample, never its other
 
 test('a cap-stopped run with a missing, unreadable or unmeasured record adds no sample and never fails the build', async () => {
   const dir = project();
+  [1, 1, 1, 1, 1, 1, 1, 1, 2, 2].forEach((usd, i) => run(dir, `r${i}`, { draft: usd }));
   const stopped = 'step draft reached its $4.2 cap';
+  run(dir, 'killed', { draft: 4.2 }, { verdict: 'blocked', stopped });
   run(dir, 'gone', { draft: 4.2 }, { verdict: 'blocked', stopped });
   fs.rmSync(path.join(dir, 'runs/gone/run-record.json'));
   run(dir, 'bad', { draft: 4.2 }, { verdict: 'blocked', stopped });
   fs.writeFileSync(path.join(dir, 'runs/bad/run-record.json'), 'not json');
   run(dir, 'zero', { draft: 0 }, { verdict: 'blocked', stopped });
   assert.deepEqual(capsOf(await build(dir)), {
-    demo: { draft: { usd: 10, samples: 0 }, judge: { usd: 10, samples: 0 } },
+    demo: { draft: { usd: 4.2, samples: 11 }, judge: { usd: 10, samples: 0 } },
   });
 });

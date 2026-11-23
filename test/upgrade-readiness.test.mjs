@@ -143,6 +143,41 @@ test('AC 2: any other origin, a tracked upstream included, is never pushed and t
   assert.match(formatUpgrade(result), /origin push: .* is not the local bare repository hb init --local-remote makes; nothing was pushed; run: git push origin main/);
 });
 
+test('AC 2: a pushurl or a url rewrite rule never sends the commit off the local bare', async () => {
+  const dir = fixture({ origin: 'local', integration: entry('claude:ready') });
+  const first = await upgrade(dir, pass);
+  saveSetup(dir, first.setup);
+  const local = localRemotePath(dir);
+  const localHead = git(local, 'rev-parse', 'refs/heads/main');
+  const other = path.join(TEST_TMP, `upgrade-readiness-other-${++n}.git`);
+  git(TEST_TMP, 'init', '-q', '--bare', '-b', 'main', other);
+  const heads = (bare) => git(bare, 'for-each-ref', '--format=%(refname)', 'refs/heads');
+
+  // A configured pushurl: origin's fetch URL is still the local bare, but a plain push would go to the other bare.
+  git(dir, 'remote', 'set-url', '--push', 'origin', other);
+  const pushed = await upgrade(dir, pass);
+  assert.equal(pushed.upToDate, true);
+  assert.match(formatUpgrade(pushed), /origin push: .* is not the local bare repository hb init --local-remote makes; nothing was pushed; run: git push origin main/);
+  assert.equal(heads(other), '');
+
+  // A pushInsteadOf rule: get-url --push still prints the local bare, yet git would rewrite the push.
+  git(dir, 'remote', 'set-url', '--push', 'origin', local);
+  git(dir, 'config', `url.${other}.pushInsteadOf`, local);
+  const rewritten = await upgrade(dir, pass);
+  assert.equal(rewritten.upToDate, true);
+  assert.match(formatUpgrade(rewritten), /rewrites a push away from the local bare repository; nothing was pushed; run: git push origin main/);
+  assert.equal(heads(other), '');
+
+  // An insteadOf rule rewrites a push as well.
+  git(dir, 'config', '--unset', `url.${other}.pushInsteadOf`);
+  git(dir, 'config', `url.${other}.insteadOf`, local);
+  const fetched = await upgrade(dir, pass);
+  assert.equal(fetched.upToDate, true);
+  assert.match(formatUpgrade(fetched), /nothing was pushed; run: git push origin main/);
+  assert.equal(heads(other), '');
+  assert.equal(git(local, 'rev-parse', 'refs/heads/main'), localHead);
+});
+
 test('AC 1: without an actor the manifest is unchanged and the line prints --as; hb apply records the entry after activation', async () => {
   const dir = fixture({ origin: 'other' });
   const unnamed = await upgrade(dir, pass);

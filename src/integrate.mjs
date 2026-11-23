@@ -61,7 +61,7 @@ function save(file, j) {
 
 // Journals are <launch>.json until Archon names the run, then <run>.json; batch files and temporaries are skipped.
 // Every journal file is reported, the unreadable and unknown-version ones with their error, so readiness can name one.
-export function journalFiles(project) {
+function journalFiles(project) {
   const d = dir(project);
   return (exists(d) ? fs.readdirSync(d) : []).filter((f) => /^[\w-]+\.json$/.test(f)).sort().map((f) => {
     const file = path.join(d, f);

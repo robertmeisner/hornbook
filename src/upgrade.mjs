@@ -66,6 +66,24 @@ async function checkLedger(project, active, candidate) {
 
 const workTree = (project) => git(project, 'rev-parse', '--is-inside-work-tree').stdout.trim() === 'true';
 
+// Where a push of origin really goes: `get-url --push` names a configured pushurl, but not the url.*.insteadOf and
+// pushInsteadOf rules git also applies to a push (and to a URL given on the command line), so a matching rule refuses
+// it too. URLs and rules are compared against the project, since a relative remote URL is resolved there.
+function pushTarget(project) {
+  const local = path.resolve(localRemotePath(project));
+  const listed = git(project, 'remote', 'get-url', '--push', '--all', 'origin');
+  const urls = listed.ok ? listed.stdout.split('\n').map((url) => url.trim()).filter(Boolean) : [];
+  if (!urls.length) return { ok: false, why: 'origin has no push URL' };
+  const off = urls.find((url) => path.resolve(project, url) !== local);
+  if (off) return { ok: false, why: `${off} is not the local bare repository hb init --local-remote makes` };
+  const rules = git(project, 'config', '--get-regexp', '^url\\..*\\.(pushInsteadOf|insteadOf)$');
+  for (const line of rules.ok ? rules.stdout.split('\n').filter(Boolean) : []) {
+    const rule = /^(\S+)\s+(.*)$/.exec(line);
+    if (rule && urls.some((url) => url.startsWith(rule[2]))) return { ok: false, why: `${rule[1]} rewrites a push away from the local bare repository` };
+  }
+  return { ok: true };
+}
+
 // The project's origin is pushed only when it is exactly the local bare repository hb init --local-remote makes; any
 // other origin, a branch's configured upstream included, is never pushed by an upgrade. Uncommitted setup comes first.
 function pushReadiness(project, setup) {
@@ -75,7 +93,9 @@ function pushReadiness(project, setup) {
   const origin = git(project, 'remote', 'get-url', 'origin');
   const url = origin.ok ? origin.stdout.trim() : '';
   if (!url) return `origin push: no origin remote; add one, then run: git push origin ${name}`;
-  if (path.resolve(url) !== path.resolve(localRemotePath(project))) return `origin push: ${url} is not the local bare repository hb init --local-remote makes; nothing was pushed; run: git push origin ${name}`;
+  if (path.resolve(project, url) !== path.resolve(localRemotePath(project))) return `origin push: ${url} is not the local bare repository hb init --local-remote makes; nothing was pushed; run: git push origin ${name}`;
+  const target = pushTarget(project);
+  if (!target.ok) return `origin push: ${target.why}; nothing was pushed; run: git push origin ${name}`;
   if (setup?.paths?.length || setup?.release || setup?.olderReleases?.length) return `origin push: the setup files are not committed; commit them first, then run: git push origin ${name}`;
   const pushed = git(project, 'push', 'origin', name);
   if (!pushed.ok) {

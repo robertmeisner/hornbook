@@ -1,6 +1,6 @@
 {
   "name": "hornbook",
-  "version": "0.12.231",
+  "version": "0.12.232",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -27,9 +27,9 @@
     "fileSeconds": 180
   },
   "archon": {
-    "provider": "claude",
-    "model": "deepseek-flash",
-    "effort": "max",
+    "provider": "codex",
+    "model": "gpt-6.2-sol",
+    "effort": "high",
     "workflowPlugins": [
       "read-guard"
     ]
@@ -50,7 +50,7 @@
       "- Weighing rule: when shaping, building or reviewing, name which goal a tradeoff serves, and a gate or check is added only where its measured value is worth its cost."
     ]
   },
-  "modelSet": "deepseek-only",
+  "modelSet": "openai-only",
   "jev": true,
   "limits": {
     "dayTokens": 4000000000,

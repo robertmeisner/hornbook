@@ -57,7 +57,7 @@ const USAGE = `hb <command> [--project dir] [--help]
   init [--local-remote] [--as <host:name>]  write the project's manifest, hornbook.json
   apply                                 install and configure the complete harness
   build [--bump patch|minor|major]      build a candidate release; activates nothing
-  upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe]
+  upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe] [--as host:name]
     update pins, build, validate, activate; one step
   release [--bump patch|minor|major] [--no-push] [--accept-release-commands] --as <host:name> [--json]
     in a Hornbook source checkout: locked upgrade, release.checks, one commit, one push, then release.after and hb task refresh of claimed task branches; puts the previous release back on a failure before the commit; --accept-release-commands allows commands that differ from the active release's record
@@ -283,7 +283,7 @@ const HELP = {
   init: 'hb init [--local-remote] [--as <host:name>]',
   apply: 'hb apply [--force] [--as host:name]',
   build: 'hb build [--bump patch|minor|major]',
-  upgrade: 'hb upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe]',
+  upgrade: 'hb upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe] [--as <host:name>]',
   release: 'hb release [--bump patch|minor|major] [--no-push] [--accept-release-commands] --as <host:name> [--json]',
   update: 'hb update [component...]',
   diff: 'hb diff <release-a> <release-b> [--json]',
@@ -325,7 +325,7 @@ const EXAMPLE = {
   init: 'hb init --local-remote --as claude:setup',
   apply: 'hb apply',
   build: 'hb build --bump patch',
-  upgrade: 'hb upgrade --bump patch',
+  upgrade: 'hb upgrade --bump patch --as claude:coordinator',
   release: 'hb release --bump patch --as claude:dh-coordinator (a Hornbook source checkout on its integration branch, level with origin; --no-push stops after the commit)',
   update: 'hb update',
   diff: 'hb diff {state}/releases/<release-a> {state}/releases/<release-b>',
@@ -669,7 +669,7 @@ const commands = {
   },
   async upgrade() {
     refuseShared(project, 'upgrade', retryArgs());
-    const r = await upgrade(project, { only: args, bump: opts.bump ?? 'minor', activateNow: !opts['no-activate'], locked: opts.locked, ignoreUnreadableRuns: unreadOk });
+    const r = await upgrade(project, { only: args, bump: opts.bump ?? 'minor', activateNow: !opts['no-activate'], locked: opts.locked, ignoreUnreadableRuns: unreadOk, actor: opts.as ?? process.env.HB_ACTOR });
     if (opts.json) show(r);
     else console.log(formatUpgrade(r));
     if (r.activated === false && r.failed?.length) process.exitCode = 1;

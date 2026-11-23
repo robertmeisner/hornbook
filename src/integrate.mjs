@@ -60,11 +60,19 @@ function save(file, j) {
 }
 
 // Journals are <launch>.json until Archon names the run, then <run>.json; batch files and temporaries are skipped.
-export function journals(project) {
+// Every journal file is reported, the unreadable and unknown-version ones with their error, so readiness can name one.
+function journalFiles(project) {
   const d = dir(project);
-  return (exists(d) ? fs.readdirSync(d) : []).filter((f) => /^[\w-]+\.json$/.test(f)).map((f) => {
-    try { return { file: path.join(d, f), j: readJson(path.join(d, f)) }; } catch { return null; }
-  }).filter((x) => x?.j?.v === 1);
+  return (exists(d) ? fs.readdirSync(d) : []).filter((f) => /^[\w-]+\.json$/.test(f)).sort().map((f) => {
+    const file = path.join(d, f);
+    try {
+      const j = readJson(file);
+      return j?.v === 1 ? { file, j } : { file, j: null, error: 'not a version 1 integration journal' };
+    } catch (e) { return { file, j: null, error: e.message }; }
+  });
+}
+export function journals(project) {
+  return journalFiles(project).filter((x) => x.j).map(({ file, j }) => ({ file, j }));
 }
 
 const finished = (j) => j.phase === 'done' || (j.phase === 'refused' && REFUSALS[j.refusal?.code] === 'final');
@@ -852,4 +860,47 @@ export function closeIntegrate(project, runId, actor) {
     mark('closed', `closed by ${actor} at ${from}; ${j.integration} was not changed and no receipt was written`, at);
     return { run: runId, task: j.task, integration: j.integration, closedAt: from, journal: at.file };
   });
+}
+
+// The readiness sweep an upgrade runs once it activated or found the release current: a refused integration that never
+// reached its update intent is closed, so it cannot block a new launch, and every other open journal is named with the
+// command that finishes it. An upgrade is not the launch actor, and a refusal before intent moved nothing, so the close
+// takes the target lock and reads the journal again rather than asking Archon. A journal it cannot read is named and
+// left in place. Each outcome is one line; nothing here fails the upgrade.
+export function readyIntegrations(project) {
+  const lines = [];
+  for (const { file, j, error } of journalFiles(project)) {
+    const name = path.basename(file);
+    if (!j) { lines.push(`integration journal ${name} could not be read (${error}); left in place.`); continue; }
+    const code = j.phase === 'refused' ? j.refusal?.code : null;
+    const from = j.phase === 'refused' ? j.refusal?.from : j.phase;
+    const id = j.run ?? j.launch ?? name.replace(/\.json$/, '');
+    const actor = j.actor ?? '<host:name>';
+    const state = j.phase === 'refused'
+      ? `refused${code ? ` [${code}]` : ''} from ${PHASES.includes(from) ? from : 'an unknown phase'}`
+      : `at ${j.phase}`;
+    const finish = j.run ? `hb run --check ${j.run} --as ${actor}`
+      : j.launch ? `hb run --recover-launch ${j.launch} --as ${actor}` : `inspect ${name}`;
+    if (j.phase === 'done' || code === 'closed') continue;
+    if (code && code !== 'closed' && PHASES.includes(from) && PHASES.indexOf(from) < PHASES.indexOf('intent')) {
+      let closed = false, failure = null;
+      try {
+        withLock(targetLock(project, j.integration), () => {
+          const at = { file, j: readJson(file) };
+          if (at.j.phase !== 'refused' || at.j.refusal?.code !== code) return;
+          if (!PHASES.includes(at.j.refusal?.from) || PHASES.indexOf(at.j.refusal.from) >= PHASES.indexOf('intent')) return;
+          mark('closed', `closed by hb upgrade at ${from}, where it was refused [${code}]; ${j.integration} was not changed and no receipt was written`, at);
+          closed = true;
+        });
+      } catch (e) { failure = e.message; }
+      lines.push(closed
+        ? `integration journal ${id} closed: it was ${state}, before intent, so a new launch may start.`
+        : failure
+          ? `integration journal ${id} could not be closed (${failure}); it is ${state}: finish it with ${finish}.`
+          : `integration journal ${id} changed while it was read; it is left: check it with ${finish}.`);
+      continue;
+    }
+    lines.push(`integration journal ${id} is ${state}; left in place: finish it with ${finish}.`);
+  }
+  return lines;
 }

@@ -8,7 +8,7 @@ import { assertCheckoutFree } from '../components/backlog/lib/ledger.mjs';
 import { doctor as inspect } from './doctor.mjs';
 import { initProject, newProjectLimitsLine } from './edit.mjs';
 import { readRuns } from './evidence.mjs';
-import { loadManifest } from './manifest.mjs';
+import { ensureIntegrationAllow, loadManifest } from './manifest.mjs';
 import { lockName, manifestName, manifestPath, showState, statePath, stateRel } from './names.mjs';
 import { forcedLines, install, readActive, readLedger, readPending, readRelease, shellArg, skipAdvice, syncLocal, verify } from './project.mjs';
 import { exists, git, readJson, run, walk, writeJson } from './util.mjs';
@@ -325,10 +325,12 @@ async function applyPrepared(project, { force, actor, ignoreUnreadableRuns, inst
   const claudeTrust = report.claudeTrust ?? null;
   const restartWarning = warning();
   if (record.pending) { delete record.pending; writeJson(state, record); }
-  const noop = Boolean(activation.noop && !missingTools && registeredBefore === record.registered.length && previousLocal === fs.readFileSync(localFile, 'utf8') && (hadBacklog || !exists(script)));
+  // After activation: record the actor's integration entry before the setup list, so the manifest is listed to save.
+  const allow = ensureIntegrationAllow(project, actor ?? process.env.HB_ACTOR, { command: 'hb apply' });
+  const noop = Boolean(activation.noop && allow.status !== 'written' && !missingTools && registeredBefore === record.registered.length && previousLocal === fs.readFileSync(localFile, 'utf8') && (hadBacklog || !exists(script)));
   const setup = applySetup(project);
   const integration = creating ? backlog?.integration ?? null : null;
-  return { ...activation, noop, replaced, tools, providers: release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : []), local, backlog, integration, roles, restartWarning, claudeTrust, manual, nextSteps, nextStepsNote, setup };
+  return { ...activation, noop, replaced, tools, providers: release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : []), local, backlog, integration, roles, restartWarning, claudeTrust, manual, nextSteps, nextStepsNote, integrationAllow: allow.line, setup };
 }
 
 // The roles of the first setup, recorded by the apply that created the ledger, under the name it was given. By default
@@ -383,6 +385,7 @@ export function printApply(result) {
     if (result.backlog) console.log(`Backlog: ${result.backlog.ledger}`);
   }
   if (result.integration) console.log(`Integration branch recorded: ${result.integration}; change it with hb task set integration <branch>`);
+  if (result.integrationAllow) console.log(result.integrationAllow);
   if (result.restartWarning) console.log(result.restartWarning);
   if (result.claudeTrust) console.log(result.claudeTrust);
   if (result.manual?.length) console.log('Manual steps:');

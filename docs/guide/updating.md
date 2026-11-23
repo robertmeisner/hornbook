@@ -35,7 +35,7 @@ Each upgrade of an outside component is a backlog task that records the old and 
 hb upgrade
 ```
 
-`hb upgrade` re-resolves every component to its pin, builds a new release, and checks it:
+`hb upgrade [--as <host:name>]` re-resolves every component to its pin, builds a new release, and checks it:
 
 1. It re-resolves each component to its pin and refuses a moved release, as above.
 2. It builds a new release.
@@ -44,6 +44,8 @@ hb upgrade
 5. Only if the checks pass, it makes the new release active.
 
 Review the changes, then commit and push. The upgrade ends with the "Setup files to save" section `hb apply` prints, including the new release files Git does not track yet; a plain `git add -u` would leave those out.
+
+`hb upgrade [--as <host:name>]` (the actor comes from `HB_ACTOR` when the option is absent) also leaves an existing project ready for its first run, in one line each after the setup lines and under `readiness` in `--json`. It records the actor in `integration.allow` for `main` when the manifest has no `integration` entry, before the setup list is computed so the manifest is listed as a path to save; an existing entry is left unchanged, and with no actor the manifest is unchanged and the line prints `hb upgrade --as <host:name>`. It pushes the current branch to the project's origin only when that URL is exactly the local bare repository `hb init --local-remote` makes, printing the branch and pushed head; any other origin, a branch's configured upstream included, is never pushed and the line prints `git push origin <branch>`. A push git refuses prints git's reason and that command without failing the upgrade, and when the setup files are not committed the line says the commit comes first and prints the command to run after it. It also reads the project's integration journals: one refused before its update `intent` is closed and named with its refusal code, so a new launch may start; one at `intent` or later, or one that names no known phase, is left and named with the `hb run --check <run> --as <actor>` command that finishes it, and one that cannot be read is named and never removed. `--no-activate`, and a folder that is not a Git work tree, add none of these lines. The upgrade never commits for you: saving the setup and the activation commit stay with you.
 
 **Upgrading one outside component on purpose** runs in this order:
 

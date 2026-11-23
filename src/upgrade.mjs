@@ -7,6 +7,9 @@ import { observeUi, uiLine } from './archon.mjs';
 import { buildRelease, builderIdentity, lockProject } from './build.mjs';
 import { checkSourcePayload, ownCheckout, refuseShared, releaseFailure, restoreReleaseFiles, saveReleaseFiles, sourceAgrees } from './source-release.mjs';
 import { releaseOrder } from './changes.mjs';
+import { localRemotePath } from './edit.mjs';
+import { readyIntegrations } from './integrate.mjs';
+import { ensureIntegrationAllow } from './manifest.mjs';
 import { statePath } from './names.mjs';
 import { install, readActive, releasePath } from './project.mjs';
 import { exists, git, readJson } from './util.mjs';
@@ -61,12 +64,63 @@ async function checkLedger(project, active, candidate) {
   for (const id of new Set([...a.keys(), ...b.keys()])) if (!a.has(id) || !b.has(id) || a.get(id) !== b.get(id)) throw new Error(`backlog task ${id}: active stage ${a.get(id) ?? 'missing'}, candidate stage ${b.get(id) ?? 'missing'}`);
 }
 
+const workTree = (project) => git(project, 'rev-parse', '--is-inside-work-tree').stdout.trim() === 'true';
+
+// Where a push of origin really goes: `get-url --push` names a configured pushurl, but not the url.*.insteadOf and
+// pushInsteadOf rules git also applies to a push (and to a URL given on the command line), so a matching rule refuses
+// it too. URLs and rules are compared against the project, since a relative remote URL is resolved there.
+function pushTarget(project) {
+  const local = path.resolve(localRemotePath(project));
+  const listed = git(project, 'remote', 'get-url', '--push', '--all', 'origin');
+  const urls = listed.ok ? listed.stdout.split('\n').map((url) => url.trim()).filter(Boolean) : [];
+  if (!urls.length) return { ok: false, why: 'origin has no push URL' };
+  const off = urls.find((url) => path.resolve(project, url) !== local);
+  if (off) return { ok: false, why: `${off} is not the local bare repository hb init --local-remote makes` };
+  const rules = git(project, 'config', '--get-regexp', '^url\\..*\\.(pushInsteadOf|insteadOf)$');
+  for (const line of rules.ok ? rules.stdout.split('\n').filter(Boolean) : []) {
+    const rule = /^(\S+)\s+(.*)$/.exec(line);
+    if (rule && urls.some((url) => url.startsWith(rule[2]))) return { ok: false, why: `${rule[1]} rewrites a push away from the local bare repository` };
+  }
+  return { ok: true };
+}
+
+// The project's origin is pushed only when it is exactly the local bare repository hb init --local-remote makes; any
+// other origin, a branch's configured upstream included, is never pushed by an upgrade. Uncommitted setup comes first.
+function pushReadiness(project, setup) {
+  const branch = git(project, 'symbolic-ref', '--quiet', '--short', 'HEAD');
+  if (!branch.ok) return 'origin push: HEAD is detached; check out a branch, commit, then run: git push origin <branch>';
+  const name = branch.stdout.trim();
+  const origin = git(project, 'remote', 'get-url', 'origin');
+  const url = origin.ok ? origin.stdout.trim() : '';
+  if (!url) return `origin push: no origin remote; add one, then run: git push origin ${name}`;
+  if (path.resolve(project, url) !== path.resolve(localRemotePath(project))) return `origin push: ${url} is not the local bare repository hb init --local-remote makes; nothing was pushed; run: git push origin ${name}`;
+  const target = pushTarget(project);
+  if (!target.ok) return `origin push: ${target.why}; nothing was pushed; run: git push origin ${name}`;
+  if (setup?.paths?.length || setup?.release || setup?.olderReleases?.length) return `origin push: the setup files are not committed; commit them first, then run: git push origin ${name}`;
+  const pushed = git(project, 'push', 'origin', name);
+  if (!pushed.ok) {
+    const why = (pushed.stderr || pushed.stdout).trim().split('\n').map((line) => line.trim()).filter(Boolean).join('; ');
+    return `origin push refused: ${why || `git exited ${pushed.status}`}; run: git push origin ${name}`;
+  }
+  const head = git(project, 'rev-parse', 'HEAD').stdout.trim();
+  return `origin push: pushed ${name} to the local bare origin; origin/${name} is ${head}`;
+}
+
+// What an upgrade leaves ready besides the new release, in one line each: an integration.allow entry for the actor, the
+// activation commit on the project's own bare origin, and the integration journals that would block a launch. The allow
+// write comes before the setup list is computed, so the manifest is listed as a path to save.
+function readiness(project, actor) {
+  const allow = ensureIntegrationAllow(project, actor);
+  const setup = applySetup(project);
+  return { setup, lines: [allow.line, pushReadiness(project, setup), ...readyIntegrations(project)] };
+}
+
 // One step from "is there anything newer?" to an activated, validated release. Nothing is activated
 // unless validation passes, a failed upgrade leaves the manifest and the lock as they were, and the
 // previous release stays one `hb rollback` away.
-export async function upgrade(project, { only = [], bump = 'minor', activateNow = true, validate = validateRelease, locked = false, health, ignoreUnreadableRuns } = {}) {
+export async function upgrade(project, { only = [], bump = 'minor', activateNow = true, validate = validateRelease, locked = false, health, ignoreUnreadableRuns, actor = null } = {}) {
   if (locked && only.length) throw new Error('--locked cannot be combined with component updates');
-  refuseShared(project, 'upgrade', [...only, ...(bump ? ['--bump', bump] : []), ...(locked ? ['--locked'] : []), ...(!activateNow ? ['--no-activate'] : [])]);
+  refuseShared(project, 'upgrade', [...only, ...(bump ? ['--bump', bump] : []), ...(locked ? ['--locked'] : []), ...(!activateNow ? ['--no-activate'] : []), ...(actor ? ['--as', actor] : [])]);
   const active = readActive(project);
   const own = ownCheckout(project);
   const saved = saveReleaseFiles(project, own);
@@ -95,7 +149,11 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
         if (probe.id === active.release && content === active.content && !why) {
           restore();
           const ui = await observeUi(project, { health });
-          return { upToDate: true, active: ui.active ?? active.release, pin: ui.pin, ui, message: 'nothing newer: a release built now would match the active one' };
+          return {
+            upToDate: true, active: ui.active ?? active.release, pin: ui.pin, ui,
+            message: 'nothing newer: a release built now would match the active one',
+            ...(activateNow && workTree(project) && { readiness: readiness(project, actor).lines }),
+          };
         }
       } finally { fs.rmSync(probeDir, { recursive: true, force: true }); }
     }
@@ -120,8 +178,13 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
         ? `${why ?? ''}${built.id} is active. Review the changes, commit and push them; hb rollback returns to ${active.release ?? 'nothing'}.`
         : `${why ?? ''}${built.id} is installed but not active; hb activate ${built.id} switches to it (direct activation is outside the source version-record guarantee).`,
     };
-    // The files the person still has to save, as hb apply lists them; a folder that is not a Git work tree has none.
-    if (activateNow && git(project, 'rev-parse', '--is-inside-work-tree').stdout.trim() === 'true') out.setup = applySetup(project);
+    // The files the person still has to save, as hb apply lists them, and what an upgrade leaves ready beside the
+    // release; a folder that is not a Git work tree, and --no-activate, add neither.
+    if (activateNow && workTree(project)) {
+      const ready = readiness(project, actor);
+      out.setup = ready.setup;
+      out.readiness = ready.lines;
+    }
     // The installed release is not the active one: its pin is a plan, never the pinned CLI this project runs.
     if (!activateNow) out.planned = { status: 'planned', release: built.id, pin: builtPin, activated: false };
     return out;
@@ -144,6 +207,7 @@ export function formatUpgrade(result) {
   lines.push(uiLine(result.ui));
   lines.push(result.message);
   if (result.setup) lines.push(...setupLines(result.setup));
+  for (const line of result.readiness ?? []) lines.push(line);
   return lines.join('\n');
 }
 

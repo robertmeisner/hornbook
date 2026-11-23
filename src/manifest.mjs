@@ -357,3 +357,22 @@ export const checkLimitSeconds = (m) => m.checkLimitSeconds ?? Math.max(3600, 15
 
 export const readProjectManifest = (dir) => readJson(manifestPath(dir));
 export const writeProjectManifest = (dir, m) => writeJson(manifestPath(dir), m);
+
+// A person is human:<name> and an agent <host>:<name>; the shape integration.allow accepts.
+const ACTOR = /^[a-z]+:\S+$/;
+
+// An upgraded or reapplied project that records no integration entry gets one for main, so its first integration does
+// not refuse. Only an absent entry is written: one that exists, even naming nobody, is the person's to change. The
+// caller prints the one line; a malformed actor is treated as no actor, so nothing invalid reaches integration.allow.
+export function ensureIntegrationAllow(dir, actor, { command = 'hb upgrade' } = {}) {
+  const name = manifestName(dir);
+  const m = readProjectManifest(dir);
+  if (Object.hasOwn(m, 'integration')) return { status: 'existing', line: `integration.allow: ${name} already has an integration entry; left unchanged.` };
+  if (!ACTOR.test(actor ?? '')) {
+    const given = actor ? ` (${JSON.stringify(actor)} is not <host>:<name>, so nothing was written)` : '';
+    return { status: 'no-actor', line: `integration.allow is missing from ${name}; run ${command} --as <host:name> so that actor may integrate into main${given}.` };
+  }
+  m.integration = { allow: [{ target: 'main', actors: [actor] }] };
+  writeProjectManifest(dir, m);
+  return { status: 'written', line: `integration.allow now names ${actor} for main; save ${name} with the setup files.` };
+}

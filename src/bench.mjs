@@ -19,6 +19,9 @@ import { exists, readJson, walk, writeJson } from './util.mjs';
 export const BENCH_ACTOR = 'claude:bench';
 const SETUP_MESSAGE = 'bench setup';
 const APPROVAL = 'Automated benchmark approval: claude:bench holds every role of this throwaway task, so hb records the decision; no person decided it.';
+// The throwaway project's spend limits, the figures the hand runs used (owner instruction 2026-11-22: raise the limits
+// on hb): a new project's stepUsd 5 stops a groom's draft step long before it finishes.
+const BENCH_LIMITS = { stepUsd: 50, runUsd: 150, dayUsd: 300 };
 const DESCRIPTION_BEGIN = '<!-- SECTION:DESCRIPTION:BEGIN -->';
 const DESCRIPTION_END = '<!-- SECTION:DESCRIPTION:END -->';
 const ARMS = ['harness', 'direct'];
@@ -262,15 +265,17 @@ function manifestCap(dir) {
 }
 
 // The throwaway manifest installs the harness as it is, changing only what the comparison needs: a syntax check that
-// passes in this repository, and the chosen provider, model and effort. The inherited model set or mapping is cleared,
-// and one mapping in its place names exactly the chosen model for every AI step: it keeps each step's own effort, and it
-// is what makes hb run the release on that model's provider (a DeepSeek release gets hb run's environment rewrite).
+// passes in this repository, the chosen provider, model and effort, and the spend limits the hand runs used. The
+// inherited model set or mapping is cleared, and one mapping in its place names exactly the chosen model for every AI
+// step: it keeps each step's own effort, and it is what makes hb run the release on that model's provider (a DeepSeek
+// release gets hb run's environment rewrite).
 function rewriteManifest(dir, { provider, model, effort }) {
   const file = manifestPath(dir);
   let manifest;
   try { manifest = readJson(file); } catch (e) { fail(`bench cannot read the throwaway manifest ${file}: ${e.message}`); }
   manifest.checks = { test: 'python3 -m compileall -q .' };
   manifest.archon = { provider, model, effort };
+  manifest.limits = { ...(manifest.limits ?? {}), ...BENCH_LIMITS };
   delete manifest.modelSet;
   writeJson(file, manifest);
   const mapping = path.join(dir, MODELS_FILE);
@@ -360,8 +365,9 @@ function runHarnessArm({ work, instance, hb, env, choice, harnessEffort }) {
 }
 
 // One direct arm: a single headless Claude Code session in its own clone at the base commit, hard-capped by the
-// throwaway project's runUsd. Its stream is kept under the work folder; cost and tokens come from its result event and
-// tool calls from its tool_use blocks.
+// throwaway project's runUsd and allowed to edit that clone (a headless session cannot answer a permission prompt, so
+// without acceptEdits its edits are denied and the arm produces no change). Its stream is kept under the work folder;
+// cost and tokens come from its result event and tool calls from its tool_use blocks.
 function runDirectArm({ work, instance, harnessDir, env, choice, effort, harnessEffort, cap }) {
   const dir = path.join(work, folderOf(instance.instance_id), 'direct');
   const streamFile = path.join(work, folderOf(instance.instance_id), 'direct-stream.jsonl');
@@ -372,7 +378,7 @@ function runDirectArm({ work, instance, harnessDir, env, choice, effort, harness
     git(['remote', 'remove', 'origin'], { cwd: dir, env });
     git(['checkout', '--quiet', instance.base_commit], { cwd: dir, env });
     const prompt = `You are given a software issue in this repository. Plan the change first, then implement it.\n\nInstance: ${instance.instance_id}\n\nProblem statement:\n${instance.problem_statement}\n`;
-    const argv = ['claude', '-p', '--model', choice.model, '--output-format', 'stream-json', '--verbose', '--effort', effort, '--max-budget-usd', String(cap), prompt];
+    const argv = ['claude', '-p', '--model', choice.model, '--output-format', 'stream-json', '--verbose', '--effort', effort, '--max-budget-usd', String(cap), '--permission-mode', 'acceptEdits', prompt];
     // The direct session carries the throwaway release's environment rewrite, exactly as the harness runs do, so a shared
     // DeepSeek model gets its route and key. A harness arm that failed before hb apply built no release; the mapping bench
     // wrote into the throwaway manifest stands in, since the route follows the model the session runs, not the build.

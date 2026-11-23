@@ -59,9 +59,12 @@ const makeBin = (name, files) => {
 
 const CLAUDE = `
 const argv = process.argv.slice(2);
+const argOf = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; };
 const prompt = argv[argv.length - 1] ?? '';
 const id = /Instance: (\\S+)/.exec(prompt)?.[1] ?? 'unknown';
-fs.writeFileSync(path.join(process.cwd(), 'bench_change.py'), id.includes('unresolved') ? 'UNRESOLVED = True\\n' : 'FIXED = True\\n');
+// A headless session cannot answer a permission prompt: without acceptEdits its edit is denied and nothing changes, as
+// the real CLI did on the acceptance run where the direct arm produced no patch.
+if (argOf('--permission-mode') === 'acceptEdits') fs.writeFileSync(path.join(process.cwd(), 'bench_change.py'), id.includes('unresolved') ? 'UNRESOLVED = True\\n' : 'FIXED = True\\n');
 const session = '11111111-1111-4111-8111-111111111111';
 const events = [
   { type: 'system', session_id: session },
@@ -321,10 +324,14 @@ test('the fixture run exits 0, keeps its files under the work folder and leaves 
   for (const row of [...hbRows, ...claudeRows]) {
     assert.equal(row.archonHome, path.join(work, 'archon-home'));
   }
-  // The direct session got the release's shared model, its effort and the throwaway project's runUsd cap.
+  // The throwaway manifest carries the hand runs' spend limits, so a groom step is not stopped at a new project's
+  // default step cap.
+  assert.deepEqual(readJson(path.join(harness, 'hornbook.json')).limits, { runUsd: 150, stepUsd: 50, dayUsd: 300 });
+  // The direct session got the release's shared model, its effort, that cap, and file edits accepted in its own clone.
   assert.equal(argOf(claudeRows[0].argv, '--model'), 'bench-model');
   assert.equal(argOf(claudeRows[0].argv, '--effort'), 'max');
-  assert.equal(argOf(claudeRows[0].argv, '--max-budget-usd'), '4');
+  assert.equal(argOf(claudeRows[0].argv, '--max-budget-usd'), '150');
+  assert.equal(argOf(claudeRows[0].argv, '--permission-mode'), 'acceptEdits');
   assert.deepEqual(snapshot(PROJECT), PROJECT_BEFORE);
 });
 
@@ -341,7 +348,7 @@ test('the report holds every field, the sorted sample, 4 of 5 resolved with its 
   assert.match(report, /^- Provider and model: claude\/bench-model$/m);
   assert.match(report, /^- Direct session effort: max$/m);
   assert.match(report, /^- Per-step efforts: harness-groom\.draft claude\/bench-model max; harness-task\.implement claude\/bench-model max$/m);
-  assert.match(report, /^- Cost cap per arm: \$4\.00 each \(the throwaway project's limits\.runUsd\)$/m);
+  assert.match(report, /^- Cost cap per arm: \$150\.00 each \(the throwaway project's limits\.runUsd\)$/m);
   assert.match(report, new RegExp(`^- Dataset: ${DATASET.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));
   // The sample takes the first five ids after sorting, in that order, and leaves the sixth out.
   assert.match(report, new RegExp(`^- Instances: ${SAMPLE.join(', ')}$`, 'm'));

@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
+import { releaseSteps } from '../src/bench.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
 
@@ -110,6 +111,10 @@ const opt = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1
 const out = (value) => process.stdout.write(JSON.stringify(value) + '\\n');
 const argv = process.argv.slice(2);
 const cmd = argv[0];
+if (cmd === '--version') {
+  if (process.env.HB_BENCH_FIXTURE_HB_VERSION) process.stdout.write('hb ' + process.env.HB_BENCH_FIXTURE_HB_VERSION + ' revision fixture\\n');
+  process.exit(0);
+}
 if (cmd === 'init') {
   const bare = path.join(path.dirname(cwd), 'origin.git');
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare], { encoding: 'utf8' });
@@ -126,6 +131,12 @@ if (cmd === 'apply') {
 if (cmd === 'task') {
   const sub = argv[1];
   if (sub === 'new') {
+    // The real script refuses an agent that makes an agent the owner without a person's words (ownerWrite).
+    const as = opt('--as'), owner = opt('--owner');
+    if (as && owner && /^[a-z][a-z0-9-]*:\\S+$/.test(owner) && !/^(human|pool):/.test(owner) && as === owner && !String(opt('--channel') ?? '').trim()) {
+      process.stderr.write(as + ' may not make ' + owner + ' the owner of <the new task> without --channel\\n');
+      process.exit(1);
+    }
     const value = state();
     value.next = (value.next ?? 0) + 1;
     const id = 'BX-' + value.next;
@@ -151,7 +162,8 @@ if (cmd === 'run') {
     const run = value.runs?.[argv[2]];
     if (!run) { process.stderr.write('no run ' + argv[2] + '\\n'); process.exit(1); }
     out({ run: argv[2], status: 'completed', verdict: run.verdict, problems: run.problems });
-    process.exit(run.verdict === 'passed' ? 0 : 1);
+    // A paused run exits 0, as the real hb does; only a blocked one exits non-zero.
+    process.exit(run.verdict === 'blocked' ? 1 : 0);
   }
   const workflow = argv[1];
   const taskId = opt('--task');
@@ -165,6 +177,7 @@ if (cmd === 'run') {
   const startedAt = Date.now() - 1000;
   const record = { run, workflow, verdict: 'passed', startedAt: new Date(startedAt).toISOString(), completedAt: new Date(startedAt + 1000).toISOString(), costUsd: 0.5, tokens: { run: { input: 100, output: 40, cacheRead: 0, cacheWrite: 0, costUsd: 0.5 } }, stepUsage: {}, bindings: {} };
   if (workflow === 'harness-groom') {
+    if (process.env.HB_BENCH_FIXTURE_PAUSE) record.verdict = 'paused';
     record.stepUsage = { draft: { toolCalls: 2 } };
     record.bindings = { 'harness-groom.draft': { provider: 'claude', requestedModel: archon.model, effort: archon.effort } };
   } else if (workflow === 'harness-task') {
@@ -270,6 +283,11 @@ test('the fixture run exits 0, keeps its files under the work folder and leaves 
   const hbRows = logRows.filter((row) => row.prog === 'hb');
   const claudeRows = logRows.filter((row) => row.prog === 'claude');
   assert.ok(hbRows.length > 0 && claudeRows.length > 0);
+  // The card carries all four roles and the approval words the real owner rule needs for an agent owner.
+  const taskNew = hbRows.find((row) => row.argv[0] === 'task' && row.argv[1] === 'new');
+  assert.ok(taskNew, 'the fixture hb was asked for a task card');
+  for (const flag of ['--po', '--owner', '--coordinator', '--implementer']) assert.equal(argOf(taskNew.argv, flag), 'claude:bench', flag);
+  assert.ok(String(argOf(taskNew.argv, '--channel') ?? '').trim(), 'the task card carries the automated approval words');
   for (const row of [...hbRows, ...claudeRows]) {
     assert.equal(row.archonHome, path.join(work, 'archon-home'));
   }
@@ -323,6 +341,7 @@ test('the pre-model refusals name what is missing, print the install or start st
     ['a sample larger than the dataset', ['--dataset-file', DATASET, '--sample', '7'], {}, /cannot sample 7 instances from a dataset of 6/],
     ['an unknown instance id', ['--dataset-file', DATASET, '--instances', 'nope-1'], {}, /does not know instance id nope-1/],
     ['an unreadable dataset', ['--dataset-file', path.join(TMP, 'missing.json'), '--instances', 'alpha-fail'], {}, /cannot read the dataset .*missing\.json/],
+    ['a work folder inside a checkout', ['--dataset-file', DATASET, '--instances', 'alpha-fail', '--work', path.join(upstream, 'bench-work')], {}, /is inside the git work tree .*; --work must be outside every checkout/],
     ['a provider the direct arm cannot run', ['--dataset-file', DATASET, '--instances', 'alpha-fail', '--model', 'codex/gpt-5'], {}, /Claude Code only, so provider codex cannot run the direct arm/],
     ['no python3 that imports swebench', ['--dataset-file', DATASET, '--instances', 'alpha-fail'], { pathPrefix: NO_SWEBENCH }, /needs python3 with the swebench package: run: python3 -m pip install swebench/],
     ['Docker not reachable', ['--dataset-file', DATASET, '--instances', 'alpha-fail'], { pathPrefix: NO_DOCKER }, /needs Docker reachable through docker info: start Docker/],
@@ -356,6 +375,42 @@ test('--dataset reads through python3, and --effort moves only the direct sessio
   assert.match(report, /^- Direct session effort: high$/m);
   assert.match(report, /^- Per-step efforts: harness-groom\.draft claude\/bench-model max; harness-task\.implement claude\/bench-model max$/m);
   assert.equal(argOf(calls(log).find((row) => row.prog === 'claude').argv, '--effort'), 'high');
+});
+
+test('a paused harness step is an unresolved arm, not a pass', async () => {
+  await prepareProject();
+  const work = path.join(TMP, 'work-paused');
+  const log = path.join(TMP, 'calls-paused.jsonl');
+  const result = cli(['bench', '--project', PROJECT, '--dataset-file', DATASET, '--instances', 'beta-ok', '--work', work, '--hb', FIXTURE_HB], { log, env: { HB_BENCH_FIXTURE_PAUSE: '1' } });
+  assert.equal(result.status, 0, result.stderr);
+  const report = fs.readFileSync(path.join(work, 'report.md'), 'utf8');
+  assert.match(report, /\| beta-ok \| harness \| unresolved \| not run \| [\d.]+ \| 2 \| 100 \| 40 \| [\d.]+ \| the groom run run-\d+ paused: it paused; inspect it: hb run --check run-\d+ \|/);
+  assert.match(report, /\| beta-ok \| direct \| resolved \| applied \|/);
+});
+
+test('the report names the --hb program\'s own version', async () => {
+  await prepareProject();
+  const work = path.join(TMP, 'work-version');
+  const log = path.join(TMP, 'calls-version.jsonl');
+  const result = cli(['bench', '--project', PROJECT, '--dataset-file', DATASET, '--instances', 'beta-ok', '--work', work, '--hb', FIXTURE_HB], { log, env: { HB_BENCH_FIXTURE_HB_VERSION: '9.9.9' } });
+  assert.equal(result.status, 0, result.stderr);
+  const report = fs.readFileSync(path.join(work, 'report.md'), 'utf8');
+  assert.match(report, /^- hb: 9\.9\.9$/m);
+  assert.match(report, /^- hb running the command: \d+\.\d+\.\d+$/m);
+});
+
+test('per-step efforts fall back to the throwaway release workflows when no run record binds them', () => {
+  const dir = path.join(TMP, 'steps-project');
+  const release = path.join(dir, '.hornbook', 'releases', 'fixture-1.0.0');
+  writeJson(path.join(dir, '.hornbook', 'active.json'), { release: 'fixture-1.0.0' });
+  writeJson(path.join(release, 'release.json'), { archon: { provider: 'claude', model: 'bench-model', effort: 'max' } });
+  fs.mkdirSync(path.join(release, 'archon', 'harness', 'harness-groom'), { recursive: true });
+  fs.writeFileSync(path.join(release, 'archon', 'harness', 'harness-groom', 'harness-groom.yaml'),
+    'workflows:\n  - id: harness-groom\n    steps:\n  - id: draft\n    prompt: "plan"\n    effort: medium\n  - id: grill\n    prompt: "check"\n');
+  assert.deepEqual(releaseSteps(dir, { provider: 'claude', model: 'bench-model', effort: 'max' }), [
+    'harness-groom.draft claude/bench-model medium',
+    'harness-groom.grill claude/bench-model max',
+  ]);
 });
 
 test('a work folder that already holds an instance is refused before any model call', async () => {

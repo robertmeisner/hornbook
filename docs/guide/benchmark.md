@@ -19,9 +19,10 @@ hb bench (--dataset <name> | --dataset-file <path>) (--instances <id>[,<id>] | -
 - `--instances <id>[,<id>]` names the instances, or `--sample <n>` takes the first `n` instance ids after sorting;
   exactly one instance form is required, and a sample larger than the dataset is refused.
 - `--work <dir>` is the one work folder; without it the command uses `bench-work/` beside the project, never inside a
-  checkout. `--model <provider>/<model>` and `--effort <level>` override what the project's release supplies through
-  its `archon` entry. `--hb <path>` names the hb program the harness arm runs; the default is the hb running the
-  command, so a build can be benchmarked and a fixture can stand in for it.
+  checkout, and a work folder inside a git work tree is refused before any work starts. `--model <provider>/<model>`
+  and `--effort <level>` override what the project's release supplies through its `archon` entry. `--hb <path>` names
+  the hb program the harness arm runs; the default is the hb running the command, so a build can be benchmarked and a
+  fixture can stand in for it, and the report names the version that program reports with `--version`.
 - `claude`, `python3` and `docker` are resolved through PATH, so a test can stand in for the agent, the grader and
   Docker.
 

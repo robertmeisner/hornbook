@@ -187,9 +187,11 @@ test('the newest 20 passed runs measure a step, and an older one does not', asyn
   assert.deepEqual(readJson(path.join(out, LIMITS_FILE)).stepCaps, { demo: { draft: { usd: 2, samples: 20 }, judge: { usd: 10, samples: 0 } } });
 });
 
-test('only passed runs of the same workflow count, a run counts once, and a missing record never fails the build', async () => {
+test('only passed runs and cap stops of the same workflow count, a run counts once, and a missing record never fails the build', async () => {
   const dir = project();
   ten.forEach((usd, i) => passedRun(dir, `r${i}`, { draft: usd }, { workflow: 'other' }));
+  // A run blocked for another reason adds no sample; only a run whose newest line reports a step cap stop counts beside
+  // the passed runs (test/step-cap-samples.test.mjs).
   passedRun(dir, 'blocked', { draft: 1 }, { verdict: 'blocked' });
   // A run logged twice: its older line passed, its newest line blocked, so it is not a passed run.
   passedRun(dir, 'twice', { draft: 1 });

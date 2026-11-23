@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { checkLimitSeconds, loadManifest, PROTOTYPE_KEYS, readProjectManifest, writeProjectManifest } from './manifest.mjs';
 import { assertStoreSeparate, DIGEST_STATE, lockPath, manifestName, RELEASE_LOCK, statePath } from './names.mjs';
 import { componentContent, diffLocks, lockFingerprint, resolveComponent, sourceKey } from './resolve.mjs';
-import { LIMITS_FILE, recordSamples, resolveLimits, stepCaps as capsForSteps, STEP_CAP_RUNS } from './limits.mjs';
+import { LIMITS_FILE, capStoppedNode, capStopSample, recordSamples, resolveLimits, stepCaps as capsForSteps, STEP_CAP_RUNS } from './limits.mjs';
 import { MODELS_FILE, applyModels, parseNodes, providerTable, readModelSet, readModels, resolveModels, writeEffortHints } from './models.mjs';
 import { JEV_MARKER, SETTINGS_FILE } from './project.mjs';
 import { GUIDE_DIR, readGuideSources, renderGuide, sameGuide } from './guide.mjs';
@@ -582,17 +582,25 @@ function journalRuns(dir) {
 }
 
 // The measured samples a workflow's steps get, from the newest STEP_CAP_RUNS passed runs of that workflow whose record is
-// readable. A missing journal, unreadable record or unknown cost adds no sample and never fails the build.
+// readable, plus every run of it whose newest journal line reports a cap stop (DH-1054), which gives the stopped node's
+// sample alone and is not cut by the 20-run window. A missing journal, unreadable record or unknown cost adds no sample
+// and never fails the build.
 function measuredSamples(runs, workflow) {
   const samples = {};
   let readable = 0;
   for (const row of [...runs].reverse()) {
-    if (readable >= STEP_CAP_RUNS) break;
-    if (row.workflow !== workflow || row.verdict !== 'passed' || typeof row.artifacts !== 'string') continue;
+    if (row.workflow !== workflow || typeof row.artifacts !== 'string') continue;
+    const stoppedNode = capStoppedNode(row.stopped);
+    if (!stoppedNode && (row.verdict !== 'passed' || readable >= STEP_CAP_RUNS)) continue;
     let record;
     try { record = readJson(path.join(row.artifacts, 'run-record.json')); } catch { continue; }
-    readable += 1;
-    for (const [node, sample] of Object.entries(recordSamples(record))) (samples[node] ??= []).push(sample);
+    if (stoppedNode) {
+      const sample = capStopSample(record, stoppedNode);
+      if (sample) (samples[stoppedNode] ??= []).push(sample);
+    } else {
+      readable += 1;
+      for (const [node, sample] of Object.entries(recordSamples(record))) (samples[node] ??= []).push(sample);
+    }
   }
   return samples;
 }

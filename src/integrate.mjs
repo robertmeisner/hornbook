@@ -889,7 +889,7 @@ export function readyIntegrations(project) {
           const at = { file, j: readJson(file) };
           if (at.j.phase !== 'refused' || at.j.refusal?.code !== code) return;
           if (!PHASES.includes(at.j.refusal?.from) || PHASES.indexOf(at.j.refusal.from) >= PHASES.indexOf('intent')) return;
-          mark('closed', `closed by hb upgrade at ${from}; ${j.integration} was not changed and no receipt was written`, at);
+          mark('closed', `closed by hb upgrade at ${from}, where it was refused [${code}]; ${j.integration} was not changed and no receipt was written`, at);
           closed = true;
         });
       } catch (e) { failure = e.message; }

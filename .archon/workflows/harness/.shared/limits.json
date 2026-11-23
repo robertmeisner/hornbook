@@ -17,7 +17,7 @@
         "samples": 21
       },
       "grill-structure-r1": {
-        "usd": 14.11,
+        "usd": 13.56,
         "samples": 20
       },
       "grill-risk-r1": {
@@ -25,8 +25,8 @@
         "samples": 22
       },
       "synthesize-r1": {
-        "usd": 0.66,
-        "samples": 5
+        "usd": 15,
+        "samples": 0
       },
       "draft-r2": {
         "usd": 15,

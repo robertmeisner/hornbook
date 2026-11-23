@@ -253,7 +253,7 @@ test('the fixture run exits 0, keeps its files under the work folder and leaves 
   await prepareProject();
   const work = path.join(TMP, 'work-instances');
   const log = path.join(TMP, 'calls-instances.jsonl');
-  const result = cli(['bench', '--project', PROJECT, '--dataset-file', DATASET, '--instances', 'beta-ok', '--work', work, '--hb', FIXTURE_HB], { log });
+  const result = cli(['bench', '--dataset-file', DATASET, '--instances', 'beta-ok', '--work', work, '--hb', FIXTURE_HB], { cwd: PROJECT, log });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(fs.readFileSync(path.join(work, 'report.md'), 'utf8').split('\n')[0], '# hb bench report');
   assert.equal(result.stdout.trim(), path.join(work, 'report.md'));

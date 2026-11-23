@@ -299,7 +299,7 @@ test('the report holds every field, the sorted sample, 4 of 5 resolved with its 
   assert.match(report, new RegExp(`^- Instances: ${SAMPLE.join(', ')}$`, 'm'));
   assert.ok(!report.includes('zeta-extra'));
   // One row per arm per instance: a failed arm is unresolved with its reason, and the next instance still ran.
-  assert.match(report, /\| alpha-fail \| harness \| unresolved \| not run \| [\d.]+ \| 7 \| 400 \| 160 \| [\d.]+ \| their build run run-\d+ blocked: fixture build failed \|/);
+  assert.match(report, /\| alpha-fail \| harness \| unresolved \| not run \| [\d.]+ \| 7 \| 400 \| 160 \| [\d.]+ \| the build run run-\d+ blocked: fixture build failed \|/);
   assert.match(report, /\| alpha-fail \| direct \| resolved \| applied \|/);
   assert.match(report, /\| beta-ok \| harness \| resolved \| applied \|/);
   assert.match(report, /\| delta-broken \| harness \| unresolved \| failed \|/);

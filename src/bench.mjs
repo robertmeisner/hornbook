@@ -82,11 +82,26 @@ function git(args, { cwd, env, allowFail = false } = {}) {
   return execute(['git', ...args], { cwd, env, allowFail });
 }
 
-const parseJson = (text, what) => {
+// A command's JSON; hb run --wait may print a suggestion line after its pretty-printed summary.
+const parseObject = (text) => {
+  const trimmed = String(text ?? '').trim();
   try {
-    const value = JSON.parse(text);
+    const value = JSON.parse(trimmed);
     if (value && typeof value === 'object') return value;
-  } catch { /* the message below names the command */ }
+  } catch { /* a trailing line may follow the object */ }
+  const end = trimmed.lastIndexOf('\n}');
+  if (end >= 0) {
+    try {
+      const value = JSON.parse(trimmed.slice(0, end + 2));
+      if (value && typeof value === 'object') return value;
+    } catch { /* not JSON either */ }
+  }
+  return null;
+};
+
+const parseJson = (text, what) => {
+  const value = parseObject(text);
+  if (value) return value;
   fail(`${what} printed no JSON: ${oneLine(text) || 'no output'}`);
 };
 
@@ -273,10 +288,9 @@ function runHarnessArm({ work, instance, hb, env, choice, harnessEffort }) {
     const wait = (run, workflow) => {
       const res = execute([...hbArgv(hb), 'run', '--wait', run, '--as', BENCH_ACTOR], { cwd: dir, env, allowFail: true });
       if (res.code === 0) return;
-      let body = {};
-      try { body = JSON.parse(res.stdout); } catch { /* the exit is the evidence then */ }
+      const body = parseObject(res.stdout) ?? {};
       const problems = Array.isArray(body.problems) && body.problems.length ? body.problems.join('; ') : (oneLine(res.stderr) || oneLine(res.stdout) || `exit ${res.code}`);
-      fail(`their ${workflow} run ${run} ${body.verdict ?? 'failed'}: ${problems}`);
+      fail(`the ${workflow} run ${run} ${body.verdict ?? 'failed'}: ${problems}`);
     };
     wait(started('harness-groom', '--task', id), 'groom');
     hbCall('task', 'ready', id, '--channel', APPROVAL, '--as', BENCH_ACTOR);

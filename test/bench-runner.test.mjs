@@ -357,7 +357,6 @@ test('the report holds every field, the sorted sample, 4 of 5 resolved with its 
   assert.match(report, /^- Provider and model: claude\/bench-model$/m);
   assert.match(report, /^- Direct session effort: max$/m);
   assert.match(report, /^- Per-step efforts: harness-groom\.draft claude\/bench-model max; harness-task\.implement claude\/bench-model max$/m);
-  assert.ok(report.includes(`- Throwaway project check: ${BENCH_CHECK} (a trivial check that always passes; the instance repository's checks do not run and the official grader judges both patches)`), 'the report names the check the throwaway project carries');
   assert.match(report, /^- Cost cap per arm: \$150\.00 each \(the throwaway project's limits\.runUsd\)$/m);
   assert.match(report, new RegExp(`^- Dataset: ${DATASET.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));
   // The sample takes the first five ids after sorting, in that order, and leaves the sixth out.
@@ -369,6 +368,7 @@ test('the report holds every field, the sorted sample, 4 of 5 resolved with its 
   assert.match(report, /\| beta-ok \| harness \| resolved \| applied \|/);
   assert.match(report, /\| delta-broken \| harness \| unresolved \| failed \|/);
   assert.match(report, /\| gamma-unresolved \| direct \| unresolved \| applied \|/);
+  assert.ok(report.includes(`- Throwaway project check: ${BENCH_CHECK} (a trivial check that always passes; the instance repository's checks do not run and the official grader judges both patches)`), 'the report names the check the throwaway project carries');
   // Direct resolves 4 of 5.
   assert.match(report, /\| direct \| 4\/5 \| 80% \| 38–96% \| [\d.]+ \| [\d.]+ \| [\d.]+ \|/);
   // An arm that resolves none has n/a beside it; the harness resolved 3 of 5 here.

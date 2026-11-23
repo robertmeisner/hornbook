@@ -202,7 +202,7 @@ const NO_DOCKER = makeBin('nodocker', { claude: CLAUDE, python3: PYTHON, docker:
 // The host may hold a real claude outside /usr/bin; the fixture which answers the PATH lookup so absence is testable.
 const NO_CLAUDE = makeBin('noclau', {
   python3: PYTHON, docker: DOCKER, hb: HB,
-  ...(process.platform === 'win32' ? {} : { which: "const { spawnSync } = require('node:child_process');\nif (process.argv[2] === 'claude') process.exit(1);\nconst res = spawnSync('/usr/bin/which', process.argv.slice(2), { stdio: 'inherit' });\nprocess.exit(res.status ?? 1);" }),
+  ...(process.platform === 'win32' ? {} : { which: "const { spawnSync } = require('node:child_process');\nif (process.argv[2] === 'claude') process.exit(1);\nconst res = spawnSync('/usr/bin/which', process.argv.slice(2), { stdio: 'inherit', windowsHide: true });\nprocess.exit(res.status ?? 1);" }),
 });
 const FIXTURE_HB = path.join(BIN, 'hb');
 

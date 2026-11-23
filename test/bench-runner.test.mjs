@@ -211,6 +211,7 @@ const FIXTURE_HB = path.join(BIN, 'hb');
 const PROJECT = path.join(TMP, 'project');
 let PROJECT_BEFORE = null;
 async function prepareProject() {
+  if (PROJECT_BEFORE) return;
   writeJson(path.join(PROJECT, 'hornbook.json'), {
     name: 'benchfixture', version: '1.0.0', agents: ['claude'], checks: { test: 'node --version' },
     archon: { provider: 'claude', model: 'bench-model', effort: 'max' },
@@ -280,6 +281,7 @@ test('the fixture run exits 0, keeps its files under the work folder and leaves 
 });
 
 test('the report holds every field, the sorted sample, 4 of 5 resolved with its 38-96 interval, and a failed arm before the next instance', async () => {
+  await prepareProject();
   const work = path.join(TMP, 'work-sample');
   const log = path.join(TMP, 'calls-sample.jsonl');
   const result = cli(['bench', '--project', PROJECT, '--dataset-file', DATASET, '--sample', '5', '--work', work, '--hb', FIXTURE_HB], { log });
@@ -310,6 +312,7 @@ test('the report holds every field, the sorted sample, 4 of 5 resolved with its 
 });
 
 test('the pre-model refusals name what is missing, print the install or start step, and start nothing', async () => {
+  await prepareProject();
   const empty = path.join(TMP, 'no-release');
   fs.mkdirSync(empty, { recursive: true });
   const cases = [
@@ -342,8 +345,23 @@ test('the pre-model refusals name what is missing, print the install or start st
   assert.match(bare.stderr, /needs a provider and model: the project's release names none; pass --model claude\/<model>/);
 });
 
+test('--dataset reads through python3, and --effort moves only the direct session', async () => {
+  await prepareProject();
+  const work = path.join(TMP, 'work-dataset');
+  const log = path.join(TMP, 'calls-dataset.jsonl');
+  const result = cli(['bench', '--project', PROJECT, '--dataset', 'fixture/set', '--instances', 'beta-ok', '--work', work, '--hb', FIXTURE_HB, '--effort', 'high'], { log, env: { HB_BENCH_FIXTURE_DATASET: DATASET } });
+  assert.equal(result.status, 0, result.stderr);
+  const report = fs.readFileSync(path.join(work, 'report.md'), 'utf8');
+  assert.match(report, /^- Dataset: fixture\/set$/m);
+  assert.match(report, /^- Direct session effort: high$/m);
+  assert.match(report, /^- Per-step efforts: harness-groom\.draft claude\/bench-model max; harness-task\.implement claude\/bench-model max$/m);
+  assert.equal(argOf(calls(log).find((row) => row.prog === 'claude').argv, '--effort'), 'high');
+});
+
 test('a work folder that already holds an instance is refused before any model call', async () => {
-  const work = path.join(TMP, 'work-instances');
+  await prepareProject();
+  const work = path.join(TMP, 'work-collision');
+  fs.mkdirSync(path.join(work, 'beta-ok'), { recursive: true });
   const log = path.join(TMP, 'calls-collision.jsonl');
   const result = cli(['bench', '--project', PROJECT, '--dataset-file', DATASET, '--instances', 'beta-ok', '--work', work, '--hb', FIXTURE_HB], { log });
   assert.notEqual(result.status, 0);

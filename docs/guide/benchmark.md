@@ -43,11 +43,14 @@ Before any model call, with one line naming the missing part and the fix:
 For each instance the harness arm clones the instance's repository into the work folder, removes the clone's `origin`
 so no run can publish upstream, puts the base commit on a local `main`, runs `hb init --local-remote` and `hb apply`,
 sets the throwaway manifest's `checks` to `python3 -m compileall -q .` and its `archon` to the chosen provider, model
-and effort (removing `modelSet` and any `workflow-models.yaml`), and commits and pushes that setup as the pre-task
-`main`. A task card from the problem statement carries all four roles set to `claude:bench`, and the task then takes
-the real delivery route: groom, READY approval, claim, build and integration. Those decisions are automated benchmark
-approvals recorded by the real commands; no receipt is fabricated and no gate is bypassed. A failed arm is recorded
-as unresolved with its reason and the run moves to the next instance.
+and effort, and clears any inherited `modelSet` and `workflow-models.yaml`. A mapping in their place runs every AI step
+on that one model at the step's own effort; it is also what makes `hb run` route the release to that model's provider,
+so a DeepSeek model gets the DeepSeek environment. The command commits and pushes that setup as the pre-task `main`,
+including the release files the instance's own ignore rules would hide. A task card from the problem statement carries
+all four roles set to `claude:bench`, and the task then takes the real delivery route: groom, READY approval, claim,
+build and integration. Those decisions are automated benchmark approvals recorded by the real commands; no receipt is
+fabricated and no gate is bypassed. A failed arm is recorded as unresolved with its reason and the run moves to the
+next instance.
 
 The direct arm clones the same repository, removes its `origin`, checks out the base commit, and runs one headless
 Claude Code session with the shared model, the chosen effort and `--max-budget-usd` set to the throwaway project's

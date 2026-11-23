@@ -262,7 +262,9 @@ function manifestCap(dir) {
 }
 
 // The throwaway manifest installs the harness as it is, changing only what the comparison needs: a syntax check that
-// passes in this repository, and the chosen provider, model and effort. A model set or mapping would win over them.
+// passes in this repository, and the chosen provider, model and effort. The inherited model set or mapping is cleared,
+// and one mapping in its place names exactly the chosen model for every AI step: it keeps each step's own effort, and it
+// is what makes hb run the release on that model's provider (a DeepSeek release gets hb run's environment rewrite).
 function rewriteManifest(dir, { provider, model, effort }) {
   const file = manifestPath(dir);
   let manifest;
@@ -273,6 +275,7 @@ function rewriteManifest(dir, { provider, model, effort }) {
   writeJson(file, manifest);
   const mapping = path.join(dir, MODELS_FILE);
   if (exists(mapping)) fs.rmSync(mapping);
+  fs.writeFileSync(mapping, `# hb bench: every AI step runs the comparison's shared model; each step keeps its own effort.\ndefault: ${provider}/${model}\n`);
 }
 
 function editDescription(dir, file, problem) {
@@ -303,8 +306,12 @@ function runHarnessArm({ work, instance, hb, env, choice, harnessEffort }) {
     const hbCall = (...args) => execute([...hbArgv(hb), ...args], { cwd: dir, env });
     hbCall('init', '--local-remote', '--as', BENCH_ACTOR);
     rewriteManifest(dir, { provider: choice.provider, model: choice.model, effort: harnessEffort });
-    hbCall('apply', '--as', BENCH_ACTOR);
+    const applied = parseJson(hbCall('apply', '--json', '--as', BENCH_ACTOR).stdout, 'hb apply');
     git(['add', '-A'], { cwd: dir, env });
+    // The release's files can sit under the instance repository's own ignore rules (pytest ignores any bin/), which
+    // `git add -A` leaves out; hb apply names them, and the release folder, so they are forced in and HEAD is runnable.
+    const forced = [...new Set([...(applied.setup?.ignored ?? []), ...(applied.setup?.release ? [applied.setup.release] : [])])];
+    if (forced.length) git(['add', '-f', '--', ...forced.map((rel) => `:(literal)${rel}`)], { cwd: dir, env });
     git(['commit', '--quiet', '-m', `${SETUP_MESSAGE}: ${instance.instance_id}`], { cwd: dir, env });
     git(['push', '--quiet', 'origin', 'main'], { cwd: dir, env });
     setup = git(['rev-parse', 'HEAD'], { cwd: dir, env }).stdout.trim();

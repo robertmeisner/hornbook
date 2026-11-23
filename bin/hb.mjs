@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { adoptBacklog, applyNext, applyProject, printApply } from '../src/apply.mjs';
+import { bench } from '../src/bench.mjs';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -93,6 +94,11 @@ const USAGE = `hb <command> [--project dir] [--help]
   probe [--only <id>[,<id>]] [--paid] [--json] [--list]
     re-check the Jev, DeepSeek and Archon findings; free probes unless --paid or --only
   outdated [--json]                     check pinned components against newest upstream
+  bench (--dataset <name> | --dataset-file <path>) (--instances <id>[,<id>] | --sample <n>)
+    [--work <dir>] [--model <provider>/<model>] [--effort <level>] [--hb <path>]
+    run each instance once by a plain Claude Code session and once through the harness, grade both patches with the
+    official swebench harness, and write <work>/report.md; it refuses before any model call when the grader, Docker or
+    the dataset is missing. docs/guide/benchmark.md
   report [--since <iso>] [--now <iso>] [--json]
     the status panel: what needs you, what finished, active runs and claims,
     what is ready and the numbers; read only
@@ -296,6 +302,7 @@ const HELP = {
   trust: 'hb trust <folder>...',
   probe: 'hb probe [--only <id>[,<id>]] [--paid] [--json] [--list]',
   outdated: 'hb outdated [--json]',
+  bench: 'hb bench (--dataset <name> | --dataset-file <path>) (--instances <id>[,<id>] | --sample <n>) [--work <dir>] [--model <provider>/<model>] [--effort <level>] [--hb <path>]',
   report: 'hb report [--since <iso>] [--now <iso>] [--json] | hb report --flow [--since <iso>] [--json]',
   clean: 'hb clean [--yes] [--json]',
   tools: 'hb tools',
@@ -338,6 +345,7 @@ const EXAMPLE = {
   trust: 'hb trust /path/to/shop /path/to/lab',
   probe: 'hb probe --list',
   outdated: 'hb outdated',
+  bench: 'hb bench --dataset princeton-nlp/SWE-bench_Lite --sample 5 --work ../bench-work --model claude/claude-sonnet-5-5',
   report: 'hb report --since 2026-11-10',
   clean: 'hb clean (lists; --yes removes)',
   tools: 'hb tools',
@@ -385,6 +393,8 @@ try {
       'give-up': { type: 'string' },
       limit: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' },
       only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
+      dataset: { type: 'string' }, 'dataset-file': { type: 'string' }, instances: { type: 'string' }, sample: { type: 'string' },
+      work: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' }, hb: { type: 'string' },
     },
   }));
 } catch (err) {
@@ -770,6 +780,15 @@ const commands = {
     const result = await outdatedReport(project);
     if (opts.json) show(result);
     else console.log(formatOutdated(result));
+  },
+  // One limited, repeatable public-benchmark comparison: both arms, the official grader, one report. It refuses before any
+  // model call, and a failed arm becomes an unresolved row while the next instance runs.
+  bench() {
+    const result = bench(project, {
+      dataset: opts.dataset, datasetFile: opts['dataset-file'], instances: opts.instances, sample: opts.sample,
+      work: opts.work, model: opts.model, effort: opts.effort, hb: opts.hb, print: toStderr,
+    });
+    console.log(result.report);
   },
   // The status panel. Read only, except the DeepSeek balance snapshot the report itself replaces after a good read.
   async report() {

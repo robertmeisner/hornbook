@@ -22,6 +22,11 @@ const APPROVAL = 'Automated benchmark approval: claude:bench holds every role of
 // The throwaway project's spend limits, the figures the hand runs used (owner instruction 2026-11-22: raise the limits
 // on hb): a new project's stepUsd 5 stops a groom's draft step long before it finishes.
 const BENCH_LIMITS = { stepUsd: 50, runUsd: 150, dayUsd: 300 };
+// The throwaway project's check. Every build and integration gate runs the project's checks, so it needs one, but the
+// instance repository's own checks can fail at its base commit (pytest's Python 2 example fails a whole-checkout syntax
+// check) and they are not this comparison's gate: the official grader judges both patches. A trivial check always
+// passes and keeps integration's host re-check runnable; a checks: none release cannot integrate by design.
+export const BENCH_CHECK = 'python3 -c "pass"';
 const DESCRIPTION_BEGIN = '<!-- SECTION:DESCRIPTION:BEGIN -->';
 const DESCRIPTION_END = '<!-- SECTION:DESCRIPTION:END -->';
 const ARMS = ['harness', 'direct'];
@@ -264,18 +269,16 @@ function manifestCap(dir) {
   } catch { return NEW_PROJECT_LIMITS.runUsd; }
 }
 
-// The throwaway manifest installs the harness as it is, changing only what the comparison needs: `checks: none`, the
-// chosen provider, model and effort, and the spend limits the hand runs used. The instance repository's own checks are
-// not this comparison's gate: they can fail at the base commit (pytest's Python 2 example fails a syntax check) and the
-// official grader judges both patches, so the throwaway project declares them outside the harness, as DH-1052 ships.
-// The inherited model set or mapping is cleared, and one mapping in its place names exactly the chosen model for every
-// AI step: it keeps each step's own effort, and it is what makes hb run the release on that model's provider (a DeepSeek
-// release gets hb run's environment rewrite).
+// The throwaway manifest installs the harness as it is, changing only what the comparison needs: the trivial check
+// above (every build and integration gate runs it), the chosen provider, model and effort, and the spend limits the hand
+// runs used. The inherited model set or mapping is cleared, and one mapping in its place names exactly the chosen model
+// for every AI step: it keeps each step's own effort, and it is what makes hb run the release on that model's provider
+// (a DeepSeek release gets hb run's environment rewrite).
 function rewriteManifest(dir, { provider, model, effort }) {
   const file = manifestPath(dir);
   let manifest;
   try { manifest = readJson(file); } catch (e) { fail(`bench cannot read the throwaway manifest ${file}: ${e.message}`); }
-  manifest.checks = 'none';
+  manifest.checks = { test: BENCH_CHECK };
   manifest.archon = { provider, model, effort };
   manifest.limits = { ...(manifest.limits ?? {}), ...BENCH_LIMITS };
   delete manifest.modelSet;
@@ -465,7 +468,19 @@ const whole = (v) => (Number.isInteger(v) ? String(v) : 'n/a');
 const seconds = (ms) => (typeof ms === 'number' && Number.isFinite(ms) ? (ms / 1000).toFixed(1) : 'n/a');
 const cell = (v) => String(v ?? '').replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ');
 
-function writeReport({ work, ids, rows, choice, effort, cap, hbVersion, runningVersion, releaseId, dataset, steps }) {
+// The check the throwaway projects actually carry, read back from the first manifest bench wrote; null when no
+// throwaway project got that far, so the report never claims a declaration the project does not hold.
+function throwawayCheck(rows) {
+  for (const entry of rows) {
+    try {
+      const checks = readJson(manifestPath(entry.harness.project), {}).checks;
+      if (checks && typeof checks === 'object' && Object.keys(checks).length) return Object.values(checks).join('; ');
+    } catch { /* no manifest */ }
+  }
+  return null;
+}
+
+function writeReport({ work, ids, rows, choice, effort, cap, hbVersion, runningVersion, releaseId, dataset, steps, check }) {
   const text = [
     '# hb bench report', '',
     `- Date: ${new Date().toISOString().slice(0, 10)}`,
@@ -475,7 +490,7 @@ function writeReport({ work, ids, rows, choice, effort, cap, hbVersion, runningV
     `- Provider and model: ${choice.provider}/${choice.model}`,
     `- Direct session effort: ${effort}`,
     `- Per-step efforts: ${steps.length ? steps.join('; ') : 'n/a'}`,
-    `- Throwaway project checks: none declared (the instance repository's checks do not run; the official grader judges both patches)`,
+    `- Throwaway project check: ${check ?? 'n/a'} (a trivial check that always passes; the instance repository's checks do not run and the official grader judges both patches)`,
     `- Cost cap per arm: $${cap.toFixed(2)} each (the throwaway project's limits.runUsd)`,
     `- Dataset: ${dataset}`,
     `- Instances: ${ids.join(', ')}`,
@@ -557,6 +572,6 @@ export function bench(project, options = {}) {
   const steps = bound.length ? bound : rows.map((entry) => releaseSteps(entry.harness.project, { provider: choice.provider, model: choice.model, effort: harnessEffort })).find((s) => s.length) ?? [];
   const cap = rows.find((entry) => typeof entry.direct.cap === 'number')?.direct.cap ?? NEW_PROJECT_LIMITS.runUsd;
   const running = builderIdentity().version;
-  const report = writeReport({ work, ids, rows: table, choice, effort, cap, hbVersion: options.hb === undefined ? running : (hbVersionOf(hb, env) ?? running), runningVersion: running, releaseId: release ? (readActive(project).release ?? null) : null, dataset: options.datasetFile ?? options.dataset, steps });
+  const report = writeReport({ work, ids, rows: table, choice, effort, cap, hbVersion: options.hb === undefined ? running : (hbVersionOf(hb, env) ?? running), runningVersion: running, releaseId: release ? (readActive(project).release ?? null) : null, dataset: options.datasetFile ?? options.dataset, steps, check: throwawayCheck(rows) });
   return { report, rows: table };
 }

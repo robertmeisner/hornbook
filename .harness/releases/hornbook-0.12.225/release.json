@@ -1,16 +1,16 @@
 {
-  "id": "hornbook-0.12.224",
+  "id": "hornbook-0.12.225",
   "name": "hornbook",
-  "version": "0.12.224",
-  "content": "a959dda40d7fb5832c4d338962029226d2e09c4ca5a921c2fdb47584f861ec34",
+  "version": "0.12.225",
+  "content": "6dd6fdbe9c1dcfff83e72338bff6c02e7cd7e0ac83f5badbf6580cada99446ac",
   "lockFingerprint": "1724155487e5dfa54769e8bbf18987e3e8112e91fe864f8b4627f62502e49365",
   "builder": {
-    "version": "0.12.224",
-    "fingerprint": "eba7e374ae7b43b5ebca83e250dbb0640ba7101ae4422338b32f549fe33afae3",
-    "hostFingerprint": "399161917ff5d6af4033a3b0c06a14a49cdafcf70ff1d43a3675acb1bb59e13d",
+    "version": "0.12.225",
+    "fingerprint": "279f678b924d9ce510ddbb1645bc3d30f145cba01ea5e359a2dfa75185c2dcda",
+    "hostFingerprint": "fd525239359301486281f1c5832025846fb48264517f9fc05951ff116f8c4391",
     "revision": null,
-    "sourceContent": "17292fcf5776c0eba2ab50c117adac158a6113e43f5158dac76b44793dee8bb0",
-    "source": "files:17292fcf5776c0eba2ab50c117adac158a6113e43f5158dac76b44793dee8bb0"
+    "sourceContent": "336d9782d70bf1b851d60ddcb2b1fa74fccbefc059754021ebc53399d15cf97b",
+    "source": "files:336d9782d70bf1b851d60ddcb2b1fa74fccbefc059754021ebc53399d15cf97b"
   },
   "components": {
     "archon": {
@@ -397,7 +397,7 @@
         "usd": null
       },
       "harness-groom": {
-        "runs": 535,
+        "runs": 536,
         "seconds": 656,
         "usd": null
       },
@@ -439,9 +439,9 @@
         "usd": 12.01
       },
       "L": {
-        "tasks": 137,
+        "tasks": 138,
         "seconds": 4260,
-        "usd": 19.36
+        "usd": 20.28
       },
       "XL": {
         "tasks": 41,
@@ -460,19 +460,19 @@
     "harness-groom": {
       "draft-r1": {
         "usd": 15,
-        "samples": 18
+        "samples": 20
       },
       "grill-structure-r1": {
         "usd": 15,
-        "samples": 18
+        "samples": 19
       },
       "grill-risk-r1": {
         "usd": 15,
-        "samples": 18
+        "samples": 21
       },
       "synthesize-r1": {
-        "usd": 0.66,
-        "samples": 5
+        "usd": 15,
+        "samples": 0
       },
       "draft-r2": {
         "usd": 15,

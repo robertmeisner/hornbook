@@ -14,19 +14,19 @@
     "harness-groom": {
       "draft-r1": {
         "usd": 15,
-        "samples": 18
+        "samples": 20
       },
       "grill-structure-r1": {
         "usd": 15,
-        "samples": 18
+        "samples": 19
       },
       "grill-risk-r1": {
         "usd": 15,
-        "samples": 18
+        "samples": 21
       },
       "synthesize-r1": {
-        "usd": 0.66,
-        "samples": 5
+        "usd": 15,
+        "samples": 0
       },
       "draft-r2": {
         "usd": 15,

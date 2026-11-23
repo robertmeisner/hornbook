@@ -46,7 +46,7 @@ writeJson(DATASET, ORDER.map((id) => ({ instance_id: id, repo: upstream, base_co
 
 // The fixture programs all read the call log bench hands through the environment.
 const LOG_LINE = "if (process.env.HB_BENCH_FIXTURE_LOG) require('node:fs').appendFileSync(process.env.HB_BENCH_FIXTURE_LOG, JSON.stringify({ prog: TOOL, cwd: process.cwd(), argv: process.argv.slice(2), archonHome: process.env.ARCHON_HOME ?? null, baseUrl: process.env.ANTHROPIC_BASE_URL ?? null, authToken: Boolean(process.env.ANTHROPIC_AUTH_TOKEN) }) + '\\n');";
-const script = (tool, body) => `#!/usr/bin/env node\n'use strict';\nconst fs = require('node:fs');\nconst path = require('node:path');\nconst { execFileSync } = require('node:child_process');\nconst TOOL = ${JSON.stringify(tool)};\n${LOG_LINE}\n${body}\n`;
+const script = (tool, body) => `#!/usr/bin/env node\n'use strict';\nconst fs = require('node:fs');\nconst os = require('node:os');\nconst path = require('node:path');\nconst { createHash } = require('node:crypto');\nconst { execFileSync } = require('node:child_process');\nconst TOOL = ${JSON.stringify(tool)};\n${LOG_LINE}\n${body}\n`;
 const makeBin = (name, files) => {
   const dir = path.join(TMP, `bin-${name}`);
   fs.mkdirSync(dir, { recursive: true });
@@ -116,7 +116,11 @@ if (cmd === '--version') {
   process.exit(0);
 }
 if (cmd === 'init') {
-  const bare = path.join(path.dirname(cwd), 'origin.git');
+  if (process.env.HB_BENCH_FIXTURE_NOINIT) { process.stderr.write('fixture init refused\\n'); process.exit(1); }
+  // Where hb init --local-remote puts its bare (src/edit.mjs): the harness store's remotes folder, keyed by this path,
+  // so it outlives the throwaway project folder as the real one does.
+  const bare = path.join(process.env.HB_HOME ?? os.homedir(), '.hornbook', 'remotes',
+    path.basename(cwd) + '-' + createHash('sha256').update(path.resolve(cwd)).digest('hex').slice(0, 8) + '.git');
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare], { encoding: 'utf8' });
   git('remote', 'add', 'origin', bare);
   git('push', '-q', '-u', 'origin', 'main');
@@ -419,6 +423,39 @@ test('a shared DeepSeek model routes the direct session through the release envi
   assert.equal(claude.baseUrl, 'https://api.deepseek.com/anthropic');
   assert.equal(claude.authToken, true);
   assert.match(fs.readFileSync(path.join(work, 'report.md'), 'utf8'), /^- Provider and model: claude\/deepseek-flash$/m);
+});
+
+test('the direct session keeps the shared model route when the harness arm failed before apply', async () => {
+  await prepareProject();
+  const work = path.join(TMP, 'work-noinit');
+  const log = path.join(TMP, 'calls-noinit.jsonl');
+  // The harness arm fails at hb init, so no throwaway release is built; the direct arm still runs, and must get the
+  // route of the model it was told to run, not whatever the ambient environment says.
+  const result = cli(['bench', '--project', PROJECT, '--dataset-file', DATASET, '--instances', 'beta-ok', '--work', work, '--hb', FIXTURE_HB, '--model', 'claude/deepseek-flash'], {
+    log,
+    env: { HB_BENCH_FIXTURE_NOINIT: '1', ANTHROPIC_BASE_URL: 'https://example.invalid/anthropic', ANTHROPIC_AUTH_TOKEN: 'ambient', DEEPSEEK_API_KEY: 'fixture-deepseek-key' },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const report = fs.readFileSync(path.join(work, 'report.md'), 'utf8');
+  assert.match(report, /\| beta-ok \| harness \| unresolved \| not run \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \| hb init exited 1: fixture init refused \|/);
+  assert.match(report, /\| beta-ok \| direct \| resolved \| applied \|/);
+  const claude = calls(log).find((row) => row.prog === 'claude');
+  assert.equal(argOf(claude.argv, '--model'), 'deepseek-flash');
+  assert.equal(claude.baseUrl, 'https://api.deepseek.com/anthropic');
+  assert.equal(claude.authToken, true);
+});
+
+test('a local bare left by an earlier attempt does not block the next run', async () => {
+  await prepareProject();
+  const work = path.join(TMP, 'work-stale');
+  const args = ['bench', '--project', PROJECT, '--dataset-file', DATASET, '--instances', 'beta-ok', '--work', work, '--hb', FIXTURE_HB];
+  const first = cli(args, { log: path.join(TMP, 'calls-stale-1.jsonl') });
+  assert.equal(first.status, 0, first.stderr);
+  // A re-run keeps hb's store remote but starts without the instance folder, as a cleanup after a failed attempt does.
+  fs.rmSync(path.join(work, 'beta-ok'), { recursive: true, force: true });
+  const second = cli(args, { log: path.join(TMP, 'calls-stale-2.jsonl') });
+  assert.equal(second.status, 0, second.stderr);
+  assert.match(fs.readFileSync(path.join(work, 'report.md'), 'utf8'), /\| beta-ok \| harness \| resolved \| applied \|/);
 });
 
 test('a paused harness step is an unresolved arm, not a pass', async () => {

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { runEnv } from './archon.mjs';
-import { NEW_PROJECT_LIMITS } from './edit.mjs';
+import { localRemotePath, NEW_PROJECT_LIMITS } from './edit.mjs';
 import { countStep } from './evidence.mjs';
 import { builderIdentity } from './identity.mjs';
 import { EFFORTS, MODELS_FILE, parseNodes } from './models.mjs';
@@ -303,6 +303,11 @@ function runHarnessArm({ work, instance, hb, env, choice, harnessEffort }) {
     git(['clone', '--quiet', repoUrl(instance.repo), dir], { env });
     git(['remote', 'remove', 'origin'], { cwd: dir, env });
     git(['switch', '--quiet', '-C', 'main', instance.base_commit], { cwd: dir, env });
+    // A local bare that an earlier attempt at this same path left behind still holds its last setup, so hb init's first
+    // push would be refused as a non-fast-forward. Move its main to this attempt's base commit first, as a fresh bare
+    // starts; the bare is keyed by this path, so it belongs to this throwaway project and no other.
+    const bare = localRemotePath(dir);
+    if (exists(bare)) git(['push', '--quiet', '--force', bare, 'main:main'], { cwd: dir, env });
     const hbCall = (...args) => execute([...hbArgv(hb), ...args], { cwd: dir, env });
     hbCall('init', '--local-remote', '--as', BENCH_ACTOR);
     rewriteManifest(dir, { provider: choice.provider, model: choice.model, effort: harnessEffort });
@@ -368,8 +373,13 @@ function runDirectArm({ work, instance, harnessDir, env, choice, effort, harness
     git(['checkout', '--quiet', instance.base_commit], { cwd: dir, env });
     const prompt = `You are given a software issue in this repository. Plan the change first, then implement it.\n\nInstance: ${instance.instance_id}\n\nProblem statement:\n${instance.problem_statement}\n`;
     const argv = ['claude', '-p', '--model', choice.model, '--output-format', 'stream-json', '--verbose', '--effort', effort, '--max-budget-usd', String(cap), prompt];
-    // The direct session carries the throwaway release's environment rewrite, exactly as the harness runs do.
-    const directEnv = runEnv(throwawayRelease(harnessDir, { provider: choice.provider, model: choice.model, effort: harnessEffort }), env);
+    // The direct session carries the throwaway release's environment rewrite, exactly as the harness runs do, so a shared
+    // DeepSeek model gets its route and key. A harness arm that failed before hb apply built no release; the mapping bench
+    // wrote into the throwaway manifest stands in, since the route follows the model the session runs, not the build.
+    const archon = { provider: choice.provider, model: choice.model, effort: harnessEffort };
+    const built = throwawayRelease(harnessDir, archon);
+    const models = Object.keys(built?.archon?.models ?? {}).length ? built.archon.models : { bench: { direct: { provider: choice.provider, model: choice.model } } };
+    const directEnv = runEnv({ ...built, archon: { ...(built?.archon ?? archon), models } }, env);
     const startedAt = Date.now();
     const res = execute(argv, { cwd: dir, env: directEnv, allowFail: true });
     arm.wallMs = Date.now() - startedAt;

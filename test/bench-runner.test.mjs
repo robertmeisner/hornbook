@@ -45,7 +45,7 @@ const DATASET = path.join(TMP, 'dataset.json');
 writeJson(DATASET, ORDER.map((id) => ({ instance_id: id, repo: upstream, base_commit: BASE[id], problem_statement: `Make the fixture change for ${id}.` })));
 
 // The fixture programs all read the call log bench hands through the environment.
-const LOG_LINE = "if (process.env.HB_BENCH_FIXTURE_LOG) require('node:fs').appendFileSync(process.env.HB_BENCH_FIXTURE_LOG, JSON.stringify({ prog: TOOL, cwd: process.cwd(), argv: process.argv.slice(2), archonHome: process.env.ARCHON_HOME ?? null }) + '\\n');";
+const LOG_LINE = "if (process.env.HB_BENCH_FIXTURE_LOG) require('node:fs').appendFileSync(process.env.HB_BENCH_FIXTURE_LOG, JSON.stringify({ prog: TOOL, cwd: process.cwd(), argv: process.argv.slice(2), archonHome: process.env.ARCHON_HOME ?? null, baseUrl: process.env.ANTHROPIC_BASE_URL ?? null, authToken: Boolean(process.env.ANTHROPIC_AUTH_TOKEN) }) + '\\n');";
 const script = (tool, body) => `#!/usr/bin/env node\n'use strict';\nconst fs = require('node:fs');\nconst path = require('node:path');\nconst { execFileSync } = require('node:child_process');\nconst TOOL = ${JSON.stringify(tool)};\n${LOG_LINE}\n${body}\n`;
 const makeBin = (name, files) => {
   const dir = path.join(TMP, `bin-${name}`);
@@ -124,9 +124,29 @@ if (cmd === 'init') {
   out({ manifest: 'created' }); process.exit(0);
 }
 if (cmd === 'apply') {
-  fs.mkdirSync(path.join(cwd, '.hornbook'), { recursive: true });
+  // The state folder ignores everything it holds, as a project's own rules may; the release's files are therefore
+  // invisible to git add -A, and the setup hb apply prints names them so bench can force them in.
+  const manifest = JSON.parse(fs.readFileSync(path.join(cwd, 'hornbook.json'), 'utf8'));
+  const archon = manifest.archon ?? {};
+  fs.mkdirSync(path.join(cwd, '.hornbook', 'bin', 'lib'), { recursive: true });
+  fs.writeFileSync(path.join(cwd, '.hornbook', 'bin', 'lib', 'acceptance.mjs'), 'export const acceptance = 1;\\n');
   fs.writeFileSync(path.join(cwd, '.hornbook', '.gitignore'), '*\\n');
-  out({ applied: true }); process.exit(0);
+  // The release the throwaway build makes from workflow-models.yaml: every AI step on the chosen model.
+  let models;
+  try {
+    const line = fs.readFileSync(path.join(cwd, 'workflow-models.yaml'), 'utf8').split('\\n').find((l) => l.trim() && !l.trim().startsWith('#'));
+    const pick = /^default: +([^/]+)\\/(\\S+)(?: +(\\S+))?$/.exec(line ?? '');
+    if (pick) models = {
+      'harness-groom': { draft: { provider: pick[1], model: pick[2], effort: pick[3] ?? archon.effort } },
+      'harness-task': { implement: { provider: pick[1], model: pick[2], effort: archon.effort } },
+    };
+  } catch { /* no mapping */ }
+  const rel = path.join('.hornbook', 'releases', 'fixture-1');
+  fs.mkdirSync(path.join(cwd, rel), { recursive: true });
+  fs.writeFileSync(path.join(cwd, rel, 'release.json'), JSON.stringify({ id: 'fixture-1', archon: { ...archon, ...(models && { models }) } }));
+  fs.writeFileSync(path.join(cwd, '.hornbook', 'active.json'), JSON.stringify({ release: 'fixture-1', history: [] }));
+  out({ applied: true, setup: { ignored: ['.hornbook/bin/lib/acceptance.mjs'], release: rel } });
+  process.exit(0);
 }
 if (cmd === 'task') {
   const sub = argv[1];
@@ -278,6 +298,12 @@ test('the fixture run exits 0, keeps its files under the work folder and leaves 
   // The setup commit's parent is the instance's base commit.
   const setup = git(harness, 'log', '--format=%H %s', 'origin/main').split('\n').find((line) => line.endsWith('bench setup: beta-ok')).split(' ')[0];
   assert.equal(git(harness, 'rev-parse', `${setup}^`), BASE['beta-ok']);
+  // The setup commit carries what the instance repository's ignore rules hide (git add -A alone leaves it out, and a
+  // run cut from such a HEAD is refused), and the mapping that pins every AI step to the shared model.
+  const tree = git(harness, 'ls-tree', '-r', '--name-only', setup).split('\n');
+  assert.ok(tree.includes('.hornbook/bin/lib/acceptance.mjs'), 'the ignored release file is in the setup commit');
+  assert.ok(tree.includes('.hornbook/releases/fixture-1/release.json'), 'the release folder is in the setup commit');
+  assert.match(git(harness, 'show', `${setup}:workflow-models.yaml`), /^default: claude\/bench-model$/m);
   // Both arms ran with the Archon home under the work folder.
   const logRows = calls(log);
   const hbRows = logRows.filter((row) => row.prog === 'hb');
@@ -375,6 +401,24 @@ test('--dataset reads through python3, and --effort moves only the direct sessio
   assert.match(report, /^- Direct session effort: high$/m);
   assert.match(report, /^- Per-step efforts: harness-groom\.draft claude\/bench-model max; harness-task\.implement claude\/bench-model max$/m);
   assert.equal(argOf(calls(log).find((row) => row.prog === 'claude').argv, '--effort'), 'high');
+});
+
+test('a shared DeepSeek model routes the direct session through the release environment rewrite', async () => {
+  await prepareProject();
+  const work = path.join(TMP, 'work-deepseek');
+  const log = path.join(TMP, 'calls-deepseek.jsonl');
+  // The ambient routing is a sentinel: only the throwaway release's rewrite can point the session at DeepSeek.
+  const result = cli(['bench', '--project', PROJECT, '--dataset-file', DATASET, '--instances', 'beta-ok', '--work', work, '--hb', FIXTURE_HB, '--model', 'claude/deepseek-flash'], {
+    log,
+    env: { ANTHROPIC_BASE_URL: 'https://example.invalid/anthropic', ANTHROPIC_AUTH_TOKEN: 'ambient', DEEPSEEK_API_KEY: 'fixture-deepseek-key' },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const claude = calls(log).find((row) => row.prog === 'claude');
+  // The CLI takes the model without the provider part, and the rewrite carries the DeepSeek route and key.
+  assert.equal(argOf(claude.argv, '--model'), 'deepseek-flash');
+  assert.equal(claude.baseUrl, 'https://api.deepseek.com/anthropic');
+  assert.equal(claude.authToken, true);
+  assert.match(fs.readFileSync(path.join(work, 'report.md'), 'utf8'), /^- Provider and model: claude\/deepseek-flash$/m);
 });
 
 test('a paused harness step is an unresolved arm, not a pass', async () => {

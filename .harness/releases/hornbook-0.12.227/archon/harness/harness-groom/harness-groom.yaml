@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.226 eb60538b5f2478250af5f7a61451d37fce650874fefc2133b66ce7d16dc4e5be
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.227 fad40979335dda46980bd29e3c7bf619675f1a0fcaf594f44c73f6bbbdc5a85d
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-groom "$ARGUMENTS"
 
   - id: load
@@ -141,7 +141,7 @@ nodes:
           items: { type: string }
       required: [findings, observations, rechecked]
       additionalProperties: false
-    maxBudgetUsd: 14.32
+    maxBudgetUsd: 14.11
     prompt: |
       Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/grill-structure-r1.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       Tool-call budget: 25. Stop rule: when the budget is spent, stop exploring and finish this step with what you have.
@@ -249,7 +249,7 @@ nodes:
             additionalProperties: false
       required: [findings]
       additionalProperties: false
-    maxBudgetUsd: 15
+    maxBudgetUsd: 0.66
     prompt: |
       Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/synthesize-r1.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       In round 1 you start fresh; a later round continues its own previous round. Your whole answer is the JSON object of this step's output format: a findings list whose items each have an id, a severity (blocker, should or nit) and a text. Write no report file and no Markdown, and start no reviewers or subagents. Merge only this round's two files, $ARTIFACTS_DIR/round/grill-structure.json and $ARTIFACTS_DIR/round/grill-risk.json, and deduplicate their findings; do not carry forward a finding from your earlier synthesis that neither file reports. Keep each finding's strongest severity and reference the original ids in the text. Keep `kind: question` on a merged finding only when every finding merged into it has it. A finding that needs more text in the task says what can be shortened or replaced. A finding that concerns the task file's format names the section markers exactly: <!-- SECTION:DESCRIPTION:BEGIN -->, <!-- SECTION:DESCRIPTION:END -->, <!-- SECTION:HB_SCOPE:BEGIN -->, <!-- SECTION:HB_SCOPE:END -->, <!-- SECTION:HB_EXCLUDED:BEGIN -->, <!-- SECTION:HB_EXCLUDED:END -->, <!-- AC:BEGIN -->, <!-- AC:END -->, <!-- DOD:BEGIN -->, <!-- DOD:END -->, <!-- SECTION:PLAN:BEGIN -->, <!-- SECTION:PLAN:END -->, <!-- SECTION:HB_QUESTIONS:BEGIN -->, <!-- SECTION:HB_QUESTIONS:END -->, <!-- SECTION:NOTES:BEGIN -->, <!-- SECTION:NOTES:END -->, <!-- SECTION:FINAL_SUMMARY:BEGIN --> and <!-- SECTION:FINAL_SUMMARY:END -->. Do not add findings of your own, and do not decide dispositions. Keep the quoted words a finding starts with. Do not edit anything.
@@ -1054,7 +1054,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.226 eb60538b5f2478250af5f7a61451d37fce650874fefc2133b66ce7d16dc4e5be
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.227 fad40979335dda46980bd29e3c7bf619675f1a0fcaf594f44c73f6bbbdc5a85d
       node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"
   - id: final-gate # hb:gate

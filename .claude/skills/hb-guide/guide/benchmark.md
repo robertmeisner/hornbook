@@ -1,0 +1,90 @@
+# Hornbook guide: Benchmark comparison
+
+`hb bench` runs one limited, repeatable comparison of public coding tasks: the same SWE-bench Lite instances are solved
+once by a plain Claude Code session and once through the Hornbook harness, both patches are graded by the official
+`swebench` harness, and one Markdown report holds the per-instance results and the aggregates. It exists so the
+comparison can be repeated and tracked across releases instead of being rebuilt by hand. It publishes nothing.
+
+## The command
+
+```sh
+hb bench (--dataset <name> | --dataset-file <path>) (--instances <id>[,<id>] | --sample <n>)
+         [--work <dir>] [--model <provider>/<model>] [--effort <level>] [--hb <path>]
+```
+
+- `--dataset <name>` reads a dataset through `python3` with the `datasets` package, for example
+  `--dataset princeton-nlp/SWE-bench_Lite`. `--dataset-file <path>` reads a local JSON array or JSONL file whose rows
+  hold `instance_id`, `repo`, `base_commit` and `problem_statement`; a fixture grader reads that file, while a graded
+  run uses `--dataset`. Exactly one dataset form is required.
+- `--instances <id>[,<id>]` names the instances, or `--sample <n>` takes the first `n` instance ids after sorting;
+  exactly one instance form is required, and a sample larger than the dataset is refused.
+- `--work <dir>` is the one work folder; without it the command uses `bench-work/` beside the project, never inside a
+  checkout, and a work folder inside a git work tree is refused before any work starts. `--model <provider>/<model>`
+  and `--effort <level>` override what the project's release supplies through its `archon` entry. `--hb <path>` names
+  the hb program the harness arm runs; the default is the hb running the command, so a build can be benchmarked and a
+  fixture can stand in for it, and the report names the version that program reports with `--version`.
+- `claude`, `python3` and `docker` are resolved through PATH, so a test can stand in for the agent, the grader and
+  Docker.
+
+The command must run in a harness project: its active release supplies the default provider, model and effort, and the
+provider must be `claude`, because the direct arm is Claude Code.
+
+## What it refuses
+
+Before any model call, with one line naming the missing part and the fix:
+
+- no `python3` that imports `swebench`, with the install step (`python3 -m pip install swebench`);
+- Docker not reachable through `docker info`, with the start step;
+- no `claude` on PATH, a provider other than `claude`, or no provider and model and no `--model`;
+- an unreadable dataset or an unknown instance id, named, with no install step.
+
+## What it runs
+
+For each instance the harness arm clones the instance's repository into the work folder, removes the clone's `origin`
+so no run can publish upstream, puts the base commit on a local `main`, runs `hb init --local-remote` and `hb apply`,
+sets the throwaway manifest's `checks` to `python3 -m compileall -q .` and its `archon` to the chosen provider, model
+and effort (removing `modelSet` and any `workflow-models.yaml`), and commits and pushes that setup as the pre-task
+`main`. A task card from the problem statement carries all four roles set to `claude:bench`, and the task then takes
+the real delivery route: groom, READY approval, claim, build and integration. Those decisions are automated benchmark
+approvals recorded by the real commands; no receipt is fabricated and no gate is bypassed. A failed arm is recorded
+as unresolved with its reason and the run moves to the next instance.
+
+The direct arm clones the same repository, removes its `origin`, checks out the base commit, and runs one headless
+Claude Code session with the shared model, the chosen effort and `--max-budget-usd` set to the throwaway project's
+`limits.runUsd`. The harness arm's patch is the diff from the setup commit to the integrated head, so the setup never
+enters it; the direct arm's patch is its clone's whole change against the base commit, new files included, whether or
+not the session committed.
+
+## What the report holds
+
+`report.md` under the work folder, whose path the command prints, gives the date, the hb version and the release under
+test, the shared provider and model, the direct session's effort and the per-step efforts, the per-arm cost cap, the
+dataset and the exact instance ids. A per-instance table holds one row per arm per instance with resolved or
+unresolved, cost, tool calls, tokens, wall time and the patch-apply result. The aggregates give each arm's resolved
+rate with its 95% Wilson interval, its cost per task and per resolved task, and its wall time. When an arm resolves
+none, its interval and cost per resolved task are `n/a`. Cost, tokens and tool calls come from each arm's own records:
+the throwaway project's run records and the direct session's stream.
+
+## Sampling and what it does not prove
+
+`--sample` takes the first `n` instance ids after sorting, so the same dataset and count select the same instances.
+The samples stay small by design. A handful of instances cannot bound the difference between the arms, so the report
+states the small-sample caveat beside the aggregates: this is a limited comparison, not an official leaderboard
+result, and it is not comparable with official SWE-bench submissions.
+
+## Cost and time
+
+The measured five-instance run behind this command took hours of wall time and cost about 3 to 25 USD per arm for one
+to five instances. Each arm is capped at the throwaway project's `limits.runUsd` (10 USD for a project `hb init`
+creates): the direct session is hard-capped with `--max-budget-usd`, and the harness runs keep hb's own `runUsd` and
+`stepUsd` limits. The command never raises them, and grading adds the official grader's container runs.
+
+## Isolation and what it leaves behind
+
+All of the command's artifacts (clones, throwaway projects, streams, predictions, grade folders and the report) live
+under the one work folder, kept for inspection; each throwaway project runs with an `ARCHON_HOME` under it. It uses
+the local bare origin `hb init` creates and the shared store and tool cache as any project does, and it removes
+nothing outside its work folder. The project it runs in and every other project are left unchanged. A project whose
+work is graded outside the harness declares `checks: none`; the [checks judged outside the harness](checks.md#checks-judged-outside-the-harness)
+section and the [README's setup, checks and limits](../../README.md#setup-checks-and-limits) note keep that statement
+true, and this command does not change it.

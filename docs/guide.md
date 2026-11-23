@@ -100,6 +100,14 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Choosing the model for each step](guide/models.md#choosing-the-model-for-each-step)
   - [Jev mode](guide/models.md#jev-mode)
   - [Learning from its own runs](guide/models.md#learning-from-its-own-runs)
+- [`guide/benchmark.md`](guide/benchmark.md): one command for a limited, repeatable cost and quality comparison.
+  - [The command](guide/benchmark.md#the-command)
+  - [What it refuses](guide/benchmark.md#what-it-refuses)
+  - [What it runs](guide/benchmark.md#what-it-runs)
+  - [What the report holds](guide/benchmark.md#what-the-report-holds)
+  - [Sampling and what it does not prove](guide/benchmark.md#sampling-and-what-it-does-not-prove)
+  - [Cost and time](guide/benchmark.md#cost-and-time)
+  - [Isolation and what it leaves behind](guide/benchmark.md#isolation-and-what-it-leaves-behind)
 - [`guide/maintainers.md`](guide/maintainers.md): for maintainers of this guide and preparing a local review candidate.
   - [For maintainers of this guide](guide/maintainers.md#for-maintainers-of-this-guide)
     - [Documents in the Backlog.md browser](guide/maintainers.md#documents-in-the-backlogmd-browser)

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { releaseSteps } from '../src/bench.mjs';
+import { BENCH_CHECK, releaseSteps } from '../src/bench.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
 
@@ -220,6 +220,12 @@ if (cmd === 'run') {
     record.stepUsage = { implement: { toolCalls: 5 } };
     record.bindings = { 'harness-task.implement': { provider: 'claude', requestedModel: archon.model, effort: archon.effort } };
   } else if (workflow === 'harness-integrate') {
+    // The real integrate launch refuses a release that configures no checks (src/integrate.mjs: no-checks), so a
+    // checks: none release can build but never land. The fixture refuses the same way, before recording a run.
+    if (manifest.checks === 'none' || !Object.keys(manifest.checks ?? {}).length) {
+      process.stderr.write('no-checks: release fixture configures no checks; the host has nothing to re-run before it updates main\\n');
+      process.exit(1);
+    }
     git('checkout', '--quiet', 'main');
     git('merge', '--quiet', '--no-ff', '-m', 'fixture integrate', 'hb/task/' + taskId);
     git('push', '--quiet', 'origin', 'main');
@@ -311,6 +317,9 @@ test('the fixture run exits 0, keeps its files under the work folder and leaves 
   assert.ok(tree.includes('.hornbook/bin/lib/acceptance.mjs'), 'the ignored release file is in the setup commit');
   assert.ok(tree.includes('.hornbook/releases/fixture-1/release.json'), 'the release folder is in the setup commit');
   assert.match(git(harness, 'show', `${setup}:workflow-models.yaml`), /^default: claude\/bench-model$/m);
+  // The throwaway project carries a check the harness can run at every gate (a build's verify, integration's host
+  // re-check); it is trivial because the instance repository's checks can fail at the base commit and the grader judges.
+  assert.deepEqual(readJson(path.join(harness, 'hornbook.json')).checks, { test: BENCH_CHECK });
   // Both arms ran with the Archon home under the work folder.
   const logRows = calls(log);
   const hbRows = logRows.filter((row) => row.prog === 'hb');
@@ -359,6 +368,7 @@ test('the report holds every field, the sorted sample, 4 of 5 resolved with its 
   assert.match(report, /\| beta-ok \| harness \| resolved \| applied \|/);
   assert.match(report, /\| delta-broken \| harness \| unresolved \| failed \|/);
   assert.match(report, /\| gamma-unresolved \| direct \| unresolved \| applied \|/);
+  assert.ok(report.includes(`- Throwaway project check: ${BENCH_CHECK} (a trivial check that always passes; the instance repository's checks do not run and the official grader judges both patches)`), 'the report names the check the throwaway project carries');
   // Direct resolves 4 of 5.
   assert.match(report, /\| direct \| 4\/5 \| 80% \| 38–96% \| [\d.]+ \| [\d.]+ \| [\d.]+ \|/);
   // An arm that resolves none has n/a beside it; the harness resolved 3 of 5 here.

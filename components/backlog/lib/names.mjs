@@ -29,7 +29,18 @@ export const OLD_WORKFLOW_LAYOUT = layout('harness');
 
 // Layout is part of a release's hashed tree. Even a release with only .shared files identifies its layout.
 export function workflowLayout(dir, root = 'release') {
-  return !has(dir, WORKFLOW_LAYOUT[root]) && has(dir, OLD_WORKFLOW_LAYOUT[root]) ? OLD_WORKFLOW_LAYOUT : WORKFLOW_LAYOUT;
+  if (!has(dir, OLD_WORKFLOW_LAYOUT[root])) return WORKFLOW_LAYOUT;
+  if (!has(dir, WORKFLOW_LAYOUT[root])) return OLD_WORKFLOW_LAYOUT;
+  if (root === 'installed') {
+    // An unowned file can keep an inactive pack's directory on disk after a switch.
+    try {
+      const ledger = JSON.parse(fs.readFileSync(statePath(dir, 'ledger.json'), 'utf8'));
+      const files = Object.keys({ ...ledger.files, ...ledger.preexisting });
+      if (files.some((f) => f.startsWith(`${OLD_WORKFLOW_LAYOUT.installed}/`)) &&
+          !files.some((f) => f.startsWith(`${WORKFLOW_LAYOUT.installed}/`))) return OLD_WORKFLOW_LAYOUT;
+    } catch { /* fall back to the current managed path */ }
+  }
+  return WORKFLOW_LAYOUT;
 }
 export function workflowFile(dir, name, root = 'release') {
   const layout = workflowLayout(dir, root);

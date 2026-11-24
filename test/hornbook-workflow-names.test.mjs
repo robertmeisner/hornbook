@@ -7,7 +7,7 @@ import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { resolveModels } from '../src/models.mjs';
 import { OLD_WORKFLOW_LAYOUT, WORKFLOW_LAYOUT, WORKFLOW_RENAMES, statePath, workflowMigration } from '../src/names.mjs';
-import { install, readLedger, releasePath, rollback } from '../src/project.mjs';
+import { install, readLedger, releasePath, rollback, surfaceDrift } from '../src/project.mjs';
 import { releaseGate } from '../src/session.mjs';
 import { formatUpgrade, upgrade } from '../src/upgrade.mjs';
 import { readJson, walk, writeFile, writeJson } from '../src/util.mjs';
@@ -77,14 +77,16 @@ test('upgrade, staged upgrade and rollback switch the owned pack and explain the
     },
   };
   const manifestPath = path.join(project, 'hornbook.json');
-  const entry = `${oldAdjudicate}/${oldAdjudicate}.yaml`;
-  writeJson(manifestPath, { ...manifest, components: { ...manifest.components, workflows: { ...manifest.components.workflows, include: ['.shared', entry] } } });
   const validation = { validate: () => ({ ok: true, results: [] }), bump: 'patch' };
-  await assert.rejects(upgrade(project, validation), (error) => {
-    assert.ok(error.message.includes(`components.workflows.include: replace ${entry} with hornbook-adjudicate/hornbook-adjudicate.yaml`), error.message);
-    notices(error.message);
-    return true;
-  });
+  const paths = [[oldAdjudicate, 'hornbook-adjudicate'], [`${oldAdjudicate}/${oldAdjudicate}.yaml`, 'hornbook-adjudicate/hornbook-adjudicate.yaml']];
+  for (const [entry, replacement] of paths) {
+    writeJson(manifestPath, { ...manifest, components: { ...manifest.components, workflows: { ...manifest.components.workflows, include: ['.shared', entry] } } });
+    await assert.rejects(upgrade(project, validation), (error) => {
+      assert.ok(error.message.includes(`components.workflows.include: replace ${entry} with ${replacement}`), error.message);
+      notices(error.message);
+      return true;
+    });
+  }
   writeJson(manifestPath, manifest);
   const staged = await upgrade(project, { ...validation, activateNow: false });
   assert.equal(staged.activated, false);
@@ -115,7 +117,11 @@ test('upgrade, staged upgrade and rollback switch the owned pack and explain the
   assert.match(unknown.stderr, /no workflow harness-custom/);
   assert.doesNotMatch(unknown.stderr, /Workflow rename/);
 
+  const unowned = path.join(project, WORKFLOW_LAYOUT.installed, 'project-owned.txt');
+  writeFile(unowned, 'keep this file\n');
   rollback(project, { to: legacy.id });
+  assert.equal(fs.readFileSync(unowned, 'utf8'), 'keep this file\n');
+  assert.ok(surfaceDrift(project).every((item) => !item.rel.startsWith(WORKFLOW_LAYOUT.installed)));
   assert.deepEqual(Object.keys(readLedger(project).files).filter((f) => f.endsWith('.yaml')).sort(), oldFiles);
   assert.ok(oldFiles.every((f) => fs.existsSync(path.join(project, f))));
   assert.ok(newFiles.every((f) => !fs.existsSync(path.join(project, f))));
@@ -243,7 +249,7 @@ test('active source and documentation use the current workflow names and managed
   const history = /^(docs\/(costs|evidence|optimisation-review|decision-record)\.md|docs\/(designs|incidents|investigations|upstream)\/)/;
   const explicit = new Set([...namesCopies, 'src/groom-proof-command.mjs', 'docs/guide/updating.md']);
   const stale = new RegExp(`(?:${older.join('|')}|(?:workflows|archon)/${OLD_WORKFLOW_LAYOUT.pack}(?:/|[\`'"]|$))`, 'm');
-  const files = ['README.md', ...['src', 'bin', 'scripts', 'components', 'model-sets', 'fixtures/shop-api', 'docs'].flatMap((dir) =>
+  const files = ['README.md', ...['src', 'bin', 'scripts', 'components', 'model-sets', 'profiles', '.github', 'fixtures/shop-api', 'docs'].flatMap((dir) =>
     walk(path.join(ROOT, dir)).map((f) => `${dir}/${f}`))];
   const failures = files.filter((f) => !explicit.has(f) && !history.test(f) &&
     (stale.test(f) || stale.test(fs.readFileSync(path.join(ROOT, f), 'utf8'))));

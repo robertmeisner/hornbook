@@ -33,7 +33,7 @@ test('a run in the checkout itself and an integration run hold the activation, r
   const { held } = asked([run('in-checkout', { working_path: project }), run('merge', { workflow_name: 'hornbook-integrate' }), run('free'),
     // A paused run has no owner process; it is resumed later against the same files, so it still holds.
     run('waiting', { status: 'paused', working_path: project, metadata: { execution_owner: { host: os.hostname(), pid: GONE } } }),
-    run('merge-paused', { status: 'paused', workflow_name: 'hornbook-integrate' })]);
+    run('merge-paused', { status: 'paused', workflow_name: 'harness-integrate' })]);
   assert.equal(held.length, 4);
   assert.match(held[0], /^run in-checkout \(hornbook-task\) is in progress and works in this checkout, not in a worktree of its own/);
   assert.match(held[1], /^integration run merge is in progress/);

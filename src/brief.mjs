@@ -87,7 +87,9 @@ function implementGuidance(project) {
   if (!id) throw new Error('no active release');
   const dir = releasePath(project, id);
   const release = readJson(path.join(dir, 'release.json'));
-  const workflow = fs.readFileSync(workflowFile(dir, 'hornbook-task'), 'utf8');
+  const file = workflowFile(dir, 'hornbook-task');
+  const name = path.basename(file, '.yaml');
+  const workflow = fs.readFileSync(file, 'utf8');
   const parsed = parseNodes(workflow);
   const node = parsed.nodes.find((n) => n.id === 'implement');
   if (!node) throw new Error('implement node missing');
@@ -102,12 +104,12 @@ function implementGuidance(project) {
     const entry = node.keys.find((k) => k.name === key && !k.claudeOnly);
     return scalar(entry && parsed.lines[entry.line]);
   };
-  const mapped = release.archon?.models?.['hornbook-task']?.implement;
+  const mapped = release.archon?.models?.[name]?.implement;
   const pick = Object.fromEntries(['provider', 'model', 'effort'].map((key) => [key, mapped ? mapped[key] : ownValue(key) ?? rootValue(key)]));
   if (Object.values(pick).some((v) => typeof v !== 'string' || !v || v.includes('{{'))) throw new Error('implement configuration unreadable');
   const reference = readJson(path.join(dir, 'model-guidance.json'));
   if (!Array.isArray(reference.entries)) throw new Error('guidance reference unreadable');
-  const guidance = reference.entries.find((e) => e.step === 'hornbook-task.implement' && ['provider', 'model', 'effort'].every((k) => e[k] === pick[k]));
+  const guidance = reference.entries.find((e) => e.step === `${name}.implement` && ['provider', 'model', 'effort'].every((k) => e[k] === pick[k]));
   return guidance ? { configuration: pick, guidance } : { configuration: pick, unavailable: 'no guidance for this configuration' };
 }
 

@@ -345,7 +345,8 @@ export async function deliver(project, id, actor, {
             && (p.criteriaSnapshot === undefined || p.criteriaSnapshot?.id === id);
           if (!identifiesBuild(provenance) || typeof release !== 'string' || !release) continue;
           const sameRelease = release === current;
-          if (sameRelease && !spendStopped(entries.find((r) => r.run === run))) continue;
+          const entry = entries.find((r) => r.run === run);
+          if (sameRelease && !spendStopped(entry)) continue;
           const ledger = showState((spec) => git(project, 'show', spec), baseline, 'ledger.json');
           if (!ledger.ok || JSON.parse(ledger.stdout)?.release !== release) continue;
           if (receipts.some((r) => r.run === run && (r.release !== release || (r.task && r.task !== id)
@@ -362,8 +363,8 @@ export async function deliver(project, id, actor, {
             journaled: rows.some((r) => r.artifacts && currentWorkflow(r.workflow) === 'hornbook-task'),
             version: state.show.version, decisions: state.show.interpretations ?? [] });
           if (coordinator) stopped.set(run, coordinator);
-          else if (sameRelease) spendStops.add(run);
-          else stale.set(run, { action: 'stale', artifacts, release });
+          else if (!sameRelease) stale.set(run, { action: 'stale', artifacts, release });
+          else if (record?.stopped === undefined || record.stopped === entry.stopped) spendStops.add(run);
         } catch { /* Unreadable or conflicting evidence leaves the original recovery in place. */ }
       }
       // Managed launches can write their intent or binding while Archon is answering a detail lookup.

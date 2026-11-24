@@ -2282,6 +2282,24 @@ test('REVIEW keeps the start-over route for a corroborated current-release spend
   assert.deepEqual(f.resumed, []);
 });
 
+test('REVIEW keeps a proofless spend stop unresolved when its receipt contradicts the retained record', async () => {
+  const f = releaseRecoveryFixture({ stage: 'REVIEW', receiptRelease: 'r2', stopped: 'cost limit 5 USD reached' });
+  const artifacts = f.addRun('old-build', { release: 'r2' });
+  const provenance = JSON.parse(fs.readFileSync(path.join(artifacts, 'provenance.json'), 'utf8'));
+  for (const stopped of [null, 'cost limit 10 USD reached', 'cost limit 5 USD reached']) {
+    fs.writeFileSync(path.join(artifacts, 'run-record.json'), JSON.stringify({ run: 'old-build', provenance, status: 'failed', stopped }));
+    const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+    assert.equal(result.outcome, 'blocked');
+    if (stopped === 'cost limit 5 USD reached') assert.equal(result.nextAction, startOver);
+    else {
+      assert.match(result.reason, /unresolved source attempt old-build.*hb run --check/);
+      assert.notEqual(result.nextAction, startOver);
+    }
+  }
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(f.resumed, []);
+});
+
 const buildRun = (run, receipt, extra = {}) => ({
   deliveryRuns: [{ run, workflow: 'hornbook-task', release: 'r1', deliveryLaunch: { task: 'DH-1', branch: `hb/${run}` } }],
   history: [{ task: 'DH-1', type: 'run', receipt }],

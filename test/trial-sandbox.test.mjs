@@ -8,11 +8,11 @@ import { setupSandbox, cleanupSandbox } from '../src/trial-sandbox.mjs';
 import { statePath } from '../src/names.mjs';
 
 // A complete offline project: local policy and backlog components and no remote pins, so a build never reaches the network.
-async function offlineProject(dir, { checks, version = '1.0.0' } = {}) {
+async function offlineProject(dir, { checks, version = '1.0.0', manifestName = 'harness.json' } = {}) {
   await fs.mkdir(dir, { recursive: true });
   await fs.cp(path.resolve('components/policy'), path.join(dir, 'policy'), { recursive: true });
   await fs.cp(path.resolve('components/backlog'), path.join(dir, 'backlog-component'), { recursive: true });
-  await fs.writeFile(path.join(dir, 'harness.json'), JSON.stringify({
+  await fs.writeFile(path.join(dir, manifestName), JSON.stringify({
     extends: 'hb:default', name: 'shop', version, agents: ['claude', 'codex'], ...(checks && { checks }),
     components: {
       archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, core: null, 'read-guard': null, 'shell-guard': null, authoring: null, delivery: null, workflows: null,
@@ -36,7 +36,7 @@ async function externalCandidate(inputs, { checks } = {}) {
   // The clone is a source checkout, so its own build records the release version in its package.json, which the builder identity covers.
   // Releasing at the builder's version leaves that file as the running builder has it.
   const version = JSON.parse(await fs.readFile(path.join(source, 'package.json'), 'utf8')).version;
-  await offlineProject(source, { checks, version });
+  await offlineProject(source, { checks, version, manifestName: 'hornbook.json' });
   await fs.rm(path.join(source, 'workflow-models.yaml'), { force: true });
   const script = "import { buildRelease } from './src/build.mjs'; await buildRelease(process.cwd())";
   execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: source, env: process.env, stdio: 'pipe', windowsHide: true });
@@ -141,7 +141,7 @@ test('external candidate uses the matching source manifest and lock', async () =
   const args = () => ({ candidate, source, fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs });
 
   // Equivalent manifest keys in another order still permit setup.
-  const manifestFile = path.join(source, 'harness.json');
+  const manifestFile = path.join(source, 'hornbook.json');
   const manifest = JSON.parse(await fs.readFile(manifestFile, 'utf8'));
   const reordered = Object.fromEntries(Object.entries(manifest).reverse()
     .map(([key, value]) => [key, key === 'checks' ? { second: value.second, first: value.first } : value]));
@@ -183,7 +183,7 @@ test('external candidate uses the matching source manifest and lock', async () =
   await fs.writeFile(manifestFile, JSON.stringify({ ...reordered, checks: { ...reordered.checks, first: 'changed' } }));
   await assert.rejects(setupSandbox(args()), /scratch rebuild metadata or lock mismatch/);
   await fs.writeFile(manifestFile, JSON.stringify(reordered));
-  const lockFile = path.join(source, 'harness.lock.json');
+  const lockFile = path.join(source, 'hornbook.lock.json');
   const lock = JSON.parse(await fs.readFile(lockFile, 'utf8'));
   lock.name = 'different';
   await fs.writeFile(lockFile, JSON.stringify(lock));

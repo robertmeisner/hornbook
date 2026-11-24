@@ -48,7 +48,7 @@ It only records what already happened: it pushes, merges and opens no pull reque
 
 A project whose `main` takes changes only by pull request integrates its tasks on another branch, such as `staging`, and then needs a pull request from that branch to `main`. Hornbook pushes finished work straight to a task's integration branch, so on a protected branch that push would be refused only after the paid work of preparing and building the task is done. The project therefore declares its protected branches, and hb refuses early.
 
-**The declaration.** `integration.protected` in `harness.json`, beside `integration.allow`:
+**The declaration.** `integration.protected` in `hornbook.json`, beside `integration.allow`:
 
 ```json
 { "integration": { "protected": ["main"] } }

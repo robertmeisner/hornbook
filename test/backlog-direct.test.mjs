@@ -332,6 +332,10 @@ test('direct refuses open or deferred code findings despite an exact-range appro
   refused('wrong head');
   task(p.project, ['record', 'DH-1', 'recheck', '--file', p.json('head-only.json', { subject: 'code', head, findings: [], coverage: coverage() })], { as: REVIEWER });
   refused('head-only recheck');
+  task(p.project, ['record', 'DH-1', 'recheck', '--file', p.json('mismatched-range.json', {
+    subject: 'code', head, reviewedRange: { base, head: p.commits[1], merges: [] }, findings: [], coverage: coverage(),
+  })], { as: REVIEWER });
+  refused('recheck reviewedRange has a different head');
   review({ coverage: coverage() }, BUILDER);
   refused('named implementer');
   review({ coverage: coverage() }, 'claude:impl');

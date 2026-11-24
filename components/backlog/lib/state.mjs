@@ -854,8 +854,10 @@ export function directGaps(task, valid, implementers = new Set(), range) {
   const taskDecisions = taskFindingDecisions(valid);
   const adjudications = valid.filter((r) => r.type === 'adjudication');
   const code = valid.filter((r) => r.type === 'review' || (r.type === 'recheck' && r.subject === 'code')).sort((a, b) => a.order - b.order);
-  const evidence = range ? code.filter((r) => r.head === range.head
-    && (r.base ?? (r.type === 'recheck' ? r.reviewedRange?.base : undefined)) === range.base) : [];
+  const evidence = range ? code.filter((r) => {
+    const reviewedRange = r.type === 'recheck' && r.reviewedRange?.head === range.head ? r.reviewedRange : undefined;
+    return r.head === range.head && (r.base ?? reviewedRange?.base) === range.base;
+  }) : [];
   const open = sources.flatMap((r) => taskSource(r)
     ? materialUnresolved([r], taskDecisions)
     : materialUnresolved([r], adjudications).filter((e) => e.deferred || coverageResult(r, e.finding, evidence, implementers)?.result !== 'resolved'));

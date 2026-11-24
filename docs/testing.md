@@ -14,7 +14,7 @@ The whole suite runs its quick scans of the source text first: `test/harness-tas
 
 Run `npm test -- test/fixtures-build.test.mjs` from the repository root. Each runnable fixture builds and installs a local harness release in scratch space and runs its native test through the installed required check gate. The Python fixture also verifies that a failing assertion makes the gate fail.
 
-- Python needs `python3` on PATH and pytest importable by that interpreter. The canary uses an isolated home, permits the account's Python user site and disables pytest plugin autoload. It reports `missing prerequisite: python3` or `missing prerequisite: pytest (python3 module)` when the corresponding tool is absent.
+- Python needs `python3` on PATH and pytest importable by that interpreter. The canary uses an isolated home, permits the account's Python user site and `PYTHONPATH`, disables pytest plugin autoload and uses the fixture's own pytest configuration. It reports `missing prerequisite: python3` or `missing prerequisite: pytest (python3 module)` when the corresponding tool is absent.
 - Go needs `go` on PATH with a local toolchain compatible with the [fixture module](../fixtures/go-checks/go.mod). The canary reports `missing prerequisite: go` when the executable is absent.
 
 The canaries run offline and use scratch caches. A missing prerequisite skips its fixture and the named suite can still exit 0. A tool that is present but fails to run its test produces a failure.

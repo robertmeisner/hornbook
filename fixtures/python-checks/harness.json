@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "agents": ["codex"],
   "archon": { "provider": "codex", "model": "gpt-6.2-sol", "workflowSkills": [] },
-  "checks": { "pytest": "python3 -m pytest -v" },
+  "checks": { "pytest": "python3 -m pytest -v -c pytest.ini --confcutdir=. test_sum.py" },
   "checkLimitSeconds": 90,
   "components": {
     "policy": { "kind": "policy", "source": { "type": "local", "path": "../../components/policy" } },

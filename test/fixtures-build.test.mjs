@@ -10,7 +10,6 @@ import { TEST_TMP } from './temp-root.mjs';
 
 const repo = path.resolve(import.meta.dirname, '..');
 const gate = '.archon/workflows/harness/.shared/gate.mjs';
-const scratchEnv = { ...process.env, TMPDIR: TEST_TMP, TMP: TEST_TMP, TEMP: TEST_TMP };
 
 function run(program, args, cwd, env = process.env) {
   const result = spawnSync(program, args, { cwd, env, encoding: 'utf8', timeout: 120_000, windowsHide: true });
@@ -22,6 +21,16 @@ function expectExit(result, code) {
   if (result.error) throw result.error;
   assert.equal(result.status, code, result.stdout + result.stderr);
 }
+
+// The builder and installer run in this process and launch Git with its environment.
+const gitLocal = run('git', ['rev-parse', '--local-env-vars'], TEST_TMP);
+expectExit(gitLocal, 0);
+for (const key of gitLocal.stdout.trim().split(/\s+/)) delete process.env[key];
+
+const scratchEnv = {
+  ...process.env, TMPDIR: TEST_TMP, TMP: TEST_TMP, TEMP: TEST_TMP,
+  NODE_OPTIONS: '--import=' + new URL('./process-leaks.mjs', import.meta.url).href,
+};
 
 async function installFixture(name) {
   const source = path.join(repo, 'fixtures', name);
@@ -60,10 +69,11 @@ function check({ scratch, project }, attempt, env, { name, command, exit, output
 test('Python fixture checks through its installed gate', async (t) => {
   const env = { ...scratchEnv };
   for (const key of Object.keys(env)) {
-    if (/^(PYTEST|PYTHON(?!USERBASE$))/i.test(key)) delete env[key];
+    if (/^(PYTEST|PYTHON(?!(?:PATH|USERBASE)$))/i.test(key)) delete env[key];
   }
+  if (env.PYTHONPATH) env.PYTHONPATH = env.PYTHONPATH.split(path.delimiter).map((dir) => path.resolve(dir)).join(path.delimiter);
   // Resolve the optional account user site without running site startup code or moving the check out of its scratch home.
-  const python = run('python3', ['-S', '-c', 'import site; print(site.getuserbase())'], TEST_TMP, {
+  const python = run('python3', ['-E', '-S', '-c', 'import site; print(site.getuserbase())'], TEST_TMP, {
     ...env, HOME: env.HB_TEST_REAL_HOME, USERPROFILE: env.HB_TEST_REAL_HOME,
   });
   if (python.error?.code === 'ENOENT') return t.skip('missing prerequisite: python3');
@@ -76,7 +86,7 @@ test('Python fixture checks through its installed gate', async (t) => {
 
   const fixture = await installFixture('python-checks');
   const name = 'pytest';
-  const command = 'python3 -m pytest -v';
+  const command = 'python3 -m pytest -v -c pytest.ini --confcutdir=. test_sum.py';
   await t.test('named pytest test passes', () => {
     check(fixture, 'pass', env, { name, command, exit: 0, output: [/test_sum\.py::test_sum PASSED/] });
   });
@@ -94,7 +104,7 @@ test('Python fixture checks through its installed gate', async (t) => {
 test('Go fixture checks through its installed gate', async (t) => {
   const env = {
     ...scratchEnv,
-    GOCACHE: path.join(TEST_TMP, 'go-cache'), GOMODCACHE: path.join(TEST_TMP, 'go-mod-cache'),
+    GOCACHE: path.join(TEST_TMP, 'go-cache'), GOCACHEPROG: '', GOMODCACHE: path.join(TEST_TMP, 'go-mod-cache'),
     GOENV: 'off', GOFLAGS: '', GONOPROXY: 'none', GOPROXY: 'off', GOSUMDB: 'off',
     GOTELEMETRY: 'off', GOTOOLCHAIN: 'local', GOWORK: 'off',
   };

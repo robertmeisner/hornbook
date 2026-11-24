@@ -1,4 +1,4 @@
-// DH-824: the quick check tier (QUICK, npm run test:quick), the HB_TEST_RESULTS list and the checkTiers of harness.json.
+// DH-824: the quick check tier (QUICK, npm run test:quick), the HB_TEST_RESULTS list and the checkTiers of hornbook.json.
 // DH-931: npm run test:changed (--changed), the quick tier plus the test files changed since HB_FULL_PASS_HEAD.
 // DH-969: and, when no whole-suite pass is proven, since HB_CHANGED_BASE, the claim baseline the gate checked.
 // The runner cases run the wrapper in a folder of their own, never on this repository's tests.
@@ -26,8 +26,8 @@ test('QUICK holds the scans and only existing, distinct test files', () => {
   for (const f of QUICK) assert.ok(/^test\/[^/]+\.test\.mjs$/.test(f) && fs.statSync(path.join(repo, f), { throwIfNoEntry: false })?.isFile(), `${f} is not an existing test file`);
 });
 
-test('harness.json sets the check tiers, package.json the quick and changed scripts, and validate accepts them', () => {
-  const m = read('harness.json');
+test('hornbook.json sets the check tiers, package.json the quick and changed scripts, and validate accepts them', () => {
+  const m = read('hornbook.json');
   assert.deepEqual(m.checkTiers, { quick: { test: 'npm run test:quick' }, full: { test: 'npm test' }, afterFix: { test: 'npm run test:changed' }, singleTest: ['npm', 'test', '--', '{test}'] });
   // The file extends hb:default, so validate sees the resolved manifest, as a build does.
   assert.doesNotThrow(() => validate(loadManifest(repo, { offline: true })));

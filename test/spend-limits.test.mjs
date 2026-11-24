@@ -29,7 +29,7 @@ const root = fs.mkdtempSync(path.join(TEST_TMP, 'spend-'));
 const home = path.join(root, 'home');
 const STATE = path.join(root, 'state');
 const local = (c) => path.join(ROOT, 'components', c);
-const repoArchon = readJson(path.join(ROOT, 'harness.lock.json')).components.archon;
+const repoArchon = readJson(path.join(ROOT, 'hornbook.lock.json')).components.archon;
 
 // The stand-in under both tool versions the tests use: a hand-made release ('test') and a built one (the pinned version).
 for (const v of ['test', repoArchon.version]) {

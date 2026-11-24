@@ -354,7 +354,7 @@ test('the Terra Sol API documentation covers setup and Pi safeguards', () => {
     const text = (f === 'docs/guide.md' ? guideText() : read(path.join(REPO, f))).replace(/\s+/g, ' ');
     for (const phrase of [/both models.*Pi's catalog with prices/, /workflow-models\.yaml.*wins/, /hb build --bump patch/, /hb apply/, /implement loop takes `archon\.effort`/, /The Pi route/]) assert.match(text, phrase, `${f}: ${phrase}`);
     const switchInstructions = text.match(/(?:To switch to|For) `terra-sol-api`,[^]*?(?= `hb doctor` prints| `HB_CLAUDE_CONFIG_DIR` runs)/)?.[0] ?? '';
-    assert.match(switchInstructions, /existing project manifest \(`hornbook\.json`, or legacy `harness\.json`\)/, f);
+    assert.match(switchInstructions, /In `hornbook\.json`, add `pi` to `agents`/, f);
   }
 });
 

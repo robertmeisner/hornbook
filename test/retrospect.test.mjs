@@ -211,6 +211,7 @@ test('history excludes the run itself and steps that started after it, whatever 
   fs.writeFileSync(path.join(p, '.harness/steps.jsonl'), rows.map((r) => `${JSON.stringify(r)}\n`).join(''));
   assert.deepEqual(history(p, 'hornbook-task', 'implement', 'old').map((e) => e.run), ['a', 'b']);
   assert.deepEqual(history(p, 'hornbook-task', 'implement', 'newer').map((e) => e.run), ['a', 'b', 'old']);
+  assert.deepEqual(history(p, 'harness-task', 'implement', 'newer').map((e) => e.run), ['a', 'b', 'old']);
   assert.ok(!history(p, 'hornbook-task', 'implement', 'unknown').some((e) => e.run === 'unknown'));
 });
 

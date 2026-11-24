@@ -169,7 +169,8 @@ export const failedRetrospective = (err) => ({ line: `retrospective: failed: ${o
 // The last 20 steps of workflow and node that started before excludeRun's own step, by time, never excludeRun itself.
 // Without that step's start time nothing can be called earlier, so there is no history.
 export function history(project, workflow, node, excludeRun) {
-  const all = lines(STEPS(project)).filter((e) => currentWorkflow(e.workflow) === workflow && e.node === node);
+  const name = currentWorkflow(workflow);
+  const all = lines(STEPS(project)).filter((e) => currentWorkflow(e.workflow) === name && e.node === node);
   const cutoff = all.find((e) => e.run === excludeRun)?.at;
   if (typeof cutoff !== 'string') return [];
   return all.filter((e) => e.run !== excludeRun && typeof e.at === 'string' && e.at < cutoff)

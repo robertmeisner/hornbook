@@ -1583,7 +1583,7 @@ export function positionalTaskHint(workflow, message) {
   const kind = currentWorkflow(workflow);
   if (!['hornbook-task', INTEGRATE, ADJUDICATE, RECHECK].includes(kind)) return null;
   const id = leadingTaskId(message);
-  return id ? `${workflow} needs --task ${id}. Use --task for the task ID and positional words for run notes.` : null;
+  return id ? `Found a positional task ID for ${workflow}. Pass --task ${id}.` : null;
 }
 
 function validateRunTargetOptions(workflow, { task, subject, head }) {

@@ -3,12 +3,15 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { preflightReport, workflowSteps } from '../src/archon.mjs';
+import { preflightReport, readRunInput, workflowSteps } from '../src/archon.mjs';
 import { buildRelease, builderIdentity, estimateFromCosts } from '../src/build.mjs';
+import { importHost } from '../src/host.mjs';
 import { LIMITS_FILE } from '../src/limits.mjs';
+import { OLD_WORKFLOW_LAYOUT, WORKFLOW_LAYOUT } from '../src/names.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { fixtures, git } from './backlog-helpers.mjs';
+import { fixtures, git, makeProject, makeReady, refine, task } from './backlog-helpers.mjs';
+import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const REPO = path.resolve(import.meta.dirname, '..');
@@ -123,8 +126,24 @@ function world({ yaml = MAPPED, estimate = ESTIMATE, tools = {}, agents = ['code
 }
 
 const lines = (result) => result.stdout.trim().split(/\r?\n/);
+const authStub = path.join(TEST_TMP, 'auth-stub.cjs');
+writeFile(authStub, `
+const cp = require('node:child_process');
+const spawn = cp.spawnSync;
+cp.spawnSync = (file, args, options) => {
+  if ((file === 'claude' && args.join(' ') === 'auth status') ||
+      (file === 'codex' && args.join(' ') === 'login status')) {
+    return { status: 1, stdout: '', stderr: '' };
+  }
+  return spawn(file, args, options);
+};
+require('node:module').syncBuiltinESMExports();
+`);
 const cli = (w, args, env = {}) => spawnSync(process.execPath, [CLI, 'run', ...args, '--project', w.project], {
-  cwd: TEST_TMP, encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_HOME: w.home, ...env },
+  cwd: TEST_TMP, encoding: 'utf8', windowsHide: true, env: {
+    ...process.env, HB_HOME: w.home, ...env,
+    NODE_OPTIONS: [env.NODE_OPTIONS ?? process.env.NODE_OPTIONS, `--require="${authStub.replaceAll('\\', '/')}"`].filter(Boolean).join(' '),
+  },
 });
 
 test('workflowSteps reads a mapped release per node and falls back to the unmapped top level', () => {
@@ -343,6 +362,122 @@ test('preflight reports the subject restriction and integration admission', () =
   const integration = preflightReport(w.project, 'hornbook-integrate', { env: {} });
   assert.equal(integration.ok, false);
   assert.ok(integration.lines.some((line) => line.includes('needs --task')));
+});
+
+const taskWorkflows = ['hornbook-task', 'hornbook-integrate', 'hornbook-adjudicate', 'hornbook-recheck'];
+
+function launchWorld(workflows, layout = WORKFLOW_LAYOUT) {
+  const w = makeProject();
+  w.home = path.join(w.root, 'home');
+  const dir = path.join(w.project, '.harness/releases', RELEASE);
+  const facts = writeWorkflows(dir, Object.fromEntries(workflows.map((name) => [name, ['done']])), {}, layout);
+  const exe = path.basename(process.execPath);
+  const tools = { archon: { version: 'test', bin: { [plat]: exe } } };
+  const lockFingerprint = writeLock(dir, tools);
+  const content = releaseContent(dir);
+  const builder = builderIdentity();
+  installWorkflows(w.project, dir);
+  writeJson(path.join(dir, 'release.json'), { id: RELEASE, content, lockFingerprint, tools, skills: {}, ...facts });
+  writeJson(path.join(w.project, '.harness/active.json'), { release: RELEASE, content, lockFingerprint, builder });
+  writeJson(path.join(w.project, '.harness/ledger.json'), { release: RELEASE, files: ledgerFiles(dir), preexisting: {}, reused: {} });
+  git(w.project, 'add', '-f', '.harness/active.json', '.harness/ledger.json', layout.installed);
+  git(w.project, 'commit', '-qm', 'activate fixture release');
+  git(w.project, 'push', '-q', 'origin', 'main');
+  const installed = path.join(w.home, '.dev-harness/tools/archon/test', exe);
+  fs.mkdirSync(path.dirname(installed), { recursive: true });
+  fs.copyFileSync(process.execPath, installed);
+  importHost(REPO, builder, { HB_HOME: w.home });
+  const shim = path.join(w.root, 'stand-in.cjs');
+  writeFile(shim, `
+if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
+  const fs = require('node:fs');
+  fs.writeFileSync(process.env.HB_ARCHON_MARKER, 'invoked');
+  if (process.env.HB_PAYLOAD && process.argv[2] === 'runs') {
+    fs.writeSync(1, '{"runs":[],"total":0}');
+    process.exit(0);
+  }
+  if (process.env.HB_PAYLOAD && process.argv[2] === 'run') {
+    fs.writeFileSync(process.env.HB_PAYLOAD, process.argv.at(-1));
+  }
+  process.exit(1);
+}
+`);
+  w.marker = path.join(w.root, 'archon-invoked');
+  w.invoke = (args, env = {}) => cli(w, args, {
+    HB_ACTOR: '', HB_FETCH_WINDOW: '0', HB_ARCHON_MARKER: w.marker,
+    NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"`, ...env,
+  });
+  return w;
+}
+
+test('DH-1065: the CLI catches positional task IDs before launching or checking readiness', async (t) => {
+  const w = launchWorld([...taskWorkflows, 'hornbook-groom', 'hornbook-selftest', 'demo']);
+  for (const mode of [[], ['--detach'], ['--preflight']]) {
+    for (const workflow of mode[0] === '--detach' ? ['hornbook-task'] : taskWorkflows) {
+      await t.test(`${workflow} ${mode[0] ?? 'default launch'}`, () => {
+        fs.rmSync(w.marker, { force: true });
+        const subject = workflow === 'hornbook-recheck' ? ['--subject', 'task'] : [];
+        const result = w.invoke([workflow, 'APP-7', ...subject, ...mode]);
+        const output = result.stdout + result.stderr;
+        assert.equal(fs.existsSync(w.marker), false, `Archon was invoked: ${output}`);
+        assert.equal(result.status, 1, output);
+        assert.match(mode[0] === '--preflight' ? result.stdout : result.stderr, mode[0] === '--preflight' ? /^unmet: .*--task APP-7\b/m : /--task APP-7\b/);
+      });
+    }
+  }
+  await t.test('checks the first whitespace-delimited word, including in a quoted note', () => {
+    for (const words of [['  APP2-7\tmore words'], ['APP2-7', 'more words']]) {
+      const result = w.invoke(['hornbook-task', ...words, '--preflight']);
+      assert.equal(result.status, 1, result.stdout + result.stderr);
+      assert.match(result.stdout, /^unmet: .*--task APP2-7\b/m);
+    }
+  });
+  await t.test('a renamed alias gets the rename diagnostic on a current release', () => {
+    for (const mode of [[], ['--preflight']]) {
+      const result = w.invoke(['harness-task', 'APP-7', ...mode]);
+      assert.equal(result.status, 1, result.stdout + result.stderr);
+      assert.match(result.stderr, /harness-task was renamed\. Run hb run hornbook-task/);
+    }
+  });
+  await t.test('positional groom, self-test, custom and message-file input can pass preflight', () => {
+    task(w.project, ['init', '--prefix', 'APP'], { as: 'claude:coord' });
+    for (let n = 1; n <= 7; n++) task(w.project, ['new', `Task ${n}`], { as: 'claude:coord' });
+    const note = path.join(w.root, 'note.txt');
+    writeFile(note, 'APP-7 note from a file\n');
+    for (const args of [
+      ['hornbook-groom', 'APP-7'], ['hornbook-selftest', 'APP-7'], ['demo', 'APP-7'],
+      ['hornbook-task', '--message-file', note], ['hornbook-task', 'Message mentioning APP-7'],
+    ]) {
+      const result = w.invoke([...args, '--preflight']);
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      assert.match(result.stdout, /^launch checks:/m);
+    }
+  });
+  await t.test('an explicit task keeps the positional note in the launch payload', () => {
+    refine(w.project, 'APP-7', 'claude:coord');
+    makeReady(w.project, 'APP-7');
+    task(w.project, ['claim', 'APP-7'], { as: 'codex:w1' });
+    const args = ['hornbook-task', '--task', 'APP-7', '--as', 'codex:w1', 'APP-8 follow-up'];
+    const report = w.invoke([...args, '--preflight']);
+    assert.equal(report.status, 0, report.stdout + report.stderr);
+    assert.match(report.stdout, /^preflight hornbook-task for APP-7\n[\s\S]*^launch checks:/m);
+    const payload = path.join(w.root, 'payload.txt');
+    const launch = w.invoke([...args, '--no-worktree'], { HB_PAYLOAD: payload });
+    assert.ok(fs.existsSync(payload), launch.stdout + launch.stderr);
+    const message = fs.readFileSync(payload, 'utf8');
+    assert.match(message, /^Backlog task APP-7 /);
+    assert.deepEqual(readRunInput(message), ['APP-8 follow-up']);
+  });
+});
+
+test('DH-1065: an admitted legacy workflow name gets the positional task hint', () => {
+  const w = launchWorld(['harness-task'], OLD_WORKFLOW_LAYOUT);
+  for (const mode of [[], ['--preflight']]) {
+    const result = w.invoke(['harness-task', 'APP-7', ...mode]);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(mode.length ? result.stdout : result.stderr, /--task APP-7\b/);
+  }
+  assert.equal(fs.existsSync(w.marker), false, 'no Archon process started');
 });
 
 

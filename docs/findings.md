@@ -14,7 +14,7 @@ that differs from its expected observation is reported as **finding changed**: i
 names the command that files it (`hb task new`, tracked by DH-32). A probe that cannot answer is an error or a
 refusal and exits 1.
 
-Every attempt appends one JSON line to `.harness/probe-history.jsonl` in the project. The file is local and
+Every attempt appends one JSON line to `.hornbook/probe-history.jsonl` in the project. The file is local and
 gitignored (`HARNESS_GITIGNORE` in `src/util.mjs`); `hb doctor` shows the last attempt per service and, when no
 successful DeepSeek observation is recorded or the last is over seven days old, a reminder. A nonempty model mapping
 that uses no DeepSeek model suppresses both its probe line and reminder; with no mapping they remain. Archon and Jev

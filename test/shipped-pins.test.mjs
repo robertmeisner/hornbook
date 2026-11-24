@@ -7,6 +7,7 @@ import test, { after, before } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { lockProject } from '../src/build.mjs';
 import { checkShippedPins, loadManifest, validate } from '../src/manifest.mjs';
+import { lockPath } from '../src/names.mjs';
 import { resolveComponent } from '../src/resolve.mjs';
 import { upgrade } from '../src/upgrade.mjs';
 import { readJson, storeDir, writeFile, writeJson } from '../src/util.mjs';
@@ -14,7 +15,7 @@ import { guideText } from './guide-text.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const SHIPPED = path.join(repoRoot, 'profiles/default/hornbook.json');
-const SHIPPED_LOCK = path.join(repoRoot, 'harness.lock.json');
+const SHIPPED_LOCK = lockPath(repoRoot);
 const OUTSIDE = ['archon', 'rtk', 'ponytail', 'egm', 'shunt'];
 const originalFetch = globalThis.fetch;
 let tmp;
@@ -217,7 +218,7 @@ test('a project keeps a range in its own harness.json, while validate refuses a 
   assert.throws(() => validate(manifest({ type: 'github-release', repo: 'a/b', constraint: '1.0.0', commit: 'b'.repeat(40) }, 'tool', { assets: {} })), /up: commit is for a git source/);
 });
 
-test('each shipped pin equals the release or commit locked in harness.lock.json', () => {
+test('each shipped pin equals the release or commit locked in the project lock', () => {
   const profile = readJson(SHIPPED).components;
   const lock = readJson(SHIPPED_LOCK).components;
   for (const id of OUTSIDE) assert.deepEqual(lock[id].source, profile[id].source, id);
@@ -498,7 +499,7 @@ test('the guide, the README and AGENTS.md describe exact pins, the upgrade order
     assert.ok(found >= 0, `guide upgrade order is missing ${line}`);
     at += found + 1;
   }
-  const commands = ['node bin/hb.mjs build --bump patch', 'node bin/hb.mjs install .harness/build/<release> --no-activate', 'node bin/hb.mjs activate <release>', 'node bin/hb.mjs sync', 'node bin/hb.mjs doctor', 'node bin/hb.mjs validate .harness/build/<release>'];
+  const commands = ['node bin/hb.mjs build --bump patch', 'node bin/hb.mjs install .hornbook/build/<release> --no-activate', 'node bin/hb.mjs activate <release>', 'node bin/hb.mjs sync', 'node bin/hb.mjs doctor', 'node bin/hb.mjs validate .hornbook/build/<release>'];
   let pos = guide.indexOf('Upgrading one outside component on purpose');
   assert.ok(pos >= 0, 'guide tool upgrade section is missing');
   const end = guide.indexOf('\n4. **Run the project', pos);
@@ -512,10 +513,10 @@ test('the guide, the README and AGENTS.md describe exact pins, the upgrade order
   assert.match(guide, /DH-147/);
   const readme = doc('docs/readme-reference.md');
   assert.match(readme, /"constraint":"5\.3\.3"/);
-  assert.match(readme, /hb install \.harness\/build\/my-project-0\.2\.1 --no-activate/);
+  assert.match(readme, /hb install \.hornbook\/build\/my-project-0\.2\.1 --no-activate/);
   assert.match(readme, /guide\/updating\.md#keeping-the-harness-up-to-date/);
   assert.match(readme, /a moved release is refused/);
-  assert.match(readme, /a range in your own `harness\.json` still moves within that range/);
+  assert.match(readme, /a range in your own `hornbook\.json` still moves within that range/);
   assert.match(readme, /checksum file on every refresh, even when its pin is unchanged/);
   assert.match(readme, /at most three attempts in total, after 200 ms and then 400 ms/);
   assert.match(readme, /A sustained outage still blocks a full refresh/);

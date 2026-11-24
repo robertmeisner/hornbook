@@ -36,6 +36,23 @@ test('hb <command> --help exits 0 and names that command', () => {
   }
 });
 
+test('hb help run shows a required subject for recheck and an optional subject for adjudicate', () => {
+  const result = run('help', 'run');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^  run hornbook-adjudicate --task ID \[--subject task\|code\] --as host:name\r?$/m);
+  assert.match(result.stdout, /^  run hornbook-recheck --task ID --subject task\|code \[--head SHA\] --as host:name\r?$/m);
+});
+
+test('hb run with a positional task ID still honors global --version', () => {
+  const version = run('--version');
+  assert.equal(version.status, 0, version.stderr);
+  for (const mode of [['--preflight'], []]) {
+    const result = run('run', 'hornbook-task', 'APP-7', ...mode, '--version');
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.equal(result.stdout, version.stdout);
+  }
+});
+
 test('an unknown option exits 2 with one hb: line naming hb --help, and no stack trace', () => {
   for (const args of [['--nope'], ['run', '--nope']]) {
     const result = run(...args);

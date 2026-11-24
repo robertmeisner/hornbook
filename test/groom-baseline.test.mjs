@@ -45,7 +45,7 @@ function prepare(config, { notes = [], release = 'release', ref = baseline, shar
   return { id, art, file: path.join(art, 'groom-baseline/results.json') };
 }
 // The shared result is kept for no time here, so a rerun of the same contract runs fresh checks, as these tests expect.
-const groomEnv = (id, env) => ({ ...process.env, WORKFLOW_ID: id, HB_TEST_GROOM_RETENTION_MS: '0', ...env });
+const groomEnv = (id, env) => ({ ...process.env, HB_HEAVY_CHECKS: '0', WORKFLOW_ID: id, HB_TEST_GROOM_RETENTION_MS: '0', ...env });
 function run(config, { cwd = repo, ...options } = {}) {
   const r = prepare(config, options);
   const proc = spawnSync(process.execPath, [gate, 'groom-baseline', r.art], { cwd, encoding: 'utf8', env: groomEnv(r.id), windowsHide: true });
@@ -472,7 +472,7 @@ const until = async (condition, ...grooms) => {
 function start(config, { env = {}, prepared, ...options } = {}) {
   const r = prepared ?? prepare(config, options);
   let stderr = '', stdout = '';
-  const child = spawn(process.execPath, [gate, 'groom-baseline', r.art], { cwd: repo, windowsHide: true, env: groomEnv(r.id, { HB_HEAVY_CHECKS: '0', HB_TEST_GROOM_RETENTION_MS: '600000', HB_TEST_GROOM_POLL_MS: '20', HB_TEST_GROOM_NOTE_MS: '100', ...env }) });
+  const child = spawn(process.execPath, [gate, 'groom-baseline', r.art], { cwd: repo, windowsHide: true, env: groomEnv(r.id, { HB_TEST_GROOM_RETENTION_MS: '600000', HB_TEST_GROOM_POLL_MS: '20', HB_TEST_GROOM_NOTE_MS: '100', ...env }) });
   child.stdout.on('data', (d) => { stdout += d; });
   child.stderr.on('data', (d) => { stderr += d; });
   const done = new Promise((resolve) => child.on('close', (status) => resolve({ status, stdout, stderr })));
@@ -816,7 +816,7 @@ test('DH-869 integration and lane setup copies survive a groom reuse chain', () 
 test('DH-870 controlled groom and all adoption records keep literal bytes', async () => {
   const preload = path.join(tmp, 'record-inputs.cjs');
   fs.writeFileSync(preload, 'if(process.argv[1]===' + JSON.stringify(gate) + '&&process.argv[2]!=="check-supervisor"){Object.defineProperty(globalThis,"performance",{value:{now:()=>0}});require("node:os").loadavg=()=>[7,0,0];require("node:module").syncBuiltinESMExports();}');
-  const env = { HB_HEAVY_CHECKS: '0', NODE_OPTIONS: [process.env.NODE_OPTIONS, '--require=' + JSON.stringify(preload)].filter(Boolean).join(' ') };
+  const env = { NODE_OPTIONS: [process.env.NODE_OPTIONS, '--require=' + JSON.stringify(preload)].filter(Boolean).join(' ') };
   const argv = text => [process.execPath, '-e', 'process.stdout.write(' + JSON.stringify(text) + ')'];
   const checkSetup = argv('setup\n'), config = { bytes: argv('check\n') };
   const tiers = { quick: config, full: config, singleTest: ['node', '{test}'], baselineSetup: argv('baseline\n') };

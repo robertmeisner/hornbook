@@ -1,16 +1,16 @@
 {
-  "id": "hornbook-0.12.232",
+  "id": "hornbook-0.12.233",
   "name": "hornbook",
-  "version": "0.12.232",
-  "content": "742a6ad13f8392bc98a587fda26e0e4171646c11a6ee4b5d29572530a3e2cec2",
+  "version": "0.12.233",
+  "content": "1106c4762471623126d073f577c81b24327a1f7dbe1815c7ba5f4b6e3734e9f7",
   "lockFingerprint": "27bcac9bf35341a09726cfd03e8539d82c6e6cd4dba19bda3d943c607f0baee5",
   "builder": {
-    "version": "0.12.232",
-    "fingerprint": "6e4df5108b0b6d455da1d375a2e807f482c178aa44715e8902161b188ef4da15",
-    "hostFingerprint": "dcf8be52c71e1cbb608122c31bed4072d23611e0ff8dc9571b0fa3649b242db3",
+    "version": "0.12.233",
+    "fingerprint": "9ba3053304d28417133e82af43087b73954d08bd3c90a0d09fd2e873d4a662c8",
+    "hostFingerprint": "7fcff6c2ff479ce26edf3e938a449de64a9f0cf20d0941d3158cb4c5a2130c8d",
     "revision": null,
-    "sourceContent": "ae12e76e7b4cc3602118eb0328f87c997766b27ba3fdcdb6ac9a84cd91c55af4",
-    "source": "files:ae12e76e7b4cc3602118eb0328f87c997766b27ba3fdcdb6ac9a84cd91c55af4"
+    "sourceContent": "d95029b1bfb79f4e9ed97b8a08158dd2f7db3f48ddcd6acececf9add4ce97bba",
+    "source": "files:d95029b1bfb79f4e9ed97b8a08158dd2f7db3f48ddcd6acececf9add4ce97bba"
   },
   "components": {
     "archon": {
@@ -387,18 +387,18 @@
     "source": "docs/costs.md",
     "workflows": {
       "harness-adjudicate": {
-        "runs": 427,
+        "runs": 429,
         "seconds": 80,
         "usd": null
       },
       "harness-task": {
-        "runs": 537,
-        "seconds": 1963,
+        "runs": 538,
+        "seconds": 1961,
         "usd": null
       },
       "harness-groom": {
-        "runs": 539,
-        "seconds": 658,
+        "runs": 545,
+        "seconds": 662,
         "usd": null
       },
       "harness-selftest": {
@@ -407,7 +407,7 @@
         "usd": null
       },
       "harness-integrate": {
-        "runs": 138,
+        "runs": 141,
         "seconds": 2,
         "usd": null
       },
@@ -434,9 +434,9 @@
         "usd": 7.25
       },
       "M": {
-        "tasks": 220,
+        "tasks": 221,
         "seconds": 3420,
-        "usd": 12.05
+        "usd": 12.53
       },
       "L": {
         "tasks": 139,
@@ -536,7 +536,7 @@
         }
       }
     },
-    "modelSource": "set:openai-only",
+    "modelSource": "set:codex-sol",
     "providers": [
       "codex"
     ]

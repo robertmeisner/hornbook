@@ -5,7 +5,7 @@
 // view: { id, stage, paused, children: [id], actor: 'host:name' | null,
 //   roles: Set of 'po' | 'owner' | 'coordinator' (each held by the task's own field or a delegation that counts) and
 //   'claimant' | 'implementer', lead: whether the actor is the task's own coordinator or PO field, which hb deliver,
-//   hb lane land and harness-integrate require (a delegation does not do), canResume: whether a resume by the actor
+//   hb lane land and hornbook-integrate require (a delegation does not do), canResume: whether a resume by the actor
 //   counts, advice (the count of should task findings, which do not block), po, owner, coordinator, implementer, claimant, waits, openTask, openCode, onlyPo, goalFit, reviewNeed,
 //   integration, version, verify, integrated, peers: [id] (other VERIFY tasks the actor lands with this one),
 //   nextReady: the task a pool agent would claim next, once this one is DONE, file: the task's path in the checkout }
@@ -33,7 +33,7 @@ export const ownerLines = (as) => [`the owner is still to be named: ask the pers
   `hb task role-default owner=human:<name> --channel "<their words and where>" --as ${as}`];
 // How the first task is made, for a coordinator with none.
 export const firstTask = (as) => ['no task yet; the first one:', '  write the project\'s goal at the head of docs/goals.md', `  hb task new "<title>" --as ${as}`,
-  `  hb task goal-fit <id> yes "<the goals it serves>" --as ${as}`, `  hb run harness-groom --task <id> --as ${as}`];
+  `  hb task goal-fit <id> yes "<the goals it serves>" --as ${as}`, `  hb run hornbook-groom --task <id> --as ${as}`];
 export const roleTableMarkdown = () => ['| Role | Decides | Who may hold it |', '| --- | --- | --- |', ...ROLES.map((r) => `| ${r.join(' | ')} |`)].join('\n');
 
 // The one delivery command. Under the ledger setting `admission auto` hb deliver admits a launch itself, so the typed argument is left out.
@@ -51,11 +51,11 @@ const leadOnly = (v, what) => `as a delegate you may not ${what}: it needs ${v.i
 // run in its own (docs/guide.md, "Continuing a stopped task run").
 const build = (v, as) => (v.lead
   ? [deliver(v, as)]
-  : [`hb run harness-task --task ${v.id} --as ${as}`, `hb run --wait <the run id it printed> --as ${as}`,
+  : [`hb run hornbook-task --task ${v.id} --as ${as}`, `hb run --wait <the run id it printed> --as ${as}`,
     ...(v.roles.has('coordinator') || v.roles.has('po') ? [leadOnly(v, 'drive it with hb deliver')] : [])]);
 
 // Weighing open findings, the coordinator's (or its delegate's) step.
-const adjudicate = (id, subject, as) => [`hb run harness-adjudicate --task ${id} --subject ${subject} --as ${as}`,
+const adjudicate = (id, subject, as) => [`hb run hornbook-adjudicate --task ${id} --subject ${subject} --as ${as}`,
   `hb run --check <the run id it printed> --as ${as}`, 'to confirm the proposal it prints, run that check again with --digest <the sha256 it prints>'];
 
 // The product owner's other answer before implementation: the project will not do the task. Close ends it (CLOSED, with
@@ -133,7 +133,7 @@ function stepFor(v) {
       // Grooming is the coordinator's: a PO who does not coordinate waits for the draft and approves it.
       if (has('coordinator')) {
         return mine(...(v.goalFit ? [] : [`hb task goal-fit ${id} yes|partly|no "<the goals it serves and why>" --as ${as}`]),
-          `hb run harness-groom --task ${id} --as ${as}`, `hb run --wait <the run id it printed> --as ${as}`, `hb task status ${id}`);
+          `hb run hornbook-groom --task ${id} --as ${as}`, `hb run --wait <the run id it printed> --as ${as}`, `hb task status ${id}`);
       }
       return wait(`${id} is being refined by its coordinator (${v.coordinator}); hb task status ${id} names what READY lacks`);
     case 'READY':
@@ -162,7 +162,7 @@ function stepFor(v) {
     case 'VERIFY':
       if (!has('coordinator', 'po')) return wait(`${id} waits for its coordinator (${v.coordinator || 'none'}) to integrate it`);
       if (!v.lead) return wait(leadOnly(v, 'integrate it'));
-      // hb deliver needs the claim; without it, the lane lands one task or several (harness-integrate is the other route).
+      // hb deliver needs the claim; without it, the lane lands one task or several (hornbook-integrate is the other route).
       if (has('claimant') && !v.peers?.length) return mine(deliver(v, as));
       return mine(`hb lane prep ${[id, ...(v.peers ?? [])].join(' ')}`, 'hb lane check', `hb lane land --as ${as}`);
     case 'ACCEPTANCE': {

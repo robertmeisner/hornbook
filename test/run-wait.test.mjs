@@ -33,7 +33,7 @@ fs.copyFileSync(process.execPath, bin);
 fs.mkdirSync(path.join(p, '.harness/releases/test'), { recursive: true });
 fs.mkdirSync(STATE, { recursive: true });
 spawnSync('git', ['init', '-q', '-b', 'main', p], { windowsHide: true });
-const gates = { 'harness-selftest': ['x'], 'harness-adjudicate': ['x'], 'harness-groom': ['x'] };
+const gates = { 'hornbook-selftest': ['x'], 'hornbook-adjudicate': ['x'], 'hornbook-groom': ['x'] };
 writeWorkflows(path.join(p, '.harness/releases/test'), gates);
 installWorkflows(p, path.join(p, '.harness/releases/test'));
 const tools = { archon: { version: '0.14.0', bin: { [plat]: path.basename(process.execPath) } } };
@@ -60,7 +60,7 @@ after(() => { for (const [k, v] of Object.entries(previous)) if (v === undefined
 const flag = (...names) => { for (const n of names) fs.writeFileSync(path.join(STATE, n), ''); };
 const unflag = (n) => fs.rmSync(path.join(STATE, n), { force: true });
 const runs = (list) => publishStandInState(fs, STATE, { runs: list.map((r) => ({ transcript_path: path.join(root, 'logs', `${UUID}.jsonl`), checkout_baseline: { commit: baseline }, ...r })) });
-const run = (status, extra = {}) => ({ id: UUID, workflow_name: 'harness-selftest', status, metadata: {}, ...extra });
+const run = (status, extra = {}) => ({ id: UUID, workflow_name: 'hornbook-selftest', status, metadata: {}, ...extra });
 const calls = (sub) => {
   const f = path.join(STATE, 'argv.jsonl');
   const all = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
@@ -111,10 +111,10 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
     fs.writeFileSync(path.join(newer, 'release.json'), JSON.stringify({ ...release, id: 'newer' }));
     fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ ...active, release: 'newer' }));
     const prov = path.join(artifacts, 'provenance.json');
-    fs.writeFileSync(prov, JSON.stringify({ run: UUID, workflow: 'harness-groom', release: 'test', lockFingerprint, builder: oldBuilder, baseline: oldBaseline }));
+    fs.writeFileSync(prov, JSON.stringify({ run: UUID, workflow: 'hornbook-groom', release: 'test', lockFingerprint, builder: oldBuilder, baseline: oldBaseline }));
     try {
       for (const command of ['--check', '--wait']) {
-        runs([run('completed', { checkout_baseline: { commit: oldBaseline }, workflow_name: 'harness-groom', working_path: p, nodes: [{ nodeId: 'x', state: 'completed' }] })]);
+        runs([run('completed', { checkout_baseline: { commit: oldBaseline }, workflow_name: 'hornbook-groom', working_path: p, nodes: [{ nodeId: 'x', state: 'completed' }] })]);
         const cli = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', command, UUID, '--as', 'claude:wait', '--project', p], { encoding: 'utf8', windowsHide: true });
         assert.equal(cli.status, 0, cli.stderr + cli.stdout);
         const record = JSON.parse(fs.readFileSync(path.join(artifacts, 'run-record.json')));
@@ -137,7 +137,7 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
       } finally {
         fs.writeFileSync(releaseFile, originalRelease);
       }
-      runs([run('completed', { checkout_baseline: { commit: oldBaseline }, workflow_name: 'harness-groom', working_path: p, nodes: [{ nodeId: 'x', state: 'failed' }] })]);
+      runs([run('completed', { checkout_baseline: { commit: oldBaseline }, workflow_name: 'hornbook-groom', working_path: p, nodes: [{ nodeId: 'x', state: 'failed' }] })]);
       const failed = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--check', UUID, '--as', 'claude:wait', '--project', p], { encoding: 'utf8', windowsHide: true });
       assert.equal(failed.status, 1);
       assert.match(failed.stdout, /gate x is failed/);
@@ -179,7 +179,7 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
       test(`checking a ${status} run ${json ? 'as JSON' : 'as text'} prints the folder its launch recorded`, () => {
         runs([run(status, extra)]);
         const recorded = { dir: path.join(root, 'claude-folder'), source: 'HB_CLAUDE_CONFIG_DIR' };
-        fs.writeFileSync(path.join(p, '.harness/runs.jsonl'), `${JSON.stringify({ run: UUID, workflow: 'harness-selftest', claudeConfig: recorded })}\n`);
+        fs.writeFileSync(path.join(p, '.harness/runs.jsonl'), `${JSON.stringify({ run: UUID, workflow: 'hornbook-selftest', claudeConfig: recorded })}\n`);
         const env = { ...process.env, HB_CLAUDE_CONFIG_DIR: root, CLAUDE_CONFIG_DIR: home };
         const cli = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--check', UUID, '--as', 'claude:wait', '--project', p, ...(json ? ['--json'] : [])], { encoding: 'utf8', env, windowsHide: true });
         const shown = JSON.parse(cli.stdout.slice(cli.stdout.indexOf('{'), cli.stdout.lastIndexOf('}') + 1));
@@ -279,12 +279,12 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
     assert.ok(!fs.existsSync(path.join(p, '.harness/runs.jsonl')));
   });
 
-  test('a waited harness-adjudicate run prints only its proposal bytes on stdout, with the digest of inspection on stderr, and records nothing', () => {
+  test('a waited hornbook-adjudicate run prints only its proposal bytes on stdout, with the digest of inspection on stderr, and records nothing', () => {
     const proposal = Buffer.from('{"dispositions":[]}\n');
     const art = path.join(root, 'artifacts/runs', UUID);
     fs.mkdirSync(art, { recursive: true });
     fs.writeFileSync(path.join(art, 'proposal.json'), proposal);
-    runs([{ id: UUID, workflow_name: 'harness-adjudicate', status: 'completed', metadata: {}, user_message: 'DH-1 task', working_path: p,
+    runs([{ id: UUID, workflow_name: 'hornbook-adjudicate', status: 'completed', metadata: {}, user_message: 'DH-1 task', working_path: p,
       transcript_path: path.join(root, 'logs', `${UUID}.jsonl`), nodes: [{ nodeId: 'x', state: 'completed' }] }]);
     const digest = createHash('sha256').update(proposal).digest('hex');
     const cli = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--wait', UUID, '--as', 'claude:wait', '--project', p], { encoding: 'utf8', windowsHide: true });
@@ -390,9 +390,9 @@ describe('hb run --wait on a run that has not written its provenance.json yet', 
   test('a starting run whose local owner is gone is reported stale at its first full read, with nothing said and no polling', async () => {
     const c = fake();
     let reported = 0;
-    c.options.onStale = (detail) => { reported++; assert.equal(detail.workflow_name, 'harness-selftest'); return `stale report of ${UUID}`; };
+    c.options.onStale = (detail) => { reported++; assert.equal(detail.workflow_name, 'hornbook-selftest'); return `stale report of ${UUID}`; };
     await assert.rejects(untilStarted(async () => {
-      throw Object.assign(starting(), { detail: { workflow_name: 'harness-selftest', metadata: { execution_owner: { host: os.hostname(), pid: deadPid() } } } });
+      throw Object.assign(starting(), { detail: { workflow_name: 'hornbook-selftest', metadata: { execution_owner: { host: os.hostname(), pid: deadPid() } } } });
     }, c.options), (e) => {
       assert.equal(e.message, `stale report of ${UUID}`);
       assert.equal(e.exitCode, 1);
@@ -472,7 +472,7 @@ describe('hb run --wait on a run that has not written its provenance.json yet', 
       try {
         assert.equal(await Promise.race([line, exit.then((code) => `exit ${code}: ${err}`)]), 'line');
         // The run ends and its first record appears: the end is set first so a read in between finds a finished run.
-        runs([{ id: UUID, workflow_name: 'harness-adjudicate', status: 'completed', metadata: {}, user_message: 'DH-1 task', working_path: p, transcript_path: path.join(root, 'logs', `${UUID}.jsonl`), nodes: [{ nodeId: 'x', state: 'completed' }] }]);
+        runs([{ id: UUID, workflow_name: 'hornbook-adjudicate', status: 'completed', metadata: {}, user_message: 'DH-1 task', working_path: p, transcript_path: path.join(root, 'logs', `${UUID}.jsonl`), nodes: [{ nodeId: 'x', state: 'completed' }] }]);
         fs.writeFileSync(file, written);
         assert.equal(await exit, 0, err);
         assert.equal(out, proposal.toString());
@@ -525,7 +525,7 @@ describe('hb run --wait on a run that has not written its provenance.json yet', 
       runs([run('running', { metadata: { execution_owner: { host: os.hostname(), pid: deadPid() } } })]);
       const r = cli(['--wait', UUID, '--as', 'claude:wait']);
       assert.equal(r.status, 1, r.stderr);
-      assert.match(r.stderr, new RegExp(`hb: run ${UUID} \\(harness-selftest\\) is marked running but its owner, process \\d+ on this machine, has gone; release it with: ".+" workflow abandon ${UUID}\\. Archon 0\\.14\\.0 workflow abandon removes the run's worktree with any uncommitted files and keeps its branch\\.`));
+      assert.match(r.stderr, new RegExp(`hb: run ${UUID} \\(hornbook-selftest\\) is marked running but its owner, process \\d+ on this machine, has gone; release it with: ".+" workflow abandon ${UUID}\\. Archon 0\\.14\\.0 workflow abandon removes the run's worktree with any uncommitted files and keeps its branch\\.`));
       assert.doesNotMatch(r.stderr, /still starting/, 'the stale report comes at the first full read');
       assert.ok(!fs.existsSync(path.join(artifacts, 'run-record.json')), 'nothing is recorded');
       assert.equal(runsLines().filter((l) => l.run === UUID && l.verdict).length, 0);
@@ -536,7 +536,7 @@ describe('hb run --wait on a run that has not written its provenance.json yet', 
       const decoy = path.join(cwd, 'artifacts/runs', UUID, 'provenance.json');
       fs.mkdirSync(path.dirname(decoy), { recursive: true });
       fs.writeFileSync(decoy, JSON.stringify({ release: 'test', baseline: '0'.repeat(40) }));
-      runs([{ id: UUID, workflow_name: 'harness-selftest', status: 'running', metadata: {}, transcript_path: undefined, checkout_baseline: { commit: baseline } }]);
+      runs([{ id: UUID, workflow_name: 'hornbook-selftest', status: 'running', metadata: {}, transcript_path: undefined, checkout_baseline: { commit: baseline } }]);
       const { state, exit, line } = watched(['--wait', UUID, '--as', 'claude:wait'], cwd);
       try {
         assert.equal(await Promise.race([line(/still starting/), exit.then((code) => `exit ${code}: ${state.err}`)]), 'line', state.err);

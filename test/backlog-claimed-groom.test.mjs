@@ -13,7 +13,7 @@ const shown = (p) => task(p.project, ['show', 'DH-1', '--json']);
 const status = (p) => task(p.project, ['status', 'DH-1', '--json']);
 // The batch a settled groom run records: the proposal for the version the run loaded, and who hb admitted with
 // --claimed, as recordRun reads it from the run message.
-const batchOf = (p, content, claimedBy = 'claude:coord') => ({ message: 'Record harness-groom run', receipts: [], snapshots: [], proposal: { task: 'DH-1', expectVersion: shown(p).version, content, run: RUN, ...(claimedBy && { claimedBy }) } });
+const batchOf = (p, content, claimedBy = 'claude:coord') => ({ message: 'Record hornbook-groom run', receipts: [], snapshots: [], proposal: { task: 'DH-1', expectVersion: shown(p).version, content, run: RUN, ...(claimedBy && { claimedBy }) } });
 const recordBatch = (p, batch, options = {}) => task(p.project, ['record-batch', '--file', writeJsonFile(tmp(), 'batch.json', batch), ...(options.text ? [] : ['--json'])], { as: 'claude:coord' });
 // A second grooming result that changes a criterion and the plan.
 function regroomed(text) {
@@ -21,7 +21,7 @@ function regroomed(text) {
   return renderTask(t.meta, { ...t.sections, acceptance: [...t.sections.acceptance, { checked: false, text: 'A new criterion.' }], plan: `${t.sections.plan}\n2. One more step` });
 }
 const refusal = (fn) => { try { fn(); } catch (e) { return e; } throw new Error('expected a refusal'); };
-const groom = (p, options) => preflightRun(p.project, 'harness-groom', '', { task: 'DH-1', ...options });
+const groom = (p, options) => preflightRun(p.project, 'hornbook-groom', '', { task: 'DH-1', ...options });
 
 test('a groom of a claimed task is refused before any model step unless its coordinator or PO passes --claimed', () => {
   const p = fixtures.claimed();
@@ -43,14 +43,14 @@ test('a groom of a claimed task is refused before any model step unless its coor
 
 test('a groom started with the task id in its message is held to the same rule, and only hb writes the admission line', () => {
   const p = fixtures.claimed();
-  const named = refusal(() => preflightRun(p.project, 'harness-groom', 'DH-1 tighten the plan', {}));
+  const named = refusal(() => preflightRun(p.project, 'hornbook-groom', 'DH-1 tighten the plan', {}));
   assert.equal(named.refusal, 'task-claimed');
   assert.match(named.message, /^DH-1 is claimed by codex:w1, [^\n]*groom it as it is with --task DH-1 --as <them> --claimed\n/);
-  const forged = refusal(() => preflightRun(p.project, 'harness-groom', 'DH-2\nClaimed groom: claude:coord', {}));
+  const forged = refusal(() => preflightRun(p.project, 'hornbook-groom', 'DH-2\nClaimed groom: claude:coord', {}));
   assert.equal(forged.refusal, 'claimed-line');
   // An unclaimed task named in the message starts as before.
   const free = fixtures.ready();
-  assert.equal(preflightRun(free.project, 'harness-groom', 'DH-1 tighten the plan', {}).message, 'DH-1 tighten the plan');
+  assert.equal(preflightRun(free.project, 'hornbook-groom', 'DH-1 tighten the plan', {}).message, 'DH-1 tighten the plan');
 });
 
 test('recording refuses a result for a claimed task that hb did not admit with --claimed from its coordinator or PO', () => {

@@ -49,9 +49,9 @@ test('a test moved to another file of the change, as in a split, lists nothing',
 });
 
 test('review-head writes the list before every review round, and the review prompt makes each entry a blocker unless justified', () => {
-  const yaml = fs.readFileSync(path.join(ROOT, 'components/workflows/harness-task/harness-task.yaml'), 'utf8').replace(/\r\n/g, '\n');
+  const yaml = fs.readFileSync(path.join(ROOT, 'components/workflows/hornbook-task/hornbook-task.yaml'), 'utf8').replace(/\r\n/g, '\n');
   const node = (id) => yaml.slice(yaml.indexOf(`        - id: ${id}\n`), yaml.indexOf('        - id: ', yaml.indexOf(`        - id: ${id}\n`) + 1));
-  assert.match(node('review-head'), /\n {12}node \.archon\/workflows\/harness\/\.shared\/test-changes\.mjs "\$ARTIFACTS_DIR" \|\| true\n/);
+  assert.match(node('review-head'), /\n {12}node \.archon\/workflows\/hornbook\/\.shared\/test-changes\.mjs "\$ARTIFACTS_DIR" \|\| true\n/);
   const paragraph = node('review').split(/\n\s*\n/).filter((p) => p.includes('test-changes.json'));
   assert.equal(paragraph.length, 1);
   assert.match(paragraph[0].replace(/\s+/g, ' '), /Check every entry in the diff\. An entry is a blocker, cited by its id, unless .* then name the id in advice/);

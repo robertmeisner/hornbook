@@ -21,7 +21,7 @@ const home = path.join(root, 'home');
 const STATE = path.join(root, 'state');
 const bin = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
 const plat = `${process.platform}-${process.arch}`;
-const WORKFLOW = 'harness-selftest';
+const WORKFLOW = 'hornbook-selftest';
 
 const { project: p } = setup(1);
 makeReady(p, 'DH-1');

@@ -143,7 +143,7 @@ test('each claimed task with no live run is refreshed once with the hb task refr
   const calls = path.join(tmp, 'refresh-calls.log');
   process.env.HB_TEST_LOG = calls;
   // The checkout's own default readers: the claims come from the brief of the stand-in task script, which lists DH-1 twice.
-  const live = (task, status) => ({ id: `run-${task}`, workflow: 'harness-task', task, status, live: status === 'running' });
+  const live = (task, status) => ({ id: `run-${task}`, workflow: 'hornbook-task', task, status, live: status === 'running' });
   const { steps, text } = await go(p, { ownClaims: true, io: { runs: () => [live('DH-3', 'running'), live('DH-4', 'completed')] } });
   delete process.env.HB_TEST_LOG;
   assert.deepEqual(states(steps), [...PUSHED, ['refresh', 'pushed'], ['refresh', 'conflict'], ['refresh', 'skipped'], ['refresh', 'refused'], ['refresh', 'no-op'], ['refresh', 'ineligible']]);

@@ -27,7 +27,7 @@ function parts(id, stage, launch, status = {}) {
     runs: () => ({ runs: [], total: 0 }), readJournals: () => [], deliveryRuns: () => [],
     readReceipt: () => ({ task: id, type: 'verify', node: 'host', integration: 'main', integrated: 'i'.repeat(40), reviewedHead: 'r'.repeat(40), range: { base: 'b'.repeat(40), head: 'i'.repeat(40) }, checks: [{ name: 'test', exitCode: 0 }] }),
     launch: (_project, workflow, _message, options) => {
-      if (workflow === 'harness-task') { assert.equal(typeof options?.onNamed, 'function'); options.onNamed(`run-${id}`); }
+      if (workflow === 'hornbook-task') { assert.equal(typeof options?.onNamed, 'function'); options.onNamed(`run-${id}`); }
       return launch(workflow, at);
     },
   };
@@ -39,12 +39,12 @@ test('while a build runs, another task integrates through hb deliver and the bui
   const locks = () => fs.readdirSync(path.join(project, '.git/hb')).sort();
   const during = {};
   const building = parts('DH-1', 'IMPLEMENTING', async (workflow, at) => {
-    assert.equal(workflow, 'harness-task');
+    assert.equal(workflow, 'hornbook-task');
     // Inside the build of DH-1: only the task's own lock is held.
     during.locks = locks();
     during.again = await deliver(project, 'DH-1', ACTOR, parts('DH-1', 'IMPLEMENTING', () => assert.fail('a task that is being delivered is not launched again')));
     const other = parts('DH-2', 'VERIFY', async (w, state) => {
-      assert.equal(w, 'harness-integrate');
+      assert.equal(w, 'hornbook-integrate');
       // The integration of DH-2 is a step that cannot run side by side: it holds the project-wide lock.
       during.integrating = locks();
       state.stage = 'ACCEPTANCE';
@@ -73,7 +73,7 @@ test('a new build is launched with the five-minute bound on the wait for Archon 
   const launch = deps.launch;
   deps.launch = (_project, workflow, message, options) => { seen.push([workflow, options.namingMs]); return launch(_project, workflow, message, options); };
   await deliver(project, 'DH-1', ACTOR, deps);
-  assert.deepEqual(seen, [['harness-task', 300000]]);
+  assert.deepEqual(seen, [['hornbook-task', 300000]]);
 });
 
 test('when taking the project-wide lock throws, the task\'s own lock is given back', async () => {
@@ -113,7 +113,7 @@ test('under admission auto, the integration after a build holds the project-wide
   const locks = () => fs.readdirSync(path.join(project, '.git/hb')).sort();
   const during = {};
   const result = await deliver(project, 'DH-1', ACTOR, autoParts('DH-1', 'IMPLEMENTING', async (workflow, at) => {
-    if (workflow === 'harness-task') {
+    if (workflow === 'hornbook-task') {
       during.build = locks();
       at.stage = 'VERIFY';
       return { verdict: 'passed', recorded: { delivery: { outcome: 'pushed' } } };
@@ -155,7 +155,7 @@ test('under admission auto, a lock another delivery holds at the continuation la
   assert.equal(blocked.outcome, 'blocked', JSON.stringify(blocked));
   assert.match(blocked.reason, new RegExp(`^delivery lock held by process ${process.pid} on \\S+ for task DH-2;`));
   assert.equal(blocked.source.verdict, 'passed');
-  assert.deepEqual([launched, entries], [['harness-task'], ['harness-task']], 'no integration admission and no launch');
+  assert.deepEqual([launched, entries], [['hornbook-task'], ['hornbook-task']], 'no integration admission and no launch');
   assert.deepEqual(fs.readdirSync(path.join(project, '.git/hb')).sort(), ['delivery-DH-2.lock', 'delivery.lock']);
   finish();
   assert.equal((await during.other).outcome, 'acceptance-required');
@@ -164,7 +164,7 @@ test('under admission auto, a lock another delivery holds at the continuation la
   const rerun = autoParts('DH-1', 'VERIFY', async (workflow, at) => { launched.push(workflow); at.stage = 'ACCEPTANCE'; return PASSED; });
   rerun.recordAdmission = build.recordAdmission;
   assert.equal((await deliver(project, 'DH-1', ACTOR, rerun)).outcome, 'acceptance-required');
-  assert.deepEqual([launched, entries], [['harness-task', 'harness-integrate'], ['harness-task', 'harness-integrate']]);
+  assert.deepEqual([launched, entries], [['hornbook-task', 'hornbook-integrate'], ['hornbook-task', 'hornbook-integrate']]);
   assert.deepEqual(fs.readdirSync(path.join(project, '.git/hb')), []);
 });
 
@@ -182,7 +182,7 @@ test('under admission auto at parallel.max 1, a delivery started before the buil
     during.early = await deliver(project, 'DH-2', ACTOR, other('DH-2'));
     during.held = fs.readdirSync(path.join(project, '.git/hb')).sort();
     // Archon names the run: it is listed as active, and only now may another delivery count.
-    inventory.push({ id: 'run-1', status: 'running', workflow_name: 'harness-task' });
+    inventory.push({ id: 'run-1', status: 'running', workflow_name: 'hornbook-task' });
     options.onNamed('run-1');
     during.late = await deliver(project, 'DH-3', ACTOR, other('DH-3'));
     return { verdict: 'failed' };
@@ -194,7 +194,7 @@ test('under admission auto at parallel.max 1, a delivery started before the buil
   assert.deepEqual(during.held, ['delivery-DH-1.lock', 'delivery.lock']);
   assert.equal(during.late.outcome, 'blocked', JSON.stringify(during.late));
   assert.match(during.late.reason, /1 runs are active and parallel\.max is 1/);
-  assert.deepEqual(launched, ['harness-task'], 'only the first build launches');
+  assert.deepEqual(launched, ['hornbook-task'], 'only the first build launches');
   assert.deepEqual(entries.map((e) => [e.task, e.activeRuns.length]), [['DH-1', 0]], 'only the first build is admitted, at no active runs');
   assert.deepEqual(fs.readdirSync(path.join(project, '.git/hb')), []);
 });

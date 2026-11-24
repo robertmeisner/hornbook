@@ -94,14 +94,14 @@ function fixture() {
 
   const ws = path.join(ARCHON_HOME, 'workspaces', 'acme', `proj${n}`);
   link(p, path.join(ws, 'source'));
-  for (const d of ['artifacts/runs/x/plan.md', 'logs/x.jsonl', 'state/x.json', 'workflow-source/harness-task.yaml']) writeFile(path.join(ws, d), `${d}\n`);
+  for (const d of ['artifacts/runs/x/plan.md', 'logs/x.jsonl', 'state/x.json', 'workflow-source/hornbook-task.yaml']) writeFile(path.join(ws, d), `${d}\n`);
   const wt = { W1: path.join(ws, 'worktrees/proj-w1'), W2: path.join(ws, 'worktrees/proj-w2'), W3: path.join(ws, 'worktrees/hb/proj-w3') };
-  git(p, 'worktree', 'add', '-q', '-b', 'hb/harness-task-1001', wt.W1, 'main');
+  git(p, 'worktree', 'add', '-q', '-b', 'hb/hornbook-task-1001', wt.W1, 'main');
   git(wt.W1, 'commit', '-q', '--allow-empty', '-m', 'own commit');
-  git(p, 'worktree', 'add', '-q', '-b', 'hb/harness-task-1002', wt.W2, 'main');
+  git(p, 'worktree', 'add', '-q', '-b', 'hb/hornbook-task-1002', wt.W2, 'main');
   git(p, 'worktree', 'add', '-q', '--detach', wt.W3, 'main');
   // W1's branch is not pushed, so its own commit is one no other branch holds.
-  git(p, 'push', '-q', 'origin', 'hb/harness-task-1002');
+  git(p, 'push', '-q', 'origin', 'hb/hornbook-task-1002');
 
   const other = path.join(root, 'other');
   repo(other);
@@ -331,11 +331,11 @@ test('plan lists each run worktree and local hb/ branch with size, uncommitted c
   assert.equal(r.status, 0, r.stderr);
   const out = clean(r.stdout);
   const line = (w, branch, changes, commits, kept = '') => new RegExp(`^  ${esc(w)} on ${branch}, \\d+ KB, ${changes}, ${commits}${kept}$`, 'm');
-  assert.match(out, line(f.wt.W1, 'hb/harness-task-1001', 'no uncommitted changes', '1 commit no other branch holds'));
-  assert.match(out, line(f.wt.W2, 'hb/harness-task-1002', 'uncommitted changes', '0 commits no other branch holds', '; kept: has uncommitted changes'));
+  assert.match(out, line(f.wt.W1, 'hb/hornbook-task-1001', 'no uncommitted changes', '1 commit no other branch holds'));
+  assert.match(out, line(f.wt.W2, 'hb/hornbook-task-1002', 'uncommitted changes', '0 commits no other branch holds', '; kept: has uncommitted changes'));
   assert.match(out, line(f.wt.W3, 'no branch', 'no uncommitted changes', '0 commits no other branch holds'));
-  assert.match(out, /^  hb\/harness-task-1001 [0-9a-f]{8}, 1 commit no other branch holds$/m);
-  assert.match(out, /^  hb\/harness-task-1002 [0-9a-f]{8}, 0 commits no other branch holds; kept: checked out in .*proj-w2$/m);
+  assert.match(out, /^  hb\/hornbook-task-1001 [0-9a-f]{8}, 1 commit no other branch holds$/m);
+  assert.match(out, /^  hb\/hornbook-task-1002 [0-9a-f]{8}, 0 commits no other branch holds; kept: checked out in .*proj-w2$/m);
   assert.match(out, /^  hb\/task\/DH-1 [0-9a-f]{8}, 0 commits no other branch holds$/m);
   assert.match(out, /^  hb\/backlog [0-9a-f]{8}, 0 commits no other branch holds; kept: /m);
   assert.doesNotMatch(out, /feature\/x/, 'a branch outside hb/ is not listed');
@@ -432,8 +432,8 @@ test('a worktree with uncommitted changes keeps itself, its branch and the works
   assert.deepEqual([f.wt.W1, f.wt.W3].map((w) => fs.existsSync(w)), [false, false], 'the clean worktrees are removed');
   assert.equal(fs.existsSync(path.join(f.wt.W2, 'new.txt')), true, 'the changes are not lost');
   assert.match(out, new RegExp(`^kept worktree ${esc(f.wt.W2)}: has uncommitted changes$`, 'm'));
-  assert.match(out, /^kept branch hb\/harness-task-1002: checked out in .*proj-w2$/m);
-  assert.deepEqual(branches(f.p), ['feature/x', 'hb/backlog', 'hb/harness-task-1002', 'main']);
+  assert.match(out, /^kept branch hb\/hornbook-task-1002: checked out in .*proj-w2$/m);
+  assert.deepEqual(branches(f.p), ['feature/x', 'hb/backlog', 'hb/hornbook-task-1002', 'main']);
   assert.match(out, new RegExp(`^skipped remove the project's Archon workspace folder: the worktree ${esc(f.wt.W2)} is kept; the records sweep can still delete the workspace if nested inside the project state folder$`, 'm'));
   assert.equal(fs.existsSync(path.join(f.ws, 'artifacts/runs/x/plan.md')), true, 'its artifacts stay');
   assert.equal(fs.existsSync(f.bare), false, 'the later steps ran');
@@ -475,8 +475,8 @@ test('with no workspace folder linking to the project the plan says so and remov
 
 // Criterion 4: the check comes before every removal, origin's included.
 for (const [name, list, named, absent] of [
-  ['a running run', [{ id: RUN, status: 'running', workflow_name: 'harness-task' }], RUN, PAUSED],
-  ['a paused run beside a completed one', [{ id: PAUSED, status: 'paused', workflow_name: 'harness-task' }, { id: RUN, status: 'completed', workflow_name: 'harness-task' }], PAUSED, RUN],
+  ['a running run', [{ id: RUN, status: 'running', workflow_name: 'hornbook-task' }], RUN, PAUSED],
+  ['a paused run beside a completed one', [{ id: PAUSED, status: 'paused', workflow_name: 'hornbook-task' }, { id: RUN, status: 'completed', workflow_name: 'hornbook-task' }], PAUSED, RUN],
 ]) {
   test(`--all --yes refuses with the id of ${name} before it removes anything`, () => {
     const f = fixture();

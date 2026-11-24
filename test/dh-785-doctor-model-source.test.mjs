@@ -19,10 +19,10 @@ let n = 0;
 function world({ modelSource, builtChecks = { lint: 'x' }, manifest = {}, override = false }) {
   const dir = path.join(TEST_TMP, `dh785-${++n}`);
   const id = 'fixture-1.0.0';
-  const archon = { provider: 'claude', providers: ['claude'], models: { 'harness-task': { implement: { provider: 'claude', model: 'opus', effort: 'high' } } }, ...(modelSource && { modelSource }) };
+  const archon = { provider: 'claude', providers: ['claude'], models: { 'hornbook-task': { implement: { provider: 'claude', model: 'opus', effort: 'high' } } }, ...(modelSource && { modelSource }) };
   writeJson(path.join(dir, '.harness/active.json'), { release: id });
   writeJson(path.join(dir, `.harness/releases/${id}/release.json`), { id, components: {}, plugins: [], skills: {}, tools: {}, agents: ['claude'], archon });
-  writeJson(path.join(dir, `.harness/releases/${id}/archon/harness/.shared/checks.json`), builtChecks);
+  writeJson(path.join(dir, `.harness/releases/${id}/archon/hornbook/.shared/checks.json`), builtChecks);
   writeJson(path.join(dir, 'harness.json'), { name: 'fixture', version: '1.0.0', archon: { provider: 'claude' }, checks: { lint: 'x' }, ...manifest });
   if (override) fs.writeFileSync(path.join(dir, MODELS_FILE), 'default: claude/opus high');
   return dir;

@@ -89,11 +89,11 @@ test('the built groom prompts read split-state.json and bind its fixed value', a
       policy: { kind: 'policy', source: { type: 'local', path: path.join(repoRoot, 'components/policy') } },
       backlog: { kind: 'backlog', source: { type: 'local', path: path.join(repoRoot, 'components/backlog') } },
       skills: skillsComponent(skills),
-      workflows: { kind: 'workflows', source: { type: 'local', path: path.join(repoRoot, 'components/workflows') }, include: ['.shared', 'harness-groom'] },
+      workflows: { kind: 'workflows', source: { type: 'local', path: path.join(repoRoot, 'components/workflows') }, include: ['.shared', 'hornbook-groom'] },
     },
   });
   const built = await buildRelease(dir, { outDir: path.join(dir, 'out') });
-  const groom = fs.readFileSync(path.join(built.dir, 'archon/harness/harness-groom/harness-groom.yaml'), 'utf8').replace(/\s+/g, ' ');
+  const groom = fs.readFileSync(path.join(built.dir, 'archon/hornbook/hornbook-groom/hornbook-groom.yaml'), 'utf8').replace(/\s+/g, ' ');
   const draft = groom.slice(groom.indexOf('- id: draft'), groom.indexOf('- id: check-proposal'));
   const grill = groom.slice(groom.indexOf('- id: grill-structure'), groom.indexOf('- id: grill-risk'));
   for (const prompt of [draft, grill]) {

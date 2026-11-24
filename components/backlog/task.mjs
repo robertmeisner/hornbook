@@ -22,7 +22,7 @@ import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAn
 import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
 import { listLine, plan as decisionPlan, readDecisions } from './lib/decisions.mjs';
 import { DEFAULT_HALF_LIFE_DAYS, LOG_FILE, LOG_STATUSES, flagged, isDay, nextId, optionKey, replay, utcDay, validHalfLife, weight } from './lib/optimisation.mjs';
-import { assertStoreSeparate, lockName, manifestName, showState, stateName, statePath, stateRel } from './lib/names.mjs';
+import { assertStoreSeparate, lockName, manifestName, showState, stateName, statePath, stateRel, currentWorkflow, sharedWorkflowFile } from './lib/names.mjs';
 import { stoppedContinuation } from './lib/continuation.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
@@ -874,10 +874,10 @@ function nextAction(model, t, d) {
     return dependency ? `waits: ${dependency}` : `claim: hb task claim ${id} --as <you>`;
   }
   if (d.stage === 'IMPLEMENTING') {
-    return d.claim ? `run: hb run harness-task --task ${id} --as ${d.claim.actor.id}` : `claim: hb task claim ${id} --as <you> (finished work kept)`;
+    return d.claim ? `run: hb run hornbook-task --task ${id} --as ${d.claim.actor.id}` : `claim: hb task claim ${id} --as <you> (finished work kept)`;
   }
   if (d.stage === 'REVIEW') {
-    if (d.open.code.length || d.open.owed.length) return `adjudicate: hb run harness-adjudicate --task ${id} --subject code --as <coordinator>`;
+    if (d.open.code.length || d.open.owed.length) return `adjudicate: hb run hornbook-adjudicate --task ${id} --subject code --as <coordinator>`;
     return `review: ${d.gates.find((g) => g.into === 'VERIFY')?.reasons[0] ?? 'review the task branch'}`;
   }
   if (d.stage === 'VERIFY') return `verify: integrate into ${t.meta.integration || 'main'} and record verify`;
@@ -908,7 +908,7 @@ function actionableTask(model, d) {
   const gate = d.gates.find((g) => !g.ok);
   const next_action = d.condition === 'PAUSED' ? `The PO, owner or delegated human must resume ${d.id} with hb task resume ${d.id} --channel "<channel>" --as <actor>; inspect hb task history --task ${d.id}.${d.children.length ? ` Follow the status of children ${d.children.map((c) => c.id).join(', ')}.` : ''}`
     : d.children.length ? `Follow the status of children ${d.children.map((c) => c.id).join(', ')} with hb task status <id> --json.`
-      : ended(d.stage) ? null : gate ? `For the ${gate.into} gate, inspect hb task status ${d.id} and hb task history --task ${d.id}; supply the missing evidence.${d.open.owed?.length ? ` For an accepted finding whose repair is not code, run hb run harness-adjudicate --task ${d.id} --subject code --as <coordinator>.` : ''}` : null;
+      : ended(d.stage) ? null : gate ? `For the ${gate.into} gate, inspect hb task status ${d.id} and hb task history --task ${d.id}; supply the missing evidence.${d.open.owed?.length ? ` For an accepted finding whose repair is not code, run hb run hornbook-adjudicate --task ${d.id} --subject code --as <coordinator>.` : ''}` : null;
   const references = [...new Map(blockers.flatMap((b) => b.references).map((r) => [r.value, r])).values()];
   return { blockers, next_action, references };
 }
@@ -1390,7 +1390,7 @@ function checksNoneDeclaration() {
   try {
     const dir = statePath(call.project, 'releases', id);
     if (JSON.parse(fs.readFileSync(path.join(dir, 'release.json'), 'utf8')).checks !== 'none') return null;
-    const declaration = JSON.parse(fs.readFileSync(path.join(dir, 'archon/harness/.shared/checks-declaration.json'), 'utf8'));
+    const declaration = JSON.parse(fs.readFileSync(sharedWorkflowFile(dir, 'checks-declaration.json'), 'utf8'));
     return declaration?.checks === 'none' && typeof declaration.file === 'string' && typeof declaration.line === 'string' ? declaration : null;
   } catch { return null; }
 }
@@ -1632,17 +1632,17 @@ const commands = {
       }
       const kids = model.children.get(id);
       if (kids) throw refuse(`${id} already has children (${kids.join(', ')}); its drafts were turned into tasks already`);
-      // The run must be the exact harness-groom run runs.jsonl recorded, with its artifacts and no problems.
+      // The run must be the exact hornbook-groom run runs.jsonl recorded, with its artifacts and no problems.
       let line = null;
       try {
         const lines = fs.readFileSync(statePath(call.project, 'runs.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
-        line = lines.filter((r) => r.run === run && r.workflow === 'harness-groom' && r.artifacts).at(-1);
+        line = lines.filter((r) => r.run === run && currentWorkflow(r.workflow) === 'hornbook-groom' && r.artifacts).at(-1);
       } catch { /* reported below */ }
-      if (!line) throw refuse(`cannot find harness-groom run ${run} in ${stateRel(call.project, 'runs.jsonl')}; nothing written`);
+      if (!line) throw refuse(`cannot find hornbook-groom run ${run} in ${stateRel(call.project, 'runs.jsonl')}; nothing written`);
       const artifacts = line.artifacts;
       let record;
       try { record = JSON.parse(fs.readFileSync(path.join(artifacts, 'run-record.json'), 'utf8')); } catch (e) { throw refuse(`cannot read the artifacts of run ${run}: ${e.message}; nothing written`); }
-      if (record.run !== run || record.workflow !== 'harness-groom') throw refuse(`run ${run} is not a harness-groom run; nothing written`);
+      if (record.run !== run || currentWorkflow(record.workflow) !== 'hornbook-groom') throw refuse(`run ${run} is not a hornbook-groom run; nothing written`);
       if (record.status !== 'completed' || record.verdict !== 'passed') throw refuse(`run ${run} is ${record.status} with verdict ${record.verdict}; only a completed, passed run can create children`);
       if ((record.problems ?? []).length) throw refuse(`run ${run} recorded problems: ${record.problems.join('; ')}; nothing written`);
       let taskRecord;
@@ -2128,7 +2128,7 @@ const commands = {
     if (images.length && mode !== 'acceptance') throw new Error('--image takes PNG or JPEG files for --for acceptance');
     const files = images.map((p) => path.resolve(call.cwd, p));
     for (const f of files) if (!/\.(?:png|jpe?g)$/i.test(f)) throw new Error('--image takes PNG or JPEG files for --for acceptance');
-    if (!fs.existsSync(path.join(call.project, '.archon/workflows/harness/.shared/jev.json'))) throw new Error(`Jev is off in this project; set "jev": true in ${manifestName(call.project)}`);
+    if (!fs.existsSync(sharedWorkflowFile(call.project, 'jev.json', 'installed'))) throw new Error(`Jev is off in this project; set "jev": true in ${manifestName(call.project)}`);
     const model = load(opts);
     const t = task(model, id);
     const ledger = model.commit;
@@ -2281,7 +2281,7 @@ const commands = {
       if (lines.length !== criteria.length || lines.some((line, i) => !new RegExp(`^- \\[([ xX])\\] #${i + 1} \\S`).test(line))) throw refuse('acceptance criteria must be numbered consecutively');
       return { message: `Select fast lane for ${id}`, changes: [newReceipt('fast-lane', id, { taskVersion: t.version, attestation: opts.attest }, actor, 'coordinator')] };
     });
-    print(opts, { id, ledger: res.commit }, opts.full ? `Full route selected for ${id}; run hb run harness-groom --task ${id}, then hb deliver ${id} --as <coordinator>.` : STAGE[selectedStage] >= STAGE.IMPLEMENTING ? `Fast lane selected for ${id}; continue with hb deliver ${id} --as <coordinator>.` : `Fast lane selected for ${id}; after inspecting the task, the PO can run hb task ready ${id} --channel "<approval>" --as <po>.`);
+    print(opts, { id, ledger: res.commit }, opts.full ? `Full route selected for ${id}; run hb run hornbook-groom --task ${id}, then hb deliver ${id} --as <coordinator>.` : STAGE[selectedStage] >= STAGE.IMPLEMENTING ? `Fast lane selected for ${id}; continue with hb deliver ${id} --as <coordinator>.` : `Fast lane selected for ${id}; after inspecting the task, the PO can run hb task ready ${id} --channel "<approval>" --as <po>.`);
   },
 
   'fast-lane-diff'(opts) {
@@ -2328,7 +2328,7 @@ const commands = {
       let lines, record, diagnostic, context, pending = [];
       try {
         lines = fs.readFileSync(statePath(call.project, 'runs.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
-        const line = lines.filter((r) => r.run === opts.run && r.workflow === 'harness-task' && r.artifacts).at(-1);
+        const line = lines.filter((r) => r.run === opts.run && currentWorkflow(r.workflow) === 'hornbook-task' && r.artifacts).at(-1);
         record = JSON.parse(fs.readFileSync(path.join(line.artifacts, 'run-record.json'), 'utf8'));
         diagnostic = JSON.parse(fs.readFileSync(path.join(line.artifacts, 'implement-diagnostic.json'), 'utf8'));
         context = JSON.parse(fs.readFileSync(path.join(line.artifacts, 'task-context.json'), 'utf8'));
@@ -2342,7 +2342,7 @@ const commands = {
     print(opts, { id, ledger: res.commit }, `Interpretation recorded for ${id}.`);
   },
 
-  // The selected findings and coverage a harness-recheck run captures (read only).
+  // The selected findings and coverage a hornbook-recheck run captures (read only).
   'recheck-target'(opts) {
     const id = opts._[0];
     const subject = opts.subject;
@@ -2364,7 +2364,7 @@ const commands = {
     ].join('\n'));
   },
 
-  // Records the coordinator's confirmation of a harness-recheck proposal. Every check runs again on each write attempt.
+  // Records the coordinator's confirmation of a hornbook-recheck proposal. Every check runs again on each write attempt.
   'confirm-recheck'(opts) {
     const id = opts._[0];
     const actor = makeActor(opts, call.env);
@@ -2415,7 +2415,7 @@ const commands = {
       if (subject === 'code') resolveCommit(call.project, target);
       const current = recheckTarget(model, t, subject, { head: subject === 'code' ? target : undefined, expectVersion: subject === 'task' ? target : undefined, repo: call.project, covered: subject === 'code' ? loaded.covered?.receipt : undefined });
       const stale = freshnessProblems(loaded, current);
-      if (stale.length) throw new Error(`stale recheck, nothing recorded: ${stale.join('; ')}; run harness-recheck again and confirm the new proposal`);
+      if (stale.length) throw new Error(`stale recheck, nothing recorded: ${stale.join('; ')}; run hornbook-recheck again and confirm the new proposal`);
       const { problems } = checkRecheckProposal(bytes, { ...boundTo, selection: current.findings });
       if (problems.length) throw new Error(`stale or invalid proposal, nothing recorded: ${problems.join('; ')}`);
       const receipt = newReceipt('recheck', id, attestCoverage(model, id, fields, reviewer, [], 'recheck'), reviewer, 'reviewer');
@@ -3863,12 +3863,12 @@ const HELP = `usage: task.mjs <command> [args]
   jev-check <id> --for adjudication|acceptance [--image FILE ...] [--json]
                                        ask Jev for a second opinion; writes nothing (read only)
   adjudicate <id> --run R --subject S --proposal F --digest D --artifacts DIR
-                                       record a confirmed harness-adjudicate proposal (coordinator)
+                                       record a confirmed hornbook-adjudicate proposal (coordinator)
   recheck-target <id> --subject task|code [--head SHA] [--covered RECEIPT] [--expect-version V]
-                                       the selected findings and coverage a harness-recheck run captures (read only);
+                                       the selected findings and coverage a hornbook-recheck run captures (read only);
                                        a code target adds its merges and the latest proof of a full read (--covered revalidates one)
   confirm-recheck <id> --run R --subject task|code --target V|SHA --proposal F --digest D --artifacts DIR
-                                       record a confirmed harness-recheck proposal (coordinator)
+                                       record a confirmed hornbook-recheck proposal (coordinator)
   ready <id> --channel "<PO words>" [--decline]
   ready <id> ... --expect-version V    refuses, writing nothing, if the task is no longer at version V
   close <id>... --kind declined|duplicate|obsolete|not-a-fit --reason "<one sentence>" [--of <id>]

@@ -10,7 +10,7 @@ import { TEST_TMP } from './temp-root.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 export const GATE = path.join(root, 'components/workflows/.shared/gate.mjs');
-export const SHARED = '.archon/workflows/harness/.shared';
+export const SHARED = '.archon/workflows/hornbook/.shared';
 const tmp = (p) => fs.mkdtempSync(path.join(TEST_TMP, p));
 // The execution contract each mkRepo result records: the runtime running the gate and its default check limit.
 export const EXECUTION = { node: process.version, platform: process.platform, arch: process.arch, limitSeconds: 3600 };
@@ -78,7 +78,7 @@ export function tieredRepo({ exit = 0, extra = {}, report = true, second = false
   // The run's claim baseline as the run's provenance.json and the host's launch record (the project's runs.jsonl) name it.
   const pin = ({ base = r.git('rev-parse', 'HEAD'), recorded = base, run = 'run', row = 'run' } = {}) => {
     fs.writeFileSync(path.join(r.out, 'provenance.json'), JSON.stringify({ run, claimBaseline: base }));
-    fs.writeFileSync(path.join(r.repo, '.harness/runs.jsonl'), `${JSON.stringify({ run: row, workflow: 'harness-task', deliveryLaunch: { claimBaseline: recorded } })}\n`);
+    fs.writeFileSync(path.join(r.repo, '.harness/runs.jsonl'), `${JSON.stringify({ run: row, workflow: 'hornbook-task', deliveryLaunch: { claimBaseline: recorded } })}\n`);
     return base;
   };
   return { ...r, tiers, commit, key, pin, letters: () => (fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8') : ''), seen: () => fs.readFileSync(seen, 'utf8'), base: () => fs.readFileSync(`${seen}.base`, 'utf8') };

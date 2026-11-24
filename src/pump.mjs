@@ -14,14 +14,14 @@ import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { priorityRank, runningTasks } from '../components/backlog/lib/groom.mjs';
 import { ACTIVE, archonJson, gone, taskScript } from './archon.mjs';
 import { run } from './util.mjs';
-import { statePath } from './names.mjs';
+import { statePath, currentWorkflow } from './names.mjs';
 
 const HB = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
 const TASK_ID = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
 const STATUSES = [...ACTIVE, 'paused', 'completed', 'failed', 'cancelled'];
 // Checking one of these records receipts and decides nothing. An integration run is finished by its check, which
 // updates the integration branch, so that check stays with the coordinator.
-const RECORDED = ['harness-task', 'harness-groom', 'harness-adjudicate', 'harness-recheck'];
+const RECORDED = ['hornbook-task', 'hornbook-groom', 'hornbook-adjudicate', 'hornbook-recheck'];
 // shortcut: a run that ended more than a day ago is left to the coordinator, so the first pump in an old project does
 // not record its whole history; make it an option when a project needs another window.
 const RECENT_MS = 24 * 60 * 60 * 1000;
@@ -69,7 +69,7 @@ export function projectRuns(runs, project, { isGone = gone, host = os.hostname()
     if (typeof r?.id !== 'string' || typeof r.workflow_name !== 'string' || !STATUSES.includes(r.status)) throw new Error(`Archon lists a run this pump cannot read (${r?.id ?? 'no id'}, status ${r?.status ?? 'none'})`);
     const owner = r.metadata?.execution_owner;
     const stale = r.status === 'running' && owner?.host === host && isGone(owner.pid);
-    out.push({ id: r.id, workflow: r.workflow_name, task: taskOf(r.user_message), status: r.status, stale, live: ACTIVE.includes(r.status) && !stale,
+    out.push({ id: r.id, workflow: currentWorkflow(r.workflow_name), task: taskOf(r.user_message), status: r.status, stale, live: ACTIVE.includes(r.status) && !stale,
       started: Date.parse(r.started_at) || 0, ended: Date.parse(r.completed_at ?? r.started_at) || 0 });
   }
   return out;
@@ -114,7 +114,7 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
     if (r.stale) need(`stale:${r.id}`, `run ${r.id}${of(r)} is shown as running but its process is gone; end it with hb run --cancel ${r.id}, or continue a build with hb run --resume ${r.id} --as ${actor}`);
     if (r.status === 'paused') need(`paused:${r.id}`, `run ${r.id}${of(r)} is paused; open it in hb ui, then run hb run --check ${r.id} --as ${actor}`);
     if (!['completed', 'failed'].includes(r.status) || recorded.has(r.id) || now - r.ended > RECENT_MS) continue;
-    if (r.workflow === 'harness-integrate') need(`integrate:${r.id}`, `integration run ${r.id}${of(r)} ended; finish it with hb run --check ${r.id} --as ${actor}`);
+    if (r.workflow === 'hornbook-integrate') need(`integrate:${r.id}`, `integration run ${r.id}${of(r)} ended; finish it with hb run --check ${r.id} --as ${actor}`);
     if (!RECORDED.includes(r.workflow) || memo.tried.has(`check:${r.id}`)) continue;
     if (r.task && !mine(r.task, `run ${r.id}`)) continue;
     once(`check:${r.id}`);
@@ -155,7 +155,7 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
       if (/conflicts in/.test(e.message)) {
         conflicts.add(task);
         const why = e.message.split('\n')[0].replace(/^(task [a-z]+: )+/, '').split(';')[0].slice(0, 300);
-        need(`conflict:${task}`, `${task} stays claimed by ${actor} without a build, and this pump goes on with the other READY tasks: ${why}; hb task refresh ${task} --as ${actor} prints the steps that resolve it by hand, then start the build with hb run harness-task --task ${task} --as ${actor}`);
+        need(`conflict:${task}`, `${task} stays claimed by ${actor} without a build, and this pump goes on with the other READY tasks: ${why}; hb task refresh ${task} --as ${actor} prints the steps that resolve it by hand, then start the build with hb run hornbook-task --task ${task} --as ${actor}`);
       }
       return false;
     }
@@ -182,7 +182,7 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
     const claim = claims.get(n.id), since = Date.parse(claim?.since);
     if (claim?.actor?.id !== actor || !quiet(since) || !quiet(Date.parse(claim.lastActivity ?? claim.since))) return false;
     if (!(n.stage === 'IMPLEMENTING' ? n.action?.startsWith('run:') : n.stage === 'REVIEW' && n.action?.startsWith('review: no review covering the batch'))) return false;
-    if (runs.some((r) => r.task === n.id && (!quiet(r.started) || !quiet(r.ended) || (r.workflow === 'harness-task' && r.started >= since)))) return false;
+    if (runs.some((r) => r.task === n.id && (!quiet(r.started) || !quiet(r.ended) || (r.workflow === 'hornbook-task' && r.started >= since)))) return false;
     let listed = null;
     try { listed = io.running(); } catch { /* the records are not known */ }
     return Array.isArray(listed) && !listed.includes(n.id);
@@ -193,8 +193,8 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
     if (n.stage === 'IMPLEMENTING' && holders.has(n.id) && holders.get(n.id) !== actor) continue;
     // An idle claim gets its first build, once per pump and within the build limit; a started build is a live run that
     // step (c) and the grooms count, and a task not started keeps the line below.
-    if (idle(n) && mine(n.id, 'its build') && live('harness-task').length < builds && once(`idle:${n.id}`) && await started('build', 'harness-task', n.id)) continue;
-    const build = n.stage === 'IMPLEMENTING' ? last('harness-task', n.id) : null;
+    if (idle(n) && mine(n.id, 'its build') && live('hornbook-task').length < builds && once(`idle:${n.id}`) && await started('build', 'hornbook-task', n.id)) continue;
+    const build = n.stage === 'IMPLEMENTING' ? last('hornbook-task', n.id) : null;
     need(`${n.stage}:${n.id}:${build?.id ?? ''}`, `${n.id} is ${n.stage}${build ? ` and its last build ${build.id.slice(0, 8)} ended ${recorded.get(build.id) ?? build.status}` : ''}: ${n.action}`);
   }
 
@@ -234,22 +234,22 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
   const regrilled = (t, groom) => !!t.regrill && groom.started < Date.parse(t.regrill);
   const groomed = new Set();
   for (const t of refining) {
-    const groom = last('harness-groom', t.id);
+    const groom = last('hornbook-groom', t.id);
     if (!groom || regrilled(t, groom)) continue;
     groomed.add(t.id);
     if (busy(t.id) || !recorded.has(groom.id)) continue;
-    const adjudication = last('harness-adjudicate', t.id);
-    if (recorded.get(groom.id) !== 'passed') need(`groom:${groom.id}`, `the groom of ${t.id} did not pass (run ${groom.id}); read it with hb run --check ${groom.id} --as ${actor}, fix the cause, then start it again with hb run harness-groom --task ${t.id} --as ${actor}`);
+    const adjudication = last('hornbook-adjudicate', t.id);
+    if (recorded.get(groom.id) !== 'passed') need(`groom:${groom.id}`, `the groom of ${t.id} did not pass (run ${groom.id}); read it with hb run --check ${groom.id} --as ${actor}, fix the cause, then start it again with hb run hornbook-groom --task ${t.id} --as ${actor}`);
     else if (adjudication && adjudication.started >= groom.started) {
       const why = await confirmed(t.id, adjudication);
       if (why !== true) need(`adjudication:${adjudication.id}`, `the adjudication of ${t.id} ended (run ${adjudication.id}); hb run --check ${adjudication.id} --as ${actor} prints the proposal and its digest, and --digest confirms it; then groom ${t.id} again or approve READY${why ? ` (not confirmed by the pump: ${why})` : ''}`);
-    } else if (!memo.tried.has(`adjudicate:${groom.id}`) && mine(t.id, 'its adjudication') && once(`adjudicate:${groom.id}`)) await started('adjudication', 'harness-adjudicate', t.id);
+    } else if (!memo.tried.has(`adjudicate:${groom.id}`) && mine(t.id, 'its adjudication') && once(`adjudicate:${groom.id}`)) await started('adjudication', 'hornbook-adjudicate', t.id);
   }
 
   // (c) Builds first: claim and start the READY tasks hb task next proposes while a build place is free. With no
   // build place at all, or when the ledger proposes fewer tasks than it has free places, nothing more is READY to
   // build, and the grooms are not held back by the builds.
-  let nb = live('harness-task').length, noneReady = builds === 0;
+  let nb = live('hornbook-task').length, noneReady = builds === 0;
   if (nb < builds && !memo.tried.has('build-start-failed')) {
     let proposed = { ids: [], free: 0 };
     try { proposed = io.propose(builds - nb); } catch (e) { need(`next:${e.message}`, `the next READY tasks could not be read: ${e.message.slice(0, 300)}`); }
@@ -257,17 +257,17 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
     for (const id of proposed.ids) {
       if (!mine(id, 'its build')) continue;
       try { io.claim(id); } catch (e) { need(`claim:${id}`, `${id} could not be claimed: ${e.message.slice(0, 300)}`); continue; }
-      if (await started('build', 'harness-task', id, () => refreshed(id))) { nb++; continue; }
+      if (await started('build', 'hornbook-task', id, () => refreshed(id))) { nb++; continue; }
       if (conflicts.has(id)) continue;
       // The task stays claimed. A start that fails may fail for every task, so this pump claims no further task.
       memo.tried.add('build-start-failed');
-      need(`claimed:${id}`, `${id} stays claimed by ${actor} without a build, and this pump claims no further task; start the build with hb run harness-task --task ${id} --as ${actor}, then start the pump again`);
+      need(`claimed:${id}`, `${id} stays claimed by ${actor} without a build, and this pump claims no further task; start the build with hb run hornbook-task --task ${id} --as ${actor}, then start the pump again`);
       break;
     }
   }
 
   // (d) Grooms: up to the limit, and never more grooms than builds unless nothing is READY to build.
-  let ng = live('harness-groom').length;
+  let ng = live('hornbook-groom').length;
   for (const t of refining) {
     if (ng >= grooms || !(nb > ng || noneReady)) break;
     // A task groomed before is not groomed again here: what follows a groom is a coordinator's decision. A regrill asks
@@ -276,7 +276,7 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
     const key = `groom:${t.id}${t.regrill ? `:${t.regrill}` : ''}`;
     if (memo.tried.has(key) || !mine(t.id, 'its groom')) continue;
     once(key);
-    if (await started('groom', 'harness-groom', t.id)) ng++;
+    if (await started('groom', 'hornbook-groom', t.id)) ng++;
   }
   return { builds: nb, grooms: ng };
 }
@@ -337,7 +337,7 @@ function projectIo(project, actor) {
       try { return JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }
     },
     start(workflow, task) {
-      const r = hb(['run', workflow, '--task', task, '--as', actor, ...(workflow === 'harness-adjudicate' ? ['--subject', 'task'] : [])], 10 * 60000);
+      const r = hb(['run', workflow, '--task', task, '--as', actor, ...(workflow === 'hornbook-adjudicate' ? ['--subject', 'task'] : [])], 10 * 60000);
       if (!r.ok) return { error: reason(r) };
       // A started run prints its JSON; a run with nothing to do prints one plain line.
       try { return { run: JSON.parse(r.stdout).run }; } catch { return { noWork: r.stdout.trim() }; }

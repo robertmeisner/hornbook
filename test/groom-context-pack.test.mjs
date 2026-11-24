@@ -9,12 +9,12 @@ import { TEST_TMP } from './temp-root.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const SCRIPT = path.join(repoRoot, 'components/workflows/.shared/context-pack.mjs');
-const GROOM = path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml');
+const GROOM = path.join(repoRoot, 'components/workflows/hornbook-groom/hornbook-groom.yaml');
 
 function nodeBlock(text, id) {
   const lines = text.split('\n');
   const start = lines.findIndex((l) => new RegExp(`^\\s*- id: ${id}\\b`).test(l));
-  assert.ok(start >= 0, `${id} is in harness-groom.yaml`);
+  assert.ok(start >= 0, `${id} is in hornbook-groom.yaml`);
   const indent = lines[start].match(/^\s*/)[0].length;
   let end = start + 1;
   for (; end < lines.length; end++) {
@@ -135,7 +135,7 @@ test('AC 4: the groom runs the pack before the cycle with no model call, and the
   const pack = nodeBlock(yaml, 'context-pack');
   assert.match(pack, /depends_on: \[split-state\]/);
   assert.match(pack, /bash: \|/);
-  assert.match(pack, /node \.archon\/workflows\/harness\/\.shared\/context-pack\.mjs "\$ARTIFACTS_DIR"/);
+  assert.match(pack, /node \.archon\/workflows\/hornbook\/\.shared\/context-pack\.mjs "\$ARTIFACTS_DIR"/);
   assert.doesNotMatch(pack, /prompt:/, 'the pack runs without a model call');
   assert.match(nodeBlock(yaml, 'refine-cycle'), /depends_on: \[context-pack\]/);
   const draft = nodeBlock(yaml, 'draft');

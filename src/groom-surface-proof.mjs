@@ -16,7 +16,7 @@ export function captureGroomSurfaceProof(outDir, run) {
   if (caller?.runId !== run || caller.path !== 'final-gate' || process.env.WORKFLOW_ID !== run) throw new Error('groom surface proof: wrong node or run');
   const provenanceBytes = fs.readFileSync(path.join(outDir, 'provenance.json'));
   const provenance = JSON.parse(provenanceBytes);
-  if (provenance.run !== run || provenance.workflow !== 'harness-groom' ||
+  if (provenance.run !== run || provenance.workflow !== 'hornbook-groom' ||
       !/^[0-9a-f]{40}$/.test(provenance.baseline ?? '')) throw new Error('groom surface proof: provenance mismatch');
   const project = process.cwd();
   const head = git(project, 'rev-parse', 'HEAD'), tree = git(project, 'rev-parse', 'HEAD^{tree}');
@@ -39,7 +39,7 @@ export function captureGroomSurfaceProof(outDir, run) {
   if (JSON.stringify(ledger) !== JSON.stringify(baselineLedger)) throw new Error('groom surface proof: baseline ledger mismatch');
   const drift = surfaceDrift(project, ledger);
   if (drift.length) throw new Error('groom surface proof: harness surfaces drifted: ' + drift.map((p) => p.rel).join(', '));
-  const proof = { schema: 1, run, workflow: 'harness-groom', release: active.release, baseline: provenance.baseline,
+  const proof = { schema: 1, run, workflow: 'hornbook-groom', release: active.release, baseline: provenance.baseline,
     head: head.stdout.trim(), tree: tree.stdout.trim(), ledgerSha256: sha256(JSON.stringify(ledger)),
     provenanceSha256: sha256(provenanceBytes) };
   const file = path.join(outDir, 'groom-surface-proof.json');

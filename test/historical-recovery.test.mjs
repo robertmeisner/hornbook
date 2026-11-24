@@ -32,16 +32,16 @@ test('current CLI records a historical failed task with committed and uncommitte
   importHost(process.cwd(), builder, { HB_HOME: home });
   const tools = { archon: { version: '0.14.0', bin: { [platform]: path.basename(process.execPath) } } };
   const oldPrefix = `${revision}:.harness/releases/hornbook-0.12.127`;
-  const workflow = git(process.cwd(), 'show', `${oldPrefix}/archon/harness/harness-task/harness-task.yaml`) + '\n';
+  const workflow = git(process.cwd(), 'show', `${oldPrefix}/archon/hornbook/hornbook-task/hornbook-task.yaml`) + '\n';
   const originalRelease = JSON.parse(git(process.cwd(), 'show', `${oldPrefix}/release.json`));
   const install = (id) => {
     const dir = path.join(project, '.harness/releases', id);
     fs.mkdirSync(dir, { recursive: true });
-    const gates = { 'harness-task': ['provenance', 'verify', 'final-gate'] };
-    const facts = writeWorkflows(dir, gates, { 'harness-task': workflow });
+    const gates = { 'hornbook-task': ['provenance', 'verify', 'final-gate'] };
+    const facts = writeWorkflows(dir, gates, { 'hornbook-task': workflow });
     const lockFingerprint = writeLock(dir, tools);
     const content = releaseContent(dir);
-    fs.writeFileSync(path.join(dir, 'release.json'), JSON.stringify({ id, content, lockFingerprint, builder, skills: {}, ...facts, archon: { models: { 'harness-task': originalRelease.archon.models['harness-task'] } }, tools }));
+    fs.writeFileSync(path.join(dir, 'release.json'), JSON.stringify({ id, content, lockFingerprint, builder, skills: {}, ...facts, archon: { models: { 'hornbook-task': originalRelease.archon.models['hornbook-task'] } }, tools }));
     installWorkflows(project, dir);
     const active = { release: id, content, lockFingerprint, builder };
     fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify(active));
@@ -49,7 +49,7 @@ test('current CLI records a historical failed task with committed and uncommitte
     return active;
   };
   const old = install('old-real');
-  git(project, 'add', '-f', '.harness/active.json', '.harness/ledger.json', '.archon/workflows/harness');
+  git(project, 'add', '-f', '.harness/active.json', '.harness/ledger.json', '.archon/workflows/hornbook');
   git(project, 'commit', '-qm', 'old release');
   git(project, 'push', '-q', 'origin', 'main');
   makeReady(project, 'DH-1');
@@ -57,7 +57,7 @@ test('current CLI records a historical failed task with committed and uncommitte
   const shown = task(project, ['show', 'DH-1', '--json']);
   const claim = task(project, ['status', 'DH-1', '--json']).claim;
   git(project, 'fetch', '-q', 'origin');
-  const branch = 'hb/harness-task-759';
+  const branch = 'hb/hornbook-task-759';
   const wt = path.join(root, 'historic-real-wt');
   git(project, 'worktree', 'add', '-q', '-b', branch, wt, 'origin/hb/task/DH-1');
   const baseline = git(wt, 'rev-parse', 'HEAD');
@@ -65,7 +65,7 @@ test('current CLI records a historical failed task with committed and uncommitte
   const message = `Backlog task DH-1 (version ${shown.version.slice(0, 12)}): Task 1\nHost launch branch: ${branch}`;
   const pointer = `${message.split('\n')[0]}\nRun message: sha256 ${createHash('sha256').update(message).digest('hex')} at /tmp/hb-run-message-fixture/message.md`;
   const proof = { task: 'DH-1', branch, actor: 'codex:w1', baseline, release: old.release, claimBaseline: claim.baseline, version: shown.version, messageHash: createHash('sha256').update(message).digest('hex') };
-  fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), JSON.stringify({ run: id, workflow: 'harness-task', deliveryLaunch: proof }) + '\n');
+  fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), JSON.stringify({ run: id, workflow: 'hornbook-task', deliveryLaunch: proof }) + '\n');
   const art = path.join(root, 'real-archon/artifacts/runs', id);
   fs.mkdirSync(art, { recursive: true });
   fs.writeFileSync(path.join(art, 'message.md'), message);
@@ -73,14 +73,14 @@ test('current CLI records a historical failed task with committed and uncommitte
   fs.writeFileSync(path.join(art, 'suggestions/implement.json'), JSON.stringify([{ kind: 'harness', change: 'Improve fixture guidance', evidence: 'fixture' }]));
   fs.mkdirSync(path.join(project, 'docs'), { recursive: true });
   fs.writeFileSync(path.join(project, 'docs/costs.md'), '<!-- hb:costs:begin -->\nold\n<!-- hb:costs:end -->\n');
-  fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ run: id, workflow: 'harness-task', task: pointer, branch, baseline, release: old.release, lockFingerprint: old.lockFingerprint, builder, claimBaseline: claim.baseline, criteriaSnapshot: { id: 'DH-1', version: shown.version.slice(0, 12) } }));
-  const detail = { id, workflow_name: 'harness-task', status: 'failed', user_message: pointer, working_path: wt, checkout_baseline: { commit: baseline }, transcript_path: path.join(root, 'real-archon/logs', `${id}.jsonl`), nodes: [{ nodeId: 'implement', state: 'failed' }], started_at: '2026-11-01T00:00:00Z', completed_at: '2026-11-01T00:01:00Z' };
+  fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ run: id, workflow: 'hornbook-task', task: pointer, branch, baseline, release: old.release, lockFingerprint: old.lockFingerprint, builder, claimBaseline: claim.baseline, criteriaSnapshot: { id: 'DH-1', version: shown.version.slice(0, 12) } }));
+  const detail = { id, workflow_name: 'hornbook-task', status: 'failed', user_message: pointer, working_path: wt, checkout_baseline: { commit: baseline }, transcript_path: path.join(root, 'real-archon/logs', `${id}.jsonl`), nodes: [{ nodeId: 'implement', state: 'failed' }], started_at: '2026-11-01T00:00:00Z', completed_at: '2026-11-01T00:01:00Z' };
   const shim = path.join(root, 'real-archon-shim.cjs');
   fs.writeFileSync(shim, `if (process.execPath === ${JSON.stringify(binary)}) { const d=${JSON.stringify(detail)}; process.stdout.write(JSON.stringify(process.argv.includes('runs') ? {runs:[d],total:1} : d)); process.exit(0); }`);
   const env = { ...process.env, HB_HOME: home, ARCHON_HOME: path.join(root, 'isolated-archon-home'), NODE_OPTIONS: `--require=${JSON.stringify(shim)}` };
   const hb = (extra = [], extraEnv = {}) => spawnSync(process.execPath, [path.resolve('bin/hb.mjs'), 'run', '--check', id, '--as', 'codex:w1', '--project', project, '--json', ...extra], { encoding: 'utf8', env: { ...env, ...extraEnv }, windowsHide: true });
   const current = install('current-real');
-  git(project, 'add', '-f', '.harness/active.json', '.harness/ledger.json', '.archon/workflows/harness');
+  git(project, 'add', '-f', '.harness/active.json', '.harness/ledger.json', '.archon/workflows/hornbook');
   git(project, 'commit', '-qm', 'new release');
   const before = fs.readFileSync(path.join(project, '.harness/runs.jsonl'), 'utf8');
   const provenanceFile = path.join(art, 'provenance.json');
@@ -100,12 +100,12 @@ test('current CLI records a historical failed task with committed and uncommitte
       if (args.includes('--events')) throw Object.assign(new Error('binding invalidated'), { recoveryBinding: true });
       return detail;
     } };
-    assert.throws(() => verifyRun(project, id, 'harness-task', { recovery }), /binding invalidated/);
+    assert.throws(() => verifyRun(project, id, 'hornbook-task', { recovery }), /binding invalidated/);
     let boundaries = 0;
     const partial = { read: () => detail, verify() {
       if (++boundaries === 2) throw Object.assign(new Error('binding invalidated; inspect completed writes'), { recoveryBinding: true });
     } };
-    assert.throws(() => verifyRun(project, id, 'harness-task', { recovery: partial }), /inspect completed writes/);
+    assert.throws(() => verifyRun(project, id, 'hornbook-task', { recovery: partial }), /inspect completed writes/);
     assert.equal(JSON.parse(fs.readFileSync(path.join(art, 'run-record.json'))).run, id);
     assert.equal(fs.readFileSync(path.join(project, '.harness/runs.jsonl'), 'utf8'), before);
     fs.rmSync(path.join(art, 'run-record.json'));

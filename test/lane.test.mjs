@@ -31,7 +31,7 @@ test('two tasks at VERIFY are prepared, checked once and landed: origin holds th
   assert.equal(laneCheck(p.project).reused, true);
   assert.equal(checksRun(p), 1);
   assert.match(message(() => laneLand(p.project, { actor: 'claude:other' })), /claude:other is not the coordinator \(claude:coord\) or PO \(human:robert\) of DH-1/);
-  // A harness-integrate finish and a landing lane hold the same lock, so they never move the branch at the same time.
+  // A hornbook-integrate finish and a landing lane hold the same lock, so they never move the branch at the same time.
   assert.match(message(() => withLock(targetLock(p.project, 'main'), () => laneLand(p.project, { actor: COORD }))), /lock-held/);
   untouched(p, before);
 
@@ -60,7 +60,7 @@ test('two tasks at VERIFY are prepared, checked once and landed: origin holds th
 // proof of its own on the lane head it runs the release's full checks, once, and an afterFix or quick command of the release never runs.
 test('a lane head with no proof of its own runs the full tier, never the afterFix tier a build owes the suite after (DH-969)', () => {
   const p = fixture();
-  const shared = path.join(p.project, '.harness/releases/test/archon/harness/.shared');
+  const shared = path.join(p.project, '.harness/releases/test/archon/hornbook/.shared');
   const full = JSON.parse(fs.readFileSync(path.join(shared, 'checks.json'), 'utf8'));
   const marker = path.join(p.root, 'smaller-tier.count');
   const smaller = `"${process.execPath.replaceAll('\\', '/')}" -e "require('fs').appendFileSync('${marker.replaceAll('\\', '/')}', 'x')"`;
@@ -121,7 +121,7 @@ test('a conflict in a code file is never merged word by word: the task is left o
   assert.match(text, /^[0-9a-f]+ Integrate DH-1 \(/m);
   assert.match(text, /^\+.*one very long line/m);
   assert.match(text, /^\+.*do not touch/m);
-  assert.ok(text.includes('merge --no-edit origin/main') && text.includes('push origin HEAD:hb/task/DH-2') && text.includes('hb run harness-recheck --task DH-2 --subject code'), text);
+  assert.ok(text.includes('merge --no-edit origin/main') && text.includes('push origin HEAD:hb/task/DH-2') && text.includes('hb run hornbook-recheck --task DH-2 --subject code'), text);
   // The lane holds DH-1 alone and nothing is left half merged.
   const status = laneStatus(p.project);
   assert.deepEqual([status.steps.map((s) => s.task), git(status.worktree, 'status', '--porcelain')], [['DH-1'], '']);
@@ -618,7 +618,7 @@ test('hb lane through the CLI: prep, check and land of one task run from the rel
 test('DH-869 lane setup evidence controls checks, reuse and landing', () => {
   const p = fixture(), before = originMain(p);
   const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
-  const shared = path.join(p.project, '.harness/releases/test/archon/harness/.shared');
+  const shared = path.join(p.project, '.harness/releases/test/archon/hornbook/.shared');
   const marker = path.join(p.root, 'setup-count');
   const setup = [process.execPath, '-e', `require('fs').appendFileSync(${JSON.stringify(marker)},'s');console.log("setup output")`];
   fs.writeFileSync(path.join(shared, 'check-setup.json'), JSON.stringify(setup));
@@ -646,7 +646,7 @@ test('DH-869 lane setup failure and timeout retain output and prevent checks and
   for (const [tag, code, timedOut] of [['failed', 'console.error("setup failed");process.exit(7)', false], ['timeout', 'setInterval(()=>{},1000)', true]]) {
     const p = fixture(), before = originMain(p);
     lanePrep(p.project, ['DH-1', 'DH-2']);
-    const shared = path.join(p.project, '.harness/releases/test/archon/harness/.shared');
+    const shared = path.join(p.project, '.harness/releases/test/archon/hornbook/.shared');
     fs.writeFileSync(path.join(shared, 'check-limit.json'), JSON.stringify({ seconds: timedOut ? 0.2 : 120 }));
     fs.writeFileSync(path.join(shared, 'check-setup.json'), JSON.stringify([process.execPath, '-e', code]));
     const result = laneCheck(p.project);

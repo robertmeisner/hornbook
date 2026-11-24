@@ -40,7 +40,7 @@ const registered = () => git(project, 'worktree', 'list', '--porcelain').split('
 // of the machine leaves it: the real baseline check is started and killed once its check runs in the checkout. The
 // check waits for a file, so nothing here depends on how long a step takes.
 async function leftByGate(run) {
-  const shared = path.join(project, '.archon/workflows/harness/.shared');
+  const shared = path.join(project, '.archon/workflows/hornbook/.shared');
   const art = path.join(TEST_TMP, 'artifacts/runs', run);
   const [started, release] = ['started', 'release'].map((name) => path.join(TEST_TMP, `${name}-${run}`));
   const wait = `const fs = require('fs'); fs.writeFileSync(${JSON.stringify(started)}, ''); const end = Date.now() + 60000;
@@ -90,8 +90,8 @@ test('hb clean removes the baseline checkouts of ended runs and keeps every one 
   const outside = [os.tmpdir(), fs.realpathSync(os.tmpdir())].some((tmp) => TEST_TMP.startsWith(tmp + path.sep)) ? [] : [olderCheckout('hb-groom-baseline-away03', path.join(TEST_TMP, 'elsewhere'))];
   const labels = new Map(Object.entries({ ended, going, unlisted, dirty, old, task, gone }).map(([label, dir]) => [dir, label]));
   setRuns([
-    { id: id(1), workflow_name: 'harness-groom', status: 'completed' }, { id: id(6), workflow_name: 'harness-groom', status: 'cancelled' },
-    { id: id(3), workflow_name: 'harness-groom', status: 'running' }, { id: id(4), workflow_name: 'harness-task', status: 'failed' },
+    { id: id(1), workflow_name: 'hornbook-groom', status: 'completed' }, { id: id(6), workflow_name: 'hornbook-groom', status: 'cancelled' },
+    { id: id(3), workflow_name: 'hornbook-groom', status: 'running' }, { id: id(4), workflow_name: 'hornbook-task', status: 'failed' },
   ]);
 
   const plan = cleanPlan(project);
@@ -102,7 +102,7 @@ test('hb clean removes the baseline checkouts of ended runs and keeps every one 
   assert.deepEqual(baselines(plan.keep, labels), {
     going: `run ${id(3)} is running`,
     unlisted: `run ${id(9)} made it, and Archon does not list that run for this project`,
-    old: `it records no run, and harness-groom run ${id(3)} is running`,
+    old: `it records no run, and hornbook-groom run ${id(3)} is running`,
     dirty: 'has uncommitted changes',
   });
   assert.ok(![...plan.remove, ...plan.keep].some((i) => [foreign, ...outside].includes(i.path)), 'a checkout hb did not make in the temporary folder is not listed');
@@ -120,21 +120,21 @@ test('hb clean removes the baseline checkouts of ended runs and keeps every one 
   assert.ok(fs.existsSync(path.join(dirty, 'check-output.txt')));
 
   // Once no groom runs, the checkout that names no run goes too; one whose run Archon does not list never does.
-  setRuns([{ id: id(3), workflow_name: 'harness-groom', status: 'failed' }, { id: id(6), workflow_name: 'harness-groom', status: 'cancelled' }]);
+  setRuns([{ id: id(3), workflow_name: 'hornbook-groom', status: 'failed' }, { id: id(6), workflow_name: 'hornbook-groom', status: 'cancelled' }]);
   assert.deepEqual(cleanRemove(project).removed.map((i) => labels.get(i.path)).sort(), ['going', 'old']);
   assert.deepEqual(registered().slice(1).sort(), [unlisted, dirty, foreign, ...outside].sort());
 });
 
 test('a baseline checkout that a run started to use after the listing is not removed', async () => {
   const dir = await leftByGate(id(5));
-  setRuns([{ id: id(5), workflow_name: 'harness-groom', status: 'completed' }]);
-  const result = cleanRemove(project, { beforeRemove: () => setRuns([{ id: id(5), workflow_name: 'harness-groom', status: 'running' }]) });
+  setRuns([{ id: id(5), workflow_name: 'hornbook-groom', status: 'completed' }]);
+  const result = cleanRemove(project, { beforeRemove: () => setRuns([{ id: id(5), workflow_name: 'hornbook-groom', status: 'running' }]) });
   assert.deepEqual(result.failed.map((i) => `${i.kind}: ${i.reason}`), [`baseline-checkout: run ${id(5)} is running`]);
   assert.ok(fs.existsSync(dir));
 });
 
 test('the leftovers of ended runs are counted, and hb deliver shows them before it admits a new run', async () => {
-  git(project, 'branch', 'hb/harness-groom-17001', 'main');
+  git(project, 'branch', 'hb/hornbook-groom-17001', 'main');
   git(project, 'branch', 'hb/task/DH-1', 'main');
   const left = leftovers(project);
   assert.deepEqual(left, { worktrees: registered().length - 1, baselineCheckouts: 3, runBranches: 1 });

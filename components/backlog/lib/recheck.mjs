@@ -115,12 +115,12 @@ function mergesOf(repo, base, head) {
 }
 
 // Why a code recheck is not proof that a reviewer read the whole batch-baseline-to-head change (DH-985), or null when it
-// is. Proof is a harness-recheck confirmation (a hand-recorded recheck is not), by someone other than an implementer,
+// is. Proof is a hornbook-recheck confirmation (a hand-recorded recheck is not), by someone other than an implementer,
 // whose recorded range is the current batch baseline to its own head with the merges git lists now, at or below the target.
 function proofProblem(r, { implementers, baseline, head, repo }) {
   const node = `archon:${r.run}:`;
   if (r.actor?.kind !== 'workflow-node' || typeof r.run !== 'string' || !r.run || !r.actor.id?.startsWith(node) || r.actor.id.length === node.length
-    || ![r.proposalDigest, r.confirmedBy].every((v) => typeof v === 'string' && v)) return 'it is not a harness-recheck confirmation';
+    || ![r.proposalDigest, r.confirmedBy].every((v) => typeof v === 'string' && v)) return 'it is not a hornbook-recheck confirmation';
   if (implementers.has(r.actor.id)) return 'an implementer wrote it';
   const range = r.reviewedRange;
   if (!range || range.base !== baseline || range.head !== r.head) return 'it records no reviewedRange from the batch baseline to its own head';
@@ -168,7 +168,7 @@ export function target(model, task, subject, { head, expectVersion, repo, covere
   const condition = derived.condition ?? (paused ? 'PAUSED' : null);
   if (subject === 'task') {
     if (expectVersion !== undefined && task.version !== expectVersion) {
-      throw new Error(`${task.id} changed since the run captured it: task version ${expectVersion.slice(0, 12)} is now ${task.version.slice(0, 12)}; run harness-recheck again and confirm the new proposal`);
+      throw new Error(`${task.id} changed since the run captured it: task version ${expectVersion.slice(0, 12)} is now ${task.version.slice(0, 12)}; run hornbook-recheck again and confirm the new proposal`);
     }
     const findings = selection(valid, 'task');
     const coverage = taskCoverage(valid, task.version, derived.recheckExempt);

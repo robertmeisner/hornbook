@@ -33,10 +33,10 @@ function groomProject() {
   const p = setup(0);
   writeJson(path.join(p.project, '.harness/releases/rel/release.json'), { id: 'rel', agents: [], skills: {}, components: {}, tools: {} });
   writeJson(path.join(p.project, '.harness/active.json'), { release: 'rel' });
-  writeFile(path.join(p.project, '.archon/workflows/harness/harness-groom/harness-groom.yaml'), 'name: harness-groom\nnodes:\n  - id: gather\n    command: echo hi\n');
+  writeFile(path.join(p.project, '.archon/workflows/hornbook/hornbook-groom/hornbook-groom.yaml'), 'name: hornbook-groom\nnodes:\n  - id: gather\n    command: echo hi\n');
   return p;
 }
-const groom = (project, id) => preflightRun(project, 'harness-groom', '', { task: id, actor: 'claude:coord' });
+const groom = (project, id) => preflightRun(project, 'hornbook-groom', '', { task: id, actor: 'claude:coord' });
 
 test('groom preflight requires PO, with or without an owner, and permits an unnamed owner', () => {
   const { project, root } = groomProject();
@@ -49,7 +49,7 @@ test('groom preflight requires PO, with or without an owner, and permits an unna
       assert.doesNotThrow(() => groom(project, id), 'owner ' + (owner || 'unnamed') + ' does not block grooming');
     } else {
       assert.throws(() => groom(project, id), (e) => e.refusal === 'roles-missing' && e.message.includes('has no product owner yet'));
-      const report = preflightReport(project, 'harness-groom', { task: id, actor: 'claude:coord', env: { ...process.env, HB_HOME: path.join(root, 'home') } });
+      const report = preflightReport(project, 'hornbook-groom', { task: id, actor: 'claude:coord', env: { ...process.env, HB_HOME: path.join(root, 'home') } });
       assert.equal(report.ok, false);
       const advice = report.lines.filter((l) => l.startsWith('unmet:')).join('\n');
       assert.ok(advice.includes('hb task save ' + id + ' --as <the product owner>'), advice);

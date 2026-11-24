@@ -380,7 +380,7 @@ test('a branch recheck finding prevents finished release without Git', () => {
     const second = commitOnTaskBranch(project, 'DH-1');
     gate('head', 2);
     gate('save-review', 2, { verdict: 'approve', findings: [], coverage: ['A', 'B'].map((finding) => ({ receipt: 'run:r1:review-r1', finding, result: 'resolved' })) });
-    const { batch } = buildBatch({ workflow: 'harness-task', run: 'r1', provenance: { task: 'DH-1' }, nodes: {} },
+    const { batch } = buildBatch({ workflow: 'hornbook-task', run: 'r1', provenance: { task: 'DH-1' }, nodes: {} },
       { actor: 'claude:coord', artifacts, status: { batchBaseline: base }, head: second, tree: git(project, 'rev-parse', 'HEAD^{tree}') });
     batch.receipts = batch.receipts.filter((receipt) => receipt.type !== 'run');
     const file = writeJsonFile(t, 'batch.json', batch);
@@ -492,11 +492,11 @@ test('buildBatch carries review coverage into its receipt', () => {
     fs.mkdirSync(path.join(dir, 'reviews'));
     const coverage = [{ receipt: 'receipts/DH-1/source.json', finding: 'F1', result: 'resolved' }];
     fs.writeFileSync(path.join(dir, 'reviews/01.json'), JSON.stringify({ n: 1, head: 'h', tree: 't', verdict: 'approve', findings: [], coverage }));
-    const { batch } = buildBatch({ workflow: 'harness-task', run: 'run1', provenance: { task: 'DH-1' }, nodes: {} },
+    const { batch } = buildBatch({ workflow: 'hornbook-task', run: 'run1', provenance: { task: 'DH-1' }, nodes: {} },
       { actor: 'claude:coord', artifacts: dir, status: { batchBaseline: 'base' }, head: 'h', tree: 't' });
     assert.deepEqual(batch.receipts[1].coverage, coverage);
     fs.writeFileSync(path.join(dir, 'reviews/01.json'), JSON.stringify({ n: 1, head: 'h', tree: 't', verdict: 'approve', findings: [], coverage: [] }));
-    const empty = buildBatch({ workflow: 'harness-task', run: 'run1', provenance: { task: 'DH-1' }, nodes: {} },
+    const empty = buildBatch({ workflow: 'hornbook-task', run: 'run1', provenance: { task: 'DH-1' }, nodes: {} },
       { actor: 'claude:coord', artifacts: dir, status: { batchBaseline: 'base' }, head: 'h', tree: 't' });
     assert.deepEqual(empty.batch.receipts[1].coverage, []);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -611,7 +611,7 @@ test('a declined finding a later round calls resolved at the same head records w
   gate('save-review', 1, { verdict: 'changes', findings: [{ id: 'B', severity: 'blocker', text: 'b' }], coverage: [] });
   gate('head', 2);
   gate('save-review', 2, { verdict: 'approve', findings: [], coverage: [{ receipt: 'run:r1:review-r1', finding: 'B', result: 'resolved' }] });
-  const { batch } = buildBatch({ workflow: 'harness-task', run: 'r1', provenance: { task: 'DH-1' }, nodes: {} },
+  const { batch } = buildBatch({ workflow: 'hornbook-task', run: 'r1', provenance: { task: 'DH-1' }, nodes: {} },
     { actor: 'claude:coord', artifacts, status: { batchBaseline: base }, head: first, tree: git(project, 'rev-parse', 'HEAD^{tree}') });
   batch.receipts = batch.receipts.filter((receipt) => receipt.type !== 'run');
   task(project, ['record-batch', '--file', writeJsonFile(t, 'batch.json', batch)], { as: 'claude:coord' });

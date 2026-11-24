@@ -5,7 +5,7 @@ import test from 'node:test';
 import { guideText } from './guide-text.mjs';
 
 // DH-996: backlog thinning is part of every agent's work. The rule is shipped text (policy, the hb-coordinator and hb-delivery
-// skills, one paragraph of the harness-groom draft prompt), so these checks read the source files with fs, no build, and
+// skills, one paragraph of the hornbook-groom draft prompt), so these checks read the source files with fs, no build, and
 // check the sentences the task names; a reworded line fails here and not in someone's project.
 const root = path.resolve(import.meta.dirname, '..');
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8').replace(/\r\n/g, '\n');
@@ -13,7 +13,7 @@ const POLICY = 'components/policy/policy.md';
 const COORDINATOR = 'components/delivery/skills/hb-coordinator/SKILL.md';
 const BACKLOG = 'components/delivery/skills/hb-delivery/backlog.md';
 const PLAYBOOK = 'components/delivery/skills/hb-delivery/coordinator-playbook.md';
-const GROOM = 'components/workflows/harness-groom/harness-groom.yaml';
+const GROOM = 'components/workflows/hornbook-groom/hornbook-groom.yaml';
 
 const present = (text, strings, what) => assert.deepEqual(strings.filter((s) => !text.includes(s)), [], `${what} must contain these`);
 // The text from a heading to the next heading of the same level.
@@ -33,7 +33,7 @@ const bullet = (text, start) => {
 const draftNode = () => {
   const text = read(GROOM);
   const at = text.indexOf('        - id: draft\n');
-  assert.ok(at >= 0, 'the draft node is in harness-groom.yaml');
+  assert.ok(at >= 0, 'the draft node is in hornbook-groom.yaml');
   const rest = text.slice(at + 1);
   const end = rest.search(/\n        - id: /);
   return end === -1 ? rest : rest.slice(0, end);
@@ -137,5 +137,5 @@ test('the guide, the readme reference and the workflows page say the same at eac
   present(coordinator, ['thinned after each batch'], 'the hb-coordinator paragraph');
   assert.doesNotMatch(coordinator, /`hb /, 'the hb-coordinator paragraph names no command');
   const draftRow = read('docs/workflows.md').split('\n').find((l) => l.startsWith('| `draft` |'));
-  present(draftRow, ['`Backlog overlap:`', 'It only proposes; the coordinator or PO writes the backlog.'], 'the draft row of the harness-groom table');
+  present(draftRow, ['`Backlog overlap:`', 'It only proposes; the coordinator or PO writes the backlog.'], 'the draft row of the hornbook-groom table');
 });

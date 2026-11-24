@@ -31,9 +31,9 @@ const build = async (dir) => (await buildRelease(dir, { outDir: path.join(dir, '
 
 // The files the golden copies hold: rendered workflows, identity.json with the lock fingerprint masked, release.json archon.
 const outputs = (rel) => ({
-  'fixture-flow.yaml': read(path.join(rel, 'archon/harness/fixture-flow/fixture-flow.yaml')),
-  'fixture-bash.yaml': read(path.join(rel, 'archon/harness/fixture-bash/fixture-bash.yaml')),
-  'identity.json': `${JSON.stringify({ ...readJson(path.join(rel, 'archon/harness/.shared/identity.json')), lockFingerprint: '<masked>' }, null, 2)}\n`,
+  'fixture-flow.yaml': read(path.join(rel, 'archon/hornbook/fixture-flow/fixture-flow.yaml')),
+  'fixture-bash.yaml': read(path.join(rel, 'archon/hornbook/fixture-bash/fixture-bash.yaml')),
+  'identity.json': `${JSON.stringify({ ...readJson(path.join(rel, 'archon/hornbook/.shared/identity.json')), lockFingerprint: '<masked>' }, null, 2)}\n`,
   'archon.json': `${JSON.stringify(readJson(path.join(rel, 'release.json')).archon, null, 2)}\n`,
 });
 
@@ -53,7 +53,7 @@ test('without workflow-models.yaml the build equals the golden copies', async ()
 // --- mapping file ---
 
 const MIXED = 'default: claude/opus high\nreview: codex/gpt-6.1-sol medium\nbuild: "codex/gpt-6.1-sol"\n';
-const flow = (rel) => read(path.join(rel, 'archon/harness/fixture-flow/fixture-flow.yaml'));
+const flow = (rel) => read(path.join(rel, 'archon/hornbook/fixture-flow/fixture-flow.yaml'));
 // Each node's lines in a rendered workflow, by id.
 const nodesOf = (text) => Object.fromEntries(text.split(/\n(?=  - id: |  # )/).filter((b) => b.startsWith('  - id: ')).map((b) => [b.match(/^  - id: ([\w-]+)/)[1], b]));
 const picks = (block) => ({ provider: block.match(/^    provider: (.*)$/m)?.[1], model: block.match(/^    model: (.*)$/m)?.[1], effort: block.match(/^    effort: (.*)$/m)?.[1] });
@@ -88,7 +88,7 @@ test('default, exact, wildcard and workflow-qualified keys resolve by precedence
   for (const id of ['start', 'save-r1', 'save-r2', 'review-cycle-check-r1', 'review-cycle-check-r2', 'review-cycle', 'final-gate']) {
     assert.doesNotMatch(nodes[id], /^\s+(provider|model|effort):/m, id);
   }
-  assert.doesNotMatch(read(path.join(rel, 'archon/harness/fixture-bash/fixture-bash.yaml')), /^\s+(provider|model|effort):/m);
+  assert.doesNotMatch(read(path.join(rel, 'archon/hornbook/fixture-bash/fixture-bash.yaml')), /^\s+(provider|model|effort):/m);
 });
 
 test('two wildcards matching one node fail naming both; an exact key wins; a qualified wildcard beats an unqualified exact key', async () => {
@@ -176,8 +176,8 @@ test('release.json lists the mapping and providers; a changed value changes the 
   assert.deepEqual(first.archon.models['fixture-bash'], {});
   assert.deepEqual(Object.keys(first.archon.models['fixture-flow']).sort(), ['build', 'plan', 'review', 'review-security']);
   assert.deepEqual(first.archon.providers, ['claude', 'codex']);
-  const { modelSource, ...identity } = readJson(path.join(rel, 'archon/harness/.shared/identity.json'));
-  assert.deepEqual(identity, readJson(path.join(await build(project()), 'archon/harness/.shared/identity.json')));
+  const { modelSource, ...identity } = readJson(path.join(rel, 'archon/hornbook/.shared/identity.json'));
+  assert.deepEqual(identity, readJson(path.join(await build(project()), 'archon/hornbook/.shared/identity.json')));
   writeFile(path.join(dir, 'workflow-models.yaml'), MIXED.replace('medium', 'low'));
   await assert.rejects(build(dir), /already exists with different content/);
   const other = releaseOf((await buildRelease(dir, { outDir: path.join(dir, 'out2') })).dir);
@@ -194,12 +194,12 @@ test('the mix set maps half of the AI nodes to Codex', () => {
   const sol = (effort) => ({ provider: 'codex', model: 'gpt-6.1-sol', effort });
   const opus = { provider: 'claude', model: 'opus', effort: manifest.archon.effort };
   assert.deepEqual(models, {
-    'harness-adjudicate': { propose: sol('high') },
-    'harness-groom': { draft: opus, 'grill-structure': sol('medium'), 'grill-risk': sol('high'), synthesize: { ...opus, effort: 'medium' } },
-    'harness-integrate': {},
-    'harness-recheck': { review: sol('high') },
-    'harness-selftest': {},
-    'harness-task': { implement: opus, review: sol('high'), fix: opus },
+    'hornbook-adjudicate': { propose: sol('high') },
+    'hornbook-groom': { draft: opus, 'grill-structure': sol('medium'), 'grill-risk': sol('high'), synthesize: { ...opus, effort: 'medium' } },
+    'hornbook-integrate': {},
+    'hornbook-recheck': { review: sol('high') },
+    'hornbook-selftest': {},
+    'hornbook-task': { implement: opus, review: sol('high'), fix: opus },
   });
 });
 

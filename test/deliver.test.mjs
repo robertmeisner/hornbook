@@ -1,4 +1,4 @@
-// A passing harness-task run fast-forwards hb/task/<ID> on origin; every other case leaves it alone.
+// A passing hornbook-task run fast-forwards hb/task/<ID> on origin; every other case leaves it alone.
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -34,10 +34,10 @@ function project() {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.copyFileSync(path.join(p, f), dest);
   }
-  const gates = { 'harness-task': GATES };
-  const facts = writeWorkflows(relDir, gates, { 'harness-task': legacyWorkflow(GATES) });
+  const gates = { 'hornbook-task': GATES };
+  const facts = writeWorkflows(relDir, gates, { 'hornbook-task': legacyWorkflow(GATES) });
   installWorkflows(p, relDir);
-  git(p, 'add', '-f', '.archon/workflows/harness/harness-task/harness-task.yaml');
+  git(p, 'add', '-f', '.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml');
   const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
   const lockFingerprint = writeLock(relDir, tools);
   const content = releaseContent(relDir);
@@ -63,7 +63,7 @@ function project() {
   let proof;
   const hb = (...args) => {
     const r = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', ...args, '--project', p], { encoding: 'utf8', env, windowsHide: true });
-    if (args[0] === 'harness-task' && proof) fs.appendFileSync(path.join(p, '.harness/runs.jsonl'), JSON.stringify(proof) + '\n');
+    if (args[0] === 'hornbook-task' && proof) fs.appendFileSync(path.join(p, '.harness/runs.jsonl'), JSON.stringify(proof) + '\n');
     let out = null;
     try { out = JSON.parse(r.stdout.slice(0, r.stdout.lastIndexOf('}') + 1)); } catch { /* not a summary */ }
     return { ...r, out };
@@ -84,16 +84,16 @@ function project() {
     }
     const head = git(wt, 'rev-parse', 'HEAD');
     const tree = git(wt, 'rev-parse', 'HEAD^{tree}');
-    const branch = `hb/harness-task-${n}`;
+    const branch = `hb/hornbook-task-${n}`;
     git(p, 'branch', branch, head);
-    proof = { run, workflow: 'harness-task', deliveryLaunch: { task: message, branch } };
+    proof = { run, workflow: 'hornbook-task', deliveryLaunch: { task: message, branch } };
     fs.appendFileSync(path.join(p, '.harness/runs.jsonl'), JSON.stringify(proof) + '\n');
     const art = path.join(root, 'arch/artifacts/runs', run);
     fs.mkdirSync(path.join(art, 'reviews'), { recursive: true });
     fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ branch, task: `Backlog task ${provenance} (version x): Task`, release: 'test', lockFingerprint, builder, baseline: git(p, 'rev-parse', from) }));
     fs.writeFileSync(path.join(art, 'reviews/1.json'), JSON.stringify({ n: 1, head, tree, verdict: 'approve', findings: [] }));
     const states = { ...Object.fromEntries(GATES.map((g) => [g, 'completed'])), 'review-r1': 'completed', ...nodes };
-    fs.writeFileSync(fixture, JSON.stringify({ workflow_name: 'harness-task', status, user_message: `Backlog task ${message} (version x): Task`, working_path: wt, checkout_baseline: { commit: git(p, 'rev-parse', from) },
+    fs.writeFileSync(fixture, JSON.stringify({ workflow_name: 'hornbook-task', status, user_message: `Backlog task ${message} (version x): Task`, working_path: wt, checkout_baseline: { commit: git(p, 'rev-parse', from) },
       transcript_path: `${root.replaceAll('\\', '/')}/arch/logs/${run}.jsonl`, events: [{ workflow_run_id: run, event_type: 'node_started', step_name: 'review-r1', data: { attempt: { id: 'attempt-1' } } }, { workflow_run_id: run, event_type: 'node_completed', step_name: 'review-r1', data: { attempt: { id: 'attempt-1' }, node_output: JSON.stringify({ verdict: 'approve' }) } }], runs: [], total: 0, ...(metadata && { metadata }),
       nodes: Object.entries(states).map(([nodeId, state]) => ({ nodeId, state, ...(nodeId === 'review-r1' ? { outputPreview: '{"verdict":"approve"}' } : {}), ...((execution[nodeId] || nodeId === 'review-r1') && { execution: { ...execution[nodeId], ...(nodeId === 'review-r1' && { attempt: { id: 'attempt-1' }, binding: { ...execution[nodeId]?.binding, sessionOrigin: 'fresh' } }) } }) })) }));
     return { run, head, tree, art };
@@ -114,7 +114,7 @@ function project() {
 
 const short = (s) => s.slice(0, 12);
 
-describe('hb run delivers a passing harness-task run to its task branch', () => {
+describe('hb run delivers a passing hornbook-task run to its task branch', () => {
   test('a passing run is pushed; a contained head is unchanged; a diverged branch is refused', () => {
     const { p, hb, runCase, origin, receipts } = project();
     const base = origin();
@@ -128,7 +128,7 @@ describe('hb run delivers a passing harness-task run to its task branch', () => 
     const review = JSON.parse(fs.readFileSync(reviewFile, 'utf8'));
     review.coverage = dropped.map((entry) => ({ ...entry, result: 'resolved' }));
     fs.writeFileSync(reviewFile, JSON.stringify(review));
-    const launch1 = hb('harness-task', '--task', 'DH-1', '--as', 'codex:w1');
+    const launch1 = hb('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1');
     assert.equal(launch1.status, 0, launch1.stderr);
     assert.equal(launch1.out.run, one.run);
     const r1 = hb('--check', one.run, '--as', 'codex:w1');
@@ -145,7 +145,7 @@ describe('hb run delivers a passing harness-task run to its task branch', () => 
     // #4: origin already at the run head.
     const two = runCase({ commit: false });
     assert.equal(two.head, one.head);
-    const launch2 = hb('harness-task', '--task', 'DH-1', '--as', 'codex:w1');
+    const launch2 = hb('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1');
     assert.equal(launch2.status, 0, launch2.stderr);
     assert.equal(launch2.out.run, two.run);
     const r2 = hb('--check', two.run, '--as', 'codex:w1');
@@ -165,13 +165,13 @@ describe('hb run delivers a passing harness-task run to its task branch', () => 
     assert.equal(origin(), past);
     // #3: a run cut before that commit has diverged from origin.
     const three = runCase({ from: one.head });
-    const launch3 = hb('harness-task', '--task', 'DH-1', '--as', 'codex:w1');
+    const launch3 = hb('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1');
     assert.equal(launch3.status, 0, launch3.stderr);
     assert.equal(launch3.out.run, three.run);
     const r3 = hb('--check', three.run, '--as', 'codex:w1');
     assert.equal(r3.status, 1);
     assert.equal(r3.out.verdict, 'passed');
-    const reason = `run branch hb/harness-task-3: origin hb/task/DH-1 is at ${short(past)}, which is not an ancestor of run head ${short(three.head)}; not pushed; fix the cause and retry with hb run --check ${three.run} --as <actor>`;
+    const reason = `run branch hb/hornbook-task-3: origin hb/task/DH-1 is at ${short(past)}, which is not an ancestor of run head ${short(three.head)}; not pushed; fix the cause and retry with hb run --check ${three.run} --as <actor>`;
     assert.match(r3.stderr, new RegExp(`task branch not delivered: ${reason}`));
     assert.equal(origin(), past);
     assert.deepEqual(receipts(three.run).find((r) => r.type === 'run').delivery, { branch: 'hb/task/DH-1', from: past, to: null, outcome: 'refused', reason });
@@ -189,7 +189,7 @@ describe('hb run keeps per-step token accounting (DH-23)', () => {
       execution: { provenance: script, verify: spend(1000, 400, 50, 0.25), 'review-r1': spend(2000, 1500, 80, 0.5), 'final-gate': script },
       metadata: { total_tokens_in: 3000, total_cache_read_tokens: 1900, total_tokens_out: 130, total_cost_usd: 0.75 },
     });
-    const launch = hb('harness-task', '--task', 'DH-1', '--as', 'codex:w1');
+    const launch = hb('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1');
     assert.equal(launch.status, 0, launch.stderr);
     assert.equal(launch.out.run, one.run);
     const r1 = hb('--check', one.run, '--as', 'codex:w1');
@@ -227,7 +227,7 @@ describe('hb run keeps per-step token accounting (DH-23)', () => {
     // A receipt recorded before DH-23, without tokens, is left exactly as it is. The run is at the reviewed head, so DH-1 stays in VERIFY.
     const two = runCase({ commit: false });
     const provenance = JSON.parse(fs.readFileSync(path.join(two.art, 'provenance.json'), 'utf8'));
-    const { batch } = buildBatch({ run: two.run, workflow: 'harness-task', verdict: 'passed', provenance, nodes: {} },
+    const { batch } = buildBatch({ run: two.run, workflow: 'hornbook-task', verdict: 'passed', provenance, nodes: {} },
       { actor: 'claude:coord', artifacts: two.art, status: task(p, ['status', 'DH-1', '--json']), head: two.head, tree: two.tree });
     delete batch.receipts[0].tokens;
     fs.writeFileSync(path.join(two.art, 'old-batch.json'), JSON.stringify(batch));
@@ -394,7 +394,7 @@ describe('hb deliver adopts the pump\'s groom and waits for a launch binding (DH
       const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-adopt-'));
       fs.mkdirSync(path.join(project, '.git'));
       let listings = 0;
-      const pumpGroom = { id: 'groom-pump', workflow_name: 'harness-groom', status: 'running', started_at: '2026-01-01T00:00:00.000Z', user_message: 'DH-1\nRun input: none' };
+      const pumpGroom = { id: 'groom-pump', workflow_name: 'hornbook-groom', status: 'running', started_at: '2026-01-01T00:00:00.000Z', user_message: 'DH-1\nRun input: none' };
       const deps = deliveryDeps({
         stage: 'REFINING', claim: null, gates: [{ into: 'READY', ok: false, reasons: ['no groom of the current version'] }],
         // The first read is the one before the pump starts its groom; every later read is the pump's running groom.
@@ -415,14 +415,14 @@ describe('hb deliver adopts the pump\'s groom and waits for a launch binding (DH
       stage: 'REFINING', claim: null, gates: [{ into: 'READY', ok: false, reasons: ['no groom of the current version'] }],
       resume: () => assert.fail('nothing is adopted'),
       launch: (workflow, at) => {
-        assert.equal(workflow, 'harness-groom');
+        assert.equal(workflow, 'hornbook-groom');
         at.gates = approvalGate;
         return { run: 'groom-new', status: 'completed', verdict: 'passed', recorded: { proposalApplied: true } };
       },
     });
     const result = await deliver(project, 'DH-1', AT, deps);
     assert.equal(result.outcome, 'approval-required', JSON.stringify(result));
-    assert.deepEqual([deps.calls, deps.resumed], [['harness-groom'], []]);
+    assert.deepEqual([deps.calls, deps.resumed], [['hornbook-groom'], []]);
   });
 
   // A launch proof already in runs.jsonl without its run id, and the run record the continuation reads once it binds.
@@ -432,9 +432,9 @@ describe('hb deliver adopts the pump\'s groom and waits for a launch binding (DH
     const artifacts = path.join(project, 'artifacts');
     fs.mkdirSync(state, { recursive: true });
     fs.mkdirSync(artifacts, { recursive: true });
-    const proof = { task: 'DH-1', branch: 'hb/harness-task-1', taskBranch: 'b'.repeat(40), version: 'v', actor: AT, baseline: 'b'.repeat(40), release: 'r' };
+    const proof = { task: 'DH-1', branch: 'hb/hornbook-task-1', taskBranch: 'b'.repeat(40), version: 'v', actor: AT, baseline: 'b'.repeat(40), release: 'r' };
     const file = path.join(state, 'runs.jsonl');
-    fs.writeFileSync(file, `${JSON.stringify({ workflow: 'harness-task', deliveryLaunch: proof })}\n`);
+    fs.writeFileSync(file, `${JSON.stringify({ workflow: 'hornbook-task', deliveryLaunch: proof })}\n`);
     fs.writeFileSync(path.join(artifacts, 'run-record.json'), JSON.stringify({ run: 'source-1', status: 'completed', verdict: 'passed', provenance: { criteriaSnapshot: { id: 'DH-1' } } }));
     return { file, artifacts, proof };
   };
@@ -451,7 +451,7 @@ describe('hb deliver adopts the pump\'s groom and waits for a launch binding (DH
         continuation: undefined,
         bindingMs: 5000, bindingPollMs: 5000,
         // The binding Archon writes seconds later, on the first poll.
-        pause: async (ms) => { pauses.push(ms); fs.appendFileSync(file, `${JSON.stringify({ run: 'source-1', workflow: 'harness-task', deliveryLaunch: proof, artifacts })}\n`); },
+        pause: async (ms) => { pauses.push(ms); fs.appendFileSync(file, `${JSON.stringify({ run: 'source-1', workflow: 'hornbook-task', deliveryLaunch: proof, artifacts })}\n`); },
       },
     });
     const result = await deliver(project, 'DH-1', AT, deps);

@@ -39,20 +39,20 @@ test('a checked run retires its own worktree and branch; uncommitted work is kep
   fs.writeFileSync(path.join(project, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', tools: { archon: { version: 'test', bin: { [`${process.platform}-${process.arch}`]: EXE } } } }));
   const registered = () => git(project, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9));
   const worktree = (n) => {
-    git(project, 'worktree', 'add', '-q', '-b', `hb/harness-groom-${n}`, path.join(TEST_TMP, `run-${n}`), 'main');
+    git(project, 'worktree', 'add', '-q', '-b', `hb/hornbook-groom-${n}`, path.join(TEST_TMP, `run-${n}`), 'main');
     return registered().at(-1);
   };
   const [one, two, three] = [1, 2, 3].map(worktree);
   fs.writeFileSync(path.join(three, 'left.txt'), 'uncommitted\n');
-  fs.writeFileSync(RUNS, JSON.stringify({ runs: [[1, one], [2, two], [3, three]].map(([n, dir]) => ({ id: id(n), workflow_name: 'harness-groom', status: 'completed', working_path: dir })), total: 3, scopeFallback: false }));
+  fs.writeFileSync(RUNS, JSON.stringify({ runs: [[1, one], [2, two], [3, three]].map(([n, dir]) => ({ id: id(n), workflow_name: 'hornbook-groom', status: 'completed', working_path: dir })), total: 3, scopeFallback: false }));
   fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), [1, 2, 3].map((n) => JSON.stringify({ run: id(n), verdict: 'passed', at: '2026-11-11T10:00:00Z' })).join('\n') + '\n');
 
   assert.deepEqual(retireRun(project, id(1), one), [`retired worktree ${one}`]);
   assert.ok(!fs.existsSync(one));
-  assert.equal(git(project, 'branch', '--list', 'hb/harness-groom-1'), '');
+  assert.equal(git(project, 'branch', '--list', 'hb/hornbook-groom-1'), '');
   // Another run's worktree waits for its own check or hb clean.
   assert.ok(registered().includes(two));
-  assert.deepEqual(retireRun(project, id(3), three), [`kept worktree ${three}: has uncommitted changes`, `kept branch hb/harness-groom-3: checked out by worktree ${three}`]);
+  assert.deepEqual(retireRun(project, id(3), three), [`kept worktree ${three}: has uncommitted changes`, `kept branch hb/hornbook-groom-3: checked out by worktree ${three}`]);
   assert.ok(fs.existsSync(path.join(three, 'left.txt')));
   // A run that left nothing registered says nothing.
   assert.deepEqual(retireRun(project, id(9), path.join(TEST_TMP, 'nowhere')), []);

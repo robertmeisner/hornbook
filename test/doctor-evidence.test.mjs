@@ -95,8 +95,8 @@ const rtkRow = (report) => report.components.find((c) => c.id === 'rtk');
 const implementLine = 'implement (claude): shell 5, rewritten 3, piped 4 (rewritten part 2, of which partly 1; raw 1; alignment unknown 1), unmatched hook 1, skills hb-testing, other-skill.';
 const fixLine = 'fix-r1 (claude): shell 2, rewritten 1, piped 1 (rewritten part 0, of which partly 0; raw 1), unmatched hook 0, skills none.';
 
-// The base world: harness-task's latest passed run is run-r1, with a resumed fix step and a Codex review.
-const base = () => world({ runs: [run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1') } });
+// The base world: hornbook-task's latest passed run is run-r1, with a resumed fix step and a Codex review.
+const base = () => world({ runs: [run('run-r1', 'hornbook-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1') } });
 
 test('AC 5: the RTK row names the version the user hook runs, a bare rtk resolved on PATH, and warns when it is not pinned', () => {
   const seen = [];
@@ -120,61 +120,61 @@ test('AC 5: the RTK row names the version the user hook runs, a bare rtk resolve
 
 test('AC 6: the latest passed run gets one line per Claude step, with counts; a Codex step is not measured and a skipped one is not run', () => {
   const report = check(base());
-  const steps = report.evidence.find((e) => e.workflow === 'harness-task').steps;
+  const steps = report.evidence.find((e) => e.workflow === 'hornbook-task').steps;
   const line = (node) => steps.find((s) => s.node === node).line;
   assert.equal(line('plan'), 'plan (claude): shell 1, rewritten 0, piped 0 (rewritten part 0, of which partly 0; raw 0), unmatched hook 0, skills none.');
   assert.equal(line('implement'), implementLine);
   assert.equal(line('fix-r1'), fixLine);
   assert.equal(line('review-r1'), 'review-r1 (codex): not measured: Codex steps run no Claude hook.');
   assert.equal(line('fix-r2'), 'fix-r2 (claude): not run (skipped).');
-  assert.equal(report.evidence.find((e) => e.workflow === 'harness-groom').problem, 'no passed run on this release');
+  assert.equal(report.evidence.find((e) => e.workflow === 'hornbook-groom').problem, 'no passed run on this release');
   const printed = text(report);
   assert.ok(printed.includes(implementLine) && printed.includes(fixLine));
-  assert.ok(printed.includes('harness-groom: no passed run on this release; no step lines'));
+  assert.ok(printed.includes('hornbook-groom: no passed run on this release; no step lines'));
 });
 
 test('AC 6: a step whose transcript is missing or whose source is missing has boundary unknown, and only a warning', () => {
-  const noSource = world({ runs: [run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1') }, sessions: { 'plan-s': plan, 'fix-s': fix, 'rev-s': review } });
+  const noSource = world({ runs: [run('run-r1', 'hornbook-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1') }, sessions: { 'plan-s': plan, 'fix-s': fix, 'rev-s': review } });
   const report = check(noSource);
-  const fixStep = report.evidence.find((e) => e.workflow === 'harness-task').steps.find((s) => s.node === 'fix-r1');
+  const fixStep = report.evidence.find((e) => e.workflow === 'hornbook-task').steps.find((s) => s.node === 'fix-r1');
   assert.equal(fixStep.line, 'fix-r1 (claude): boundary unknown: source transcript of implement is missing.');
   assert.equal(fixStep.boundary, 'unknown');
-  assert.ok(report.warnings.includes('harness-task fix-r1: source transcript of implement is missing'));
-  assert.equal(report.evidence.find((e) => e.workflow === 'harness-task').steps.find((s) => s.node === 'implement').line, 'implement (claude): boundary unknown: transcript missing.');
+  assert.ok(report.warnings.includes('hornbook-task fix-r1: source transcript of implement is missing'));
+  assert.equal(report.evidence.find((e) => e.workflow === 'hornbook-task').steps.find((s) => s.node === 'implement').line, 'implement (claude): boundary unknown: transcript missing.');
 });
 
 test('AC 7: RTK is exercised only when a counted step has a rewrite, and otherwise gives the first reason that holds', () => {
   assert.equal(rtkRow(check(base())).exercised, 'yes');
   assert.equal(rtkRow(check(world())).exercised, 'no (no run record)');
-  const noTranscript = world({ runs: [run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1') }, sessions: { 'plan-s': plan } });
+  const noTranscript = world({ runs: [run('run-r1', 'hornbook-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1') }, sessions: { 'plan-s': plan } });
   assert.equal(rtkRow(check(noTranscript)).exercised, 'no (no transcript)');
-  const unknown = world({ runs: [run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1', { fix: step('claude', ['fix-s'], 'resumed', 'implement') }) }, sessions: { 'fix-s': fix } });
+  const unknown = world({ runs: [run('run-r1', 'hornbook-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1', { fix: step('claude', ['fix-s'], 'resumed', 'implement') }) }, sessions: { 'fix-s': fix } });
   assert.equal(rtkRow(check(unknown)).exercised, 'no (boundary unknown)');
-  const none = world({ runs: [run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1', { plan: step('claude', ['plan-s']) }) }, sessions: { 'plan-s': plan } });
+  const none = world({ runs: [run('run-r1', 'hornbook-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1', { plan: step('claude', ['plan-s']) }) }, sessions: { 'plan-s': plan } });
   assert.equal(rtkRow(check(none)).exercised, 'no (no rewrite)');
   // A run with no Claude step counts no step, so it gives no rewrite rather than a reason of its own.
-  const codexOnly = world({ runs: [run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1', { 'review-r1': step('codex', ['rev-s']) }) }, sessions: { 'rev-s': review } });
+  const codexOnly = world({ runs: [run('run-r1', 'hornbook-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1', { 'review-r1': step('codex', ['rev-s']) }) }, sessions: { 'rev-s': review } });
   assert.equal(rtkRow(check(codexOnly)).exercised, 'no (no rewrite)');
 });
 
 test('R3: a completed Claude node with no session recorded is boundary unknown with no transcript, and a skipped one is not run', () => {
-  const noSession = world({ runs: [run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1', { plan: step('claude', ['plan-s']), implement: step('claude', [], 'fresh', null, 'completed'), 'fix-r2': step('claude', [], 'fresh', null, 'skipped') }) }, sessions: { 'plan-s': plan } });
+  const noSession = world({ runs: [run('run-r1', 'hornbook-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1', { plan: step('claude', ['plan-s']), implement: step('claude', [], 'fresh', null, 'completed'), 'fix-r2': step('claude', [], 'fresh', null, 'skipped') }) }, sessions: { 'plan-s': plan } });
   const report = check(noSession);
-  const steps = report.evidence.find((e) => e.workflow === 'harness-task').steps;
+  const steps = report.evidence.find((e) => e.workflow === 'hornbook-task').steps;
   assert.equal(steps.find((s) => s.node === 'implement').line, 'implement (claude): boundary unknown: no session recorded for a completed node.');
   assert.equal(steps.find((s) => s.node === 'fix-r2').line, 'fix-r2 (claude): not run (skipped).');
   assert.equal(rtkRow(report).exercised, 'no (no transcript)');
 });
 
 test('T1: a resumed step counts only its own records, a copied block in a mixed row is dropped, and copied hooks are not unmatched', () => {
-  const step = check(base()).evidence.find((e) => e.workflow === 'harness-task').steps.find((s) => s.node === 'fix-r1');
+  const step = check(base()).evidence.find((e) => e.workflow === 'hornbook-task').steps.find((s) => s.node === 'fix-r1');
   assert.equal(step.counts.shell, 2);
   assert.equal(step.counts.unmatchedHook, 0);
   assert.deepEqual(step.counts.skills, []);
 });
 
 test('T3, T4, T5, T6: repeated calls count once; unmatched hooks and Monitor hooks; partly, fully, raw and unequal pipelines', () => {
-  const impl = check(base()).evidence.find((e) => e.workflow === 'harness-task').steps.find((s) => s.node === 'implement').counts;
+  const impl = check(base()).evidence.find((e) => e.workflow === 'hornbook-task').steps.find((s) => s.node === 'implement').counts;
   assert.equal(impl.shell, 5, 'the repeated t2 counts once, and Monitor is not a shell call');
   assert.equal(impl.unmatchedHook, 1, 'the hook for zz has no call of this node');
   assert.equal(impl.partly, 1);
@@ -197,56 +197,56 @@ test('T3, T4, T5, T6: repeated calls count once; unmatched hooks and Monitor hoo
 test('T7: a superseded passed line is not chosen; the run whose last verdict is blocked gives way to an older passed run', () => {
   const w = world({
     runs: [
-      run('run-old', 'harness-task', '2026-11-05T10:00:00Z', 'rec-old'),
-      run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r1'),
-      run('run-r1', 'harness-task', '2026-11-06T11:00:00Z', 'rec-r1', 'blocked'),
+      run('run-old', 'hornbook-task', '2026-11-05T10:00:00Z', 'rec-old'),
+      run('run-r1', 'hornbook-task', '2026-11-06T10:00:00Z', 'rec-r1'),
+      run('run-r1', 'hornbook-task', '2026-11-06T11:00:00Z', 'rec-r1', 'blocked'),
     ],
     records: { 'rec-old': record('run-old'), 'rec-r1': record('run-r1') },
   });
-  const e = check(w).evidence.find((x) => x.workflow === 'harness-task');
+  const e = check(w).evidence.find((x) => x.workflow === 'hornbook-task');
   assert.equal(e.run, 'run-old');
 });
 
 test('T8: a passed-then-blocked recheck is not chosen even when its at is older; the passed run with the newest at wins', () => {
   const w = world({
     runs: [
-      run('run-q', 'harness-task', '2026-11-06T09:30:00Z', 'rec-q'),
-      run('run-p', 'harness-task', '2026-11-06T09:00:00Z', 'rec-p'),
-      run('run-r', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r'),
-      run('run-r', 'harness-task', '2026-11-06T08:00:00Z', 'rec-r', 'blocked'),
+      run('run-q', 'hornbook-task', '2026-11-06T09:30:00Z', 'rec-q'),
+      run('run-p', 'hornbook-task', '2026-11-06T09:00:00Z', 'rec-p'),
+      run('run-r', 'hornbook-task', '2026-11-06T10:00:00Z', 'rec-r'),
+      run('run-r', 'hornbook-task', '2026-11-06T08:00:00Z', 'rec-r', 'blocked'),
     ],
     records: { 'rec-q': record('run-q'), 'rec-p': record('run-p'), 'rec-r': record('run-r') },
   });
-  assert.equal(check(w).evidence.find((x) => x.workflow === 'harness-task').run, 'run-q');
+  assert.equal(check(w).evidence.find((x) => x.workflow === 'hornbook-task').run, 'run-q');
 });
 
 test('T9: a missing or disagreeing run record gives no step lines and no older run', () => {
-  const missing = world({ runs: [run('run-old', 'harness-task', '2026-11-05T10:00:00Z', 'rec-old'), run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-gone')], records: { 'rec-old': record('run-old') } });
-  assert.deepEqual(check(missing).evidence.find((x) => x.workflow === 'harness-task'), { workflow: 'harness-task', run: 'run-r1', problem: 'run record missing' });
+  const missing = world({ runs: [run('run-old', 'hornbook-task', '2026-11-05T10:00:00Z', 'rec-old'), run('run-r1', 'hornbook-task', '2026-11-06T10:00:00Z', 'rec-gone')], records: { 'rec-old': record('run-old') } });
+  assert.deepEqual(check(missing).evidence.find((x) => x.workflow === 'hornbook-task'), { workflow: 'hornbook-task', run: 'run-r1', problem: 'run record missing' });
   // No usable record is read, so RTK's reason is the missing record, not the absence of a Claude step.
   assert.equal(rtkRow(check(missing)).exercised, 'no (no run record)');
-  const disagree = world({ runs: [run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-other') } });
-  assert.equal(check(disagree).evidence.find((x) => x.workflow === 'harness-task').problem, 'run record disagrees');
-  const older = world({ runs: [run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': { run: 'run-r1', verdict: 'passed', workingPath: WT } } });
-  assert.equal(check(older).evidence.find((x) => x.workflow === 'harness-task').problem, 'no step records (verified before this change)');
+  const disagree = world({ runs: [run('run-r1', 'hornbook-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-other') } });
+  assert.equal(check(disagree).evidence.find((x) => x.workflow === 'hornbook-task').problem, 'run record disagrees');
+  const older = world({ runs: [run('run-r1', 'hornbook-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': { run: 'run-r1', verdict: 'passed', workingPath: WT } } });
+  assert.equal(check(older).evidence.find((x) => x.workflow === 'hornbook-task').problem, 'no step records (verified before this change)');
   assert.equal(rtkRow(check(disagree)).exercised, 'no (no run record)');
   assert.equal(rtkRow(check(older)).exercised, 'no (no run record)');
   // A selected run with no usable record gives no reads, even when another workflow's steps are read.
-  const mixed = world({ runs: [run('run-g', 'harness-groom', '2026-11-06T09:00:00Z', 'rec-g'), run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-gone')], records: { 'rec-g': record('run-g', { plan: step('claude', ['plan-s']) }) }, sessions: { 'plan-s': plan } });
+  const mixed = world({ runs: [run('run-g', 'hornbook-groom', '2026-11-06T09:00:00Z', 'rec-g'), run('run-r1', 'hornbook-task', '2026-11-06T10:00:00Z', 'rec-gone')], records: { 'rec-g': record('run-g', { plan: step('claude', ['plan-s']) }) }, sessions: { 'plan-s': plan } });
   assert.equal(rtkRow(check(mixed)).exercised, 'no (no run record)');
 });
 
 test('a passed run followed by a malformed recheck line is not trusted: every workflow reads the problem', () => {
-  const w = world({ runs: [run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r1'), '{"run":"run-r1","verdict":"blocked"'], records: { 'rec-r1': record('run-r1') } });
+  const w = world({ runs: [run('run-r1', 'hornbook-task', '2026-11-06T10:00:00Z', 'rec-r1'), '{"run":"run-r1","verdict":"blocked"'], records: { 'rec-r1': record('run-r1') } });
   const report = check(w);
   for (const e of report.evidence) assert.match(e.problem, /runs\.jsonl has 1 unreadable line/);
   assert.ok(!report.evidence.some((e) => e.steps));
 });
 
-test('AC 6: the harness-groom run gets its own step lines, from its draft node', () => {
+test('AC 6: the hornbook-groom run gets its own step lines, from its draft node', () => {
   const draft = [A('d1', [bash('d1', 'cmd-m | cmd-n')]), hook('hd', 'd1', 'cmd-m | rtk-n')];
-  const w = world({ runs: [run('run-g1', 'harness-groom', '2026-11-06T10:00:00Z', 'rec-g1')], records: { 'rec-g1': record('run-g1', { 'draft-r1': step('claude', ['draft-s']) }) }, sessions: { 'draft-s': draft } });
-  const e = check(w).evidence.find((x) => x.workflow === 'harness-groom');
+  const w = world({ runs: [run('run-g1', 'hornbook-groom', '2026-11-06T10:00:00Z', 'rec-g1')], records: { 'rec-g1': record('run-g1', { 'draft-r1': step('claude', ['draft-s']) }) }, sessions: { 'draft-s': draft } });
+  const e = check(w).evidence.find((x) => x.workflow === 'hornbook-groom');
   assert.equal(e.steps[0].line, 'draft-r1 (claude): shell 1, rewritten 1, piped 1 (rewritten part 1, of which partly 1; raw 0), unmatched hook 0, skills none.');
   assert.equal(rtkRow(check(w)).exercised, 'yes');
 });
@@ -254,21 +254,21 @@ test('AC 6: the harness-groom run gets its own step lines, from its draft node',
 test('AC 10: an unreadable own or source transcript is a warning and boundary unknown, and no session id reaches the output', () => {
   // The session id is a marker: a directory named for it stands in for an unreadable transcript file.
   const ids = { implement: step('claude', ['SID-MARK-9d2']), 'fix-r1': step('claude', ['fix-s'], 'resumed', 'implement') };
-  const w = world({ runs: [run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1', ids) }, sessions: { 'fix-s': fix } });
+  const w = world({ runs: [run('run-r1', 'hornbook-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1', ids) }, sessions: { 'fix-s': fix } });
   fs.mkdirSync(path.join(w.home, '.claude/projects', ENC(WT), 'SID-MARK-9d2.jsonl'));
   const report = check(w);
-  const steps = report.evidence.find((e) => e.workflow === 'harness-task').steps;
+  const steps = report.evidence.find((e) => e.workflow === 'hornbook-task').steps;
   assert.equal(steps.find((s) => s.node === 'implement').line, 'implement (claude): boundary unknown: transcript unreadable.');
   assert.equal(steps.find((s) => s.node === 'fix-r1').line, 'fix-r1 (claude): boundary unknown: source transcript of implement is unreadable.');
-  assert.ok(report.warnings.includes('harness-task implement: transcript is unreadable'));
-  assert.ok(report.warnings.includes('harness-task fix-r1: source transcript of implement is unreadable'));
+  assert.ok(report.warnings.includes('hornbook-task implement: transcript is unreadable'));
+  assert.ok(report.warnings.includes('hornbook-task fix-r1: source transcript of implement is unreadable'));
   assert.equal(rtkRow(report).exercised, 'no (no transcript)');
   assert.equal(text(report).includes('SID-MARK-9d2'), false);
   assert.equal(JSON.stringify(report).includes('SID-MARK-9d2'), false);
   // A malformed line in a readable transcript is counted in a warning, which names no session id either.
-  const skipped = world({ runs: [run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1', { implement: step('claude', ['SID-MARK-9d2']) }) }, sessions: { 'SID-MARK-9d2': [...implement, '{not json'] } });
+  const skipped = world({ runs: [run('run-r1', 'hornbook-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1', { implement: step('claude', ['SID-MARK-9d2']) }) }, sessions: { 'SID-MARK-9d2': [...implement, '{not json'] } });
   const skippedReport = check(skipped);
-  assert.ok(skippedReport.warnings.includes('harness-task implement: 1 unreadable line(s) skipped in the transcript'));
+  assert.ok(skippedReport.warnings.includes('hornbook-task implement: 1 unreadable line(s) skipped in the transcript'));
   assert.equal(text(skippedReport).includes('SID-MARK-9d2'), false);
   assert.equal(JSON.stringify(skippedReport).includes('SID-MARK-9d2'), false);
 });
@@ -298,9 +298,9 @@ test('RTK is optional: a hook that names a missing RTK gives an unknown version 
 
 test('R1: a Skill call outside the release is named as called, plain or namespaced; an unsafe Skill input is counted and never echoed', () => {
   const rows = [A('k1', [skill('k1', 'user-skill')]), A('k2', [skill('k2', 'ext:other.name')]), A('k3', [skill('k3', `bad ${MARKER}`)])];
-  const w = world({ runs: [run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1', { plan: step('claude', ['sk-s']) }) }, sessions: { 'sk-s': rows } });
+  const w = world({ runs: [run('run-r1', 'hornbook-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1', { plan: step('claude', ['sk-s']) }) }, sessions: { 'sk-s': rows } });
   const report = check(w);
-  const line = report.evidence.find((e) => e.workflow === 'harness-task').steps[0].line;
+  const line = report.evidence.find((e) => e.workflow === 'hornbook-task').steps[0].line;
   assert.equal(line, 'plan (claude): shell 0, rewritten 0, piped 0 (rewritten part 0, of which partly 0; raw 0), unmatched hook 0, skills ext:other.name, user-skill, other skill calls 1.');
   assert.equal(text(report).includes(MARKER), false);
   assert.equal(JSON.stringify(report).includes(MARKER), false);
@@ -316,9 +316,9 @@ test('R1: two namespaces of the same plain name are told apart; a name with more
 test('R2: a resumed step whose source transcript has an unreadable line is boundary unknown, never counted from copies', () => {
   // The source's copy of a1 and its hook sit on a line that does not parse, so the resumed session's copies cannot be removed.
   const resumed = [A('a1', [bash('t1', 'cmd-a | cmd-b')]), hook('h1', 't1', 'cmd-a | rtk-b'), A('f1', [bash('f1', 'cmd-x')])];
-  const w = world({ runs: [run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1', { implement: step('claude', ['src-s']), 'fix-r1': step('claude', ['res-s'], 'resumed', 'implement') }) }, sessions: { 'src-s': ['{"a1 copy'], 'res-s': resumed } });
+  const w = world({ runs: [run('run-r1', 'hornbook-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1', { implement: step('claude', ['src-s']), 'fix-r1': step('claude', ['res-s'], 'resumed', 'implement') }) }, sessions: { 'src-s': ['{"a1 copy'], 'res-s': resumed } });
   const report = check(w);
-  const fix = report.evidence.find((e) => e.workflow === 'harness-task').steps.find((s) => s.node === 'fix-r1');
+  const fix = report.evidence.find((e) => e.workflow === 'hornbook-task').steps.find((s) => s.node === 'fix-r1');
   assert.equal(fix.boundary, 'unknown');
   assert.equal(fix.line, 'fix-r1 (claude): boundary unknown: source transcript of implement has unreadable lines.');
   assert.equal(rtkRow(report).exercised, 'no (boundary unknown)');
@@ -331,7 +331,7 @@ test('AC 3: a resumed rerun counts only its own records, read against the source
   // The new run's implement session starts with copies of the source run's records, then its own.
   const resumed = (recovery) => {
     const w = world({
-      runs: [run('run-r2', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r2')],
+      runs: [run('run-r2', 'hornbook-task', '2026-11-06T10:00:00Z', 'rec-r2')],
       records: { 'rec-r2': { ...record('run-r2', { implement: step('claude', ['new-s']) }), recovery } },
       sessions: {},
     });
@@ -342,7 +342,7 @@ test('AC 3: a resumed rerun counts only its own records, read against the source
     return { w, sourceFolder };
   };
   const source = { run: 'run-r1', sessionId: 'src-s', sessionIds: ['src-s'], workingPath: SOURCE_WT };
-  const impl = (w) => check(w).evidence.find((e) => e.workflow === 'harness-task').steps.find((s) => s.node === 'implement');
+  const impl = (w) => check(w).evidence.find((e) => e.workflow === 'hornbook-task').steps.find((s) => s.node === 'implement');
   const resume = resumed({ action: 'resume', source });
   writeFile(path.join(resume.sourceFolder, 'src-s.jsonl'), lines(sourceRows));
   assert.equal(impl(resume.w).boundary, 'known');
@@ -365,7 +365,7 @@ test('AC 3: a resumed rerun counts only its own records, read against the source
 
 test('AC 10: no record text reaches the text or JSON output, and a malformed transcript line is a warning', () => {
   const report = check(base());
-  assert.ok(report.warnings.includes('harness-task plan: 1 unreadable line(s) skipped in the transcript'));
+  assert.ok(report.warnings.includes('hornbook-task plan: 1 unreadable line(s) skipped in the transcript'));
   assert.equal(text(report).includes(MARKER), false);
   assert.equal(JSON.stringify(report).includes(MARKER), false);
   assert.equal(JSON.stringify(report).includes('cmd-'), false);
@@ -384,7 +384,7 @@ test('AC 8: a verified run records its artifacts folder, and each Claude node it
   const dir = path.join(p, '.harness/releases', RELEASE);
   fs.mkdirSync(dir, { recursive: true });
   const content = treeHash(dir);
-  writeJson(path.join(dir, 'release.json'), { id: RELEASE, content, skills: {}, gates: { 'harness-task': ['provenance'] }, sessions: { 'harness-task': { implement: 'fresh', 'fix-r1': { resume: 'implement' } } }, tools: { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } } });
+  writeJson(path.join(dir, 'release.json'), { id: RELEASE, content, skills: {}, gates: { 'hornbook-task': ['provenance'] }, sessions: { 'hornbook-task': { implement: 'fresh', 'fix-r1': { resume: 'implement' } } }, tools: { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } } });
   writeJson(path.join(p, '.harness/active.json'), { release: RELEASE });
   writeJson(path.join(p, '.harness/ledger.json'), { release: RELEASE, files: {}, preexisting: {}, reused: {} });
   git('init', '-q', '-b', 'main', p);
@@ -405,7 +405,7 @@ test('AC 8: a verified run records its artifacts folder, and each Claude node it
   writeJson(path.join(artifacts, 'provenance.json'), { release: RELEASE });
   // The delivery launch line carries the rerun recovery decision, which the run record must keep.
   const recovery = { action: 'fresh', code: 'unsupported', reason: 'Archon test cannot continue a prior session', source: { run: 'prior-run', sessionId: 'prior-s' } };
-  writeFile(path.join(p, '.harness/runs.jsonl'), `${JSON.stringify({ run: runId, workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-1', taskBranch: 'hb/task/DH-1', recovery } })}\n`);
+  writeFile(path.join(p, '.harness/runs.jsonl'), `${JSON.stringify({ run: runId, workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-1', taskBranch: 'hb/task/DH-1', recovery } })}\n`);
   const nodes = [
     { nodeId: 'implement', state: 'completed', sessionIds: ['impl-s'], execution: { binding: { provider: 'claude', model: { requested: 'sonnet' }, sessionOrigin: 'fresh' } } },
     { nodeId: 'fix-r1', state: 'completed', sessionIds: ['fix-s'], execution: { binding: { provider: 'claude', sessionOrigin: 'resumed' } } },
@@ -415,7 +415,7 @@ test('AC 8: a verified run records its artifacts folder, and each Claude node it
   process.env.HB_HOME = home;
   process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
   let record0;
-  try { record0 = verifyRun(p, runId, 'harness-task'); } finally {
+  try { record0 = verifyRun(p, runId, 'hornbook-task'); } finally {
     for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
   }
   assert.equal(record0.artifacts, artifacts);

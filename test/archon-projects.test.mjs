@@ -81,7 +81,7 @@ function world() {
   writeJson(path.join(p, '.harness/active.json'), { release: 'test' });
   writeJson(path.join(p, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
   writeJson(path.join(p, '.harness/releases/test/release.json'), {
-    id: 'test', components: {}, plugins: [], skills: {}, gates: { 'harness-selftest': ['done'] }, tools: { archon: TOOL },
+    id: 'test', components: {}, plugins: [], skills: {}, gates: { 'hornbook-selftest': ['done'] }, tools: { archon: TOOL },
   });
   fs.mkdirSync(path.join(root, 'wt'), { recursive: true });
   return { root, p, wt: path.join(root, 'wt') };
@@ -98,7 +98,7 @@ function answer(files) {
 
 // Archon's record of the run, as `workflow get` returns it: a completed run from START to END, in the project it names.
 const detailOf = (w, change = {}) => ({
-  id: RUN, workflow_name: 'harness-selftest', status: 'completed', codebase_id: OWN, started_at: START, completed_at: END,
+  id: RUN, workflow_name: 'hornbook-selftest', status: 'completed', codebase_id: OWN, started_at: START, completed_at: END,
   working_path: w.wt, transcript_path: path.join(w.root, 'logs', `${RUN}.jsonl`), user_message: 'probe',
   nodes: [{ nodeId: 'done', state: 'completed' }], ...change,
 });
@@ -140,7 +140,7 @@ test('a project registered by another job during a run neither blocks it nor ent
     listed(OWN, 'mine', w.p, '09:00:00'),
     listed('other', 'other-job', other, '10:02:00'),
   ] } });
-  const r = await runWorkflow(w.p, 'harness-selftest', 'probe', { noWorktree: true, pollMs: 600000 });
+  const r = await runWorkflow(w.p, 'hornbook-selftest', 'probe', { noWorktree: true, pollMs: 600000 });
   assert.equal(r.run, RUN);
   assert.equal(r.verdict, 'passed');
   assert.deepEqual(r.problems, []);
@@ -156,12 +156,12 @@ test('a project registered by another job during a run neither blocks it nor ent
 test('an unreadable shared project listing no longer blocks a run, and a paused run stays paused', () => {
   const w = world();
   answer({ 'detail.json': detailOf(w), 'project.fail': '' });
-  const passed = verifyRun(w.p, RUN, 'harness-selftest');
+  const passed = verifyRun(w.p, RUN, 'hornbook-selftest');
   assert.equal(passed.verdict, 'passed');
   assert.deepEqual(passed.problems, []);
   const paused = world();
   answer({ 'detail.json': detailOf(paused, { status: 'paused', completed_at: null }), 'project.fail': '' });
-  const stays = verifyRun(paused.p, RUN, 'harness-selftest');
+  const stays = verifyRun(paused.p, RUN, 'hornbook-selftest');
   assert.equal(stays.verdict, 'paused');
   assert.deepEqual(stays.problems, []);
 });
@@ -170,10 +170,10 @@ test('an unreadable shared project listing no longer blocks a run, and a paused 
 test('a valid run passes and a gate that did not complete still blocks it', () => {
   const w = world();
   answer({ 'detail.json': detailOf(w), 'project.json': { projects: [] } });
-  assert.equal(verifyRun(w.p, RUN, 'harness-selftest').verdict, 'passed');
+  assert.equal(verifyRun(w.p, RUN, 'hornbook-selftest').verdict, 'passed');
   const failed = world();
   answer({ 'detail.json': detailOf(failed, { nodes: [{ nodeId: 'done', state: 'failed' }] }), 'project.json': { projects: [] } });
-  const blocked = verifyRun(failed.p, RUN, 'harness-selftest');
+  const blocked = verifyRun(failed.p, RUN, 'hornbook-selftest');
   assert.equal(blocked.verdict, 'blocked');
   assert.deepEqual(blocked.problems, ['gate done is failed']);
 });

@@ -18,7 +18,7 @@ test('PO interpretations are authorized, version bound and do not change READY',
   const artifacts = path.join(project, 'stop-artifacts');
   fs.mkdirSync(artifacts);
   fs.mkdirSync(path.join(project, '.harness'), { recursive: true });
-  fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), JSON.stringify({ run: 'r1', workflow: 'harness-task', artifacts }) + '\n');
+  fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), JSON.stringify({ run: 'r1', workflow: 'hornbook-task', artifacts }) + '\n');
   fs.writeFileSync(path.join(artifacts, 'run-record.json'), JSON.stringify({ run: 'r1', status: 'failed', completedAt: '2026-01-01T00:00:00Z', provenance: { criteriaSnapshot: { id: 'DH-1', version: before.version.slice(0, 12) } } }));
   fs.writeFileSync(path.join(artifacts, 'task-context.json'), JSON.stringify({ id: 'DH-1', version: before.version }));
   fs.writeFileSync(path.join(artifacts, 'implement-diagnostic.json'), JSON.stringify({ blocked: true, message: `coordinator-owned work stops retries; ${question}; ${second}` }));
@@ -65,7 +65,7 @@ test('PO interpretations are authorized, version bound and do not change READY',
 
 test('retry requires every exact decision for the latest stopped version', () => {
   const record = { run: 'r1', status: 'failed', artifacts: '/r1', completedAt: '2026-01-01T00:00:00Z', provenance: { criteriaSnapshot: { id: 'DH-1', version: version.slice(0, 12) } } };
-  const options = { task: 'DH-1', version, branch: 'hb/task/DH-1', lines: [{ run: 'r1', workflow: 'harness-task', at: '2026-01-01T00:00:00Z', artifacts: '/r1' }], readRecord: () => record, readDiagnostic: () => ({ blocked: true, message: `coordinator-owned work stops retries; ${question}; ${second}` }) };
+  const options = { task: 'DH-1', version, branch: 'hb/task/DH-1', lines: [{ run: 'r1', workflow: 'hornbook-task', at: '2026-01-01T00:00:00Z', artifacts: '/r1' }], readRecord: () => record, readDiagnostic: () => ({ blocked: true, message: `coordinator-owned work stops retries; ${question}; ${second}` }) };
   const decision = (q) => ({ run: 'r1', taskVersion: version, question: q, criterion: 1, answer: 'A', at: '2026-01-02T00:00:00Z' });
   assert.equal(resumeDecision({ ...options, decisions: [decision(question)] }).action, 'blocked');
   let selected;
@@ -83,7 +83,7 @@ test('run evidence keeps the interpretations pinned in its task context', () => 
   const { project } = fixtures.tasks(1);
   const pinned = [{ run: 'old', question, criterion: 1, answer: 'A' }];
   fs.writeFileSync(path.join(project, 'task-context.json'), JSON.stringify({ interpretations: pinned }));
-  const record = { workflow: 'harness-task', run: 'r2', provenance: { task: 'Backlog task DH-1 x' }, nodes: {} };
+  const record = { workflow: 'hornbook-task', run: 'r2', provenance: { task: 'Backlog task DH-1 x' }, nodes: {} };
   const { batch } = buildBatch(record, { actor: 'claude:coord', artifacts: project, status: {}, head: 'x', tree: 'y' });
   assert.deepEqual(batch.receipts[0].interpretations, pinned);
 });
@@ -92,7 +92,7 @@ test('a later stop adds its answers to earlier pinned interpretations without re
   const earlier = { file: 'old.json', run: 'old', taskVersion: version, question, criterion: 1, answer: 'A', at: '2026-01-01T00:00:00Z' };
   const answer = { file: 'new.json', run: 'r1', taskVersion: version, question: second, criterion: 1, answer: 'B', at: '2026-01-03T00:00:00Z' };
   const record = { run: 'r1', status: 'failed', artifacts: '/r1', completedAt: '2026-01-02T00:00:00Z', provenance: { criteriaSnapshot: { id: 'DH-1', version: version.slice(0, 12) } } };
-  const options = { task: 'DH-1', version, branch: 'hb/task/DH-1', decisions: [earlier, answer], lines: [{ run: 'r1', workflow: 'harness-task', at: '2026-01-02T00:00:00Z', artifacts: '/r1' }], readRecord: () => record, readDiagnostic: () => ({ blocked: true, coordinatorItems: [second] }), readPinnedContext: () => ({ id: 'DH-1', version, interpretations: [earlier] }) };
+  const options = { task: 'DH-1', version, branch: 'hb/task/DH-1', decisions: [earlier, answer], lines: [{ run: 'r1', workflow: 'hornbook-task', at: '2026-01-02T00:00:00Z', artifacts: '/r1' }], readRecord: () => record, readDiagnostic: () => ({ blocked: true, coordinatorItems: [second] }), readPinnedContext: () => ({ id: 'DH-1', version, interpretations: [earlier] }) };
   let pinned;
   assert.notEqual(resumeDecision({ ...options, onDecisions: (d) => { pinned = d; } }).action, 'blocked');
   assert.deepEqual(pinned, [earlier, answer]);

@@ -5,7 +5,7 @@ import { ledgerProblems, readActive, readRelease } from './project.mjs';
 import { lockFingerprint } from './resolve.mjs';
 import { toolPath } from './tools.mjs';
 import { copyFile, git, hashFile, sha256, storeDir, treeHash, walk } from './util.mjs';
-import { RELEASE_LOCK, showState } from './names.mjs';
+import { RELEASE_LOCK, showState, workflowLayout } from './names.mjs';
 
 const hostFiles = (root) => walk(root).filter((f) => /^(bin|src|components\/backlog\/lib)\/|^package\.json$/.test(f));
 const required = ['bin/hb.mjs', 'src/archon.mjs', 'src/util.mjs', 'components/backlog/lib/process-tree.mjs', 'package.json'];
@@ -151,7 +151,7 @@ export function releaseFacts(release, dir, parser = {}) {
   const refuse = (field, why) => { throw new Error(`release ${id} ${field} cannot be verified from its recorded release files (${why}); nothing was started and no receipt was written; restore ${artifact} from the recorded local release and retry`); };
   if (!release || typeof release !== 'object') refuse('metadata', 'release.json is unreadable');
   if (typeof parser.checkGateRules !== 'function') refuse('gates', 'the recorded builder cannot parse rendered workflows; retain its host snapshot with hb host import');
-  const root = path.join(dir, 'archon/harness');
+  const root = path.join(dir, workflowLayout(dir).release);
   const parseNodes = typeof parser.parseNodes === 'function' ? parser.parseNodes : null;
   const gates = {};
   const sessions = {};

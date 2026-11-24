@@ -5,7 +5,7 @@ import test from 'node:test';
 import { agentOwnRun, ancestorCommands, MAX_NAMED, REFUSAL } from './run-suite.mjs';
 
 const agent = { CLAUDECODE: '1', ARCHON_NODE_EXECUTION: '1' };
-const worktree = '/home/u/.archon/workspaces/o/r/worktrees/hb/harness-task-1';
+const worktree = '/home/u/.archon/workspaces/o/r/worktrees/hb/hornbook-task-1';
 const own = ['npm test', '/bin/bash -c npm test', 'claude'];
 
 test('an agent\'s own run inside a run worktree, with no gate above it, is refused', () => {
@@ -24,7 +24,7 @@ test('an agent\'s own run that names more than 12 files is refused like the whol
   assert.equal(MAX_NAMED, 12);
   assert.equal(agentOwnRun({ env: agent, cwd: worktree, ancestors: own, files: names(12) }), false);
   assert.equal(agentOwnRun({ env: agent, cwd: worktree, ancestors: own, files: names(13) }), true);
-  assert.equal(agentOwnRun({ env: agent, cwd: worktree, ancestors: ['node /w/.archon/workflows/harness/.shared/gate.mjs check-supervisor "npm test"'], files: names(13) }), false);
+  assert.equal(agentOwnRun({ env: agent, cwd: worktree, ancestors: ['node /w/.archon/workflows/hornbook/.shared/gate.mjs check-supervisor "npm test"'], files: names(13) }), false);
   assert.equal(agentOwnRun({ env: {}, cwd: '/home/u/project', ancestors: own, files: names(13) }), false);
 });
 
@@ -41,7 +41,7 @@ test('a wrapper a test starts inside the suite carries HB_TEST_IN_SUITE and runs
 });
 
 test('a gate, a host check, a missing marker, the override and unreadable ancestors all run', () => {
-  assert.equal(agentOwnRun({ env: agent, cwd: worktree, ancestors: ['npm test', 'sh -c npm test', 'node /w/.archon/workflows/harness/.shared/gate.mjs check-supervisor "npm test"'] }), false);
+  assert.equal(agentOwnRun({ env: agent, cwd: worktree, ancestors: ['npm test', 'sh -c npm test', 'node /w/.archon/workflows/hornbook/.shared/gate.mjs check-supervisor "npm test"'] }), false);
   assert.equal(agentOwnRun({ env: agent, cwd: worktree, ancestors: ['npm test', 'node /h/components/backlog/lib/heavy-check-run.mjs /l/slot-1.lock'] }), false);
   assert.equal(agentOwnRun({ env: { CLAUDECODE: '1' }, cwd: worktree, ancestors: own }), false);
   assert.equal(agentOwnRun({ env: { ARCHON_NODE_EXECUTION: '1' }, cwd: worktree, ancestors: own }), false);

@@ -13,14 +13,14 @@ import { countStep } from '../src/evidence.mjs';
 import { hashFile, readJson, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
-const GROOM = path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml');
+const GROOM = path.join(repoRoot, 'components/workflows/hornbook-groom/hornbook-groom.yaml');
 const RULE = 'when the budget is spent, stop exploring and finish this step with what you have';
 
 // The block of one node in a workflow source, from its id line to the next node at the same or a lower indent.
 function nodeBlock(text, id) {
   const lines = text.split('\n');
   const start = lines.findIndex((l) => new RegExp(`^\\s*- id: ${id}\\b`).test(l));
-  assert.ok(start >= 0, `${id} is in harness-groom.yaml`);
+  assert.ok(start >= 0, `${id} is in hornbook-groom.yaml`);
   const indent = lines[start].match(/^\s*/)[0].length;
   let end = start + 1;
   for (; end < lines.length; end++) {
@@ -46,7 +46,7 @@ test('AC 2: a groom run records each model step\'s tool calls beside the budget 
 
   // The release copy is the unrolled workflow: every round's node keeps its prompt, so the budget is read per node id.
   const yaml = [
-    'name: harness-groom', 'nodes:',
+    'name: hornbook-groom', 'nodes:',
     '  - id: provenance # hb:gate', '    bash: |', '      echo provenance',
     '  - id: draft-r1', '    context: fresh', '    prompt: |',
     '      Tool-call budget: 60. Stop rule: when the budget is spent, stop exploring and finish this step with what you have.',
@@ -64,17 +64,17 @@ test('AC 2: a groom run records each model step\'s tool calls beside the budget 
   try {
     const p = path.join(root, 'p');
     const relDir = path.join(p, '.harness/releases/test');
-    const yamlRel = 'archon/harness/harness-groom/harness-groom.yaml';
+    const yamlRel = 'archon/hornbook/hornbook-groom/hornbook-groom.yaml';
     writeFile(path.join(relDir, yamlRel), yaml);
     const release = {
-      id: 'test', gates: { 'harness-groom': ['provenance'] }, sessions: checkSessionRules('harness-groom', yaml), skills: {},
+      id: 'test', gates: { 'hornbook-groom': ['provenance'] }, sessions: checkSessionRules('hornbook-groom', yaml), skills: {},
       tools: { archon: { version: 'test', bin: { [`${process.platform}-${process.arch}`]: path.basename(process.execPath) } } },
     };
     writeJson(path.join(relDir, 'release.json'), { ...release, content: treeHash(relDir, walk(relDir).filter((f) => f !== 'release.json')) });
     writeJson(path.join(p, '.harness/active.json'), { release: 'test' });
-    writeFile(path.join(p, '.archon/workflows/harness/harness-groom/harness-groom.yaml'), yaml);
+    writeFile(path.join(p, '.archon/workflows/hornbook/hornbook-groom/hornbook-groom.yaml'), yaml);
     writeJson(path.join(p, '.harness/ledger.json'), {
-      release: 'test', preexisting: {}, reused: {}, files: { '.archon/workflows/harness/harness-groom/harness-groom.yaml': hashFile(path.join(relDir, yamlRel)) },
+      release: 'test', preexisting: {}, reused: {}, files: { '.archon/workflows/hornbook/hornbook-groom/hornbook-groom.yaml': hashFile(path.join(relDir, yamlRel)) },
     });
     const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd: p, encoding: 'utf8', windowsHide: true }).trim();
     git('init', '-q', '-b', 'main');
@@ -100,17 +100,17 @@ test('AC 2: a groom run records each model step\'s tool calls beside the budget 
       fs.writeFileSync(path.join(folder, `${runId}-grill.jsonl`), `${transcriptRow(grillCalls)}\n`);
       const artifacts = path.join(root, 'artifacts/runs', runId);
       fs.mkdirSync(artifacts, { recursive: true });
-      writeJson(path.join(artifacts, 'provenance.json'), { run: runId, workflow: 'harness-groom', task: 'DH-1', release: 'test', baseline });
+      writeJson(path.join(artifacts, 'provenance.json'), { run: runId, workflow: 'hornbook-groom', task: 'DH-1', release: 'test', baseline });
       fs.appendFileSync(path.join(p, '.harness/runs.jsonl'), `${JSON.stringify({ run: runId, claudeConfig: { dir: claudeDir, source: 'test' } })}\n`);
       const node = (nodeId, sessionId) => ({ nodeId, state: 'completed', sessionIds: sessionId ? [sessionId] : [], execution: { binding: { provider: 'claude', model: { requested: 'm' }, sessionOrigin: 'fresh' } } });
       writeJson(detailFile, {
-        status: 'completed', workflow_name: 'harness-groom', working_path: p, transcript_path: path.join(root, 'logs', `${runId}.jsonl`),
+        status: 'completed', workflow_name: 'hornbook-groom', working_path: p, transcript_path: path.join(root, 'logs', `${runId}.jsonl`),
         started_at: '2026-11-22T10:00:00.000Z', completed_at: '2026-11-22T10:05:00.000Z', checkout_baseline: { commit: baseline },
         // A bash node carries a binding too, with no provider, as Archon 0.14 records it; it is not a model step.
         nodes: [{ nodeId: 'provenance', state: 'completed', execution: { binding: { provider: null, model: null, sessionOrigin: 'fresh' } } },
           node('draft-r1', `${runId}-draft`), node('grill-risk-r1', `${runId}-grill`), node('grill-structure-r1', `${runId}-missing-grill`), node('synthesize-r1', `${runId}-missing`)],
       });
-      return verifyRun(p, runId, 'harness-groom');
+      return verifyRun(p, runId, 'hornbook-groom');
     };
 
     const over = stage('over-budget', 61, 8);

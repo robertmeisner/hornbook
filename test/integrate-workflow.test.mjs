@@ -1,4 +1,4 @@
-// harness-integrate's model-free workflow, its merge and candidate gates in a fixture repository, the integration.allow
+// hornbook-integrate's model-free workflow, its merge and candidate gates in a fixture repository, the integration.allow
 // rules and the host's lock. No Archon and no backlog are involved.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -11,16 +11,16 @@ import { checkGateRules } from '../src/build.mjs';
 import { permission, withLock } from '../src/integrate.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const YAML = fs.readFileSync(path.join(ROOT, 'components/workflows/harness-integrate/harness-integrate.yaml'), 'utf8');
+const YAML = fs.readFileSync(path.join(ROOT, 'components/workflows/hornbook-integrate/hornbook-integrate.yaml'), 'utf8');
 const GATE = path.join(ROOT, 'components/workflows/.shared/gate.mjs');
 const git = (cwd, ...a) => spawnSync('git', a, { cwd, encoding: 'utf8', windowsHide: true }).stdout.trim();
 const gate = (cwd, ...a) => spawnSync(process.execPath, [GATE, ...a], { cwd, encoding: 'utf8', windowsHide: true });
 
 test('the workflow has gate and script nodes only, no model, and only the provider token at the top', () => {
   assert.doesNotMatch(YAML, /^\s+(prompt|model|command|loop|output_format):/m);
-  assert.deepEqual(YAML.match(/^[a-z_]+:.*$/gm), ['name: harness-integrate', YAML.match(/^description: .*$/m)[0], 'provider: {{provider}}', 'nodes:']);
+  assert.deepEqual(YAML.match(/^[a-z_]+:.*$/gm), ['name: hornbook-integrate', YAML.match(/^description: .*$/m)[0], 'provider: {{provider}}', 'nodes:']);
   assert.deepEqual([...YAML.matchAll(/- id: ([\w-]+)( # hb:gate)?/g)].map((m) => [m[1], !!m[2]]), [['provenance', true], ['merge', false], ['candidate', true], ['final-gate', true]]);
-  assert.doesNotThrow(() => checkGateRules('harness-integrate.yaml', YAML));
+  assert.doesNotThrow(() => checkGateRules('hornbook-integrate.yaml', YAML));
   assert.match(YAML, /gate\.mjs integrate-merge "\$ARGUMENTS"/);
   assert.match(YAML, /gate\.mjs integrate-candidate "\$ARGUMENTS"/);
   assert.match(YAML, /gate\.mjs untouched "\$ARTIFACTS_DIR"/);

@@ -12,7 +12,7 @@ import { journals, recoverLaunch, REFUSALS } from './integrate.mjs';
 import { readActive } from './project.mjs';
 import { processStart } from './retrospect.mjs';
 import { git } from './util.mjs';
-import { stateRel } from './names.mjs';
+import { stateRel, currentWorkflow } from './names.mjs';
 
 // How long a launch that holds the project-wide lock until Archon names its run waits for the name (DH-938): five minutes,
 // about nine times the 34 s window seen in a real log. Not a setting; resumed runs and integration launches pass none.
@@ -253,7 +253,7 @@ export async function deliver(project, id, actor, {
       if (!value || typeof value !== 'object') throw new Error(`cannot read receipt ${row.receipt}; inspect the ledger before another launch`);
       return { ...value, receipt: row.receipt };
     };
-    const live = (workflow, message) => listing().filter((r) => [...ACTIVE, 'paused'].includes(r.status) && r.workflow_name === workflow && message(String(r.user_message ?? '')));
+    const live = (workflow, message) => listing().filter((r) => [...ACTIVE, 'paused'].includes(r.status) && currentWorkflow(r.workflow_name) === workflow && message(String(r.user_message ?? '')));
     // A resumed attempt reports a refusal instead of throwing, so delivery can name the exact recovery.
     const resumeRun = async (runId, what) => {
       try {
@@ -275,7 +275,7 @@ export async function deliver(project, id, actor, {
     const settleBindings = async () => {
       if (bindingsSettled) return;
       bindingsSettled = true;
-      const unbound = () => deliveryRuns(project, id).some((r) => (!r.workflow || r.workflow === 'harness-task') && !r.run);
+      const unbound = () => deliveryRuns(project, id).some((r) => (!r.workflow || currentWorkflow(r.workflow) === 'hornbook-task') && !r.run);
       let waited = 0;
       while (unbound() && waited < bindingMs) {
         const step = Math.max(1, Math.min(bindingPollMs, bindingMs - waited));
@@ -286,11 +286,11 @@ export async function deliver(project, id, actor, {
     const sourceAttempt = async (classify = false) => {
       await settleBindings();
       const all = listing();
-      const matching = all.filter((r) => r.workflow_name === 'harness-task'
+      const matching = all.filter((r) => currentWorkflow(r.workflow_name) === 'hornbook-task'
         && String(r.user_message ?? '').startsWith(`Backlog task ${id} `));
-      const others = new Set(all.filter((r) => r.workflow_name !== 'harness-task').map((r) => r.id));
+      const others = new Set(all.filter((r) => currentWorkflow(r.workflow_name) !== 'hornbook-task').map((r) => r.id));
       const h = history();
-      const proofs = deliveryRuns(project, id).filter((r) => !r.workflow || r.workflow === 'harness-task');
+      const proofs = deliveryRuns(project, id).filter((r) => !r.workflow || currentWorkflow(r.workflow) === 'hornbook-task');
       const pending = proofs.filter((r) => !r.run);
       if (pending.length) return { unknown: pending.map((r) => `unbound launch ${r.deliveryLaunch?.branch ?? '(unknown branch)'}`) };
       const proven = new Set(proofs.map((r) => r.run));
@@ -393,7 +393,7 @@ export async function deliver(project, id, actor, {
       const message = `${id} ${subject}`;
       let mine;
       try {
-        mine = listing().filter((r) => r.workflow_name === 'harness-adjudicate' && String(r.user_message ?? '').trim() === message)
+        mine = listing().filter((r) => currentWorkflow(r.workflow_name) === 'hornbook-adjudicate' && String(r.user_message ?? '').trim() === message)
           .sort((a, b) => (Date.parse(b.started_at) || 0) - (Date.parse(a.started_at) || 0));
       } catch (e) { return stop(`cannot read the weighing runs of ${id}: ${e.message}; nothing launched`, state); }
       const ended = mine.find((r) => r.status === 'completed');
@@ -427,9 +427,9 @@ export async function deliver(project, id, actor, {
           }
         }
         if (!res) {
-          const denied = admit('harness-adjudicate', state);
+          const denied = admit('hornbook-adjudicate', state);
           if (denied) return denied;
-          res = await launch(project, 'harness-adjudicate', '', { task: id, actor, subject, onNamed: building, namingMs: NAMING_MS });
+          res = await launch(project, 'hornbook-adjudicate', '', { task: id, actor, subject, onNamed: building, namingMs: NAMING_MS });
         }
       }
       state = read();
@@ -461,7 +461,7 @@ export async function deliver(project, id, actor, {
         || res.recorded?.refused || !['pushed', 'unchanged'].includes(res.recorded?.delivery?.outcome) || !state.status.open?.code?.length) return null;
       if (!taskRole(state.show, 'coordinator', actor)) {
         const coordinator = state.show.roles?.coordinator?.holder ?? state.show.meta.coordinator ?? '<coordinator>';
-        return stop(`findings need coordinator adjudication; the coordinator must weigh them`, state, { source: res, nextAction: `hb run harness-adjudicate --task ${id} --subject code --as ${coordinator}` });
+        return stop(`findings need coordinator adjudication; the coordinator must weigh them`, state, { source: res, nextAction: `hb run hornbook-adjudicate --task ${id} --subject code --as ${coordinator}` });
       }
       const next = auto(state) ? `hb deliver ${id} --as ${actor}` : weighNext();
       return stop(`findings need coordinator adjudication; the weighing starts at the start of the next call: ${next}${auto(state) ? ' (admission auto applies its capacity check)' : ''}`, state, { source: res, nextAction: next });
@@ -472,7 +472,7 @@ export async function deliver(project, id, actor, {
     const groomRuns = () => {
       const done = new Map();
       for (const row of journal(project)) { const settled = settledRunLine(row); if (settled) done.set(row.run, { verdict: settled.verdict, artifacts: row.artifacts ?? null }); }
-      return listing().filter((r) => r.workflow_name === 'harness-groom' && String(r.user_message ?? '').trim().split(/\s/, 1)[0] === id)
+      return listing().filter((r) => currentWorkflow(r.workflow_name) === 'hornbook-groom' && String(r.user_message ?? '').trim().split(/\s/, 1)[0] === id)
         .sort((a, b) => (Date.parse(b.started_at) || 0) - (Date.parse(a.started_at) || 0)).map((r) => ({ id: r.id, status: r.status, ...done.get(r.id) }));
     };
     // The recorded groom run that produced the current version: its draft receipt names that version.
@@ -534,10 +534,10 @@ export async function deliver(project, id, actor, {
       let adopted;
       try { adopted = await inFlight(groomRuns()); } catch (e) { return stop(`cannot read the groom runs of ${id}: ${e.message}; nothing launched`, state); }
       if (adopted) return adopted;
-      const denied = admit('harness-groom', state);
+      const denied = admit('hornbook-groom', state);
       if (denied) return denied;
       // The lock stays held through the launch until Archon names the run, so another delivery's count sees it.
-      return afterGroom(await launch(project, 'harness-groom', '', { task: id, actor, onNamed: building, namingMs: NAMING_MS }));
+      return afterGroom(await launch(project, 'hornbook-groom', '', { task: id, actor, onNamed: building, namingMs: NAMING_MS }));
     };
 
     let state = read();
@@ -567,7 +567,7 @@ export async function deliver(project, id, actor, {
     if (hasOpen(state)) {
       const subject = state.status.open.code?.length ? 'code' : 'task';
       // A stage after VERIFY, or an actor that is not the coordinator or a delegate it recorded, weighs nothing here.
-      if (!(unready || ['IMPLEMENTING', 'REVIEW', 'VERIFY'].includes(state.status.stage)) || !taskRole(state.show, 'coordinator', actor)) return stop(`findings need coordinator adjudication; run hb run harness-adjudicate --task ${id} --subject ${subject} --as ${actor}`, state);
+      if (!(unready || ['IMPLEMENTING', 'REVIEW', 'VERIFY'].includes(state.status.stage)) || !taskRole(state.show, 'coordinator', actor)) return stop(`findings need coordinator adjudication; run hb run hornbook-adjudicate --task ${id} --subject ${subject} --as ${actor}`, state);
       const weighing = await weigh(subject);
       if (weighing) return weighing;
       state = read();
@@ -627,7 +627,7 @@ export async function deliver(project, id, actor, {
       if (unfinished) return unfinished;
       const refused = attemptRefusal(attempt);
       if (refused) return refused;
-      const command = `hb run harness-task --task ${id} --as ${actor}`;
+      const command = `hb run hornbook-task --task ${id} --as ${actor}`;
       // The one way out of a build that cannot continue; the new run works on the commits already on the task branch.
       const startOver = (what, state) => stop(`${what}; delivery does not resume or repeat it. Start over with ${command}: ${ON_BRANCH}`, state, { nextAction: command });
       if (attempt?.stale) return startOver(`source run ${attempt.stale.map((s) => `${s.run}: ${s.why}`).join('; ')}`, state);
@@ -661,10 +661,10 @@ export async function deliver(project, id, actor, {
         building();
         source = await resumeRun(attempt.run, 'source run');
       } else {
-        const denied = admit('harness-task', state);
+        const denied = admit('hornbook-task', state);
         if (denied) return denied;
         // The lock stays held through the launch until Archon names the run, so another delivery's count sees it.
-        source = await launch(project, 'harness-task', '', { task: id, actor, onNamed: building, namingMs: NAMING_MS });
+        source = await launch(project, 'hornbook-task', '', { task: id, actor, onNamed: building, namingMs: NAMING_MS });
       }
       state = read();
       if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) && state.status.open?.code?.length) return stop(`findings need coordinator adjudication; the weighing starts at the start of the next call: ${weighNext()}`, state, { source, nextAction: weighNext() });
@@ -685,8 +685,8 @@ export async function deliver(project, id, actor, {
     // An accepted finding of a dropped lane candidate is owed repair evidence the VERIFY gate does not see; integrating
     // now would land the reviewed head without it, so name the repair run and launch nothing (DH-883).
     if (state.status.stage === 'VERIFY' && state.status.open?.owed?.length) {
-      const command = `hb run harness-task --task ${id} --as ${actor}`;
-      return stop(`accepted findings need independent repair evidence: ${state.status.open.owed.map((e) => `${e.receipt}#${e.finding}`).join(', ')}; repair them and get an independent review with ${command}; if the repair is not code, run hb run harness-adjudicate --task ${id} --subject code --as ${actor}`, state, { source, nextAction: command });
+      const command = `hb run hornbook-task --task ${id} --as ${actor}`;
+      return stop(`accepted findings need independent repair evidence: ${state.status.open.owed.map((e) => `${e.receipt}#${e.finding}`).join(', ')}; repair them and get an independent review with ${command}; if the repair is not code, run hb run hornbook-adjudicate --task ${id} --subject code --as ${actor}`, state, { source, nextAction: command });
     }
     if (state.status.stage === 'VERIFY' && state.status.fastLane && !state.status.fastLane.eligible) {
       const reason = state.status.fastLane.reason ?? 'diff attestation missing or stale';
@@ -728,11 +728,11 @@ export async function deliver(project, id, actor, {
         return stop(why, state, { source, integration });
       }
     } else {
-      const active = live('harness-integrate', (m) => m.split(' ')[0] === id);
+      const active = live('hornbook-integrate', (m) => m.split(' ')[0] === id);
       if (active.length) return stop(`integration run ${active.map((r) => r.id).join(', ')} is running without a readable journal; finish it with hb run --check <run-id> --as ${actor} before another launch`, state, { source });
-      const denied = admit('harness-integrate', state);
+      const denied = admit('hornbook-integrate', state);
       if (denied) return { ...denied, source };
-      integration = await launch(project, 'harness-integrate', '', { task: id, actor });
+      integration = await launch(project, 'hornbook-integrate', '', { task: id, actor });
       state = read();
       if (integration.verdict !== 'passed' || integration.recorded?.status !== 'ACCEPTANCE' || state.status.stage !== 'ACCEPTANCE') return stop('host integration did not reach acceptance', state, { source, integration });
     }

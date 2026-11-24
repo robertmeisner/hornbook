@@ -52,7 +52,7 @@ export const FINDINGS = [
     id: 'F-DS-1', service: 'deepseek', version: 'deepseek-flash',
     evidence: 'run ddb31044: a scratch groom completed with every AI node on deepseek-flash, about US$0.01',
     probes: ['deepseek-groom'],
-    expected: 'harness-groom completes and every AI binding is claude/deepseek-flash',
+    expected: 'hornbook-groom completes and every AI binding is claude/deepseek-flash',
   },
   {
     id: 'F-DS-2', service: 'deepseek', version: 'deepseek-flash',
@@ -135,8 +135,8 @@ export const PROBES = [
   },
   {
     id: 'deepseek-groom', service: 'deepseek', paid: true, findings: ['F-DS-1', 'F-DS-3'],
-    expected: 'harness-groom completes with every AI binding claude/deepseek-flash and costUsd null',
-    workflow: 'harness-groom', requests: 1, estimateUsd: 0.05, run: deepseekGroom,
+    expected: 'hornbook-groom completes with every AI binding claude/deepseek-flash and costUsd null',
+    workflow: 'hornbook-groom', requests: 1, estimateUsd: 0.05, run: deepseekGroom,
   },
   {
     id: 'deepseek-review', service: 'deepseek', paid: true, findings: ['F-DS-2', 'F-DS-3'],
@@ -476,8 +476,8 @@ export function createContext(project, options = {}) {
     return dir;
   };
   const aiSteps = deepseek.aiSteps ?? ((probe) => {
-    if (probe.workflow === 'harness-groom') {
-      try { return workflowSteps(project, 'harness-groom').length; } catch { return 1; }
+    if (probe.workflow === 'hornbook-groom') {
+      try { return workflowSteps(project, 'hornbook-groom').length; } catch { return 1; }
     }
     const file = probe.workflow ? fixturePath('scratch', probe.workflow, `${probe.workflow}.yaml`) : null;
     if (!file || !exists(file)) return 1;
@@ -491,10 +491,10 @@ export function createContext(project, options = {}) {
       hb(dir, ['task', 'new', 'Add one README sentence', '--as', 'probe:coordinator']);
       writeFixtureTask(dir);
       hb(dir, ['task', 'save', 'PR-1', '--as', 'probe:coordinator']);
-      const record = await runWorkflow(dir, 'harness-groom', '', { task: 'PR-1', actor: 'probe:coordinator', noWorktree: true });
+      const record = await runWorkflow(dir, 'hornbook-groom', '', { task: 'PR-1', actor: 'probe:coordinator', noWorktree: true });
       return { status: record.status, verdict: record.verdict, bindings: record.bindings, costUsd: record.tokens?.run?.costUsd ?? null, artifacts: record.artifacts };
     }
-    const target = path.join(dir, '.archon/workflows/harness', probe.workflow);
+    const target = path.join(dir, '.archon/workflows/hornbook', probe.workflow);
     fs.mkdirSync(target, { recursive: true });
     fs.copyFileSync(fixturePath('scratch', probe.workflow, `${probe.workflow}.yaml`), path.join(target, `${probe.workflow}.yaml`));
     const record = await runWorkflow(dir, probe.workflow, '', { noWorktree: true });

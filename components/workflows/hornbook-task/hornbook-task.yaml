@@ -1,4 +1,4 @@
-name: harness-task
+name: hornbook-task
 description: Implement the approved task, check, then review, fix and re-review in a bounded loop, final gate. Use for substantive repository changes; not for questions.
 provider: {{provider}}
 model: {{model}}
@@ -7,16 +7,16 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
-      node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-task "$ARGUMENTS"
-      node .archon/workflows/harness/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
+      node .archon/workflows/hornbook/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
+      node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-task "$ARGUMENTS"
+      node .archon/workflows/hornbook/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 
   - id: implement
     depends_on: [provenance]
     loop:
       fresh_context: false
       max_iterations: {{implementMaxTries}}
-      until_bash: ( node .archon/workflows/harness/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" ) 2>"$ARTIFACTS_DIR/implement-gate.txt" || { cat "$ARTIFACTS_DIR/implement-gate.txt" >&2; false; }
+      until_bash: ( node .archon/workflows/hornbook/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" ) 2>"$ARTIFACTS_DIR/implement-gate.txt" || { cat "$ARTIFACTS_DIR/implement-gate.txt" >&2; false; }
       prompt: |
         Work in this turn until every source implementation requirement is met by the commits on this branch, or you are truly blocked. Commit as you go, in small commits, as checkpoints. Run a test in the foreground and wait for its result; never end a turn while a test or command is still running. End your turn only when implement-status.json says complete, or when a coordinator: item blocks you; say which. A run: item is work for you in this turn, never a reason to end it: while one remains, implement it now. If a command fails, fix it and continue.
 
@@ -40,7 +40,7 @@ nodes:
 
         A commit on this branch whose subject starts with `hb checkpoint:` holds edits an earlier run left uncommitted when it stopped; the host committed them so they were not lost. They are unfinished and unreviewed: read that commit, finish or correct its work, and commit your changes. The commits gate does not count that commit as work of this run.
 
-        If .archon/workflows/harness/.shared/check-setup.json exists, run its argv command once before your closest checks.
+        If .archon/workflows/hornbook/.shared/check-setup.json exists, run its argv command once before your closest checks.
 
         Maintain $ARTIFACTS_DIR/progress.md across tries with completed work, next action and blockers. External, historical and operator-only verification belongs to delivery; report it as pending verification, not unfinished source. Do not assume an unknown source requirement is complete.
 
@@ -79,15 +79,15 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final {{implementMaxTries}}
+      node .archon/workflows/hornbook/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final {{implementMaxTries}}
 
   # verify runs the project's afterFix tier when its check tiers name one, and the whole suite otherwise; the final gate and landing keep the whole suite (DH-969).
   - id: verify # hb:gate
     depends_on: [implement, implement-result]
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR"
-      node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" verify --reuse
+      node .archon/workflows/hornbook/.shared/gate.mjs commits "$ARTIFACTS_DIR"
+      node .archon/workflows/hornbook/.shared/gate.mjs checks "$ARTIFACTS_DIR" verify --reuse
 
   # Review, fix and re-review until the reviewer approves; hb build unrolls the rounds and the limit fails the run.
   # The first review starts fresh and each re-review continues the previous one; each fix continues the implementer.
@@ -95,16 +95,16 @@ nodes:
     depends_on: [verify]
     hb_rounds:
       max: 3
-      until_bash: node .archon/workflows/harness/.shared/gate.mjs approved "$ARTIFACTS_DIR"
-      guard_bash: node .archon/workflows/harness/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
+      until_bash: node .archon/workflows/hornbook/.shared/gate.mjs approved "$ARTIFACTS_DIR"
+      guard_bash: node .archon/workflows/hornbook/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
       continue_after: fix-check
       nodes:
         - id: review-head
           bash: |
             set -euo pipefail
-            node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR"
-            node .archon/workflows/harness/.shared/gate.mjs head "$ARTIFACTS_DIR" {{round}}
-            node .archon/workflows/harness/.shared/test-changes.mjs "$ARTIFACTS_DIR" || true
+            node .archon/workflows/hornbook/.shared/gate.mjs commits "$ARTIFACTS_DIR"
+            node .archon/workflows/hornbook/.shared/gate.mjs head "$ARTIFACTS_DIR" {{round}}
+            node .archon/workflows/hornbook/.shared/test-changes.mjs "$ARTIFACTS_DIR" || true
 
         - id: review
           depends_on: [review-head]
@@ -196,8 +196,8 @@ nodes:
           bash: |
             set -euo pipefail
             out=$review.output
-            printf '%s' "$out" | node .archon/workflows/harness/.shared/gate.mjs save-review "$ARTIFACTS_DIR" {{round}} defects-only-v1 >&2
-            node .archon/workflows/harness/.shared/gate.mjs fix-route "$ARTIFACTS_DIR" {{round}}
+            printf '%s' "$out" | node .archon/workflows/hornbook/.shared/gate.mjs save-review "$ARTIFACTS_DIR" {{round}} defects-only-v1 >&2
+            node .archon/workflows/hornbook/.shared/gate.mjs fix-route "$ARTIFACTS_DIR" {{round}}
 
         - id: fix
           depends_on: [save-review]
@@ -223,7 +223,7 @@ nodes:
 
             Whether this session continues the implementer's or starts fresh, read `git log` and `git diff origin/<integration>...HEAD` before you edit (`git diff origin/$BASE_BRANCH` when the message names no review range), because earlier fixes may have changed the code. Implement required behaviour that review reports missing within the task Scope, even when it is outside the review diff; that is the repair. Do not make unrelated repairs to integrated code outside the review range, except a defect in the task's own work that a merge resolution lost or broke, which the reviewer's merge walk shows; repair that defect and leave the integrated code around it as it is.
 
-            If .archon/workflows/harness/.shared/check-setup.json exists, run its argv command once before your closest checks.
+            If .archon/workflows/hornbook/.shared/check-setup.json exists, run its argv command once before your closest checks.
 
             The verify step's setup evidence is in $ARTIFACTS_DIR/check-setup.json and $ARTIFACTS_DIR/check-setup.log.
 
@@ -261,20 +261,20 @@ nodes:
           depends_on: [fix]
           bash: |
             set -euo pipefail
-            node .archon/workflows/harness/.shared/gate.mjs fixed "$ARTIFACTS_DIR" {{round}}
-            node .archon/workflows/harness/.shared/gate.mjs post-fix "$ARTIFACTS_DIR" {{round}} {{rounds}}
+            node .archon/workflows/hornbook/.shared/gate.mjs fixed "$ARTIFACTS_DIR" {{round}}
+            node .archon/workflows/hornbook/.shared/gate.mjs post-fix "$ARTIFACTS_DIR" {{round}} {{rounds}}
 
   - id: final-gate # hb:gate
     depends_on: [review-cycle]
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final {{implementMaxTries}}
-      node .archon/workflows/harness/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
-      node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR"
-      node .archon/workflows/harness/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
-      node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse
-      node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
-      node .archon/workflows/harness/.shared/gate.mjs approved "$ARTIFACTS_DIR"
+      node .archon/workflows/hornbook/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final {{implementMaxTries}}
+      node .archon/workflows/hornbook/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
+      node .archon/workflows/hornbook/.shared/gate.mjs commits "$ARTIFACTS_DIR"
+      node .archon/workflows/hornbook/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
+      node .archon/workflows/hornbook/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse
+      node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
+      node .archon/workflows/hornbook/.shared/gate.mjs approved "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain --untracked-files=no)"
       git status --porcelain | grep "^??" >&2 || true

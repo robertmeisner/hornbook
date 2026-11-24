@@ -23,10 +23,10 @@ const SONNET = ['provider: claude', 'model: "sonnet"', 'effort: xhigh'];
 // One repository: two activation commits (the newer has a subject over 100 characters) and one ordinary commit after
 // them on origin/main, an origin/plain before any activation, and the built workflow files and identity a gate reads.
 const repo = path.join(root, 'repo');
-fs.mkdirSync(path.join(repo, '.archon/workflows/harness/.shared'), { recursive: true });
-fs.mkdirSync(path.join(repo, '.archon/workflows/harness/wf'));
-fs.mkdirSync(path.join(repo, '.archon/workflows/harness/other'));
-fs.mkdirSync(path.join(repo, '.archon/workflows/harness/.hidden'));
+fs.mkdirSync(path.join(repo, '.archon/workflows/hornbook/.shared'), { recursive: true });
+fs.mkdirSync(path.join(repo, '.archon/workflows/hornbook/wf'));
+fs.mkdirSync(path.join(repo, '.archon/workflows/hornbook/other'));
+fs.mkdirSync(path.join(repo, '.archon/workflows/hornbook/.hidden'));
 const git = (...a) => execFileSync('git', a, { cwd: repo, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
 git('init', '-q', '-b', 'main');
 git('config', 'user.name', 'Test');
@@ -39,17 +39,17 @@ const longSubject = `Activate Hornbook 1.0.1 ${'x'.repeat(120)}`;
 const activation = commit('.harness/active.json', '2', longSubject);
 const tip = commit('later', 'later', 'an ordinary commit after the activation');
 git('update-ref', 'refs/remotes/origin/main', tip);
-writeJson(path.join(repo, '.archon/workflows/harness/.shared/identity.json'), { release: 'hornbook-1.0.1', provider: 'claude', model: 'sonnet' });
-fs.writeFileSync(path.join(repo, '.archon/workflows/harness/wf/wf.yaml'), [
+writeJson(path.join(repo, '.archon/workflows/hornbook/.shared/identity.json'), { release: 'hornbook-1.0.1', provider: 'claude', model: 'sonnet' });
+fs.writeFileSync(path.join(repo, '.archon/workflows/hornbook/wf/wf.yaml'), [
   'name: wf', 'provider: claude', 'model: base', 'nodes:',
   node('load', ['bash: |', '  echo 1']),
   node('draft-r1', SONNET), node('draft-r2', SONNET),
   node('grill-structure-r2', OPUS), node('grill-structure-fresh-r2', OPUS),
   node('implement', ['provider: claude', 'model: "sonnet"', 'loop:', '  provider: ignored']),
 ].join('\n'));
-fs.writeFileSync(path.join(repo, '.archon/workflows/harness/other/other.yaml'), ['nodes:', node('review', ['provider: codex', 'model: gpt', 'effort: high'])].join('\n'));
+fs.writeFileSync(path.join(repo, '.archon/workflows/hornbook/other/other.yaml'), ['nodes:', node('review', ['provider: codex', 'model: gpt', 'effort: high'])].join('\n'));
 // A folder whose name starts with a dot is no workflow.
-fs.writeFileSync(path.join(repo, '.archon/workflows/harness/.hidden/.hidden.yaml'), ['nodes:', node('x', SONNET)].join('\n'));
+fs.writeFileSync(path.join(repo, '.archon/workflows/hornbook/.hidden/.hidden.yaml'), ['nodes:', node('x', SONNET)].join('\n'));
 
 function run(cwd, task) {
   const art = fs.mkdtempSync(path.join(root, 'art-'));
@@ -111,13 +111,13 @@ test('the built groom runs groom-facts after load-task, and the draft and both g
       policy: { kind: 'policy', source: { type: 'local', path: path.join(repoRoot, 'components/policy') } },
       backlog: { kind: 'backlog', source: { type: 'local', path: path.join(repoRoot, 'components/backlog') } },
       skills: skillsComponent(skills),
-      workflows: { kind: 'workflows', source: { type: 'local', path: path.join(repoRoot, 'components/workflows') }, include: ['.shared', 'harness-groom'] },
+      workflows: { kind: 'workflows', source: { type: 'local', path: path.join(repoRoot, 'components/workflows') }, include: ['.shared', 'hornbook-groom'] },
     },
   });
   const built = await buildRelease(dir, { outDir: path.join(dir, 'out') });
-  const groom = fs.readFileSync(path.join(built.dir, 'archon/harness/harness-groom/harness-groom.yaml'), 'utf8').replace(/\s+/g, ' ');
+  const groom = fs.readFileSync(path.join(built.dir, 'archon/hornbook/hornbook-groom/hornbook-groom.yaml'), 'utf8').replace(/\s+/g, ' ');
   const load = groom.slice(groom.indexOf('- id: load'), groom.indexOf('- id: baseline-check')).trim();
-  assert.match(load, /gate\.mjs load-task "\$ARTIFACTS_DIR" "\$ARGUMENTS" node \.archon\/workflows\/harness\/\.shared\/gate\.mjs groom-facts "\$ARTIFACTS_DIR"$/);
+  assert.match(load, /gate\.mjs load-task "\$ARTIFACTS_DIR" "\$ARGUMENTS" node \.archon\/workflows\/hornbook\/\.shared\/gate\.mjs groom-facts "\$ARTIFACTS_DIR"$/);
   const prompts = {
     draft: groom.slice(groom.indexOf('- id: draft'), groom.indexOf('- id: check-proposal')),
     'grill-structure': groom.slice(groom.indexOf('- id: grill-structure'), groom.indexOf('- id: grill-risk')),

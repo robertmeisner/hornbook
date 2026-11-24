@@ -22,9 +22,9 @@ function fixture() {
   fs.mkdirSync(artifacts);
   const write = (file, value) => fs.writeFileSync(path.join(project, file), JSON.stringify(value));
   const proof = { task: 'APP-1', version, actor: claim.actor.id, claimReceipt: claim.receipt, claimBaseline: claim.baseline, baseline: claim.baseline, release: 'test', branch: 'task-run' };
-  const provenance = { ...proof, run, workflow: 'harness-task', criteriaSnapshot: { id: 'APP-1', version: version.slice(0, 12) } };
+  const provenance = { ...proof, run, workflow: 'hornbook-task', criteriaSnapshot: { id: 'APP-1', version: version.slice(0, 12) } };
   const record = { run, status: 'failed', verdict: 'blocked', workingPath: worktree, provenance };
-  const rows = [{ run, workflow: 'harness-task', deliveryLaunch: proof }, { run, workflow: 'harness-task', artifacts }];
+  const rows = [{ run, workflow: 'hornbook-task', deliveryLaunch: proof }, { run, workflow: 'hornbook-task', artifacts }];
   const journal = () => fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n'));
   journal();
   write('.harness/active.json', { release: 'test' });
@@ -46,7 +46,7 @@ test('both interpretation and done decisions select the existing run for an inde
   const step = nextStep({ id: 'APP-1', stage: 'REVIEW', actor: claim.actor.id, claimant: claim.actor.id, roles: new Set(['claimant']), continuation });
   assert.ok(step.lines.includes(`hb run --resume ${run} --as codex:builder`));
   assert.ok(step.lines.includes(`hb run --wait ${run} --as codex:builder`));
-  assert.equal(step.lines.some((line) => /hb deliver|hb run harness-task/.test(line)), false);
+  assert.equal(step.lines.some((line) => /hb deliver|hb run hornbook-task/.test(line)), false);
 });
 
 test('an answer for another run, item or version cannot answer the stop; notes cannot answer it', () => {
@@ -56,7 +56,7 @@ test('an answer for another run, item or version cannot answer the stop; notes c
     const result = f.select();
     assert.equal(result.action, 'blocked');
     assert.match(result.reason, /unanswered coordinator items/);
-    assert.doesNotMatch(result.nextAction, /harness-task|--resume/);
+    assert.doesNotMatch(result.nextAction, /hornbook-task|--resume/);
   }
   const f = fixture();
   f.input.decisions = [];
@@ -69,7 +69,7 @@ test('a changed task version names the fresh route without resuming the old run'
   f.input.version = 'c'.repeat(64);
   assert.equal(f.select().action, 'fresh');
   assert.match(f.select().reason, /current READY and claim gates/);
-  assert.equal(f.select().nextAction, 'hb run harness-task --task APP-1 --as codex:builder');
+  assert.equal(f.select().nextAction, 'hb run hornbook-task --task APP-1 --as codex:builder');
 });
 
 test('ambiguous, stale, missing and ineligible evidence names recovery and never a new build', () => {
@@ -89,7 +89,7 @@ test('ambiguous, stale, missing and ineligible evidence names recovery and never
     (f) => { fs.unlinkSync(path.join(f.artifacts, 'implement-stop.json')); },
     (f) => { fs.unlinkSync(path.join(f.artifacts, 'run-record.json')); },
     (f) => { f.rows.shift(); f.journal(); },
-    (f) => { f.rows.push({ workflow: 'harness-task', deliveryLaunch: { task: 'APP-1', branch: 'pending' } }); f.journal(); },
+    (f) => { f.rows.push({ workflow: 'hornbook-task', deliveryLaunch: { task: 'APP-1', branch: 'pending' } }); f.journal(); },
     (f) => { fs.appendFileSync(path.join(f.project, '.harness/runs.jsonl'), '\n{'); },
     (f) => { f.rows.push(null); f.journal(); },
     (f) => { f.write('artifacts/implement-stop.json', { coordinatorItems: questions, remaining: [...questions, 'run: unfinished code'] }); },
@@ -98,7 +98,7 @@ test('ambiguous, stale, missing and ineligible evidence names recovery and never
     const f = fixture(); change(f);
     const result = f.select();
     assert.equal(result.action, 'blocked', result.reason);
-    assert.doesNotMatch(result.nextAction, /harness-task|--resume/, result.reason);
+    assert.doesNotMatch(result.nextAction, /hornbook-task|--resume/, result.reason);
   }
 });
 
@@ -114,7 +114,7 @@ test('a missing journal distinguishes a known stopped run from a task never laun
   fs.unlinkSync(path.join(known.project, '.harness/runs.jsonl'));
   assert.equal(known.select().action, 'blocked');
   assert.equal(known.select().run, run);
-  assert.doesNotMatch(known.select().nextAction, /harness-task|--resume/);
+  assert.doesNotMatch(known.select().nextAction, /hornbook-task|--resume/);
   fs.writeFileSync(path.join(known.project, '.harness/runs.jsonl'), '');
   assert.equal(known.select().action, 'blocked', 'an empty replacement journal does not erase the known stop');
   const neverLaunched = fixture();
@@ -132,7 +132,7 @@ test('two stopped sources of the same claim are ambiguous and a live continuatio
   const secondArtifacts = path.join(f.project, 'second');
   fs.cpSync(f.artifacts, secondArtifacts, { recursive: true });
   fs.writeFileSync(path.join(secondArtifacts, 'run-record.json'), JSON.stringify({ ...f.record, run: second }));
-  f.rows.push({ run: second, workflow: 'harness-task', deliveryLaunch: f.proof }, { run: second, workflow: 'harness-task', artifacts: secondArtifacts });
+  f.rows.push({ run: second, workflow: 'hornbook-task', deliveryLaunch: f.proof }, { run: second, workflow: 'hornbook-task', artifacts: secondArtifacts });
   f.journal();
   assert.match(f.select().reason, /more than one stopped source/);
   assert.equal(f.select().action, 'blocked');

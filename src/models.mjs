@@ -1,3 +1,4 @@
+import { currentWorkflow, workflowMigration } from './names.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { EFFORTS } from '../components/backlog/lib/format.mjs';
@@ -194,7 +195,14 @@ export function resolveModels(mapping, workflows, archon, agents) {
   const at = (e) => `${label}:${e.line}: ${e.key}`;
   for (const e of entries) {
     if (!agents.includes(e.provider)) throw new Error(`${at(e)}: provider ${e.provider} is not in the manifest's agents`);
-    if (e.workflow && !(e.workflow in workflows)) throw new Error(`${at(e)}: no workflow ${e.workflow} in this release`);
+    if (e.workflow && !(e.workflow in workflows)) {
+      const replacement = currentWorkflow(e.workflow);
+      if (replacement !== e.workflow && Object.hasOwn(workflows, replacement)) throw new Error([
+        `${at(e)}: replace this model key with ${replacement}${e.key.slice(e.workflow.length)} and keep its value.`,
+        ...workflowMigration(),
+      ].join('\n'));
+      throw new Error(`${at(e)}: no workflow ${e.workflow} in this release`);
+    }
   }
   const used = new Set();
   const models = {};

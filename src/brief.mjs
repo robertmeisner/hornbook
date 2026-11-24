@@ -5,7 +5,7 @@ import path from 'node:path';
 import { archonBin, archonEnv, runArtifacts, settledRunLine } from './archon.mjs';
 import { readActive, releasePath, verify } from './project.mjs';
 import { parseNodes } from './models.mjs';
-import { manifestName, manifestPath, showState, STATE_DIRS, statePath, stateRel } from './names.mjs';
+import { manifestName, manifestPath, showState, STATE_DIRS, statePath, stateRel, workflowFile, currentWorkflow } from './names.mjs';
 import { exists, git, readJson, run, writeJsonAtomic } from './util.mjs';
 import { uiStateText } from './ui-state.mjs';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
@@ -87,7 +87,7 @@ function implementGuidance(project) {
   if (!id) throw new Error('no active release');
   const dir = releasePath(project, id);
   const release = readJson(path.join(dir, 'release.json'));
-  const workflow = fs.readFileSync(path.join(dir, 'archon/harness/harness-task/harness-task.yaml'), 'utf8');
+  const workflow = fs.readFileSync(workflowFile(dir, 'hornbook-task'), 'utf8');
   const parsed = parseNodes(workflow);
   const node = parsed.nodes.find((n) => n.id === 'implement');
   if (!node) throw new Error('implement node missing');
@@ -102,12 +102,12 @@ function implementGuidance(project) {
     const entry = node.keys.find((k) => k.name === key && !k.claudeOnly);
     return scalar(entry && parsed.lines[entry.line]);
   };
-  const mapped = release.archon?.models?.['harness-task']?.implement;
+  const mapped = release.archon?.models?.['hornbook-task']?.implement;
   const pick = Object.fromEntries(['provider', 'model', 'effort'].map((key) => [key, mapped ? mapped[key] : ownValue(key) ?? rootValue(key)]));
   if (Object.values(pick).some((v) => typeof v !== 'string' || !v || v.includes('{{'))) throw new Error('implement configuration unreadable');
   const reference = readJson(path.join(dir, 'model-guidance.json'));
   if (!Array.isArray(reference.entries)) throw new Error('guidance reference unreadable');
-  const guidance = reference.entries.find((e) => e.step === 'harness-task.implement' && ['provider', 'model', 'effort'].every((k) => e[k] === pick[k]));
+  const guidance = reference.entries.find((e) => e.step === 'hornbook-task.implement' && ['provider', 'model', 'effort'].every((k) => e[k] === pick[k]));
   return guidance ? { configuration: pick, guidance } : { configuration: pick, unavailable: 'no guidance for this configuration' };
 }
 
@@ -170,7 +170,7 @@ function hasProposal(project, row, client) {
   catch (e) { if (e.code === 'ENOENT') return false; throw e; }
 }
 
-const REGISTER_FIX = 'Archon does not list this project yet; its first run registers it: hb run harness-groom --task <task id>';
+const REGISTER_FIX = 'Archon does not list this project yet; its first run registers it: hb run hornbook-groom --task <task id>';
 
 const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
 const nextOf = (backlog) => (Array.isArray(backlog.next) ? backlog.next : []);
@@ -185,9 +185,9 @@ function toRecordOf({ project, listing, listErr, backlog, client, fetchErr }) {
     const checked = checkedRuns(project);
     for (const r of listing) {
       if (!TERMINAL.has(r.status)) continue;
-      if ((r.workflow_name === 'harness-task' || r.workflow_name === 'harness-groom') && !named.has(r.id) && !checked.has(r.id)) {
+      if ((currentWorkflow(r.workflow_name) === 'hornbook-task' || currentWorkflow(r.workflow_name) === 'hornbook-groom') && !named.has(r.id) && !checked.has(r.id)) {
         out.push({ kind: 'run', run: r.id, workflow: r.workflow_name, task: taskOf(r), status: r.status, action: `record: hb run --check ${r.id} --as <you>` });
-      } else if (r.workflow_name === 'harness-adjudicate' && r.status === 'completed' && !named.has(r.id) && !checked.has(r.id)) {
+      } else if (currentWorkflow(r.workflow_name) === 'hornbook-adjudicate' && r.status === 'completed' && !named.has(r.id) && !checked.has(r.id)) {
         try {
           if (hasProposal(project, r, client)) out.push({ kind: 'adjudication', run: r.id, workflow: r.workflow_name, task: taskOf(r), status: r.status, action: `inspect: hb run --check ${r.id} --as <coordinator>` });
         } catch (e) { unavailable.push(`adjudication ${r.id}: ${firstLine(e.message)}`); }
@@ -228,7 +228,7 @@ function staleOf(project, backlog, active) {
     const branch = `hb/task/${claim.task}`;
     const ref = `refs/remotes/origin/${branch}`;
     if (!git(project, 'rev-parse', '--verify', '--quiet', ref).ok) {
-      out.push({ task: claim.task, branch, release: null, active: active ?? null, note: 'hb run harness-task prints the fix' });
+      out.push({ task: claim.task, branch, release: null, active: active ?? null, note: 'hb run hornbook-task prints the fix' });
       continue;
     }
     const shown = showState((spec) => git(project, 'show', spec), ref, 'ledger.json');
@@ -236,7 +236,7 @@ function staleOf(project, backlog, active) {
     if (shown.ok) {
       try { release = JSON.parse(shown.stdout)?.release ?? null; } catch { /* unreadable ledger */ }
     }
-    if (!release || release !== active) out.push({ task: claim.task, branch, release, active: active ?? null, note: 'hb run harness-task prints the fix' });
+    if (!release || release !== active) out.push({ task: claim.task, branch, release, active: active ?? null, note: 'hb run hornbook-task prints the fix' });
   }
   return out;
 }
@@ -474,7 +474,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
 
 // --- what just finished ---
 
-const ASSESSED = ['harness-adjudicate', 'harness-recheck'];
+const ASSESSED = ['hornbook-adjudicate', 'hornbook-recheck'];
 
 // hb runs recent: this project's ended runs, newest end first, so a long build that just ended is on top. Each row has
 // its end time, task and title, workflow, verdict, duration and the next step the coordinator owes, if one is owed.
@@ -496,10 +496,10 @@ export function recentRuns(project, { limit = 20, now = new Date().toISOString()
     if (r.status === 'cancelled') return null;
     // A retirement settles the run without a verdict, so it owes no step, not even a check.
     if (verdicts.get(r.id)?.verdict === 'retired') return null;
-    const assessment = ASSESSED.includes(r.workflow_name);
+    const assessment = ASSESSED.includes(currentWorkflow(r.workflow_name));
     const confirm = `adjudicate: hb run --check ${r.id} --as <coordinator> prints the proposal and its digest; --digest <sha256> confirms it`;
     if (!verdicts.has(r.id) && !named.has(r.id)) {
-      return r.workflow_name === 'harness-integrate' ? `finish: hb run --check ${r.id} --as <coordinator>`
+      return currentWorkflow(r.workflow_name) === 'hornbook-integrate' ? `finish: hb run --check ${r.id} --as <coordinator>`
         : assessment && r.status === 'completed' ? confirm : `record: hb run --check ${r.id} --as <you>`;
     }
     // A task's own next step goes with its newest ended run only, and with none while another run of it is going.
@@ -509,7 +509,7 @@ export function recentRuns(project, { limit = 20, now = new Date().toISOString()
     if (decision) return decision.kind === 'po-approval' ? `approve: hb task ready ${task} --channel "<approval>" --as <po>` : decision.kind === 'acceptance' ? `accept: ${decision.text}` : `answer: ${decision.text}`;
     const next = backlog.next?.find((n) => n.id === task);
     if (next) return next.action;
-    if (r.workflow_name === 'harness-groom' && verdicts.get(r.id)?.verdict === 'passed' && tasks.get?.(task)?.stage === 'REFINING') return `adjudicate: hb run harness-adjudicate --task ${task} --subject task --as <coordinator>`;
+    if (currentWorkflow(r.workflow_name) === 'hornbook-groom' && verdicts.get(r.id)?.verdict === 'passed' && tasks.get?.(task)?.stage === 'REFINING') return `adjudicate: hb run hornbook-adjudicate --task ${task} --subject task --as <coordinator>`;
     return null;
   };
   const rows = ended.slice(0, limit).map((r) => {

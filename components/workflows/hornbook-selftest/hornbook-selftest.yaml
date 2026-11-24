@@ -1,13 +1,13 @@
-name: harness-selftest
+name: hornbook-selftest
 description: Proves the harness gates without any model. A message containing FAIL fails the required check; a message containing REJECT fails the verdict gate. Either must block every later stage.
 provider: {{provider}}
 nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
-      node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-selftest selftest
-      node .archon/workflows/harness/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
+      node .archon/workflows/hornbook/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
+      node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-selftest selftest
+      node .archon/workflows/hornbook/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 
   - id: required-check # hb:gate
     depends_on: [provenance]
@@ -17,7 +17,7 @@ nodes:
       case "$message" in
         *FAIL*) echo "deliberate failure requested" >&2; exit 7 ;;
       esac
-      node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR"
+      node .archon/workflows/hornbook/.shared/gate.mjs checks "$ARTIFACTS_DIR"
 
   - id: structured
     depends_on: [required-check]
@@ -46,4 +46,4 @@ nodes:
     depends_on: [verdict-gate]
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
+      node .archon/workflows/hornbook/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}

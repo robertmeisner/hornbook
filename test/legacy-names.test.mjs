@@ -156,7 +156,7 @@ test('baseline release remains installed, activates, rolls back and verifies run
   for (const id of ['ponytail', 'egm', 'core', 'read-guard', 'delivery']) {
     assert.ok(oldRelease.plugins.some((plugin) => plugin.id === id), `missing plugin ${id}`);
   }
-  assert.ok(fs.existsSync(path.join(oldDir, 'archon/harness/harness-task')));
+  assert.ok(fs.existsSync(path.join(oldDir, 'archon/hornbook/hornbook-task')));
   const candidate = path.join(TEST_TMP, 'candidate');
   git(TEST_TMP, 'clone', '-q', '--no-hardlinks', root, candidate);
   // The historical same-ID payload may have a stale guide; the source route refuses to rewrite it.

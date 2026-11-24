@@ -468,7 +468,7 @@ describe('a bound owner decision', () => {
 });
 
 // DH-629: the latest authorized rejection stays in the derived status, with its receipt, return stage and reason, until
-// a later valid acceptance clears it, so the next harness-task run can carry it into the rework and its review.
+// a later valid acceptance clears it, so the next hornbook-task run can carry it into the rework and its review.
 describe('the outstanding rejection', () => {
   const rejectNote = (p) => status(p.project).rejection;
   const rejection = (p) => history(p.project).filter((r) => r.type === 'owner-decision' && r.outcome === 'reject').at(-1);

@@ -15,7 +15,7 @@ import { readJson, writeJson } from '../src/util.mjs';
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const FIXTURE = path.join(import.meta.dirname, 'fixtures/groom-6ae7aef1');
 const GATE = path.join(repoRoot, 'components/workflows/.shared/gate.mjs');
-const SOURCE = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8').replace(/\r\n/g, '\n');
+const SOURCE = fs.readFileSync(path.join(repoRoot, 'components/workflows/hornbook-groom/hornbook-groom.yaml'), 'utf8').replace(/\r\n/g, '\n');
 
 function gate(cwd, args, caller = {}, input = '') {
   const env = { ...process.env, NODE_OPTIONS: '', HB_ACTOR: '', HB_SESSION: '' };
@@ -279,7 +279,7 @@ test('the host accepts a settled run whose round 1 was quiet: the round matches 
   // The synthesis on disk is the one the round's own save node printed, which is what the host compares at a round limit.
   const line = outputs['save-synthesis-r1'].match(/^save-synthesis round 1 sha256 ([0-9a-f]{32})$/m);
   assert.ok(line, outputs['save-synthesis-r1']);
-  const record = { run: 'run1', workflow: 'harness-groom', status: 'completed', provenance: { task: loaded.id, provider: 'claude', requestedModel: 'm' }, nodes: states, outputs };
+  const record = { run: 'run1', workflow: 'hornbook-groom', status: 'completed', provenance: { task: loaded.id, provider: 'claude', requestedModel: 'm' }, nodes: states, outputs };
   const { batch, refusal } = buildBatch(record, { actor: 'claude:coord', artifacts: art, status: {} });
   assert.equal(refusal, undefined);
   assert.deepEqual(batch.receipts.map((r) => `${r.type}:${r.node}`), ['draft:draft-r1', 'grill:grill-structure-r1', 'grill:grill-risk-r1']);
@@ -404,7 +404,7 @@ test('a reviewer or synthesis finding with an unknown severity fails its save', 
 const node = (text, id, next) => text.slice(text.indexOf(`- id: ${id}\n`), text.indexOf(`- id: ${next}\n`));
 
 test('each round routes its synthesis: the model step runs only on merge and the save node runs after either route', () => {
-  const text = expandRounds(SOURCE, 'harness-groom.yaml');
+  const text = expandRounds(SOURCE, 'hornbook-groom.yaml');
   for (const r of [1, 2, 3]) {
     const routeNode = node(text, `synthesis-route-r${r}`, `synthesize-r${r}`);
     assert.match(routeNode, new RegExp(`^    depends_on: \\[save-grills-r${r}\\]$`, 'm'));

@@ -10,7 +10,7 @@ import { checksBlockedProblem } from '../src/archon.mjs';
 const gate = path.resolve(process.env.HB_TEST_GATE ?? 'components/workflows/.shared/gate.mjs');
 const dir = path.join(TEST_TMP, 'artifacts');
 const repo = path.join(TEST_TMP, 'repo');
-const shared = path.join(repo, '.archon/workflows/harness/.shared');
+const shared = path.join(repo, '.archon/workflows/hornbook/.shared');
 fs.mkdirSync(dir);
 fs.mkdirSync(shared, { recursive: true });
 const git = (...args) => {

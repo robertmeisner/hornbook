@@ -1,7 +1,7 @@
 // Smoke test: node scripts/ci-smoke.mjs
 // Makes a fresh git repository with one commit and a passing test script, then runs hb from this checkout
 // (as a child of this script, so the agent-session gate sees no agent and needs no `hb start`) through
-// init --local-remote, apply, doctor and run harness-selftest. Exits non-zero naming the first step that failed.
+// init --local-remote, apply, doctor and run hornbook-selftest. Exits non-zero naming the first step that failed.
 // HB_HOME, HOME and ARCHON_HOME are new temp folders, removed at the end; inherited HB_* variables are cleared.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -35,7 +35,7 @@ const steps = [
   ['git commit setup', ...git('commit', '-q', '-m', 'hb apply')],
   ['git push', ...git('push', '-q', 'origin', 'main')],
   ['hb doctor', ...hb('doctor')],
-  ['hb run harness-selftest', ...hb('run', 'harness-selftest', 'ci smoke')],
+  ['hb run hornbook-selftest', ...hb('run', 'hornbook-selftest', 'ci smoke')],
   // hb run detaches and prints a JSON summary with the run id; waiting records the verdict and exits non-zero unless it passed.
   ['hb run --wait', ...hb('run', '--wait', '<run id>', '--as', 'ci:smoke')],
 ];

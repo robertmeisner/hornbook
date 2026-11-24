@@ -26,7 +26,7 @@ const PATTERN = 'test/**/*.test.mjs';
 // The quick scans of the source text. The whole suite runs them first and stops when one fails, so a mistake a scan
 // finds in a second does not fail the run at its end, many minutes later (DH-409). Node sorts the files it is given, so
 // an order within one run is not possible: they run once before the suite, and again inside it, which costs about a second.
-export const SCANS = ['harness-task-no-push', 'implement-fix-prompts', 'windows-hidden', 'workflows-doc'].map((name) => `test/${name}.test.mjs`);
+export const SCANS = ['hornbook-task-no-push', 'implement-fix-prompts', 'windows-hidden', 'workflows-doc'].map((name) => `test/${name}.test.mjs`);
 
 // Every run gets the limit right after --test; several runs add the cap, then any reporters, before the files: the named ones, or the pattern.
 export function suiteArgs({ cores, active, timeoutMs = TEST_TIMEOUT_MS, files = [PATTERN], reporters = [] }) {
@@ -99,7 +99,7 @@ export function resultsReporters(env, durations = null) {
 
 // Where this run writes the durations of its slow tests (DH-997), or null: beside the HB_TEST_RESULTS file when it is set (the gate
 // gives each check its own results file, and so does `hb lane check`, so each gets its own), else a whole-suite run (no arguments;
-// only the harness-integrate host checks set no HB_TEST_RESULTS) takes test-durations/<UTC time>-<pid>.json under the test root,
+// only the hornbook-integrate host checks set no HB_TEST_RESULTS) takes test-durations/<UTC time>-<pid>.json under the test root,
 // and a named, quick or changed run takes none.
 // The suite never deletes these files, as with the stall dumps.
 export function durationsFile({ env, args, root, now, pid }) {

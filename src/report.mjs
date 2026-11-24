@@ -149,7 +149,7 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
   if (listed?.error) running.push(unavailable('Runs', listed.error));
   else {
     const checkout = normPath(path.dirname(commonDir(project) ?? path.join(project, '.git')));
-    // A harness-task run with a task card's effort reads its workflow from a temporary source (DH-1032), so the origin of
+    // A hornbook-task run with a task card's effort reads its workflow from a temporary source (DH-1032), so the origin of
     // its workflow source is that folder; the launch line in this project's log is what still makes it this checkout's run.
     const own = (x) => {
       const origin = x?.metadata?.workflow_source?.origin;

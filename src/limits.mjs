@@ -1,3 +1,4 @@
+import { sharedWorkflowFile, currentWorkflow } from './names.mjs';
 // Spend limits: what a run and a day may cost, and the spend Archon reports. Pure functions of Archon's JSON,
 // except releaseLimits, which reads one file.
 import path from 'node:path';
@@ -22,7 +23,7 @@ export function weighedTokens(input, cacheRead, output) {
   const cached = Number.isFinite(cacheRead) && cacheRead > 0 && cacheRead <= all ? cacheRead : 0;
   return Math.round(all - cached + cached * CACHE_READ_WEIGHT + (Number(output) || 0));
 }
-export const LIMITS_FILE = 'archon/harness/.shared/limits.json';
+export const LIMITS_FILE = 'archon/hornbook/.shared/limits.json';
 
 // The defaults with a project's own limits on top; every message names the key.
 export function resolveLimits(own = {}, manifest = 'the manifest') {
@@ -38,7 +39,7 @@ export function resolveLimits(own = {}, manifest = 'the manifest') {
 }
 
 // A release built before spend limits has no limits file and runs on the defaults.
-export const releaseLimits = (releaseDir) => readJson(path.join(releaseDir, LIMITS_FILE), DEFAULT_LIMITS);
+export const releaseLimits = (releaseDir) => readJson(sharedWorkflowFile(releaseDir, 'limits.json'), DEFAULT_LIMITS);
 
 const AI = new Set(['agent', 'loop']);
 const FINISHED = new Set(['completed', 'failed']);
@@ -130,14 +131,14 @@ const uncapped = (n) => AI.has(n.execution?.node?.kind) && (n.execution.node.kin
 const allowedReview = (n) => n.execution?.node?.kind === 'agent' && provider(n) === 'claude' && n.nodeId.replace(/-r\d+$/, '') === 'review';
 
 // DH-740: the reason a run must stop (or, final, is blocked), or null; the one decision the foreground wait, the detached
-// supervisor and the final check share. It is overLimit's answer, except a harness-task run that the uncapped steps carried over
+// supervisor and the final check share. It is overLimit's answer, except a hornbook-task run that the uncapped steps carried over
 // its run limit (its capped steps alone are under it, no day limit is reached) lets a running review finish and is stopped
 // when any other AI step runs, or when the allowed reviews' own spend reaches stepUsd while an AI step runs. Bash steps are never stopped.
 export function spendStop({ workflow, detail, dayBefore, limits, final = false }) {
   const spend = runSpend(detail);
   const weighed = weighedRunTokens(detail);
   const full = overLimit({ run: spend, dayBefore, weighed }, limits, { day: !final });
-  if (!full || workflow !== 'harness-task') return full;
+  if (!full || currentWorkflow(workflow) !== 'hornbook-task') return full;
   const runOnly = overLimit({ run: spend, weighed }, limits, { day: false });
   const dayOver = !final && overLimit({ run: spend, dayBefore, weighed }, { ...limits, runUsd: Infinity, runTokens: Infinity });
   if (!runOnly || dayOver) return full;
@@ -271,5 +272,5 @@ export const ON_BRANCH = 'the new run keeps the commits already on the task bran
 
 // The one line for a run stopped at a spend limit, and the next step after it; null for any other run.
 export const stopNotice = (r) => (r.stopped ? `hb: run ${r.run} stopped at a spend limit; this is a spend stop, not an error in the code: ${r.stopped}` : null);
-export const stopNext = (r, actor) => (r.stopped && r.workflow === 'harness-task'
-  ? `next: after the limit is raised, hb run harness-task --task ${r.recorded?.task ?? '<id>'} --as ${actor ?? '<you>'}; ${ON_BRANCH}` : null);
+export const stopNext = (r, actor) => (r.stopped && currentWorkflow(r.workflow) === 'hornbook-task'
+  ? `next: after the limit is raised, hb run hornbook-task --task ${r.recorded?.task ?? '<id>'} --as ${actor ?? '<you>'}; ${ON_BRANCH}` : null);

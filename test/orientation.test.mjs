@@ -149,7 +149,7 @@ test('a workflow step is exempt only with the value its run sets; the run forms 
   // A check that confirms a proposal, settles or closes an integration, and resume, adopt and recover write.
   for (const extra of [{ digest: 'd' }, { reconcile: true }, { close: true }]) assert.equal(readsOnly('run', [], { check: 'run-1', ...extra }), false, Object.keys(extra)[0]);
   for (const flag of ['resume', 'adopt', 'recover-launch']) assert.equal(readsOnly('run', [], { [flag]: 'run-1' }), false, flag);
-  assert.equal(readsOnly('run', ['harness-task'], {}), false);
+  assert.equal(readsOnly('run', ['hornbook-task'], {}), false);
   assert.equal(readsOnly('task', ['new', 'x']), false);
   assert.equal(readsOnly('pump', []), false);
   // DH-886: hb uninstall --all lists and reads; --yes, a plain uninstall and --remove-records write.
@@ -186,7 +186,7 @@ test('a project behind this hb: a ledger command and hb run refuse in three line
   const { project, remote } = releasedProject(OLD);
   const hb = hbIn(project, noAgent());
   const before = tipOf(remote);
-  for (const args of [['task', 'record', 'DH-1', 'grill', '--as', 'claude:coord'], ['run', 'harness-task', '--task', 'DH-1', '--as', 'codex:w1']]) {
+  for (const args of [['task', 'record', 'DH-1', 'grill', '--as', 'claude:coord'], ['run', 'hornbook-task', '--task', 'DH-1', '--as', 'codex:w1']]) {
     const at = performance.now();
     const res = hb(...args);
     const ms = performance.now() - at;
@@ -223,7 +223,7 @@ test('a project behind this hb: the 16 ledger decisions and the reads pass gate 
   for (const sub of DECISIONS) assert.deepEqual(behindGate('task', [sub, 'DH-1']), { state: 'decision', lines: [] }, sub);
   // Reads of the ledger pass too (the PO's decision of 2026-11-12): a bound accept needs next-step, show, status, list.
   for (const sub of ['list', 'show', 'status', 'history', 'who', 'findings', 'next-step']) assert.deepEqual(behindGate('task', [sub, 'DH-1']), { state: 'decision', lines: [] }, sub);
-  for (const [cmd, args] of [['task', ['record', 'DH-1']], ['task', ['scope-change', 'DH-1']], ['task', ['paths', 'DH-1']], ['task', ['acceptx']], ['run', ['harness-task']], ['lane', ['status']], ['lane', ['prep', 'DH-1']], ['lane', ['check']], ['lane', ['drop']], ['lane', ['split']], ['deliver', ['DH-1']], ['pump', []]]) {
+  for (const [cmd, args] of [['task', ['record', 'DH-1']], ['task', ['scope-change', 'DH-1']], ['task', ['paths', 'DH-1']], ['task', ['acceptx']], ['run', ['hornbook-task']], ['lane', ['status']], ['lane', ['prep', 'DH-1']], ['lane', ['check']], ['lane', ['drop']], ['lane', ['split']], ['deliver', ['DH-1']], ['pump', []]]) {
     const gate = behindGate(cmd, args);
     assert.equal(gate.refuse, true, `${cmd} ${args[0]}`);
     assert.equal(gate.lines.length, 3);
@@ -247,7 +247,7 @@ test('a project behind this hb: the 16 ledger decisions and the reads pass gate 
     assert.equal(res.status, 0, `${args.join(' ')}: ${res.stderr}`);
     assert.doesNotMatch(res.stderr, GATES, args.join(' '));
   }
-  for (const args of [['task', 'record', 'DH-1', 'grill', '--as', 'claude:coord'], ['run', 'harness-task', '--task', 'DH-1', '--as', 'codex:w1'], ['lane', 'status'], ['deliver', 'DH-1', '--as', 'codex:w1'], ['pump', '--as', 'codex:w1']]) {
+  for (const args of [['task', 'record', 'DH-1', 'grill', '--as', 'claude:coord'], ['run', 'hornbook-task', '--task', 'DH-1', '--as', 'codex:w1'], ['lane', 'status'], ['deliver', 'DH-1', '--as', 'codex:w1'], ['pump', '--as', 'codex:w1']]) {
     const res = hb(...args);
     assert.equal(res.status, 1, args.join(' '));
     assert.match(res.stderr, /refuse until the project is updated/, args.join(' '));
@@ -359,7 +359,7 @@ test("HB_PASS_OLD_RELEASE: exactly 1, a person's at a terminal, recorded or refu
   refused({ HB_PASS_OLD_RELEASE: '1' }, ['task', 'record', 'DH-1'], /^hb: HB_PASS_OLD_RELEASE is a person's override and needs a terminal; this command has none/);
   assert.equal(fs.existsSync(path.join(project, '.git/hb-overrides.jsonl')), false, 'nothing recorded');
   refused({ HB_PASS_OLD_RELEASE: '0' }, ['task', 'record', 'DH-1'], /HB_PASS_OLD_RELEASE takes exactly 1/);
-  refused({ HB_PASS_OLD_RELEASE: '1' }, ['run', 'harness-task', '--task', 'DH-1', '--as', 'codex:w1'], /cannot be used with a command that starts a run/);
+  refused({ HB_PASS_OLD_RELEASE: '1' }, ['run', 'hornbook-task', '--task', 'DH-1', '--as', 'codex:w1'], /cannot be used with a command that starts a run/);
   refused({ ...withAgent(), HB_PASS_OLD_RELEASE: '1' }, ['task', 'record', 'DH-1'], /a person's override; this command comes from an agent session/);
   // A person at a terminal: passed, printed and recorded in the clone; refused when the record cannot be written.
   const gate = () => releaseGate({ project, active: { release: 'fx-1.0.0', builder: OLD }, cmd: 'task', args: ['record', 'DH-1'], me: thisHb(), env: { HB_PASS_OLD_RELEASE: '1' }, terminal: () => true });

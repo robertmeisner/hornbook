@@ -131,13 +131,13 @@ describe('stepTable', () => {
 const at = (start, ms) => ({ started_at: start, completed_at: new Date(Date.parse(start) + ms).toISOString() });
 // Newest first, as Archon lists them; two runs still going are left out.
 const RUNS = [
-  { id: 'r7777777-x', workflow_name: 'harness-task', user_message: 'DH-7 x', status: 'cancelled', started_at: '2026-11-02T00:00:00.000Z', metadata: { total_tokens_in: 5, total_cache_read_tokens: 10, total_tokens_out: 3, total_cost_usd: 0.5 } },
-  { id: 'r3333333-x', workflow_name: 'harness-task', user_message: 'Backlog task DH-2 (version y): T', status: 'completed', ...at('2026-11-01T11:00:00.000Z', 128 * 60000), metadata: { total_tokens_in: 1326000, total_tokens_out: 13000, total_cost_usd: 1.005000000001 } },
-  { id: 'r5555555-x', workflow_name: 'harness-task', user_message: 'DH-5', status: 'running', started_at: '2026-11-01T12:00:00.000Z' },
-  { id: 'r6666666-x', workflow_name: 'harness-task', user_message: 'DH-6', status: 'paused', started_at: '2026-11-01T12:00:00.000Z' },
-  { id: 'r1111111-x', workflow_name: 'harness-groom', user_message: 'Backlog task DH-10 (version x): T', status: 'completed', ...at('2026-11-01T10:00:00.000Z', 29999), metadata: { total_tokens_in: 4999, total_cache_read_tokens: 0, total_tokens_out: 1499, total_cost_usd: 1.004999999999 } },
-  { id: 'r2222222-x', workflow_name: 'harness-adjudicate', user_message: 'DH-2 task', status: 'completed', ...at('2026-11-01T09:00:00.000Z', 30000), metadata: { total_tokens_in: 5000, total_cache_read_tokens: 1000, total_tokens_out: 1500, total_cost_usd: 1.005 } },
-  { id: 'r4444444-x', workflow_name: 'harness-selftest', user_message: 'selftest FAIL', status: 'failed', ...at('2026-11-01T08:00:00.000Z', 60000) },
+  { id: 'r7777777-x', workflow_name: 'hornbook-task', user_message: 'DH-7 x', status: 'cancelled', started_at: '2026-11-02T00:00:00.000Z', metadata: { total_tokens_in: 5, total_cache_read_tokens: 10, total_tokens_out: 3, total_cost_usd: 0.5 } },
+  { id: 'r3333333-x', workflow_name: 'hornbook-task', user_message: 'Backlog task DH-2 (version y): T', status: 'completed', ...at('2026-11-01T11:00:00.000Z', 128 * 60000), metadata: { total_tokens_in: 1326000, total_tokens_out: 13000, total_cost_usd: 1.005000000001 } },
+  { id: 'r5555555-x', workflow_name: 'hornbook-task', user_message: 'DH-5', status: 'running', started_at: '2026-11-01T12:00:00.000Z' },
+  { id: 'r6666666-x', workflow_name: 'hornbook-task', user_message: 'DH-6', status: 'paused', started_at: '2026-11-01T12:00:00.000Z' },
+  { id: 'r1111111-x', workflow_name: 'hornbook-groom', user_message: 'Backlog task DH-10 (version x): T', status: 'completed', ...at('2026-11-01T10:00:00.000Z', 29999), metadata: { total_tokens_in: 4999, total_cache_read_tokens: 0, total_tokens_out: 1499, total_cost_usd: 1.004999999999 } },
+  { id: 'r2222222-x', workflow_name: 'hornbook-adjudicate', user_message: 'DH-2 task', status: 'completed', ...at('2026-11-01T09:00:00.000Z', 30000), metadata: { total_tokens_in: 5000, total_cache_read_tokens: 1000, total_tokens_out: 1500, total_cost_usd: 1.005 } },
+  { id: 'r4444444-x', workflow_name: 'hornbook-selftest', user_message: 'selftest FAIL', status: 'failed', ...at('2026-11-01T08:00:00.000Z', 60000) },
 ];
 const LIST = { runs: RUNS, total: RUNS.length, counts: {}, scopeFallback: false };
 // Each value is rounded half up on its own; sums use the raw values (DH-2 input 5,000 + 1,326,000 is 1.33M, not 0.01M + 1.33M),
@@ -159,11 +159,11 @@ USD in every table below is the list-price estimate the AI client reports, not a
 
 | Run | Started (UTC) | Workflow | Task | Status | Time | Input, all | Cached | Non-cached | Output | USD |
 |---|---|---|---|---|---|---|---|---|---|---|
-| r4444444 | 2026-11-01 08:00 | harness-selftest | (no task) | failed | 1m | – | – | – | – | – |
-| r2222222 | 2026-11-01 09:00 | harness-adjudicate | DH-2 | completed | 1m | 0.01M | 0.00M | 0.00M | 2k | $1.01 |
-| r1111111 | 2026-11-01 10:00 | harness-groom | DH-10 | completed | 0m | 0.00M | 0.00M | 0.00M | 1k | $1.00 |
-| r3333333 | 2026-11-01 11:00 | harness-task | DH-2 | completed | 2h 08m | 1.33M | – | – | 13k | $1.01 |
-| r7777777 | 2026-11-02 00:00 | harness-task | DH-7 | cancelled | – | – | – | – | – | $0.50 |
+| r4444444 | 2026-11-01 08:00 | hornbook-selftest | (no task) | failed | 1m | – | – | – | – | – |
+| r2222222 | 2026-11-01 09:00 | hornbook-adjudicate | DH-2 | completed | 1m | 0.01M | 0.00M | 0.00M | 2k | $1.01 |
+| r1111111 | 2026-11-01 10:00 | hornbook-groom | DH-10 | completed | 0m | 0.00M | 0.00M | 0.00M | 1k | $1.00 |
+| r3333333 | 2026-11-01 11:00 | hornbook-task | DH-2 | completed | 2h 08m | 1.33M | – | – | 13k | $1.01 |
+| r7777777 | 2026-11-02 00:00 | hornbook-task | DH-7 | cancelled | – | – | – | – | – | $0.50 |
 
 `;
 
@@ -291,7 +291,7 @@ describe('renderCosts with the task sizes', () => {
 describe('a cancelled run and the USD legend', () => {
   // The cancelled runs have a completed_at, which is when someone cancelled them: 10 hours and 2 hours after they started.
   const metadata = { total_tokens_in: 4000000, total_cache_read_tokens: 1000000, total_tokens_out: 500000, total_cost_usd: 0.25 };
-  const run = (id, task, status, start, minutes, meta = {}) => ({ id: `${id}-x`, workflow_name: 'harness-task', user_message: `${task} x`, status, ...at(start, minutes * 60000), metadata: meta });
+  const run = (id, task, status, start, minutes, meta = {}) => ({ id: `${id}-x`, workflow_name: 'hornbook-task', user_message: `${task} x`, status, ...at(start, minutes * 60000), metadata: meta });
   const RUNS_C = [
     run('c4444444', 'DH-21', 'cancelled', '2026-11-03T13:00:00.000Z', 120),
     run('c3333333', 'DH-20', 'failed', '2026-11-03T12:30:00.000Z', 5),
@@ -305,10 +305,10 @@ describe('a cancelled run and the USD legend', () => {
 
   test('a cancelled run is a dash in Time and adds no time to its task, the Total row or a class mean; its tokens and USD still count', () => {
     assert.deepEqual(rowsOf('| c'), [
-      '| c1111111 | 2026-11-03 00:00 | harness-task | DH-20 | cancelled | – | 4.00M | 1.00M | 3.00M | 500k | $0.25 |',
-      '| c2222222 | 2026-11-03 12:00 | harness-task | DH-20 | completed | 10m | – | – | – | – | – |',
-      '| c3333333 | 2026-11-03 12:30 | harness-task | DH-20 | failed | 5m | – | – | – | – | – |',
-      '| c4444444 | 2026-11-03 13:00 | harness-task | DH-21 | cancelled | – | – | – | – | – | – |',
+      '| c1111111 | 2026-11-03 00:00 | hornbook-task | DH-20 | cancelled | – | 4.00M | 1.00M | 3.00M | 500k | $0.25 |',
+      '| c2222222 | 2026-11-03 12:00 | hornbook-task | DH-20 | completed | 10m | – | – | – | – | – |',
+      '| c3333333 | 2026-11-03 12:30 | hornbook-task | DH-20 | failed | 5m | – | – | – | – | – |',
+      '| c4444444 | 2026-11-03 13:00 | hornbook-task | DH-21 | cancelled | – | – | – | – | – | – |',
     ]);
     assert.deepEqual([...rowsOf('| DH-2'), ...rowsOf('| **Total**'), ...rowsOf('| S |')], [
       '| DH-20 | 3 | task | 15m | 4.00M | 1.00M | 3.00M | 500k | $0.25 |',
@@ -336,9 +336,9 @@ describe('a cancelled run and the USD legend', () => {
       label: 'estimate',
       source: 'docs/costs.md',
       workflows: {
-        'harness-adjudicate': { runs: 1, seconds: 60, usd: 1.01 },
-        'harness-groom': { runs: 1, seconds: 0, usd: 1 },
-        'harness-task': { runs: 1, seconds: 7680, usd: 1.01 },
+        'hornbook-adjudicate': { runs: 1, seconds: 60, usd: 1.01 },
+        'hornbook-groom': { runs: 1, seconds: 0, usd: 1 },
+        'hornbook-task': { runs: 1, seconds: 7680, usd: 1.01 },
       },
       classes: { S: { tasks: 2, seconds: 7740, usd: 1.26 }, L: { tasks: 1, seconds: 0, usd: 1 } },
     });
@@ -421,7 +421,7 @@ describe('updateCostRecord with the task sizes', () => {
 
 describe('the class USD mean', () => {
   test('averages the unrounded task totals and rounds once: $0.004 and $0.005 average $0.0045, which is $0.00, not $0.01', () => {
-    const run = (id, cost) => ({ id, workflow_name: 'harness-task', user_message: `${id} x`, status: 'completed', started_at: '2026-11-01T10:00:00.000Z', completed_at: '2026-11-01T10:01:00.000Z', metadata: { total_cost_usd: cost } });
+    const run = (id, cost) => ({ id, workflow_name: 'hornbook-task', user_message: `${id} x`, status: 'completed', started_at: '2026-11-01T10:00:00.000Z', completed_at: '2026-11-01T10:01:00.000Z', metadata: { total_cost_usd: cost } });
     const task = (id) => ({ id, chars: 1000, class: 'S', criteria: 1, steps: 1, paths: 1, files: null, lines: { code: null, tests: null, docs: null }, groomRounds: 0, reviewRounds: null });
     const text = renderCosts({ runs: [run('DH-21', 0.004), run('DH-22', 0.005)], total: 2 }, { ledger: 'a'.repeat(40), tasks: [task('DH-21'), task('DH-22')] }).text;
     // Each task keeps its own rounded figure in both tables.
@@ -432,7 +432,7 @@ describe('the class USD mean', () => {
 });
 
 // Runs the spend limit stopped (DH-966): s1 and s4 have no Archon total, s2 and s3 have one.
-const stopped = (id, task, status, cost) => ({ id, workflow_name: 'harness-task', user_message: `Backlog task ${task} (version x): T`, status, ...at('2026-11-03T10:00:00.000Z', 3600000),
+const stopped = (id, task, status, cost) => ({ id, workflow_name: 'hornbook-task', user_message: `Backlog task ${task} (version x): T`, status, ...at('2026-11-03T10:00:00.000Z', 3600000),
   metadata: { total_tokens_in: 1000, total_cache_read_tokens: 0, total_tokens_out: 100, ...(cost !== undefined && { total_cost_usd: cost }) } });
 const STOPPED = { runs: [stopped('s4444444-x', 'DH-31', 'failed'), stopped('s3333333-x', 'DH-31', 'failed', 2.5), stopped('s2222222-x', 'DH-30', 'completed', 1.5), stopped('s1111111-x', 'DH-30', 'failed')], total: 4 };
 const cells = (text, run) => text.split('\n').find((l) => l.startsWith(`| ${run.slice(0, 8)} |`)).split(' | ').slice(5).join(' | ');
@@ -481,7 +481,7 @@ describe('a run the spend limit stopped', () => {
     // s1: an early stop line without usd, then two with it (the last wins), then a line that is no stop; s2 has Archon's total;
     // s3's stop is empty, s4's usd is 0, and s5 has no stop; s6 is not in the list.
     const LOG = lines(
-      { run: 's1111111-x', workflow: 'harness-task', stopped: 'run limit $30.00 reached', at: 'a' },
+      { run: 's1111111-x', workflow: 'hornbook-task', stopped: 'run limit $30.00 reached', at: 'a' },
       { run: 's1111111-x', stopped: 'run limit $30.00 reached', usd: 30.384535 },
       'not json {',
       { run: 's1111111-x', stopped: 'run limit $30.00 reached', usd: 31.5 },

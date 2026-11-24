@@ -2,10 +2,10 @@
 // Pure apart from one `git remote get-url origin`, whose failure is ignored. Returns rule names, never the text found.
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { manifestPath, STATE_DIRS } from './names.mjs';
+import { manifestPath, STATE_DIRS, WORKFLOW_LAYOUT, OLD_WORKFLOW_LAYOUT } from './names.mjs';
 import { readJson } from './util.mjs';
 
-const HARNESS_PATHS = ['.archon/workflows/harness/', '.claude/skills/hb-', '.agents/skills/hb-', ...STATE_DIRS.map((d) => `${d}/`)];
+const HARNESS_PATHS = [`${WORKFLOW_LAYOUT.installed}/`, `${OLD_WORKFLOW_LAYOUT.installed}/`, '.claude/skills/hb-', '.agents/skills/hb-', ...STATE_DIRS.map((d) => `${d}/`)];
 // Punctuation around a word in prose is not part of the token.
 const trim = (t) => t.replace(/^["'`([{<]+/, '').replace(/[\]"'`)}>.,;:!?]+$/, '');
 

@@ -33,7 +33,7 @@ const archon = (rows) => ({ runs: () => (Array.isArray(rows) ? { runs: rows } : 
 const emptyArchon = archon([]);
 const projectFixture = () => snapshot('brief project', makeProject);
 const actions = (b) => new Map(b.next.map((n) => [n.id, n.action]));
-const runRow = (id, fields = {}) => ({ id, workflow_name: 'harness-task', user_message: '', status: 'completed', ...fields });
+const runRow = (id, fields = {}) => ({ id, workflow_name: 'hornbook-task', user_message: '', status: 'completed', ...fields });
 
 // --- named fixtures: each returns a fresh copy, built once per file ---
 
@@ -164,7 +164,7 @@ describe('hb task brief: the backlog part', () => {
     assert.equal(a.get('DH-1'), 'claim: hb task claim DH-1 --as <you>');
     assert.equal(a.get('DH-2'), 'paused: resume needs the PO, owner or a delegated human');
     assert.equal(a.get('DH-4'), 'waits: dependency DH-8 is REFINING');
-    assert.equal(a.get('DH-9'), 'run: hb run harness-task --task DH-9 --as codex:w1');
+    assert.equal(a.get('DH-9'), 'run: hb run hornbook-task --task DH-9 --as codex:w1');
     assert.match(b.text, /(?:^|\n)next\n {2}DH-1 READY claim: hb task claim DH-1 --as <you>/);
   });
 
@@ -241,7 +241,7 @@ describe('hb task brief: the backlog part', () => {
       base: s.batchBaseline, head: s.inputs.taskBranch, findings: [{ id: 'F1', severity: 'should', text: 'fix it' }],
     })], { as: 'claude:rev2' });
     const second = briefJson(p.project);
-    assert.equal(actions(second).get('DH-1'), 'adjudicate: hb run harness-adjudicate --task DH-1 --subject code --as <coordinator>');
+    assert.equal(actions(second).get('DH-1'), 'adjudicate: hb run hornbook-adjudicate --task DH-1 --subject code --as <coordinator>');
   });
 
   test('a VERIFY task names the integration and an ACCEPTANCE task its owner; finished work has no claim', () => {
@@ -369,7 +369,7 @@ describe('hb brief: the whole project', () => {
     const missing = brief(other, { fetch: false, now: NOW, archon: archon([runRow('run-new')]) });
     assert.equal(missing.runs.toRecord.entries[0].run, 'run-new');
     assert.deepEqual(missing.runs.toRecord.unavailable, ['backlog receipts: no backlog in this project']);
-    assert.match(briefText(missing), /runs to record\nunavailable: backlog receipts: no backlog in this project\n  run-new harness-task/);
+    assert.match(briefText(missing), /runs to record\nunavailable: backlog receipts: no backlog in this project\n  run-new hornbook-task/);
   });
 
   test('the next brief reports the ledger commits, new tasks, and the runs that started and ended since the last one', () => {
@@ -446,16 +446,16 @@ describe('hb brief: the whole project', () => {
     const ago = (minutes) => new Date(Date.parse(NOW) - minutes * 60000).toISOString();
     const result = brief(project, { fetch: false, now: NOW, archon: archon([
       runRow('11111111-aaaa', { user_message: 'Backlog task DH-7 - do it', status: 'running', current_step_name: 'implement', started_at: ago(90) }),
-      { id: '22222222-bbbb', workflow_name: 'harness-adjudicate', user_message: 'Look at this', status: 'pending', current_step_name: null, started_at: ago(5) },
-      { id: '33333333-cccc', workflow_name: 'harness-task', user_message: '', status: 'paused', current_step_name: null, started_at: null },
+      { id: '22222222-bbbb', workflow_name: 'hornbook-adjudicate', user_message: 'Look at this', status: 'pending', current_step_name: null, started_at: ago(5) },
+      { id: '33333333-cccc', workflow_name: 'hornbook-task', user_message: '', status: 'paused', current_step_name: null, started_at: null },
       runRow('44444444-dddd', { user_message: 'Backlog task DH-9', status: 'completed', started_at: ago(1) }),
     ]) });
     assert.deepEqual(result.runs.active, [
-      { id: '11111111', workflow: 'harness-task', task: 'DH-7', status: 'running', currentStep: 'implement', elapsed: '1h 30m' },
-      { id: '22222222', workflow: 'harness-adjudicate', task: 'Look', status: 'pending', currentStep: null, elapsed: '5m' },
-      { id: '33333333', workflow: 'harness-task', task: null, status: 'paused', currentStep: null, elapsed: null },
+      { id: '11111111', workflow: 'hornbook-task', task: 'DH-7', status: 'running', currentStep: 'implement', elapsed: '1h 30m' },
+      { id: '22222222', workflow: 'hornbook-adjudicate', task: 'Look', status: 'pending', currentStep: null, elapsed: '5m' },
+      { id: '33333333', workflow: 'hornbook-task', task: null, status: 'paused', currentStep: null, elapsed: null },
     ]);
-    assert.match(briefText(result), /runs in progress\n {2}11111111 harness-task DH-7 running step implement elapsed 1h 30m/);
+    assert.match(briefText(result), /runs in progress\n {2}11111111 hornbook-task DH-7 running step implement elapsed 1h 30m/);
     const broken = brief(project, { fetch: false, now: NOW, archon: { runs: () => { throw new Error('archon exploded'); }, get: () => ({}) } });
     assert.equal(broken.runs.active.unavailable, 'archon exploded');
     assert.match(briefText(broken), /runs in progress\nunavailable: archon exploded/);
@@ -469,13 +469,13 @@ describe('hb brief: the whole project', () => {
       run: 'run-named', head: git(project, 'rev-parse', 'origin/main'), verdict: 'passed',
     })], { as: 'codex:w1' });
     fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), [
-      JSON.stringify({ run: 'run-checked', workflow: 'harness-task', verdict: 'pass', at: NOW }),
-      JSON.stringify({ run: 'run-null', workflow: 'harness-task', verdict: 'pass', at: null }),
-      JSON.stringify({ run: 'run-untimed', workflow: 'harness-task', verdict: 'passed' }),
-      JSON.stringify({ run: 'run-paused', workflow: 'harness-task', verdict: 'paused', at: NOW }),
-      JSON.stringify({ launch: 'x', run: 'run-launch', workflow: 'harness-task', at: NOW }),
-      JSON.stringify({ run: 'run-retired', workflow: 'harness-task', retired: true, reason: 'its run folder was deleted', by: 'claude:coordinator', retiredAt: NOW }),
-      JSON.stringify({ run: 'run-retired-partial', workflow: 'harness-task', retired: true, reason: '', by: 'claude:coordinator', retiredAt: NOW }),
+      JSON.stringify({ run: 'run-checked', workflow: 'hornbook-task', verdict: 'pass', at: NOW }),
+      JSON.stringify({ run: 'run-null', workflow: 'hornbook-task', verdict: 'pass', at: null }),
+      JSON.stringify({ run: 'run-untimed', workflow: 'hornbook-task', verdict: 'passed' }),
+      JSON.stringify({ run: 'run-paused', workflow: 'hornbook-task', verdict: 'paused', at: NOW }),
+      JSON.stringify({ launch: 'x', run: 'run-launch', workflow: 'hornbook-task', at: NOW }),
+      JSON.stringify({ run: 'run-retired', workflow: 'hornbook-task', retired: true, reason: 'its run folder was deleted', by: 'claude:coordinator', retiredAt: NOW }),
+      JSON.stringify({ run: 'run-retired-partial', workflow: 'hornbook-task', retired: true, reason: '', by: 'claude:coordinator', retiredAt: NOW }),
     ].join('\n') + '\n');
     const t = tmp();
     const log = path.join(t, 'logs', 'run.jsonl');
@@ -492,23 +492,23 @@ describe('hb brief: the whole project', () => {
       runRow('run-launch'),
       runRow('run-retired'),
       runRow('run-retired-partial'),
-      { ...runRow('run-groom', { user_message: 'Backlog task DH-1' }), workflow_name: 'harness-groom', status: 'failed' },
+      { ...runRow('run-groom', { user_message: 'Backlog task DH-1' }), workflow_name: 'hornbook-groom', status: 'failed' },
       { ...runRow('run-cancelled'), status: 'cancelled' },
       { ...runRow('run-blocked'), status: 'blocked' },
-      { ...runRow('run-adj', { user_message: 'Backlog task DH-1' }), workflow_name: 'harness-adjudicate' },
-      { ...runRow('run-adj-none'), workflow_name: 'harness-adjudicate' },
-      { ...runRow('run-adj-failed'), workflow_name: 'harness-adjudicate', status: 'failed' },
+      { ...runRow('run-adj', { user_message: 'Backlog task DH-1' }), workflow_name: 'hornbook-adjudicate' },
+      { ...runRow('run-adj-none'), workflow_name: 'hornbook-adjudicate' },
+      { ...runRow('run-adj-failed'), workflow_name: 'hornbook-adjudicate', status: 'failed' },
     ] }), get: (id) => ({ transcript_path: id === 'run-adj' ? log : bare }) };
     const result = brief(project, { fetch: false, now: NOW, archon: client });
     assert.deepEqual(result.runs.toRecord, [
-      { kind: 'run', run: 'run-null', workflow: 'harness-task', task: null, status: 'completed', action: 'record: hb run --check run-null --as <you>' },
-      { kind: 'run', run: 'run-untimed', workflow: 'harness-task', task: null, status: 'completed', action: 'record: hb run --check run-untimed --as <you>' },
-      { kind: 'run', run: 'run-paused', workflow: 'harness-task', task: null, status: 'completed', action: 'record: hb run --check run-paused --as <you>' },
-      { kind: 'run', run: 'run-launch', workflow: 'harness-task', task: null, status: 'completed', action: 'record: hb run --check run-launch --as <you>' },
-      { kind: 'run', run: 'run-retired-partial', workflow: 'harness-task', task: null, status: 'completed', action: 'record: hb run --check run-retired-partial --as <you>' },
-      { kind: 'run', run: 'run-groom', workflow: 'harness-groom', task: 'DH-1', status: 'failed', action: 'record: hb run --check run-groom --as <you>' },
-      { kind: 'run', run: 'run-cancelled', workflow: 'harness-task', task: null, status: 'cancelled', action: 'record: hb run --check run-cancelled --as <you>' },
-      { kind: 'adjudication', run: 'run-adj', workflow: 'harness-adjudicate', task: 'DH-1', status: 'completed', action: 'inspect: hb run --check run-adj --as <coordinator>' },
+      { kind: 'run', run: 'run-null', workflow: 'hornbook-task', task: null, status: 'completed', action: 'record: hb run --check run-null --as <you>' },
+      { kind: 'run', run: 'run-untimed', workflow: 'hornbook-task', task: null, status: 'completed', action: 'record: hb run --check run-untimed --as <you>' },
+      { kind: 'run', run: 'run-paused', workflow: 'hornbook-task', task: null, status: 'completed', action: 'record: hb run --check run-paused --as <you>' },
+      { kind: 'run', run: 'run-launch', workflow: 'hornbook-task', task: null, status: 'completed', action: 'record: hb run --check run-launch --as <you>' },
+      { kind: 'run', run: 'run-retired-partial', workflow: 'hornbook-task', task: null, status: 'completed', action: 'record: hb run --check run-retired-partial --as <you>' },
+      { kind: 'run', run: 'run-groom', workflow: 'hornbook-groom', task: 'DH-1', status: 'failed', action: 'record: hb run --check run-groom --as <you>' },
+      { kind: 'run', run: 'run-cancelled', workflow: 'hornbook-task', task: null, status: 'cancelled', action: 'record: hb run --check run-cancelled --as <you>' },
+      { kind: 'adjudication', run: 'run-adj', workflow: 'hornbook-adjudicate', task: 'DH-1', status: 'completed', action: 'inspect: hb run --check run-adj --as <coordinator>' },
     ]);
     assert.ok(!briefText(result).includes('run-named'));
     assert.ok(!briefText(result).includes('run-adj-none'));
@@ -567,7 +567,7 @@ describe('hb brief: the whole project', () => {
     // Only the local remote-tracking ref goes; no branch on origin is touched.
     git(missing.project, 'update-ref', '-d', 'refs/remotes/origin/hb/task/DH-1');
     assert.deepEqual(brief(missing.project, { fetch: false, now: NOW, archon: emptyArchon }).staleBranches, [
-      { task: 'DH-1', branch: 'hb/task/DH-1', release: null, active: null, note: 'hb run harness-task prints the fix' },
+      { task: 'DH-1', branch: 'hb/task/DH-1', release: null, active: null, note: 'hb run hornbook-task prints the fix' },
     ]);
     const other = fixtures.claimed();
     const { project } = other;
@@ -581,8 +581,8 @@ describe('hb brief: the whole project', () => {
     git(project, 'checkout', '-q', 'main');
     fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'rel-B', history: [] }));
     const result = brief(project, { fetch: false, now: NOW, archon: emptyArchon });
-    assert.deepEqual(result.staleBranches, [{ task: 'DH-1', branch: 'hb/task/DH-1', release: 'rel-A', active: 'rel-B', note: 'hb run harness-task prints the fix' }]);
-    assert.match(briefText(result), /task branches on another release\n {2}DH-1 hb\/task\/DH-1 holds rel-A; active rel-B; hb run harness-task prints the fix/);
+    assert.deepEqual(result.staleBranches, [{ task: 'DH-1', branch: 'hb/task/DH-1', release: 'rel-A', active: 'rel-B', note: 'hb run hornbook-task prints the fix' }]);
+    assert.match(briefText(result), /task branches on another release\n {2}DH-1 hb\/task\/DH-1 holds rel-A; active rel-B; hb run hornbook-task prints the fix/);
   });
 
   test('spend is read from the first Total row of docs/costs.md', () => {
@@ -755,12 +755,12 @@ test('an adjudication disappears when inspected or named by any receipt', () => 
   const artifacts = path.join(root, 'artifacts/runs/run-adj');
   fs.mkdirSync(artifacts, { recursive: true });
   fs.writeFileSync(path.join(artifacts, 'proposal.json'), '{}');
-  const archon = { runs: () => [{ id: 'run-adj', workflow_name: 'harness-adjudicate', status: 'completed', user_message: 'DH-1', transcript_path: log }] };
+  const archon = { runs: () => [{ id: 'run-adj', workflow_name: 'hornbook-adjudicate', status: 'completed', user_message: 'DH-1', transcript_path: log }] };
   const options = { fetch: false, now: '2026-01-02T00:00:00Z', archon };
   writeBacklog([]);
   const inspected = brief(project, options);
-  assert.deepEqual(inspected.runs.toRecord, [{ kind: 'adjudication', run: 'run-adj', workflow: 'harness-adjudicate', task: 'DH-1', status: 'completed', action: 'inspect: hb run --check run-adj --as <coordinator>' }]);
-  assert.match(briefText(inspected), /runs to record\n  run-adj harness-adjudicate DH-1 inspect:/);
+  assert.deepEqual(inspected.runs.toRecord, [{ kind: 'adjudication', run: 'run-adj', workflow: 'hornbook-adjudicate', task: 'DH-1', status: 'completed', action: 'inspect: hb run --check run-adj --as <coordinator>' }]);
+  assert.match(briefText(inspected), /runs to record\n  run-adj hornbook-adjudicate DH-1 inspect:/);
   for (const entry of [{ run: 'run-adj', verdict: 'paused', at: NOW }, { run: 'run-adj', verdict: 'passed', at: null }]) {
     fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), JSON.stringify(entry));
     assert.deepEqual(brief(project, options).runs.toRecord, inspected.runs.toRecord);
@@ -784,11 +784,11 @@ test('an unreadable adjudication is reported while other runs remain visible', (
   fs.writeFileSync(path.join(root, 'artifacts/runs/run-unreadable'), 'not a directory');
   const archon = {
     runs: () => [
-      { id: 'run-unreadable', workflow_name: 'harness-adjudicate', status: 'completed', transcript_path: path.join(root, 'logs', 'run.jsonl') },
-      { id: 'run-broken', workflow_name: 'harness-adjudicate', status: 'completed' },
-      { id: 'run-no-path', workflow_name: 'harness-adjudicate', status: 'completed' },
-      { id: 'run-task', workflow_name: 'harness-task', status: 'completed' },
-      { id: 'run-absent', workflow_name: 'harness-adjudicate', status: 'completed', transcript_path: path.join(root, 'logs', 'run.jsonl') },
+      { id: 'run-unreadable', workflow_name: 'hornbook-adjudicate', status: 'completed', transcript_path: path.join(root, 'logs', 'run.jsonl') },
+      { id: 'run-broken', workflow_name: 'hornbook-adjudicate', status: 'completed' },
+      { id: 'run-no-path', workflow_name: 'hornbook-adjudicate', status: 'completed' },
+      { id: 'run-task', workflow_name: 'hornbook-task', status: 'completed' },
+      { id: 'run-absent', workflow_name: 'hornbook-adjudicate', status: 'completed', transcript_path: path.join(root, 'logs', 'run.jsonl') },
     ],
     get: (id) => { if (id === 'run-no-path') return {}; throw new Error('detail unavailable'); },
   };
@@ -798,11 +798,11 @@ test('an unreadable adjudication is reported while other runs remain visible', (
     return value.runs.toRecord.unavailable[0];
   };
   assert.deepEqual(result.runs.toRecord, {
-    entries: [{ kind: 'run', run: 'run-task', workflow: 'harness-task', task: null, status: 'completed', action: 'record: hb run --check run-task --as <you>' }],
+    entries: [{ kind: 'run', run: 'run-task', workflow: 'hornbook-task', task: null, status: 'completed', action: 'record: hb run --check run-task --as <you>' }],
     unavailable: [expectUnreadable(result), 'adjudication run-broken: detail unavailable', 'adjudication run-no-path: missing transcript_path'],
   });
   assert.match(briefText(result), /unavailable: adjudication run-broken: detail unavailable/);
-  assert.match(briefText(result), /run-task harness-task/);
+  assert.match(briefText(result), /run-task hornbook-task/);
 });
 
 
@@ -816,7 +816,7 @@ test('unreadable task branch facts are reported while other runs remain visible'
   assert.equal(result.runs.toRecord.entries[0].run, 'run-other');
   assert.match(result.runs.toRecord.unavailable[0], /^task-run run-head: cannot compare head/);
   assert.match(briefText(result), /unavailable: task-run run-head: cannot compare head/);
-  assert.deepEqual(result.staleBranches, [{ task: 'DH-1', branch: 'hb/task/DH-1', release: null, active: null, note: 'hb run harness-task prints the fix' }]);
+  assert.deepEqual(result.staleBranches, [{ task: 'DH-1', branch: 'hb/task/DH-1', release: null, active: null, note: 'hb run hornbook-task prints the fix' }]);
   assert.match(briefText(result), /DH-1 hb\/task\/DH-1 holds no readable release/);
 });
 
@@ -832,7 +832,7 @@ test('malformed and release-less task ledgers report an unreadable release', () 
     git(project, 'commit', '-qm', 'task ledger');
     git(project, 'update-ref', 'refs/remotes/origin/hb/task/DH-1', 'HEAD');
     const result = brief(project, { fetch: false, now: NOW, archon: emptyArchon });
-    assert.deepEqual(result.staleBranches, [{ task: 'DH-1', branch: 'hb/task/DH-1', release: null, active: 'rel-active', note: 'hb run harness-task prints the fix' }]);
+    assert.deepEqual(result.staleBranches, [{ task: 'DH-1', branch: 'hb/task/DH-1', release: null, active: 'rel-active', note: 'hb run hornbook-task prints the fix' }]);
     assert.match(briefText(result), /DH-1 hb\/task\/DH-1 holds no readable release; active rel-active/);
   }
 });
@@ -975,8 +975,8 @@ test('implement guidance reads active release overrides and survives missing or 
   const { project } = releaseProject();
   setActive(project);
   const dir = path.join(project, '.harness/releases/rel-A');
-  fs.mkdirSync(path.join(dir, 'archon/harness/harness-task'), { recursive: true });
-  const workflow = path.join(dir, 'archon/harness/harness-task/harness-task.yaml');
+  fs.mkdirSync(path.join(dir, 'archon/hornbook/hornbook-task'), { recursive: true });
+  const workflow = path.join(dir, 'archon/hornbook/hornbook-task/hornbook-task.yaml');
   fs.writeFileSync(workflow, 'provider: codex\nmodel: other\neffort: low\nnodes:\n  - id: implement\n    model: gpt-6.1-terra\n    effort: high\n    prompt: hi\n');
   const release = path.join(dir, 'release.json');
   fs.writeFileSync(release, '{}');
@@ -989,9 +989,9 @@ test('implement guidance reads active release overrides and survives missing or 
     assert.equal(result.implementGuidance.guidance.model, 'gpt-6.1-terra');
     assert.match(briefText(result), /codex\/gpt-6\.1-terra high/);
   }
-  fs.writeFileSync(release, JSON.stringify({ archon: { models: { 'harness-task': { implement: { provider: 'codex', model: 'gpt-6.1-terra', effort: 'medium' } } } } }));
+  fs.writeFileSync(release, JSON.stringify({ archon: { models: { 'hornbook-task': { implement: { provider: 'codex', model: 'gpt-6.1-terra', effort: 'medium' } } } } }));
   assert.equal(read().implementGuidance.guidance.effort, 'medium');
-  fs.writeFileSync(release, JSON.stringify({ archon: { models: { 'harness-task': { implement: { provider: 'codex', model: 'unknown', effort: 'high' } } } } }));
+  fs.writeFileSync(release, JSON.stringify({ archon: { models: { 'hornbook-task': { implement: { provider: 'codex', model: 'unknown', effort: 'high' } } } } }));
   assert.match(read().implementGuidance.unavailable, /no guidance/);
   fs.unlinkSync(workflow);
   const result = read();

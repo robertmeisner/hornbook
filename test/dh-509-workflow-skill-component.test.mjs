@@ -217,7 +217,7 @@ test('the documented route adopts the kept copy and hb upgrade keeps the edit', 
 
   const built = statePath(dir, 'build/route-0.1.1');
   assert.equal(fs.readFileSync(path.join(built, 'skills/ponytail/SKILL.md'), 'utf8'), projectText);
-  assert.match(fs.readFileSync(path.join(built, 'archon/harness/mini/mini.yaml'), 'utf8'), /Our project keeps its own ponytail rules\./);
+  assert.match(fs.readFileSync(path.join(built, 'archon/hornbook/mini/mini.yaml'), 'utf8'), /Our project keeps its own ponytail rules\./);
 
   hbOk(dir, 'apply');
   assert.equal(readActive(dir).release, 'route-0.1.1');

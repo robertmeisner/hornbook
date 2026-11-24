@@ -93,5 +93,5 @@ test('the routing test no longer requires components/workflows/ and keeps the st
   const source = read('test/workflow-routing.test.mjs');
   const strings = source.slice(source.indexOf('const ROUTING_STRINGS = ['), source.indexOf('];', source.indexOf('const ROUTING_STRINGS = [')));
   absent(strings, ["'components/workflows/'"], 'ROUTING_STRINGS');
-  present(strings, ["'hb component add <id> workflows --local <dir>'", "'hb:default'", "'cannot be replaced'", "'hb upgrade'", "'harness-groom or harness-task is missing'"], 'ROUTING_STRINGS');
+  present(strings, ["'hb component add <id> workflows --local <dir>'", "'hb:default'", "'cannot be replaced'", "'hb upgrade'", "'hornbook-groom or hornbook-task is missing'"], 'ROUTING_STRINGS');
 });

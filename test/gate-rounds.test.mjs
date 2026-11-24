@@ -15,7 +15,7 @@ const page = (n) => String(n).padStart(2, '0');
 const tmp = (p) => fs.mkdtempSync(path.join(TEST_TMP, p));
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
 
-// The checks node of a harness-task run has the caller variables set, so every case starts without them.
+// The checks node of a hornbook-task run has the caller variables set, so every case starts without them.
 function gate(cwd, args, caller = {}, input = '') {
   const env = { ...process.env };
   delete env.WORKFLOW_ID;
@@ -34,8 +34,8 @@ const TEMPLATE = (() => {
   git(dir, 'config', 'user.name', 't');
   git(dir, 'config', 'user.email', 't@t');
   fs.appendFileSync(path.join(dir, '.git/info/exclude'), '\nart/\n.archon/\n');
-  writeJson(path.join(dir, '.archon/workflows/harness/.shared/checks.json'), { test: 'node -e ""' });
-  writeJson(path.join(dir, '.archon/workflows/harness/.shared/identity.json'), { release: 'r1' });
+  writeJson(path.join(dir, '.archon/workflows/hornbook/.shared/checks.json'), { test: 'node -e ""' });
+  writeJson(path.join(dir, '.archon/workflows/hornbook/.shared/identity.json'), { release: 'r1' });
   fs.writeFileSync(path.join(dir, 'f'), '0\n');
   git(dir, 'add', '-A');
   git(dir, 'commit', '-qm', 'c0');
@@ -477,7 +477,7 @@ test('check-proposal keeps every value the drafter wrote, and the filled proposa
 
 test('a failing check setup leaves the deferred fix round retryable', () => {
   const cwd = repo();
-  const setup = path.join(cwd, '.archon/workflows/harness/.shared/check-setup.json');
+  const setup = path.join(cwd, '.archon/workflows/hornbook/.shared/check-setup.json');
   reviewed(cwd, 1);
   commit(cwd, 'fix');
   deferredFix(cwd, 1);

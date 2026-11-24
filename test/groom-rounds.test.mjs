@@ -21,7 +21,7 @@ const fixtureNodes = () => readJson(path.join(FIXTURE, 'nodes.json'));
 
 // --- gate ---
 
-// The checks node of a harness-task run has the caller variables set, so every case starts without them.
+// The checks node of a hornbook-task run has the caller variables set, so every case starts without them.
 function gate(cwd, args, caller = {}, input = '') {
   const env = { ...process.env };
   delete env.WORKFLOW_ID;
@@ -210,7 +210,7 @@ test('the gate tests pass inside a node that already has caller variables set', 
 // --- host-side round check ---
 
 const record = (nodes, status = 'completed') => ({
-  run: RUN, workflow: 'harness-groom', status, provenance: { task: 'DH-33', provider: 'codex', requestedModel: 'm' },
+  run: RUN, workflow: 'hornbook-groom', status, provenance: { task: 'DH-33', provider: 'codex', requestedModel: 'm' },
   nodes: Object.fromEntries(nodes.map((n) => [n.nodeId, n.state])), outputs: Object.fromEntries(nodes.map((n) => [n.nodeId, n.outputPreview ?? null])),
 });
 const batchOf = (nodes, art, status) => buildBatch(record(nodes, status), { actor: 'claude:coord', artifacts: art, status: {} }).batch;
@@ -333,14 +333,14 @@ test('a folder that is not a round number is a problem and records nothing', () 
   assert.equal(batch.proposal, undefined);
 });
 
-test('verifyRun blocks a harness-groom run with round or session mismatches, checking sessions against the run release', () => {
+test('verifyRun blocks a hornbook-groom run with round or session mismatches, checking sessions against the run release', () => {
   const root = tmp('hb-verify-');
   const previous = { HB_HOME: process.env.HB_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS };
   process.env.HB_HOME = path.join(root, 'home');
   const p = path.join(root, 'p');
   const wt = path.join(root, 'wt');
   fs.mkdirSync(wt, { recursive: true });
-  const release = { id: 'test', gates: { 'harness-groom': ['provenance', 'final-gate'] }, tools: { archon: { version: 'test', bin: { [`${process.platform}-${process.arch}`]: path.basename(process.execPath) } } } };
+  const release = { id: 'test', gates: { 'hornbook-groom': ['provenance', 'final-gate'] }, tools: { archon: { version: 'test', bin: { [`${process.platform}-${process.arch}`]: path.basename(process.execPath) } } } };
   writeJson(path.join(p, '.harness/active.json'), { release: 'test' });
   writeJson(path.join(p, '.harness/releases/test/release.json'), release);
   writeJson(path.join(p, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
@@ -356,7 +356,7 @@ test('verifyRun blocks a harness-groom run with round or session mismatches, che
     fs.cpSync(art, path.join(root, 'artifacts/runs', runId), { recursive: true });
     const checkout = baseline ? { checkout_baseline: { commit: baseline } } : {};
     writeJson(detail, { status: 'completed', working_path: wt, transcript_path: path.join(root, 'logs', `${runId}.jsonl`), nodes, ...checkout });
-    return verifyRun(p, runId, 'harness-groom');
+    return verifyRun(p, runId, 'hornbook-groom');
   };
   const sh = (...a) => {
     const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { cwd: p, encoding: 'utf8', windowsHide: true });
@@ -405,12 +405,12 @@ test('verifyRun blocks a harness-groom run with round or session mismatches, che
     assert.deepEqual(fixed.problems, []);
     assert.equal(fixed.verdict, 'passed');
     // Sessions are checked against the release the run's provenance names, not the active one.
-    activeRelease({ sessions: { 'harness-groom': { 'draft-r2': { resume: 'draft-r1' } } } });
+    activeRelease({ sessions: { 'hornbook-groom': { 'draft-r2': { resume: 'draft-r1' } } } });
     sh('init', '-q', '-b', 'main');
     const baselines = {
       'old-none': olderRelease('old-none'),
-      'old-fresh': olderRelease('old-fresh', { sessions: { 'harness-groom': { 'draft-r2': 'fresh' } } }),
-      'old-altered': olderRelease('old-altered', { sessions: { 'harness-groom': { 'draft-r2': { resume: 'draft-r1' } } } }, { alter: true }),
+      'old-fresh': olderRelease('old-fresh', { sessions: { 'hornbook-groom': { 'draft-r2': 'fresh' } } }),
+      'old-altered': olderRelease('old-altered', { sessions: { 'hornbook-groom': { 'draft-r2': { resume: 'draft-r1' } } } }, { alter: true }),
     };
     const onRelease = (id) => {
       const { art: a, nodes: n } = renumbered();
@@ -595,7 +595,7 @@ test('a round settles on its own files: SIZE findings are ignored, an over-budge
   const fresh = gateDir();
   assert.equal(settledCode(savedRound(PROPOSAL_SIZE.chars, { '1.md': draft(fresh.art, 1, 10) }).cwd), 1, 'an over-budget draft');
 
-  const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
+  const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/hornbook-groom/hornbook-groom.yaml'), 'utf8');
   // Integrity runs whatever the cycle did, so an unsettled run still proves its release, baseline and worktree.
   const integrity = yaml.slice(yaml.indexOf('- id: integrity'), yaml.indexOf('- id: final-gate'));
   assert.match(integrity, /trigger_rule: all_done/);
@@ -622,7 +622,7 @@ const proposalOf = (sections = BASE.sections, paths = BASE.meta.paths) => render
 const SMALL = { description: 'Short.', scope: 'The change.', excluded: 'Nothing else.', acceptance: [{ checked: false, text: 'It works' }], dod: [{ checked: false, text: 'Tests pass' }], plan: '1. Build it', questions: '', notes: '', summary: '' };
 
 test('the independent criteria and plan boundaries reach L at 11, with a recorded keep-whole exception', () => {
-  const prompt = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8').replace(/\s+/g, ' ');
+  const prompt = fs.readFileSync(path.join(repoRoot, 'components/workflows/hornbook-groom/hornbook-groom.yaml'), 'utf8').replace(/\s+/g, ' ');
   assert.match(prompt, /either acceptance criteria or plan steps exceed 6, regardless of character or path size, unless Implementation Notes record a coordinator decision to keep the task whole/);
   assert.match(prompt, /For smaller tasks retain the split decision and budget rules/);
   for (const field of ['criteria', 'steps']) {
@@ -769,8 +769,8 @@ test('SPLIT and GROWTH findings a model writes are dropped, and neither changes 
   assert.equal(settled([{ id: 'S2', severity: 'should', text: 'advice' }], [{ id: 'S1', severity: 'should', text: 'advice' }]), 0, 'a should finding is advice');
 });
 
-test('the harness-groom drafter and synthesis prompts state the size budget and how to split', () => {
-  const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8').replace(/\s+/g, ' ');
+test('the hornbook-groom drafter and synthesis prompts state the size budget and how to split', () => {
+  const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/hornbook-groom/hornbook-groom.yaml'), 'utf8').replace(/\s+/g, ' ');
   const draftPrompt = yaml.slice(yaml.indexOf('- id: draft'), yaml.indexOf('- id: check-proposal'));
   const synthPrompt = yaml.slice(yaml.indexOf('- id: synthesize'), yaml.indexOf('- id: save-synthesis'));
   for (const s of [
@@ -801,7 +801,7 @@ test('the harness-groom drafter and synthesis prompts state the size budget and 
 });
 
 test('groom asks for meaningful checks without treating the path inventory as exhaustive', () => {
-  const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8').replace(/\s+/g, ' ');
+  const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/hornbook-groom/hornbook-groom.yaml'), 'utf8').replace(/\s+/g, ' ');
   for (const phrase of ['not an exhaustive file or method restriction', 'Specify meaningful checks for the outcome', 'Scope, Excluded, explicit user and file restrictions', 'notes alone grant no authority', 'missing meaningful check is a should finding']) assert.ok(yaml.includes(phrase), phrase);
 });
 
@@ -828,7 +828,7 @@ test('task-fields states the size classes and the split decision, and the drafte
     'Reviewers check that decision as part of their review.',
     'A finding that a task should or should not be split is a nit.',
   ]) assert.ok(fields.includes(s), s);
-  const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8').replace(/\s+/g, ' ');
+  const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/hornbook-groom/hornbook-groom.yaml'), 'utf8').replace(/\s+/g, ' ');
   const draftPrompt = yaml.slice(yaml.indexOf('- id: draft'), yaml.indexOf('- id: check-proposal'));
   assert.ok(draftPrompt.includes('Before you draft the full task, decide whether the work is one task or a split, and record that decision in Implementation Notes as task-fields.md describes.'));
   assert.ok(draftPrompt.indexOf('Before you draft the full task') < draftPrompt.indexOf('Write the complete task file'), 'the decision comes before the full draft');
@@ -847,13 +847,13 @@ test('task-fields states the build-step limits, the draft prompt has the documen
     'the checks gate runs the configured checks', 'Data outside the repository is quoted into the task',
     'asks a build step to breach one of these limits is a should finding', "the same check stated as the gate's or the coordinator's is not a breach",
   ]) assert.ok(bullet.includes(s), s);
-  const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8').replace(/\s+/g, ' ');
+  const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/hornbook-groom/hornbook-groom.yaml'), 'utf8').replace(/\s+/g, ' ');
   const draftPrompt = yaml.slice(yaml.indexOf('- id: draft'), yaml.indexOf('- id: check-proposal'));
   const search = "For each statement the task changes, grep the project's own user and operating documentation (for example its docs, README and skill pages, but never generated harness paths) for it, and list every hit in Scope or Definition of Done.";
   assert.ok(draftPrompt.includes(search), 'the draft prompt has the documentation search');
   assert.equal(yaml.split(search).length, 2, 'the sentence is in the draft prompt only');
   for (const shipped of [bullet, search]) assert.doesNotMatch(shipped, /\/|\.harness|\.claude|AGENTS|hornbook|hb-/i, 'shipped text names no path of this repository');
-  for (const [f, start] of [['docs/workflows.md', '| `draft` |'], ['docs/guide.md', 'It fills in the rest of the task'], ['docs/readme-reference.md', '- **`harness-groom`:**']]) {
+  for (const [f, start] of [['docs/workflows.md', '| `draft` |'], ['docs/guide.md', 'It fills in the rest of the task'], ['docs/readme-reference.md', '- **`hornbook-groom`:**']]) {
     const text = lines(f).find((l) => l.trimStart().startsWith(start));
     for (const s of ["searches the project's own documentation for each statement the task changes", 'drafters and reviewers apply the build-step limits of `task-fields.md`']) assert.ok(text?.includes(s), `${f}: ${s}`);
   }
@@ -949,7 +949,7 @@ test('gate proposal refuses the DH-68 mistake before writing anything', () => {
 });
 
 test('the drafter and synthesis prompts list every defined section marker and no other', () => {
-  const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
+  const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/hornbook-groom/hornbook-groom.yaml'), 'utf8');
   const node = (id) => { const from = yaml.indexOf(`- id: ${id}\n`); return yaml.slice(from, yaml.indexOf('- id: ', from + 1)); };
   for (const id of ['draft', 'synthesize']) assert.deepEqual([...new Set(markersIn(node(id)))].sort(), [...DEFINED].sort(), id);
   assert.equal(markersIn(node('draft')).join(' '), DEFINED.join(' '), 'the draft prompt lists them in SECTIONS order');
@@ -991,12 +991,12 @@ test('proposal gate accepts wrapped front matter in parent and split drafts', ()
 });
 
 test('groom reviewers check task defects, budgets, and complete split parents', () => {
-  const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
+  const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/hornbook-groom/hornbook-groom.yaml'), 'utf8');
   for (const phrase of ['material contradictions between scope, criteria and plan', 'another task coordinator or unavailable resources', 'integration-branch code and tests', 'intentional changes to existing behavior', 'states, operations and runtime', 'missing or disabled limits impose no numeric threshold', 'unbounded or impractical exponential workloads', 'parent must have acceptance criteria naming its children', 'ordered delivery plan', 'proposal-refusal.txt']) assert.ok(yaml.includes(phrase), phrase);
 });
 
 test('grooming preserves authority and batches current ownership checks', () => {
-  const prompt = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
+  const prompt = fs.readFileSync(path.join(repoRoot, 'components/workflows/hornbook-groom/hornbook-groom.yaml'), 'utf8');
   for (const phrase of ['not an exhaustive file or method restriction', 'Scope, Excluded', 'notes alone grant no authority', 'hb task path-ownership', 'grants no permission or reservation']) assert.ok(prompt.includes(phrase), phrase);
 });
 
@@ -1092,7 +1092,7 @@ test('save-grill records a hash of each section of the reviewed proposal and kee
 });
 
 test('groom output schemas require a defect or question kind', () => {
-  const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
+  const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/hornbook-groom/hornbook-groom.yaml'), 'utf8');
   for (const id of ['grill-structure', 'grill-risk', 'synthesize']) {
     const start = yaml.indexOf(`- id: ${id}\n`);
     const node = yaml.slice(start, yaml.indexOf('- id: ', start + 1));

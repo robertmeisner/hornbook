@@ -209,7 +209,7 @@ test('DH-98: describe, it and t.test titles count, and a test result without a t
     'test the workflows document names every node',
     'test every model node has a row in the Jev mode inventory',
     'test the Jev mode inventory',
-    'test says Jev only for harness-adjudicate.propose and the two checks',
+    'test says Jev only for hornbook-adjudicate.propose and the two checks',
     'test gives each row its output and reason',
     'test hb validate passes on a release with jev set',
     'test rendered workflows hold no #hb-jev line',

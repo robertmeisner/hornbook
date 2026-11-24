@@ -56,7 +56,7 @@ function artifacts({ id, loadedVersion, proposal, rounds = 2, findings = () => [
 
 function record(art, { status = 'failed', outcome = 'limit-reached', limit = 2, problems } = {}) {
   return {
-    run: RUN, workflow: 'harness-groom', status, ...(outcome && { outcome, limit }), ...(problems && { problems }),
+    run: RUN, workflow: 'hornbook-groom', status, ...(outcome && { outcome, limit }), ...(problems && { problems }),
     provenance: readJson(path.join(art.dir, 'provenance.json')),
     nodes: Object.fromEntries(art.nodes.map((n) => [n.nodeId, n.state])),
     outputs: Object.fromEntries(art.nodes.map((n) => [n.nodeId, n.outputPreview ?? null])),

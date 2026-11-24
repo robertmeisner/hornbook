@@ -12,7 +12,7 @@ const RUN = 'run-models';
 const START = '0123456789abcdef0123456789abcdef01234567';
 const platform = `${process.platform}-${process.arch}`;
 const archonTool = { version: 'test', bin: { [platform]: path.basename(process.execPath) }, assets: { [platform]: { name: 'unused', sha256: 'x' } } };
-const MODELS = { 'harness-task': { plan: { provider: 'claude', model: 'opus', effort: 'high' }, review: { provider: 'codex', model: 'gpt-6.1-sol', effort: 'high' } } };
+const MODELS = { 'hornbook-task': { plan: { provider: 'claude', model: 'opus', effort: 'high' }, review: { provider: 'codex', model: 'gpt-6.1-sol', effort: 'high' } } };
 
 // A project with one active release, and the Archon binary in place under a temporary HB_HOME.
 function setup(archon) {
@@ -20,8 +20,8 @@ function setup(archon) {
   process.env.HB_HOME = path.join(root, 'home');
   const p = path.join(root, 'p');
   writeJson(path.join(p, '.harness/active.json'), { release: 'test' });
-  writeJson(path.join(p, '.harness/releases/test/release.json'), { id: 'test', gates: { 'harness-task': ['final-gate'] }, tools: { archon: archonTool }, archon });
-  const workflow = path.join(p, '.harness/releases/test/archon/harness/harness-task/harness-task.yaml');
+  writeJson(path.join(p, '.harness/releases/test/release.json'), { id: 'test', gates: { 'hornbook-task': ['final-gate'] }, tools: { archon: archonTool }, archon });
+  const workflow = path.join(p, '.harness/releases/test/archon/hornbook/hornbook-task/hornbook-task.yaml');
   fs.mkdirSync(path.dirname(workflow), { recursive: true });
   fs.copyFileSync(path.resolve('test/fixtures/legacy-review-workflow.yaml'), workflow);
   writeJson(path.join(p, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
@@ -72,7 +72,7 @@ test('verifyRun records bindings and blocks a mapped node that ran elsewhere or 
       writeFile(shim, `if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } process.stdout.write(require('fs').readFileSync(${JSON.stringify(detail)}, 'utf8')); process.exit(0);`);
       process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
       writeJson(detail, { events: [{ workflow_run_id: RUN, event_type: 'node_started', step_name: 'review-r1', data: { attempt: { id: 'attempt-1' } } }, { workflow_run_id: RUN, event_type: 'node_completed', step_name: 'review-r1', data: { attempt: { id: 'attempt-1' }, node_output: JSON.stringify({ verdict: 'approve' }) } }], status: 'completed', working_path: wt, transcript_path: path.join(root, 'logs', `${RUN}.jsonl`), checkout_baseline: { commit: START }, nodes });
-      return verifyRun(p, RUN, 'harness-task');
+      return verifyRun(p, RUN, 'hornbook-task');
     };
     const nodes = [
       { nodeId: 'provenance', state: 'completed', execution: { binding: {} } },
@@ -118,7 +118,7 @@ test('review receipts name the host and requested model of their own binding, fa
   const art = fs.mkdtempSync(path.join(TEST_TMP, 'models-receipts-'));
   for (const n of [1, 2]) writeJson(path.join(art, `reviews/0${n}.json`), { n, verdict: n === 1 ? 'changes' : 'approve', head: 'h', tree: 't', findings: [] });
   const record = {
-    run: RUN, workflow: 'harness-task', status: 'completed', verdict: 'passed', nodes: {},
+    run: RUN, workflow: 'hornbook-task', status: 'completed', verdict: 'passed', nodes: {},
     provenance: { task: 'Backlog task DH-8', provider: 'claude', requestedModel: 'opus' },
     bindings: { 'review-r2': { provider: 'codex', requestedModel: 'gpt-6.1-sol' } },
   };

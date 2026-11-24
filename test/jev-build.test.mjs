@@ -1,4 +1,4 @@
-// DH-98: the `jev` setting, its rendering into harness-adjudicate, and the release marker.
+// DH-98: the `jev` setting, its rendering into hornbook-adjudicate, and the release marker.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -63,20 +63,20 @@ test('a project inherits jev from its profile and may override it', () => {
 
 test('with jev off, no Jev node, marker or release file is rendered', async () => {
   const off = await build(false);
-  const kube = read(off, 'archon/harness/harness-adjudicate/harness-adjudicate.yaml');
+  const kube = read(off, 'archon/hornbook/hornbook-adjudicate/hornbook-adjudicate.yaml');
   assert.ok(!kube.includes('- id: propose-jev'), 'propose-jev is rendered with jev off');
   assert.ok(!kube.includes('save-proposal-jev'), 'the Jev save node is rendered with jev off');
   assert.match(kube, /- id: propose\n\s+depends_on: \[load\]/);
-  assert.ok(!fs.existsSync(path.join(off, 'archon/harness/.shared/jev.json')));
+  assert.ok(!fs.existsSync(path.join(off, 'archon/hornbook/.shared/jev.json')));
   for (const file of yamlFiles(off)) assert.ok(!/#hb-(?:jev|nojev)\b/.test(fs.readFileSync(file, 'utf8')), `${file} keeps a jev marker`);
 });
 
 test('with jev on, propose-jev runs first and the agent proposal runs only on its fallback', async () => {
   const off = await build(false);
   const on = await build(true);
-  assert.deepEqual(JSON.parse(read(on, 'archon/harness/.shared/jev.json')), { enabled: true });
-  assert.ok(!fs.existsSync(path.join(off, 'archon/harness/.shared/jev.json')));
-  const kube = read(on, 'archon/harness/harness-adjudicate/harness-adjudicate.yaml');
+  assert.deepEqual(JSON.parse(read(on, 'archon/hornbook/.shared/jev.json')), { enabled: true });
+  assert.ok(!fs.existsSync(path.join(off, 'archon/hornbook/.shared/jev.json')));
+  const kube = read(on, 'archon/hornbook/hornbook-adjudicate/hornbook-adjudicate.yaml');
   assert.match(kube, /- id: propose-jev\n\s+depends_on: \[load\]/);
   assert.match(kube, /- id: propose\n\s+depends_on: \[propose-jev\]\n\s+when: "\$propose-jev\.output == 'agent'"/);
   assert.match(kube, /- id: save-proposal\n\s+depends_on: \[propose\]/);
@@ -84,7 +84,7 @@ test('with jev on, propose-jev runs first and the agent proposal runs only on it
   assert.match(kube, /- id: final-gate # hb:gate\n\s+depends_on: \[save-proposal, save-proposal-jev\]\n\s+trigger_rule: all_done/);
   for (const file of yamlFiles(on)) assert.ok(!/#hb-(?:jev|nojev)\b/.test(fs.readFileSync(file, 'utf8')), `${file} keeps a jev marker`);
   // Only the adjudication workflow changes.
-  for (const name of ['harness-groom/harness-groom.yaml', 'harness-task/harness-task.yaml']) {
-    assert.equal(read(on, 'archon/harness', name), read(off, 'archon/harness', name), `${name} differs between the two builds`);
+  for (const name of ['hornbook-groom/hornbook-groom.yaml', 'hornbook-task/hornbook-task.yaml']) {
+    assert.equal(read(on, 'archon/hornbook', name), read(off, 'archon/hornbook', name), `${name} differs between the two builds`);
   }
 });

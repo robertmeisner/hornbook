@@ -1,4 +1,4 @@
-// harness-integrate launch: who may start it, the task state it needs, and the journal it pins before Archon starts.
+// hornbook-integrate launch: who may start it, the task state it needs, and the journal it pins before Archon starts.
 // A stub task script answers `show`; nothing here starts Archon.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -29,8 +29,8 @@ function project(integration = ALLOW) {
   git(dir, 'push', '-q', 'origin', 'main');
   fs.mkdirSync(path.join(dir, '.harness/bin'), { recursive: true });
   fs.writeFileSync(path.join(dir, '.harness/active.json'), JSON.stringify({ release: 'rel' }));
-  fs.mkdirSync(path.join(dir, '.harness/releases/rel/archon/harness/.shared'), { recursive: true });
-  fs.writeFileSync(path.join(dir, '.harness/releases/rel/archon/harness/.shared/checks.json'), JSON.stringify({ test: 'node --version' }));
+  fs.mkdirSync(path.join(dir, '.harness/releases/rel/archon/hornbook/.shared'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.harness/releases/rel/archon/hornbook/.shared/checks.json'), JSON.stringify({ test: 'node --version' }));
   fs.writeFileSync(path.join(dir, '.harness/bin/task.mjs'), `import fs from 'node:fs';
 process.stdout.write(JSON.stringify(JSON.parse(fs.readFileSync(new URL('../stub.json', import.meta.url), 'utf8'))[process.argv[2]]));
 `);
@@ -62,7 +62,7 @@ test('launch refuses every missing authority or task condition by name and start
     ['branch moved after review', (s) => { s.derived.inputs.taskBranch = 'd'.repeat(40); return s; }, {}, 'reviewed-head-mismatch'],
     ['no integration', (s) => { s.meta.integration = ''; return s; }, {}, 'no-integration'],
     ['integration not on origin', (s) => { s.meta.integration = 'release'; return s; }, {}, 'no-origin-target'],
-    ['Archon runs one', {}, { listRuns: () => ({ runs: [{ id: 'r1', workflow_name: 'harness-integrate', status: 'paused', user_message: 'DH-9 target=x' }] }) }, 'run-unfinished'],
+    ['Archon runs one', {}, { listRuns: () => ({ runs: [{ id: 'r1', workflow_name: 'hornbook-integrate', status: 'paused', user_message: 'DH-9 target=x' }] }) }, 'run-unfinished'],
   ];
   for (const [why, change, opts, want] of cases) {
     p.stub(typeof change === 'function' ? change : undefined);
@@ -72,7 +72,7 @@ test('launch refuses every missing authority or task condition by name and start
   }
   p.stub();
   // The PO may launch too, and another task's or a finished Archon run does not block.
-  const runs = () => ({ runs: [{ id: 'r1', workflow_name: 'harness-integrate', status: 'running', user_message: 'DH-10 target=x' }, { id: 'r2', workflow_name: 'harness-integrate', status: 'completed', user_message: 'DH-9 target=x' }] });
+  const runs = () => ({ runs: [{ id: 'r1', workflow_name: 'hornbook-integrate', status: 'running', user_message: 'DH-10 target=x' }, { id: 'r2', workflow_name: 'hornbook-integrate', status: 'completed', user_message: 'DH-9 target=x' }] });
   assert.equal(launch(p, { actor: 'human:robert', listRuns: runs }).actor, 'human:robert');
 });
 
@@ -85,7 +85,7 @@ test('launch pins the task, target, release and checks in a journal and a base b
   assert.equal(saved.message, `DH-9 target=${p.target} reviewed=${p.head} launch=${j.launch} actor=${saved.actor}`);
   assert.deepEqual(
     [saved.phase, saved.actor, saved.taskVersion, saved.batchBaseline, saved.claimBaseline, saved.reviewedHead, saved.ledger, saved.integration, saved.target, saved.release, saved.workflow, saved.base],
-    ['launching', COORD, 'v1', p.target, p.target, p.head, 'c'.repeat(40), 'main', p.target, 'rel', 'harness-integrate', `hb/integrate-base/${j.launch}`],
+    ['launching', COORD, 'v1', p.target, p.target, p.head, 'c'.repeat(40), 'main', p.target, 'rel', 'hornbook-integrate', `hb/integrate-base/${j.launch}`],
   );
   assert.deepEqual(saved.checks, { test: 'node --version' });
   assert.deepEqual(saved.permissionAtLaunch, { ok: true, reason: `integration.allow names ${COORD} for main` });
@@ -155,7 +155,7 @@ test('zero or multiple matching runs leave the launch pending and block the task
 test('a launch whose Archon child fails to start is removed with its base branch, so it blocks nothing', () => {
   const p = project();
   const a = launch(p);
-  settleFailedLaunch(p.dir, { ...a, started: true }, 'harness-integrate', Object.assign(new Error('spawn archon ENOENT'), { syscall: 'spawn archon' }));
+  settleFailedLaunch(p.dir, { ...a, started: true }, 'hornbook-integrate', Object.assign(new Error('spawn archon ENOENT'), { syscall: 'spawn archon' }));
   assert.deepEqual(journals(p.dir), []);
   assert.equal(bases(p), '');
   assert.equal(code(() => launch(p)), 'launched');

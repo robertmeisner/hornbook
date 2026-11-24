@@ -1,4 +1,4 @@
-// The expanded harness-task and harness-groom graphs, driven through Archon's node rules with the real gate commands.
+// The expanded hornbook-task and hornbook-groom graphs, driven through Archon's node rules with the real gate commands.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -17,10 +17,10 @@ const page = (n) => String(n).padStart(2, '0');
 const tmp = (p) => fs.mkdtempSync(path.join(TEST_TMP, p));
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
 const source = (name) => fs.readFileSync(path.join(repoRoot, `components/workflows/${name}/${name}.yaml`), 'utf8').replace(/\r\n/g, '\n');
-const TASK = expandRounds(source('harness-task'), 'harness-task.yaml');
+const TASK = expandRounds(source('hornbook-task'), 'hornbook-task.yaml');
 // The last allowed round the workflow hands to fix-check, read from the expanded graph.
 const MAX = Number(TASK.match(/gate\.mjs post-fix "\$ARTIFACTS_DIR" 1 (\d+)\n/)[1]);
-const GROOM = expandRounds(source('harness-groom'), 'harness-groom.yaml');
+const GROOM = expandRounds(source('hornbook-groom'), 'hornbook-groom.yaml');
 
 // The expanded YAML read line by line: id, depends_on, trigger_rule, when and the node's body text.
 function parseNodes(yaml) {
@@ -112,13 +112,13 @@ const TEMPLATE = (() => {
   return dir;
 })();
 
-// Runs the generated harness-task graph for one scenario. Model and script node outcomes come from the scenario;
+// Runs the generated hornbook-task graph for one scenario. Model and script node outcomes come from the scenario;
 // fix-check, the round checks, review-cycle and final-gate run the real gate commands.
 function taskScenario(scenario) {
   const cwd = tmp('hb-rw-');
   fs.cpSync(TEMPLATE, cwd, { recursive: true });
   const art = tmp('hb-rw-art-');
-  const shared = path.join(cwd, '.archon/workflows/harness/.shared');
+  const shared = path.join(cwd, '.archon/workflows/hornbook/.shared');
   writeJson(path.join(shared, 'identity.json'), { release: 'r1' });
   const childPid = path.join(art, 'child.pid');
   const fixture = path.join(art, 'check-fixture.mjs');
@@ -207,7 +207,7 @@ function taskScenario(scenario) {
   return result;
 }
 
-// harness-groom carries no guard or continue_after: its check output is the settled predicate the scenario gives.
+// hornbook-groom carries no guard or continue_after: its check output is the settled predicate the scenario gives.
 function groomScenario(settledRounds) {
   // A check after a settled round reads the latest saved round, so it stays settled when the round is skipped.
   const settled = (r) => settledRounds.some((k) => k <= r);
@@ -226,7 +226,7 @@ function groomScenario(settledRounds) {
   });
 }
 
-test('the expanded harness-task guards every check and waits on the previous fix-check', () => {
+test('the expanded hornbook-task guards every check and waits on the previous fix-check', () => {
   const graph = parseNodes(TASK);
   assert.ok(!graph.has('review-head-r4'), 'no round past the limit exists');
   assert.deepEqual(graph.get('fix-check-r1').deps, ['fix-r1']);
@@ -454,7 +454,7 @@ test('failed checks exhaust the review limit and a timeout blocks the next revie
   assert.equal(timed.state.get('final-gate'), 'failed');
 });
 
-test('harness-groom settles in round 2 without a round 3, or fails at its limit without extra rounds', () => {
+test('hornbook-groom settles in round 2 without a round 3, or fails at its limit without extra rounds', () => {
   const settled = groomScenario([2]);
   assert.equal(settled.output.get('refine-cycle-check-r1'), 'open');
   assert.equal(settled.state.get('draft-r2'), 'completed');

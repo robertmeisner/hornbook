@@ -9,7 +9,7 @@ import { localRemotePath, NEW_PROJECT_LIMITS } from './edit.mjs';
 import { countStep } from './evidence.mjs';
 import { builderIdentity } from './identity.mjs';
 import { EFFORTS, MODELS_FILE, parseNodes } from './models.mjs';
-import { manifestPath, statePath } from './names.mjs';
+import { manifestPath, statePath, workflowLayout } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
 import { reconcileStream } from './trial.mjs';
 import { exists, readJson, walk, writeJson } from './util.mjs';
@@ -217,7 +217,7 @@ export function releaseSteps(dir, archon) {
   try {
     const active = readActive(dir);
     if (!active?.release) return [];
-    const root = path.join(releasePath(dir, active.release), 'archon', 'harness');
+    const root = path.join(releasePath(dir, active.release), workflowLayout(releasePath(dir, active.release)).release);
     const steps = new Set();
     for (const file of walk(root).filter((f) => f.endsWith('.yaml'))) {
       const text = fs.readFileSync(path.join(root, file), 'utf8');
@@ -353,11 +353,11 @@ function runHarnessArm({ work, instance, hb, env, choice, harnessEffort }) {
           : (oneLine(res.stderr) || oneLine(res.stdout) || `exit ${res.code}`);
       fail(`the ${workflow} run ${run} ${body.verdict ?? 'failed'}: ${problems}`);
     };
-    wait(started('harness-groom', '--task', id), 'groom');
+    wait(started('hornbook-groom', '--task', id), 'groom');
     hbCall('task', 'ready', id, '--channel', APPROVAL, '--as', BENCH_ACTOR);
     hbCall('task', 'claim', id, '--as', BENCH_ACTOR);
-    wait(started('harness-task', '--task', id), 'build');
-    wait(started('harness-integrate', '--task', id), 'integration');
+    wait(started('hornbook-task', '--task', id), 'build');
+    wait(started('hornbook-integrate', '--task', id), 'integration');
     git(['fetch', '--quiet', 'origin'], { cwd: dir, env });
     const head = git(['rev-parse', 'origin/main'], { cwd: dir, env }).stdout.trim();
     arm.patch = git(['diff', setup, head], { cwd: dir, env }).stdout;

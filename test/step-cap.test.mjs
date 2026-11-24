@@ -136,7 +136,7 @@ const capOf = (text, id) => {
   const key = node?.keys.find((k) => k.name === 'maxBudgetUsd');
   return key ? lines[key.line].trim() : null;
 };
-const builtText = (dir, out) => fs.readFileSync(path.join(out, 'archon/harness/demo/demo.yaml'), 'utf8');
+const builtText = (dir, out) => fs.readFileSync(path.join(out, 'archon/hornbook/demo/demo.yaml'), 'utf8');
 const build = async (dir) => { const { dir: out } = await buildRelease(dir, { outDir: path.join(dir, 'out') }); return out; };
 
 test('AC1: the built release records the measured cap and renders it on the step', async () => {
@@ -225,7 +225,7 @@ test('AC5: a recovery rebuild keeps the caps the release recorded after the proj
   const recovered = readJson(statePath(dir, 'releases', built.id, 'release.json'));
   assert.equal(recovered.content, active.content);
   assert.deepEqual(recovered.stepCaps, { demo: { draft: { usd: 3, samples: 10 }, judge: { usd: 10, samples: 0 } } });
-  assert.equal(capOf(fs.readFileSync(path.join(statePath(dir, 'releases', built.id), 'archon/harness/demo/demo.yaml'), 'utf8'), 'draft'), 'maxBudgetUsd: 3');
+  assert.equal(capOf(fs.readFileSync(path.join(statePath(dir, 'releases', built.id), 'archon/hornbook/demo/demo.yaml'), 'utf8'), 'draft'), 'maxBudgetUsd: 3');
 });
 
 test('AC5: a release built before derived caps recovers to its content without a stepCaps record', async () => {
@@ -244,7 +244,7 @@ test('AC5: a release built before derived caps recovers to its content without a
   const recovered = readJson(statePath(dir, 'releases', old.id, 'release.json'));
   assert.equal(recovered.content, active.content);
   assert.equal(recovered.stepCaps, undefined);
-  assert.equal(capOf(fs.readFileSync(path.join(statePath(dir, 'releases', old.id), 'archon/harness/demo/demo.yaml'), 'utf8'), 'draft'), 'maxBudgetUsd: 10');
+  assert.equal(capOf(fs.readFileSync(path.join(statePath(dir, 'releases', old.id), 'archon/hornbook/demo/demo.yaml'), 'utf8'), 'draft'), 'maxBudgetUsd: 10');
 });
 
 test('AC5: the five documents named in Scope, and the README, state the rule, the sample and the caps line', () => {

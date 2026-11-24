@@ -1,7 +1,7 @@
 # work-claude: every AI step through the work Claude account via the ambient ANTHROPIC_API_KEY, state in the ambient CLAUDE_CONFIG_DIR folder, no DeepSeek rewrite; Sonnet 5.5 builds, Opus 5.5 reviews at high, Haiku 5.5 supports; effort from harness.json archon.effort.
 default: claude/claude-sonnet-5-5
-harness-task.review: claude/claude-opus-5-5 high
-harness-recheck.review: claude/claude-opus-5-5 high
-harness-task.fix: claude/claude-haiku-5-5
-harness-groom.synthesize: claude/claude-haiku-5-5
-harness-adjudicate.propose: claude/claude-haiku-5-5
+hornbook-task.review: claude/claude-opus-5-5 high
+hornbook-recheck.review: claude/claude-opus-5-5 high
+hornbook-task.fix: claude/claude-haiku-5-5
+hornbook-groom.synthesize: claude/claude-haiku-5-5
+hornbook-adjudicate.propose: claude/claude-haiku-5-5

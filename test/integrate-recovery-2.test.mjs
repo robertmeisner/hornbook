@@ -128,7 +128,7 @@ test('a refused integration before its intent is closed by its launch actor only
   assert.equal(verifies(p).length, 0);
   // Both flags are one recovery each; --close goes with --check.
   assert.match(hb(p, ['run', '--check', run, '--as', COORD, '--close', '--reconcile']).stderr, /--close and --reconcile are different recoveries/);
-  assert.match(hb(p, ['run', 'harness-integrate', '--task', 'DH-1', '--as', COORD, '--close']).stderr, /--close goes with --check/);
+  assert.match(hb(p, ['run', 'hornbook-integrate', '--task', 'DH-1', '--as', COORD, '--close']).stderr, /--close goes with --check/);
   const r = await integrate(p);
   assert.equal(r.recorded.status, 'ACCEPTANCE');
   assert.equal(originMain(p), journal(p, r.run).candidate);

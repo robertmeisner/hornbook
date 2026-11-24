@@ -36,11 +36,11 @@ export function project(root, improvement, stub, legacy = false, builder = BUILD
   const dir = path.join(p, '.harness/releases/rel-1');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'marker.txt'), 'x\n');
-  const gates = { 'harness-task': taskGates, 'harness-check': ['final-gate'], 'harness-groom': ['baseline-check', 'final-gate'], 'harness-selftest': ['final-gate'] };
-  const facts = writeWorkflows(dir, gates, { 'harness-task': `${legacyWorkflow(taskGates)}\n  - id: implement\n    loop:\n      max_iterations: 2\n` });
+  const gates = { 'hornbook-task': taskGates, 'harness-check': ['final-gate'], 'hornbook-groom': ['baseline-check', 'final-gate'], 'hornbook-selftest': ['final-gate'] };
+  const facts = writeWorkflows(dir, gates, { 'hornbook-task': `${legacyWorkflow(taskGates)}\n  - id: implement\n    loop:\n      max_iterations: 2\n` });
   // As build writes them: the hashed settings file carries the setting that release.json repeats, and the hash covers it.
   // A legacy release is one an earlier build wrote: the Jev marker, no settings file, and no improvement or jev field in release.json.
-  if (legacy) writeJson(path.join(dir, 'archon/harness/.shared/jev.json'), { enabled: true });
+  if (legacy) writeJson(path.join(dir, 'archon/hornbook/.shared/jev.json'), { enabled: true });
   else writeJson(path.join(dir, SETTINGS_FILE), { improvement, jev: false });
   const tools = { archon: { version: 'test', bin: { [platform]: exe } } };
   const lockFingerprint = writeLock(dir, tools);
@@ -91,7 +91,7 @@ if (process.env.HB_TEST_STOP_TASK) {
   return fake;
 }
 
-// A finished harness-task run as Archon reports it: implement took implementMs, final-gate is gate.
+// A finished hornbook-task run as Archon reports it: implement took implementMs, final-gate is gate.
 // seed adds three earlier 10-minute implement steps and one earlier run that saw the same slow step.
 // The baseline every stage starts from: a repository whose one commit holds the ledger that names rel-1. It is made once
 // per file and its .git copied into each project, which saves four git processes per stage.
@@ -116,7 +116,7 @@ export const node = (nodeId, state, durationMs, input, outputPreview = `${nodeId
   execution: { node: { kind: 'agent' }, spend: { tokens: { source: 'provider', value: { input, output: 10 } } } } });
 
 export function stage({ improvement, stub = { improvement: { filed: true, task: 'DH-9' } }, implementMs = 40 * MIN, gate = 'completed', seed = true, projectSetting,
-  release = 'rel-1', workflow = 'harness-task', legacy = false, builder = BUILDER, taskGates = ['final-gate'], extraNodes = [], status = 'completed', diagnostic = null,
+  release = 'rel-1', workflow = 'hornbook-task', legacy = false, builder = BUILDER, taskGates = ['final-gate'], extraNodes = [], status = 'completed', diagnostic = null,
   implementState = 'completed', task = 'DH-1' } = {}) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'run-retro-'));
   const p = project(root, improvement, stub, legacy, builder, taskGates);

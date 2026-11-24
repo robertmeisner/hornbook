@@ -28,7 +28,7 @@ fs.mkdirSync(path.join(project, '.harness/releases/test'), { recursive: true });
 spawnSync('git', ['init', '-q', '-b', 'main', project], { windowsHide: true });
 fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'test' }));
 fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ files: {}, preexisting: {}, reused: {} }));
-fs.writeFileSync(path.join(project, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', gates: { 'harness-selftest': ['x'] }, tools: { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } } }));
+fs.writeFileSync(path.join(project, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', gates: { 'hornbook-selftest': ['x'] }, tools: { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } } }));
 
 // Every call is recorded with GIT_CONFIG_GLOBAL and the launch's helper name. `run` names a run only when DH156_RUN is set,
 // which makes the launch confirmable; `get` answers a finished run of workflow w.

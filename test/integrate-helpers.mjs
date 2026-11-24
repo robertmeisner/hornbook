@@ -1,4 +1,4 @@
-// Fixtures for harness-integrate: a real backlog with DH-1 at VERIFY, a local bare origin, an installed test release,
+// Fixtures for hornbook-integrate: a real backlog with DH-1 at VERIFY, a local bare origin, an installed test release,
 // and the stand-in Archon of fixtures/integrate/fake-archon.cjs. Fixture runs prove the host flow locally only.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -60,9 +60,9 @@ function build({ allow = [{ target: 'main', actors: [COORD] }], lines = false, b
   fs.writeFileSync(path.join(project, 'lines.txt'), Array.from({ length: 10 }, (_, i) => `line ${i + 1}\n`).join(''));
   const preexisting = Object.fromEntries(git(project, 'ls-files', '.harness/bin').split('\n').map((f) => [f, hashFile(path.join(project, f))]));
   const rel = path.join(project, '.harness/releases/test');
-  fs.mkdirSync(path.join(rel, 'archon/harness/.shared'), { recursive: true });
+  fs.mkdirSync(path.join(rel, 'archon/hornbook/.shared'), { recursive: true });
   // The release records the rendered workflow its ledger installs, so the host entry point can prove its gate facts.
-  const facts = writeWorkflows(rel, { 'harness-integrate': GATES, ...(delivery && { 'harness-task': ['provenance', 'verify', 'final-gate'] }) }, delivery ? { 'harness-task': legacyWorkflow(['provenance', 'verify', 'final-gate']) } : {});
+  const facts = writeWorkflows(rel, { 'hornbook-integrate': GATES, ...(delivery && { 'hornbook-task': ['provenance', 'verify', 'final-gate'] }) }, delivery ? { 'hornbook-task': legacyWorkflow(['provenance', 'verify', 'final-gate']) } : {});
   const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
   const lockFingerprint = writeLock(rel, tools);
   // The check fails without the task's change, so it proves it ran at the candidate; FAKE_CHECK_FAIL fails it on demand.
@@ -70,15 +70,15 @@ function build({ allow = [{ target: 'main', actors: [COORD] }], lines = false, b
 if (process.env.FAKE_CHECK_COUNTER) fs.appendFileSync(process.env.FAKE_CHECK_COUNTER, 'x');
 process.exit(!fs.existsSync(${JSON.stringify(delivery ? 'docs/change.md' : lines ? 'lines.txt' : 'src/dh-1/DH-1.txt')}) ? 3 : process.env.FAKE_CHECK_FAIL ? 4 : 0);
 `);
-  fs.writeFileSync(path.join(rel, 'archon/harness/.shared/checks.json'), JSON.stringify({ test: `node "${path.join(rel, 'check.cjs').replaceAll('\\', '/')}"` }));
+  fs.writeFileSync(path.join(rel, 'archon/hornbook/.shared/checks.json'), JSON.stringify({ test: `node "${path.join(rel, 'check.cjs').replaceAll('\\', '/')}"` }));
   if (tiers) {
-    const checks = JSON.parse(fs.readFileSync(path.join(rel, 'archon/harness/.shared/checks.json'), 'utf8'));
-    fs.writeFileSync(path.join(rel, 'archon/harness/.shared/check-tiers.json'), JSON.stringify({ quick: checks, full: checks, singleTest: ['node', '{test}'] }));
+    const checks = JSON.parse(fs.readFileSync(path.join(rel, 'archon/hornbook/.shared/checks.json'), 'utf8'));
+    fs.writeFileSync(path.join(rel, 'archon/hornbook/.shared/check-tiers.json'), JSON.stringify({ quick: checks, full: checks, singleTest: ['node', '{test}'] }));
   }
-  fs.writeFileSync(path.join(rel, 'archon/harness/.shared/check-limit.json'), JSON.stringify({ seconds: CHECK_LIMIT_SECONDS }));
-  if (checkSetup !== undefined) fs.writeFileSync(path.join(rel, 'archon/harness/.shared/check-setup.json'), JSON.stringify(checkSetup));
-  if (checkLimit !== undefined) fs.writeFileSync(path.join(rel, 'archon/harness/.shared/check-limit.json'), JSON.stringify({ seconds: checkLimit }));
-  if (hostCheck) fs.writeFileSync(path.join(rel, 'archon/harness/.shared/checks.json'), JSON.stringify({ test: hostCheck }));
+  fs.writeFileSync(path.join(rel, 'archon/hornbook/.shared/check-limit.json'), JSON.stringify({ seconds: CHECK_LIMIT_SECONDS }));
+  if (checkSetup !== undefined) fs.writeFileSync(path.join(rel, 'archon/hornbook/.shared/check-setup.json'), JSON.stringify(checkSetup));
+  if (checkLimit !== undefined) fs.writeFileSync(path.join(rel, 'archon/hornbook/.shared/check-limit.json'), JSON.stringify({ seconds: checkLimit }));
+  if (hostCheck) fs.writeFileSync(path.join(rel, 'archon/hornbook/.shared/checks.json'), JSON.stringify({ test: hostCheck }));
   fs.cpSync(path.join(project, '.harness/bin'), path.join(rel, 'bin'), { recursive: true });
   installWorkflows(project, rel);
   const content = releaseContent(rel);
@@ -86,7 +86,7 @@ process.exit(!fs.existsSync(${JSON.stringify(delivery ? 'docs/change.md' : lines
   fs.writeFileSync(path.join(rel, 'release.json'), JSON.stringify({ id: 'test', skills: {}, content, lockFingerprint, gates: facts.gates, sessions: facts.sessions, tools }));
   fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'test', content, lockFingerprint, builder }));
   fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: ledgerFiles(rel), reused: {}, preexisting }));
-  git(project, 'add', '-f', 'harness.json', 'lines.txt', '.harness/ledger.json', '.harness/active.json', '.archon/workflows/harness');
+  git(project, 'add', '-f', 'harness.json', 'lines.txt', '.harness/ledger.json', '.harness/active.json', '.archon/workflows/hornbook');
   git(project, 'commit', '-qm', 'fixture release');
   git(project, 'push', '-q', 'origin', 'main');
   if (fastLane) {
@@ -124,7 +124,7 @@ export function useArchon(p, mode = 'merge') {
 }
 
 const quiet = { on() {}, off() {} };
-export const integrate = (p, actor = COORD, opts = {}) => runWorkflow(p.project, 'harness-integrate', '', { task: 'DH-1', actor, signals: quiet, queryTimeout: 30000, pollMs: 600000, ...opts });
+export const integrate = (p, actor = COORD, opts = {}) => runWorkflow(p.project, 'hornbook-integrate', '', { task: 'DH-1', actor, signals: quiet, queryTimeout: 30000, pollMs: 600000, ...opts });
 export const check = (p, run, actor = COORD, opts = {}) => checkRun(p.project, run, actor, opts);
 
 // The refusal code of a rejected call.

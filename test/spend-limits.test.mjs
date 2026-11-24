@@ -185,11 +185,11 @@ describe('limits', () => {
 
 // DH-741: the line after a spend-stopped build run says what the next run does with the commits on the task branch.
 describe('the next step after a spend stop', () => {
-  const run = { run: RUN, workflow: 'harness-task', stopped: 'run limit $40.00 of $30.00 reached after step implement', recorded: { task: 'DH-9' } };
+  const run = { run: RUN, workflow: 'hornbook-task', stopped: 'run limit $40.00 of $30.00 reached after step implement', recorded: { task: 'DH-9' } };
 
   test('the next: line names the start command and says the new run implements only what is missing, then reviews the commits', () => {
     const line = stopNext(run, 'claude:me');
-    assert.ok(line.startsWith('next: after the limit is raised, hb run harness-task --task DH-9 --as claude:me; '), line);
+    assert.ok(line.startsWith('next: after the limit is raised, hb run hornbook-task --task DH-9 --as claude:me; '), line);
     assert.ok(line.includes(ON_BRANCH));
     assert.match(ON_BRANCH, /keeps the commits already on the task branch: its implement step continues from them and adds only what the criteria still lack, then the checks and the independent review run on them/);
   });
@@ -197,17 +197,17 @@ describe('the next step after a spend stop', () => {
   test('a run that was not spend-stopped, or is not a build, prints neither line', () => {
     assert.equal(stopNotice({ ...run, stopped: null }), null);
     assert.equal(stopNext({ ...run, stopped: null }, 'claude:me'), null);
-    assert.equal(stopNext({ ...run, workflow: 'harness-groom' }, 'claude:me'), null);
-    assert.match(stopNotice({ ...run, workflow: 'harness-groom' }), /^hb: run .* stopped at a spend limit; this is a spend stop, not an error in the code: run limit/);
+    assert.equal(stopNext({ ...run, workflow: 'hornbook-groom' }, 'claude:me'), null);
+    assert.match(stopNotice({ ...run, workflow: 'hornbook-groom' }), /^hb: run .* stopped at a spend limit; this is a spend stop, not an error in the code: run limit/);
   });
 });
 
-// DH-740: a harness-task run that its uncapped steps carried over its run limit lets a running review finish.
+// DH-740: a hornbook-task run that its uncapped steps carried over its run limit lets a running review finish.
 describe('the allowance for a review after an uncapped step', () => {
   const L = DEFAULT_LIMITS; // runUsd 30, stepUsd 10
   const implement = (usd = 40) => node('implement', 'loop', { usd, tokens: 1000, provider: 'codex' });
   const review = (n, usd, o = {}) => agent(`review-r${n}`, usd, 100, { start: 10 * n, provider: 'claude', ...o });
-  const stop = (nodes, o = {}) => spendStop({ workflow: 'harness-task', detail: { nodes }, limits: L, ...o });
+  const stop = (nodes, o = {}) => spendStop({ workflow: 'hornbook-task', detail: { nodes }, limits: L, ...o });
   const OVER = (usd) => `run limit $${usd}.00 of $30.00 reached after step implement`;
 
   test('review-r1 runs on; fix-r1 is stopped, and the reason names the limit, the amount, implement and fix-r1', () => {
@@ -232,7 +232,7 @@ describe('the allowance for a review after an uncapped step', () => {
     assert.equal(stop(capped), overLimit({ run: runSpend({ nodes: capped }) }, L));
     const day = { usd: 980, tokens: 0 };
     assert.equal(stop([implement(), running], { dayBefore: day }), overLimit({ run: runSpend({ nodes: [implement(), running] }), dayBefore: day }, L));
-    assert.equal(stop([implement(), running], { workflow: 'harness-groom' }), overLimit({ run: runSpend({ nodes: [implement(), running] }) }, L));
+    assert.equal(stop([implement(), running], { workflow: 'hornbook-groom' }), overLimit({ run: runSpend({ nodes: [implement(), running] }) }, L));
     // A step whose provider Archon does not report counts as capped.
     const unreported = [agent('implement', 40, 1000), running];
     assert.equal(stop(unreported), overLimit({ run: runSpend({ nodes: unreported }) }, L));
@@ -244,7 +244,7 @@ describe('the allowance for a review after an uncapped step', () => {
     const reason = stop(done, { final: true });
     assert.equal(reason, `${OVER(42)}; the review was allowed to finish`);
     assert.equal(stop([implement()], { final: true }), OVER(40));
-    assert.equal(stop(done, { final: true, workflow: 'harness-groom' }), 'run limit $42.00 of $30.00 reached after step review-r1');
+    assert.equal(stop(done, { final: true, workflow: 'hornbook-groom' }), 'run limit $42.00 of $30.00 reached after step review-r1');
   });
 
   test('a blocked run whose review-r1 finished keeps its review receipt', () => {
@@ -252,7 +252,7 @@ describe('the allowance for a review after an uncapped step', () => {
     fs.mkdirSync(path.join(dir, 'reviews'));
     fs.writeFileSync(path.join(dir, 'reviews/01.json'), JSON.stringify({ n: 1, head: 'h', tree: 't', verdict: 'approve', findings: [] }));
     const stopped = stop([implement(), review(1, 2)], { final: true });
-    const { batch } = buildBatch({ workflow: 'harness-task', run: 'run1', verdict: 'blocked', problems: [`spend limit: ${stopped}`], stopped, provenance: { task: 'DH-1' }, nodes: {} },
+    const { batch } = buildBatch({ workflow: 'hornbook-task', run: 'run1', verdict: 'blocked', problems: [`spend limit: ${stopped}`], stopped, provenance: { task: 'DH-1' }, nodes: {} },
       { actor: 'claude:coord', artifacts: dir, status: { batchBaseline: 'base' }, head: 'h', tree: 't' });
     assert.deepEqual(batch.receipts.map((r) => [r.type, r.node]), [['run', 'run'], ['review', 'review-r1']]);
     assert.equal(batch.receipts[0].verdict, 'blocked');
@@ -368,7 +368,7 @@ describe('builds beside runs', { concurrency: true }, () => {
     });
 
     test('the shipped workflows: every Claude prompt node in every round, no loop or bash node, and Archon validates them', async (t) => {
-      const WORKFLOWS = ['harness-task', 'harness-groom', 'harness-adjudicate'];
+      const WORKFLOWS = ['hornbook-task', 'hornbook-groom', 'hornbook-adjudicate'];
       const build = async (provider) => {
         const dir = fs.mkdtempSync(path.join(root, `shipped-${provider}-`));
         writeJson(path.join(dir, 'harness.json'), {
@@ -382,7 +382,7 @@ describe('builds beside runs', { concurrency: true }, () => {
         });
         return (await buildRelease(dir, { outDir: path.join(dir, 'out') })).dir;
       };
-      const text = (rel, w) => fs.readFileSync(path.join(rel, 'archon/harness', w, `${w}.yaml`), 'utf8');
+      const text = (rel, w) => fs.readFileSync(path.join(rel, 'archon/hornbook', w, `${w}.yaml`), 'utf8');
       const [claude, codex] = await Promise.all([build('claude'), build('codex')]);
       for (const w of WORKFLOWS) {
         const { lines, nodes } = parseNodes(text(claude, w));
@@ -392,14 +392,14 @@ describe('builds beside runs', { concurrency: true }, () => {
           const ai = (has(n, 'prompt') || has(n, 'command')) && !n.loop;
           assert.equal(cap ? lines[cap.line].trim() : null, ai ? 'maxBudgetUsd: 10' : null, `${w}: ${n.id}`);
         }
-        assert.ok(nodes.some((n) => /-r2$/.test(n.id) && has(n, 'maxBudgetUsd')) || w === 'harness-adjudicate', `${w}: a later round has the cap`);
+        assert.ok(nodes.some((n) => /-r2$/.test(n.id) && has(n, 'maxBudgetUsd')) || w === 'hornbook-adjudicate', `${w}: a later round has the cap`);
         assert.ok(!text(codex, w).includes('maxBudgetUsd'), `${w} on codex`);
       }
-      assert.ok(parseNodes(text(claude, 'harness-task')).nodes.find((n) => n.id === 'implement').loop);
+      assert.ok(parseNodes(text(claude, 'hornbook-task')).nodes.find((n) => n.id === 'implement').loop);
       // DH-786: the steps no dollar cap reaches inside the step, as the preflight line reads them: the implement loop alone on
       // Claude, every AI step on Codex.
       for (const w of WORKFLOWS) {
-        assert.deepEqual(renderedSteps(text(claude, w)).filter((x) => !x.capped).map((x) => x.node), w === 'harness-task' ? ['implement'] : [], `${w} on claude`);
+        assert.deepEqual(renderedSteps(text(claude, w)).filter((x) => !x.capped).map((x) => x.node), w === 'hornbook-task' ? ['implement'] : [], `${w} on claude`);
         const ai = parseNodes(text(codex, w)).nodes.filter((n) => n.ai).map((n) => n.id);
         const steps = renderedSteps(text(codex, w));
         assert.ok(ai.length > 0 && steps.every((x) => x.provider === 'codex' && !x.capped), `${w} on codex`);
@@ -409,13 +409,13 @@ describe('builds beside runs', { concurrency: true }, () => {
         const named = line.slice(line.indexOf('step ') + 5, line.indexOf(';')).split(', ');
         assert.ok(named.length > 0 && named.every((n) => !/-fresh|-r\d/.test(n)) && new Set(named).size === named.length, `${w} on codex names each step once: ${named}`);
       }
-      assert.ok(renderedSteps(text(codex, 'harness-groom')).some((x) => /-fresh/.test(x.node)), 'harness-groom has fresh twins on codex');
+      assert.ok(renderedSteps(text(codex, 'hornbook-groom')).some((x) => /-fresh/.test(x.node)), 'hornbook-groom has fresh twins on codex');
 
       const archon = path.join(storeDir({ HB_HOME: process.env.HB_TEST_REAL_HOME }), 'tools/archon', repoArchon.version, repoArchon.assets[plat]?.name ?? '');
       if (!fs.existsSync(archon)) { t.skip(`the pinned Archon is not installed at ${archon}`); return; }
       const project = fs.mkdtempSync(path.join(root, 'validate-'));
       spawnSync('git', ['init', '-q', project], { windowsHide: true });
-      fs.cpSync(path.join(claude, 'archon/harness'), path.join(project, '.archon/workflows/harness'), { recursive: true });
+      fs.cpSync(path.join(claude, 'archon/hornbook'), path.join(project, '.archon/workflows/hornbook'), { recursive: true });
       // The skills the nodes name, as project skills, so Archon has no host-directory warning to give.
       const named = new Set(WORKFLOWS.flatMap((w) => [...text(claude, w).matchAll(/^ +skills: \[(.*)\]$/gm)].flatMap((m) => m[1].split(',').map((x) => x.trim()))));
       for (const s of named) writeFile(path.join(project, '.claude/skills', s, 'SKILL.md'), `---\nname: ${s}\ndescription: stub\n---\nstub\n`);
@@ -478,7 +478,7 @@ describe('builds beside runs', { concurrency: true }, () => {
     const useLimits = (own) => {
       if (own) writeJson(limitsFile, { ...DEFAULT_LIMITS, ...own }); else fs.rmSync(limitsFile, { force: true });
       const release = readJson(path.join(REL, 'release.json'));
-      const surface = '.archon/workflows/harness/.shared/limits.json';
+      const surface = '.archon/workflows/hornbook/.shared/limits.json';
       for (const dir of [p, wt]) fs.rmSync(path.join(dir, surface), { force: true });
       installWorkflows(p, REL);
       installWorkflows(wt, REL);
@@ -580,14 +580,14 @@ describe('builds beside runs', { concurrency: true }, () => {
 
       test('checkSpend lets review-r1 run past runUsd, then stops the run once fix-r1 is seen running, and records the reason', () => {
         const done = [node('implement', 'loop', { usd: 40, tokens: 1000, provider: 'codex' }), agent('review-r1', 2, 100, { start: 10, provider: 'claude' })];
-        const args = { runId: RUN, workflow: 'harness-task', limits: DEFAULT_LIMITS, dayBefore: { usd: 0, tokens: 0 } };
+        const args = { runId: RUN, workflow: 'hornbook-task', limits: DEFAULT_LIMITS, dayBefore: { usd: 0, tokens: 0 } };
         const during = [...done.slice(0, 1), agent('review-r1', 0.5, 100, { state: 'running', start: 10, provider: 'claude' })];
         assert.equal(checkSpend(p, { ...args, detail: { nodes: during } }), null);
         assert.ok(!fs.existsSync(path.join(p, '.harness/runs.jsonl')));
         const reason = checkSpend(p, { ...args, detail: { nodes: [...done, agent('fix-r1', 0, 0, { state: 'running', start: 20, provider: 'claude' })] } });
         assert.match(reason, /^run limit \$42\.00 of \$30\.00 reached after step implement; step fix-r1 /);
         assert.equal(runsLog().at(-1).stopped, reason);
-        assert.match(checkSpend(p, { ...args, workflow: 'harness-groom', detail: { nodes: during } }), /^run limit \$40\.50 of \$30\.00 reached after step implement$/);
+        assert.match(checkSpend(p, { ...args, workflow: 'hornbook-groom', detail: { nodes: during } }), /^run limit \$40\.50 of \$30\.00 reached after step implement$/);
       });
 
       test('a Codex-shaped run reaching runTokens is stopped with the reason in tokens; a run Archon keeps running is reported', async (t) => {
@@ -606,7 +606,7 @@ describe('builds beside runs', { concurrency: true }, () => {
       });
 
       // DH-934: a build run that Archon keeps running, with a file left in its worktree, is not abandoned; the line names the file.
-      test('a harness-task run Archon keeps running is not abandoned while files stay uncommitted, and the line names them', async (t) => {
+      test('a hornbook-task run Archon keeps running is not abandoned while files stay uncommitted, and the line names them', async (t) => {
         useLimits({ runTokens: 1000 });
         put('cancel.fail', true);
         put('statuses.json', ['running', 'running']);
@@ -614,7 +614,7 @@ describe('builds beside runs', { concurrency: true }, () => {
         spawnSync('git', ['init', '-q', dir], { windowsHide: true });
         fs.writeFileSync(path.join(dir, 'leftover.txt'), 'x\n');
         const nodes = [agent('review', null, 1200)];
-        const { errors } = await go(t, { polls: [{ nodes }], final: { ...detail('completed', [...nodes, gate]), workflow_name: 'harness-task', working_path: dir, user_message: 'build it' }, hold: true });
+        const { errors } = await go(t, { polls: [{ nodes }], final: { ...detail('completed', [...nodes, gate]), workflow_name: 'hornbook-task', working_path: dir, user_message: 'build it' }, hold: true });
         const lines = errors.filter((e) => /could not stop/.test(e));
         assert.equal(lines.length, 1);
         assert.ok(lines[0].startsWith(`hb: could not stop run ${RUN}: Archon reports it running; check it with: `), lines[0]);
@@ -789,8 +789,8 @@ describe('builds beside runs', { concurrency: true }, () => {
         assert.ok(out.includes('spend unavailable: Archon is not installed; run: hb tools'));
       });
 
-      test('a harness-task run receipt carries spend and stopped', () => {
-        const record = { workflow: 'harness-task', run: RUN, verdict: 'blocked', nodes: {}, provenance: { task: 'Backlog task DH-1 x', release: 'r', baseline: 'b' }, spend: { usd: 1.5, tokens: 20, nodes: {}, unmetered: [] }, stopped: 'run limit $1.50 of $1.00 reached after step plan' };
+      test('a hornbook-task run receipt carries spend and stopped', () => {
+        const record = { workflow: 'hornbook-task', run: RUN, verdict: 'blocked', nodes: {}, provenance: { task: 'Backlog task DH-1 x', release: 'r', baseline: 'b' }, spend: { usd: 1.5, tokens: 20, nodes: {}, unmetered: [] }, stopped: 'run limit $1.50 of $1.00 reached after step plan' };
         const { batch } = buildBatch(record, { actor: 'claude:x', artifacts: ARTIFACTS, status: { claim: null, batchBaseline: 'b' }, head: 'h', tree: 't' });
         const run = batch.receipts.find((r) => r.type === 'run');
         assert.deepEqual([run.spend, run.stopped], [{ usd: 1.5, tokens: 20 }, record.stopped]);
@@ -805,7 +805,7 @@ describe('builds beside runs', { concurrency: true }, () => {
       spawnSync('git', ['init', '-q', '-b', 'main', dir], { windowsHide: true });
       const apply = async () => install(dir, (await buildRelease(dir)).dir);
       await apply();
-      assert.deepEqual(readJson(path.join(dir, '.archon/workflows/harness/.shared/limits.json')), { ...DEFAULT_LIMITS, stepCaps: { w: {} } });
+      assert.deepEqual(readJson(path.join(dir, '.archon/workflows/hornbook/.shared/limits.json')), { ...DEFAULT_LIMITS, stepCaps: { w: {} } });
       const active = fs.readFileSync(statePath(dir, 'active.json'), 'utf8');
 
       put('listing.json', { runs: [today('a', 1500)] });

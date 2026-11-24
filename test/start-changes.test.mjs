@@ -43,7 +43,7 @@ const hbIn = (project, env) => (...args) => spawnSync(process.execPath, [HB, ...
 const gitIn = (cwd) => (...args) => { const r = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }); assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
 
 const GUIDE = (release, body = 'Guide body.\n') => `- Release: ${release}\n- Lock fingerprint: ${HASH('a')}\n- Builder version: 0.8.0\n${body}`;
-const WORKFLOW = (release, prompt, extra = '') => `name: harness-task\nnodes:\n  - id: provenance # hb:gate\n    bash: |\n      node gate.mjs verify ${release} ${HASH(release.endsWith('1.0.0') ? 'b' : 'c')}\n  - id: implement\n    prompt: |\n      ${prompt}\n      More of the prompt.\n${extra}`;
+const WORKFLOW = (release, prompt, extra = '') => `name: hornbook-task\nnodes:\n  - id: provenance # hb:gate\n    bash: |\n      node gate.mjs verify ${release} ${HASH(release.endsWith('1.0.0') ? 'b' : 'c')}\n  - id: implement\n    prompt: |\n      ${prompt}\n      More of the prompt.\n${extra}`;
 const HOOKS = (extra = {}) => JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/hooks/session-start.mjs'] }] }], ...extra } });
 const PLUGIN = { '.claude/skills/hb-core/.claude-plugin/plugin.json': '{}', '.claude/skills/hb-delivery/.claude-plugin/plugin.json': '{}' };
 const skillBoth = (name, text) => ({ [`.claude/skills/hb-delivery/skills/${name}/SKILL.md`]: text, [`.agents/skills/${name}/SKILL.md`]: text });
@@ -52,12 +52,12 @@ const guideBoth = (release) => ({ '.claude/skills/hb-guide/SKILL.md': GUIDE(rele
 const FIRST = { ...PLUGIN,
   '.claude/skills/hb-core/policy.md': '# Policy\n\nIntro.\n\n- Guide: read it\n- Keep: stays\n',
   '.claude/skills/hb-core/hooks/hooks.json': HOOKS(), '.claude/skills/hb-core/hooks/session-start.mjs': 'hook v1',
-  '.archon/workflows/harness/harness-task/harness-task.yaml': WORKFLOW(R1, 'Implement the task.'),
+  '.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml': WORKFLOW(R1, 'Implement the task.'),
   ...skillBoth('hb-coordinator', 'Duty one.\nDuty two.\n'), ...skillBoth('hb-testing', 'Testing rules.\n'), ...guideBoth(R1) };
 const SECOND = { ...FIRST,
   '.claude/skills/hb-core/policy.md': '# Policy\n\nIntro.\n\n- Guide: read it, then follow it\n- Keep: stays\n',
   '.claude/skills/hb-core/hooks/hooks.json': HOOKS({ PreToolUse: [{ matcher: 'Read', hooks: [{ type: 'command', command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/hooks/guard.mjs'] }] }] }),
-  '.archon/workflows/harness/harness-task/harness-task.yaml': WORKFLOW(R2, 'Implement the approved task.', '  - id: review\n    bash: |\n      echo review the change\n'),
+  '.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml': WORKFLOW(R2, 'Implement the approved task.', '  - id: review\n    bash: |\n      echo review the change\n'),
   ...skillBoth('hb-coordinator', 'Duty one.\nDuty two, changed.\n'), ...guideBoth(R2) };
 
 // A project whose history holds two installed releases (the install ledger committed with each), the second active.
@@ -112,7 +112,7 @@ test('a release that changed a skill and a policy rule: each changed file with i
   assert.ok(res.stdout.trimEnd().endsWith(listOf(res.stdout).at(-1)));
   const list = listOf(res.stdout);
   assert.deepEqual(list.map((l) => l.replace(/^\d+\. /, '')), [
-    '.claude/skills/hb-core/policy.md', '.archon/workflows/harness/harness-task/harness-task.yaml', '.claude/skills/hb-core/hooks/hooks.json',
+    '.claude/skills/hb-core/policy.md', '.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml', '.claude/skills/hb-core/hooks/hooks.json',
     '.claude/skills/hb-delivery/skills/hb-coordinator/SKILL.md', '.claude/skills/hb-guide/SKILL.md', 'hb task help']);
   // An hb that changed since the mark adds `hb help`, last.
   assert.equal(listOf(run('claude:coord', { hb: '0.0.1 (old)' }).stdout).at(-1), '7. hb help');
@@ -152,7 +152,7 @@ test('with no mark every file is new: the count covers all, the block and the li
   assert.match(rest, /\n--- \.claude\/skills\/hb-guide\/SKILL\.md\nGuide body\.\n/);
   // A skill nobody asked for is named, not printed; no workflow, hook or command text is printed or listed.
   assert.match(rest, /\nother skills this release has, by name only: hb-testing\n/);
-  assert.doesNotMatch(rest, /harness-task\.yaml|hooks\.json|frobnicate|Testing rules/);
+  assert.doesNotMatch(rest, /hornbook-task\.yaml|hooks\.json|frobnicate|Testing rules/);
   const list = listOf(res.stdout);
   assert.equal(new Set(list).size, list.length);
   assert.deepEqual(list.map((l) => l.replace(/^\d+\. /, '')).filter((p) => p.startsWith('.claude/skills/hb-guide')), []);
@@ -162,7 +162,7 @@ test('a marked release the history holds no ledger of: everything counts as new,
   const res = run('claude:coord', { mark: 'fx-0.5.0' });
   assert.match(res.stdout.split('\n')[0], /changed since fx-0\.5\.0$/);
   assert.match(res.stdout, /what changed since fx-0\.5\.0, which this session knew \(the project's history holds no install record of it, so all of it counts as new\):\n--- \.claude\/skills\/hb-core\/policy\.md\n# Policy/);
-  assert.doesNotMatch(afterKnows(res.stdout), /harness-task\.yaml\n|frobnicate/);
+  assert.doesNotMatch(afterKnows(res.stdout), /hornbook-task\.yaml\n|frobnicate/);
 });
 
 test('an install ledger that does not record the active release: one line and the list of the required skills, no count', () => {
@@ -185,7 +185,7 @@ test('a coordinator and an implementer see the workflow step, the usage line and
     const rest = afterKnows(run(actor).stdout);
     // After the policy and before any skill text, in the order policy, workflows, task commands, hooks, skills.
     const at = (s) => rest.indexOf(s);
-    assert.ok(at('--- .claude/skills/hb-core/policy.md') < at('--- .archon/workflows/harness/harness-task/harness-task.yaml'), actor);
+    assert.ok(at('--- .claude/skills/hb-core/policy.md') < at('--- .archon/workflows/hornbook/hornbook-task/hornbook-task.yaml'), actor);
     assert.ok(at('--- .archon/workflows') < at('--- .harness/bin/task.mjs') && at('--- .harness/bin/task.mjs') < at('--- .claude/skills/hb-core/hooks/hooks.json') && at('--- .claude/skills/hb-core/hooks/hooks.json') < at('--- .claude/skills/hb-delivery'), actor);
     assert.match(rest, /\n {2}step review added: echo review the change\n {2}step implement changed: Implement the approved task\.\n/);
     assert.doesNotMatch(rest, /step provenance/, 'a new release id alone is no change');
@@ -193,7 +193,7 @@ test('a coordinator and an implementer see the workflow step, the usage line and
     assert.match(rest, /\n--- \.claude\/skills\/hb-core\/hooks\/hooks\.json\n {2}hook added: PreToolUse \[Read\]: node \$\{CLAUDE_PLUGIN_ROOT\}\/hooks\/guard\.mjs\n/);
   }
   const list = (actor) => listOf(run(actor).stdout).map((l) => l.replace(/^\d+\. /, ''));
-  assert.ok(list('claude:coord').includes('.archon/workflows/harness/harness-task/harness-task.yaml'));
+  assert.ok(list('claude:coord').includes('.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml'));
   assert.ok(list('claude:coord').includes('.claude/skills/hb-guide/SKILL.md'));
   assert.ok(list('claude:coord').includes('hb task help'));
 });
@@ -271,7 +271,7 @@ function navigationProject() {
         const name = rel.slice('.agents/skills/'.length).split('/')[0];
         skills[name] = { surfaces: ['codex'] };
       }
-      if (rel.startsWith('.archon/workflows/harness/')) target = 'archon/harness/' + rel.slice('.archon/workflows/harness/'.length);
+      if (rel.startsWith('.archon/workflows/hornbook/')) target = 'archon/hornbook/' + rel.slice('.archon/workflows/hornbook/'.length);
       if (target) {
         fs.mkdirSync(path.dirname(path.join(dir, target)), { recursive: true });
         fs.writeFileSync(path.join(dir, target), text);
@@ -305,7 +305,7 @@ test('older-project guidance can be read locally before activation; current star
   assert.deepEqual(fs.readFileSync(activeFile), before, 'following the printed local path performs no update');
   assert.match(refused.stderr, /hb upgrade --bump patch/);
   assert.match(refused.stderr, /Then hb start --as/);
-  assert.equal(hb('run', 'harness-task').status, 1, 'the old-project run gate is preserved');
+  assert.equal(hb('run', 'hornbook-task').status, 1, 'the old-project run gate is preserved');
 
   activate(project, R2);
   assert.equal(readActive(project).release, R2);

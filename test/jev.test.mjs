@@ -14,7 +14,7 @@ import { GATE, callsLogged, gateRepo, gateRepoWith, gateRun, standIn } from './j
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const STUB = path.join(import.meta.dirname, 'fixtures/jev/stub.mjs');
 const IMAGE = path.join(import.meta.dirname, 'fixtures/jev/image.png');
-const MARKER = '.archon/workflows/harness/.shared/jev.json';
+const MARKER = '.archon/workflows/hornbook/.shared/jev.json';
 
 // A finding as the adjudication builder takes it: its position in the run and its cites, the task first.
 const taskFinding = (head = null, index = 0) => ({
@@ -441,7 +441,7 @@ test('the stub refuses requests the installed launcher would refuse, one rule pe
 // --- hb task jev-check ---------------------------------------------------------------------------
 
 const withMarker = (p) => {
-  fs.mkdirSync(path.join(p.project, '.archon/workflows/harness/.shared'), { recursive: true });
+  fs.mkdirSync(path.join(p.project, '.archon/workflows/hornbook/.shared'), { recursive: true });
   fs.writeFileSync(path.join(p.project, MARKER), JSON.stringify({ enabled: true }));
   return p;
 };

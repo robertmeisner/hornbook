@@ -20,13 +20,13 @@ import { loadManifest } from './manifest.mjs';
 import { probeReminder, probeStatus } from './probe.mjs';
 import { PROVIDER_CLI } from './provider-cli.mjs';
 import { MODELS_FILE, deepseekRelease, modelSets, onDeepseek, providerTable, readModelSet, readModels } from './models.mjs';
-import { JEV_MARKER, RTK_SKIP, isConfigBlockSkip, liveSkips, missingFromTree, missingText, readActive, readLedger, readLocal, readPending, releasePath, trackedCodexHook, verify } from './project.mjs';
+import { RTK_SKIP, isConfigBlockSkip, liveSkips, missingFromTree, missingText, readActive, readLedger, readLocal, readPending, releasePath, trackedCodexHook, verify } from './project.mjs';
 import { sourceAgrees, sourceCheckout } from './source-release.mjs';
 import { codexPolicyText, contextLines, ruleContexts } from './rule-contexts.mjs';
 import { builderTools, hostPlatform, pinnedRtk, platformRefusal, supportedPlatforms, toolInstalled, toolPath } from './tools.mjs';
 import { exists, git, hashFile, readJson, run, storeDir, treeHash, userHome } from './util.mjs';
 import { gitVersion } from './git-version.mjs';
-import { manifestName, manifestPath, showState, statePath, stateRel } from './names.mjs';
+import { manifestName, manifestPath, showState, statePath, stateRel, currentWorkflow, workflowLayout, workflowFile, sharedWorkflowFile } from './names.mjs';
 
 // A recorded caller as the warning line names it: the Git name and the e-mail-derived key, the one `unknown` caller.
 const callerText = ({ name, key }) => (name === null && key === null ? 'unknown' : `${name ?? '-'}/${key ?? '-'}`);
@@ -429,7 +429,7 @@ function archonFacts(project) {
 
 // The installed workflow files as { name: text }, or null when none can be read: the steps' side of the rules by context.
 function installedWorkflows(project) {
-  const root = path.join(project, '.archon/workflows/harness');
+  const root = path.join(project, workflowLayout(project, 'installed').installed);
   try {
     const files = fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => [d.name, path.join(root, d.name, `${d.name}.yaml`)]).filter(([, file]) => exists(file));
     return files.length ? Object.fromEntries(files.map(([name, file]) => [name, fs.readFileSync(file, 'utf8')])) : null;
@@ -594,7 +594,7 @@ function releaseNextSteps(project, id, release, probe, env) {
   const archon = release.archon ?? {};
   const providers = releaseProviders(archon);
   const tools = Object.entries(release.tools ?? {}).filter(([tid]) => release.components?.[tid]?.enabled !== false);
-  const extras = { tools, codex: providers.includes('codex'), agents: release.agents ?? [], plugins: release.plugins ?? [], jev: exists(path.join(releasePath(project, id), JEV_MARKER)), probe, env };
+  const extras = { tools, codex: providers.includes('codex'), agents: release.agents ?? [], plugins: release.plugins ?? [], jev: exists(sharedWorkflowFile(releasePath(project, id), 'jev.json')), probe, env };
   return {
     items: [...providerSteps({ providers, deepseek: deepseekRelease(archon.models), keys: vendorKeys(Object.values(archon.models ?? {}).flatMap((w) => Object.values(w)).map((p) => [p.model, p.key])), probe, env }), ...releaseSteps(release, extras)],
     note: noteFor(providers, probe),
@@ -731,7 +731,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const parts = readJson(path.join(releasePath(project, active.release), 'claude/hb-core', POLICY_PARTS_FILE), null);
   if (parts?.omitted > 0) report.warnings.push(`the session hook leaves out ${parts.omitted} appended policy line${parts.omitted === 1 ? '' : 's'}: shorten policy.append, or move rules into AGENTS.md, which CLAUDE.md loads`);
   report.warnings.push(...workflowPluginWarnings(project, release));
-  const shared = (rel) => path.join(releasePath(project, active.release), 'archon/harness/.shared', rel);
+  const shared = (rel) => sharedWorkflowFile(releasePath(project, active.release), rel);
   const checks = readJson(shared('checks.json'), {});
   // A declared `checks: none` gets one line naming the declaration, and never the `set checks` warning an undeclared empty
   // map gets; a release whose record is missing still says it declares none rather than asking for checks.
@@ -760,9 +760,9 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const { lines, malformed } = readRuns(statePath(project, 'runs.jsonl'));
   const passed = lines.filter((r) => r.release === release.id && r.verdict === 'passed');
   if (passed.length) ['archon', 'workflows', 'policy'].forEach((c) => exercised.add(c));
-  if (passed.some((r) => r.workflow === 'harness-task')) ['ds', 'ponytail', 'egm'].forEach((c) => exercised.add(c));
-  // The latest passed harness-task and harness-groom runs on this release: their Claude steps, read from transcripts.
-  report.evidence = ['harness-task', 'harness-groom'].map((workflow) => workflowEvidence({ workflow, release: release.id, lines, malformed, home }));
+  if (passed.some((r) => currentWorkflow(r.workflow) === 'hornbook-task')) ['ds', 'ponytail', 'egm'].forEach((c) => exercised.add(c));
+  // The latest passed hornbook-task and hornbook-groom runs on this release: their Claude steps, read from transcripts.
+  report.evidence = ['hornbook-task', 'hornbook-groom'].map((workflow) => workflowEvidence({ workflow, release: release.id, lines, malformed, home }));
   for (const e of report.evidence) {
     if (e.steps) e.steps = e.steps.map((s) => ({ ...s, line: stepLine(s) }));
     report.warnings.push(...(e.steps ?? []).flatMap((s) => s.warnings.map((w) => `${e.workflow} ${s.node}: ${w}`)));
@@ -816,7 +816,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
       const missing = (c.blockedBy ?? []).filter((b) => !probe.onPath(b));
       row.active = missing.length ? `blocked: missing ${missing.join(', ')}` : 'disabled';
     } else if (c.kind === 'workflows') {
-      row.installed = exists(path.join(project, '.archon/workflows/harness/harness-task/harness-task.yaml'));
+      row.installed = exists(workflowFile(project, 'hornbook-task', 'installed'));
       row.active = pushState(project, release.id);
     } else if (c.kind === 'policy') {
       row.active = `claude: ${pluginList?.some((p) => p.id === 'hb-core@skills-dir') ? 'session hook' : 'not loaded'}${releaseProviders(release.archon).includes('codex') ? `, codex: ${codexPolicyText(facts)}` : ''}`;

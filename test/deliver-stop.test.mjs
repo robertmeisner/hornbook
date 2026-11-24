@@ -1,4 +1,4 @@
-// A passing harness-task run fast-forwards hb/task/<ID> on origin; every other case leaves it alone.
+// A passing hornbook-task run fast-forwards hb/task/<ID> on origin; every other case leaves it alone.
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -20,7 +20,7 @@ function project() {
   let proof;
   const hb = (...args) => {
     const r = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', ...args, '--project', p], { encoding: 'utf8', env, windowsHide: true });
-    if (args[0] === 'harness-task' && proof && !args.includes('--no-worktree') && !args.includes('--branch')) fs.appendFileSync(path.join(p, '.harness/runs.jsonl'), JSON.stringify(proof) + '\n');
+    if (args[0] === 'hornbook-task' && proof && !args.includes('--no-worktree') && !args.includes('--branch')) fs.appendFileSync(path.join(p, '.harness/runs.jsonl'), JSON.stringify(proof) + '\n');
     let out = null;
     try { out = JSON.parse(r.stdout.slice(0, r.stdout.lastIndexOf('}') + 1)); } catch { /* not a summary */ }
     return { ...r, out };
@@ -41,16 +41,16 @@ function project() {
     }
     const head = git(wt, 'rev-parse', 'HEAD');
     const tree = git(wt, 'rev-parse', 'HEAD^{tree}');
-    const branch = `hb/harness-task-${n}`;
+    const branch = `hb/hornbook-task-${n}`;
     git(p, 'branch', branch, head);
-    proof = { run, workflow: 'harness-task', deliveryLaunch: { task: message, branch } };
+    proof = { run, workflow: 'hornbook-task', deliveryLaunch: { task: message, branch } };
     fs.appendFileSync(path.join(p, '.harness/runs.jsonl'), JSON.stringify(proof) + '\n');
     const art = path.join(root, 'arch/artifacts/runs', run);
     fs.mkdirSync(path.join(art, 'reviews'), { recursive: true });
     fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ branch, task: `Backlog task ${provenance} (version x): Task`, release: 'test', lockFingerprint, builder, baseline: git(p, 'rev-parse', from) }));
     fs.writeFileSync(path.join(art, 'reviews/1.json'), invalidReview ? '{' : JSON.stringify({ n: 1, head, tree, verdict: 'approve', findings: [] }));
     const states = { ...Object.fromEntries(GATES.map((g) => [g, 'completed'])), 'review-r1': 'completed', ...nodes };
-    fs.writeFileSync(fixture, JSON.stringify({ workflow_name: 'harness-task', status, user_message: `Backlog task ${message} (version x): Task`, working_path: wt, checkout_baseline: { commit: git(p, 'rev-parse', from) },
+    fs.writeFileSync(fixture, JSON.stringify({ workflow_name: 'hornbook-task', status, user_message: `Backlog task ${message} (version x): Task`, working_path: wt, checkout_baseline: { commit: git(p, 'rev-parse', from) },
       transcript_path: `${root.replaceAll('\\', '/')}/arch/logs/${run}.jsonl`, runs: [], ...eventMetadata,
       events: [{ workflow_run_id: run, event_type: 'node_started', step_name: 'review-r1', data: { attempt: { id: 'attempt-1' } } }, { workflow_run_id: run, event_type: 'node_completed', step_name: 'review-r1', data: { attempt: { id: 'attempt-1' }, node_output: output } }],
       nodes: Object.entries(states).map(([nodeId, state]) => ({ nodeId, state, ...(nodeId === 'review-r1' ? { outputPreview: '{"verdict":"approve"}', execution: { attempt: { id: 'attempt-1' }, binding: { sessionOrigin: 'fresh' } } } : {}) })) }));
@@ -74,7 +74,7 @@ test('a token-limit stop keeps its fix after its worktree is removed', () => {
   git(stopped.wt, 'add', 'src/dh-1/fix.txt');
   git(stopped.wt, 'commit', '-qm', 'fix review');
   const tip = git(stopped.wt, 'rev-parse', 'HEAD');
-  git(p, 'branch', '-f', 'hb/harness-task-1', tip);
+  git(p, 'branch', '-f', 'hb/hornbook-task-1', tip);
   git(p, 'worktree', 'remove', stopped.wt);
   const journal = path.join(p, '.harness/runs.jsonl');
   const proof = fs.readFileSync(journal, 'utf8');
@@ -127,9 +127,9 @@ test('mismatched launch proof refuses and an outside review remains deferred', (
   const run = runCase({ status: 'failed' });
   const journal = path.join(p, '.harness/runs.jsonl');
   const proof = fs.readFileSync(journal, 'utf8');
-  fs.appendFileSync(journal, JSON.stringify({ run: run.run, workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-999' } }) + '\n');
+  fs.appendFileSync(journal, JSON.stringify({ run: run.run, workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-999' } }) + '\n');
   const refused = hb('--check', run.run, '--as', 'claude:coord');
-  assert.match(refused.out.recorded.delivery.reason, /run branch hb\/harness-task-1: missing or mismatched host launch proof/);
+  assert.match(refused.out.recorded.delivery.reason, /run branch hb\/hornbook-task-1: missing or mismatched host launch proof/);
   assert.equal(origin(), base);
   assert.deepEqual(receipts(run.run).map((r) => r.type), ['run']);
   fs.writeFileSync(journal, proof);
@@ -166,7 +166,7 @@ test('remote deletion or movement after fetch cannot create or overwrite the tas
     fs.rmSync(hook);
     assert.ok(result.out, result.stderr);
     assert.equal(result.out.recorded.delivery.outcome, 'refused', mode);
-    assert.match(result.out.recorded.delivery.reason, /run branch hb\/harness-task-\d+:/, mode);
+    assert.match(result.out.recorded.delivery.reason, /run branch hb\/hornbook-task-\d+:/, mode);
     assert.deepEqual(receipts(run.run).map((r) => r.type), ['run'], mode);
     assert.equal(origin(), mode === 'delete' ? '' : other.head, mode);
     if (mode === 'delete') git(p, 'push', '-q', 'origin', `${base}:refs/heads/hb/task/DH-1`);
@@ -179,10 +179,10 @@ test('explicit branch and no-worktree launches cannot deliver a later caller com
   const base = origin();
   for (const mode of ['--branch', '--no-worktree']) {
     const run = runCase();
-    const branch = `hb/harness-task-${Number(run.run.slice(-12))}`;
+    const branch = `hb/hornbook-task-${Number(run.run.slice(-12))}`;
     fs.writeFileSync(path.join(p, '.harness/runs.jsonl'), '');
     const args = mode === '--branch' ? ['--branch', branch] : ['--no-worktree'];
-    const launched = hb('harness-task', '--task', 'DH-1', '--as', 'codex:w1', ...args);
+    const launched = hb('hornbook-task', '--task', 'DH-1', '--as', 'codex:w1', ...args);
     assert.equal(launched.status, 0, launched.stderr);
     fs.writeFileSync(path.join(run.wt, 'src/dh-1/later.txt'), 'later\n');
     git(run.wt, 'add', 'src/dh-1/later.txt');
@@ -206,9 +206,9 @@ test('contained heads need no claim, and missing run or task branches are refuse
   assert.equal(unchanged.out.recorded.delivery.outcome, 'unchanged');
   assert.equal(origin(), base);
   const missing = runCase({ status: 'failed' });
-  git(p, 'update-ref', '-d', 'refs/heads/hb/harness-task-2');
+  git(p, 'update-ref', '-d', 'refs/heads/hb/hornbook-task-2');
   const noRun = hb('--check', missing.run, '--as', 'claude:coord');
-  assert.match(noRun.out.recorded.delivery.reason, /run branch hb\/harness-task-2: run branch is missing/);
+  assert.match(noRun.out.recorded.delivery.reason, /run branch hb\/hornbook-task-2: run branch is missing/);
   assert.equal(receipts(missing.run)[0].head, null);
   const noTask = runCase({ status: 'failed' });
   const remote = git(p, 'remote', 'get-url', 'origin');
@@ -224,7 +224,7 @@ test('a stopped legacy receipt is replaced once after delivery', () => {
   const base = origin();
   const run = runCase({ status: 'failed' });
   const provenance = JSON.parse(fs.readFileSync(path.join(run.art, 'provenance.json')));
-  const { batch } = buildBatch({ run: run.run, workflow: 'harness-task', verdict: 'blocked', provenance, nodes: {} },
+  const { batch } = buildBatch({ run: run.run, workflow: 'hornbook-task', verdict: 'blocked', provenance, nodes: {} },
     { actor: 'claude:coord', artifacts: run.art, status: task(p, ['status', 'DH-1', '--json']), head: run.head, tree: run.tree });
   const file = path.join(run.art, 'legacy.json');
   fs.writeFileSync(file, JSON.stringify(batch));

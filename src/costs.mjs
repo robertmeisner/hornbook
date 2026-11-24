@@ -1,3 +1,4 @@
+import { currentWorkflow } from './names.mjs';
 // Token accounting from Archon's run detail and run list. Pure: no I/O, and no input shape makes it throw.
 // An unknown value stays null; it is never filled in as zero, estimated, or taken from another total. The one exception is
 // a run's USD: when Archon has no total for a run, a caller-given map of known spend (a spend-stopped run's `usd` from the
@@ -141,7 +142,7 @@ function runRow(r, stoppedUsd) {
 const line = (cells) => `| ${cells.map((c) => String(c).replaceAll('|', '\\|')).join(' | ')} |`;
 const table = (header, rows) => [line(header), `|${'---|'.repeat(header.length)}`, ...rows.map(line)].join('\n');
 const sums = (rows) => VALUES.map(([key, kind]) => cell(kind, rows.map((r) => r[key])));
-const workflows = (rows) => [...new Set(rows.map((r) => r.workflow.replace(/^harness-/, '')))].join(', ');
+const workflows = (rows) => [...new Set(rows.map((r) => currentWorkflow(r.workflow).replace(/^hornbook-(adjudicate|groom|integrate|recheck|selftest|task)$/, '$1')))].join(', ');
 
 // Why a run list must not be rendered, or null. A list that may be incomplete, or that came from another scope, is refused.
 export function checkRunList(list) {

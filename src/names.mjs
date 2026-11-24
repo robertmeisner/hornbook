@@ -12,6 +12,44 @@ const PAIRS = { ...FILES, state: { current: '.hornbook', old: '.harness' } };
 // The lock inside a release folder is not the project's pin file: it keeps its name, a part of the release's content.
 export const RELEASE_LOCK = 'harness.lock.json';
 
+export const WORKFLOW_RENAMES = Object.freeze({
+  'harness-adjudicate': 'hornbook-adjudicate',
+  'harness-groom': 'hornbook-groom',
+  'harness-integrate': 'hornbook-integrate',
+  'harness-recheck': 'hornbook-recheck',
+  'harness-selftest': 'hornbook-selftest',
+  'harness-task': 'hornbook-task',
+});
+const oldWorkflows = Object.fromEntries(Object.entries(WORKFLOW_RENAMES).map(([old, current]) => [current, old]));
+export const currentWorkflow = (name) => Object.hasOwn(WORKFLOW_RENAMES, name) ? WORKFLOW_RENAMES[name] : name;
+
+const layout = (pack) => ({ pack, release: `archon/${pack}`, installed: `.archon/workflows/${pack}` });
+export const WORKFLOW_LAYOUT = layout('hornbook');
+export const OLD_WORKFLOW_LAYOUT = layout('harness');
+
+// Layout is part of a release's hashed tree. Even a release with only .shared files identifies its layout.
+export function workflowLayout(dir, root = 'release') {
+  return !has(dir, WORKFLOW_LAYOUT[root]) && has(dir, OLD_WORKFLOW_LAYOUT[root]) ? OLD_WORKFLOW_LAYOUT : WORKFLOW_LAYOUT;
+}
+export function workflowFile(dir, name, root = 'release') {
+  const layout = workflowLayout(dir, root);
+  if (layout === OLD_WORKFLOW_LAYOUT && Object.hasOwn(oldWorkflows, name)) name = oldWorkflows[name];
+  return path.join(dir, layout[root], name, `${name}.yaml`);
+}
+export function sharedWorkflowFile(dir, file, root = 'release') {
+  return path.join(dir, workflowLayout(dir, root)[root], '.shared', file);
+}
+
+export const workflowMigration = (manifest = 'hornbook.json') => [
+  'Workflow rename: finish or stop affected runs before switching releases.',
+  'In project-owned commands and CI, replace these built-in workflow names:',
+  ...Object.entries(WORKFLOW_RENAMES).map(([old, current]) => `  ${old} → ${current}`),
+  'In workflow-models.yaml, change the workflow qualifier and keep the step and value.',
+  `In ${manifest}, update the affected components.<id>.include directory or YAML paths to the new names.`,
+  `In custom workflows, replace ${OLD_WORKFLOW_LAYOUT.installed}/.shared/ with ${WORKFLOW_LAYOUT.installed}/.shared/ in shared gate paths.`,
+  'After editing project-owned references, run or retry hb upgrade --bump patch if the new release is not yet active.',
+];
+
 // A broken link still occupies a name and must never be replaced by a move.
 const occupied = (file) => {
   try { fs.lstatSync(file); return true; } catch (e) { if (e.code === 'ENOENT') return false; throw e; }

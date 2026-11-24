@@ -11,8 +11,8 @@ The implementer claims a READY task and builds it on its own branch. A task name
 
 - See what you may take: `hb task next --parallel 1 --as <you>`
 - Claim it: `hb task claim <id> --as <you>`
-- Build it the way `hb task next-step <id> --as <you>` names: `hb run harness-task --task <id> --as <you>`, then `hb run --wait <the run id it printed> --as <you>`; or, when you are the task's own coordinator or PO, `hb deliver <id> --as <you>`. Admission defaults to auto below `parallel.max`; under `declared` add `--admission "<the instruction you follow and your capacity decision>"` (the authorized owner opts out with `hb task set admission declared`).
-- After a failed run: continue it in its worktree with `hb run --resume <run-id> --as <you>`, or start over with `hb run harness-task --task <id> --as <you>`
+- Build it the way `hb task next-step <id> --as <you>` names: `hb run hornbook-task --task <id> --as <you>`, then `hb run --wait <the run id it printed> --as <you>`; or, when you are the task's own coordinator or PO, `hb deliver <id> --as <you>`. Admission defaults to auto below `parallel.max`; under `declared` add `--admission "<the instruction you follow and your capacity decision>"` (the authorized owner opts out with `hb task set admission declared`).
+- After a failed run: continue it in its worktree with `hb run --resume <run-id> --as <you>`, or start over with `hb run hornbook-task --task <id> --as <you>`
 - Before touching a file the task does not list: `hb task path-ownership <id> <path...> --json`
 - Keep the claim alive during long work: `hb task heartbeat <id> --as <you>`
 - Give the task back: `hb task release <id> --reason "<why>" --as <you>`

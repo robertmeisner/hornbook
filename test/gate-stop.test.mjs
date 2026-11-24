@@ -16,7 +16,7 @@ import { gateRepo } from './jev-helpers.mjs';
 const WINDOWS = process.platform === 'win32';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const GATE = path.join(ROOT, 'components/workflows/.shared/gate.mjs');
-const SHARED = '.archon/workflows/harness/.shared';
+const SHARED = '.archon/workflows/hornbook/.shared';
 const HELPER = pathToFileURL(path.join(import.meta.dirname, 'started-pid.mjs')).href;
 // A started process records its own pid and start time in its pid file, which is what lets a cleanup end it by number.
 const HOLD = `import(${JSON.stringify(HELPER)}).then(({ startTimeOf }) => require('fs').writeFileSync(process.argv[1], JSON.stringify({ pid: process.pid, startTime: startTimeOf(process.pid) }))); setTimeout(() => {}, 120000);`;

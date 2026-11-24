@@ -130,22 +130,22 @@ test('HB_STILL_WORKING_MS is a whole number of milliseconds, ten seconds when un
 });
 
 // A release whose workflow has no AI step, a stub task script that answers `show`, and the project above as the checkout:
-// hb run harness-groom --task DH-1 --preflight reads the task and fetches origin's main, all against the local origin.
+// hb run hornbook-groom --task DH-1 --preflight reads the task and fetches origin's main, all against the local origin.
 const RELEASE = 'dev-harness-1.0.0';
 writeJson(path.join(project, `.harness/releases/${RELEASE}/release.json`), { id: RELEASE, agents: [], skills: {}, components: {}, tools: {} });
 writeJson(path.join(project, '.harness/active.json'), { release: RELEASE, builder: builderIdentity() });
-writeFile(path.join(project, '.archon/workflows/harness/harness-groom/harness-groom.yaml'), 'name: harness-groom\nnodes:\n  - id: gather\n    command: echo hi\n');
+writeFile(path.join(project, '.archon/workflows/hornbook/hornbook-groom/hornbook-groom.yaml'), 'name: hornbook-groom\nnodes:\n  - id: gather\n    command: echo hi\n');
 writeFile(path.join(project, '.harness/bin/task.mjs'), "console.log(JSON.stringify({ id: 'DH-1', derived: { stage: 'IDEA' }, meta: { po: 'human:po', integration: 'main' }, size: { class: 'S' } }));\n");
 fs.writeFileSync(path.join(project, '.git/info/exclude'), '.harness/\n.archon/\n');
 
-const preflight = (env) => spawnSync(process.execPath, [CLI, 'run', 'harness-groom', '--task', 'DH-1', '--preflight', '--as', 'claude:tester', '--project', project], {
+const preflight = (env) => spawnSync(process.execPath, [CLI, 'run', 'hornbook-groom', '--task', 'DH-1', '--preflight', '--as', 'claude:tester', '--project', project], {
   cwd: TEST_TMP, encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_HOME: path.join(ROOT, 'home'), HB_STILL_WORKING_MS: '', ...env },
 });
 
 test('hb run --preflight with a zero threshold prints still-working lines to stderr and the same stdout as without', () => {
   const quiet = preflight({ HB_STILL_WORKING_MS: '10000' });
   assert.equal(quiet.status, 0, quiet.stderr);
-  assert.match(quiet.stdout, /^preflight harness-groom for DH-1$/m);
+  assert.match(quiet.stdout, /^preflight hornbook-groom for DH-1$/m);
   assert.equal(quiet.stderr, '', 'a command that ends sooner than the threshold prints none');
   const loud = preflight({ HB_STILL_WORKING_MS: '0' });
   assert.equal(loud.status, 0, loud.stderr);

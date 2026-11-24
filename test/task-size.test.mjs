@@ -52,21 +52,21 @@ test('task-bound runs retain multiline input and ordered accepted repairs', () =
   const decode = readRunInput;
   // The stub task is claimed, so its groom is the PO's explicit one.
   const po = { task: STUB.id, actor: 'human:po', claimed: true };
-  assert.deepEqual(decode(preflightRun(project, 'harness-groom', note, po).message), [note]);
-  assert.deepEqual(decode(preflightRun(project, 'harness-groom', '', po).message), []);
-  const groom = fs.readFileSync(path.join(import.meta.dirname, '../components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
+  assert.deepEqual(decode(preflightRun(project, 'hornbook-groom', note, po).message), [note]);
+  assert.deepEqual(decode(preflightRun(project, 'hornbook-groom', '', po).message), []);
+  const groom = fs.readFileSync(path.join(import.meta.dirname, '../components/workflows/hornbook-groom/hornbook-groom.yaml'), 'utf8');
   assert.match(groom, /run note asking to publish when Permissions forbids publication requires a material: question/);
   assert.match(groom, /run note disagreeing only with an old Implementation Note does not require one/);
   assert.equal(openQuestions({ sections: { questions: '- [ ] material: run note requests publication forbidden by Permissions' } })[0].material, true);
   assert.deepEqual(openQuestions({ sections: { questions: '' } }), []);
-  const build = preflightRun(project, 'harness-task', note, { task: STUB.id, actor: ACTOR, noWorktree: true }).message;
+  const build = preflightRun(project, 'hornbook-task', note, { task: STUB.id, actor: ACTOR, noWorktree: true }).message;
   assert.deepEqual(decode(build), [note, 'Accepted code findings needing repair:\nr#f (blocker, head abc): repair this']);
 });
 
-test('the harness-task run message includes the claim baseline, with and without notes', () => {
+test('the hornbook-task run message includes the claim baseline, with and without notes', () => {
   const { project, status } = stubProject();
   for (const notes of ['coordinator says hi', '', undefined]) {
-    const { message } = preflightRun(project, 'harness-task', notes, { task: STUB.id, actor: ACTOR, noWorktree: true });
+    const { message } = preflightRun(project, 'hornbook-task', notes, { task: STUB.id, actor: ACTOR, noWorktree: true });
     const expected = oldTaskMessage(STUB, status);
     assert.ok(message.startsWith(`${expected}\nPrior task-branch merges (review walk): unavailable; comparison could not be read\n\nTask context: `), String(notes));
     assert.ok(message.endsWith(`\n\nClaim baseline: ${status.claim.baseline}`), String(notes));
@@ -74,8 +74,8 @@ test('the harness-task run message includes the claim baseline, with and without
   }
 
   // Over 24000 characters is refused for a command-line workflow before Archon runs; runWorkflow has no check of its own.
-  assert.throws(() => preflightRun(project, 'harness-groom', 'x'.repeat(24001), {}), { message: `the run message is 24001 characters, over the 24,000-character limit: harness-groom takes the message on the command line, which Windows caps near 32,000 characters, so shorten the message or activate a release whose workflow reads the run message from a file\n${BRIEF_POINTER}` });
-  assert.equal(preflightRun(project, 'harness-groom', 'x'.repeat(24000), {}).message.length, 24000);
+  assert.throws(() => preflightRun(project, 'hornbook-groom', 'x'.repeat(24001), {}), { message: `the run message is 24001 characters, over the 24,000-character limit: hornbook-groom takes the message on the command line, which Windows caps near 32,000 characters, so shorten the message or activate a release whose workflow reads the run message from a file\n${BRIEF_POINTER}` });
+  assert.equal(preflightRun(project, 'hornbook-groom', 'x'.repeat(24000), {}).message.length, 24000);
   const source = fs.readFileSync(path.join(import.meta.dirname, '../src/archon.mjs'), 'utf8');
   const runWorkflow = source.slice(source.indexOf('export async function runWorkflow'), source.indexOf('\n}\n', source.indexOf('export async function runWorkflow')));
   assert.doesNotMatch(runWorkflow, /24000|message\.length/);
@@ -102,7 +102,7 @@ test('the shared execution message points to the complete pinned task without gr
   const { project, status } = stubProject();
   const stubFile = path.join(project, '.harness/stub.json');
   fs.writeFileSync(stubFile, JSON.stringify({ status, show: task }));
-  const launched = preflightRun(project, 'harness-task', 'run note', { task: task.id, actor: ACTOR, noWorktree: true }).message;
+  const launched = preflightRun(project, 'hornbook-task', 'run note', { task: task.id, actor: ACTOR, noWorktree: true }).message;
   assert.ok(launched.length < 2000);
   assert.match(launched, /Implementation Notes.*context only.*cannot override/i);
   assert.match(launched, /Acceptance criteria:\n1\. first/);
@@ -114,9 +114,9 @@ test('the shared execution message points to the complete pinned task without gr
   assert.equal(createHash('sha256').update(bytes).digest('hex'), digest);
   assert.deepEqual(JSON.parse(bytes), task);
   assert.equal(taskSize(task, {}).chars, taskSize(STUB, {}).chars);
-  const again = preflightRun(project, 'harness-task', 'run note', { task: task.id, actor: ACTOR, noWorktree: true }).message;
+  const again = preflightRun(project, 'hornbook-task', 'run note', { task: task.id, actor: ACTOR, noWorktree: true }).message;
   assert.equal(again, launched);
-  const yaml = fs.readFileSync(path.join(import.meta.dirname, '../components/workflows/harness-task/harness-task.yaml'), 'utf8');
+  const yaml = fs.readFileSync(path.join(import.meta.dirname, '../components/workflows/hornbook-task/hornbook-task.yaml'), 'utf8');
   for (const id of ['implement', 'review', 'fix']) {
     const at = yaml.indexOf(`id: ${id}\n`);
     assert.ok(at >= 0, `${id} exists in the direct build workflow`);
@@ -125,24 +125,24 @@ test('the shared execution message points to the complete pinned task without gr
     assert.match(node.slice(0, node.indexOf('prompt: |') + 2200), /run-input\.json.*conflict/i, id);
   }
   fs.writeFileSync(stubFile, JSON.stringify({ status, show: { ...task, derived: { ...task.derived, gates: [{ into: 'IMPLEMENTING', ok: false }] } } }));
-  assert.throws(() => preflightRun(project, 'harness-task', '', { task: task.id, actor: ACTOR, noWorktree: true }), /claim is not authorized for the current task version/);
+  assert.throws(() => preflightRun(project, 'hornbook-task', '', { task: task.id, actor: ACTOR, noWorktree: true }), /claim is not authorized for the current task version/);
   fs.writeFileSync(stubFile, JSON.stringify({ status, show: task }));
   fs.writeFileSync(file, 'tampered');
-  assert.throws(() => preflightRun(project, 'harness-task', '', { task: task.id, actor: ACTOR, noWorktree: true }), /task context digest mismatch/);
+  assert.throws(() => preflightRun(project, 'hornbook-task', '', { task: task.id, actor: ACTOR, noWorktree: true }), /task context digest mismatch/);
 });
 
 test('preflight rejects an old status claim when the current task version is not authorized', () => {
   const { project, status } = stubProject();
   const show = { ...STUB, version: 'e'.repeat(64), derived: { ...status, version: 'e'.repeat(64), gates: [{ into: 'IMPLEMENTING', ok: false }] } };
   fs.writeFileSync(path.join(project, '.harness/stub.json'), JSON.stringify({ status, show }));
-  assert.throws(() => preflightRun(project, 'harness-task', '', { task: STUB.id, actor: ACTOR, noWorktree: true }), /claim is not authorized for the current task version/);
+  assert.throws(() => preflightRun(project, 'hornbook-task', '', { task: STUB.id, actor: ACTOR, noWorktree: true }), /claim is not authorized for the current task version/);
 });
 
 test('preflight refuses a paused task even when its claim and implementing gate are valid', () => {
   const { project, status } = stubProject();
   const show = { ...STUB, derived: { ...status, condition: 'PAUSED', version: STUB.version, gates: [{ into: 'IMPLEMENTING', ok: true }] } };
   fs.writeFileSync(path.join(project, '.harness/stub.json'), JSON.stringify({ status, show }));
-  assert.throws(() => preflightRun(project, 'harness-task', '', { task: STUB.id, actor: ACTOR, noWorktree: true }), /paused/i);
+  assert.throws(() => preflightRun(project, 'hornbook-task', '', { task: STUB.id, actor: ACTOR, noWorktree: true }), /paused/i);
 });
 
 test('run messages describe planning paths and additional authority', () => {

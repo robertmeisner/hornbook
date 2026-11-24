@@ -46,7 +46,7 @@ fs.copyFileSync(process.execPath, bin);
 const relDir = path.join(p, '.harness/releases/test');
 fs.mkdirSync(relDir, { recursive: true });
 spawnSync('git', ['init', '-q', '-b', 'main', p], { windowsHide: true });
-const gates = { 'harness-selftest': ['x'] };
+const gates = { 'hornbook-selftest': ['x'] };
 const facts = writeWorkflows(relDir, gates);
 const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
 const lockFingerprint = writeLock(relDir, tools);
@@ -135,7 +135,7 @@ function start(t, queryTimeout = 30000, extra = {}) {
   const said = new EventEmitter();
   t.mock.method(console, 'error', (m) => { errors.push({ m: String(m), afterRun: calls('run').length > 0 }); said.emit('new'); });
   t.mock.method(console, 'log', (m) => { logs.push(String(m)); said.emit('new'); });
-  const run = runWorkflow(p, 'harness-selftest', 'x', { noWorktree: true, signals, queryTimeout, ...extra });
+  const run = runWorkflow(p, 'hornbook-selftest', 'x', { noWorktree: true, signals, queryTimeout, ...extra });
   let settled = false, result;
   const runEvents = new EventEmitter();
   const outcome = run.then((value) => ({ value }), (error) => ({ error })).then((r) => {
@@ -247,7 +247,7 @@ describe('a signal while the Archon run is alive', () => {
   });
 
   // DH-934: a build run still active after the cancel, with a file left in its worktree, is not abandoned; the stop result names it.
-  test('a harness-task run left with uncommitted files is not abandoned, and the stop result names the files and the folder', async (t) => {
+  test('a hornbook-task run left with uncommitted files is not abandoned, and the stop result names the files and the folder', async (t) => {
     const dir = fs.mkdtempSync(path.join(root, 'dirty-'));
     spawnSync('git', ['init', '-q', dir], { windowsHide: true });
     fs.writeFileSync(path.join(dir, 'leftover.txt'), 'x\n');
@@ -256,7 +256,7 @@ describe('a signal while the Archon run is alive', () => {
     await s.peer('run');
     await s.line(/started/);
     const runs = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8')).runs;
-    Object.assign(runs[0], { workflow_name: 'harness-task', working_path: dir, user_message: 'build it' });
+    Object.assign(runs[0], { workflow_name: 'hornbook-task', working_path: dir, user_message: 'build it' });
     state(runs);
     s.signals.emit('SIGINT');
     const r = await s.done();
@@ -515,17 +515,17 @@ describe('stale runs', () => {
   test('only a running run whose owner process on this machine has gone is reported, before the new run starts', async (t) => {
     const dead = deadPid();
     state([
-      { id: 'run-a', workflow_name: 'harness-groom', status: 'running', metadata: owner(dead) },
-      { id: 'run-b', workflow_name: 'harness-groom', status: 'running', metadata: owner(process.pid) },
-      { id: 'run-c', workflow_name: 'harness-groom', status: 'running', metadata: owner(dead, `not-${os.hostname()}`) },
-      { id: 'run-d', workflow_name: 'harness-groom', status: 'paused', metadata: owner(dead) },
-      { id: 'run-e', workflow_name: 'harness-groom', status: 'running', metadata: {} },
+      { id: 'run-a', workflow_name: 'hornbook-groom', status: 'running', metadata: owner(dead) },
+      { id: 'run-b', workflow_name: 'hornbook-groom', status: 'running', metadata: owner(process.pid) },
+      { id: 'run-c', workflow_name: 'hornbook-groom', status: 'running', metadata: owner(dead, `not-${os.hostname()}`) },
+      { id: 'run-d', workflow_name: 'hornbook-groom', status: 'paused', metadata: owner(dead) },
+      { id: 'run-e', workflow_name: 'hornbook-groom', status: 'running', metadata: {} },
     ]);
-    assert.deepEqual(staleRuns(p, { timeout: 30000 }), [{ id: 'run-a', workflow: 'harness-groom', pid: dead }]);
+    assert.deepEqual(staleRuns(p, { timeout: 30000 }), [{ id: 'run-a', workflow: 'hornbook-groom', pid: dead }]);
     const s = start(t);
     await s.peer('run');
     const stale = s.lines(/marked running/);
-    assert.deepEqual(stale, [{ m: `hb: run run-a (harness-groom) is marked running but its owner, process ${dead} on this machine, has gone; release it with: "${bin}" workflow abandon run-a. ${EFFECT}`, afterRun: false }]);
+    assert.deepEqual(stale, [{ m: `hb: run run-a (hornbook-groom) is marked running but its owner, process ${dead} on this machine, has gone; release it with: "${bin}" workflow abandon run-a. ${EFFECT}`, afterRun: false }]);
     s.signals.emit('SIGINT');
     await s.done();
     assert.deepEqual(calls('cancel'), [['cancel', UUID]]);
@@ -534,7 +534,7 @@ describe('stale runs', () => {
 
   for (const mode of ['fail', 'invalid', 'hang']) {
     test(`a status read that ends in ${mode} reports nothing and the run still starts`, async (t) => {
-      state([{ id: 'run-a', workflow_name: 'harness-groom', status: 'running', metadata: owner(deadPid()) }]);
+      state([{ id: 'run-a', workflow_name: 'hornbook-groom', status: 'running', metadata: owner(deadPid()) }]);
       flag(`status.${mode}`);
       assert.deepEqual(staleRuns(p, { timeout: 1000 }), []);
       const s = start(t, mode === 'hang' ? 2000 : 30000);
@@ -549,7 +549,7 @@ describe('stale runs', () => {
 // Real asynchronous gate under the stand-in Archon; cleanup verifies the exact fixture identity.
 function ownedGate(t) {
   const repo = path.join(STATE, 'gate-repo'), out = path.join(STATE, 'gate-out');
-  const shared = path.join(repo, '.archon/workflows/harness/.shared');
+  const shared = path.join(repo, '.archon/workflows/hornbook/.shared');
   fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
   const identityFile = path.join(STATE, 'check-identity.json');
   const script = path.join(STATE, 'check.cjs');
@@ -605,7 +605,7 @@ test('a normal launch returns while the run continues and cancellation by ID sto
       } catch { /* not a record, or it ended before its record was read */ }
     }
   });
-  const child = spawn(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', 'harness-selftest', 'x', '--no-worktree', '--project', p], { env: { ...process.env, HB_ACTOR: '' }, windowsHide: true });
+  const child = spawn(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', 'hornbook-selftest', 'x', '--no-worktree', '--project', p], { env: { ...process.env, HB_ACTOR: '' }, windowsHide: true });
   t.after(async () => { if (child.exitCode === null && child.signalCode === null) await endTree(child, { graceMs: 0 }); });
   let stdout = '', stderr = '';
   child.stdout.on('data', (d) => { stdout += d; });
@@ -689,7 +689,7 @@ test('a signal before the run id is printed saves the generated task branch proo
   task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
   flag('print.none');
   const signals = new EventEmitter();
-  const pending = runWorkflow(project, 'harness-task', '', { task: 'DH-1', actor: 'codex:w1', signals, queryTimeout: 30000 });
+  const pending = runWorkflow(project, 'hornbook-task', '', { task: 'DH-1', actor: 'codex:w1', signals, queryTimeout: 30000 });
   await peer('run');
   signals.emit('SIGINT');
   const result = await pending;
@@ -697,5 +697,5 @@ test('a signal before the run id is printed saves the generated task branch proo
   const lines = fs.readFileSync(path.join(project, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
   const proof = lines.find((line) => line.run === UUID && line.deliveryLaunch);
   assert.equal(proof.deliveryLaunch.task, 'DH-1');
-  assert.match(proof.deliveryLaunch.branch, /^hb\/harness-task-\d+$/);
+  assert.match(proof.deliveryLaunch.branch, /^hb\/hornbook-task-\d+$/);
 });

@@ -2,13 +2,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { git } from './ledger.mjs';
-import { statePath, stateRel } from './names.mjs';
+import { statePath, stateRel, currentWorkflow } from './names.mjs';
 
 export function stoppedContinuation(project, { id, version, claim, decisions = [] } = {}) {
   const actor = claim?.actor?.id ?? '<claimant>';
   const inspect = `inspect ${stateRel(project, 'runs.jsonl')} and hb ui; hb task status ${id}`;
   const blocked = (reason, run = null, nextAction = inspect) => ({ action: 'blocked', run, reason, nextAction });
-  const fresh = (reason, run) => ({ action: 'fresh', run, reason, nextAction: `hb run harness-task --task ${id} --as ${actor}` });
+  const fresh = (reason, run) => ({ action: 'fresh', run, reason, nextAction: `hb run hornbook-task --task ${id} --as ${actor}` });
   const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
   const knownStops = Array.isArray(decisions) ? [...new Set(decisions.filter((d) => d?.taskVersion === version && typeof d.run === 'string' && d.run
     && typeof d.question === 'string' && d.question.trim() && (typeof d.answer === 'string' && d.answer.trim() || typeof d.done === 'string' && d.done.trim())).map((d) => d.run))] : [];
@@ -20,12 +20,12 @@ export function stoppedContinuation(project, { id, version, claim, decisions = [
   if (rows.some((row) => !row || typeof row !== 'object' || Array.isArray(row))) return blocked('run evidence contains an invalid journal entry');
   const launches = new Map(), pending = new Map();
   for (const row of rows) {
-    if (row.workflow !== 'harness-task' || row.deliveryLaunch?.task !== id) continue;
+    if (currentWorkflow(row.workflow) !== 'hornbook-task' || row.deliveryLaunch?.task !== id) continue;
     const proof = row.deliveryLaunch;
     if (!row.run) pending.set(proof.branch, proof);
     else { pending.delete(proof.branch); launches.set(row.run, proof); }
   }
-  for (const row of rows.filter((r) => r.workflow === 'harness-task' && r.artifacts && !launches.has(r.run))) {
+  for (const row of rows.filter((r) => currentWorkflow(r.workflow) === 'hornbook-task' && r.artifacts && !launches.has(r.run))) {
     try {
       if (read(path.join(row.artifacts, 'run-record.json')).provenance?.criteriaSnapshot?.id === id) return blocked('a task run has no managed host launch proof; restore its evidence before retrying', row.run);
     } catch { /* an unproven run cannot be attributed to this task without its record */ }
@@ -33,7 +33,7 @@ export function stoppedContinuation(project, { id, version, claim, decisions = [
   if (pending.size) return blocked('a source launch has no run id; resolve that launch before continuing');
   if (!launches.size) return missingJournal();
   const sources = [...launches].map(([run, proof]) => {
-    const artifacts = rows.filter((r) => r.run === run && r.workflow === 'harness-task' && r.artifacts).at(-1)?.artifacts;
+    const artifacts = rows.filter((r) => r.run === run && currentWorkflow(r.workflow) === 'hornbook-task' && r.artifacts).at(-1)?.artifacts;
     try { return { run, proof, artifacts, record: read(path.join(artifacts, 'run-record.json')) }; }
     catch { return { run, proof, artifacts }; }
   });
@@ -63,7 +63,7 @@ export function stoppedContinuation(project, { id, version, claim, decisions = [
   try { provenance = read(path.join(artifacts, 'provenance.json')); active = read(statePath(project, 'active.json')); }
   catch { return blocked('the source provenance or active release is unavailable', run); }
   if (!provenance || typeof provenance !== 'object' || Array.isArray(provenance) || !active || typeof active !== 'object' || Array.isArray(active)) return blocked('the source provenance or active release is malformed', run);
-  const mismatched = provenance.run !== run || provenance.workflow !== 'harness-task' || provenance.criteriaSnapshot?.id !== id
+  const mismatched = provenance.run !== run || currentWorkflow(provenance.workflow) !== 'hornbook-task' || provenance.criteriaSnapshot?.id !== id
     || provenance.criteriaSnapshot?.version !== version.slice(0, 12)
     || ['branch', 'baseline', 'claimBaseline', 'release'].some((key) => !proof[key] || provenance[key] !== proof[key]);
   if (mismatched) return blocked('the source provenance and launch proof disagree', run);

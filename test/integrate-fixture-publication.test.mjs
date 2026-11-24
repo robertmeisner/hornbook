@@ -38,14 +38,14 @@ function exercise(mode) {
     vm.runInNewContext(source, { require: requireStub, process: processStub, __dirname: path.dirname(fixture) }, { filename: fixture });
   };
   const observed = [];
-  run(['run', 'harness-integrate', '--branch', 'test', '--base', 'abc', '--from', 'def', 'target=abc reviewed=def'], (line) => {
+  run(['run', 'hornbook-integrate', '--branch', 'test', '--base', 'abc', '--from', 'def', 'target=abc reviewed=def'], (line) => {
     const id = line.match(/([0-9a-f-]{36})\.jsonl/)?.[1];
     assert.ok(id, 'stdout announcement names a run');
     output = '';
     run(['get', id]);
     const detail = JSON.parse(output);
     assert.equal(detail.id, id);
-    assert.equal(detail.workflow_name, 'harness-integrate');
+    assert.equal(detail.workflow_name, 'hornbook-integrate');
     assert.equal(detail.status, 'completed');
     assert.equal(detail.checkout_baseline.commit, 'abc');
     assert.deepEqual(detail.nodes.map(({ nodeId, state }) => [nodeId, state]), [

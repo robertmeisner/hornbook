@@ -22,7 +22,7 @@ function records(rows, { heartbeatAgeMs = 0, dir = fs.mkdtempSync(path.join(TEST
   fs.writeFileSync(path.join(dir, '.harness/runs.jsonl'), rows.map((r) => JSON.stringify(typeof r === 'function' ? r(log) : r)).join('\n') + '\n');
   return dir;
 }
-const launch = (runId, extra = {}) => (log) => ({ launch: 'l', run: runId, workflow: 'harness-task', host: HOST, token: TOKEN, log, ...extra });
+const launch = (runId, extra = {}) => (log) => ({ launch: 'l', run: runId, workflow: 'hornbook-task', host: HOST, token: TOKEN, log, ...extra });
 
 test('the tasks with a run in progress come from the run records: the launch task and the lines that end a run, whatever its age', () => {
   assert.equal(runningTasks(fs.mkdtempSync(path.join(TEST_TMP, 'dh383-none-'))), null, 'no records: not known');
@@ -33,24 +33,24 @@ test('the tasks with a run in progress come from the run records: the launch tas
   // Its supervisor went quiet a day ago and nothing recorded its end: it still counts.
   assert.deepEqual(running([launch('r1', { task: 'DH-8' })], { heartbeatAgeMs: 24 * 3600000 }), ['DH-8']);
   // A verdict was recorded, or a spend stop: no run.
-  assert.deepEqual(running([launch('r1', { task: 'DH-8' }), { run: 'r1', workflow: 'harness-task', verdict: 'blocked' }]), []);
-  assert.deepEqual(running([launch('r1', { task: 'DH-8' }), { run: 'r1', workflow: 'harness-task', stopped: 'run limit' }]), []);
+  assert.deepEqual(running([launch('r1', { task: 'DH-8' }), { run: 'r1', workflow: 'hornbook-task', verdict: 'blocked' }]), []);
+  assert.deepEqual(running([launch('r1', { task: 'DH-8' }), { run: 'r1', workflow: 'hornbook-task', stopped: 'run limit' }]), []);
   // A continuation carries no task of its own and another message: the same run id keeps the launch's task.
-  const resumed = [launch('r1', { deliveryLaunch: { task: 'DH-9' } }), { run: 'r1', workflow: 'harness-task', verdict: 'blocked' },
-    { run: 'r1', workflow: 'harness-task', recovery: 'resume', attempt: 1, state: 'starting' }, launch('r1', { recovery: 'resume', attempt: 1 })];
+  const resumed = [launch('r1', { deliveryLaunch: { task: 'DH-9' } }), { run: 'r1', workflow: 'hornbook-task', verdict: 'blocked' },
+    { run: 'r1', workflow: 'hornbook-task', recovery: 'resume', attempt: 1, state: 'starting' }, launch('r1', { recovery: 'resume', attempt: 1 })];
   assert.deepEqual(running(resumed), ['DH-9']);
-  assert.deepEqual(running([...resumed, { run: 'r1', workflow: 'harness-task', recovery: 'resume', attempt: 1, state: 'failed' }]), []);
+  assert.deepEqual(running([...resumed, { run: 'r1', workflow: 'hornbook-task', recovery: 'resume', attempt: 1, state: 'failed' }]), []);
   // A paused run waits to be resumed; a foreground run has no heartbeat; a run on another machine cannot be judged: all count.
-  assert.deepEqual(running([launch('r1', { task: 'DH-1' }), { run: 'r1', workflow: 'harness-task', verdict: 'paused' }]), ['DH-1']);
-  assert.deepEqual(running([{ run: 'r2', workflow: 'harness-task', deliveryLaunch: { task: 'DH-2' } }]), ['DH-2']);
+  assert.deepEqual(running([launch('r1', { task: 'DH-1' }), { run: 'r1', workflow: 'hornbook-task', verdict: 'paused' }]), ['DH-1']);
+  assert.deepEqual(running([{ run: 'r2', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-2' } }]), ['DH-2']);
   assert.deepEqual(running([launch('r3', { task: 'DH-3', host: 'another-machine' })]), ['DH-3']);
   // A managed launch counts from the line written before Archon starts, foreground or not, until a line names its run and
   // its verdict ends it. Another run given a task counts from the line that names it.
-  const intent = { workflow: 'harness-task', deliveryLaunch: { task: 'DH-4', branch: 'hb/harness-task-4' } };
+  const intent = { workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-4', branch: 'hb/hornbook-task-4' } };
   assert.deepEqual(running([intent]), ['DH-4']);
   assert.deepEqual(running([intent, { run: 'r4', ...intent }]), ['DH-4']);
-  assert.deepEqual(running([intent, { run: 'r4', ...intent }, { run: 'r4', workflow: 'harness-task', verdict: 'passed' }]), []);
-  assert.deepEqual(running([{ run: 'r5', workflow: 'harness-task', task: 'DH-5' }]), ['DH-5']);
+  assert.deepEqual(running([intent, { run: 'r4', ...intent }, { run: 'r4', workflow: 'hornbook-task', verdict: 'passed' }]), []);
+  assert.deepEqual(running([{ run: 'r5', workflow: 'hornbook-task', task: 'DH-5' }]), ['DH-5']);
   // A live run whose task was not recorded: not known, so the caller counts every claim.
   assert.equal(runningTasks(records([launch('r4')])), null);
   // A no-task run is set aside only when its supervisor's last heartbeat is over six hours old: 5 hours, or a log that
@@ -63,7 +63,7 @@ test('the tasks with a run in progress come from the run records: the launch tas
 
 test('the last time the records show for a task: the end of its last run, or a later heartbeat of its latest launch', () => {
   const ended = Date.now() - 3600000;
-  const rows = [launch('r1', { task: 'DH-8' }), { run: 'r1', workflow: 'harness-task', verdict: 'blocked', at: new Date(ended).toISOString() }];
+  const rows = [launch('r1', { task: 'DH-8' }), { run: 'r1', workflow: 'hornbook-task', verdict: 'blocked', at: new Date(ended).toISOString() }];
   assert.equal(runningTasks(records(rows, { heartbeatAgeMs: 2 * 3600000 })).lastSeen('DH-8'), ended);
   const before = Date.now();
   assert.ok(runningTasks(records(rows)).lastSeen('DH-8') >= before - 1000, 'a heartbeat after the recorded end counts');
@@ -88,12 +88,12 @@ test('a claim with no run holds its place and is named until six hours of silenc
   const running = propose(at(20 * 3600000));
   assert.deepEqual([running.inFlight, running.noRun], [['DH-1'], undefined]);
   // A run that ended six and a half hours after the claim: the quiet time counts from its end, so the place holds.
-  records([launch('r1', { deliveryLaunch: { task: 'DH-1' } }), { run: 'r1', workflow: 'harness-task', verdict: 'blocked', at: at(6.5 * 3600000) }], { dir: project });
+  records([launch('r1', { deliveryLaunch: { task: 'DH-1' } }), { run: 'r1', workflow: 'hornbook-task', verdict: 'blocked', at: at(6.5 * 3600000) }], { dir: project });
   const late = propose(at(7 * 3600000));
   assert.deepEqual(late.inFlight, ['DH-1']);
   assert.deepEqual([late.noRun[0].holds, late.noRun[0].quietMinutes], [true, 30]);
   // The run ended. One hour of silence: the claim still holds its place, and one line names it.
-  records([launch('r1', { deliveryLaunch: { task: 'DH-1' } }), { run: 'r1', workflow: 'harness-task', verdict: 'blocked' }], { dir: project });
+  records([launch('r1', { deliveryLaunch: { task: 'DH-1' } }), { run: 'r1', workflow: 'hornbook-task', verdict: 'blocked' }], { dir: project });
   const quiet = propose(at(3600000));
   assert.deepEqual(quiet.inFlight, ['DH-1']);
   assert.equal(quiet.free, unknown.free);

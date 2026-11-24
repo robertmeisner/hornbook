@@ -59,7 +59,7 @@ test('a component box whose name still occurs elsewhere in the diagram fails', (
 
 test('a missing workflow box fails', () => {
   const found = problems(withoutLine(guide, 'groom["'), ...real);
-  assert.ok(found.includes('no box is named harness-groom'), found.join('\n'));
+  assert.ok(found.includes('no box is named hornbook-groom'), found.join('\n'));
 });
 
 test('a directory the diagram does not know fails', () => {

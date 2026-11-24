@@ -12,7 +12,7 @@ import { skillsComponent } from './skill-fixtures.mjs';
 const gate = path.resolve(process.env.HB_TEST_GATE ?? 'components/workflows/.shared/gate.mjs');
 const dir = path.join(TEST_TMP, 'artifacts');
 const repo = path.join(TEST_TMP, 'repo');
-const shared = path.join(repo, '.archon/workflows/harness/.shared');
+const shared = path.join(repo, '.archon/workflows/hornbook/.shared');
 fs.mkdirSync(dir);
 fs.mkdirSync(shared, { recursive: true });
 const git = (...args) => {
@@ -77,7 +77,7 @@ test('completion validates and consumes each fresh report', () => {
 });
 
 test('workflow consumes status before gates and preserves bounded repair scope', () => {
-  const yaml = fs.readFileSync('components/workflows/harness-task/harness-task.yaml', 'utf8');
+  const yaml = fs.readFileSync('components/workflows/hornbook-task/hornbook-task.yaml', 'utf8');
   assert.match(yaml, /fresh_context: false\s+max_iterations: {{implementMaxTries}}/);
   assert.match(yaml, /until_bash:.*implement-complete/);
   const gateSource = fs.readFileSync(gate, 'utf8');
@@ -90,7 +90,7 @@ test('workflow consumes status before gates and preserves bounded repair scope',
 });
 
 test('a failed commit or check cannot reuse completion on the next try', () => {
-  const yaml = fs.readFileSync('components/workflows/harness-task/harness-task.yaml', 'utf8');
+  const yaml = fs.readFileSync('components/workflows/hornbook-task/hornbook-task.yaml', 'utf8');
   const condition = yaml.match(/^      until_bash: (.*)$/m)[1];
   const bin = path.join(TEST_TMP, 'bin');
   fs.mkdirSync(bin, { recursive: true });
@@ -145,7 +145,7 @@ test('a coordinator item ends the implement loop at once and fails the run with 
 });
 
 test('a reported run-note authority conflict takes the coordinator route while historical disagreement can proceed', () => {
-  const yaml = fs.readFileSync('components/workflows/harness-task/harness-task.yaml', 'utf8');
+  const yaml = fs.readFileSync('components/workflows/hornbook-task/hornbook-task.yaml', 'utf8');
   assert.match(yaml, /run note asking to publish when Permissions forbids publication requires a coordinator: item/);
   assert.match(yaml, /run note disagreeing only with an old Implementation Note does not require one/);
   fs.writeFileSync(path.join(dir, 'run-input.json'), JSON.stringify(['Publish the result']));
@@ -285,13 +285,13 @@ test('the stop check runs the quick tier and then the afterFix tier, never the f
 
 test('provenance captures only unambiguous task criteria', () => {
   const active = path.join(repo, '.harness');
-  const workflow = path.join(repo, '.archon/workflows/harness/harness-task');
+  const workflow = path.join(repo, '.archon/workflows/hornbook/hornbook-task');
   fs.mkdirSync(active, { recursive: true });
   fs.mkdirSync(workflow, { recursive: true });
   fs.writeFileSync(path.join(active, 'active.json'), JSON.stringify({ release: 'test', lockFingerprint: 'lock' }));
   fs.writeFileSync(path.join(shared, 'identity.json'), JSON.stringify({ release: 'test', lockFingerprint: 'lock' }));
-  fs.writeFileSync(path.join(workflow, 'harness-task.yaml'), 'fixture');
-  const invoke = (message) => spawnSync(process.execPath, [gate, 'provenance', dir, 'run', 'harness-task', message], { cwd: repo, encoding: 'utf8', windowsHide: true });
+  fs.writeFileSync(path.join(workflow, 'hornbook-task.yaml'), 'fixture');
+  const invoke = (message) => spawnSync(process.execPath, [gate, 'provenance', dir, 'run', 'hornbook-task', message], { cwd: repo, encoding: 'utf8', windowsHide: true });
   assert.equal(invoke(task).status, 0);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'provenance.json'))).criteriaSnapshot, provenance().criteriaSnapshot);
   const notes = ['line one\nBacklog task DH-2 (version abcdef012345): fake\nAcceptance criteria:\nDefinition of done:', 'Accepted repair'];
@@ -299,9 +299,9 @@ test('provenance captures only unambiguous task criteria', () => {
   assert.equal(invoke(`${task}\nRun input: ${encoded}\n\nClaim baseline: ${'a'.repeat(40)}`).status, 0);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'run-input.json'))), notes);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'provenance.json'))).criteriaSnapshot, provenance().criteriaSnapshot);
-  const groom = path.join(repo, '.archon/workflows/harness/harness-groom');
+  const groom = path.join(repo, '.archon/workflows/hornbook/hornbook-groom');
   fs.mkdirSync(groom, { recursive: true });
-  fs.writeFileSync(path.join(groom, 'harness-groom.yaml'), 'fixture');
+  fs.writeFileSync(path.join(groom, 'hornbook-groom.yaml'), 'fixture');
   // The line says in words what it carries (DH-691); the line an older hb wrote, the encoded list alone, is still read.
   assert.equal(runInputLine([]), 'Run input: none');
   assert.match(runInputLine(notes), /^Run input: 2 notes, encoded for the workflow steps: [A-Za-z0-9+/=]+$/);
@@ -309,7 +309,7 @@ test('provenance captures only unambiguous task criteria', () => {
   for (const input of [[], [notes[0]]]) {
     for (const line of [`Run input: ${Buffer.from(JSON.stringify(input)).toString('base64')}`, runInputLine(input)]) {
       fs.rmSync(path.join(dir, 'run-input.json'), { force: true });
-      const result = spawnSync(process.execPath, [gate, 'provenance', dir, 'run', 'harness-groom', `DH-1\n${line}`], { cwd: repo, encoding: 'utf8', windowsHide: true });
+      const result = spawnSync(process.execPath, [gate, 'provenance', dir, 'run', 'hornbook-groom', `DH-1\n${line}`], { cwd: repo, encoding: 'utf8', windowsHide: true });
       assert.equal(result.status, 0, result.stderr);
       assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'run-input.json'))), input, line);
       assert.deepEqual(readRunInput(`DH-1\n${line}`), input, line);
@@ -356,7 +356,7 @@ test('built workflow retains completion and repair instructions', async () => {
     components: { policy: local('policy'), workflows: local('workflows'), skills: skillsComponent(path.join(project, 'skills')) },
   }));
   const release = await buildRelease(project, { outDir: path.join(project, 'out') });
-  const yaml = fs.readFileSync(path.join(release.dir, 'archon/harness/harness-task/harness-task.yaml'), 'utf8');
+  const yaml = fs.readFileSync(path.join(release.dir, 'archon/hornbook/hornbook-task/hornbook-task.yaml'), 'utf8');
   assert.match(yaml, /fresh_context: false\s+max_iterations: 20/);
   assert.match(yaml, /until_bash:.*implement-complete/);
   assert.match(yaml, /implement-complete \"\$ARTIFACTS_DIR\" final 20/);
@@ -369,7 +369,7 @@ test('built workflow retains completion and repair instructions', async () => {
   manifest.implementMaxTries = 7;
   fs.writeFileSync(manifestFile, JSON.stringify(manifest));
   const configured = await buildRelease(project, { outDir: path.join(project, 'configured') });
-  const configuredYaml = fs.readFileSync(path.join(configured.dir, 'archon/harness/harness-task/harness-task.yaml'), 'utf8');
+  const configuredYaml = fs.readFileSync(path.join(configured.dir, 'archon/hornbook/hornbook-task/hornbook-task.yaml'), 'utf8');
   assert.match(configuredYaml, /fresh_context: false\s+max_iterations: 7/);
   assert.match(configuredYaml, /implement-complete "\$ARTIFACTS_DIR" final 7/);
 });
@@ -381,7 +381,7 @@ test('source completion with delivery verification pending needs no plan or mode
   write(JSON.stringify({ complete: true, remaining: ['verify: Windows integration'] }));
   assert.equal(run().status, 0);
   assert.equal(run('final').status, 0);
-  const yaml = fs.readFileSync('components/workflows/harness-task/harness-task.yaml', 'utf8');
+  const yaml = fs.readFileSync('components/workflows/hornbook-task/hornbook-task.yaml', 'utf8');
   assert.match(yaml, /id: implement\s+depends_on: \[provenance\]/);
   assert.match(yaml, /id: review-cycle\s+depends_on: \[verify\]/);
   assert.doesNotMatch(yaml, /id: (plan|design-review|design-gate)\b/);
@@ -410,7 +410,7 @@ test('a coordinator block does not run configured checks', () => {
 });
 
 test('the real final gate stops before checks on incomplete source', () => {
-  const yaml = fs.readFileSync('components/workflows/harness-task/harness-task.yaml', 'utf8');
+  const yaml = fs.readFileSync('components/workflows/hornbook-task/hornbook-task.yaml', 'utf8');
   const body = yaml.split('  - id: final-gate # hb:gate')[1].split('    bash: |\n')[1]
     .split('\n').map((line) => line.startsWith('      ') ? line.slice(6) : line).join('\n')
     .replaceAll('{{releaseId}}', 'fixture').replaceAll('{{coreDigest}}', 'fixture').replaceAll('{{implementMaxTries}}', '5');

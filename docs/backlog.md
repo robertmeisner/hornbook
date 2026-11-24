@@ -14,15 +14,15 @@ Confirmed by Robert on 2026-11-03. Backlog management comes first because the re
 ## DH-2: Backlog management and grooming in the harness
 
 - **State:** IMPLEMENTING on branch `hb/task/DH-2` from `main` at `6edf808`. Next action: coordinator implements batch 1.
-- **Owner decision after the batch review, 2026-11-03:** the PO approves groomed tasks outside Archon, with `hb task ready` or in chat with his words recorded. Archon cannot record who clicked an approval, and the coordinator's adjudication must come before the PO's decision. `harness-groom` therefore ends once the task is refined and reviewed, with no approval node. Criterion 5 changes accordingly: a real groom run records the drafts, the Grill of round 1 and the rechecks of later rounds. The coordinator then adjudicates, and the PO decides.
-- **Owner requirement during implementation, 2026-11-03:** workflows recur, as loops with limits. `harness-groom` repeats draft, Grill and synthesis until no material findings remain or the limit is hit. `harness-task` repeats review, fix and recheck until approval or the limit. Hitting a limit blocks the run. This changes the shape of the two workflows inside DH-2's existing scope; the batch review covers it.
+- **Owner decision after the batch review, 2026-11-03:** the PO approves groomed tasks outside Archon, with `hb task ready` or in chat with his words recorded. Archon cannot record who clicked an approval, and the coordinator's adjudication must come before the PO's decision. `hornbook-groom` therefore ends once the task is refined and reviewed, with no approval node. Criterion 5 changes accordingly: a real groom run records the drafts, the Grill of round 1 and the rechecks of later rounds. The coordinator then adjudicates, and the PO decides.
+- **Owner requirement during implementation, 2026-11-03:** workflows recur, as loops with limits. `hornbook-groom` repeats draft, Grill and synthesis until no material findings remain or the limit is hit. `hornbook-task` repeats review, fix and recheck until approval or the limit. Hitting a limit blocks the run. This changes the shape of the two workflows inside DH-2's existing scope; the batch review covers it.
 - **READY, 2026-11-03.** Robert, as PO, published READY for design v4 as recorded at `6edf808`. His words in the Claude Code chat: "Publish READY".
 - **Design:** `docs/designs/DH-2-backlog.md` v4, final at the commit that records this line. Its acceptance criteria 1 to 12 are this task's acceptance criteria.
 - **Baseline:** `main` at `9b8c752`.
 - **Integration and environment:** `main` of this repository, pushed to its local bare remote. The environment is this Windows 11 machine with Node 24, git 2.56, Archon 0.13.2, Codex CLI and Claude Code.
 - **Ownership:**
   - **Coordinator and integrator:** the Claude Code session in this repository.
-  - **Implementers:** the coordinator and `harness-task` runs on Codex.
+  - **Implementers:** the coordinator and `hornbook-task` runs on Codex.
   - **Reviewers:** actual subagents with fresh context, plus the review nodes in the workflows. No implementer reviews its own batch.
   - **Edit ownership:** `src/`, `bin/`, `components/`, `test/`, `profiles/`, `docs/` and the generated harness paths. One writer at a time.
 - **Permissions and resources:**
@@ -42,9 +42,9 @@ Confirmed by Robert on 2026-11-03. Backlog management comes first because the re
      - `who`, `history` and `groom` rules.
 
      Builder support for the `backlog` and `backlog-rules` kinds, the new owned roots, the `hb task` forwarder, and `init --adopt` from `hb sync` and `hb apply`.
-  2. **Workflows.** The baseline node, `harness-groom`, `harness-task --task`, `hb run` paused and `--check`, and host-side recording.
+  2. **Workflows.** The baseline node, `hornbook-groom`, `hornbook-task --task`, `hb run` paused and `--check`, and host-side recording.
   3. **Delivery component.** The `hb-delivery` skill on Claude and Codex, and the policy update.
-  4. **Migration and evidence.** Migrating this repository; parity and repeatability sessions; the Backlog.md compatibility check; the real `harness-groom` and `harness-task` runs; the multi-agent race tests.
+  4. **Migration and evidence.** Migrating this repository; parity and repeatability sessions; the Backlog.md compatibility check; the real `hornbook-groom` and `hornbook-task` runs; the multi-agent race tests.
 
   An independent batch review covers the whole batch, then integration is verified on the final commit and the result goes to Robert for acceptance.
 - **Evidence producers:** the coordinator runs the tests and the real runs. The reviewers produce the batch review and the rules-fidelity check (criterion 10).
@@ -56,8 +56,8 @@ Confirmed by Robert on 2026-11-03. Backlog management comes first because the re
   - A backlog component with a task store. Default store: plain files in the project. The existing project store stays authoritative where one exists; `hb` reads and writes it through a store adapter.
   - `hb task` commands: create, list, show, groom, ready, claim, record a receipt, accept, done. A transition fails visibly when its gate is missing, for example READY without a Grill receipt for the current task version, or DONE without the owner's acceptance.
   - Grooming: report tasks that are missing READY items, stale, blocked, unordered, too large or overlapping, and propose splits. Grooming may draft; only the PO publishes READY.
-  - A `harness-groom` Archon workflow: draft refinement, fresh-context Grill reviewers, synthesis, PO decision gate.
-  - `harness-task` takes a task id, reads its acceptance criteria and writes its run, review and verdict receipts back to the task, bound to commits.
+  - A `hornbook-groom` Archon workflow: draft refinement, fresh-context Grill reviewers, synthesis, PO decision gate.
+  - `hornbook-task` takes a task id, reads its acceptance criteria and writes its run, review and verdict receipts back to the task, bound to commits.
   - Acceptance on the task page (DH-168, 2026-11-07): every write sets each touched task's ticks and Final Summary `hb-acceptance` record from its receipts, in the same commit as its status line. Ticks and the record appear only for a DONE task whose owner decision (by the owner or a delegate) binds its last verify receipt and its current version; reject, scope change, a new version and a reopened child or parent clear them. The record holds the accepting actor and delegation, the decision's channel, scope and residuals, the version, the verify receipt with each check, and the reviews before it. `hb task save` notes when it changed a tick or the record; `hb task backfill-acceptance` applies the rule to every task in one commit and reports the changed and the unbound DONE ids. Documented in [docs/guide.md](guide/tasks.md#a-task-from-idea-to-done) and the README.
   - Decision records (DH-182, 2026-11-12): `hb task decision record`, `list` and `show` write and read decisions as Markdown files in `decisions/` at the ledger root, in the form Backlog.md 1.55.3 reads, with the task they belong to; a later decision supersedes an earlier one in full (`--supersedes`) or in part (`--partly-supersedes --replaces`), and the earlier one stays on record. Documented in [docs/guide.md](guide/roles.md#decisions-in-the-backlogmd-browser) and the README.
   - The same commands and skill text on Claude Code and Codex.
@@ -81,7 +81,7 @@ Confirmed by Robert on 2026-11-03. Backlog management comes first because the re
 
 - **State:** IDEA.
 - **Outcome:** design work follows EGM: a context-holding author drafts the spec, a panel of fresh-context reviewers attacks it in parallel, a synthesizer merges the findings, and the PO approves before implementation.
-- **Gap today:** `harness-task` plans in a fresh context, uses one reviewer persona, has no synthesizer, keeps the plan only as a run artifact, and its design gate is automatic.
+- **Gap today:** `hornbook-task` plans in a fresh context, uses one reviewer persona, has no synthesizer, keeps the plan only as a run artifact, and its design gate is automatic.
 
 ## DH-1: Modular AI harness builder, self-hosted
 

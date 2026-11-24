@@ -1,4 +1,4 @@
-name: harness-adjudicate
+name: hornbook-adjudicate
 description: Propose dispositions for one task's open findings selected for adjudication. A fresh-context node weighs each finding against its evidence and proposes accepted, rejected or deferred with a reason. The proposal is not a decision; the coordinator inspects it with hb run --check and confirms its sha256 with --digest. Message is "<task id> <task|code>", for example "DH-3 code"; hb run --task sets it.
 provider: {{provider}}
 model: {{model}}
@@ -7,20 +7,20 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
-      node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-adjudicate "$ARGUMENTS"
+      node .archon/workflows/hornbook/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
+      node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-adjudicate "$ARGUMENTS"
 
   - id: load
     depends_on: [provenance]
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs load-findings "$ARTIFACTS_DIR" "$ARGUMENTS"
+      node .archon/workflows/hornbook/.shared/gate.mjs load-findings "$ARTIFACTS_DIR" "$ARGUMENTS"
 
   #hb-jev - id: propose-jev
     #hb-jev depends_on: [load]
     #hb-jev bash: |
       #hb-jev set -euo pipefail
-      #hb-jev node .archon/workflows/harness/.shared/gate.mjs jev-adjudicate "$ARTIFACTS_DIR"
+      #hb-jev node .archon/workflows/hornbook/.shared/gate.mjs jev-adjudicate "$ARTIFACTS_DIR"
 
   - id: propose
     #hb-nojev depends_on: [load]
@@ -67,7 +67,7 @@ nodes:
     bash: |
       set -euo pipefail
       p=$propose.output
-      printf '%s' "$p" | node .archon/workflows/harness/.shared/gate.mjs save-adjudication "$ARTIFACTS_DIR"
+      printf '%s' "$p" | node .archon/workflows/hornbook/.shared/gate.mjs save-adjudication "$ARTIFACTS_DIR"
 
   #hb-jev - id: save-proposal-jev
     #hb-jev depends_on: [propose-jev]
@@ -75,7 +75,7 @@ nodes:
     #hb-jev bash: |
       #hb-jev set -euo pipefail
       #hb-jev p=$(cat "$ARTIFACTS_DIR/jev/output.json")
-      #hb-jev printf '%s' "$p" | node .archon/workflows/harness/.shared/gate.mjs save-adjudication "$ARTIFACTS_DIR"
+      #hb-jev printf '%s' "$p" | node .archon/workflows/hornbook/.shared/gate.mjs save-adjudication "$ARTIFACTS_DIR"
 
   # No confirmation node: Archon cannot record who confirmed. hb run --check shows the proposal and its sha256;
   # hb run --check <run> --digest <sha256> records the coordinator's adjudication.
@@ -85,7 +85,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
-      node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
-      node .archon/workflows/harness/.shared/gate.mjs check-adjudication "$ARTIFACTS_DIR"
+      node .archon/workflows/hornbook/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
+      node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
+      node .archon/workflows/hornbook/.shared/gate.mjs check-adjudication "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

@@ -1,4 +1,4 @@
-// harness-adjudicate: selection, the in-run proposal gate, the coordinator's digest confirmation, and deferred findings.
+// hornbook-adjudicate: selection, the in-run proposal gate, the coordinator's digest confirmation, and deferred findings.
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -118,7 +118,7 @@ function fakeArchon(p, root, run, prop, subject) {
   fs.copyFileSync(process.execPath, archon);
   const relDir = path.join(p, '.harness/releases/test');
   fs.mkdirSync(relDir, { recursive: true });
-  const gates = { 'harness-adjudicate': ['provenance', 'final-gate'] };
+  const gates = { 'hornbook-adjudicate': ['provenance', 'final-gate'] };
   writeWorkflows(relDir, gates);
   const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
   const lockFingerprint = writeLock(relDir, tools);
@@ -136,7 +136,7 @@ function fakeArchon(p, root, run, prop, subject) {
   fs.mkdirSync(wt);
   installWorkflows(wt, relDir);
   const fixture = path.join(root, 'detail.json');
-  const detail = (over = {}) => fs.writeFileSync(fixture, JSON.stringify({ workflow_name: 'harness-adjudicate', status: 'completed', user_message: `DH-1 ${subject}`, working_path: wt, checkout_baseline: { commit: baseline },
+  const detail = (over = {}) => fs.writeFileSync(fixture, JSON.stringify({ workflow_name: 'hornbook-adjudicate', status: 'completed', user_message: `DH-1 ${subject}`, working_path: wt, checkout_baseline: { commit: baseline },
     transcript_path: `${prop.root}/logs/${run}.jsonl`, runs: [], nodes: [{ nodeId: 'provenance', state: 'completed' }, { nodeId: 'final-gate', state: 'completed' }], ...over }));
   // Only the copied binary acts as Archon; every other node process is unaffected.
   const shim = path.join(root, 'archon-shim.cjs');

@@ -131,7 +131,7 @@ test('Archon\'s record names the launch actor: another authorized actor is refus
 test('a release that configures no checks refuses the launch before anything is pinned or updated', async () => {
   const p = fixture();
   useArchon(p);
-  fs.writeFileSync(path.join(p.project, '.harness/releases/test/archon/harness/.shared/checks.json'), '{}');
+  fs.writeFileSync(path.join(p.project, '.harness/releases/test/archon/hornbook/.shared/checks.json'), '{}');
   const before = originMain(p);
   assert.equal(await refusal(integrate(p)), 'no-checks');
   assert.deepEqual(journalFiles(p), []);

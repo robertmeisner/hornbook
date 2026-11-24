@@ -28,7 +28,7 @@ remain visible either way, and doctor never calls a service itself.
 | F-JEV-2 | jev | jev-1.14.0 | recorded run 88926e75: needs_review citations at probability 0.63 and 0.67 | jev-adjudication | c0 and c1 are needs_review false with probability below 0.8 | a needs_review citation or its probability moved; check the adjudication fallback |
 | F-JEV-3 | jev | jev-1.14.0 | DH-99 acceptance answer: 1 of 16 criteria selected | jev-acceptance | at most 2 of 16 m questions are selected and at most 2 answer false | acceptance asks far more of a person; check the acceptance screen |
 | F-JEV-4 | jev | jev-1.14.0 | recorded run 88926e75 and the DH-98 acceptance answer name their model | jev-adjudication, jev-acceptance | each answer reports a non-empty model | the reported model cannot be recorded or compared between probes |
-| F-DS-1 | deepseek | deepseek-flash | run ddb31044: a scratch groom completed with every AI node on deepseek-flash, about US$0.01 | deepseek-groom | harness-groom completes and every AI binding is claude/deepseek-flash | a workflow step is no longer on DeepSeek; re-read the model mapping and the price |
+| F-DS-1 | deepseek | deepseek-flash | run ddb31044: a scratch groom completed with every AI node on deepseek-flash, about US$0.01 | deepseek-groom | hornbook-groom completes and every AI binding is claude/deepseek-flash | a workflow step is no longer on DeepSeek; re-read the model mapping and the price |
 | F-DS-2 | deepseek | deepseek-flash | a review on deepseek-flash found a defect planted in the reviewed commit | deepseek-review | a finding in review.json names src/wrong.mjs | DeepSeek review no longer finds a planted defect; re-read review routing and quality |
 | F-DS-3 | deepseek | deepseek-flash | run records price DeepSeek steps at Anthropic rates or leave costUsd null; real spend shows in the balance | deepseek-groom, deepseek-review | the run record keeps costUsd null | a cost appears in the run record; check whether it is a real DeepSeek price or an Anthropic stand-in |
 | F-ARCHON-1 | archon | 0.13.2 | a bash step names env, baseUrl and apiKey under workflow run --dry-run --json --exec-code | archon-ignored-keys | the dry run warns env, baseUrl and apiKey are ignored and prints the process ANTHROPIC_BASE_URL only when it is set | Archon now honours a step's own endpoint, key or environment; re-read the DeepSeek run environment |
@@ -53,7 +53,7 @@ and the shared launcher alone holds the key.
 
 Each runs one workflow in a disposable scratch project under the OS temporary directory at `hb-probe-<id>/deepseek-<probe>/project`,
 created with `hb init --local-remote`, `modelSet: deepseek-only`, `jev: false`, `hb apply` and `hb tools`. The project
-never holds the project's own backlog. The groom probe adds a REFINING fixture task and runs the real `harness-groom`
+never holds the project's own backlog. The groom probe adds a REFINING fixture task and runs the real `hornbook-groom`
 with `--no-worktree`. The review probe installs the fixture `probe-review` workflow, whose bash node commits
 `src/wrong.mjs` marked `PROBE-DEFECT`, has one AI node review it on `claude/deepseek-flash`, and saves the answer to
 `$ARTIFACTS_DIR/review.json`.

@@ -1,5 +1,5 @@
 // DH-133: a review covers the task's own change, origin/<integration>...HEAD, and reads each merge the task branch
-// made since the batch baseline with git show --remerge-diff. The prompt text is checked on harness-task.yaml; the
+// made since the batch baseline with git show --remerge-diff. The prompt text is checked on hornbook-task.yaml; the
 // ranges and the merge walk are checked on a repository with integration merges. Offline: the remote-tracking ref is
 // made with update-ref, never a remote.
 import assert from 'node:assert/strict';
@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const YAML = path.join(root, 'components/workflows/harness-task/harness-task.yaml');
+const YAML = path.join(root, 'components/workflows/hornbook-task/hornbook-task.yaml');
 const INTEGRATION = 'hb/task/DH-2';
 const CONFIG = ['-c', 'core.autocrlf=false', '-c', 'user.name=t', '-c', 'user.email=t@t'];
 
@@ -21,7 +21,7 @@ const CONFIG = ['-c', 'core.autocrlf=false', '-c', 'user.name=t', '-c', 'user.em
 function block(src, id) {
   const lines = src.split('\n');
   const start = lines.findIndex((l) => l === `        - id: ${id}` || l.startsWith(`        - id: ${id} `));
-  assert.ok(start >= 0, `node ${id} is in harness-task.yaml`);
+  assert.ok(start >= 0, `node ${id} is in hornbook-task.yaml`);
   let end = start + 1;
   while (end < lines.length && !/^ {2,8}- id: /.test(lines[end])) end++;
   return lines.slice(start, end).join('\n');

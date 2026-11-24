@@ -7,7 +7,7 @@ import { buildRelease, inlineSkillRules, skillBody } from '../src/build.mjs';
 import { SETS_DIR, modelSets, parseNodes } from '../src/models.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 
-// Builds the real harness-task, harness-groom, harness-adjudicate and harness-selftest workflows once per shipped model set, from
+// Builds the real hornbook-task, hornbook-groom, hornbook-adjudicate and hornbook-selftest workflows once per shipped model set, from
 // the pinned copies the repository tracks (the generated .claude/skills folders and the delivery component), so no network is
 // needed. The checks read the skill bodies from the release that was built, the text the agents get.
 const REPO = path.resolve(import.meta.dirname, '..');
@@ -40,7 +40,7 @@ function project(workflows, models = 'default: codex/gpt-6.1-terra\n') {
       backlog: { kind: 'backlog', source: local(components('backlog')) },
       delivery: { kind: 'plugin', source: local(components('delivery')), codexSkills: ['hb-testing', 'hb-engineering'] },
       ponytail: { kind: 'plugin', source: local(ponytail), codexSkills: ['ponytail'] },
-      workflows: { kind: 'workflows', source: local(flows), include: ['.shared', 'harness-adjudicate', 'harness-groom', 'harness-recheck', 'harness-selftest', 'harness-task'] },
+      workflows: { kind: 'workflows', source: local(flows), include: ['.shared', 'hornbook-adjudicate', 'hornbook-groom', 'hornbook-recheck', 'hornbook-selftest', 'hornbook-task'] },
     },
   });
   writeFile(path.join(dir, 'workflow-models.yaml'), models);
@@ -56,8 +56,8 @@ for (const set of SETS) {
 const built = builds[SETS[0]];
 // The bodies the agents get are the ones in the release being built; the pinned copies are checked against them below.
 const bodies = Object.fromEntries(SKILLS.map((n) => [n, skillBody(fs.readFileSync(path.join(built.dir, 'skills', n, 'SKILL.md'), 'utf8'))]));
-const WORKFLOWS = ['harness-adjudicate', 'harness-groom', 'harness-selftest', 'harness-task'];
-const yamlOf = (dir, w) => fs.readFileSync(path.join(dir, `archon/harness/${w}/${w}.yaml`), 'utf8');
+const WORKFLOWS = ['hornbook-adjudicate', 'hornbook-groom', 'hornbook-selftest', 'hornbook-task'];
+const yamlOf = (dir, w) => fs.readFileSync(path.join(dir, `archon/hornbook/${w}/${w}.yaml`), 'utf8');
 const workflows = Object.fromEntries(WORKFLOWS.map((w) => [w, yamlOf(built.dir, w)]));
 
 // Each node's own text: from its id line to the next node's.
@@ -83,7 +83,7 @@ test('the release being built carries the pinned text of every skill, so the che
 });
 
 test('AC 1: the implement and fix prompts carry the hb-testing rules, and review carries hb-testing and hb-engineering', () => {
-  const nodes = nodesOf(workflows['harness-task']);
+  const nodes = nodesOf(workflows['hornbook-task']);
   for (const name of ['ponytail', 'hb-engineering', 'hb-testing']) {
     assert.ok(nodes.implement.includes(uniqueSentence(name)), `implement holds the ${name} sentence`);
     assert.ok(contains(nodes.implement, bodies[name]), `implement holds the whole ${name} body`);
@@ -103,7 +103,7 @@ test('AC 1: the implement and fix prompts carry the hb-testing rules, and review
 // DH-779: review and fix get the lean-code rules the implement node holds; leanness in review is advice only.
 test('DH-779: review carries the ponytail rules and the advice-only sentence, fix carries ponytail and hb-engineering, and no node names the plan-audit file, in every model set', () => {
   for (const [set, build] of Object.entries(builds)) {
-    const nodes = nodesOf(yamlOf(build.dir, 'harness-task'));
+    const nodes = nodesOf(yamlOf(build.dir, 'hornbook-task'));
     for (const r of ['review-r1', 'review-r2', 'review-r3']) {
       assert.ok(contains(nodes[r], bodies.ponytail), `${set} ${r} holds the whole ponytail body`);
       assert.ok(nodes[r].includes('Put leanness findings in advice only, never in blockers.'), `${set} ${r} holds the advice-only sentence`);
@@ -118,7 +118,7 @@ test('DH-779: review carries the ponytail rules and the advice-only sentence, fi
 // DH-984: round 3 of a review may block only on a defect of the latest fix commits or on irreversible data or security loss;
 // the builder gives every round the same text, so each round names its own number and holds the same round-3 paragraph.
 test('DH-984: every built review round names its round and holds the round-3 paragraph; the first-review and re-review sentences stay word for word', () => {
-  const nodes = nodesOf(workflows['harness-task']);
+  const nodes = nodesOf(workflows['hornbook-task']);
   const flat = (r) => nodes[r].replace(/\s+/g, ' ');
   const paragraphOf = (text) => text.match(/Round-3 rule.*?judged exactly as before\./)?.[0] ?? '';
   const reReview = "If $ARTIFACTS_DIR/reviews/ holds an earlier round's review, this is a re-review: read the latest review file (its `head` and `findings`) and `git diff <its head> HEAD`, recheck each of its findings (and any reasons in $ARTIFACTS_DIR/declined/ for findings the fix declined) and review only the new commits for blocker defects they introduce. Do not raise new findings on code the earlier round already reviewed. Return unresolved earlier blockers in blockers; when they are resolved or validly declined and no new blockers exist, return an empty blockers array.";
@@ -144,7 +144,7 @@ test('DH-984: every built review round names its round and holds the round-3 par
     assert.ok(!/this is a re-review|On a first review/.test(rule), `${r}: the paragraph repeats neither phrase`);
   }
   // The review schema is unchanged: advice carries id and text only, no severity.
-  assert.match(workflows['harness-task'], /required: \[policy, blockers, advice, coverage\]/);
+  assert.match(workflows['hornbook-task'], /required: \[policy, blockers, advice, coverage\]/);
 });
 
 test('AC 2: every built node on Claude that names a skill holds its rules, or declares the skill in a skills line', () => {
@@ -210,13 +210,13 @@ test('a skills line on a Claude node names only skills the release installs for 
   }
   assert.ok(checked > 0, 'some node on Claude has a skills line');
   // The draft still gets the engineering rules: they are in its prompt.
-  const draft = nodesOf(yamlOf(builds['claude-only'].dir, 'harness-groom'))['draft-r1'];
+  const draft = nodesOf(yamlOf(builds['claude-only'].dir, 'hornbook-groom'))['draft-r1'];
   assert.ok(contains(draft, bodies['hb-engineering']), 'the draft prompt holds the hb-engineering rules');
 });
 
 test('AC 3: no node mapped to Codex has a skills line', () => {
   const claude = builds['claude-only'];
-  for (const [workflow, ids] of Object.entries({ 'harness-groom': ['draft-r1', 'draft-r2', 'draft-r3'] })) {
+  for (const [workflow, ids] of Object.entries({ 'hornbook-groom': ['draft-r1', 'draft-r2', 'draft-r3'] })) {
     const nodes = nodesOf(yamlOf(claude.dir, workflow));
     for (const id of ids) assert.deepEqual(skillsLine(nodes[id]), ['hb-guide'], `${workflow} ${id}`);
     for (const [id, text] of Object.entries(nodes)) if (id.startsWith('review-')) assert.equal(skillsLine(text), null, `${workflow} ${id}`);
@@ -253,11 +253,11 @@ test('AC 4: a build with a token outside archon.workflowSkills in implement is r
   await assert.rejects(buildRelease(project((dir) => {
     const bad = path.join(dir, 'workflows');
     fs.cpSync(components('workflows'), bad, { recursive: true });
-    const file = path.join(bad, 'harness-task/harness-task.yaml');
+    const file = path.join(bad, 'hornbook-task/hornbook-task.yaml');
     const text = fs.readFileSync(file, 'utf8');
     fs.writeFileSync(file, text.replace('{{skill-rules:ponytail}}', '{{skill-rules:not-listed}}'));
     return bad;
-  }), { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'skill-out-')) }), /harness-task\.yaml: implement: skill not-listed is not in archon\.workflowSkills/);
+  }), { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'skill-out-')) }), /hornbook-task\.yaml: implement: skill not-listed is not in archon\.workflowSkills/);
 });
 
 test('AC 12: the hb-archon skill lists the rules token', () => {

@@ -27,7 +27,7 @@ const setup = () => {
   gate('head', 2);
   const stray = { receipt: 'receipts/DH-2/20261114T000000000Z-owner-decision-8ba86d0f.json', finding: 'verifyRun skills-folder branch', result: 'resolved' };
   gate('save-review', 2, { verdict: 'approve', findings: [], coverage: [{ receipt: 'run:r1:review-r1', finding: 'B', result: 'resolved' }, stray] });
-  const { batch } = buildBatch({ workflow: 'harness-task', run: 'r1', provenance: { task: 'DH-1' }, nodes: {} },
+  const { batch } = buildBatch({ workflow: 'hornbook-task', run: 'r1', provenance: { task: 'DH-1' }, nodes: {} },
     { actor: 'claude:coord', artifacts, status: { batchBaseline: base }, head: second, tree: git(project, 'rev-parse', 'HEAD^{tree}') });
   batch.receipts = batch.receipts.filter((r) => r.type !== 'run');
   const file = writeJsonFile(t, 'batch.json', batch);

@@ -271,7 +271,7 @@ test('the host takes the untouched baseline from Archon\'s record, never from pr
 // --- the release copy and the task's identity ---
 
 function releaseYaml(limit) {
-  const lines = ['name: harness-groom', 'nodes:'];
+  const lines = ['name: hornbook-groom', 'nodes:'];
   for (const id of expectedFor(limit)) {
     lines.push(`  - id: ${id}`);
     if (id === CYCLE) lines.push('    bash: |', `      if true; then echo "${CYCLE} reached its limit of ${limit} rounds without settling"; exit 1; fi`);
@@ -282,7 +282,7 @@ function releaseYaml(limit) {
 test('the release copy names the cycle, its limit and every node the run should hold', () => {
   const root = tmp('hb-release-');
   const write = (text, id) => {
-    writeFile(path.join(root, '.harness/releases', id, 'archon/harness/harness-groom/harness-groom.yaml'), text);
+    writeFile(path.join(root, '.harness/releases', id, 'archon/hornbook/hornbook-groom/hornbook-groom.yaml'), text);
     return id;
   };
   const id = write(releaseYaml(3), 'rel');
@@ -340,21 +340,21 @@ test('verifyRun records a limit reached only when the host\'s own checks pass, a
   try {
     const p = path.join(root, 'p');
     const run = baseRun();
-    const yamlRel = 'archon/harness/harness-groom/harness-groom.yaml';
+    const yamlRel = 'archon/hornbook/hornbook-groom/hornbook-groom.yaml';
     const relDir = path.join(p, '.harness/releases/test');
     const yamlText = releaseYaml(run.limit);
     writeFile(path.join(relDir, yamlRel), yamlText);
-    const release = { id: 'test', gates: { 'harness-groom': ['provenance', 'integrity', 'final-gate'] }, skills: {},
+    const release = { id: 'test', gates: { 'hornbook-groom': ['provenance', 'integrity', 'final-gate'] }, skills: {},
       tools: { archon: { version: 'test', bin: { [`${process.platform}-${process.arch}`]: path.basename(process.execPath) } } } };
     const active = (extra = {}) => writeJson(path.join(relDir, 'release.json'),
       { ...release, ...extra, content: treeHash(relDir, walk(relDir).filter((x) => x !== 'release.json')) });
     active();
     writeJson(path.join(p, '.harness/active.json'), { release: 'test' });
     // The baseline commit the run started on: the ledger activation recorded names the release's harness file.
-    writeFile(path.join(p, '.archon/workflows/harness/harness-groom/harness-groom.yaml'), yamlText);
+    writeFile(path.join(p, '.archon/workflows/hornbook/hornbook-groom/hornbook-groom.yaml'), yamlText);
     writeFile(path.join(p, 'backlog/DH-33/task.md'), 'text\n');
     writeJson(path.join(p, '.harness/ledger.json'), { release: 'test', preexisting: {}, reused: {},
-      files: { '.archon/workflows/harness/harness-groom/harness-groom.yaml': hashFile(path.join(relDir, yamlRel)) } });
+      files: { '.archon/workflows/hornbook/hornbook-groom/hornbook-groom.yaml': hashFile(path.join(relDir, yamlRel)) } });
     const sh = (...args) => {
       const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd: p, encoding: 'utf8', windowsHide: true });
       assert.equal(r.status, 0, r.stderr);
@@ -381,7 +381,7 @@ test('verifyRun records a limit reached only when the host\'s own checks pass, a
       writeJson(path.join(art, 'provenance.json'), { ...base, run: runId, ...provenance });
       writeJson(detailFile, { status: 'failed', working_path: wt, transcript_path: path.join(root, 'logs', `${runId}.jsonl`),
         nodes: structuredClone(nodes), checkout_baseline: { commit: baseline }, ...detail });
-      return verifyRun(p, runId, 'harness-groom');
+      return verifyRun(p, runId, 'hornbook-groom');
     };
     const count = (problems, want) => problems.some((x) => x.includes(want));
 
@@ -405,7 +405,7 @@ test('verifyRun records a limit reached only when the host\'s own checks pass, a
     fs.rmSync(path.join(wt, 'scratch.txt'));
 
     // Another recorded problem leaves the run a plain failure that names it; the proposal is not kept.
-    active({ sessions: { 'harness-groom': { 'draft-r1': 'fresh' } } });
+    active({ sessions: { 'hornbook-groom': { 'draft-r1': 'fresh' } } });
     const session = runWith('session-problem');
     assert.equal(session.outcome, undefined);
     assert.ok(session.problems.includes('session mismatch: draft-r1 was unrecorded, expected fresh'), session.problems.join('\n'));

@@ -13,7 +13,7 @@ import { TEST_TMP } from './temp-root.mjs';
 const WINDOWS = process.platform === 'win32';
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const GATE = path.join(ROOT, 'components/workflows/.shared/gate.mjs');
-const SHARED = '.archon/workflows/harness/.shared';
+const SHARED = '.archon/workflows/hornbook/.shared';
 const LIMIT = 2;
 const LIMIT_TEXT = `timed out after ${LIMIT} s`;
 // This progress bound covers check startup, the 1 s supervisor grace and the 500 ms output drain. LIMIT governs check

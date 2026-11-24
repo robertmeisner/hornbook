@@ -24,7 +24,7 @@ import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishInt
 import { installTool, pinnedRtk, toolDownload, toolInstalled, toolPath, toolSize } from './tools.mjs';
 import { agentCliProblem, stepEnv } from './node-env.mjs';
 import { exists, git, hashFile, readJson, run, writeJson, writeJsonAtomic } from './util.mjs';
-import { showState, STATE_DIRS, statePath, stateRel } from './names.mjs';
+import { showState, STATE_DIRS, statePath, stateRel, currentWorkflow, workflowFile, sharedWorkflowFile, workflowLayout, WORKFLOW_LAYOUT, workflowMigration, manifestName } from './names.mjs';
 import { stillWorking, withProgress } from './progress.mjs';
 
 export function activeRelease(project) {
@@ -39,7 +39,7 @@ export function checksNotApplicable(project, releaseId) {
   try {
     const dir = releasePath(project, releaseId);
     if (readJson(path.join(dir, 'release.json'), null)?.checks !== 'none') return null;
-    const declaration = readJson(path.join(dir, 'archon/harness/.shared/checks-declaration.json'), null);
+    const declaration = readJson(sharedWorkflowFile(dir, 'checks-declaration.json'), null);
     return declaration?.checks === 'none' && typeof declaration.file === 'string' && typeof declaration.line === 'string'
       ? { state: 'not-applicable', file: declaration.file, line: declaration.line } : null;
   } catch { return null; }
@@ -84,7 +84,7 @@ function claudeLaunch(release, plain) {
   return { config, line: config?.source === HB_VAR ? claudeConfigLine(config, claudeEnv(config, plain).removed) : null };
 }
 
-// The Archon environment and Claude config folder of a launch. A harness-integrate launch of a release that binds no model
+// The Archon environment and Claude config folder of a launch. A hornbook-integrate launch of a release that binds no model
 // to it (unbound) starts no Claude step and its host checks may need the variables, so it keeps the plain environment and
 // prints no folder line; it still records the folder in force, like any other launch of an applying release.
 export function launchEnv(release, plain, unbound) {
@@ -278,7 +278,7 @@ export function archonProjects(project, { timeout = 60000 } = {}) {
   return data.projects;
 }
 
-// A harness-task run's start commit is the baseline its provenance.json names, and it must be the checkout baseline
+// A hornbook-task run's start commit is the baseline its provenance.json names, and it must be the checkout baseline
 // Archon recorded for the run: the agent cannot change Archon's record, and the commit checks count from the start commit.
 // Both values are read as strings, and an empty one counts as absent.
 function startProblems(provenance, checkoutBaseline) {
@@ -343,22 +343,23 @@ export function checksBlockedProblem(artifacts) {
 
 // Check output is captured by the gate, while its original environment is available. Never reopen raw logs here.
 export function failedCheckDetails(workflow, nodes, artifacts) {
-  if (!['harness-selftest', 'harness-task'].includes(workflow)) return [];
+  workflow = currentWorkflow(workflow);
+  if (!['hornbook-selftest', 'hornbook-task'].includes(workflow)) return [];
   const byId = Object.fromEntries(nodes.map((n) => [n.nodeId, n]));
   const failed = (id) => byId[id]?.state === 'failed';
   let source;
   try { source = readJson(path.join(artifacts, 'failure-source.json')); } catch { /* older or unreadable artifacts */ }
   const step = source?.step;
-  const root = source?.file === 'checks.json' && ((workflow === 'harness-selftest' && step === 'required-check' && failed('required-check')) ||
-    (workflow === 'harness-task' && ['verify', 'final-gate'].includes(step) && failed(step)));
-  const post = workflow === 'harness-task' && step === 'post-fix' && failed('final-gate') &&
+  const root = source?.file === 'checks.json' && ((workflow === 'hornbook-selftest' && step === 'required-check' && failed('required-check')) ||
+    (workflow === 'hornbook-task' && ['verify', 'final-gate'].includes(step) && failed(step)));
+  const post = workflow === 'hornbook-task' && step === 'post-fix' && failed('final-gate') &&
     typeof source?.file === 'string' && /^post-fix\/[1-9]\d*\/checks\.json$/.test(source.file) &&
     byId[`fix-check-r${source.file.split('/')[1]}`]?.state === 'completed' &&
     !nodes.some((n) => /^fix-check-r[1-9]\d*$/.test(n.nodeId) && Number(n.nodeId.slice(11)) > Number(source.file.split('/')[1]) && n.state === 'completed');
   if (!root && !post) {
-    const gate = workflow === 'harness-selftest' ? ['required-check'] : ['verify', 'final-gate'];
+    const gate = workflow === 'hornbook-selftest' ? ['required-check'] : ['verify', 'final-gate'];
     if (gate.some((id) => failed(id) && /^checks key /m.test(String(byId[id]?.outputPreview ?? '')))) return ['failed check evidence unavailable'];
-    if (workflow === 'harness-task' && failed('review-cycle') && failed('final-gate')) {
+    if (workflow === 'hornbook-task' && failed('review-cycle') && failed('final-gate')) {
       const fixes = nodes.filter((n) => /^fix-check-r[1-9]\d*$/.test(n.nodeId)).sort((a, b) => Number(b.nodeId.slice(11)) - Number(a.nodeId.slice(11)));
       const last = fixes[0], round = Number(last?.nodeId.slice(11));
       const laterFailure = nodes.some((n) => n.state === 'failed' && /^(?:review|review-head|save-review|fix)-r[1-9]\d*$/.test(n.nodeId) && Number(n.nodeId.match(/\d+$/)[0]) > round);
@@ -393,17 +394,17 @@ function passedBefore(artifacts, wt) {
 
 // Archon 0.14 records the launch workflow-source digest separately from its archived files. Its manifest names the Archon
 // version that captured them, which must be the version the run's release pinned (`pin`; no pin trusts no archive).
-function trustedGroomSource(detail, runId, releaseYaml, pin) {
+function trustedGroomSource(detail, runId, releaseYaml, pin, layout) {
   const meta = detail.metadata?.workflow_source;
   if (meta?.version !== 1 || detail.metadata?.dispatch?.source !== 'project' ||
-      detail.metadata?.dispatch?.pack !== 'harness' || !/^[0-9a-f]{64}$/.test(meta.digest ?? '') ||
+      detail.metadata?.dispatch?.pack !== layout.pack || !/^[0-9a-f]{64}$/.test(meta.digest ?? '') ||
       typeof meta.root !== 'string' || path.basename(meta.root) !== runId) return false;
   const root = meta.root;
   if (!fs.lstatSync(root).isDirectory() || fs.realpathSync(root) !== path.resolve(root)) return false;
   const manifestFile = path.join(root, 'manifest.json');
   if (!fs.lstatSync(manifestFile).isFile()) return false;
   const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
-  if (manifest.version !== 1 || !pin || manifest.engine_version !== pin || manifest.workflow_name !== 'harness-groom') return false;
+  if (manifest.version !== 1 || !pin || manifest.engine_version !== pin || manifest.workflow_name !== detail.workflow_name) return false;
   for (const key of ['origin', 'captured_at', 'digest', 'file_count', 'byte_count']) if (manifest[key] !== meta[key]) return false;
   if (JSON.stringify(manifest.source_config) !== JSON.stringify(meta.source_config)) return false;
   const files = [];
@@ -425,7 +426,8 @@ function trustedGroomSource(detail, runId, releaseYaml, pin) {
     hash.update(file + '\0' + createHash('sha256').update(bytes).digest('hex') + '\n');
   }
   if (files.length !== meta.file_count || size !== meta.byte_count || hash.digest('hex') !== meta.digest) return false;
-  const workflow = 'project/.archon/workflows/harness/harness-groom/harness-groom.yaml';
+  const name = detail.workflow_name;
+  const workflow = `project/${layout.installed}/${name}/${name}.yaml`;
   return files.includes(workflow) && fs.readFileSync(path.join(root, workflow)).equals(releaseYaml);
 }
 
@@ -433,23 +435,28 @@ function trustedGroomSource(detail, runId, releaseYaml, pin) {
 // pinned release, run, baseline ledger, provenance bytes and Git tree; old or incomplete runs remain blocked.
 function groomSurfaceProof(project, runId, detail, artifacts, provenance, started) {
   try {
-    if (detail.id !== runId || detail.workflow_name !== 'harness-groom' || detail.status !== 'completed' ||
-        provenance?.run !== runId || provenance.workflow !== 'harness-groom' || provenance.release !== started.id ||
+    const dir = releasePath(project, started.id);
+    const workflow = detail.workflow_name;
+    const file = workflowFile(dir, 'hornbook-groom');
+    if (detail.id !== runId || workflow !== path.basename(file, '.yaml') || detail.status !== 'completed' ||
+        provenance?.run !== runId || provenance.workflow !== workflow || provenance.release !== started.id ||
         !/^[0-9a-f]{40}$/.test(provenance.baseline ?? '') || provenance.baseline !== detail.checkout_baseline?.commit) return false;
-    const workflowFile = path.join(releasePath(project, started.id), 'archon/harness/harness-groom/harness-groom.yaml');
-    const parsed = parseNodes(fs.readFileSync(workflowFile, 'utf8'));
+    const yaml = fs.readFileSync(file);
+    const parsed = parseNodes(yaml.toString('utf8'));
     const gate = parsed.nodes.find((n) => n.id === 'final-gate' && n.indent === 2);
     const commands = parsed.lines.filter((line, i) => parsed.owner[i] === gate && line.trim() && !line.trim().startsWith('#'));
-    if (!gate || !GROOM_SURFACE_PROOF_COMMANDS.includes(commands.at(-1)?.trim())) return false;
-    if (!trustedGroomSource(detail, runId, fs.readFileSync(workflowFile), started.release?.tools?.archon?.version)) return false;
+    const layout = workflowLayout(dir);
+    const trusted = layout === WORKFLOW_LAYOUT ? GROOM_SURFACE_PROOF_COMMANDS.slice(0, 1) : GROOM_SURFACE_PROOF_COMMANDS.slice(1);
+    if (!gate || !trusted.includes(commands.at(-1)?.trim())) return false;
+    if (!trustedGroomSource(detail, runId, yaml, started.release?.tools?.archon?.version, layout)) return false;
     const nodes = (detail.nodes ?? []).filter((n) => n.nodeId === 'final-gate');
     if (nodes.length !== 1 || nodes[0].state !== 'completed') return false;
     const line = String(nodes[0].outputPreview ?? '').split(/\r?\n/)[0];
     const match = /^groom surface proof ([0-9a-f]{64})$/.exec(line);
     if (!match) return false;
-    const file = path.join(artifacts, 'groom-surface-proof.json');
-    if (!fs.lstatSync(file).isFile()) return false;
-    const bytes = fs.readFileSync(file);
+    const proofFile = path.join(artifacts, 'groom-surface-proof.json');
+    if (!fs.lstatSync(proofFile).isFile()) return false;
+    const bytes = fs.readFileSync(proofFile);
     if (createHash('sha256').update(bytes).digest('hex') !== match[1]) return false;
     const proof = JSON.parse(bytes);
     const tree = git(project, 'rev-parse', `${provenance.baseline}^{tree}`);
@@ -460,7 +467,7 @@ function groomSurfaceProof(project, runId, detail, artifacts, provenance, starte
         sample.worktree?.status !== 'clean' || !baselineLedger.ok) return false;
     const provenanceBytes = fs.readFileSync(path.join(artifacts, 'provenance.json'));
     return Object.keys(proof).sort().join(',') === 'baseline,head,ledgerSha256,provenanceSha256,release,run,schema,tree,workflow' &&
-      proof.schema === 1 && proof.run === runId && proof.workflow === 'harness-groom' &&
+      proof.schema === 1 && proof.run === runId && proof.workflow === workflow &&
       proof.release === started.id && proof.baseline === provenance.baseline && proof.head === provenance.baseline &&
       tree.ok && proof.tree === tree.stdout.trim() &&
       proof.ledgerSha256 === createHash('sha256').update(JSON.stringify(JSON.parse(baselineLedger.stdout))).digest('hex') &&
@@ -468,9 +475,11 @@ function groomSurfaceProof(project, runId, detail, artifacts, provenance, starte
   } catch { return false; }
 }
 
-export function verifyRun(project, runId, workflow, { surfaces = true, actor, recovery } = {}) {
+export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, actor, recovery } = {}) {
   const query = recovery ? (_project, args, timeout) => recovery.read(args, timeout) : archonJson;
   const detail = query(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS);
+  const workflow = detail.workflow_name ?? expectedWorkflow;
+  const kind = currentWorkflow(workflow);
   const artifacts = runArtifacts(detail, runId);
   const provenance = readJson(path.join(artifacts, 'provenance.json'), null);
   if (recovery && (detail.id !== runId || detail.workflow_name !== workflow || detail.status !== (recovery.status ?? 'failed') || provenance?.run !== runId || provenance?.baseline !== detail.checkout_baseline?.commit)) throw new Error('historical run evidence changed before recording');
@@ -479,7 +488,9 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
   const { release, ledger } = started;
   const required = release?.gates[workflow] ?? [];
   const states = Object.fromEntries((detail.nodes ?? []).map((n) => [n.nodeId, n.state]));
-  const problems = [...started.problems, ...required.filter((g) => states[g] !== 'completed').map((g) => `gate ${g} is ${states[g] ?? 'absent'}`)];
+  const mismatch = kind === currentWorkflow(expectedWorkflow) && (!provenance?.workflow || provenance.workflow === workflow)
+    ? [] : ['run workflow does not match its expected workflow or provenance'];
+  const problems = [...started.problems, ...mismatch, ...required.filter((g) => states[g] !== 'completed').map((g) => `gate ${g} is ${states[g] ?? 'absent'}`)];
   // A file-route run carries a pointer in Archon's recorded message; the artifact it names must still be that message.
   // Only a run whose own release pins the file route is checked: on the command-line route such a line was legal text.
   const recorded = String(detail.user_message ?? '').trimEnd();
@@ -498,12 +509,12 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
     if (!required.length) problems.push('workflow has no declared gates');
     if (!surfaces) { /* checked by the caller from git */ } else if (wt && exists(wt)) {
       for (const { rel } of surfaceDrift(wt, ledger)) problems.push(`surface changed in run: ${rel}`);
-    } else if (!passedBefore(artifacts, wt) && !(workflow === 'harness-groom' && groomSurfaceProof(project, runId, detail, artifacts, provenance, started))) problems.push(`worktree ${wt} is gone; surfaces not verified`);
+    } else if (!passedBefore(artifacts, wt) && !(kind === 'hornbook-groom' && groomSurfaceProof(project, runId, detail, artifacts, provenance, started))) problems.push(`worktree ${wt} is gone; surfaces not verified`);
     // The reused skills are those of the folder the run recorded, not of this shell's environment.
     const recorded = claudeConfigOf(project, runId);
     problems.push(...verifyReused(ledger, recorded && recorded.source !== 'default' ? path.join(recorded.dir, 'skills') : claudeSkillsRoot(release.archon, { HB_HOME: process.env.HB_HOME })));
   }
-  if (workflow === 'harness-task' && detail.status !== 'paused') {
+  if (kind === 'hornbook-task' && detail.status !== 'paused') {
     const reviews = readDir(path.join(artifacts, 'reviews')).map((f) => readReview(path.join(artifacts, 'reviews', f)));
     let events;
     try {
@@ -513,7 +524,7 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
     } catch (e) { if (e.recoveryBinding) throw e; /* unavailable evidence */ }
     let contract = null;
     if (release && started.problems.length === 0) {
-      const file = path.join(releasePath(project, started.id), 'archon/harness/harness-task/harness-task.yaml');
+      const file = workflowFile(releasePath(project, started.id), 'hornbook-task');
       try { contract = reviewContract(fs.readFileSync(file, 'utf8')); } catch { /* pinned workflow unavailable */ }
     }
     if (!contract) problems.push('review unconfirmed: pinned review output schema is missing or unknown');
@@ -521,7 +532,7 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
   }
   // An implement stop on a coordinator item ends the run before review; name it, so the skipped gates do not read as
   // failed review attempts. Archon's own node output and the gates stay in the record as evidence.
-  if (workflow === 'harness-task') {
+  if (kind === 'hornbook-task') {
     let diagnostic = null;
     try { diagnostic = readJson(path.join(artifacts, 'implement-diagnostic.json'), null); } catch { /* no or unreadable diagnostic */ }
     if (diagnostic?.blocked === true && typeof diagnostic.message === 'string' && diagnostic.message.trim()) {
@@ -532,23 +543,23 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
     const stoppedChecks = checksBlockedProblem(artifacts);
     if (stoppedChecks) problems.push(stoppedChecks);
   }
-  const baselineEvidence = workflow === 'harness-groom' && required.includes('baseline-check') ? groomBaselineEvidence(detail.nodes ?? [], artifacts) : null;
-  if (workflow === 'harness-groom' && required.includes('baseline-check') && states['baseline-check'] === 'completed' && !baselineEvidence) problems.push('groom baseline evidence does not match the completed node output');
-  const failedBaseline = workflow === 'harness-groom' && states['baseline-check'] === 'failed' ? groomBaselineEvidence(detail.nodes ?? [], artifacts, 'failed') : null;
+  const baselineEvidence = kind === 'hornbook-groom' && required.includes('baseline-check') ? groomBaselineEvidence(detail.nodes ?? [], artifacts) : null;
+  if (kind === 'hornbook-groom' && required.includes('baseline-check') && states['baseline-check'] === 'completed' && !baselineEvidence) problems.push('groom baseline evidence does not match the completed node output');
+  const failedBaseline = kind === 'hornbook-groom' && states['baseline-check'] === 'failed' ? groomBaselineEvidence(detail.nodes ?? [], artifacts, 'failed') : null;
   if (failedBaseline) for (const failure of failedBaseline.failures) problems.push(`groom baseline FAIL ${failure.name} at ${failure.baseline}: ${failure.log}`);
   // A groom run Archon failed only for refused proposals a later round repaired has settled; its rounds are checked as a settled run's.
-  const pinned = workflow === 'harness-groom' && release ? releasedGroomWorkflow(project, started.id) : null;
+  const pinned = kind === 'hornbook-groom' && release ? releasedGroomWorkflow(project, started.id) : null;
   const refused = pinned ? refusedRounds(detail.nodes ?? [], artifacts, { status: detail.status, cycle: pinned.cycle }) : null;
-  if (workflow === 'harness-groom') problems.push(...roundProblems(detail.nodes ?? [], artifacts, refused ? 'completed' : detail.status).map((p) => `round mismatch: round ${p.round}: ${p.problem}`));
-  // The start commit a harness-task run builds on is checked against Archon's record; a paused run is blocked as well.
-  const start = workflow === 'harness-task' ? startProblems(provenance, detail.checkout_baseline) : [];
+  if (kind === 'hornbook-groom') problems.push(...roundProblems(detail.nodes ?? [], artifacts, refused ? 'completed' : detail.status).map((p) => `round mismatch: round ${p.round}: ${p.problem}`));
+  // The start commit a hornbook-task run builds on is checked against Archon's record; a paused run is blocked as well.
+  const start = kind === 'hornbook-task' ? startProblems(provenance, detail.checkout_baseline) : [];
   problems.push(...start);
   let checks = null;
   try { checks = JSON.parse(fs.readFileSync(path.join(artifacts, 'checks.json'), 'utf8')); } catch { /* no or unreadable checks.json */ }
   problems.push(...checksProblems(detail.nodes ?? [], checks, release ? checksExpected(project, started.id, wt) : null));
   // Sessions are checked against what the run's own release declared, so a run on an earlier release keeps its rules.
   problems.push(...sessionProblems(detail.nodes ?? [], release?.sessions?.[workflow] ?? {}));
-  if (workflow === 'harness-task' && (detail.nodes ?? []).some((n) => n.nodeId === 'review-r1' && n.state === 'completed')) {
+  if (kind === 'hornbook-task' && (detail.nodes ?? []).some((n) => n.nodeId === 'review-r1' && n.state === 'completed')) {
     // The full message lives in message.md on a file-route run; provenance.task is its short pointer there.
     const full = (() => { try { return fs.readFileSync(path.join(artifacts, 'message.md'), 'utf8'); } catch { return String(provenance?.task ?? ''); } })();
     const match = full.match(/^Task context: source ".*" \(SHA-256 ([0-9a-f]{64})\)\./m);
@@ -589,7 +600,7 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
   // show a clean, complete run; the host re-checks the worktree because a run node's evidence is not enough.
   let outcome = null;
   let limit = null;
-  if (workflow === 'harness-groom' && release) {
+  if (kind === 'hornbook-groom' && release) {
     const candidate = pinned && limitOutcome(detail.nodes ?? [], artifacts, {
       run: runId, status: detail.status, cycle: pinned.cycle, limit: pinned.limit, expected: pinned.nodes,
     });
@@ -597,8 +608,8 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
     if (verdict?.limit) { outcome = 'limit-reached'; limit = verdict.limit; }
     else if (verdict) problems.push(...verdict.problems);
   }
-  if (workflow === 'harness-task' && release && started.problems.length === 0) {
-    const file = path.join(releasePath(project, started.id), 'archon/harness/harness-task/harness-task.yaml');
+  if (kind === 'hornbook-task' && release && started.problems.length === 0) {
+    const file = workflowFile(releasePath(project, started.id), 'hornbook-task');
     let limit = null, attempts = null, diagnostic = null, iterations = null;
     try {
       const yaml = fs.readFileSync(file, 'utf8');
@@ -640,7 +651,7 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
         && problems.length > 0 && problems.every((p) => expectedProblems.has(p))
         && !stopped && provenance?.run === runId && task && task === named && /^[a-z]+:\S+$/.test(actor ?? '')) {
       const commandActor = /^[A-Za-z0-9_.:-]+$/.test(actor) ? actor : `'${actor.replaceAll("'", "'\\''")}'`;
-      problems.push(`implement did not finish in ${limit} tries; nothing blocks it; continue: hb run harness-task --task ${task} --as ${commandActor}`);
+      problems.push(`implement did not finish in ${limit} tries; nothing blocks it; continue: hb run hornbook-task --task ${task} --as ${commandActor}`);
     }
   }
   // Archon's shared project list is not read here: a project registered while the run went may belong to another job, so
@@ -650,14 +661,14 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor, re
   // The folder is the launch's own, not this check's environment.
   const claudeConfig = claudeConfigOf(project, runId);
   // The delivery launch the run started with carries the rerun recovery decision, so the record keeps it with the run.
-  const deliveredLaunch = workflow === 'harness-task' ? deliveryLaunchOf(project, runId) : null;
+  const deliveredLaunch = kind === 'hornbook-task' ? deliveryLaunchOf(project, runId) : null;
   // A continuation is identified by its durable attempt; a legacy run has none and is attempt zero. A run whose latest
   // attempt failed still records under that attempt, so the failure and a later success never merge.
-  const continuation = workflow === 'harness-task' ? latestAttemptOf(project, runId) : null;
+  const continuation = kind === 'hornbook-task' ? latestAttemptOf(project, runId) : null;
   const steps = stepRecords(detail.nodes ?? [], release?.sessions?.[workflow] ?? {});
   // Tool calls are recorded for the groom only (DH-1053): reading each step's transcript costs time, and the measured
   // problem is the groom's free exploration. The folder is the launch's own, as evidence.mjs reads it.
-  const groomTools = workflow === 'harness-groom' ? {
+  const groomTools = kind === 'hornbook-groom' ? {
     steps,
     budgets: release ? groomToolBudgets(project, started.id) : {},
     folder: wt ? transcriptFolder(wt, typeof claudeConfig?.dir === 'string' ? claudeConfig.dir : path.join(os.homedir(), '.claude')) : null,
@@ -735,7 +746,7 @@ export function deliveryLaunchOf(project, runId) {
   if (!exists(file)) return null;
   let found = null;
   for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
-    try { const row = JSON.parse(line); if (row.run === runId && row.workflow === 'harness-task' && row.deliveryLaunch) found = row.deliveryLaunch; } catch { /* a partial journal line */ }
+    try { const row = JSON.parse(line); if (row.run === runId && currentWorkflow(row.workflow) === 'hornbook-task' && row.deliveryLaunch) found = row.deliveryLaunch; } catch { /* a partial journal line */ }
   }
   return found;
 }
@@ -1038,7 +1049,7 @@ export const RUN_MESSAGE_LINE_REFUSAL = 'a run message line may not start with "
 const RUN_MESSAGE_POINTER = /^Run message: sha256 ([0-9a-f]{64}) at (.+)$/;
 export function runMessageRoute(project, workflow) {
   try {
-    return fs.readFileSync(path.join(project, '.archon', 'workflows', 'harness', workflow, `${workflow}.yaml`), 'utf8').includes('gate.mjs run-message') ? 'file' : 'command-line';
+    return fs.readFileSync(path.join(project, workflowLayout(project, 'installed').installed, workflow, `${workflow}.yaml`), 'utf8').includes('gate.mjs run-message') ? 'file' : 'command-line';
   } catch { return 'command-line'; }
 }
 // The pointer hb appends on the file route: null when no line starts with the label, undefined when one does but no
@@ -1096,7 +1107,7 @@ export function restoreMessageFile(message, text) {
 // message it was started with, even when a newer release is active now.
 function releaseFileRoute(project, releaseId, workflow) {
   try {
-    return fs.readFileSync(path.join(releasePath(project, releaseId), 'archon', 'harness', workflow, `${workflow}.yaml`), 'utf8').includes('gate.mjs run-message');
+    return fs.readFileSync(workflowFile(releasePath(project, releaseId), workflow), 'utf8').includes('gate.mjs run-message');
   } catch { return false; }
 }
 // Refuses before any file is written or any Archon process starts: the route's length limit and the reserved label.
@@ -1112,7 +1123,7 @@ export function checkRunMessage(workflow, route, message) {
 }
 
 // A task's integration is part of its approved text, so the fix for a wrong one is a scope change, not the ledger default.
-export const integrationFix = (id) => `If ${id}'s integration names the wrong branch, correct it: hb task scope-change ${id} --reason <reason> --regrill --as <po-or-delegate>. Only the task's PO or recorded delegate changes its target. Then edit the integration field in ${id}'s task file and save: hb task save ${id} --as <po-or-delegate>. Re-groom: hb run harness-groom --task ${id} --as <coordinator-or-po>; while a current claim makes it applicable, its authorized coordinator or PO adds --claimed. Scope-change clears the counted claim. Wait for and check the groom, resolve its findings, then have the PO or delegate approve that exact new version: hb task ready ${id} --channel "<approval and where>" --as <po-or-delegate>. After this READY, the original claimant should claim again: hb task claim ${id} --as <original-claimant>. Existing claim rules preserve own commits and the original baseline of a branch with its own commits; a branch fully contained in the corrected integration may fast-forward and use that integration as its new baseline. Do not release unnecessarily.`;
+export const integrationFix = (id) => `If ${id}'s integration names the wrong branch, correct it: hb task scope-change ${id} --reason <reason> --regrill --as <po-or-delegate>. Only the task's PO or recorded delegate changes its target. Then edit the integration field in ${id}'s task file and save: hb task save ${id} --as <po-or-delegate>. Re-groom: hb run hornbook-groom --task ${id} --as <coordinator-or-po>; while a current claim makes it applicable, its authorized coordinator or PO adds --claimed. Scope-change clears the counted claim. Wait for and check the groom, resolve its findings, then have the PO or delegate approve that exact new version: hb task ready ${id} --channel "<approval and where>" --as <po-or-delegate>. After this READY, the original claimant should claim again: hb task claim ${id} --as <original-claimant>. Existing claim rules preserve own commits and the original baseline of a branch with its own commits; a branch fully contained in the corrected integration may fast-forward and use that integration as its new baseline. Do not release unnecessarily.`;
 const originMissing = (branch, id) => `origin has no ${branch}. Branch (literal JSON data): ${JSON.stringify(branch)}. Fetch refspec (literal JSON data): ${JSON.stringify(`refs/heads/${branch}:refs/remotes/origin/${branch}`)}. Push that exact branch if it exists locally, only under existing authority. If it is restored remotely, fetch the exact refspec from origin to populate the tracking ref, including in single-branch clones. ${integrationFix(id)} Then retry the task run as its claimant.`;
 
 // The task's integration branch must exist on origin and not be declared protected there (integration.protected, read
@@ -1133,9 +1144,10 @@ function refuseUnsaved(project, ref) {
 
 // Every check a new run needs before any Archon process starts. Returns the run message, the base branch, the task's
 // integration branch for a task run, which the run's gate checks against, and warnings to print before the run starts.
-// Every harness-task run with a task refreshes its integration branch; a worktree run also checks the task branch.
+// Every hornbook-task run with a task refreshes its integration branch; a worktree run also checks the task branch.
 function preflightRunBody(project, workflow, message, { noWorktree, task, actor, branch, claimed, env = process.env, pluginList } = {}) {
-  if (task && workflow !== ADJUDICATE && workflow !== RECHECK && !/^[a-z]+:\S+$/.test(actor ?? '')) {
+  const kind = currentWorkflow(workflow);
+  if (task && kind !== ADJUDICATE && kind !== RECHECK && !/^[a-z]+:\S+$/.test(actor ?? '')) {
     throw refused('name who runs this with --as <host>:<name> (or set HB_ACTOR); a --task run records its receipts as that actor', 'actor-missing');
   }
   // recordRun delivers the task a run's message names, so only a --task run may carry that prefix.
@@ -1143,12 +1155,12 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     throw new Error('a run started without --task cannot begin "Backlog task": hb sets that prefix for a --task run, whose task is the one it delivers; start it with --task <ID> --as <host>:<name>, or reword the message');
   }
   let base = git(project, 'branch', '--show-current').stdout.trim();
-  // A harness-task run checks the task branch it is cut from; any other worktree run is cut from this checkout's commit.
-  if (!noWorktree && !(task && workflow === 'harness-task')) refuseUnsaved(project, 'HEAD');
+  // A hornbook-task run checks the task branch it is cut from; any other worktree run is cut from this checkout's commit.
+  if (!noWorktree && !(task && kind === 'hornbook-task')) refuseUnsaved(project, 'HEAD');
   let integration, sourceFacts, recovery, effortCard;
   const warnings = [];
   const originalMessage = message ?? '';
-  if (task && workflow === 'harness-task') {
+  if (task && kind === 'hornbook-task') {
     const show = taskScript(project, ['show', task, '--json']);
     let selectedDecisions = [];
     const status = show.derived;
@@ -1164,7 +1176,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     refuseOrigin(project, integration, task);
     // A managed run (no --branch, no --no-worktree) alone records the host launch proof delivery needs and cuts a fresh
     // worktree from the task branch, so the two warnings name what such a run would otherwise discover after it started.
-    if (noWorktree) warnings.push(`hb: warning: a --no-worktree run cannot deliver its task branch automatically: delivery needs a host launch proof that only a managed run records. The run still starts; rerun it as a managed run (hb run harness-task --task ${task} --as ${actor}) to deliver.`);
+    if (noWorktree) warnings.push(`hb: warning: a --no-worktree run cannot deliver its task branch automatically: delivery needs a host launch proof that only a managed run records. The run still starts; rerun it as a managed run (hb run hornbook-task --task ${task} --as ${actor}) to deliver.`);
     else {
       const checked = checkTaskBranch(project, task, { integration, actor });
       refuseUnsaved(project, checked.ref);
@@ -1198,7 +1210,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     message += `\n${runInputLine([originalMessage, repairNotes, rejectionNotes].filter(Boolean))}`;
     message += `\n\nClaim baseline: ${status.claim.baseline ?? 'unavailable'}`;
     base = `hb/task/${task}`;
-  } else if (task && workflow === 'harness-groom') {
+  } else if (task && kind === 'hornbook-groom') {
     // A groom must keep its PO; its owner may still be unnamed until acceptance.
     // Match load-task before any model step and give per-task recovery without changing default roles.
     const shown = taskScript(project, ['show', task, '--json']);
@@ -1215,7 +1227,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     const groomBranch = shown.meta?.integration || 'main';
     refuseOrigin(project, groomBranch, task);
     message = `${task}${claimant ? `\n${CLAIMED_LINE} ${actor}` : ''}\n${runInputLine([originalMessage].filter(Boolean))}`;
-  } else if (workflow === 'harness-groom') {
+  } else if (kind === 'hornbook-groom') {
     // A groom whose message names a task records on that task, so its claim is checked here as well. Only hb writes
     // the line that admits a groom of a claimed task, and only for a --task run.
     if (new RegExp(`^${CLAIMED_LINE}`, 'm').test(message ?? '')) throw refused(`a run started without --task cannot carry a "${CLAIMED_LINE}" line; hb writes it for a --task run with --claimed`, 'claimed-line');
@@ -1224,7 +1236,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     try { claimant = named ? taskScript(project, ['show', named, '--json']).derived?.claim?.actor?.id : undefined; } catch { /* an unknown task fails at load */ }
     if (claimant) throw refused(`${named} is claimed by ${claimant}, and a groom changes the task version that claim was made for. Release the claim first (hb task release ${named} --reason "<why>" --as <coordinator>), or have the task's coordinator or PO groom it as it is with --task ${named} --as <them> --claimed`, 'task-claimed');
   }
-  else if (task && workflow !== ADJUDICATE && workflow !== RECHECK) message = `${task} ${message ?? ''}`.trim();
+  else if (task && kind !== ADJUDICATE && kind !== RECHECK) message = `${task} ${message ?? ''}`.trim();
   checkRunMessage(workflow, runMessageRoute(project, workflow), message);
   let release, steps = [];
   try { release = activeRelease(project); } catch { /* older callers can preflight without an installed release */ }
@@ -1299,14 +1311,14 @@ function cardEffort(shown) {
   return level;
 }
 
-// The effort a task's harness-task run applies, and where it came from: the card's level when it names one, else the
+// The effort a task's hornbook-task run applies, and where it came from: the card's level when it names one, else the
 // release's manifest level.
 function runEffort(release, task, level) {
   return level ? { level, source: `task ${task}` } : { level: release?.archon?.effort ?? null, source: 'manifest' };
 }
 const effortLine = ({ level, source }) => `effort: ${level} (${source})`;
 
-// The release's rendered harness-task YAML with one run's effort: the top-level effort and every AI step whose value is the
+// The release's rendered hornbook-task YAML with one run's effort: the top-level effort and every AI step whose value is the
 // release's archon.effort carry `to`, while a step a model mapping or an effort hint gave another effort keeps it. Only the
 // replaced effort values change.
 export function rewriteEffort(text, { from, to }) {
@@ -1322,16 +1334,17 @@ export function rewriteEffort(text, { from, to }) {
   return lines.join('\n');
 }
 
-// A temporary workflow source (the folder `--workflow-source` reads) holding the release's harness-task workflow with the
+// A temporary workflow source (the folder `--workflow-source` reads) holding the release's hornbook-task workflow with the
 // task's effort. The installed tree and the release are never edited; the caller removes the folder when the run ends.
 export function writeWorkflowSource(project, release, level) {
-  const file = path.join(releasePath(project, release.id), 'archon', 'harness', 'harness-task', 'harness-task.yaml');
+  const releaseDir = releasePath(project, release.id);
+  const file = workflowFile(releaseDir, 'hornbook-task');
   const text = fs.readFileSync(file, 'utf8');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-workflow-source-'));
   try {
-    const target = path.join(dir, '.archon', 'workflows', 'harness', 'harness-task');
+    const target = path.join(dir, workflowLayout(releaseDir).installed, path.basename(file, '.yaml'));
     fs.mkdirSync(target, { recursive: true });
-    fs.writeFileSync(path.join(target, 'harness-task.yaml'), rewriteEffort(text, { from: release.archon?.effort, to: level }));
+    fs.writeFileSync(path.join(target, path.basename(file)), rewriteEffort(text, { from: release.archon?.effort, to: level }));
   } catch (e) { removeTempDir(dir); throw e; }
   return dir;
 }
@@ -1340,7 +1353,7 @@ export function writeWorkflowSource(project, release, level) {
 // With the release, a step whose pick carries a key variable names it (the pick of a round node is its logical node's).
 export function workflowSteps(project, workflow, release) {
   if (!/^[A-Za-z0-9][\w-]*$/.test(workflow)) throw new Error(`invalid workflow name ${JSON.stringify(workflow)}`);
-  const file = path.join(project, '.archon/workflows/harness', workflow, `${workflow}.yaml`);
+  const file = path.join(project, workflowLayout(project, 'installed').installed, workflow, `${workflow}.yaml`);
   if (!exists(file)) throw new Error(`the active release has no workflow ${workflow}; hb apply installs the release's workflows`);
   const picks = release?.archon?.models?.[workflow] ?? {};
   return renderedSteps(fs.readFileSync(file, 'utf8')).map((step) => {
@@ -1367,7 +1380,7 @@ function estimateText(estimate, { workflow, sizeClass, deepseek }) {
   if (!estimate) return ['estimate: no estimate is available for this release; original evidence is unavailable'];
   const lines = [];
   const source = estimate.source ?? 'docs/costs.md';
-  const workflowMean = estimate.workflows?.[workflow];
+  const workflowMean = workflowEstimate(estimate, workflow);
   if (!workflowMean) lines.push(`estimate: no estimate is available for workflow ${workflow}`);
   else {
     const usd = !deepseek && typeof workflowMean.usd === 'number' ? `, about $${workflowMean.usd.toFixed(2)} per run` : '';
@@ -1392,7 +1405,7 @@ const ESTIMATE_SHARE = 0.5;
 export function launchEstimateLines(project, release, workflow, { task, deepseek, limits }) {
   const first = !readRuns(RUNS(project)).lines.some((l) => typeof l?.run === 'string');
   const sizeClass = taskSizeClass(project, task);
-  const means = deepseek ? [] : [release.estimate?.workflows?.[workflow]?.usd, sizeClass && release.estimate?.classes?.[sizeClass]?.usd].filter((u) => typeof u === 'number');
+  const means = deepseek ? [] : [workflowEstimate(release.estimate, workflow)?.usd, sizeClass && release.estimate?.classes?.[sizeClass]?.usd].filter((u) => typeof u === 'number');
   const usd = Math.max(0, ...means);
   const heavy = means.length > 0 && usd >= limits.runUsd * ESTIMATE_SHARE;
   if (!first && !heavy) return [];
@@ -1408,7 +1421,9 @@ export function preflightReport(project, workflow, options) {
 }
 
 function preflightReportBody(project, workflow, { task, actor, subject, head, branch, claimed, message = '', noWorktree = false, env = process.env, auth = () => ({}) } = {}) {
+  const kind = currentWorkflow(workflow);
   const release = activeRelease(project);
+  refuseObsoleteWorkflow(project, workflow);
   const steps = workflowSteps(project, workflow, release);
   // The login is judged with the environment a run gets, so the folder a run uses is the one asked; an unusable
   // HB_CLAUDE_CONFIG_DIR is reported as the refusal a run would give, and the default folder is not asked instead.
@@ -1428,9 +1443,9 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
     lines.push(`step ${step.node}: ${step.provider}/${step.model}; ${need.label} ${need.present ? 'present' : 'missing'}`);
   }
   if (!steps.length) lines.push('steps: none; this workflow has no AI step that needs a sign-in or key');
-  // A launch asks for every key variable of the release, whichever workflow it runs, except a harness-integrate that maps no step
+  // A launch asks for every key variable of the release, whichever workflow it runs, except a hornbook-integrate that maps no step
   // (launchEnv skips it), so the variables no step of this workflow names are reported too.
-  if (workflow !== INTEGRATE || Object.keys(release.archon?.models?.[INTEGRATE] ?? {}).length) {
+  if (kind !== INTEGRATE || Object.keys(release.archon?.models?.[INTEGRATE] ?? {}).length) {
     for (const [name, by] of keyNeeds(release.archon?.models, release.archon?.modelSource)) {
       if (needs.has(name)) continue;
       const need = stepNeed({ key: name }, authState, claude.env, claude.named, claude.removed);
@@ -1455,24 +1470,25 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
     : 'worktree: the run uses its own git worktree; the current checkout is left unchanged');
   let launchOk = true;
   try {
-    validateRunTargetOptions(workflow, { task, subject, head });
-    if (workflow === RECHECK) {
+    refuseObsoleteWorkflow(project, workflow);
+  validateRunTargetOptions(workflow, { task, subject, head });
+    if (kind === RECHECK) {
       selectRecheckTarget(project, task, subject, head);
       lines.push('recheck target: checked against local refs; launch fetches current refs');
     }
-    if (workflow === ADJUDICATE && !task) throw new Error(`${ADJUDICATE} needs --task`);
-    if (workflow === ADJUDICATE) {
+    if (kind === ADJUDICATE && !task) throw new Error(`${ADJUDICATE} needs --task`);
+    if (kind === ADJUDICATE) {
       const sel = taskScript(project, ['findings', task, ...(subject !== undefined ? ['--subject', subject] : []), '--json']);
       if (sel.condition === 'PAUSED') throw new Error(`${task} is paused; nothing to adjudicate`);
     }
     precheck(personalFiles(env));
-    if (workflow === INTEGRATE) {
+    if (kind === INTEGRATE) {
       launchIntegrate(project, { task, actor, noWorktree, preflight: true, listRuns: () => ({ runs: [] }) });
       lines.push('launch checks: Archon run-state checks unknown without an Archon process');
     } else {
       const checked = preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed, env });
-      // The same line the run preparation prints: the effort this task's harness-task run would apply and its source.
-      if (workflow === 'harness-task' && task && checked.effortCard !== undefined) lines.push(effortLine(runEffort(release, task, checked.effortCard)));
+      // The same line the run preparation prints: the effort this task's hornbook-task run would apply and its source.
+      if (kind === 'hornbook-task' && task && checked.effortCard !== undefined) lines.push(effortLine(runEffort(release, task, checked.effortCard)));
       lines.push('launch checks: Archon run-state checks unknown without an Archon process');
     }
   } catch (err) {
@@ -1506,6 +1522,11 @@ export function runChildEnv(env, origin, integration) {
 // Foreground runs and --detach both come through here.
 // The default run branch: the workflow, the time and the process id, so it ends in digits (hb clean recognises it) and two
 // launches in one millisecond from different processes still differ.
+const managedBuildBranch = (branch, workflow) => {
+  const match = /^hb\/(.+)-\d+$/.exec(branch ?? '');
+  return !!match && currentWorkflow(match[1]) === 'hornbook-task' && (!workflow || match[1] === workflow);
+};
+
 export const branchName = (workflow, now = Date.now(), pid = process.pid) => `hb/${workflow}-${now}${pid}`;
 
 export function taskRunLimitCheck(config, list) {
@@ -1519,7 +1540,7 @@ export function taskRunLimitCheck(config, list) {
       if (!Array.isArray(res?.runs) || res.scopeFallback === true || !Number.isInteger(res.total) || res.total < res.runs.length) throw new Error('incomplete inventory');
       if (res.runs.length === res.total) {
         if (res.runs.some((r) => typeof r?.workflow_name !== 'string' || ![...ACTIVE, 'paused', 'completed', 'failed', 'cancelled'].includes(r.status))) throw new Error('invalid inventory');
-        count = res.runs.filter((r) => r.workflow_name === 'harness-task' && ACTIVE.includes(r.status)).length;
+        count = res.runs.filter((r) => currentWorkflow(r.workflow_name) === 'hornbook-task' && ACTIVE.includes(r.status)).length;
         break;
       }
       if (res.runs.length < limit) break;
@@ -1541,10 +1562,26 @@ function completeRunListing(list, first) {
   throw new Error('cannot establish complete Archon run inventory');
 }
 
+function workflowEstimate(estimate, workflow) {
+  return estimate?.workflows?.[workflow] ?? Object.entries(estimate?.workflows ?? {})
+    .find(([name]) => currentWorkflow(name) === currentWorkflow(workflow))?.[1];
+}
+
+export function refuseObsoleteWorkflow(project, workflow) {
+  const replacement = currentWorkflow(workflow);
+  if (replacement === workflow || workflowLayout(project, 'installed') !== WORKFLOW_LAYOUT ||
+      !exists(workflowFile(project, replacement, 'installed'))) return;
+  throw new Error([
+    `Workflow ${workflow} was renamed. Run hb run ${replacement} with the same arguments.`,
+    ...workflowMigration(manifestName(project)),
+  ].join('\n'));
+}
+
 function validateRunTargetOptions(workflow, { task, subject, head }) {
-  if (subject !== undefined && workflow !== ADJUDICATE && workflow !== RECHECK) throw new Error(`--subject is only for ${ADJUDICATE} or ${RECHECK}`);
-  if (head !== undefined && workflow !== RECHECK) throw new Error(`--head is only for ${RECHECK}`);
-  if (workflow === RECHECK) {
+  const kind = currentWorkflow(workflow);
+  if (subject !== undefined && kind !== ADJUDICATE && kind !== RECHECK) throw new Error(`--subject is only for ${ADJUDICATE} or ${RECHECK}`);
+  if (head !== undefined && kind !== RECHECK) throw new Error(`--head is only for ${RECHECK}`);
+  if (kind === RECHECK) {
     if (!task) throw new Error(`${RECHECK} needs --task`);
     if (!['task', 'code'].includes(subject ?? '')) throw new Error(`${RECHECK} needs --subject task or code`);
     if (subject === 'task' && head !== undefined) throw new Error('--head is only for --subject code');
@@ -1562,8 +1599,10 @@ export function prepareRun(project, workflow, message, options) {
 }
 
 function prepareRunBody(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout = 180000, namingMs } = {}) {
+  const kind = currentWorkflow(workflow);
+  refuseObsoleteWorkflow(project, workflow);
   validateRunTargetOptions(workflow, { task, subject, head });
-  if (workflow === RECHECK) {
+  if (kind === RECHECK) {
     // Capture the task version or the task branch head at launch: fetch both before the selection reads them.
     const fetched = git(project, 'fetch', '-q', 'origin', '+refs/heads/hb/*:refs/remotes/origin/hb/*');
     if (!fetched.ok) throw new Error(`cannot fetch the ledger and task branches before the recheck: ${fetched.stderr.trim() || `git exited ${fetched.status}`}`);
@@ -1571,7 +1610,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
     if (!sel.work) return { noWork: { status: 'no-work', verdict: 'no-work', problems: [], recorded: null, message: `${task} has no selected ${sel.subject} finding and no uncovered ${sel.subject} target; nothing to recheck (${sel.reason})` } };
     message = `${task} ${sel.subject} ${sel.target}`;
   }
-  if (workflow === ADJUDICATE) {
+  if (kind === ADJUDICATE) {
     if (!task) throw new Error(`${ADJUDICATE} needs --task`);
     const sel = taskScript(project, ['findings', task, ...(subject !== undefined ? ['--subject', subject] : []), '--json']);
     if (sel.condition === 'PAUSED') throw new Error(`${task} is paused; nothing to adjudicate`);
@@ -1582,7 +1621,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   let pre, launch, messageFile = null, workflowSourceDir = null;
   try {
     precheck(personalFiles(process.env));
-    launch = workflow === INTEGRATE
+    launch = kind === INTEGRATE
       ? launchIntegrate(project, { task, actor, noWorktree, listRuns: () => archonJson(project, ['workflow', 'runs', '--limit', '1000']) }) : null;
     pre = launch ? { message: launch.message, integration: launch.integration } : preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed, env: process.env });
   } catch (err) {
@@ -1597,7 +1636,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   const plain = archonEnv();
   const release = activeRelease(project);
   // The effort this task's implementation run applies: the card's level, else the release's manifest level.
-  const effort = workflow === 'harness-task' && task ? runEffort(release, task, pre.effortCard) : null;
+  const effort = kind === 'hornbook-task' && task ? runEffort(release, task, pre.effortCard) : null;
   const { env, claude } = launchEnv(release, plain, launch && !Object.keys(release.archon?.models?.[INTEGRATE] ?? {}).length);
   const bin = archonBin(project);
   // A workflow hb cannot read names no agent CLI, so nothing is asked for it.
@@ -1609,7 +1648,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
     const { text } = abandonAdvice(bin, project, s.id, plain, queryTimeout);
     console.error(appendAdvice(`hb: run ${s.id} (${s.workflow}) is marked running but its owner, process ${s.pid} on this machine, has gone; release it with: "${bin}" workflow abandon ${s.id}`, text));
   }
-  if (workflow === 'harness-task') {
+  if (kind === 'hornbook-task') {
     const file = path.join(releasePath(project, activeRelease(project).id), 'task-run-limit.json');
     const warning = taskRunLimitCheck(exists(file) ? readJson(file) : undefined, (limit) => archonJson(project, ['workflow', 'runs', '--limit', String(limit)]));
     if (warning) console.error(warning);
@@ -1626,9 +1665,9 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   const gitConfig = harnessGitConfig(process.env);
   // Archon requires an origin base; the pinned local base is the cut point.
   const where = launch ? ['--branch', branch ?? `hb/${workflow}-${launch.launch}`, '--base', launch.integration, '--from', launch.base]
-    : noWorktree ? ['--no-worktree'] : ['--branch', branch ?? (workflow === 'harness-task' && task ? `${branchName(workflow)}${randomBytes(8).readBigUInt64BE()}` : branchName(workflow)), '--base', pre.base];
+    : noWorktree ? ['--no-worktree'] : ['--branch', branch ?? (kind === 'hornbook-task' && task ? `${branchName(workflow)}${randomBytes(8).readBigUInt64BE()}` : branchName(workflow)), '--base', pre.base];
   const origin = git(project, 'remote', 'get-url', 'origin').stdout.trim() || '1';
-  let deliveryLaunch = workflow === 'harness-task' && task && !branch && !noWorktree
+  let deliveryLaunch = kind === 'hornbook-task' && task && !branch && !noWorktree
     ? { task, branch: where[1], taskBranch: pre.base, ...(pre.recovery && { recovery: pre.recovery }) } : null;
   // Keep Run input followed by Claim baseline as the terminal suffix parsed by the provenance gate.
   const launchMessage = deliveryLaunch ? pre.message.replace('\nRun input:', `\nHost launch branch: ${deliveryLaunch.branch}\nRun input:`) : pre.message;
@@ -1644,7 +1683,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
       baseline, release: readActive(project).release ?? null,
       messageHash: createHash('sha256').update(launchMessage).digest('hex') };
   }
-  // A task whose card names an effort runs the release's harness-task workflow from a temporary workflow source carrying
+  // A task whose card names an effort runs the release's hornbook-task workflow from a temporary workflow source carrying
   // that level; the installed tree and the release stay byte-identical. It is written once every other refusal passed, and
   // removing it belongs to the launcher that owns the run.
   if (effort && effort.source !== 'manifest') {
@@ -1865,8 +1904,8 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   let detail;
   try { detail = archonJson(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS); }
   catch (e) { throw recoveryRefused(`run ${runId} cannot be read: ${e.message}; check the id with hb runs report or archon workflow runs`); }
-  if (detail.workflow_name !== 'harness-task') {
-    throw recoveryRefused(`run ${runId} is ${detail.workflow_name ?? 'an unknown workflow'}, not harness-task; only a harness-task run can be continued`);
+  if (currentWorkflow(detail.workflow_name) !== 'hornbook-task') {
+    throw recoveryRefused(`run ${runId} is ${detail.workflow_name ?? 'an unknown workflow'}, not hornbook-task; only a hornbook-task run can be continued`);
   }
   const artifacts = runArtifacts(detail, runId);
   const provenance = readJson(path.join(artifacts, 'provenance.json'), null);
@@ -1875,7 +1914,7 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   }
   const proof = deliveryLaunchOf(project, runId);
   if (!proof) {
-    throw recoveryRefused(`run ${runId} has no host launch proof in ${stateRel(project, 'runs.jsonl')}; only a managed run started with hb run harness-task --task <ID> --as <actor> can be continued; start over with that command`);
+    throw recoveryRefused(`run ${runId} has no host launch proof in ${stateRel(project, 'runs.jsonl')}; only a managed run started with hb run hornbook-task --task <ID> --as <actor> can be continued; start over with that command`);
   }
   const task = String(detail.user_message ?? '').match(/^Backlog task (\S+)(?:\s|$)/)?.[1] ?? null;
   if (!task) throw recoveryRefused(`run ${runId} does not carry a Backlog task message; recovery is only for a managed task run`);
@@ -1884,7 +1923,7 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
     throw recoveryRefused(`run ${runId} was launched as ${proof.actor ?? 'an unnamed actor'}, but --as names ${actor}; recovery must be run by the active claimant and never transfers a claim`);
   }
   if (!proof.claimReceipt) {
-    throw recoveryRefused(`run ${runId} was launched before its claim receipt was recorded with the launch proof; the claim cannot be proven unchanged; start over with hb run harness-task --task ${task} --as ${actor}`);
+    throw recoveryRefused(`run ${runId} was launched before its claim receipt was recorded with the launch proof; the claim cannot be proven unchanged; start over with hb run hornbook-task --task ${task} --as ${actor}`);
   }
   // The task, its claim and the exact version the run loaded must be the same ones the launch recorded.
   const show = taskScript(project, ['show', task, '--json']);
@@ -1898,13 +1937,13 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
     throw recoveryRefused(`${task}'s current claim is not authorized for the current task version; recover only a run whose claim still authorizes its implementation`);
   }
   if (show.version !== proof.version) {
-    throw recoveryRefused(`${task} is now version ${String(show.version).slice(0, 12)}, but run ${runId} loaded ${String(proof.version ?? 'none').slice(0, 12)}; the task changed after the run started; start over with hb run harness-task --task ${task} --as ${actor}`);
+    throw recoveryRefused(`${task} is now version ${String(show.version).slice(0, 12)}, but run ${runId} loaded ${String(proof.version ?? 'none').slice(0, 12)}; the task changed after the run started; start over with hb run hornbook-task --task ${task} --as ${actor}`);
   }
   const named = String(provenance.task ?? '').match(/^(?:Backlog task )?([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1] ?? null;
   const mismatch = [
     ['task', named, task],
     ['run', provenance.run, runId],
-    ['workflow', provenance.workflow, 'harness-task'],
+    ['workflow', provenance.workflow, detail.workflow_name],
     ['branch', provenance.branch, proof.branch],
     ['baseline', provenance.baseline, proof.baseline],
     ['claim baseline', provenance.claimBaseline, proof.claimBaseline],
@@ -1957,7 +1996,7 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
     }
     const prior = readJson(path.join(artifacts, 'run-record.json'), null);
     if (detail.status === 'completed' && prior?.verdict === 'passed') {
-      throw recoveryRefused(`run ${runId} completed and its recorded verdict passed; there is no stopped work to adopt; start a new run with hb run harness-task --task ${task} --as ${actor}`);
+      throw recoveryRefused(`run ${runId} completed and its recorded verdict passed; there is no stopped work to adopt; start a new run with hb run hornbook-task --task ${task} --as ${actor}`);
     }
     const adoptedAs = adoptionOf(project, runId);
     if (adoptedAs) {
@@ -1966,11 +2005,11 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   }
   const stopped = recordedStop(project, runId) ?? capStop(detail.nodes ?? []) ?? readJson(path.join(artifacts, 'run-record.json'), null)?.stopped ?? null;
   if (stopped) {
-    throw recoveryRefused(`run ${runId} is spend-stopped: ${stopped}; a stopped run cannot be resumed or adopted and its limit record is kept; start over with hb run harness-task --task ${task} --as ${actor} after the limit is raised`);
+    throw recoveryRefused(`run ${runId} is spend-stopped: ${stopped}; a stopped run cannot be resumed or adopted and its limit record is kept; start over with hb run hornbook-task --task ${task} --as ${actor} after the limit is raised`);
   }
   const workingPath = detail.working_path;
   if (typeof workingPath !== 'string' || !workingPath || !exists(workingPath)) {
-    throw recoveryRefused(`run ${runId} has no worktree at ${workingPath || 'an unrecorded path'}; recovery uses the existing worktree, and a deleted one is not recoverable; start over with hb run harness-task --task ${task} --as ${actor}`);
+    throw recoveryRefused(`run ${runId} has no worktree at ${workingPath || 'an unrecorded path'}; recovery uses the existing worktree, and a deleted one is not recoverable; start over with hb run hornbook-task --task ${task} --as ${actor}`);
   }
   const branch = git(workingPath, 'branch', '--show-current').stdout.trim();
   if (!git(workingPath, 'rev-parse', '--git-dir').ok || branch !== proof.branch) {
@@ -1995,12 +2034,12 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   // continuation's own gates read the task, and hash the full text as the original launch proof did.
   let message = recorded;
   let messageText = recorded;
-  if (runMessageRoute(project, 'harness-task') === 'file') {
+  if (runMessageRoute(project, detail.workflow_name) === 'file') {
     const pointer = messagePointer(recorded);
-    if (pointer === undefined) throw recoveryRefused(`run ${runId}'s recorded message has a Run message line that does not parse, so its task cannot be read; the worktree is kept; start over with hb run harness-task --task ${task} --as ${actor}`);
+    if (pointer === undefined) throw recoveryRefused(`run ${runId}'s recorded message has a Run message line that does not parse, so its task cannot be read; the worktree is kept; start over with hb run hornbook-task --task ${task} --as ${actor}`);
     if (pointer) {
       const rebuilt = recordedFullMessage(artifacts, recorded);
-      if (rebuilt === null) throw recoveryRefused(`run ${runId}'s run message file ${pointer.file} is gone and its artifacts copy ${path.join(artifacts, 'message.md')} is missing or changed, so its task cannot be read; the worktree is kept; start over with hb run harness-task --task ${task} --as ${actor}`);
+      if (rebuilt === null) throw recoveryRefused(`run ${runId}'s run message file ${pointer.file} is gone and its artifacts copy ${path.join(artifacts, 'message.md')} is missing or changed, so its task cannot be read; the worktree is kept; start over with hb run hornbook-task --task ${task} --as ${actor}`);
       messageText = rebuilt;
     }
   }
@@ -2073,7 +2112,7 @@ function adviceText(lead, files, wt) {
   return join(over > 0 ? `${all.slice(0, Math.max(0, all.length - over - 1))}…` : all);
 }
 
-// For a run Archon reports active, before hb names or runs `workflow abandon` on it: what a harness-task builder left
+// For a run Archon reports active, before hb names or runs `workflow abandon` on it: what a hornbook-task builder left
 // uncommitted, inside the task's claimed paths, is committed as a checkpoint on the run's own branch, and what stays
 // unsaved is listed. Never throws. safe is true only when the worktree is gone or a fresh git status of it, after the
 // checkpoint, succeeds and shows it clean; a run, claim or status that cannot be read is unsafe. Another workflow's
@@ -2085,7 +2124,7 @@ export function abandonAdvice(bin, project, id, env, timeout) {
     const detail = archonTry(bin, project, ['workflow', 'get', id, '--verbose', '--json'], timeout, env);
     if (!detail || typeof detail !== 'object') return { safe: false, text: adviceText([`hb could not read run ${id} from Archon, so it cannot tell whether its worktree holds uncommitted files.`], [], wt) };
     wt = typeof detail.working_path === 'string' ? detail.working_path : '';
-    if (detail.workflow_name !== 'harness-task' || !wt || !exists(wt)) return { safe: true, text: adviceText([], [], wt) };
+    if (currentWorkflow(detail.workflow_name) !== 'hornbook-task' || !wt || !exists(wt)) return { safe: true, text: adviceText([], [], wt) };
     let safe = true;
     const task = String(detail.user_message ?? '').trim().match(/^Backlog task (\S+) /)?.[1];
     if (task) {
@@ -2231,13 +2270,14 @@ async function verifyAndRecord(project, runId, workflow, opts = {}) {
 // retrospective is not part of it, so a caller that takes the lock around a status read can release it before the
 // retrospective's filing call, which may take minutes.
 async function recordPieces(project, runId, workflow, { actor, trustedId, message, records = true, digest, lock, filingExec, recovery } = {}) {
+  const kind = currentWorkflow(workflow);
   // Suggestions share the record lock so concurrent checks cannot file or note the same item twice.
   return withRecordLock(project, runId, () => {
     const record = verifyRun(project, runId, workflow, { actor, recovery });
-    if (workflow === ADJUDICATE || workflow === RECHECK) {
+    if (kind === ADJUDICATE || kind === RECHECK) {
       if (digest === undefined) return { result: { ...record, recorded: null, proposal: inspectProposal(record) }, record, retro: false };
       const detail = archonJson(project, ['workflow', 'get', runId], STATUS_READ_MS);
-      const recorded = workflow === ADJUDICATE ? confirmAdjudication(project, record, detail, actor, digest) : confirmRecheck(project, record, detail, actor, digest);
+      const recorded = kind === ADJUDICATE ? confirmAdjudication(project, record, detail, actor, digest) : confirmRecheck(project, record, detail, actor, digest);
       return { result: { ...record, recorded }, record, retro: true, stepsError: stepRows(project, record),
         suggestions: finalRun(record) ? fileSuggestions(project, record, { runTask: filer(project, filingExec) }) : null };
     }
@@ -2300,12 +2340,12 @@ async function checkRunBody(project, runId, actor, { digest, reconcile, close, r
   recovery?.verify();
   const settled = await withRecordLock(project, runId, async () => {
     const detail = query(project, ['workflow', 'get', runId], STATUS_READ_MS);
-    if (recovery && (detail.id !== runId || detail.workflow_name !== (recovery.workflow ?? 'harness-task') || detail.status !== (recovery.status ?? 'failed'))) throw new Error('historical run changed before recording');
-    if (reconcile && detail.workflow_name !== INTEGRATE) throw new Error(`--reconcile applies only to ${INTEGRATE} runs; ${runId} is ${detail.workflow_name}`);
-    if (close && detail.workflow_name !== INTEGRATE) throw new Error(`--close applies only to ${INTEGRATE} runs; ${runId} is ${detail.workflow_name}`);
+    if (recovery && (detail.id !== runId || detail.workflow_name !== (recovery.workflow ?? 'hornbook-task') || detail.status !== (recovery.status ?? 'failed'))) throw new Error('historical run changed before recording');
+    if (reconcile && currentWorkflow(detail.workflow_name) !== INTEGRATE) throw new Error(`--reconcile applies only to ${INTEGRATE} runs; ${runId} is ${detail.workflow_name}`);
+    if (close && currentWorkflow(detail.workflow_name) !== INTEGRATE) throw new Error(`--close applies only to ${INTEGRATE} runs; ${runId} is ${detail.workflow_name}`);
     if (close && reconcile) throw new Error('--close and --reconcile are different recoveries; give one');
-    if (digest !== undefined && detail.workflow_name !== ADJUDICATE && detail.workflow_name !== RECHECK) {
-      if (detail.workflow_name === INTEGRATE) throw new Refusal('digest-refused', `--digest confirms only ${ADJUDICATE} or ${RECHECK} runs; ${runId} is ${INTEGRATE}; nothing finished`);
+    if (digest !== undefined && currentWorkflow(detail.workflow_name) !== ADJUDICATE && currentWorkflow(detail.workflow_name) !== RECHECK) {
+      if (currentWorkflow(detail.workflow_name) === INTEGRATE) throw new Refusal('digest-refused', `--digest confirms only ${ADJUDICATE} or ${RECHECK} runs; ${runId} is ${INTEGRATE}; nothing finished`);
       throw new Error(`--digest confirms only ${ADJUDICATE} or ${RECHECK} runs; ${runId} is ${detail.workflow_name}`);
     }
     if (close) return { result: await closeIntegrate(project, runId, actor) };
@@ -2314,16 +2354,16 @@ async function checkRunBody(project, runId, actor, { digest, reconcile, close, r
       return { result: { run: runId, status: detail.status, workflow: detail.workflow_name, verdict: 'running', problems: [], recorded: null, ...(claudeConfig && { claudeConfig }) } };
     }
     // An ownerless source run that a later run adopted is history: its continuation is checked, not recorded again.
-    const continuedAs = detail.workflow_name === 'harness-task' ? adoptionOf(project, runId) : null;
+    const continuedAs = currentWorkflow(detail.workflow_name) === 'hornbook-task' ? adoptionOf(project, runId) : null;
     if (continuedAs) {
       return { result: { run: runId, status: detail.status, workflow: detail.workflow_name, verdict: 'continued', continuedBy: continuedAs,
         problems: [], recorded: null,
         message: `hb: run ${runId} was adopted by run ${continuedAs}; check that run with: hb run --check ${continuedAs} --as ${actor}` } };
     }
-    if (detail.workflow_name === INTEGRATE) return { result: await finishIntegrate(project, runId, actor, { reconcile }) };
+    if (currentWorkflow(detail.workflow_name) === INTEGRATE) return { result: await finishIntegrate(project, runId, actor, { reconcile }) };
     // Show the stored verdict for a recorded pass whose worktree is gone, without verifying or recording it again.
     // --reverify verifies it again; an unfinished record (delivery refused, receipts not recorded) is checked as before.
-    if (!reverify && digest === undefined && !reconcile && detail.workflow_name !== ADJUDICATE && detail.workflow_name !== RECHECK) {
+    if (!reverify && digest === undefined && !reconcile && currentWorkflow(detail.workflow_name) !== ADJUDICATE && currentWorkflow(detail.workflow_name) !== RECHECK) {
       const artifacts = runArtifacts(query(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS), runId);
       const stored = readJson(path.join(artifacts, 'run-record.json'), null);
       if (stored?.verdict === 'passed' && !stored.unfinished && stored.run === runId && stored.workingPath && !exists(stored.workingPath)) {
@@ -2357,7 +2397,7 @@ export function deliveryLinesOf(lines, task) {
   const seen = new Set();
   const intents = new Map();
   for (const r of lines) {
-    if (!r || r.workflow !== 'harness-task' || r.deliveryLaunch?.task !== task) continue;
+    if (!r || currentWorkflow(r.workflow) !== 'hornbook-task' || r.deliveryLaunch?.task !== task) continue;
     const branch = r.deliveryLaunch.branch;
     if (!r.run) intents.set(branch, r);
     else {
@@ -2388,7 +2428,7 @@ export function crossRunResume(release) {
   };
 }
 
-// What a managed harness-task rerun knows about continuing the implement session of the latest prior run for the same
+// What a managed hornbook-task rerun knows about continuing the implement session of the latest prior run for the same
 // task and task branch, from local evidence only. Only the latest prior run is ever considered: when it completed, is
 // still live, or its evidence is missing or incompatible, the rerun starts fresh rather than searching an older run.
 // A coordinator stop that nothing has answered since blocks the rerun outright. The decision is recorded on the rerun:
@@ -2423,7 +2463,7 @@ export function resumeDecision({
   // line recovered after the fact has none) and ordered by the latest time recorded for it.
   const current = new Map();
   lines.forEach((line, index) => {
-    if (!line || typeof line.run !== 'string' || !line.run || line.workflow !== 'harness-task') return;
+    if (!line || typeof line.run !== 'string' || !line.run || currentWorkflow(line.workflow) !== 'hornbook-task') return;
     const entry = current.get(line.run) ?? { lines: [], index };
     entry.lines.push({ line, index });
     entry.index = index;
@@ -2517,7 +2557,7 @@ export function resumeDecision({
 // backend and run-artifact evidence. A missing or ambiguous fact leaves the intent pending.
 export function recoverSourceIntent(project, record, actor, message, status, list = (limit) => archonJson(project, ['workflow', 'runs', '--limit', String(limit)]), verify = () => {}) {
   try {
-    if (record.workflow !== 'harness-task' || typeof message !== 'string') return false;
+    if (currentWorkflow(record.workflow) !== 'hornbook-task' || typeof message !== 'string') return false;
     const p = record.provenance;
     const context = readJson(path.join(record.artifacts, 'task-context.json'), null);
     // The launch proof hashed the full message; a file-route run recorded only the pointer, so read the artifact copy.
@@ -2525,14 +2565,14 @@ export function recoverSourceIntent(project, record, actor, message, status, lis
     const lines = fs.readFileSync(RUNS(project), 'utf8').split('\n').flatMap((line) => {
       try { return [JSON.parse(line)]; } catch { return []; }
     });
-    const possible = lines.filter((r) => !r.run && r.workflow === 'harness-task' && r.deliveryLaunch?.branch === p?.branch);
+    const possible = lines.filter((r) => !r.run && r.workflow === record.workflow && r.deliveryLaunch?.branch === p?.branch);
     if (possible.length !== 1) return false;
     const d = possible[0].deliveryLaunch;
     if (lines.some((r) => r.run && r.deliveryLaunch?.branch === d.branch)) return false;
     if (!/^[0-9a-f]{64}$/.test(d.version ?? '') || !/^[0-9a-f]{40,64}$/.test(d.baseline ?? '') ||
         !/^[0-9a-f]{40,64}$/.test(d.claimBaseline ?? '') || !d.release || d.actor !== actor ||
         d.messageHash !== createHash('sha256').update(fullText).digest('hex')) return false;
-    if (p.run !== record.run || p.workflow !== 'harness-task' || p.task !== message || p.branch !== d.branch ||
+    if (p.run !== record.run || p.workflow !== record.workflow || p.task !== message || p.branch !== d.branch ||
         p.release !== d.release || p.baseline !== d.baseline || record.baseline !== d.baseline ||
         p.claimBaseline !== d.claimBaseline || p.criteriaSnapshot?.id !== d.task || p.criteriaSnapshot?.version !== d.version.slice(0, 12) ||
         context?.id !== d.task || context.version !== d.version || context.derived?.version !== d.version ||
@@ -2545,10 +2585,10 @@ export function recoverSourceIntent(project, record, actor, message, status, lis
       if (result.runs.length < limit) return false;
     }
     if (!all) return false;
-    const matches = all.filter((r) => r.workflow_name === 'harness-task' && r.user_message === message);
+    const matches = all.filter((r) => r.workflow_name === record.workflow && r.user_message === message);
     if (matches.length !== 1 || matches[0].id !== record.run) return false;
     verify();
-    writeDeliveryLine(project, { run: record.run, workflow: 'harness-task', deliveryLaunch: d });
+    writeDeliveryLine(project, { run: record.run, workflow: record.workflow, deliveryLaunch: d });
     return true;
   } catch (e) { if (e.recoveryBinding) throw e; return false; }
 }
@@ -2689,8 +2729,8 @@ export async function untilStarted(attempt, { runId, actor, limitMs = START_LIMI
   } finally { off(); }
 }
 
-const ADJUDICATE = 'harness-adjudicate';
-const RECHECK = 'harness-recheck';
+const ADJUDICATE = 'hornbook-adjudicate';
+const RECHECK = 'hornbook-recheck';
 const sha256 = (b) => createHash('sha256').update(b).digest('hex');
 
 // The exact bytes the coordinator reads; their digest is what a confirmation must name.
@@ -2769,9 +2809,9 @@ export function checksExpected(project, releaseId, wt) {
   const t = git(wt, 'rev-parse', 'HEAD^{tree}');
   const tree = t.ok ? t.stdout.trim() : '';
   const st = git(wt, 'status', '--porcelain');
-  const config = path.join(releasePath(project, releaseId), 'archon/harness/.shared/checks.json');
+  const config = sharedWorkflowFile(releasePath(project, releaseId), 'checks.json');
   if (!tree || !st.ok || st.stdout.trim() || !exists(config)) return null;
-  const tiers = path.join(releasePath(project, releaseId), 'archon/harness/.shared/check-tiers.json');
+  const tiers = sharedWorkflowFile(releasePath(project, releaseId), 'check-tiers.json');
   return checksKey(tree, exists(tiers) ? { tier: 'full', contract: readJson(tiers) } : readJson(config), releaseId);
 }
 
@@ -2981,10 +3021,10 @@ export function roundProblems(nodes, artifacts, status) {
   return problems;
 }
 
-// The unrolled harness-groom workflow a run started on, read from its release: the cycle that owns the rounds, the
+// The unrolled hornbook-groom workflow a run started on, read from its release: the cycle that owns the rounds, the
 // limit its final message names, and every node the run should hold. null when the release copy cannot be read.
 export function releasedGroomWorkflow(project, releaseId) {
-  const file = path.join(releasePath(project, releaseId), 'archon/harness/harness-groom/harness-groom.yaml');
+  const file = workflowFile(releasePath(project, releaseId), 'hornbook-groom');
   if (!exists(file)) return null;
   const text = fs.readFileSync(file, 'utf8');
   const limit = text.match(/echo "([\w-]+) reached its limit of (\d+) rounds without settling"/);
@@ -2996,7 +3036,7 @@ export function releasedGroomWorkflow(project, releaseId) {
 // The tool-call budgets a groom run's own release declares, by the unrolled node id the run recorded (DH-1053). The
 // release copy is unrolled, so each round's node carries the budget of its prompt; empty when the copy has none.
 function groomToolBudgets(project, releaseId) {
-  const file = path.join(releasePath(project, releaseId), 'archon/harness/harness-groom/harness-groom.yaml');
+  const file = workflowFile(releasePath(project, releaseId), 'hornbook-groom');
   if (!exists(file)) return {};
   const budgets = {};
   for (const block of fs.readFileSync(file, 'utf8').split(/^(?=  - id: )/m)) {
@@ -3189,9 +3229,9 @@ export function groomIdentity(record, artifacts, id) {
 // PO decisions are never taken from a run: Archon cannot tell who approved, and adjudication comes first.
 // The run-message line by which hb admitted a groom of a claimed task, followed by the actor who passed --claimed.
 const CLAIMED_LINE = 'Claimed groom:';
-const batchTask = (workflow, message) => workflow === 'harness-task'
+const batchTask = (workflow, message) => currentWorkflow(workflow) === 'hornbook-task'
   ? String(message ?? '').match(/^Backlog task (\S+)(?:\s|$)/)?.[1] ?? null
-  : workflow === 'harness-groom' ? String(message ?? '').trim().match(/^([A-Za-z][A-Za-z0-9]*-\d+)(?:\s|$)/)?.[1] ?? null : null;
+  : currentWorkflow(workflow) === 'hornbook-groom' ? String(message ?? '').trim().match(/^([A-Za-z][A-Za-z0-9]*-\d+)(?:\s|$)/)?.[1] ?? null : null;
 
 // The owner questions of the settling round (rounds/<n>/questions.json, written by the gate) as Open Questions lines. The
 // proposal's own bytes and hash stay as the round recorded them: the lines go only into the content the ledger saves, and
@@ -3215,7 +3255,7 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
   const batch = { message: `Record ${record.workflow} run ${record.run.slice(0, 8)} for ${id}`, receipts: [], snapshots: [] };
   const attempt = Number.isSafeInteger(record.attempt) && record.attempt > 0 ? record.attempt : 0;
   const base = { task: id, run: record.run, ...(attempt > 0 && { attempt }) };
-  if (record.workflow === 'harness-task') {
+  if (currentWorkflow(record.workflow) === 'hornbook-task') {
     batch.receipts.push({ ...base, type: 'run', node: 'run', actor: actorOf(actor, record.run), role: 'coordinator',
       release: provenance.release, checkout_baseline: record.baseline, head, tree, verdict: record.verdict,
       claimant: status.claim?.actor.id ?? null, implementers: ['implement', 'fix'].map((n) => `archon:${record.run}:${n}`).concat(Object.keys(record.nodes ?? {}).filter((n) => /^fix-r\d+$/.test(n)).map((n) => `archon:${record.run}:${n}`)),
@@ -3232,7 +3272,7 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
     });
     return { id, batch };
   }
-  if (record.workflow !== 'harness-groom') return { id, batch: null };
+  if (currentWorkflow(record.workflow) !== 'hornbook-groom') return { id, batch: null };
   // Every validated round is evidence: its draft, then each reviewer's first Grill and subsequent rechecks.
   const nodes = Object.entries(record.nodes ?? {}).map(([nodeId, state]) => ({ nodeId, state, outputPreview: record.outputs?.[nodeId] }));
   const problems = roundProblems(nodes, artifacts, record.status);
@@ -3299,7 +3339,7 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
 // A run that ends without passing can leave edits uncommitted in its worktree, and the next run starts from a fresh one
 // (DH-656). They are committed on the run branch as a checkpoint whose subject starts with CHECKPOINT, so the task branch
 // carries them to the next run and nobody reads them as finished work: the commits gate does not count a checkpoint as
-// the task's own work. Only a managed run's own worktree is touched, on its hb/harness-task-<n> branch; backlog/ and the
+// the task's own work. Only a managed run's own worktree is touched, on its hb/hornbook-task-<n> branch; backlog/ and the
 // harness's folders are left out, because a run may not change them, and a run that changed a harness surface is not
 // committed at all. A checkpoint is delivered to origin, so it holds only what the task's claim covers: every change
 // (added, changed, deleted, or either side of a move) inside the task's declared paths and outside backlog/, the state folder
@@ -3321,7 +3361,7 @@ export function declares(entry, file) {
   return file === dir || file.startsWith(`${dir}/`);
 }
 export function checkpointWork(wt, runId, branch, { problems = [], paths = [] } = {}) {
-  if (!wt || !exists(wt) || !/^hb\/harness-task-\d+$/.test(branch ?? '') || git(wt, 'branch', '--show-current').stdout.trim() !== branch) return null;
+  if (!wt || !exists(wt) || !managedBuildBranch(branch) || git(wt, 'branch', '--show-current').stdout.trim() !== branch) return null;
   const KEPT_OUT = ['backlog', ...STATE_DIRS, '.archon'];
   const inside = (file) => !KEPT_OUT.some((d) => file.startsWith(`${d}/`)) && paths.some((entry) => declares(entry, file));
   // -z: names come whole and unquoted. --no-renames: a move is its deletion and its addition, each judged by its own path.
@@ -3359,12 +3399,12 @@ function recordRun(project, record, actor, trustedId, message, recovery) {
   if (!actor) throw new Error('name the recording actor with --as');
   if (!['completed', 'failed', 'cancelled'].includes(record.status)) return { skipped: `run is ${record.status}; recorded nothing` };
   if (!record.artifacts || !record.provenance) {
-    if (record.workflow === 'harness-task' && (trustedId || record.verdict === 'passed')) return { task: trustedId, delivery: deliver(project, trustedId, trustedId, {}, null, null, record.run, 'run has no artifacts or provenance') };
+    if (currentWorkflow(record.workflow) === 'hornbook-task' && (trustedId || record.verdict === 'passed')) return { task: trustedId, delivery: deliver(project, trustedId, trustedId, {}, null, null, record.run, 'run has no artifacts or provenance') };
     return { skipped: 'run has no artifacts' };
   }
   const namedId = batchTask(record.workflow, message);
   if (!namedId) {
-    if (record.workflow === 'harness-task' && record.verdict === 'passed') return { delivery: deliver(project, null, null, {}, null, record.provenance.branch, record.run) };
+    if (currentWorkflow(record.workflow) === 'hornbook-task' && record.verdict === 'passed') return { delivery: deliver(project, null, null, {}, null, record.provenance.branch, record.run) };
     return { skipped: `${record.workflow} records no backlog receipts` };
   }
   const id = namedId;
@@ -3376,19 +3416,19 @@ function recordRun(project, record, actor, trustedId, message, recovery) {
   let tree = head ? git(wt, 'rev-parse', `${head}^{tree}`).stdout.trim() : null;
   if (!head && reviews.length) ({ head, tree } = readReview(path.join(record.artifacts, 'reviews', reviews.at(-1))) ?? {});
   let delivery, checkpoint;
-  if (record.workflow === 'harness-task' && (trustedId || record.verdict === 'passed')) {
+  if (currentWorkflow(record.workflow) === 'hornbook-task' && (trustedId || record.verdict === 'passed')) {
     const runBranch = record.provenance.branch;
     // Before the run head is read, so the delivered head holds the checkpoint.
     recovery?.verify();
     if (trustedId && record.verdict !== 'passed') checkpoint = checkpointWork(wt, record.run, runBranch, { problems: record.problems, paths: status.claim?.paths ?? [] });
     let proof = null;
     for (const line of (exists(RUNS(project)) ? fs.readFileSync(RUNS(project), 'utf8').split('\n') : [])) {
-      try { const row = JSON.parse(line); if (row.run === record.run && row.workflow === 'harness-task' && row.deliveryLaunch) proof = row.deliveryLaunch; } catch { /* partial journal line */ }
+      try { const row = JSON.parse(line); if (row.run === record.run && row.workflow === record.workflow && row.deliveryLaunch) proof = row.deliveryLaunch; } catch { /* partial journal line */ }
     }
     if (!proof && recoverSourceIntent(project, record, actor, message, status, recovery ? (limit) => recovery.read(['workflow', 'runs', '--limit', String(limit)]) : undefined, recovery?.verify)) {
       proof = deliveryLines(project, trustedId).find((r) => r.run === record.run)?.deliveryLaunch ?? null;
     }
-    let cause = !runBranch ? 'provenance names no run branch' : !proof || proof.task !== trustedId || proof.branch !== runBranch || !/^hb\/harness-task-\d+$/.test(runBranch) ? 'missing or mismatched host launch proof' : null;
+    let cause = !runBranch ? 'provenance names no run branch' : !proof || proof.task !== trustedId || proof.branch !== runBranch || !managedBuildBranch(runBranch, record.workflow) ? 'missing or mismatched host launch proof' : null;
     const resolved = cause ? null : git(project, 'rev-parse', '--verify', `refs/heads/${runBranch}^{commit}`);
     if (!cause && !resolved.ok) cause = 'run branch is missing';
     head = cause ? null : resolved.stdout.trim();

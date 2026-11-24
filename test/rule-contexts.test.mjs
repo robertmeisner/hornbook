@@ -105,10 +105,10 @@ test('shell guard in steps: enforced when every Claude AI node lists hb-shell-gu
   assert.equal(row('read-guard', { workflows: { demo: file([node('a', ['plugins: ["hb-shell-guard@skills-dir"]'])]) } }).claudeStep.state, 'absent');
 });
 
-test('AC 2: in a fixture shaped like harness-task the policy cell is advisory although the fix nodes carry no systemPrompt', () => {
+test('AC 2: in a fixture shaped like hornbook-task the policy cell is advisory although the fix nodes carry no systemPrompt', () => {
   // The implement prompt either carries the node core, whose closing line holds NODE_CORE_MARK (DH-776), or, in a release built
   // before that, tells the agent to read .shared/policy.md.
-  for (const text of [`The rest of the policy is the section "Further rules" of ${NODE_CORE_MARK}: read it once.`, 'read and follow .archon/workflows/harness/.shared/policy.md']) {
+  for (const text of [`The rest of the policy is the section "Further rules" of ${NODE_CORE_MARK}: read it once.`, 'read and follow .archon/workflows/hornbook/.shared/policy.md']) {
     const task = file([
       bash('provenance'),
       loop('implement', [], text),
@@ -116,28 +116,28 @@ test('AC 2: in a fixture shaped like harness-task the policy cell is advisory al
       node('fix-r1', ['context: { resume: implement }', GUARD]),
       node('fix-r2', ['context: { resume: fix-r1 }', GUARD]),
     ]);
-    const cell = row('policy', { workflows: { 'harness-task': task } }).claudeStep;
+    const cell = row('policy', { workflows: { 'hornbook-task': task } }).claudeStep;
     assert.equal(cell.state, 'advisory', text);
   }
   // A loop prompt that holds neither is the gap, and the fix nodes that resume it with it.
-  const bare = row('policy', { workflows: { 'harness-task': file([loop('implement', [], 'do it'), node('fix-r1', ['context: { resume: implement }'])]) } }).claudeStep;
+  const bare = row('policy', { workflows: { 'hornbook-task': file([loop('implement', [], 'do it'), node('fix-r1', ['context: { resume: implement }'])]) } }).claudeStep;
   assert.deepEqual([bare.state, bare.without], ['absent', undefined]);
   // Archon ignores systemPrompt on a loop node, so only a prompt that names .shared/policy.md or holds the node core gives a loop the policy.
   const loopOnly = (...args) => row('policy', { workflows: { demo: file([loop('a', ...args)]) } }).claudeStep;
   assert.equal(loopOnly([POLICY]).state, 'absent');
   // Naming the file or the core's closing line inside that systemPrompt: does not help: Archon ignores the line, so it is not the node's prompt.
-  assert.equal(loopOnly(['systemPrompt: "follow .archon/workflows/harness/.shared/policy.md"']).state, 'absent');
+  assert.equal(loopOnly(['systemPrompt: "follow .archon/workflows/hornbook/.shared/policy.md"']).state, 'absent');
   assert.equal(loopOnly([`systemPrompt: "${NODE_CORE_MARK}"`]).state, 'absent');
-  assert.equal(loopOnly([POLICY], 'read and follow .archon/workflows/harness/.shared/policy.md').state, 'advisory');
+  assert.equal(loopOnly([POLICY], 'read and follow .archon/workflows/hornbook/.shared/policy.md').state, 'advisory');
   assert.equal(loopOnly([POLICY], `see ${NODE_CORE_MARK}`).state, 'advisory');
   // A node that is fresh and names nothing is the gap; a resume cycle ends instead of looping.
-  const gap = row('policy', { workflows: { 'harness-task': file([node('a', [POLICY]), node('b', ['context: fresh']), node('c', ['context: { resume: d }']), node('d', ['context: { resume: c }'])]) } }).claudeStep;
-  assert.deepEqual([gap.state, gap.without], ['partial', ['harness-task.b', 'harness-task.c', 'harness-task.d']]);
+  const gap = row('policy', { workflows: { 'hornbook-task': file([node('a', [POLICY]), node('b', ['context: fresh']), node('c', ['context: { resume: d }']), node('d', ['context: { resume: c }'])]) } }).claudeStep;
+  assert.deepEqual([gap.state, gap.without], ['partial', ['hornbook-task.b', 'hornbook-task.c', 'hornbook-task.d']]);
 });
 
 // DH-936: a YAML comment line of a node never carries the policy, but a `#` line in a block scalar's content is prompt text.
 test('policy in steps: a YAML comment that names .shared/policy.md does not count, a # line inside a prompt block scalar does', () => {
-  const NAMES = '.archon/workflows/harness/.shared/policy.md';
+  const NAMES = '.archon/workflows/hornbook/.shared/policy.md';
   const state = (...nodes) => row('policy', { workflows: { demo: file(nodes) } }).claudeStep.state;
   // AC 1: at the node's key indent (no systemPrompt: key before it, whose lines the policy test skips anyway), and inside loop: before prompt: |.
   assert.equal(state(loop('a', [`# follow ${NAMES}`])), 'absent');
@@ -158,8 +158,8 @@ test('Ponytail in steps: the inlined rules heading in a prompt counts, a mention
     node('review-r1', ['context: fresh', 'systemPrompt: "Lean code: Ponytail is the single source"']),
     node('fix-r1', ['context: { resume: implement }']),
   ]);
-  const cell = row('ponytail', { workflows: { 'harness-task': task } }).claudeStep;
-  assert.deepEqual([cell.state, cell.without], ['partial', ['harness-task.review-r1']]);
+  const cell = row('ponytail', { workflows: { 'hornbook-task': task } }).claudeStep;
+  assert.deepEqual([cell.state, cell.without], ['partial', ['hornbook-task.review-r1']]);
   assert.match(cell.reason, /hooks are not checked in steps/);
   const state = (...nodes) => row('ponytail', { workflows: { demo: file(nodes) } }).claudeStep.state;
   assert.equal(state(node('a', [], PONYTAIL_RULES), node('b', ['context: { resume: a }'])), 'advisory');
@@ -291,7 +291,7 @@ test('AC 4: the Codex-session policy cell and the policy row text agree, trusted
 });
 
 // DH-945: the workflow sources of this repository, built into a scratch release the way hb build renders them. The installed copy under
-// .archon/workflows/harness changes only when a release is activated, so a test that read it broke on main at the next activation.
+// .archon/workflows/hornbook changes only when a release is activated, so a test that read it broke on main at the next activation.
 // Ponytail is a git source that tests cannot reach offline, so its skill is a stand-in with the heading the build inlines.
 // shortcut: no model mapping and no external component is built; the steps keep the provider of harness.json, which is Claude.
 async function renderedWorkflows() {
@@ -309,21 +309,21 @@ async function renderedWorkflows() {
       policy: local(path.join(root, 'components/policy'), 'policy'), workflows: local(path.join(root, 'components/workflows'), 'workflows'),
     },
   });
-  const dir = path.join((await buildRelease(project)).dir, 'archon/harness');
+  const dir = path.join((await buildRelease(project)).dir, 'archon/hornbook');
   const names = fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory() && fs.existsSync(path.join(dir, d.name, `${d.name}.yaml`))).map((d) => d.name);
   return Object.fromEntries(names.map((name) => [name, fs.readFileSync(path.join(dir, name, `${name}.yaml`), 'utf8')]));
 }
 
 test('the current workflow sources of this repository, rendered by the build, give the Claude-step states they gave before the detection was tightened', async () => {
   const workflows = await renderedWorkflows();
-  assert.ok(workflows['harness-task'] && workflows['harness-recheck'], Object.keys(workflows).join(', '));
+  assert.ok(workflows['hornbook-task'] && workflows['hornbook-recheck'], Object.keys(workflows).join(', '));
   const cells = Object.fromEntries(ruleContexts(facts({ workflows })).map((r) => [r.rule, r.claudeStep]));
   assert.equal(cells.policy.state, 'advisory');
-  assert.deepEqual([cells['read-guard'].state, cells['read-guard'].without], ['partial', ['harness-recheck.review', 'harness-task.implement']]);
+  assert.deepEqual([cells['read-guard'].state, cells['read-guard'].without], ['partial', ['hornbook-recheck.review', 'hornbook-task.implement']]);
   // implement carries the inlined rules, every fix round resumes it, and since DH-779 the review rounds carry them as well.
   assert.equal(cells.ponytail.state, 'partial');
-  assert.ok(!cells.ponytail.without.includes('harness-task.implement') && !cells.ponytail.without.some((id) => id.startsWith('harness-task.fix-')), cells.ponytail.without.join(', '));
-  assert.ok(!cells.ponytail.without.some((id) => id.startsWith('harness-task.review-')), cells.ponytail.without.join(', '));
+  assert.ok(!cells.ponytail.without.includes('hornbook-task.implement') && !cells.ponytail.without.some((id) => id.startsWith('hornbook-task.fix-')), cells.ponytail.without.join(', '));
+  assert.ok(!cells.ponytail.without.some((id) => id.startsWith('hornbook-task.review-')), cells.ponytail.without.join(', '));
   assert.equal(cells['shell-guard'].state, 'absent');
 });
 
@@ -349,13 +349,13 @@ let n = 0;
 const pick = (provider) => ({ provider, model: 'm', effort: 'high' });
 const doctorRelease = () => ({
   id: 'fixture-1.0.0', components: { policy: { kind: 'policy', enabled: true, version: '1' } }, plugins: GUARDS, skills: {}, tools: {}, agents: ['claude', 'codex'],
-  archon: { provider: 'claude', providers: ['claude', 'codex'], models: { 'harness-task': { implement: pick('codex') } } },
+  archon: { provider: 'claude', providers: ['claude', 'codex'], models: { 'hornbook-task': { implement: pick('codex') } } },
 });
 function scratch(rel = doctorRelease()) {
   const dir = path.join(DIR, `project-${++n}`);
   writeJson(path.join(dir, '.harness/active.json'), { release: rel.id });
   writeJson(path.join(dir, `.harness/releases/${rel.id}/release.json`), rel);
-  writeFile(path.join(dir, '.archon/workflows/harness/harness-task/harness-task.yaml'), file([loop('implement', ['provider: codex'], 'follow .shared/policy.md'), node('review-r1', ['provider: claude', POLICY, GUARD])]));
+  writeFile(path.join(dir, '.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml'), file([loop('implement', ['provider: codex'], 'follow .shared/policy.md'), node('review-r1', ['provider: claude', POLICY, GUARD])]));
   return dir;
 }
 const probe = (over = {}) => ({
@@ -435,14 +435,14 @@ test('a project with no Codex provider keeps its policy row and gets no codex: t
 // DH-936: releaseProviders keeps a listed provider unless it is the default one and no mapped step uses it. The release is
 // written directly: a build lists its default and mapped providers, so these shapes come from a release without that list.
 test('a listed Codex that is not the default provider counts although every mapped step uses Claude: the codex: part and the Codex steps appear', () => {
-  const dir = scratch({ ...doctorRelease(), archon: { provider: 'claude', providers: ['claude', 'codex'], models: { 'harness-task': { implement: pick('claude') } } } });
+  const dir = scratch({ ...doctorRelease(), archon: { provider: 'claude', providers: ['claude', 'codex'], models: { 'hornbook-task': { implement: pick('claude') } } } });
   const r = report(dir, { onPath: (b) => b !== 'codex' });
   assert.equal(policyRow(r), 'claude: session hook, codex: config block');
   assert.deepEqual(r.nextSteps.map((i) => i.id).filter((id) => id.startsWith('codex-')), ['codex-cli']);
 });
 
 test('a Codex that is only the default provider does not count while every mapped step uses Claude: no codex: part and no Codex step', () => {
-  const dir = scratch({ ...doctorRelease(), archon: { provider: 'codex', providers: ['codex', 'claude'], models: { 'harness-task': { implement: pick('claude') } } } });
+  const dir = scratch({ ...doctorRelease(), archon: { provider: 'codex', providers: ['codex', 'claude'], models: { 'hornbook-task': { implement: pick('claude') } } } });
   const r = report(dir, { onPath: (b) => b !== 'codex', codexTrusted: () => false });
   assert.equal(policyRow(r), 'claude: session hook');
   assert.deepEqual(r.nextSteps.map((i) => i.id).filter((id) => id.startsWith('codex-')), []);

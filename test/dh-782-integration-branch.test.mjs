@@ -17,7 +17,7 @@ const FIXES = (b, fix) => [`origin has no ${b}.`, `git push origin ${b}`, fix];
 const hasFixes = (text, b, fix = 'hb task set integration <branch>') => FIXES(b, fix).forEach((part) => assert.ok(text.includes(part), `${part} missing from: ${text}`));
 const TASK_FIX = (id) => `hb task scope-change ${id} --reason <reason> --regrill`;
 const hasTaskRecovery = (text, id) => {
-  for (const part of [TASK_FIX(id), 'PO or recorded delegate', 'edit the integration field', `hb task save ${id}`, `hb run harness-groom --task ${id}`, '--claimed', 'Scope-change clears the counted claim', 'exact new version', `hb task ready ${id}`, `hb task claim ${id} --as <original-claimant>`, 'own commits', 'original baseline', 'fully contained', 'new baseline', 'Do not release']) assert.ok(text.includes(part), `${part} missing from: ${text}`);
+  for (const part of [TASK_FIX(id), 'PO or recorded delegate', 'edit the integration field', `hb task save ${id}`, `hb run hornbook-groom --task ${id}`, '--claimed', 'Scope-change clears the counted claim', 'exact new version', `hb task ready ${id}`, `hb task claim ${id} --as <original-claimant>`, 'own commits', 'original baseline', 'fully contained', 'new baseline', 'Do not release']) assert.ok(text.includes(part), `${part} missing from: ${text}`);
 };
 
 const hasSourceFix = (text, branch, id) => {
@@ -80,8 +80,8 @@ test('a missing integration is refused by new, new --batch and the groom preflig
   task(project, ['save', 'DH-1'], { as: 'human:robert' });
   writeJson(path.join(project, '.harness/releases/rel/release.json'), { id: 'rel', agents: [], skills: {}, components: {}, tools: {} });
   writeJson(path.join(project, '.harness/active.json'), { release: 'rel' });
-  writeFile(path.join(project, '.archon/workflows/harness/harness-groom/harness-groom.yaml'), 'name: harness-groom\nnodes:\n  - id: gather\n    command: echo hi\n');
-  const report = preflightReport(project, 'harness-groom', { task: 'DH-1', actor: 'claude:coord', env: { ...process.env, HB_HOME: path.join(root, 'home') } });
+  writeFile(path.join(project, '.archon/workflows/hornbook/hornbook-groom/hornbook-groom.yaml'), 'name: hornbook-groom\nnodes:\n  - id: gather\n    command: echo hi\n');
+  const report = preflightReport(project, 'hornbook-groom', { task: 'DH-1', actor: 'claude:coord', env: { ...process.env, HB_HOME: path.join(root, 'home') } });
   const unmet = report.lines.filter((l) => l.startsWith('unmet:'));
   assert.equal(report.ok, false);
   assert.equal(unmet.length, 1);
@@ -153,9 +153,9 @@ for (const ownCommit of [false, true]) test(`an already-claimed wrong target fol
   git(project, 'push', '-q', 'origin', 'main');
   const correctedHead = git(remote, 'rev-parse', 'main');
   git(project, 'push', '-q', 'origin', '--delete', 'release'); // only this fixture's local bare remote
-  const build = () => preflightRun(project, 'harness-task', '', { task: id, actor: claimant, noWorktree: true });
+  const build = () => preflightRun(project, 'hornbook-task', '', { task: id, actor: claimant, noWorktree: true });
   assert.throws(build, (e) => { hasTaskRecovery(e.message, id); return true; });
-  const groom = (actor, claimed) => preflightRun(project, 'harness-groom', '', { task: id, actor, claimed });
+  const groom = (actor, claimed) => preflightRun(project, 'hornbook-groom', '', { task: id, actor, claimed });
   assert.throws(() => groom(coordinator, false), /is claimed by codex:w1/);
   assert.throws(() => groom(claimant, true), /--claimed is for/);
   assert.throws(() => groom(coordinator, true), (e) => { hasTaskRecovery(e.message, id); return true; });

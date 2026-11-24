@@ -111,7 +111,7 @@ const check = (change, evidence = 'x', names = []) => checkPublic({ change, evid
 
 test('the privacy check passes plain text and bare file names', () => {
   assert.deepEqual(check('Say which file the gate reads', 'harness.json'), { public: true, blocked: [] });
-  assert.deepEqual(check('Read the rule', '.archon/workflows/harness/.shared/policy.md and .claude/skills/hb-guide/SKILL.md, .harness/bin/task.mjs'), { public: true, blocked: [] });
+  assert.deepEqual(check('Read the rule', '.archon/workflows/hornbook/.shared/policy.md and .claude/skills/hb-guide/SKILL.md, .harness/bin/task.mjs'), { public: true, blocked: [] });
 });
 
 test('the privacy check names each rule that fails', () => {

@@ -24,19 +24,19 @@ test('documentation duty remains project-neutral in the release', async () => {
     components: {
       skills: skillsComponent(path.join(project, 'skills')),
       core: component('core', 'plugin'), policy: component('policy', 'policy'),
-      workflows: { ...component('workflows', 'workflows'), include: ['.shared', 'harness-task', 'harness-groom'] },
+      workflows: { ...component('workflows', 'workflows'), include: ['.shared', 'hornbook-task', 'hornbook-groom'] },
     },
   });
   const release = await buildRelease(project);
   const source = read(path.join(root, 'components/policy/policy.md'));
   assert.deepEqual(source.split('\n').filter((line) => line.startsWith('- Documentation:')), [bullet]);
-  for (const file of ['policy.md', 'claude/hb-core/policy.md', 'archon/harness/.shared/policy.md']) {
+  for (const file of ['policy.md', 'claude/hb-core/policy.md', 'archon/hornbook/.shared/policy.md']) {
     const text = read(path.join(release.dir, file));
     assert.ok(text.includes(bullet), file);
     assert.ok(!text.includes(old), file);
   }
-  for (const name of ['harness-task', 'harness-groom']) {
-    const yaml = read(path.join(release.dir, `archon/harness/${name}/${name}.yaml`));
+  for (const name of ['hornbook-task', 'hornbook-groom']) {
+    const yaml = read(path.join(release.dir, `archon/hornbook/${name}/${name}.yaml`));
     const prompts = [...yaml.matchAll(/^\s*systemPrompt: (".*")$/gm)].map((m) => JSON.parse(m[1]));
     assert.ok(prompts.length, name);
     for (const prompt of prompts) { assert.ok(prompt.includes(bullet)); assert.ok(!prompt.includes(old)); }

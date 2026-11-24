@@ -166,7 +166,7 @@ function block(text, id, indent = '  ') {
 
 function workflowProblems(source, gateSource = fs.readFileSync(path.join(root, 'components/workflows/.shared/gate.mjs'), 'utf8')) {
   const src = source.replace(/\r\n/g, '\n');
-  const text = expandRounds(src, 'harness-task.yaml');
+  const text = expandRounds(src, 'hornbook-task.yaml');
   const problems = [];
   const need = (id, b, s) => { if (!b?.includes(s)) problems.push(`${id}: missing ${s}`); };
   for (const n of [1, 2, 3]) {
@@ -198,8 +198,8 @@ function workflowProblems(source, gateSource = fs.readFileSync(path.join(root, '
   return problems;
 }
 
-test('harness-task: the stop check always runs, verify and final-gate reuse, review and fix rely on the recorded results', () => {
-  const src = fs.readFileSync(path.join(root, 'components/workflows/harness-task/harness-task.yaml'), 'utf8').replace(/\r\n/g, '\n');
+test('hornbook-task: the stop check always runs, verify and final-gate reuse, review and fix rely on the recorded results', () => {
+  const src = fs.readFileSync(path.join(root, 'components/workflows/hornbook-task/hornbook-task.yaml'), 'utf8').replace(/\r\n/g, '\n');
   assert.deepEqual(workflowProblems(src), []);
   const editLine = (prefix, from, to) => src.split('\n').map((l) => (l.trimStart().startsWith(prefix) ? l.replace(from, to) : l)).join('\n');
   const noReviewLiteral = editLine('`verify` ran or confirmed', '$ARTIFACTS_DIR/checks.json', 'the results');

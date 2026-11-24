@@ -1,4 +1,4 @@
-name: harness-recheck
+name: hornbook-recheck
 description: Recheck one task version or one code commit with a fresh, read-only reviewer. The reviewer reads the whole task or change, marks each selected finding it still finds unresolved, and proposes any new blocker or should finding. It records nothing; the coordinator inspects the proposal with hb run --check and confirms its sha256 with --digest, and hb records one recheck receipt. Message is "<task id> <task|code> <version|commit>", for example "DH-3 code <commit>"; hb run sets it.
 provider: {{provider}}
 model: {{model}}
@@ -7,14 +7,14 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
-      node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-recheck "$ARGUMENTS"
+      node .archon/workflows/hornbook/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
+      node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-recheck "$ARGUMENTS"
 
   - id: load
     depends_on: [provenance]
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs load-recheck "$ARTIFACTS_DIR" "$ARGUMENTS"
+      node .archon/workflows/hornbook/.shared/gate.mjs load-recheck "$ARTIFACTS_DIR" "$ARGUMENTS"
 
   # One fresh reviewer, no earlier conversation and no Jev path. It proposes; the coordinator decides.
   - id: review
@@ -71,7 +71,7 @@ nodes:
     bash: |
       set -euo pipefail
       p=$review.output
-      printf '%s' "$p" | node .archon/workflows/harness/.shared/gate.mjs save-recheck "$ARTIFACTS_DIR"
+      printf '%s' "$p" | node .archon/workflows/hornbook/.shared/gate.mjs save-recheck "$ARTIFACTS_DIR"
 
   # No confirmation node: Archon cannot record who confirmed. hb run --check shows the proposal and its sha256;
   # hb run --check <run> --digest <sha256> records the coordinator's recheck.
@@ -80,7 +80,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
-      node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
-      node .archon/workflows/harness/.shared/gate.mjs check-recheck "$ARTIFACTS_DIR"
+      node .archon/workflows/hornbook/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
+      node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
+      node .archon/workflows/hornbook/.shared/gate.mjs check-recheck "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

@@ -179,7 +179,7 @@ test('AC2: the shipped profile and a git-base profile reach their local componen
   for (const id of ['core', 'read-guard', 'shell-guard', 'policy', 'backlog', 'delivery', 'workflows', 'authoring']) {
     assert.equal(lock.components[id].source.type, 'local', id);
   }
-  assert.ok(fs.existsSync(path.join(built.dir, 'archon/harness/harness-task', 'harness-task.yaml')));
+  assert.ok(fs.existsSync(path.join(built.dir, 'archon/hornbook/hornbook-task', 'hornbook-task.yaml')));
 
   // The documented git-base form: extends: git:<repo>@<version>//profiles/default, whose local components sit in
   // ../../components/<name> of the fetched snapshot.

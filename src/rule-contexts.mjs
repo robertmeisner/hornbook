@@ -97,7 +97,7 @@ const codexFixed = (rule) => (rule.endsWith('-guard') ? cell('absent', GUARD_COD
 function stepCell(rule, provider, f, nodes) {
   const label = provider === 'claude' ? 'Claude' : 'Codex';
   const fixed = provider === 'codex' ? codexFixed(rule) : null;
-  if (!nodes) return fixed ?? cell('unmeasured', 'no installed workflow file was read under .archon/workflows/harness');
+  if (!nodes) return fixed ?? cell('unmeasured', 'no installed workflow file was read under .archon/workflows/hornbook');
   const mine = nodes.filter((n) => n.provider === provider);
   if (!mine.length) return cell('absent', `no ${label} AI node in the installed workflow files`);
   if (fixed) return fixed;

@@ -132,8 +132,8 @@ test('release.json lists hb-archon beside hb-delivery and hb-testing, and the wo
     assert.deepEqual(skills[s], { surfaces: ['codex'], component: 'delivery', reuse: false }, s);
   }
   assert.deepEqual(skills['hb-archon'], ARCHON_ENTRY);
-  const task = fs.readFileSync(path.join(on.dir, 'archon/harness/harness-task/harness-task.yaml'), 'utf8');
-  assert.ok(!task.includes('{{'), 'harness-task is rendered');
+  const task = fs.readFileSync(path.join(on.dir, 'archon/hornbook/hornbook-task/hornbook-task.yaml'), 'utf8');
+  assert.ok(!task.includes('{{'), 'hornbook-task is rendered');
 });
 
 test('project workflow guidance keeps shipped components and names the duplicate-path error', () => {
@@ -149,8 +149,8 @@ test('default guidance replaces DS in the release and rendered workflows', () =>
   assert.equal(release.components.ds, undefined);
   assert.ok(release.skills['hb-engineering']);
   assert.ok(Object.keys(release.skills).every((name) => !name.startsWith('ds-')));
-  for (const name of ['harness-groom', 'harness-task']) {
-    const text = fs.readFileSync(path.join(on.dir, `archon/harness/${name}/${name}.yaml`), 'utf8');
+  for (const name of ['hornbook-groom', 'hornbook-task']) {
+    const text = fs.readFileSync(path.join(on.dir, `archon/hornbook/${name}/${name}.yaml`), 'utf8');
     assert.match(text, /Work toward the approved outcome with the smallest complete change/);
     assert.doesNotMatch(text, /ds-(?:blueprint|principles|blast-radius)|\{\{skill/);
   }
@@ -160,7 +160,7 @@ test('current groom authoring example matches the admitted workflow', () => {
   const examples = fs.readFileSync(path.join(source, 'examples.md'), 'utf8');
   const section = examples.split('## hb_rounds with hb_resume\n')[1].split('\n## ')[0];
   const excerpt = section.match(/```yaml\n([\s\S]*?)\n```/)[1];
-  const groom = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
+  const groom = fs.readFileSync(path.join(repoRoot, 'components/workflows/hornbook-groom/hornbook-groom.yaml'), 'utf8');
   assert.match(section, /current/i);
   assert.ok(groom.includes(excerpt), 'groom excerpt matches source');
   assert.match(fs.readFileSync(path.join(source, 'SKILL.md'), 'utf8'), /#hb-claude skills: \[hb-guide\]/);

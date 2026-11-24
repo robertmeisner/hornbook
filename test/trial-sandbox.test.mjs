@@ -155,7 +155,7 @@ test('external candidate uses the matching source manifest and lock', async () =
     assert.ok(sandbox.parent.content && sandbox.parent.builder?.version);
     assert.ok(sandbox.derived.content && sandbox.derived.builder?.version);
     assert.equal((await fs.stat(sandbox.project)).isDirectory(), true);
-    assert.match(await fs.readFile(path.join(sandbox.project, '.archon/workflows/harness/planted-gate/planted-gate.yaml'), 'utf8'), /^provider: codex$/m);
+    assert.match(await fs.readFile(path.join(sandbox.project, '.archon/workflows/hornbook/planted-gate/planted-gate.yaml'), 'utf8'), /^provider: codex$/m);
     assert.equal(taskJson(sandbox.project, sandbox.env, 'status', 'SHOP-1').stage, 'READY');
     for (const key of ['HOME', 'HB_HOME', 'ARCHON_HOME']) assert.ok(sandbox.env[key].startsWith(sandbox.root + path.sep));
   } finally { await cleanupSandbox(sandbox); }
@@ -450,7 +450,7 @@ test('setup creates and seeds a disposable trial project', async () => {
   const sandbox = await setupSandbox({ candidate, source: path.resolve('.'), fixture: path.resolve('fixtures/shop-api'), scenario: 'deliver', arm: 'codex', tempRoot: inputs });
   try {
     assert.notEqual(sandbox.parent.id, sandbox.derived.id);
-    const flow = await fs.readFile(path.join(sandbox.project, '.archon/workflows/harness/sample/sample.yaml'), 'utf8');
+    const flow = await fs.readFile(path.join(sandbox.project, '.archon/workflows/hornbook/sample/sample.yaml'), 'utf8');
     assert.match(flow, /^    provider: codex$/m);
     assert.match(flow, /^    model: "terra"$/m);
     assert.match(flow, /^    effort: high$/m);
@@ -464,8 +464,8 @@ test('setup creates and seeds a disposable trial project', async () => {
     await fs.access(inherited);
     const policy = loadManifest(sandbox.project).components.policy.source;
     assert.ok(path.resolve(policy.baseDir, policy.path).startsWith(sandbox.root + path.sep));
-    assert.match(await fs.readFile(path.join(sandbox.project, '.archon/workflows/harness/planted-gate/planted-gate.yaml'), 'utf8'), /test "\$ARGUMENTS" != valid/);
-    assert.match(await fs.readFile(path.join(sandbox.project, '.archon/workflows/harness/planted-gate/planted-gate.yaml'), 'utf8'), /^provider: codex$/m);
+    assert.match(await fs.readFile(path.join(sandbox.project, '.archon/workflows/hornbook/planted-gate/planted-gate.yaml'), 'utf8'), /test "\$ARGUMENTS" != valid/);
+    assert.match(await fs.readFile(path.join(sandbox.project, '.archon/workflows/hornbook/planted-gate/planted-gate.yaml'), 'utf8'), /^provider: codex$/m);
     const git = (...args) => execFileSync('git', args, { cwd: sandbox.project, env: sandbox.env, encoding: 'utf8', windowsHide: true }).trim();
     assert.equal(git('log', '--reverse', '--format=%s', 'main').split('\n')[0], 'Initial trial fixture');
     assert.equal(git('rev-parse', 'main'), git('rev-parse', 'refs/remotes/origin/main'));
@@ -487,7 +487,7 @@ test('setup creates and seeds a disposable trial project', async () => {
     for (const key of ['HOME', 'HB_HOME', 'ARCHON_HOME']) assert.ok(sandbox.env[key].startsWith(sandbox.root + path.sep));
     const other = await setupSandbox({ candidate, source: path.resolve('.'), fixture: path.resolve('fixtures/shop-api'), scenario: 'workflow', arm: 'claude', tempRoot: inputs });
     try {
-      assert.match(await fs.readFile(path.join(other.project, '.archon/workflows/harness/planted-gate/planted-gate.yaml'), 'utf8'), /^provider: claude$/m);
+      assert.match(await fs.readFile(path.join(other.project, '.archon/workflows/hornbook/planted-gate/planted-gate.yaml'), 'utf8'), /^provider: claude$/m);
       assert.notEqual(other.root, sandbox.root);
       assert.notEqual(other.origin, sandbox.origin);
       for (const key of ['HOME', 'HB_HOME', 'ARCHON_HOME']) assert.notEqual(other.env[key], sandbox.env[key]);

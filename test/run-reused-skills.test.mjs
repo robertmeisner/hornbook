@@ -26,7 +26,7 @@ function makeRelease() {
   const dir = path.join(TEST_TMP, 'src', R);
   const files = {
     'claude/hb-x/SKILL.md': 'hb-x\n',
-    'archon/harness/flow.yaml': 'flow\n',
+    'archon/hornbook/flow.yaml': 'flow\n',
     'bin/task.mjs': 'task\n',
     'rules/r/rule.md': 'rule\n',
     'skills/my-skill/SKILL.md': SKILL['my-skill'],

@@ -12,7 +12,8 @@ import { hbId, releaseOrder } from './changes.mjs';
 import { unknownWhy } from './identity.mjs';
 import { GUIDE_DIR, guideBody } from './guide.mjs';
 import { git, sha256, storeDir, writeJsonAtomic } from './util.mjs';
-import { showState, stateRel } from './names.mjs';
+import { showState, stateRel, manifestName, OLD_WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
+import { releasePath } from './project.mjs';
 
 // HB_PROC_ROOT and HB_PROC_START point the process walk at a fake tree; they count only under the test runner.
 const testRun = (env) => !!env.NODE_TEST_CONTEXT;
@@ -201,6 +202,9 @@ export function releaseGate({ project, active, cmd, args = [], opts = {}, me, en
       state = 'behind';
       lines = [head, `hb: its skills, workflows and task script are older than this hb, so new runs, hb lane commands other than land, hb deliver, hb pump and the other task commands that write refuse until the project is updated, while the reads of hb task and its decisions (${BEHIND_DECISIONS.join(', ')}) still run; nothing was written. The update: hb upgrade --bump patch${linked ? `, in the project's main checkout${branch ? ` on ${branch}` : ''}, not in this worktree` : ''} (it says itself when a run in progress holds it)`,
         `hb: who: hb checks no role for it; by the shipped rules the project's coordinator${holder ? ` (${holder})` : ''} runs it. If that is not you, tell them: "hb ${me.version} refuses in this project because its release ${rel} is older; please run hb upgrade --bump patch". Then hb start --as ${you}`];
+    }
+    if (state === 'behind' && workflowLayout(releasePath(project, rel)) === OLD_WORKFLOW_LAYOUT) {
+      lines.push(...workflowMigration(manifestName(project)));
     }
   }
   lines[2] += `. Before updating, ${localGuideAdvice(project, rel)}.`;

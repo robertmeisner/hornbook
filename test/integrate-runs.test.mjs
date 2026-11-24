@@ -1,4 +1,4 @@
-// How a harness-integrate run is bound and judged: failed gates, a message Archon did not record as pinned, a run
+// How a hornbook-integrate run is bound and judged: failed gates, a message Archon did not record as pinned, a run
 // found only in Archon's listing, and a launch that started no run (fixture evidence only).
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -43,7 +43,7 @@ test('a run Archon names only in its listing is bound by its exact message; an e
   assert.notEqual(git(q.project, 'branch', '--list', 'hb/integrate-base/*'), '');
   assert.equal(await refusal(integrate(q)), 'run-unfinished');
   assert.equal(verifies(q).length, 0);
-  const run = { id: 'delayed-run', workflow_name: 'harness-integrate', user_message: pending.message };
+  const run = { id: 'delayed-run', workflow_name: 'hornbook-integrate', user_message: pending.message };
   recoverLaunch(q.project, launch, COORD, () => ({ runs: [run] }));
   assert.deepEqual(journalFiles(q), ['delayed-run.json']);
   assert.equal(journal(q, 'delayed-run').run, 'delayed-run');
@@ -52,7 +52,7 @@ test('a run Archon names only in its listing is bound by its exact message; an e
 test('hb exits non-zero with the refusal code and the journal path', () => {
   const p = fixture();
   useArchon(p, 'noop');
-  const r = hb(p, ['run', 'harness-integrate', '--task', 'DH-1', '--as', 'claude:coord']);
+  const r = hb(p, ['run', 'hornbook-integrate', '--task', 'DH-1', '--as', 'claude:coord']);
   assert.equal(r.status, 0, r.stderr);
   const run = JSON.parse(r.stdout).run;
   assert.deepEqual(journalFiles(p), [`${run}.json`]);
@@ -60,16 +60,16 @@ test('hb exits non-zero with the refusal code and the journal path', () => {
   const checked = hb(p, ['run', '--check', run, '--as', 'claude:coord']);
   assert.equal(checked.status, 1);
   assert.match(checked.stderr, /hb: integrate refused \[already-integrated\]: .*; journal .*\.harness[\\/]integration[\\/].*\.json/);
-  const other = hb(p, ['run', 'harness-integrate', '--task', 'DH-1', '--as', 'codex:w1']);
+  const other = hb(p, ['run', 'hornbook-integrate', '--task', 'DH-1', '--as', 'codex:w1']);
   assert.equal(other.status, 1);
   assert.match(other.stderr, /integrate refused \[not-authorized\]: codex:w1 is not the coordinator/);
-  assert.match(hb(p, ['run', 'harness-selftest', '--reconcile', '--as', 'claude:coord']).stderr, /--reconcile goes with --check/);
+  assert.match(hb(p, ['run', 'hornbook-selftest', '--reconcile', '--as', 'claude:coord']).stderr, /--reconcile goes with --check/);
 });
 
 test('a default integration launch with a mismatched message stays pending and gives recovery', () => {
   const p = fixture();
   const st = useArchon(p, 'message');
-  const r = hb(p, ['run', 'harness-integrate', '--task', 'DH-1', '--as', COORD]);
+  const r = hb(p, ['run', 'hornbook-integrate', '--task', 'DH-1', '--as', COORD]);
   assert.equal(r.status, 1);
   assert.match(r.stderr, /does not carry the pinned launch message/);
   const files = journalFiles(p);
@@ -80,7 +80,7 @@ test('a default integration launch with a mismatched message stays pending and g
   assert.equal(runs(st).length, 1);
 });
 
-test('--digest on a harness-integrate run is refused by name before anything finishes; the journal and the checks are untouched', async () => {
+test('--digest on a hornbook-integrate run is refused by name before anything finishes; the journal and the checks are untouched', async () => {
   const p = fixture();
   const st = useArchon(p);
   process.env.FAKE_CHECK_FAIL = '1';

@@ -6,14 +6,14 @@ Except for the current groom excerpt identified below, these are historical verb
 
 `verify` checks the ledger, release, drift and core digest; `provenance` writes `provenance.json`.
 
-`components/workflows/harness-task/harness-task.yaml` lines 7-11:
+`components/workflows/hornbook-task/hornbook-task.yaml` lines 7-11:
 
 ```yaml
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
-      node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-task "$ARGUMENTS"
+      node .archon/workflows/hornbook/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
+      node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-task "$ARGUMENTS"
 ```
 
 ## The only native loop
@@ -22,7 +22,7 @@ Archon requires `max_iterations`; the stop check is `until_bash`.
 
 The commit checks pass `$ARTIFACTS_DIR`, so they count the commits since the run started, from the start commit in the run's `provenance.json`, which must be Archon's checkout baseline for the run. The run never pushes the task branch: for a claimed task, `hb run` tries to publish it when the run ends completed, failed or cancelled, and a refused publish is retried with `hb run --check <run-id>` once its cause is fixed. A run started without `--task` is never published; explicit `--branch` and `--no-worktree` runs are refused.
 
-`components/workflows/harness-task/harness-task.yaml` the implement node:
+`components/workflows/hornbook-task/hornbook-task.yaml` the implement node:
 
 ```yaml
   - id: implement
@@ -30,7 +30,7 @@ The commit checks pass `$ARTIFACTS_DIR`, so they count the commits since the run
     loop:
       fresh_context: false
       max_iterations: {{implementMaxTries}}
-      until_bash: ( node .archon/workflows/harness/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" ) 2>"$ARTIFACTS_DIR/implement-gate.txt" || { cat "$ARTIFACTS_DIR/implement-gate.txt" >&2; false; }
+      until_bash: ( node .archon/workflows/hornbook/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" ) 2>"$ARTIFACTS_DIR/implement-gate.txt" || { cat "$ARTIFACTS_DIR/implement-gate.txt" >&2; false; }
       prompt: |
 ```
 
@@ -38,7 +38,7 @@ The commit checks pass `$ARTIFACTS_DIR`, so they count the commits since the run
 
 The output is assigned to a variable before it is quoted.
 
-`components/workflows/harness-task/harness-task.yaml`:
+`components/workflows/hornbook-task/hornbook-task.yaml`:
 
 ```yaml
         - id: save-review
@@ -46,15 +46,15 @@ The output is assigned to a variable before it is quoted.
           bash: |
             set -euo pipefail
             out=$review.output
-            printf '%s' "$out" | node .archon/workflows/harness/.shared/gate.mjs save-review "$ARTIFACTS_DIR" {{round}} >&2
-            node .archon/workflows/harness/.shared/gate.mjs fix-route "$ARTIFACTS_DIR" {{round}}
+            printf '%s' "$out" | node .archon/workflows/hornbook/.shared/gate.mjs save-review "$ARTIFACTS_DIR" {{round}} >&2
+            node .archon/workflows/hornbook/.shared/gate.mjs fix-route "$ARTIFACTS_DIR" {{round}}
 ```
 
 ## hb_rounds with hb_resume
 
 Round 1 of `draft` starts fresh; round N resumes `draft-r(N-1)`.
 
-Current excerpt from `components/workflows/harness-groom/harness-groom.yaml`:
+Current excerpt from `components/workflows/hornbook-groom/hornbook-groom.yaml`:
 
 ```yaml
   # Draft, grill and synthesize until no material finding remains; hb build unrolls the rounds and the limit fails the run.
@@ -62,7 +62,7 @@ Current excerpt from `components/workflows/harness-groom/harness-groom.yaml`:
     depends_on: [context-pack]
     hb_rounds:
       max: 3
-      until_bash: node .archon/workflows/harness/.shared/gate.mjs settled "$ARTIFACTS_DIR"
+      until_bash: node .archon/workflows/hornbook/.shared/gate.mjs settled "$ARTIFACTS_DIR"
       nodes:
         - id: draft
           hb_resume: previous
@@ -76,7 +76,7 @@ Current excerpt from `components/workflows/harness-groom/harness-groom.yaml`:
 
 `{{round}}` becomes the round number; `fix` uses the exempt `when:` form.
 
-`components/workflows/harness-task/harness-task.yaml` lines 128-137:
+`components/workflows/hornbook-task/hornbook-task.yaml` lines 128-137:
 
 ```yaml
         - id: save-review
@@ -84,7 +84,7 @@ Current excerpt from `components/workflows/harness-groom/harness-groom.yaml`:
           bash: |
             set -euo pipefail
             out=$review.output
-            printf '%s' "$out" | node .archon/workflows/harness/.shared/gate.mjs save-review "$ARTIFACTS_DIR" {{round}}
+            printf '%s' "$out" | node .archon/workflows/hornbook/.shared/gate.mjs save-review "$ARTIFACTS_DIR" {{round}}
 
         - id: fix
           depends_on: [save-review]
@@ -95,7 +95,7 @@ Current excerpt from `components/workflows/harness-groom/harness-groom.yaml`:
 
 It depends only on the cycle node and uses `trigger_rule: all_done`.
 
-`components/workflows/harness-task/harness-task.yaml` lines 150-160:
+`components/workflows/hornbook-task/hornbook-task.yaml` lines 150-160:
 
 ```yaml
   - id: final-gate # hb:gate
@@ -103,17 +103,17 @@ It depends only on the cycle node and uses `trigger_rule: all_done`.
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
-      node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR"
-      node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse
-      node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
-      node .archon/workflows/harness/.shared/gate.mjs approved "$ARTIFACTS_DIR"
+      node .archon/workflows/hornbook/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
+      node .archon/workflows/hornbook/.shared/gate.mjs commits "$ARTIFACTS_DIR"
+      node .archon/workflows/hornbook/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse
+      node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
+      node .archon/workflows/hornbook/.shared/gate.mjs approved "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"
 ```
 
 ## Why there is no approval node
 
-`components/workflows/harness-groom/harness-groom.yaml` lines 138-139:
+`components/workflows/hornbook-groom/hornbook-groom.yaml` lines 138-139:
 
 ```yaml
   # No approval node: Archon cannot record who approved, and the coordinator adjudicates first.
@@ -193,7 +193,7 @@ function verify(release, digest) {
   if (ledger.release !== release) die(`worktree holds ${ledger.release}, workflow expects ${release}; activation not pushed`);
   const drift = Object.entries({ ...ledger.files, ...ledger.preexisting }).filter(([f, h]) => !fs.existsSync(f) || hashFile(f) !== h).map(([f]) => f);
   const rulesDir = stateRel('.', 'rules');
-  const roots = ['.archon/workflows/harness', stateRel('.', 'bin'), ...(fs.existsSync(rulesDir) ? fs.readdirSync(rulesDir).map((d) => `${rulesDir}/${d}`) : []), ...(fs.existsSync('.claude/skills') ? fs.readdirSync('.claude/skills', { withFileTypes: true }).filter((e) => e.isDirectory() && e.name.startsWith('hb-')).map((e) => `.claude/skills/${e.name}`) : [])];
+  const roots = ['.archon/workflows/hornbook', stateRel('.', 'bin'), ...(fs.existsSync(rulesDir) ? fs.readdirSync(rulesDir).map((d) => `${rulesDir}/${d}`) : []), ...(fs.existsSync('.claude/skills') ? fs.readdirSync('.claude/skills', { withFileTypes: true }).filter((e) => e.isDirectory() && e.name.startsWith('hb-')).map((e) => `.claude/skills/${e.name}`) : [])];
   roots.push(...new Set(Object.keys({ ...ledger.files, ...ledger.preexisting }).map((f) => f.match(/^(\.(?:agents|claude)\/skills\/[^/]+)\//)?.[1]).filter(Boolean)));
   for (const root of roots) for (const f of walk(root)) { const rel = `${root}/${f}`; if (!ledger.files[rel] && !ledger.preexisting?.[rel]) drift.push(rel); }
   if (drift.length) die(`harness surfaces drifted: ${drift.join(', ')}`);
@@ -215,9 +215,9 @@ function provenance(outDir, runId, workflow, task) {
   // …
   const record = {
     ...(snapshot && { criteriaSnapshot: snapshot }),
-    run: runId, workflow, task: originalTask, claimBaseline: workflow === 'harness-task' ? (task.match(/^Claim baseline: ([0-9a-f]{40})$/gm)?.length === 1 ? task.match(/^Claim baseline: ([0-9a-f]{40})$/m)[1] : null) : null, baseline: git('rev-parse', 'HEAD'), branch: git('branch', '--show-current'),
+    run: runId, workflow, task: originalTask, claimBaseline: workflow === 'hornbook-task' ? (task.match(/^Claim baseline: ([0-9a-f]{40})$/gm)?.length === 1 ? task.match(/^Claim baseline: ([0-9a-f]{40})$/m)[1] : null) : null, baseline: git('rev-parse', 'HEAD'), branch: git('branch', '--show-current'),
     release: identity.release, lockFingerprint: identity.lockFingerprint, builder: active.builder,
-    workflowDigest: hashFile(path.join('.archon/workflows/harness', workflow, `${workflow}.yaml`)),
+    workflowDigest: hashFile(path.join('.archon/workflows/hornbook', workflow, `${workflow}.yaml`)),
     provider: identity.provider, requestedModel: identity.model, effort: identity.effort,
     node: process.version, startedAt: new Date().toISOString(),
   };
@@ -234,9 +234,9 @@ function provenance(outDir, runId, workflow, task) {
     } else if (c.kind === 'workflows') {
       // A second workflows component may add workflows but not silently replace one.
       for (const f of content.files) {
-        if (exists(path.join(tmp, 'archon/harness', f))) throw new Error(`${cid}: ${f} is already provided by another workflows component; choose another path for the new component`);
+        if (exists(path.join(tmp, 'archon/hornbook', f))) throw new Error(`${cid}: ${f} is already provided by another workflows component; choose another path for the new component`);
       }
-      copyComponent(content, path.join(tmp, 'archon/harness'));
+      copyComponent(content, path.join(tmp, 'archon/hornbook'));
       workflows = { ...c, shared: { ...workflows?.shared, ...c.shared } };
     } else if (c.kind === 'backlog') {
 ```

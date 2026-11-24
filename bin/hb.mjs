@@ -41,7 +41,7 @@ import { createContext, printRecord, probeAfterUpgrade, probeExit, registry, run
 import { readQueue } from '../src/suggestions.mjs';
 import { trustReport } from '../src/trust.mjs';
 import { report as buildReport, render as renderReport, flowOf, flowText } from '../src/report.mjs';
-import { assertStoreSeparate, MANIFEST_NAMES, manifestName, oldNamesNotice, STATE_DIRS, stateName, statePath, stateRel } from '../src/names.mjs';
+import { assertStoreSeparate, MANIFEST_NAMES, manifestName, oldNamesNotice, STATE_DIRS, stateName, statePath, stateRel, currentWorkflow, workflowFile } from '../src/names.mjs';
 import { exists, run, userHome } from '../src/util.mjs';
 import { formatRelease, release as releaseProject } from '../src/release.mjs';
 import { formatUpgrade, updateReport, upgrade } from '../src/upgrade.mjs';
@@ -123,16 +123,16 @@ const USAGE = `hb <command> [--project dir] [--help]
   run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach]
     starts in the background and prints its run id (--detach is optional)
   run <workflow> --message-file <path> [same options]  message from a UTF-8 file, not words
-  run harness-groom --task ID --as host:name --claimed
+  run hornbook-groom --task ID --as host:name --claimed
     groom a claimed task; only its coordinator or PO may, and the result is noted on the task
   run <workflow> --preflight [--task ID --as host:name]
     report requirements, estimate and worktree; starts nothing
   run --cancel <run-id>                cancel a supervised run and confirm its outcome
   run --retire <run-id> --as host:name --reason "<why>"
     retire a settled run whose artifacts are gone, so the brief stops asking for its check
-  run --resume <run-id> --as host:name  continue a failed harness-task run in place through
+  run --resume <run-id> --as host:name  continue a failed hornbook-task run in place through
     Archon's resume, keeping its worktree, uncommitted files, release and claim
-  run --adopt <run-id> --as host:name   adopt an ownerless terminal harness-task run into a new
+  run --adopt <run-id> --as host:name   adopt an ownerless terminal hornbook-task run into a new
     Archon run on the same worktree; the original run stays as it was
   run --wait <run-id> --as host:name    wait until the run pauses or ends, then record its receipts
   run --check <run-id> --as host:name [--reverify]   re-check a paused or finished run and record its receipts;
@@ -140,13 +140,13 @@ const USAGE = `hb <command> [--project dir] [--help]
     reports its continuation; for an eligible recorded pass whose worktree is gone,
     the verdict is not reverified or re-recorded; the check may note a pending or changed build record on the task;
     --reverify verifies it again
-  run harness-adjudicate|harness-recheck --task ID [--subject task|code] [--head SHA] --as host:name
+  run hornbook-adjudicate|hornbook-recheck --task ID [--subject task|code] [--head SHA] --as host:name
     propose dispositions or a recheck; records nothing
   run --check <run-id> --as host:name [--digest sha256]
     adjudication or recheck: print the proposal; with --digest, confirm it
   run --recover-launch <launch-id> --as host:name
     bind an interrupted integration launch to its unique matching run
-  run harness-integrate --task ID --as host:name
+  run hornbook-integrate --task ID --as host:name
     merge a VERIFY task in a worktree; the host checks it, updates
     the integration branch and records the verify receipt. Only the
     task's coordinator or PO may launch and finish it
@@ -356,7 +356,7 @@ const EXAMPLE = {
   lane: 'hb lane prep APP-3 APP-4, then hb lane check, then hb lane land --as claude:coordinator',
   promote: 'hb promote APP-3 APP-4 --to main',
   pump: 'hb pump --as claude:coordinator --builds 3 --grooms 1',
-  run: 'hb run harness-task --task APP-3 --as codex:worker-1, then hb run --wait <the run id it printed> --as codex:worker-1',
+  run: 'hb run hornbook-task --task APP-3 --as codex:worker-1, then hb run --wait <the run id it printed> --as codex:worker-1',
   guide: 'hb guide',
   ui: 'hb ui --project /path/to/shop --project /path/to/lab --port 3090',
   brief: 'hb brief --as claude:coordinator',
@@ -607,7 +607,7 @@ function retire(r) {
   // Archon failed only for refused proposals a later round repaired (passed, but still failed in Archon), and a run
   // whose proposal still waits (an unconfirmed adjudication or recheck, a groom proposal that was not applied). hb clean
   // --yes applies its own rules to them, and those retire a failed run once hb recorded its blocked or repaired verdict.
-  if ((r.verdict === 'blocked' && ['harness-task', 'harness-groom'].includes(r.workflow)) || r.outcome === 'refusal-repaired') return;
+  if ((r.verdict === 'blocked' && ['hornbook-task', 'hornbook-groom'].includes(currentWorkflow(r.workflow))) || r.outcome === 'refusal-repaired') return;
   if (r.proposal || r.recorded?.refused) return;
   try { for (const line of retireRun(project, r.run, r.workingPath)) console.error(`run ${r.run.slice(0, 8)}: ${line}`); }
   catch (e) { console.error(`run ${r.run.slice(0, 8)}: its worktree was not retired (${e.message.split('\n')[0]}); hb clean lists it`); }
@@ -620,7 +620,7 @@ const taskRecordFailure = (r) => { if (r.taskRecord?.error) console.error(`task 
 const STORED_VERDICT = (run) => `recorded verdict shown as it stands; not reverified or re-recorded (the worktree was given back after the pass); this check may note a pending or changed build record on the task; verify it again with: hb run --check ${run} --reverify --as <you>`;
 // After a groom: the check that shows it again, and where its proposal and split drafts are (the final round's folder in the run's artifacts).
 function groomNext(r, actor) {
-  if (r.workflow !== 'harness-groom' || r.verdict !== 'passed' || !r.artifacts) return;
+  if (currentWorkflow(r.workflow) !== 'hornbook-groom' || r.verdict !== 'passed' || !r.artifacts) return;
   const rounds = path.join(r.artifacts, 'rounds');
   const last = (exists(rounds) ? fs.readdirSync(rounds).filter((n) => /^[1-9]\d*$/.test(n) && exists(path.join(rounds, n, 'round.json'))).map(Number).sort((a, b) => a - b).at(-1) : null) ?? null;
   console.error(groomCheckLine(r, actor));
@@ -1180,7 +1180,7 @@ if (asked) {
   else if (helpFor === 'task' && cmd === 'help' && args[1] && exists(script)) {
     process.exitCode = spawnSync(process.execPath, [script, 'help', args[1]], { stdio: 'inherit', cwd: project, env: { ...process.env, HB_PROJECT: project }, windowsHide: true }).status ?? 1;
   } else if (Object.hasOwn(HELP, helpFor)) {
-    // The command's own lines of USAGE follow: each form, what it does and who may run it (harness-integrate, --close ...).
+    // The command's own lines of USAGE follow: each form, what it does and who may run it (hornbook-integrate, --close ...).
     const lines = USAGE.split('\n');
     const own = lines.flatMap((l, i) => {
       if (!new RegExp(`^ {2}${helpFor}\\b`).test(l)) return [];
@@ -1223,9 +1223,9 @@ if (asked) {
         // Finished historical grooms and ordinary failed-task checks use the verified reader. Other older runs keep
         // their recorded host; unqualified engine or inconsistent historical evidence refuses before recording.
         const ordinary = !args.length && !['wait', 'digest', 'reconcile', 'close', 'reverify', 'detach', 'preflight', 'task', 'branch', 'no-worktree', 'subject', 'head'].some((k) => opts[k] !== undefined);
-        const failedTask = selected.detail.id === opts.check && selected.detail.workflow_name === 'harness-task' && selected.detail.status === 'failed' && selected.provenance.run === opts.check && selected.provenance.workflow === 'harness-task';
-        if (selected.bound.release.id !== readActive(project).release && selected.detail.workflow_name === 'harness-groom' && (selected.detail.id !== runId || selected.provenance.run !== runId || selected.provenance.workflow !== 'harness-groom')) throw new Error(`run ${runId} has inconsistent provenance; restore its recorded artifacts and retry`);
-        const finishedGroom = selected.detail.id === runId && selected.detail.workflow_name === 'harness-groom' && ['completed', 'failed'].includes(selected.detail.status) && selected.provenance.run === runId && selected.provenance.workflow === 'harness-groom';
+        const failedTask = selected.detail.id === opts.check && currentWorkflow(selected.detail.workflow_name) === 'hornbook-task' && selected.detail.status === 'failed' && selected.provenance.run === opts.check && selected.provenance.workflow === selected.detail.workflow_name;
+        if (selected.bound.release.id !== readActive(project).release && currentWorkflow(selected.detail.workflow_name) === 'hornbook-groom' && (selected.detail.id !== runId || selected.provenance.run !== runId || selected.provenance.workflow !== selected.detail.workflow_name)) throw new Error(`run ${runId} has inconsistent provenance; restore its recorded artifacts and retry`);
+        const finishedGroom = selected.detail.id === runId && currentWorkflow(selected.detail.workflow_name) === 'hornbook-groom' && ['completed', 'failed'].includes(selected.detail.status) && selected.provenance.run === runId && selected.provenance.workflow === selected.detail.workflow_name;
         if (finishedGroom && selected.bound.release.id !== readActive(project).release) {
           const active = readActive(project);
           const found = readRelease(project, active.release);
@@ -1239,7 +1239,7 @@ if (asked) {
               if (fs.readFileSync(file, 'utf8') !== expected) throw new Error('changed');
             } catch { throw Object.assign(new Error('historical run provenance changed or is unavailable; stop recording and inspect any completed writes'), { recoveryBinding: true }); }
           };
-          recovery = { ...boundReader({ ...binding, verify }), workflow: 'harness-groom', status: selected.detail.status };
+          recovery = { ...boundReader({ ...binding, verify }), workflow: selected.detail.workflow_name, status: selected.detail.status };
         } else if (failedTask && selected.bound.release.id !== readActive(project).release) {
           if (!ordinary) throw new Error('historical recovery supports only ordinary --check and --as');
           const active = readActive(project);
@@ -1247,8 +1247,8 @@ if (asked) {
           if (found.missing || found.mismatch || found.release.id !== active.release || found.release.content !== active.content || found.release.lockFingerprint !== active.lockFingerprint) throw new Error('active query engine release is missing or changed');
           const reader = boundReader(recoveryBinding(project, selected.query, found, selected.bound));
           const detail = reader.read(['workflow', 'get', opts.check, '--verbose']);
-          if (detail.id !== opts.check || detail.workflow_name !== 'harness-task' || detail.status !== 'failed' || selected.provenance.run !== opts.check || selected.provenance.workflow !== 'harness-task') throw new Error('historical run evidence changed before recording');
-          const workflow = path.join(selected.bound.dir, 'archon/harness/harness-task/harness-task.yaml');
+          if (detail.id !== opts.check || detail.workflow_name !== selected.detail.workflow_name || detail.status !== 'failed' || selected.provenance.run !== opts.check || selected.provenance.workflow !== selected.detail.workflow_name) throw new Error('historical run evidence changed before recording');
+          const workflow = workflowFile(selected.bound.dir, detail.workflow_name);
           if (!exists(workflow)) throw new Error('historical recovery cannot verify the recorded workflow contract');
           const workflowText = fs.readFileSync(workflow, 'utf8');
           if (!reviewContract(workflowText)) throw new Error('historical recovery cannot verify the recorded workflow contract');
@@ -1256,11 +1256,11 @@ if (asked) {
           const task = message.match(/^Backlog task (\S+) /)?.[1];
           const journal = statePath(project, 'runs.jsonl');
           const launches = exists(journal) ? fs.readFileSync(journal, 'utf8').split('\n').flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }) : [];
-          const proof = launches.filter((row) => row.run === opts.check && row.workflow === 'harness-task' && row.deliveryLaunch).at(-1)?.deliveryLaunch;
+          const proof = launches.filter((row) => row.run === opts.check && row.workflow === detail.workflow_name && row.deliveryLaunch).at(-1)?.deliveryLaunch;
           if (!opts.as && !process.env.HB_ACTOR) throw new Error('historical recovery needs --as host:name');
           const fullMessage = workflowText.includes('gate.mjs run-message') ? recordedFullMessage(runArtifacts(detail, opts.check), message) : message;
           if (!task || selected.provenance.task !== message || !proof || proof.task !== task || proof.branch !== selected.provenance.branch || proof.release !== selected.provenance.release || proof.baseline !== selected.provenance.baseline || proof.claimBaseline !== selected.provenance.claimBaseline || !/^[a-f0-9]{64}$/.test(proof.version ?? '') || selected.provenance.criteriaSnapshot?.id !== task || selected.provenance.criteriaSnapshot?.version !== proof.version.slice(0, 12) || !proof.actor || !fullMessage || proof.messageHash !== createHash('sha256').update(fullMessage).digest('hex')) throw new Error('historical recovery requires matching original task and project launch evidence');
-          recovery = { ...reader, workflow: 'harness-task', status: 'failed' };
+          recovery = { ...reader, workflow: detail.workflow_name, status: 'failed' };
         }
       } else snapshot = await selectedHost(opts.wait ?? opts.check);
       if (recovery) await handler();

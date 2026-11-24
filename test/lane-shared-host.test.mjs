@@ -38,7 +38,7 @@ test('a newer CLI lands the checked lane through the active release host without
   const before = originMain(p);
   assert.equal(tools.checksRun(), 1);
   const newer = newerCli(p);
-  for (const args of [['lane', 'prep', 'DH-1'], ['lane', 'check'], ['run', 'harness-task'], ['deliver', 'DH-1'], ['pump']]) {
+  for (const args of [['lane', 'prep', 'DH-1'], ['lane', 'check'], ['run', 'hornbook-task'], ['deliver', 'DH-1'], ['pump']]) {
     const denied = newer(args);
     assert.equal(denied.status, 1, args.join(' ') + denied.stderr);
     assert.match(denied.stderr, /refuse until the project is updated/);

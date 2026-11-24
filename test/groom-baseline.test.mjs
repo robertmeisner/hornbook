@@ -23,7 +23,7 @@ const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8'
 git('init', '-q', '-b', 'main'); git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.test');
 fs.writeFileSync(path.join(repo, 'tracked'), 'baseline'); git('add', 'tracked'); git('commit', '-qm', 'baseline');
 const baseline = git('rev-parse', 'HEAD');
-const sharedRel = '.archon/workflows/harness/.shared';
+const sharedRel = '.archon/workflows/hornbook/.shared';
 const shared = path.join(repo, sharedRel);
 const counter = path.join(tmp, 'count');
 const command = [process.execPath, '-e', `require("fs").appendFileSync(${JSON.stringify(counter)}, "x")`];
@@ -58,7 +58,7 @@ function record(r, nodeState = 'completed') {
   const node = { nodeId: 'baseline-check', state: nodeState, outputPreview: output };
   const proof = nodeState === 'completed' ? archon.groomBaselineEvidence([node], r.art) : null;
   write(path.join(r.art, 'run-record.json'), {
-    run: r.id, workflow: 'harness-groom', status: nodeState === 'completed' ? 'completed' : 'failed',
+    run: r.id, workflow: 'hornbook-groom', status: nodeState === 'completed' ? 'completed' : 'failed',
     verdict: nodeState === 'completed' ? 'passed' : 'blocked', artifacts: r.art,
     nodes: { 'baseline-check': node.state }, outputs: { 'baseline-check': output },
     ...(proof && { baselineEvidence: proof.digest }),
@@ -178,7 +178,7 @@ test('reuse rejects changes to the manifest, record identity, runtime, baseline 
     assert.equal(r.result.reusedFrom, original.id); assert.equal(r.result.reusedSource, 'groom');
   };
   fs.appendFileSync(file, ' '); checkFresh(); fs.writeFileSync(file, savedManifest);
-  for (const mutate of [r => r.run = 'other', r => r.artifacts = '/other/project', r => r.workflow = 'harness-task', r => r.outputs['baseline-check'] = 'wrong', r => r.baselineEvidence = 'wrong']) {
+  for (const mutate of [r => r.run = 'other', r => r.artifacts = '/other/project', r => r.workflow = 'hornbook-task', r => r.outputs['baseline-check'] = 'wrong', r => r.baselineEvidence = 'wrong']) {
     const r = JSON.parse(savedRecord); mutate(r); write(recordFile(original), r); checkFresh();
   }
   // The run's own final status and verdict are not part of the baseline binding (DH-678).
@@ -692,7 +692,7 @@ test('a forced contention assertion cleans up the helpers and their groups', { s
 });
 
 test('workflow gates model rounds and instructs reviewers on all three premise outcomes', () => {
-  const yaml = fs.readFileSync(path.resolve('components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
+  const yaml = fs.readFileSync(path.resolve('components/workflows/hornbook-groom/hornbook-groom.yaml'), 'utf8');
   assert.match(yaml, /id: baseline-check # hb:gate/);
   assert.match(yaml, /id: split-state # hb:gate\n    depends_on: \[baseline-check\]/);
   assert.match(yaml, /id: context-pack\n    depends_on: \[split-state\]/);

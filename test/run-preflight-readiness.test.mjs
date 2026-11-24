@@ -129,13 +129,13 @@ const lines = (result) => result.stdout.trim().split(/\r?\n/);
 const authStub = path.join(TEST_TMP, 'auth-stub.cjs');
 writeFile(authStub, `
 const cp = require('node:child_process');
-const spawn = cp.spawnSync;
-cp.spawnSync = (file, args, options) => {
+const original = cp.spawnSync;
+cp.spawnSync = function spawnSync(file, args, options) {
   if ((file === 'claude' && args.join(' ') === 'auth status') ||
       (file === 'codex' && args.join(' ') === 'login status')) {
     return { status: 1, stdout: '', stderr: '' };
   }
-  return spawn(file, args, options);
+  return original.call(this, file, args, options);
 };
 require('node:module').syncBuiltinESMExports();
 `);

@@ -105,9 +105,16 @@ test('AC4: hb, the task script and the session hook refuse occupied file pairs b
       ['hook', JSON.parse(context.stdout).hookSpecificOutput.additionalContext],
     ]) {
       assert.ok(text.includes(`both ${current} and ${legacy} exist`), `${what}: ${text}`);
-      assert.match(text, /authoritative entry.*vacant backup path/);
-      assert.ok(text.includes(`test ! -e ${backup} && test ! -L ${backup} && git mv -- ${current} ${backup}`), text);
-      assert.ok(text.includes(`mv -- ${legacy} ${legacy}.backup`), text);
+      if (what === 'hook') {
+        assert.match(text, /Park only the non-authoritative entry/);
+        assert.ok(text.includes('vacant() { test ! -e "$1" && test ! -L "$1"; }'), text);
+        assert.ok(text.includes(`git ls-files -- ${current}\nTracked: vacant ${backup} && git mv -- ${current} ${backup}`), text);
+        assert.ok(text.includes(`Else: vacant ${legacy}.backup && mv -- ${legacy} ${legacy}.backup`), text);
+      } else {
+        assert.match(text, /authoritative entry.*vacant backup path/);
+        assert.ok(text.includes(`test ! -e ${backup} && test ! -L ${backup} && git mv -- ${current} ${backup}`), text);
+        assert.ok(text.includes(`mv -- ${legacy} ${legacy}.backup`), text);
+      }
       assert.match(text, /hb upgrade --bump patch .*hb doctor/);
     }
     assert.notEqual(hb(dir, 'version').status, 0);

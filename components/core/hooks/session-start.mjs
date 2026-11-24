@@ -152,7 +152,7 @@ try {
     const combined = withSummary(additionalContext, { lines: [], tail: e.message });
     // Keep the whole refusal if the policy and advice cannot fit together. The full policy stays available on disk.
     additionalContext = combined === additionalContext
-      ? `${e.message}\nRead the full policy in .claude/skills/hb-core/policy.md before moving either entry.`
+      ? `Read the full policy in .claude/skills/hb-core/policy.md before moving either entry or making any other changes to files, Git state or the backlog.\n${e.message}`
       : combined;
   } else {
     additionalContext = withSummary(additionalContext, { lines: [], tail: `hb brief: summary unavailable (${e.message}); run hb brief` });

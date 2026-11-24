@@ -145,6 +145,23 @@ test('AC5: a git base whose repository holds only harness.json is still resolved
   }
 });
 
+test('init refuses a lone dangling settings entry before writing through it', () => {
+  for (const name of ['harness.json', 'hornbook.json']) {
+    const dir = project();
+    const target = path.join(TEST_TMP, `outside-${n}.json`);
+    const link = path.join(dir, name);
+    fs.symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'file');
+    const result = hb(dir, 'init');
+    assert.notEqual(result.status, 0, result.stdout);
+    assert.ok(result.stderr.includes(`cannot read ${name}`), result.stderr);
+    assert.match(result.stderr, /Repair the link or park the entry before retrying/);
+    assert.ok(result.stderr.includes(`test ! -e ${name}.backup && test ! -L ${name}.backup && mv -- ${name} ${name}.backup`), result.stderr);
+    assert.equal(fs.existsSync(target), false);
+    assert.ok(fs.lstatSync(link).isSymbolicLink());
+    assert.deepEqual(fs.readdirSync(dir), [name]);
+  }
+});
+
 test('updating refuses a lone dangling pin before creating its target or another pin', () => {
   for (const [manifest, pin] of [['hornbook.json', 'harness.lock.json'], ['hornbook.json', 'hornbook.lock.json'], ['harness.json', 'harness.lock.json']]) {
     const dir = project(manifest);

@@ -81,7 +81,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Goals and goal fit](guide/roles.md#goals-and-goal-fit)
   - [The optimisation log](guide/roles.md#the-optimisation-log)
   - [Decisions in the Backlog.md browser](guide/roles.md#decisions-in-the-backlogmd-browser)
-- [`guide/updating.md`](guide/updating.md): updates, project name migration and recovery, and behaviour probes.
+- [`guide/updating.md`](guide/updating.md): updates, project name migration, repair of dangling settings or pin links, rollback, and behaviour probes.
   - [Keeping the harness up to date](guide/updating.md#keeping-the-harness-up-to-date)
   - [Move an existing project to the Hornbook names](guide/updating.md#move-an-existing-project-to-the-hornbook-names)
   - [Restoring a missing rollback payload](guide/updating.md#restoring-a-missing-rollback-payload)

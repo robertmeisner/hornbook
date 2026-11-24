@@ -60,9 +60,9 @@ function nameIn(dir, kind) {
   const { current, old } = PAIRS[kind];
   const present = has(dir, current), legacy = has(dir, old);
   if (present && legacy) throw new Error(collision(dir, kind, current, old));
-  if (kind === 'lock' && (present || legacy)) {
+  if (kind !== 'state' && (present || legacy)) {
     const selected = present ? current : old;
-    // Parking the dangling pin also prevents a new pin from creating an occupied pair.
+    // A dangling settings or pin entry must not be used as a write destination.
     if (!fs.existsSync(path.join(dir, selected))) throw new Error([
       `cannot read ${selected} in ${path.resolve(dir)}. Repair the link or park the entry before retrying.`,
       fromRoot(dir),

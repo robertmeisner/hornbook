@@ -143,6 +143,27 @@ test('same-ID reconciliation refuses a valid retained payload with a different d
   assert.deepEqual(snapshot(dir, paths), before);
 });
 
+for (const [field, problem] of [['id', /release ID/], ['lockFingerprint', /lock fingerprint/]]) {
+  test(`same-ID reconciliation refuses a retained payload with a different ${field} even when its digest matches`, async () => {
+    const dir = await fixture(`mismatched-${field}`);
+    const { release: id, content } = readActive(dir);
+    const file = path.join(releasePath(dir, id), 'release.json');
+    const value = field === 'id' ? 'different-1.0.0' : 'd'.repeat(64);
+    const original = readJson(file);
+    assert.notEqual(value, original[field]);
+    writeJson(file, { ...original, [field]: value });
+    assert.equal(readRelease(dir, id).release.content, content);
+    seedPending(dir);
+    forward(dir);
+    const paths = ['hornbook.json', 'hornbook.lock.json', ...[...records, managed].map((name) => `${to}/${name}`)];
+    const before = snapshot(dir, paths);
+    const result = hb(dir, ...upgradeArgs, '--json');
+    assert.notEqual(result.status, 0, result.stdout);
+    assert.match(result.stderr, problem);
+    assert.deepEqual(snapshot(dir, paths), before);
+  });
+}
+
 test('AC4: after reversing only this attempt’s moves, rollback restores ownership under the mixed starting layout', async () => {
   const dir = await fixture('reverse');
   const oldLedger = readLedger(dir);

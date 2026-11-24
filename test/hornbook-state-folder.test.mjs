@@ -186,7 +186,8 @@ for (const size of [8500, 9239, 9950]) test(`session start preserves the full co
   fs.mkdirSync(hookDir, { recursive: true });
   const hookFile = path.join(hookDir, 'session-start.mjs');
   fs.copyFileSync(HOOK, hookFile);
-  const policy = 'p'.repeat(size);
+  const rule = 'Obtain project approval before writes.\n';
+  const policy = rule + 'p'.repeat(size - rule.length);
   writeJson(path.join(hookDir, '../policy-core-parts.json'), { text: policy });
   const hook = node(dir, hookFile);
   assert.equal(hook.status, 0, hook.stderr);
@@ -197,7 +198,10 @@ for (const size of [8500, 9239, 9950]) test(`session start preserves the full co
   guardedStateMove(context, '.harness', '.harness.backup', true);
   guardedStateMove(context, '.hornbook', '.hornbook.backup', true);
   assert.match(context, /hb upgrade --bump patch .*hb doctor/);
-  if (size > 9239) assert.match(context, /read .*\.claude\/skills\/hb-core\/policy\.md.* before moving/i);
+  if (size > 9239) {
+    const beforeCommands = context.slice(0, context.indexOf('vacant()'));
+    assert.match(beforeCommands, /read the full policy in \.claude\/skills\/hb-core\/policy\.md before moving either entry or making any other changes to files, Git state or the backlog/i);
+  }
 });
 
 // A workflow node sets HB_READONLY and needs no summary, so the hook has no reason to look at the folders at all.

@@ -1,16 +1,16 @@
 {
-  "id": "hornbook-0.12.233",
+  "id": "hornbook-0.12.234",
   "name": "hornbook",
-  "version": "0.12.233",
-  "content": "1106c4762471623126d073f577c81b24327a1f7dbe1815c7ba5f4b6e3734e9f7",
+  "version": "0.12.234",
+  "content": "2924e3bc3c0d9e96851c51b9cfd38a03bbea26634a19c463d46b62d105d497cc",
   "lockFingerprint": "27bcac9bf35341a09726cfd03e8539d82c6e6cd4dba19bda3d943c607f0baee5",
   "builder": {
-    "version": "0.12.233",
-    "fingerprint": "9ba3053304d28417133e82af43087b73954d08bd3c90a0d09fd2e873d4a662c8",
-    "hostFingerprint": "7fcff6c2ff479ce26edf3e938a449de64a9f0cf20d0941d3158cb4c5a2130c8d",
+    "version": "0.12.234",
+    "fingerprint": "359d7662c1c24cfe4392b949f1af71bc0d2780c6dae6a4c459f714a102f33e3d",
+    "hostFingerprint": "d5dbd70e263105a6e8f843108ed067b96c5d0359d136a21e31f54012902b8b5c",
     "revision": null,
-    "sourceContent": "d95029b1bfb79f4e9ed97b8a08158dd2f7db3f48ddcd6acececf9add4ce97bba",
-    "source": "files:d95029b1bfb79f4e9ed97b8a08158dd2f7db3f48ddcd6acececf9add4ce97bba"
+    "sourceContent": "cf9fe9a8a9e825c86f25559d915681e8467049a60b5bbbcbdbc82eddd2a96401",
+    "source": "files:cf9fe9a8a9e825c86f25559d915681e8467049a60b5bbbcbdbc82eddd2a96401"
   },
   "components": {
     "archon": {
@@ -387,12 +387,12 @@
     "source": "docs/costs.md",
     "workflows": {
       "harness-adjudicate": {
-        "runs": 429,
+        "runs": 432,
         "seconds": 80,
         "usd": null
       },
       "harness-task": {
-        "runs": 538,
+        "runs": 539,
         "seconds": 1961,
         "usd": null
       },
@@ -407,13 +407,13 @@
         "usd": null
       },
       "harness-integrate": {
-        "runs": 141,
+        "runs": 144,
         "seconds": 2,
         "usd": null
       },
       "harness-recheck": {
-        "runs": 83,
-        "seconds": 346,
+        "runs": 86,
+        "seconds": 347,
         "usd": null
       },
       "hb-probe-1": {
@@ -439,7 +439,7 @@
         "usd": 12.53
       },
       "L": {
-        "tasks": 139,
+        "tasks": 140,
         "seconds": 4260,
         "usd": 20.31
       },

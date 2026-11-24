@@ -143,6 +143,20 @@ test('an apostrophe in a bare flow scalar does not declare a release plugin', ()
   assert.deepEqual(f.readCalls(), []);
 });
 
+test('a multiline flow entry does not hide the next declared plugin', () => {
+  const f = fixture({ nodes: `
+  - id: review
+    prompt: Review the change.
+    plugins: [!!str
+      third-party@skills-dir, hb-read-guard@skills-dir]
+` });
+  f.push();
+  writeJson(f.response, []);
+  assert.throws(() => preflightRun(f.project, 'demo', '', { env: f.env }), {
+    refusal: 'workflow-plugins', workflowPluginName: 'hb-read-guard',
+  });
+});
+
 test('plugin listing uses the pinned-release step PATH without writing shims or starting Archon', { skip: process.platform === 'win32' }, () => {
   const f = fixture();
   f.push();

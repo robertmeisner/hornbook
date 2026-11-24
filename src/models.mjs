@@ -163,8 +163,8 @@ export function nodePlugins({ lines, owner }, node) {
   const value = lines.slice(from, to).join('\n').replace(/^[^:]*:/, '').trim();
   const items = [];
   if (value.startsWith('[')) {
-    // A quote opens a quoted scalar only at the start of an entry.
-    const entry = /(?:\s|#[^\n]*\n)*("(?:\\.|[^"\\])*"|'(?:''|[^'])*'|[^"'\s,\[\]#](?:(?![ \t]+#)[^,\]\r\n])*)(?:\s|#[^\n]*\n)*([,\]])/gy;
+    // A quote opens a scalar only at the start of an entry, and a plain scalar can span lines.
+    const entry = /(?:\s|#[^\n]*\n)*("(?:\\.|[^"\\])*"|'(?:''|[^'])*'|[^"'\s,\[\]#](?:(?!\s#)[^,\]])*)(?:\s|#[^\n]*\n)*([,\]])/gy;
     entry.lastIndex = 1;
     for (let match; (match = entry.exec(value));) {
       items.push(match[1]);

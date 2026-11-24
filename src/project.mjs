@@ -7,7 +7,7 @@ import { LICENCE_MANIFEST, isLicenceFile } from './licences.mjs';
 import { toolInstalled, toolPath } from './tools.mjs';
 import { HARNESS_GITIGNORE, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson, writeJsonAtomic } from './util.mjs';
 import { builderIdentity, builderRoot, compareHb, hbId } from './identity.mjs';
-import { assertStoreSeparate, RELEASE_LOCK, stateName, statePath, stateRel } from './names.mjs';
+import { assertStoreSeparate, RELEASE_LOCK, STATE_DIRS, stateName, statePath, stateRel } from './names.mjs';
 
 // The hb that activates: version, code fingerprint, commit and source; null when it cannot be told (a copy without
 // package.json).
@@ -428,6 +428,25 @@ export function ledgerProblems(release, dir, ledger, project = path.resolve(dir,
   return [...out];
 }
 
+const otherStatePrefix = (state) => `${STATE_DIRS.find((dir) => dir !== state)}/`;
+
+export function needsStateReconciliation(project) {
+  const ledger = readLedger(project), pending = readPending(project);
+  const prefix = otherStatePrefix(stateName(project));
+  return [ledger.files, ledger.preexisting, pending?.files].some((map) =>
+    Object.keys(map ?? {}).some((rel) => rel.startsWith(prefix)));
+}
+
+function reconcilePaths(map, state, record) {
+  const prefix = otherStatePrefix(state);
+  return Object.fromEntries(Object.entries(map ?? {}).map(([rel, hash]) => {
+    if (!rel.startsWith(prefix)) return [rel, hash];
+    const moved = `${state}/${rel.slice(prefix.length)}`;
+    if (Object.hasOwn(map, moved)) throw new Error(`activation refused, nothing written: ${record} contains both ${rel} and ${moved}`);
+    return [moved, hash];
+  }));
+}
+
 // Every activating command (apply, upgrade, install, activate, rollback) ends here, so the run guard is made here and
 // no option skips it; ignoreUnreadableRuns passes only a run list that could not be read, and is recorded.
 export function activate(project, id, { force = false, action = 'activate', ignoreUnreadableRuns = false, onSwitch = () => {} } = {}) {
@@ -443,10 +462,13 @@ export function activate(project, id, { force = false, action = 'activate', igno
   }
   const unreadRuns = guardActivation(project, { ignoreUnreadableRuns });
   const { release, dir } = found;
+  const state = stateName(project);
   const ledger = readLedger(project);
+  ledger.files = reconcilePaths(ledger.files, state, 'ledger.json files');
+  ledger.preexisting = reconcilePaths(ledger.preexisting, state, 'ledger.json preexisting');
   const { files: desired, reused } = desiredFiles(release, dir, project);
-  const pending = readJson(pendingFile(project), null);
-  const prior = pending;
+  const prior = readPending(project);
+  if (prior) prior.files = reconcilePaths(prior.files, state, 'pending.json files');
   const { conflicts, stale, adopt, preexisting } = plan(project, desired, ledger, force, prior, release);
   if (conflicts.length) throw new Error(`activation refused, nothing written:\n  ${conflicts.join('\n  ')}`);
 
@@ -454,7 +476,7 @@ export function activate(project, id, { force = false, action = 'activate', igno
   const skipHook = hookInvalid(project);
   const writes = { ...(prior?.files ?? {}) };
   for (const [rel, src] of desired) if (!preexisting[rel]) writes[rel] = [...new Set([...[writes[rel] ?? []].flat(), hashFile(src)])];
-  writeJson(pendingFile(project), { target: id, from: active.release, action, files: writes });
+  writeJson(pendingFile(project), { ...prior, target: id, from: active.release, action, files: writes });
   writeFile(path.join(stateDir(project), '.gitignore'), HARNESS_GITIGNORE);
   // --force replaces edited harness files and removes edited stale ones: keep each edited version first, machine-local
   // under the state folder's replaced/ (ignored), so a person can get an edit back. Unedited files hold nothing to lose.
@@ -485,7 +507,7 @@ export function activate(project, id, { force = false, action = 'activate', igno
 
   const { skipped } = applyLocal(project, release, dir, skipHook);
 
-  writeJson(ledgerFile(project), { release: id, files: owned, preexisting, reused });
+  writeJson(ledgerFile(project), { ...ledger, release: id, files: owned, preexisting, reused });
   const history = [...active.history, { release: id, action, from: active.release, at: new Date().toISOString(), ...(release.backlog ? { scriptHash: release.backlog.scriptHash } : {}), ...(unreadRuns && { unreadableRuns: unreadRuns }) }];
   // activatedBy: the hb that made this release active. A rollback activates an older release on purpose; the release
   // gate takes the hb that did it as current, so the project's own recovery step does not lock the project.

@@ -18,6 +18,7 @@ import { showState, stateRel, currentWorkflow } from './names.mjs';
 // about nine times the 34 s window seen in a real log. Not a setting; resumed runs and integration launches pass none.
 const NAMING_MS = 300000;
 const ENDED = ['completed', 'failed', 'cancelled'];
+const spendStopped = (entry) => typeof entry?.stopped === 'string' && entry.stopped;
 
 function prooflessCoordinatorStop({ artifacts, run, record, journaled, id, version, decisions }) {
   const saved = readJson(path.join(artifacts, 'implement-stop.json'), null);
@@ -25,7 +26,9 @@ function prooflessCoordinatorStop({ artifacts, run, record, journaled, id, versi
   if (!saved && diagnostic?.blocked !== true) return null;
   const blocked = (reason) => ({ action: 'blocked', run, reason, nextAction: `hb task show ${id}` });
   const savedItems = saved?.coordinatorItems ?? [];
-  const diagnosticItems = diagnostic?.blocked === true ? diagnostic.coordinatorItems ?? [] : [];
+  // Match the legacy diagnostic format accepted by hb task interpret.
+  const diagnosticItems = diagnostic?.blocked !== true ? [] : Array.isArray(diagnostic.coordinatorItems) ? diagnostic.coordinatorItems
+    : typeof diagnostic.message === 'string' ? diagnostic.message.match(/coordinator:.*?(?=; (?:coordinator|run|verify):|$)/gs) ?? [] : [];
   const questions = Array.isArray(savedItems) && Array.isArray(diagnosticItems) ? [...savedItems, ...diagnosticItems] : [];
   const context = readJson(path.join(artifacts, 'task-context.json'), null);
   if (!journaled || !diagnostic || !record || !ENDED.includes(record.status) || !Number.isFinite(Date.parse(record.completedAt))
@@ -289,11 +292,12 @@ export async function deliver(project, id, actor, {
     // A build launch writes its host launch proof before Archon names the run, and the binding lands in runs.jsonl seconds
     // later (DH-1020). The run evidence is read only after an unbound proof has had its window, so a launch still being
     // named is not reported as an unbound one; after the window the stop is exactly the one it was.
+    const readProofs = () => deliveryRuns(project, id).filter((r) => !r.workflow || currentWorkflow(r.workflow) === 'hornbook-task');
     let bindingsSettled = false;
     const settleBindings = async () => {
       if (bindingsSettled) return;
       bindingsSettled = true;
-      const unbound = () => deliveryRuns(project, id).some((r) => (!r.workflow || currentWorkflow(r.workflow) === 'hornbook-task') && !r.run);
+      const unbound = () => readProofs().some((r) => !r.run);
       let waited = 0;
       while (unbound() && waited < bindingMs) {
         const step = Math.max(1, Math.min(bindingPollMs, bindingMs - waited));
@@ -309,15 +313,15 @@ export async function deliver(project, id, actor, {
       const matching = all.filter(exactBuild);
       const others = new Set(all.filter((r) => currentWorkflow(r.workflow_name) !== 'hornbook-task').map((r) => r.id));
       const h = history();
-      const proofs = deliveryRuns(project, id).filter((r) => !r.workflow || currentWorkflow(r.workflow) === 'hornbook-task');
-      const pending = proofs.filter((r) => !r.run);
+      let proofs = readProofs();
+      let pending = proofs.filter((r) => !r.run);
       if (pending.length) return { pending };
       const proven = new Set(proofs.map((r) => r.run));
       const receipts = h.history.filter((r) => r.type === 'run').map((r) => receipt(h.ledger, r)).filter((r) => !others.has(r.run));
       const entries = [...new Map(receipts.map((r) => [r.run, r])).values()];
       let current = null;
       try { current = active(project)?.release ?? null; } catch { /* no readable active release */ }
-      const stale = new Map(), stopped = new Map();
+      const stale = new Map(), stopped = new Map(), spendStops = new Set();
       const seen = new Set(), duplicates = new Set();
       for (const { id: run } of all) {
         if (seen.has(run)) duplicates.add(run);
@@ -336,10 +340,12 @@ export async function deliver(project, id, actor, {
           if (!artifacts || !/^[0-9a-f]{7,64}$/.test(baseline ?? '')) continue;
           const provenance = readJson(path.join(artifacts, 'provenance.json'));
           const release = provenance?.release;
-          if (provenance?.run !== run || provenance.workflow !== detail.workflow_name || provenance.baseline !== baseline
-              || !String(provenance.task ?? '').startsWith(`Backlog task ${id} `)
-              || (provenance.criteriaSnapshot !== undefined && provenance.criteriaSnapshot?.id !== id)
-              || typeof release !== 'string' || !release || release === current) continue;
+          const identifiesBuild = (p) => p?.run === run && p.workflow === detail.workflow_name && p.baseline === baseline
+            && String(p.task ?? '').startsWith(`Backlog task ${id} `)
+            && (p.criteriaSnapshot === undefined || p.criteriaSnapshot?.id === id);
+          if (!identifiesBuild(provenance) || typeof release !== 'string' || !release) continue;
+          const sameRelease = release === current;
+          if (sameRelease && !spendStopped(entries.find((r) => r.run === run))) continue;
           const ledger = showState((spec) => git(project, 'show', spec), baseline, 'ledger.json');
           if (!ledger.ok || JSON.parse(ledger.stdout)?.release !== release) continue;
           if (receipts.some((r) => r.run === run && (r.release !== release || (r.task && r.task !== id)
@@ -349,21 +355,35 @@ export async function deliver(project, id, actor, {
           if (rows.some((r) => r.deliveryLaunch || (r.release && r.release !== release)
               || (r.artifacts && path.resolve(r.artifacts) !== artifacts))) continue;
           const record = readJson(path.join(artifacts, 'run-record.json'), null);
-          if (record && (record.run !== run || (record.provenance?.release && record.provenance.release !== release))) continue;
+          if (record && (record.run !== run || !identifiesBuild(record.provenance) || record.provenance.release !== release
+              || record.provenance.criteriaSnapshot?.version !== provenance.criteriaSnapshot?.version
+              || (record.workflow && record.workflow !== detail.workflow_name) || (record.baseline && record.baseline !== baseline))) continue;
           const coordinator = prooflessCoordinatorStop({ artifacts, run, record, id,
             journaled: rows.some((r) => r.artifacts && currentWorkflow(r.workflow) === 'hornbook-task'),
             version: state.show.version, decisions: state.show.interpretations ?? [] });
           if (coordinator) stopped.set(run, coordinator);
+          else if (sameRelease) spendStops.add(run);
           else stale.set(run, { action: 'stale', artifacts, release });
         } catch { /* Unreadable or conflicting evidence leaves the original recovery in place. */ }
       }
+      // Managed launches can write their intent or binding while Archon is answering a detail lookup.
+      proofs = readProofs();
+      pending = proofs.filter((r) => !r.run);
+      if (pending.length) return { pending };
+      const bound = new Set(proofs.map((r) => r.run));
+      for (const run of bound) {
+        stale.delete(run);
+        stopped.delete(run);
+        spendStops.delete(run);
+      }
       staleHistory = stale.size ? `stale source history: ${[...stale].map(([run, { release }]) => `${run} started on release ${release}`).join(', ')}` : '';
-      return { all, matching, entries, proofs, proven, current, stale, stopped };
+      return { all, matching, entries, proofs, proven: bound, current, stale, stopped, spendStops };
     };
     const sourceEvidence = () => evidence ??= readSourceEvidence();
+    const pendingAttempt = (pending) => ({ unknown: pending.map((r) => `unbound launch ${r.deliveryLaunch?.branch ?? '(unknown branch)'}`) });
     const sourceAttempt = (classify = false) => {
-      const { pending, all, matching, entries, proofs, proven, current, stale, stopped } = sourceEvidence();
-      if (pending) return { unknown: pending.map((r) => `unbound launch ${r.deliveryLaunch?.branch ?? '(unknown branch)'}`) };
+      const { pending, all, matching, entries, proofs, proven, current, stale, stopped, spendStops } = sourceEvidence();
+      if (pending) return pendingAttempt(pending);
       if (stopped.size) return { coordinator: stopped.values().next().value };
       // A receipt is only a resolution if the host proof exists and delivery did not refuse it.
       const recorded = new Set(entries.filter((r) => proven.has(r.run) && ['pushed', 'unchanged'].includes(r.delivery?.outcome)).map((r) => r.run));
@@ -376,9 +396,10 @@ export async function deliver(project, id, actor, {
         const why = (run) => {
           if (going.has(run)) return null;
           const entry = entries.find((r) => r.run === run), proof = proofs.find((r) => r.run === run);
-          if (!proof || (entry?.release && proof.release && entry.release !== proof.release)) return null;
+          if (entry?.release && proof?.release && entry.release !== proof.release) return null;
+          if (spendStopped(entry) && (proof || spendStops.has(run))) return `it was spend-stopped (${entry.stopped})`;
+          if (!proof) return null;
           const release = entry?.release ?? proof?.release;
-          if (typeof entry?.stopped === 'string' && entry.stopped) return `it was spend-stopped (${entry.stopped})`;
           return current && typeof release === 'string' && release !== current ? `it started on release ${release}, but the active release is ${current}` : null;
         };
         const reasons = unsettled.map((run) => ({ run, why: why(run) }));
@@ -667,7 +688,13 @@ export async function deliver(project, id, actor, {
           } catch { return undefined; }
         } });
       if (continued) {
-        if (continued.action !== 'resume') return continuationRefusal(continued);
+        if (continued.action !== 'resume') {
+          try {
+            const { pending } = sourceEvidence();
+            if (pending && continued.run) return attemptRefusal(pendingAttempt(pending));
+          } catch { /* The existing continuation refusal still applies. */ }
+          return continuationRefusal(continued);
+        }
         let unfinished, attempt;
         try { unfinished = integrationRefusal(openIntegrations()); attempt = sourceAttempt(); }
         catch (e) { return stop(`cannot establish continuation evidence: ${e.message}; inspect the existing run before any retry`, state); }

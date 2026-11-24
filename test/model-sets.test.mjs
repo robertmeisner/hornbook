@@ -57,14 +57,25 @@ const every = (pick) => ({ 'fixture-flow': Object.fromEntries(FLOW_NODES.map((n)
 const lineOf = (name, key) => read(path.join(SETS_DIR, `${name}.yaml`)).split('\n').findIndex((l) => l.startsWith(`${key}:`)) + 1;
 const body = (name) => read(path.join(SETS_DIR, `${name}.yaml`)).split('\n').filter((l) => l && !l.startsWith('#'));
 
-test('the builder ships eight model sets, each with one comment line', () => {
-  assert.deepEqual(fs.readdirSync(SETS_DIR).sort(), ['claude-only.yaml', 'deepseek-only.yaml', 'mix.yaml', 'openai-only.yaml', 'sonnet-only.yaml', 'terra-haiku.yaml', 'terra-sol-api.yaml', 'work-claude.yaml']);
-  assert.deepEqual(modelSets(), ['claude-only', 'deepseek-only', 'mix', 'openai-only', 'sonnet-only', 'terra-haiku', 'terra-sol-api', 'work-claude']);
+test('the builder ships nine model sets, each with one comment line', () => {
+  assert.deepEqual(fs.readdirSync(SETS_DIR).sort(), ['claude-only.yaml', 'codex-sol.yaml', 'deepseek-only.yaml', 'mix.yaml', 'openai-only.yaml', 'sonnet-only.yaml', 'terra-haiku.yaml', 'terra-sol-api.yaml', 'work-claude.yaml']);
+  assert.deepEqual(modelSets(), ['claude-only', 'codex-sol', 'deepseek-only', 'mix', 'openai-only', 'sonnet-only', 'terra-haiku', 'terra-sol-api', 'work-claude']);
   assert.deepEqual(body('sonnet-only'), ['default: claude/sonnet high']);
   for (const name of modelSets()) assert.match(read(path.join(SETS_DIR, `${name}.yaml`)), /^# [^\n]+\n[^#]/, name);
   assert.equal(read(path.join(SETS_DIR, 'terra-sol-api.yaml')).split('\n').filter((line) => line.startsWith('#')).length, 1);
   assert.deepEqual(body('claude-only'), ['default: claude/opus']);
   assert.deepEqual(body('openai-only'), ['default: codex/gpt-6.1-sol']);
+  assert.equal(read(path.join(SETS_DIR, 'codex-sol.yaml')).split('\n').filter((line) => line.startsWith('#')).length, 1);
+  assert.deepEqual(body('codex-sol'), [
+    'default: codex/gpt-6.2-sol high',
+    'harness-groom.draft: codex/gpt-6.2-sol max',
+    'harness-groom.grill-structure: codex/gpt-6.2-sol max',
+    'harness-groom.grill-risk: codex/gpt-6.2-sol max',
+    'harness-groom.synthesize: codex/gpt-6.2-sol max',
+    'harness-task.review: codex/gpt-6.2-sol max',
+    'harness-recheck.review: codex/gpt-6.2-sol max',
+    'harness-adjudicate.propose: codex/gpt-6.2-sol max',
+  ]);
   assert.deepEqual(body('deepseek-only'), ['default: claude/deepseek-flash']);
   assert.deepEqual(body('work-claude'), [
     'default: claude/claude-sonnet-5-5',
@@ -319,7 +330,7 @@ test('a set that cannot be applied is refused naming the set and its line', asyn
 });
 
 test('harness.json modelSet must name a shipped set or be null', () => {
-  assert.throws(() => loadManifest(project({ modelSet: 'gemini-only' })), { message: 'harness.json: modelSet gemini-only is not a model set; use one of claude-only, deepseek-only, mix, openai-only, sonnet-only, terra-haiku, terra-sol-api, work-claude' });
+  assert.throws(() => loadManifest(project({ modelSet: 'gemini-only' })), { message: 'harness.json: modelSet gemini-only is not a model set; use one of claude-only, codex-sol, deepseek-only, mix, openai-only, sonnet-only, terra-haiku, terra-sol-api, work-claude' });
   for (const value of [1, ['mix'], { name: 'mix' }]) {
     assert.throws(() => loadManifest(project({ modelSet: value })), { message: 'harness.json: modelSet must be a set name or null' }, JSON.stringify(value));
   }

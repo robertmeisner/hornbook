@@ -14,6 +14,17 @@
     },
     {
       "provider": "codex",
+      "model": "gpt-6.2-sol",
+      "effort": "high",
+      "step": "harness-task.implement",
+      "taskSize": "unknown",
+      "tries": "unknown",
+      "observation": "Build time and retry estimates are unknown for this configuration. The DH-1058 attempt used this configuration for implementation and ended blocked.",
+      "recommendation": "Not measured: record build time and tries from completed builds before estimating either.",
+      "evidence": "2026-11-24 release 0.12.232 activation (b8e7067fb93a) and blocked DH-1058 attempt (6e86f3f3-823a-4b83-9567-204b451345bb)."
+    },
+    {
+      "provider": "codex",
       "model": "gpt-6.1-terra",
       "effort": "medium",
       "step": "harness-task.implement",

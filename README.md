@@ -70,6 +70,8 @@ See [the guide](docs/guide/overview.md#user-store).
 
 `hb doctor` prints a `models:` line naming the active source (`workflow-models.yaml`, `set:<name>` or the default profile), available model sets and the override file. The stale `modelSet` warning is suppressed only while the active release was built from `workflow-models.yaml` and that file is still present; checks drift still warns.
 
+For Codex `gpt-6.2-sol` with implementation at `high`, see [how to select and configure `codex-sol`](docs/guide/models.md#choosing-the-model-for-each-step).
+
 For OpenAI through Pi, `"modelSet": "terra-sol-api"` selects Terra 6.1 by default and Sol 6.2 for reviews. Use a builder that lists it in `hb doctor`, enable Pi and supply `OPENAI_API_KEY` in the environment; see [model selection](docs/guide/models.md#choosing-the-model-for-each-step) for switching and [The Pi route](docs/guide/models.md#the-pi-route) for prerequisites. Pi steps have no per-step USD cap, load no Claude plugins or read guard at session start, and their shell can see `OPENAI_API_KEY`; see [What guards a Pi step](docs/guide/models.md#what-guards-a-pi-step).
 
 For a second Claude account, the `work-claude` set (`"modelSet": "work-claude"`) runs Sonnet 5.5 by default, Opus 5.5 at high on the review steps and Haiku 5.5 on the cheap supporting steps. Source the env file that sets the ambient `ANTHROPIC_API_KEY` and `CLAUDE_CONFIG_DIR` before `hb run`; the set makes no DeepSeek rewrite, so those variables pass through unchanged and the run stops before Archon starts without the key. See [the work Claude account](docs/guide/models.md#choosing-the-model-for-each-step).

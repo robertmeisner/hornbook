@@ -108,6 +108,17 @@ export function upstreamReleases(project, branch) {
   return out;
 }
 
+function upstreamHasCurrentWorkflows(project, target) {
+  const ref = target.fetched ? `refs/remotes/${target.name}` : `refs/heads/${target.name}`;
+  const shown = showState((spec) => git(project, 'show', spec), ref, 'ledger.json');
+  if (!shown.ok) return false;
+  try {
+    const ledger = JSON.parse(shown.stdout);
+    return ledger?.release === target.release && Object.keys({ ...ledger.files, ...ledger.preexisting })
+      .some((file) => file.startsWith(`${WORKFLOW_LAYOUT.installed}/`));
+  } catch { return false; }
+}
+
 // Who runs the update: the coordinator the local backlog checkout names (the default of new tasks, else the open tasks).
 export function coordinatorOf(project) {
   const dir = path.join(project, 'backlog');
@@ -203,7 +214,7 @@ export function releaseGate({ project, active, cmd, args = [], opts = {}, me, en
       lines = [head, `hb: its skills, workflows and task script are older than this hb, so new runs, hb lane commands other than land, hb deliver, hb pump and the other task commands that write refuse until the project is updated, while the reads of hb task and its decisions (${BEHIND_DECISIONS.join(', ')}) still run; nothing was written. The update: hb upgrade --bump patch${linked ? `, in the project's main checkout${branch ? ` on ${branch}` : ''}, not in this worktree` : ''} (it says itself when a run in progress holds it)`,
         `hb: who: hb checks no role for it; by the shipped rules the project's coordinator${holder ? ` (${holder})` : ''} runs it. If that is not you, tell them: "hb ${me.version} refuses in this project because its release ${rel} is older; please run hb upgrade --bump patch". Then hb start --as ${you}`];
     }
-    const cutover = !newer || git(project, 'ls-tree', '-r', '--name-only', newer.name, '--', WORKFLOW_LAYOUT.installed).stdout.trim();
+    const cutover = !newer || upstreamHasCurrentWorkflows(project, newer);
     if (cutover && (workflowLayout(releasePath(project, rel)) === OLD_WORKFLOW_LAYOUT || workflowLayout(project, 'installed') === OLD_WORKFLOW_LAYOUT)) {
       const migration = workflowMigration(manifestName(project));
       if (newer) migration[migration.length - 1] = `Follow the merge step above to bring in the new release. Update project-owned references on this branch before retrying.`;

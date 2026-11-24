@@ -67,15 +67,31 @@ test('upgrade, staged upgrade and rollback switch the owned pack and explain the
   notices(behind.lines.join('\n'));
 
   saveMain(project, 'legacy activation');
-  git(project, 'switch', '-c', 'cutover');
   const currentBuilder = { version: '2.0.0', fingerprint: 'a'.repeat(64) };
-  writeJson(statePath(project, 'active.json'), { release: 'rename-2.0.0', builder: currentBuilder });
-  writeFile(path.join(project, newFiles[0]), 'cutover workflow\n');
+  const branchGate = (target) => releaseGate({
+    project, active: { release: legacy.id, builder: { version: '1.0.0' } },
+    me: currentBuilder, cmd: 'run', env: { HB_INTEGRATION_BRANCH: target },
+  });
+
+  git(project, 'switch', '-c', 'rollback-target');
+  const restored = fixtureRelease(project, 'rename-0.9.0', OLD_WORKFLOW_LAYOUT, { [oldTask]: ['done'] });
+  writeJson(statePath(project, 'active.json'), { release: restored.id, activatedBy: currentBuilder });
+  writeFile(path.join(project, WORKFLOW_LAYOUT.installed, 'project-owned.txt'), 'retained after rollback\n');
+  git(project, 'add', '-A');
+  git(project, 'commit', '-m', 'rollback on integration');
+  git(project, 'switch', 'main');
+  const rolledBack = branchGate('rollback-target');
+  assert.equal(rolledBack.state, 'branch');
+  assert.match(rolledBack.lines.join('\n'), /git merge rollback-target/);
+  assert.doesNotMatch(rolledBack.lines.join('\n'), /Workflow rename/);
+
+  git(project, 'switch', '-c', 'cutover');
+  const updated = fixtureRelease(project, 'rename-2.0.0', WORKFLOW_LAYOUT, { 'hornbook-adjudicate': ['done'] });
+  writeJson(statePath(project, 'active.json'), { release: updated.id, builder: currentBuilder });
   git(project, 'add', '-A');
   git(project, 'commit', '-m', 'cutover on integration');
   git(project, 'switch', 'main');
-  const branch = releaseGate({ project, active: { release: legacy.id, builder: { version: '1.0.0' } },
-    me: currentBuilder, cmd: 'run', env: { HB_INTEGRATION_BRANCH: 'cutover' } });
+  const branch = branchGate('cutover');
   assert.equal(branch.state, 'branch');
   assert.match(branch.lines.join('\n'), /git merge cutover/);
   for (const line of workflowMigration('hornbook.json').slice(0, -1)) assert.ok(branch.lines.includes(line));

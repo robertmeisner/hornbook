@@ -2188,6 +2188,31 @@ test('an unanswered coordinator item takes precedence over stale-release recover
   assert.deepEqual(f.calls, []);
 });
 
+test('stale history leaves unresolved sources, pending launches and integration journals eligible for recovery', async () => {
+  for (const recovery of ['missing release ledger', 'pending launch', 'integration']) {
+    const f = releaseRecoveryFixture();
+    f.addRun('old-build', { journaled: true });
+    let reason;
+    if (recovery === 'missing release ledger') {
+      f.addRun('missing-ledger', { checkoutRelease: 'unknown' });
+      reason = /unresolved source attempt missing-ledger.*stale source history: old-build started on release r1/;
+    } else if (recovery === 'pending launch') {
+      writeDeliveryLine(f.project, { workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'pending' } });
+      f.deps.bindingMs = 0;
+      reason = /a source launch has no run id/;
+    } else {
+      f.deps.readJournals = () => [{ j: { task: 'DH-1', phase: 'checked', run: 'integration-1' } }];
+      reason = /unfinished integration: integration-1/;
+    }
+    const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+    assert.equal(result.outcome, 'blocked');
+    assert.match(result.reason, reason);
+    assert.notEqual(result.nextAction, startOver);
+    assert.deepEqual(f.resumed, []);
+    assert.deepEqual(f.calls, []);
+  }
+});
+
 const buildRun = (run, receipt, extra = {}) => ({
   deliveryRuns: [{ run, workflow: 'hornbook-task', release: 'r1', deliveryLaunch: { task: 'DH-1', branch: `hb/${run}` } }],
   history: [{ task: 'DH-1', type: 'run', receipt }],

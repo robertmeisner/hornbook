@@ -4,7 +4,7 @@ import path from 'node:path';
 import { git } from './ledger.mjs';
 import { statePath, stateRel, currentWorkflow } from './names.mjs';
 
-export function stoppedContinuation(project, { id, version, claim, decisions = [] } = {}) {
+export function stoppedContinuation(project, { id, version, claim, decisions = [], inspectProofless } = {}) {
   const actor = claim?.actor?.id ?? '<claimant>';
   const inspect = `inspect ${stateRel(project, 'runs.jsonl')} and hb ui; hb task status ${id}`;
   const blocked = (reason, run = null, nextAction = inspect) => ({ action: 'blocked', run, reason, nextAction });
@@ -25,12 +25,18 @@ export function stoppedContinuation(project, { id, version, claim, decisions = [
     if (!row.run) pending.set(proof.branch, proof);
     else { pending.delete(proof.branch); launches.set(row.run, proof); }
   }
+  const pendingLaunch = () => blocked('a source launch has no run id; resolve that launch before continuing');
+  if (inspectProofless && pending.size) return pendingLaunch();
   for (const row of rows.filter((r) => currentWorkflow(r.workflow) === 'hornbook-task' && r.artifacts && !launches.has(r.run))) {
-    try {
-      if (read(path.join(row.artifacts, 'run-record.json')).provenance?.criteriaSnapshot?.id === id) return blocked('a task run has no managed host launch proof; restore its evidence before retrying', row.run);
-    } catch { /* an unproven run cannot be attributed to this task without its record */ }
+    let record;
+    try { record = read(path.join(row.artifacts, 'run-record.json')); }
+    catch { /* an unproven run cannot be attributed to this task without its record */ }
+    if (record?.provenance?.criteriaSnapshot?.id !== id) continue;
+    const recovery = inspectProofless?.(row);
+    if (recovery?.action === 'stale') continue;
+    return recovery || blocked('a task run has no managed host launch proof; restore its evidence before retrying', row.run);
   }
-  if (pending.size) return blocked('a source launch has no run id; resolve that launch before continuing');
+  if (pending.size) return pendingLaunch();
   if (!launches.size) return missingJournal();
   const sources = [...launches].map(([run, proof]) => {
     const artifacts = rows.filter((r) => r.run === run && currentWorkflow(r.workflow) === 'hornbook-task' && r.artifacts).at(-1)?.artifacts;

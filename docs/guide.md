@@ -97,7 +97,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
     - [Licences in a release](guide/customising.md#licences-in-a-release)
 - [`guide/models.md`](guide/models.md): spend limits, choosing the model for each step, Jev mode and learning from runs.
   - [Spend limits](guide/models.md#spend-limits)
-  - [Choosing the model for each step](guide/models.md#choosing-the-model-for-each-step)
+  - [Choosing the model for each step](guide/models.md#choosing-the-model-for-each-step), including the `codex-sol` set and its requirements
   - [Jev mode](guide/models.md#jev-mode)
   - [Learning from its own runs](guide/models.md#learning-from-its-own-runs)
 - [`guide/benchmark.md`](guide/benchmark.md): one command for a limited, repeatable cost and quality comparison.

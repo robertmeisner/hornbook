@@ -1,11 +1,2 @@
-# openai-only: every AI step on OpenAI Codex gpt-6.2-sol. Effort max, except implementation (implement and fix) at high;
-# implement is a loop node, so its effort comes from harness.json archon.effort, which this set keeps at high.
-default: codex/gpt-6.2-sol
-harness-groom.draft: codex/gpt-6.2-sol max
-harness-groom.grill-structure: codex/gpt-6.2-sol max
-harness-groom.grill-risk: codex/gpt-6.2-sol max
-harness-groom.synthesize: codex/gpt-6.2-sol max
-harness-task.review: codex/gpt-6.2-sol max
-harness-task.fix: codex/gpt-6.2-sol high
-harness-recheck.review: codex/gpt-6.2-sol max
-harness-adjudicate.propose: codex/gpt-6.2-sol max
+# openai-only: every AI step on OpenAI Codex gpt-6.1-sol; effort from harness.json archon.effort.
+default: codex/gpt-6.1-sol

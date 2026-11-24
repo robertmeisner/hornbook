@@ -364,7 +364,10 @@ test('a coordinator without a current owner delegation gets a packet that stays 
 
 test('an unbound intent blocks replay when inventory omitted the run', async () => {
   const f = fixture({ deliveryRuns: [{ workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-8' } }] });
+  const pauses = [];
+  Object.assign(f.deps, { bindingMs: 5, bindingPollMs: 2, pause: async (ms) => { pauses.push(ms); } });
   assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'blocked');
+  assert.deepEqual(pauses, [2, 2, 1]);
   assert.deepEqual(f.calls, []);
   assert.deepEqual(f.resumed, []);
 });

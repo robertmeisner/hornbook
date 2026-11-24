@@ -1,4 +1,4 @@
-import { GROOM_SURFACE_PROOF_COMMAND, GROOM_SURFACE_PROOF_BOOTSTRAP, GROOM_SURFACE_PROOF_COMMANDS, GROOM_SURFACE_PROOF_PREVIOUS_COMMAND, GROOM_SURFACE_PROOF_RECENT_COMMAND } from '../src/groom-proof-command.mjs';
+import { GROOM_SURFACE_PROOF_COMMAND, GROOM_SURFACE_PROOF_BOOTSTRAP, GROOM_SURFACE_PROOF_LEGACY_COMMANDS, GROOM_SURFACE_PROOF_PREVIOUS_COMMAND, GROOM_SURFACE_PROOF_RECENT_COMMAND } from '../src/groom-proof-command.mjs';
 import { builderIdentity, builderRoot } from '../src/identity.mjs';
 import { hostPath, importHost } from '../src/host.mjs';
 // A run is checked against the release it started on (its provenance.json), not the active one.
@@ -24,12 +24,13 @@ let base;
 let baseline;
 let previous; // a baseline whose active release ends its groom final gate with the previous proof command (same content as A otherwise)
 let recent;
+let cutoverBaseline;
 let other; // the same with a command the recorder does not trust
 let n = 0;
 
 function makeRelease(id, { gates, rule, checks, model, groomCommand = GROOM_SURFACE_PROOF_COMMAND }) {
   const dir = path.join(TEST_TMP, 'src', id);
-  const layout = [GROOM_SURFACE_PROOF_PREVIOUS_COMMAND, GROOM_SURFACE_PROOF_RECENT_COMMAND].includes(groomCommand)
+  const layout = GROOM_SURFACE_PROOF_LEGACY_COMMANDS.includes(groomCommand)
     ? OLD_WORKFLOW_LAYOUT : WORKFLOW_LAYOUT;
   const groom = layout === OLD_WORKFLOW_LAYOUT ? Object.keys(WORKFLOW_RENAMES).find((name) => WORKFLOW_RENAMES[name] === 'hornbook-groom') : 'hornbook-groom';
   const files = {
@@ -91,6 +92,7 @@ before(() => {
   };
   previous = variant('rel-previous-1.0.0', GROOM_SURFACE_PROOF_PREVIOUS_COMMAND);
   recent = variant('rel-recent-1.0.0', GROOM_SURFACE_PROOF_RECENT_COMMAND);
+  cutoverBaseline = variant('rel-last-old-layout-1.0.0', GROOM_SURFACE_PROOF_LEGACY_COMMANDS[0]);
   other = variant('rel-other-1.0.0', OTHER_COMMAND);
   // The stand-in Archon comes after the fixture's activations: it answers no run list, and an activation beside an
   // installed Archon asks it for the runs in progress (DH-663).
@@ -297,16 +299,16 @@ test('a missing-worktree groom is refused when its archive was captured by anoth
 
 // The release hornbook-0.12.163 ended its groom final gate with this command: pinned here, because the recorder must go on
 // trusting that text however the bootstrap is built later (a change of STATE_DIRS changes the built text, not this hash).
-test('the recorder trusts the current and both exact historical proof commands', () => {
+test('the recorder trusts the current and exact historical proof commands', () => {
   assert.equal(digest(GROOM_SURFACE_PROOF_PREVIOUS_COMMAND), 'd8ecda9f186bceedd6f708616b146917c335247c16f2effeef6c17d94954ac05');
   assert.equal(digest(GROOM_SURFACE_PROOF_RECENT_COMMAND), '97b1ec2df603b18daeff9f57c47cb8a6f57649e59635fc495941b272d21e52b0');
   assert.notEqual(GROOM_SURFACE_PROOF_COMMAND, GROOM_SURFACE_PROOF_PREVIOUS_COMMAND);
-  assert.equal(GROOM_SURFACE_PROOF_COMMANDS[0], GROOM_SURFACE_PROOF_COMMAND);
-  assert.deepEqual(GROOM_SURFACE_PROOF_COMMANDS.slice(2), [GROOM_SURFACE_PROOF_RECENT_COMMAND, GROOM_SURFACE_PROOF_PREVIOUS_COMMAND]);
+  assert.equal(digest(GROOM_SURFACE_PROOF_LEGACY_COMMANDS[0]), 'ca05d724123a8f8cd78370ef28220476d0e16de392a7e6125ca25a9a3b5600d1');
+  assert.deepEqual(GROOM_SURFACE_PROOF_LEGACY_COMMANDS.slice(1), [GROOM_SURFACE_PROOF_RECENT_COMMAND, GROOM_SURFACE_PROOF_PREVIOUS_COMMAND]);
 });
 
 test('a groom started on the release with the previous proof command is recorded after its checkout disappears', () => {
-  for (const old of [previous, recent]) {
+  for (const old of [previous, recent, cutoverBaseline]) {
     const w = missingGroom(old);
     const r = w.check();
     assert.equal(r.verdict, 'passed', r.problems.join('\n'));

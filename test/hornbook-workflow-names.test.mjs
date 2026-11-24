@@ -83,7 +83,7 @@ test('upgrade, staged upgrade and rollback switch the owned pack and explain the
     writeJson(manifestPath, { ...manifest, components: { ...manifest.components, workflows: { ...manifest.components.workflows, include: ['.shared', entry] } } });
     await assert.rejects(upgrade(project, validation), (error) => {
       assert.ok(error.message.includes(`components.workflows.include: replace ${entry} with ${replacement}`), error.message);
-      notices(error.message);
+      notices(error.message, 'the project manifest');
       return true;
     });
   }
@@ -91,7 +91,7 @@ test('upgrade, staged upgrade and rollback switch the owned pack and explain the
   const staged = await upgrade(project, { ...validation, activateNow: false });
   assert.equal(staged.activated, false);
   notices(formatUpgrade(staged));
-  assert.deepEqual(JSON.parse(JSON.stringify(staged)).workflowMigrations, workflowMigration());
+  assert.deepEqual(JSON.parse(JSON.stringify(staged)).workflowMigrations, workflowMigration('hornbook.json'));
   assert.ok(oldFiles.every((f) => fs.existsSync(path.join(project, f))));
   assert.ok(newFiles.every((f) => !fs.existsSync(path.join(project, f))));
 
@@ -132,7 +132,7 @@ test('qualified stale model keys name the exact replacement and leave other miss
   const mapping = (key) => ({ label: 'workflow-models.yaml', entries: [{ key: `${key}.implement`, workflow: key, provider: 'codex', line: 4 }] });
   assert.throws(() => resolveModels(mapping(oldTask), workflows, {}, ['codex']), (error) => {
     assert.match(error.message, /replace this model key with hornbook-task\.implement and keep its value/);
-    notices(error.message);
+    notices(error.message, 'the project manifest');
     return true;
   });
   assert.throws(() => resolveModels(mapping('harness-custom'), workflows, {}, ['codex']), {

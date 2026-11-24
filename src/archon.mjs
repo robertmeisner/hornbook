@@ -1,4 +1,4 @@
-import { GROOM_SURFACE_PROOF_COMMANDS } from './groom-proof-command.mjs';
+import { GROOM_SURFACE_PROOF_COMMAND, GROOM_SURFACE_PROOF_LEGACY_COMMANDS } from './groom-proof-command.mjs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
@@ -446,7 +446,7 @@ function groomSurfaceProof(project, runId, detail, artifacts, provenance, starte
     const gate = parsed.nodes.find((n) => n.id === 'final-gate' && n.indent === 2);
     const commands = parsed.lines.filter((line, i) => parsed.owner[i] === gate && line.trim() && !line.trim().startsWith('#'));
     const layout = workflowLayout(dir);
-    const trusted = layout === WORKFLOW_LAYOUT ? GROOM_SURFACE_PROOF_COMMANDS.slice(0, 1) : GROOM_SURFACE_PROOF_COMMANDS.slice(1);
+    const trusted = layout === WORKFLOW_LAYOUT ? [GROOM_SURFACE_PROOF_COMMAND] : GROOM_SURFACE_PROOF_LEGACY_COMMANDS;
     if (!gate || !trusted.includes(commands.at(-1)?.trim())) return false;
     if (!trustedGroomSource(detail, runId, yaml, started.release?.tools?.archon?.version, layout)) return false;
     const nodes = (detail.nodes ?? []).filter((n) => n.nodeId === 'final-gate');

@@ -18,10 +18,12 @@ const command = (text) => "node --input-type=module -e " + String.fromCharCode(3
 export const GROOM_SURFACE_PROOF_COMMAND = command(GROOM_SURFACE_PROOF_BOOTSTRAP);
 
 // The command of release hornbook-0.12.163 (sha256 d8ecda9f186bceedd6f708616b146917c335247c16f2effeef6c17d94954ac05): its git helper let git's stderr through.
-// It is the current text without the stdio option; the one literal above stays whole because windows-hidden.test.mjs scans it as code.
+// It is the original bootstrap without the stdio option; the one literal above stays whole because windows-hidden.test.mjs scans it as code.
 export const GROOM_SURFACE_PROOF_PREVIOUS_COMMAND = command(PREVIOUS_BOOTSTRAP.replace('stdio:["ignore","pipe","pipe"],', ''));
 export const GROOM_SURFACE_PROOF_RECENT_COMMAND = command(PREVIOUS_BOOTSTRAP);
 
 // The commands a groom's started release may end its final gate with and still be recorded after its checkout is gone.
 // When the bootstrap changes again, keep the text it replaces here: runs started on that release can still be recorded.
-export const GROOM_SURFACE_PROOF_COMMANDS = [GROOM_SURFACE_PROOF_COMMAND, command(OLD_WORKFLOW_BOOTSTRAP), GROOM_SURFACE_PROOF_RECENT_COMMAND, GROOM_SURFACE_PROOF_PREVIOUS_COMMAND];
+export const GROOM_SURFACE_PROOF_LEGACY_COMMANDS = [
+  command(OLD_WORKFLOW_BOOTSTRAP), GROOM_SURFACE_PROOF_RECENT_COMMAND, GROOM_SURFACE_PROOF_PREVIOUS_COMMAND,
+];

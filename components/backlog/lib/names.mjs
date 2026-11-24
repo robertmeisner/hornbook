@@ -51,7 +51,7 @@ export function sharedWorkflowFile(dir, file, root = 'release') {
   return path.join(dir, workflowLayout(dir, root)[root], '.shared', file);
 }
 
-export const workflowMigration = (manifest = 'hornbook.json') => [
+export const workflowMigration = (manifest = 'the project manifest') => [
   'Workflow rename: finish or stop affected runs before switching releases.',
   'In project-owned commands and CI, replace these built-in workflow names:',
   ...Object.entries(WORKFLOW_RENAMES).map(([old, current]) => `  ${old} → ${current}`),

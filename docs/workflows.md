@@ -16,6 +16,11 @@ Words used on this page:
 - **Coordinator**: the person or agent who runs the process for a task. They start runs, confirm decisions on findings, merge the work and record checks.
 - **PO** (product owner): the person who approves a task as ready to build. The **owner** accepts the finished work, and the **implementer** builds it.
 
+## Named-file delegation in steps
+
+Claude and Codex can discover [hb-delegate](guide/customising.md#delegating-named-files) through policy when plugins are off. Workflow nodes may use stateless DeepSeek only when explicitly configured and granted a per-launch opt-in and a launcher-controlled budget for that run. The node never starts a Codex worker. Use bounded reads or search when authorization is unavailable. The over-limit hook runs only in Claude Code where the read-guard plugin is loaded.
+
+
 ## Overview: the path of a task
 
 A task passes through workflows and through steps that people or agents take between them. Each box below says who acts. The dashed lines are the ways back.

@@ -36,7 +36,25 @@ hb apply
 
 A skill that is not in `archon.workflowSkills`, and a path inside a plugin folder such as `.claude/skills/hb-ponytail/`, keep the collision message without this route.
 
-### Guards in workflow steps
+### Delegating named files
+
+From the project root, replace `<skill>` below with `.claude/skills/hb-read-guard/skills/hb-delegate` in Claude Code or `.agents/skills/hb-delegate` in Codex.
+
+```sh
+node <skill>/delegate.mjs bulk-read --question "<question>" --file path
+node <skill>/delegate.mjs code-write --spec "<specification>" --reference path --output path
+node <skill>/delegate.mjs approve --spend-usd <N> --provider <codex|deepseek>
+```
+
+Repeat `--file` or `--reference` to select files. The command resolves paths within the project, including symlink targets. Bulk reads print the answer. Code writes replace the requested file only after successful generation.
+
+Set `delegation.provider` and optional `delegation.model` in `hornbook.json` or in `harness.json` if the project still uses that name. Having both manifests is refused. The default is the installed Codex model at low effort through OpenAI sign-in. For Codex add `--codex` in an interactive terminal on Linux with a supported Codex sandbox and file-backed ChatGPT sign-in. The worker stages selected inputs in private scratch and runs with a separate read-only, network-disabled tool profile. An unavailable sandbox or sign-in stops the command.
+
+DeepSeek defaults to `deepseek-flash`. It sends the request and named files to the DeepSeek Anthropic-compatible endpoint only with explicit selection, `DEEPSEEK_API_KEY` and an approved allowance. The interactive command above records the terminal user's standing allowance at `HB_HOME/delegation-allowance.json` with mode 0600, using the home directory if `HB_HOME` is unset. DeepSeek checks that the allowance covers the model's peak-rate request bound. Redirects, refusals and incomplete responses fail the request.
+
+Workflow nodes start no Codex worker. The stateless DeepSeek route requires a verified launcher opt-in for the individual run and a launcher-owned, run-bound cumulative budget. When this authorization is unavailable, use bounded reads or search. See [Guards in workflow steps](#guards-in-workflow-steps) for where the Claude hook runs.
+
+## Guards in workflow steps
 
 Claude Code loads a project's plugins for a person working in it, but a workflow step is a separate Claude session that Archon starts, and Archon switches off every installed plugin the step does not name. A step that names none therefore runs with all of them off, `hb-read-guard` included. `archon.workflowPlugins` in `hornbook.json` lists the plugin components whose plugins the Claude steps name:
 

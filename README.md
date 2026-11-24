@@ -31,6 +31,10 @@ node ../hornbook/bin/hb.mjs doctor
 
 If Hornbook makes your project delivery faster, give the repo a star: it helps other teams find it.
 
+## Delegate a large read or routine code write
+
+Run `hb-delegate` from the project root with selected files. Interactive Codex uses OpenAI sign-in on supported Linux hosts. DeepSeek requires explicit configuration, a credential and authorization. The Claude read guard offers delegation alongside bounded reads and search. See [Delegating named files](docs/guide/customising.md#delegating-named-files) for commands and approval requirements.
+
 ## Next reads
 
 - [AGENTS.md](AGENTS.md) — this repository's rules, read before working here.

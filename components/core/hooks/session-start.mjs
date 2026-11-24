@@ -94,6 +94,8 @@ if (process.argv.includes('--forget')) {
   process.exit(0);
 }
 
+class NameCollision extends Error {}
+
 // The project's state folder, as the lookup in names.mjs answers it (a hook cannot import it): .hornbook, or .harness when
 // only that exists; both is refused, and the line below shows the refusal.
 function stateFolder(project) {
@@ -104,17 +106,16 @@ function stateFolder(project) {
         const base = `${source}.backup`;
         let dest = base;
         for (let n = 1; has(join(project, dest)); n++) dest = `${base}.${n}`;
-        const vacant = `test ! -e ${dest} && test ! -L ${dest}`;
-        return `Check tracking: git ls-files -- ${source}\nFor tracked paths: ${vacant} && git mv -- ${source} ${dest}\nOtherwise: ${vacant} && mv -- ${source} ${dest}`;
+        return `git ls-files -- ${source}\nTracked: vacant ${dest} && git mv -- ${source} ${dest}\nElse: vacant ${dest} && mv -- ${source} ${dest}`;
       };
-      throw new Error([
-        `both ${current} and ${old} exist. Identify the authoritative entry and park only the other one at a vacant backup path. Keep both copies.`,
-        'Run these commands from the project root of this session (Git Bash on Windows).',
-        ...(current === state[0] ? ['Confirm the entry belongs to this project and confirm both source and destination are separate from the user store (HB_HOME or your home, including through links). If you cannot confirm separation, resolve it before moving anything. Pause admissions and settle runs and launches before moving project state.'] : []),
-        'Confirm the backup destination is vacant, including dangling links. If occupied, stop and resolve it before moving.',
+      throw new NameCollision([
+        `both ${current} and ${old} exist. Park only the non-authoritative entry.`,
+        'Project root (Git Bash on Windows):',
+        ...(current === state[0] ? ['Confirm it belongs to this project and source and destination are separate from the user store, including through links. If you cannot confirm separation, resolve it before moving anything. Pause admissions and settle runs and launches.'] : []),
+        'vacant() { test ! -e "$1" && test ! -L "$1"; }',
         park(old),
         park(current),
-        'Retry with hb upgrade --bump patch (add --locked to keep the pinned components), then verify with hb doctor.',
+        'Run hb upgrade --bump patch then hb doctor.',
       ].join('\n'));
     }
   }
@@ -147,6 +148,14 @@ try {
   const text = summary();
   if (text) additionalContext = withSummary(additionalContext, text);
 } catch (e) {
-  additionalContext = withSummary(additionalContext, { lines: [], tail: `hb brief: summary unavailable (${e.message}); run hb brief` });
+  if (e instanceof NameCollision) {
+    const combined = withSummary(additionalContext, { lines: [], tail: e.message });
+    // Keep the whole refusal if the policy and advice cannot fit together. The full policy stays available on disk.
+    additionalContext = combined === additionalContext
+      ? `${e.message}\nRead the full policy in .claude/skills/hb-core/policy.md before moving either entry.`
+      : combined;
+  } else {
+    additionalContext = withSummary(additionalContext, { lines: [], tail: `hb brief: summary unavailable (${e.message}); run hb brief` });
+  }
 }
 process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext } }));

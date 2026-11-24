@@ -24,14 +24,19 @@ const hb = (dir, ...args) => spawnSync(process.execPath, [HB, ...args, '--projec
 const node = (cwd, ...args) => spawnSync(process.execPath, args, { cwd, encoding: 'utf8', windowsHide: true, env });
 const everything = (dir) => treeHash(dir, walk(dir).filter((f) => !f.startsWith('.git/') && f !== '.hornbook'));
 const BOTH = 'both .hornbook and .harness exist';
-function guardedStateMove(text, source, dest) {
-  const command = `test ! -e ${dest} && test ! -L ${dest} && git mv -- ${source} ${dest}`;
+function guardedStateMove(text, source, dest, hook = false) {
+  const vacancy = hook ? `vacant ${dest}` : `test ! -e ${dest} && test ! -L ${dest}`;
+  const command = `${vacancy} && git mv -- ${source} ${dest}`;
   const before = text.slice(0, text.indexOf(command));
   assert.ok(text.includes(command), text);
   assert.match(before, /belongs to this project.*source and destination.*separate from the user store.*including through links/);
   assert.match(before, /cannot confirm separation, resolve it before moving anything/);
   assert.match(before, /Pause admissions and settle runs and launches/);
   assert.ok(before.includes(`git ls-files -- ${source}`), text);
+  if (hook) {
+    assert.ok(before.includes('vacant() { test ! -e "$1" && test ! -L "$1"; }'), text);
+    assert.ok(text.includes(`${vacancy} && mv -- ${source} ${dest}`), text);
+  }
 }
 let n = 0;
 
@@ -167,31 +172,32 @@ for (const occupant of ['directory', 'dangling link', 'regular file']) test(`AC4
   assert.equal(hook.status, 0, hook.stderr);
   const context = JSON.parse(hook.stdout).hookSpecificOutput.additionalContext;
   assert.ok(context.includes(BOTH));
-  guardedStateMove(context, '.hornbook', '.hornbook.backup');
+  guardedStateMove(context, '.hornbook', '.hornbook.backup', true);
   assert.equal(everything(dir), before);
   if (link) assert.equal(fs.readlinkSync(path.join(dir, '.hornbook')), link);
   if (occupant === 'regular file') assert.equal(fs.readFileSync(path.join(dir, '.hornbook'), 'utf8'), 'keep this entry');
 });
 
-test('session start preserves the full collision advice beside an 8500-byte policy', () => {
-  const dir = path.join(TEST_TMP, 'project-' + 'é'.repeat(90));
+for (const size of [8500, 9239, 9950]) test(`session start preserves the full collision advice with a ${size}-byte policy`, () => {
+  const dir = path.join(TEST_TMP, `project-${size}-` + 'é'.repeat(90));
   fs.mkdirSync(path.join(dir, '.harness'), { recursive: true });
   fs.symlinkSync(path.join(dir, 'missing'), path.join(dir, '.hornbook'), process.platform === 'win32' ? 'junction' : 'dir');
   const hookDir = path.join(TEST_TMP, 'policy-fixture/hooks');
   fs.mkdirSync(hookDir, { recursive: true });
   const hookFile = path.join(hookDir, 'session-start.mjs');
   fs.copyFileSync(HOOK, hookFile);
-  const policy = 'p'.repeat(8500);
+  const policy = 'p'.repeat(size);
   writeJson(path.join(hookDir, '../policy-core-parts.json'), { text: policy });
   const hook = node(dir, hookFile);
   assert.equal(hook.status, 0, hook.stderr);
   const context = JSON.parse(hook.stdout).hookSpecificOutput.additionalContext;
-  assert.ok(context.startsWith(policy));
+  if (size <= 9239) assert.ok(context.startsWith(policy));
   assert.ok(Buffer.byteLength(context) <= 10000);
   assert.ok(context.includes(BOTH));
-  guardedStateMove(context, '.harness', '.harness.backup');
-  guardedStateMove(context, '.hornbook', '.hornbook.backup');
+  guardedStateMove(context, '.harness', '.harness.backup', true);
+  guardedStateMove(context, '.hornbook', '.hornbook.backup', true);
   assert.match(context, /hb upgrade --bump patch .*hb doctor/);
+  if (size > 9239) assert.match(context, /read .*\.claude\/skills\/hb-core\/policy\.md.* before moving/i);
 });
 
 // A workflow node sets HB_READONLY and needs no summary, so the hook has no reason to look at the folders at all.

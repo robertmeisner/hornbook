@@ -674,7 +674,7 @@ test('a workflow plugin refusal reproduces the failing Claude ID of the active r
       plugins: [{ id: 'core', name: 'hb-core', dir: 'hb-core' }, { id: 'read-guard', name, dir: 'hb-read-guard' }],
     });
     writeFile(path.join(p, '.archon/workflows/hornbook/demo/demo.yaml'),
-      'name: demo\nprovider: claude\nmodel: test\nnodes:\n  - id: work\n    type: ai\n    prompt: "do nothing"\n');
+      `name: demo\nprovider: claude\nmodel: test\nnodes:\n  - id: work\n    prompt: "do nothing"\n    plugins: [hb-core@skills-dir, ${name}@skills-dir]\n`);
     const task = runner();
     const code = 'workflow-plugins';
     const opts = { workflow: 'demo', runTask: task, now: at('2026-11-05T10:00:00.000Z') };

@@ -5,12 +5,14 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { preflightRun, preflightReport, prepareRun } from '../src/archon.mjs';
+import { stepEnv } from '../src/node-env.mjs';
+import { hostPlatform, toolPath } from '../src/tools.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 import { workflowPluginsProblem } from '../src/workflow-plugins.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
 const cli = path.resolve(import.meta.dirname, '../bin/hb.mjs');
-function fixture({ list = ['read-guard'], provider = 'claude' } = {}) {
+function fixture({ list = ['read-guard'], provider = 'claude', nodes } = {}) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'plugin-preflight-'));
   const remote = path.join(root, 'origin.git');
   git(root, 'init', '-q', '--bare', '-b', 'main', remote);
@@ -34,14 +36,14 @@ function fixture({ list = ['read-guard'], provider = 'claude' } = {}) {
     '#!' + process.execPath,
     "import fs from 'node:fs';",
     'const args = process.argv.slice(2);',
-    'fs.appendFileSync(process.env.PLUGIN_CALLS, JSON.stringify({args,cwd:process.cwd(),config:process.env.CLAUDE_CONFIG_DIR,hasConfig:"CLAUDE_CONFIG_DIR" in process.env,routing:process.env.ANTHROPIC_BASE_URL}) + "\\n");',
+    'fs.appendFileSync(process.env.PLUGIN_CALLS, JSON.stringify({args,stub:import.meta.filename,cwd:process.cwd(),config:process.env.CLAUDE_CONFIG_DIR,hasConfig:"CLAUDE_CONFIG_DIR" in process.env,routing:process.env.ANTHROPIC_BASE_URL}) + "\\n");',
     "if (process.env.PLUGIN_STALL_MS && args[0] === 'plugin') await new Promise((resolve) => setTimeout(resolve, Number(process.env.PLUGIN_STALL_MS)));",
     "process.stdout.write(args[0] === 'auth' ? '{\"loggedIn\":true}' : fs.readFileSync(process.env.PLUGIN_RESPONSE, 'utf8'));",
   ].join('\n'));
   if (process.platform === 'win32') writeFile(path.join(bin, 'claude.cmd'), '@"' + process.execPath + '" "' + script + '" %*\r\n');
   else { fs.copyFileSync(script, path.join(bin, 'claude')); fs.chmodSync(path.join(bin, 'claude'), 0o755); }
   writeJson(response, [{ id: 'hb-read-guard@skills-dir', enabled: true }]);
-  const env = { ...process.env, PATH: bin + path.delimiter + process.env.PATH, HB_CLAUDE_CONFIG_DIR: config,
+  const env = { ...process.env, PATH: bin + path.delimiter + process.env.PATH, HB_HOME: path.join(root, 'home'), HB_CLAUDE_CONFIG_DIR: config,
     ANTHROPIC_BASE_URL: 'https://invalid.test', PLUGIN_CALLS: calls, PLUGIN_RESPONSE: response };
   const release = { id: 'fixture', files: {}, archon: { provider, model: 'test', ...(list !== undefined && { workflowPlugins: list }) },
     plugins: [{ id: 'read-guard', name: 'hb-read-guard', dir: 'guard-dir' }] };
@@ -50,18 +52,107 @@ function fixture({ list = ['read-guard'], provider = 'claude' } = {}) {
     writeJson(path.join(dir, '.harness/ledger.json'), { release: 'fixture', files: {} });
     writeJson(path.join(dir, '.harness/releases/fixture/release.json'), release);
     writeFile(path.join(dir, '.archon/workflows/hornbook/demo/demo.yaml'),
-      'name: demo\nprovider: ' + provider + '\nmodel: test\nnodes:\n  - id: work\n    type: ai\n    prompt: "do nothing"\n');
+      'name: demo\nprovider: ' + provider + '\nmodel: test\nnodes:\n' + (nodes ??
+        '  - id: work\n    prompt: "do nothing"\n    plugins: ' + JSON.stringify(release.plugins.map((p) => p.name + '@skills-dir')) + '\n'));
   };
   install(project);
   const readCalls = () => fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trim().split('\n').map(JSON.parse) : [];
-  const push = () => {
-    writeFile(path.join(project, '.claude/skills/guard-dir/SKILL.md'), 'guard\n');
+  const push = (...folders) => {
+    for (const folder of folders.length ? folders : ['guard-dir']) {
+      writeFile(path.join(project, '.claude/skills', folder, 'SKILL.md'), 'guard\n');
+    }
     git(project, 'add', '.claude');
     git(project, 'commit', '-qm', 'plugin');
     git(project, 'push', '-q', 'origin', 'main');
   };
-  return { root, project, config, calls, response, env, release, install, readCalls, push };
+  return { root, project, config, bin, script, response, env, release, install, readCalls, push };
 }
+const cliPreflight = (f) => spawnSync(process.execPath, [cli, 'run', 'demo', '--preflight'], { cwd: f.project, env: f.env, encoding: 'utf8', windowsHide: true });
+
+test('a Claude review without declarations clears the launch gate and CLI preflight without listing plugins', () => {
+  const f = fixture({ nodes: '  - id: review\n    prompt: Review the change.\n' });
+  fs.writeFileSync(f.response, 'not JSON');
+  const cliResult = cliPreflight(f);
+  const launchRefusal = (() => {
+    try { preflightRun(f.project, 'demo', '', { env: f.env }); } catch (error) { return error; }
+  })();
+  assert.deepEqual({
+    launchRefusal: launchRefusal?.refusal,
+    cliExit: cliResult.status,
+    cliPluginRefusal: /unmet:.*claude plugin list --json is unreadable/.test(cliResult.stdout),
+    pluginCalls: f.readCalls().filter((call) => call.args[0] === 'plugin').length,
+  }, { launchRefusal: undefined, cliExit: 0, cliPluginRefusal: false, pluginCalls: 0 }, cliResult.stdout);
+});
+
+test('the guard checks the union of both Claude prompt declarations and ignores other nodes and text', () => {
+  const f = fixture({ list: ['read-guard', 'second', 'ignored'], nodes: `
+  - id: first
+    prompt: |
+      plugins: [ignored@skills-dir]
+    plugins: ["hb-read-guard@skills-dir", third-party@skills-dir, ignored@skills-dir-extra]
+  - id: second
+    provider: claude
+    prompt: Review again.
+  # Comment at the list indentation before the plugin key.
+    "plugins":
+      - 'other@skills-dir' # ignored@skills-dir
+  - id: codex
+    provider: codex
+    prompt: Review with Codex.
+    plugins: [ignored@skills-dir]
+  - id: script
+    bash: echo ok
+    plugins: [ignored@skills-dir]
+  - id: loop
+    loop: Review again.
+    plugins: [ignored@skills-dir]
+` });
+  f.release.plugins.push({ id: 'second', name: 'other', dir: 'other-dir' }, { id: 'ignored', name: 'ignored', dir: 'ignored-dir' });
+  f.install(f.project);
+  f.push('guard-dir', 'other-dir');
+  const first = { id: 'hb-read-guard@skills-dir', enabled: true };
+  writeJson(f.response, [first, { id: 'other@skills-dir', enabled: true }]);
+  assert.throws(() => {
+    writeJson(f.response, [first]);
+    preflightRun(f.project, 'demo', '', { env: f.env });
+  }, { refusal: 'workflow-plugins', workflowPluginName: 'other' });
+  writeJson(f.response, [first, { id: 'other@skills-dir', enabled: true }]);
+  assert.equal(preflightRun(f.project, 'demo', '', { env: f.env }).base, 'main');
+  assert.equal(f.readCalls().length, 2);
+});
+
+test('plugin listing uses the pinned-release step PATH without writing shims or starting Archon', { skip: process.platform === 'win32' }, () => {
+  const f = fixture();
+  f.push();
+  writeJson(f.response, []);
+  const rtk = { version: 'fixture', bin: { [hostPlatform()]: 'rtk' } };
+  f.release.tools = { rtk };
+  writeFile(toolPath('rtk', rtk, f.env), '');
+  f.install(f.project);
+  const stepBin = stepEnv(f.env, { rtk }).PATH.split(path.delimiter)[0];
+  const stepClaude = path.join(stepBin, 'claude');
+  writeFile(stepClaude, fs.readFileSync(f.script, 'utf8').replace(
+    "fs.readFileSync(process.env.PLUGIN_RESPONSE, 'utf8')", `'${JSON.stringify([{ id: 'hb-read-guard@skills-dir', enabled: true }])}'`));
+  fs.chmodSync(stepClaude, 0o755);
+  const shim = path.join(stepBin, 'hb');
+  fs.unlinkSync(shim);
+  const result = cliPreflight(f);
+  const lists = () => f.readCalls().filter((call) => call.args[0] === 'plugin').map((call) => call.stub);
+  assert.deepEqual({ status: result.status, lists: lists() }, { status: 0, lists: [stepClaude] }, result.stdout);
+  assert.ok(!fs.existsSync(shim));
+  assert.ok(!fs.existsSync(f.env.ARCHON_HOME));
+  assert.ok(!fs.existsSync(path.join(f.project, '.harness/runs.jsonl')));
+});
+
+test('preflight reports a step PATH setup failure before listing any plugin', () => {
+  const f = fixture();
+  f.push();
+  writeFile(f.env.HB_HOME, 'a file, so it cannot hold run shims');
+  const result = cliPreflight(f);
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stdout, /unmet:.*step PATH.*(?:ENOTDIR|EEXIST)/);
+  assert.equal(f.readCalls().filter((call) => call.args[0] === 'plugin').length, 0);
+});
 function refused(f, options = {}) {
   assert.throws(() => preflightRun(f.project, 'demo', '', { env: f.env, ...options }), (err) => {
     assert.equal(err.refusal, 'workflow-plugins');
@@ -70,14 +161,14 @@ function refused(f, options = {}) {
   });
 }
 
-test('missing and disabled plugins refuse with one useful coded message in the actual Claude folder', () => {
+test('missing, disabled and errored plugins refuse with one useful coded message in the actual Claude folder', () => {
   const f = fixture();
   f.push();
-  for (const rows of [[], [{ id: 'hb-read-guard@skills-dir', enabled: false }]]) {
+  for (const rows of [[], [{ id: 'hb-read-guard@skills-dir', enabled: false }], [{ id: 'hb-read-guard@skills-dir', enabled: true, errors: ['load failed'] }]]) {
     writeJson(f.response, rows);
     refused(f);
   }
-  assert.equal(f.readCalls().length, 2);
+  assert.equal(f.readCalls().length, 3);
   for (const call of f.readCalls()) {
     assert.deepEqual(call.args, ['plugin', 'list', '--json']);
     assert.equal(call.cwd, f.project);
@@ -180,7 +271,7 @@ test('preflight report and real CLI print unmet and stop before Archon; prepareR
   const report = preflightReport(f.project, 'demo', { env: f.env, auth: () => ({ claude: true }) });
   assert.equal(report.ok, false);
   assert.ok(report.lines.some((line) => line.startsWith('unmet:') && line.includes('hb-read-guard@skills-dir')));
-  const result = spawnSync(process.execPath, [cli, 'run', 'demo', '--preflight'], { cwd: f.project, env: f.env, encoding: 'utf8', windowsHide: true });
+  const result = cliPreflight(f);
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stdout, /unmet:.*hb-read-guard@skills-dir/);
   // A real launch must refuse before looking for or starting Archon, not merely in the report.
@@ -198,7 +289,7 @@ test('preflight report and real CLI print unmet and stop before Archon; prepareR
 test('the plugin list call ends after a fixed limit and a timeout is an unreadable list that names it', () => {
   const f = fixture();
   f.push();
-  const steps = [{ provider: 'claude' }];
+  const steps = [{ provider: 'claude', plugins: ['hb-read-guard@skills-dir'] }];
   const problem = (options) => workflowPluginsProblem(f.project, f.release, steps, { base: 'main', env: f.env, ...options })?.message;
   // The refusal names the 30 s limit when the list result reports a timeout, as run() does for a call that was ended.
   const timedOut = () => ({ ok: false, status: null, stdout: '', stderr: '', error: Object.assign(new Error('spawnSync claude ETIMEDOUT'), { code: 'ETIMEDOUT' }) });

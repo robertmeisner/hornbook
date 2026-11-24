@@ -97,9 +97,27 @@ if (process.argv.includes('--forget')) {
 // The project's state folder, as the lookup in names.mjs answers it (a hook cannot import it): .hornbook, or .harness when
 // only that exists; both is refused, and the line below shows the refusal.
 function stateFolder(project) {
-  const [current, old] = ['.hornbook', '.harness'].map((name) => existsSync(join(project, name)));
-  if (current && old) throw new Error(`both .hornbook and .harness exist in ${project}; keep one: move what .harness holds into .hornbook and delete .harness`);
-  return old ? '.harness' : '.hornbook';
+  const state = ['.hornbook', '.harness'];
+  for (const [current, old] of [state, ['hornbook.json', 'harness.json'], ['hornbook.lock.json', 'harness.lock.json']]) {
+    if (has(join(project, current)) && has(join(project, old))) {
+      const root = resolve(project).split(sep).join('/').replaceAll("'", "'\\''");
+      const park = (source) => {
+        const dest = `${source}.backup`;
+        const vacant = `test ! -e ${dest} && test ! -L ${dest}`;
+        return `Check tracking: git ls-files -- ${source}\nFor tracked paths: ${vacant} && git mv -- ${source} ${dest}\nOtherwise: ${vacant} && mv -- ${source} ${dest}`;
+      };
+      throw new Error([
+        `both ${current} and ${old} exist in ${project}. Identify the authoritative entry and park only the other one at a vacant backup path. Keep both copies.`,
+        `From the project root (use Git Bash on Windows): cd -- '${root}'`,
+        ...(current === state[0] ? ['Confirm the entry belongs to this project and confirm both source and destination are separate from the user store (HB_HOME or your home, including through links). If you cannot confirm separation, resolve it before moving anything. Pause admissions and settle runs and launches before moving project state.'] : []),
+        'Confirm the backup destination is vacant, including dangling links. If occupied, stop and resolve it before moving.',
+        park(old),
+        park(current),
+        'Retry with hb upgrade --bump patch (add --locked to keep the pinned components), then verify with hb doctor.',
+      ].join('\n'));
+    }
+  }
+  return has(join(project, state[1])) ? state[1] : state[0];
 }
 
 // The compact backlog summary: one line per part, offline and time-bounded. A workflow node skips it, as the policy says.

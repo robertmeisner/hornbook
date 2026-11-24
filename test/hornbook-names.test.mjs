@@ -41,7 +41,7 @@ test('AC1: a new project gets hornbook.json and, after a build, hornbook.lock.js
   assert.deepEqual(files(dir), ['hornbook.json', 'hornbook.lock.json']);
 });
 
-test('AC2: an old project builds as before, and hb prints one notice line on stderr and leaves stdout alone', async () => {
+test('AC2: an old project builds as before and hb prints move commands on stderr while leaving stdout alone', async () => {
   const old = project('harness.json');
   const fresh = project('hornbook.json');
   await buildRelease(old, { outDir: path.join(old, 'out') });
@@ -55,10 +55,18 @@ test('AC2: an old project builds as before, and hb prints one notice line on std
   assert.equal(a.status, 0, a.stderr);
   assert.equal(a.stdout, b.stdout);
   assert.equal(b.stderr, '');
-  assert.deepEqual(a.stderr.trimEnd().split('\n'), ['hb: this project still uses harness.json and harness.lock.json; the new names are hornbook.json and hornbook.lock.json']);
-  // The line names only the old files present.
+  assert.equal(a.stderr.split('\n')[0], 'hb: this project still uses harness.json and harness.lock.json; the new names are hornbook.json and hornbook.lock.json');
+  for (const [source, dest] of [['harness.json', 'hornbook.json'], ['harness.lock.json', 'hornbook.lock.json']]) {
+    assert.ok(a.stderr.includes(`git ls-files -- ${source}`));
+    assert.ok(a.stderr.includes(`test ! -e ${dest} && test ! -L ${dest} && git mv -- ${source} ${dest}`));
+    assert.ok(a.stderr.includes(`&& mv -- ${source} ${dest}`));
+  }
+  assert.match(a.stderr, /hb upgrade --bump patch .*hb doctor/);
+  // The notice gives commands only for the old files present.
   fs.rmSync(path.join(old, 'harness.lock.json'));
-  assert.deepEqual(hb(old, 'version').stderr.trimEnd().split('\n'), ['hb: this project still uses harness.json; the new name is hornbook.json']);
+  const remaining = hb(old, 'version').stderr;
+  assert.equal(remaining.split('\n')[0], 'hb: this project still uses harness.json; the new name is hornbook.json');
+  assert.doesNotMatch(remaining, /harness\.lock\.json/);
 });
 
 test('AC3: a rewrite in an old project writes the old names and makes no hornbook file', async () => {
@@ -73,17 +81,37 @@ test('AC3: a rewrite in an old project writes the old names and makes no hornboo
   assert.deepEqual(files(dir), ['harness.json', 'harness.lock.json']);
 });
 
-test('AC4: both names of one file are refused by hb and by the task script, and nothing is written', async () => {
-  for (const [names, both] of [[['hornbook.json', 'harness.json'], 'hornbook.json and harness.json'], [['harness.json', 'hornbook.lock.json', 'harness.lock.json'], 'hornbook.lock.json and harness.lock.json']]) {
-    const dir = project(...names);
+test('AC4: hb, the task script and the session hook refuse occupied file pairs before writing', async () => {
+  const hook = path.join(root, 'components/core/hooks/session-start.mjs');
+  for (const [legacy, current, dangling] of [
+    ['harness.json', 'hornbook.json', false],
+    ['harness.lock.json', 'hornbook.lock.json', false],
+    ['harness.json', 'hornbook.json', true],
+    ['harness.lock.json', 'hornbook.lock.json', true],
+  ]) {
+    const dir = project(...new Set(['harness.json', legacy, ...(!dangling ? [current] : [])]));
+    if (dangling) fs.symlinkSync(path.join(dir, 'missing'), path.join(dir, current), process.platform === 'win32' ? 'junction' : 'file');
     const before = fs.readdirSync(dir).sort();
+    const original = fs.readFileSync(path.join(dir, legacy));
+    const { HB_READONLY: _readonly, ...env } = cleanEnv;
+    const context = spawnSync(process.execPath, [hook], { cwd: dir, encoding: 'utf8', env: { ...env, CLAUDE_PROJECT_DIR: dir }, windowsHide: true });
+    assert.equal(context.status, 0, context.stderr);
     for (const [what, text] of [
       ['hb', hb(dir, 'version').stderr],
       ['hb build', hb(dir, 'build').stderr],
       ['task script', (await runTask(['list'], { project: dir, env: process.env, cwd: dir })).stderr],
-    ]) assert.ok(text.includes(`both ${both} exist`), `${what}: ${text}`);
+      ['hook', JSON.parse(context.stdout).hookSpecificOutput.additionalContext],
+    ]) {
+      assert.ok(text.includes(`both ${current} and ${legacy} exist`), `${what}: ${text}`);
+      assert.match(text, /authoritative entry.*vacant backup path/);
+      assert.ok(text.includes(`test ! -e ${current}.backup && test ! -L ${current}.backup && git mv -- ${current} ${current}.backup`), text);
+      assert.ok(text.includes(`mv -- ${legacy} ${legacy}.backup`), text);
+      assert.match(text, /hb upgrade --bump patch .*hb doctor/);
+    }
     assert.notEqual(hb(dir, 'version').status, 0);
     assert.deepEqual(fs.readdirSync(dir).sort(), before);
+    assert.deepEqual(fs.readFileSync(path.join(dir, legacy)), original);
+    if (dangling) assert.ok(fs.lstatSync(path.join(dir, current)).isSymbolicLink());
   }
   assert.throws(() => loadManifest(project('hornbook.json', 'harness.json')), /both hornbook\.json and harness\.json exist/);
 });
@@ -108,14 +136,14 @@ test('AC5: a git base whose repository holds only harness.json is still resolved
   }
 });
 
-// The literals live in the three copies of the lookup and nowhere in code: the release-folder lock and the profile are
-// read through it too. Whole-line comments are not code.
+// The standalone session-start hook checks the pairs before it can call even an older installed task script.
 const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]));
-test('the old and new names appear only in the three names.mjs copies, which are byte-identical', () => {
+test('the copies of names.mjs are identical and only the standalone hook also names legacy settings', () => {
   const copies = ['src/names.mjs', 'components/backlog/lib/names.mjs', 'components/workflows/.shared/names.mjs'];
   const scripts = ['src', 'bin', 'components'].flatMap((d) => walk(path.join(root, d))).filter((f) => f.endsWith('.mjs')).map((f) => path.relative(root, f).split(path.sep).join('/'));
   const literal = /\bharness(?:\.lock)?\.json\b/;
-  const found = scripts.filter((f) => !copies.includes(f) && fs.readFileSync(path.join(root, f), 'utf8').split('\n').some((l) => !/^\s*\/\//.test(l) && literal.test(l)));
+  const allowed = [...copies, 'components/core/hooks/session-start.mjs'];
+  const found = scripts.filter((f) => !allowed.includes(f) && fs.readFileSync(path.join(root, f), 'utf8').split('\n').some((l) => !/^\s*\/\//.test(l) && literal.test(l)));
   assert.deepEqual(found, []);
   const [first, ...rest] = copies.map((f) => fs.readFileSync(path.join(root, f)));
   for (const copy of rest) assert.ok(first.equals(copy));

@@ -22,8 +22,17 @@ const env = { ...cleanEnv, HB_HOME: path.join(TEST_TMP, 'home'), ARCHON_HOME: pa
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true });
 const hb = (dir, ...args) => spawnSync(process.execPath, [HB, ...args, '--project', dir], { encoding: 'utf8', windowsHide: true, env });
 const node = (cwd, ...args) => spawnSync(process.execPath, args, { cwd, encoding: 'utf8', windowsHide: true, env });
-const everything = (dir) => treeHash(dir, walk(dir).filter((f) => !f.startsWith('.git/')));
+const everything = (dir) => treeHash(dir, walk(dir).filter((f) => !f.startsWith('.git/') && f !== '.hornbook'));
 const BOTH = 'both .hornbook and .harness exist';
+function guardedStateMove(text, source, dest) {
+  const command = `test ! -e ${dest} && test ! -L ${dest} && git mv -- ${source} ${dest}`;
+  const before = text.slice(0, text.indexOf(command));
+  assert.ok(text.includes(command), text);
+  assert.match(before, /belongs to this project.*source and destination.*separate from the user store.*including through links/);
+  assert.match(before, /cannot confirm separation, resolve it before moving anything/);
+  assert.match(before, /Pause admissions and settle runs and launches/);
+  assert.ok(before.includes(`git ls-files -- ${source}`), text);
+}
 let n = 0;
 
 // A git project with a bare origin, a manifest under `manifest`, and optionally a state folder that is there before apply.
@@ -115,6 +124,7 @@ test('AC3: a project with only .harness works as before, every file lands under 
   for (const args of [['doctor', '--json'], ['task', 'list'], ['version']]) {
     const res = hb(dir, ...args);
     assert.deepEqual(res.stderr.split('\n').filter((l) => l.startsWith('hb: this project')), [line], `${args.join(' ')}: ${res.stderr}`);
+    guardedStateMove(res.stderr, '.harness', '.hornbook');
     assert.ok(res.status === 0 || args[0] === 'doctor', `${args.join(' ')}: ${res.stderr}`);
   }
   // hb run reads the active release from .harness (the release pins no Archon here, so it stops at that, writing nothing).
@@ -128,26 +138,35 @@ test('AC3: a project with only .harness works as before, every file lands under 
   assert.equal(fs.existsSync(path.join(dir, '.hornbook')), false);
 });
 
-test('AC4: a project holding both folders is refused by hb, the task script, the gate script and the hook, and nothing is written', async () => {
+for (const dangling of [false, true]) test(`AC4: hb, task, gate and hook refuse both state names (dangling destination: ${dangling})`, async () => {
   const dir = await copyOf('new');
-  fs.mkdirSync(path.join(dir, '.harness'));
+  const live = dangling ? '.harness' : '.hornbook';
+  if (dangling) {
+    fs.renameSync(path.join(dir, '.hornbook'), path.join(dir, live));
+    fs.symlinkSync(path.join(dir, 'missing'), path.join(dir, '.hornbook'), process.platform === 'win32' ? 'junction' : 'dir');
+  } else fs.mkdirSync(path.join(dir, '.harness'));
+  const link = dangling && fs.readlinkSync(path.join(dir, '.hornbook'));
   const before = everything(dir);
   const call = fs.readFileSync(path.join(dir, '.archon/workflows/harness/harness-selftest/harness-selftest.yaml'), 'utf8').match(/gate\.mjs verify (\S+) ([0-9a-f]{64})/);
   for (const [what, res] of [
     ['hb doctor', hb(dir, 'doctor')],
     ['hb task', hb(dir, 'task', 'list')],
     ['hb run', hb(dir, 'run', 'harness-selftest')],
-    ['task script', node(dir, '.hornbook/bin/task.mjs', 'list')],
+    ['task script', node(dir, `${live}/bin/task.mjs`, 'list')],
     ['gate script', node(dir, '.archon/workflows/harness/.shared/gate.mjs', 'verify', call[1], call[2])],
   ]) {
     assert.notEqual(res.status, 0, what);
     assert.ok((res.stdout + res.stderr).includes(BOTH), `${what}: ${res.stdout}${res.stderr}`);
+    guardedStateMove(res.stdout + res.stderr, '.hornbook', '.hornbook.backup');
   }
   // The hook never blocks a session: it puts the refusal into the context it hands over.
   const hook = node(dir, HOOK);
   assert.equal(hook.status, 0, hook.stderr);
-  assert.ok(JSON.parse(hook.stdout).hookSpecificOutput.additionalContext.includes(BOTH));
+  const context = JSON.parse(hook.stdout).hookSpecificOutput.additionalContext;
+  assert.ok(context.includes(BOTH));
+  guardedStateMove(context, '.hornbook', '.hornbook.backup');
   assert.equal(everything(dir), before);
+  if (dangling) assert.equal(fs.readlinkSync(path.join(dir, '.hornbook')), link);
 });
 
 // A workflow node sets HB_READONLY and needs no summary, so the hook has no reason to look at the folders at all.

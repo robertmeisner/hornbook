@@ -138,17 +138,20 @@ test('AC3: a project with only .harness works as before, every file lands under 
   assert.equal(fs.existsSync(path.join(dir, '.hornbook')), false);
 });
 
-for (const dangling of [false, true]) test(`AC4: hb, task, gate and hook refuse both state names (dangling destination: ${dangling})`, async () => {
+for (const occupant of ['directory', 'dangling link', 'regular file']) test(`AC4: hb, task, gate and hook refuse both state names (${occupant})`, async () => {
   const dir = await copyOf('new');
-  const live = dangling ? '.harness' : '.hornbook';
-  if (dangling) {
+  const live = occupant === 'directory' ? '.hornbook' : '.harness';
+  if (occupant === 'directory') fs.mkdirSync(path.join(dir, '.harness'));
+  else {
     fs.renameSync(path.join(dir, '.hornbook'), path.join(dir, live));
-    fs.symlinkSync(path.join(dir, 'missing'), path.join(dir, '.hornbook'), process.platform === 'win32' ? 'junction' : 'dir');
-  } else fs.mkdirSync(path.join(dir, '.harness'));
-  const link = dangling && fs.readlinkSync(path.join(dir, '.hornbook'));
+    if (occupant === 'dangling link') fs.symlinkSync(path.join(dir, 'missing'), path.join(dir, '.hornbook'), process.platform === 'win32' ? 'junction' : 'dir');
+    else fs.writeFileSync(path.join(dir, '.hornbook'), 'keep this entry');
+  }
+  const link = occupant === 'dangling link' && fs.readlinkSync(path.join(dir, '.hornbook'));
   const before = everything(dir);
   const call = fs.readFileSync(path.join(dir, '.archon/workflows/harness/harness-selftest/harness-selftest.yaml'), 'utf8').match(/gate\.mjs verify (\S+) ([0-9a-f]{64})/);
   for (const [what, res] of [
+    ['hb version', hb(dir, 'version')],
     ['hb doctor', hb(dir, 'doctor')],
     ['hb task', hb(dir, 'task', 'list')],
     ['hb run', hb(dir, 'run', 'harness-selftest')],
@@ -166,7 +169,29 @@ for (const dangling of [false, true]) test(`AC4: hb, task, gate and hook refuse 
   assert.ok(context.includes(BOTH));
   guardedStateMove(context, '.hornbook', '.hornbook.backup');
   assert.equal(everything(dir), before);
-  if (dangling) assert.equal(fs.readlinkSync(path.join(dir, '.hornbook')), link);
+  if (link) assert.equal(fs.readlinkSync(path.join(dir, '.hornbook')), link);
+  if (occupant === 'regular file') assert.equal(fs.readFileSync(path.join(dir, '.hornbook'), 'utf8'), 'keep this entry');
+});
+
+test('session start preserves the full collision advice beside an 8500-byte policy', () => {
+  const dir = path.join(TEST_TMP, 'project-' + 'é'.repeat(90));
+  fs.mkdirSync(path.join(dir, '.harness'), { recursive: true });
+  fs.symlinkSync(path.join(dir, 'missing'), path.join(dir, '.hornbook'), process.platform === 'win32' ? 'junction' : 'dir');
+  const hookDir = path.join(TEST_TMP, 'policy-fixture/hooks');
+  fs.mkdirSync(hookDir, { recursive: true });
+  const hookFile = path.join(hookDir, 'session-start.mjs');
+  fs.copyFileSync(HOOK, hookFile);
+  const policy = 'p'.repeat(8500);
+  writeJson(path.join(hookDir, '../policy-core-parts.json'), { text: policy });
+  const hook = node(dir, hookFile);
+  assert.equal(hook.status, 0, hook.stderr);
+  const context = JSON.parse(hook.stdout).hookSpecificOutput.additionalContext;
+  assert.ok(context.startsWith(policy));
+  assert.ok(Buffer.byteLength(context) <= 10000);
+  assert.ok(context.includes(BOTH));
+  guardedStateMove(context, '.harness', '.harness.backup');
+  guardedStateMove(context, '.hornbook', '.hornbook.backup');
+  assert.match(context, /hb upgrade --bump patch .*hb doctor/);
 });
 
 // A workflow node sets HB_READONLY and needs no summary, so the hook has no reason to look at the folders at all.

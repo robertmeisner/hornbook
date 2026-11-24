@@ -34,19 +34,20 @@ const moveHelp = (source, dest) => [
 ].join('\n');
 const retryMove = 'Retry with hb upgrade --bump patch (add --locked to keep the pinned components), then verify with hb doctor.';
 
+function parkHelp(dir, source) {
+  const base = `${source}.backup`;
+  let dest = base;
+  for (let n = 1; has(dir, dest); n++) dest = `${base}.${n}`;
+  return moveHelp(source, dest);
+}
+
 function collision(dir, kind, current, old) {
-  const park = (source) => {
-    const base = `${source}.backup`;
-    let dest = base;
-    for (let n = 1; has(dir, dest); n++) dest = `${base}.${n}`;
-    return moveHelp(source, dest);
-  };
   return [
     `both ${current} and ${old} exist in ${path.resolve(dir)}. Identify the authoritative entry and park only the other one at a vacant backup path. Keep both copies.`,
     fromRoot(dir),
     ...(kind === 'state' ? [stateMoveSafety] : []),
-    park(old),
-    park(current),
+    parkHelp(dir, old),
+    parkHelp(dir, current),
     retryMove,
   ].join('\n');
 }
@@ -59,6 +60,15 @@ function nameIn(dir, kind) {
   const { current, old } = PAIRS[kind];
   const present = has(dir, current), legacy = has(dir, old);
   if (present && legacy) throw new Error(collision(dir, kind, current, old));
+  if (kind === 'lock' && (present || legacy)) {
+    const selected = present ? current : old;
+    // Parking the dangling pin also prevents a new pin from creating an occupied pair.
+    if (!fs.existsSync(path.join(dir, selected))) throw new Error([
+      `cannot read ${selected} in ${path.resolve(dir)}. Repair the link or park the entry before retrying.`,
+      fromRoot(dir),
+      parkHelp(dir, selected),
+    ].join('\n'));
+  }
   if (present) return current;
   return legacy || (kind === 'lock' && nameIn(dir, 'manifest') === FILES.manifest.old) ? old : current;
 }

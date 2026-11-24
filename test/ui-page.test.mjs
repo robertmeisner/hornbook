@@ -698,6 +698,26 @@ test('a named path that is not a project, unreadable, without a release, named t
   }
 });
 
+test('hb ui checks an earlier project for occupied names before fetching any board', () => {
+  const box = sandbox('occupied');
+  const first = projectOn(box, 'first');
+  const last = projectOn(box, 'last');
+  const trackingRef = 'refs/remotes/origin/hb/backlog';
+  git(first, 'update-ref', '-d', trackingRef);
+  writeJson(path.join(first, 'hornbook.json'), { name: 'duplicate' });
+  const empty = path.join(box.root, 'empty.git');
+  git(box.root, 'init', '-q', '--bare', empty);
+  git(last, 'remote', 'set-url', 'origin', empty);
+  const result = spawnSync(process.execPath, [CLI, 'ui', '--project', first, '--project', last], {
+    cwd: box.root, encoding: 'utf8', windowsHide: true, env: { ...process.env, TMPDIR: box.snapshots, TMP: box.snapshots, TEMP: box.snapshots },
+  });
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.equal(git(first, 'for-each-ref', '--format=%(refname)', trackingRef), '');
+  assert.match(result.stderr, /both hornbook\.json and harness\.json exist/);
+  assert.match(result.stderr, /git mv -- harness\.json harness\.json\.backup/);
+});
+
 test('a busy page port is refused before anything starts', async () => {
   const box = sandbox('busy');
   const only = projectOn(box, 'busy');

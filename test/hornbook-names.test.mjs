@@ -138,6 +138,22 @@ test('AC5: a git base whose repository holds only harness.json is still resolved
   }
 });
 
+test('updating refuses a lone dangling pin before creating its target or another pin', () => {
+  for (const [manifest, pin] of [['hornbook.json', 'harness.lock.json'], ['hornbook.json', 'hornbook.lock.json'], ['harness.json', 'harness.lock.json']]) {
+    const dir = project(manifest);
+    const target = path.join(TEST_TMP, `outside-${n}.json`);
+    const link = path.join(dir, pin);
+    fs.symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'file');
+    const result = hb(dir, 'update', '--json');
+    assert.notEqual(result.status, 0, result.stdout);
+    assert.ok(result.stderr.includes(`cannot read ${pin}`), result.stderr);
+    assert.ok(result.stderr.includes(`mv -- ${pin} ${pin}.backup`), result.stderr);
+    assert.equal(fs.existsSync(target), false);
+    assert.ok(fs.lstatSync(link).isSymbolicLink());
+    assert.deepEqual(files(dir), [manifest, pin].sort());
+  }
+});
+
 // The standalone session-start hook checks the pairs before it can call even an older installed task script.
 const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]));
 test('the copies of names.mjs are identical and only the standalone hook also names legacy settings', () => {

@@ -100,7 +100,6 @@ function stateFolder(project) {
   const state = ['.hornbook', '.harness'];
   for (const [current, old] of [state, ['hornbook.json', 'harness.json'], ['hornbook.lock.json', 'harness.lock.json']]) {
     if (has(join(project, current)) && has(join(project, old))) {
-      const root = resolve(project).split(sep).join('/').replaceAll("'", "'\\''");
       const park = (source) => {
         const base = `${source}.backup`;
         let dest = base;
@@ -109,8 +108,8 @@ function stateFolder(project) {
         return `Check tracking: git ls-files -- ${source}\nFor tracked paths: ${vacant} && git mv -- ${source} ${dest}\nOtherwise: ${vacant} && mv -- ${source} ${dest}`;
       };
       throw new Error([
-        `both ${current} and ${old} exist in ${project}. Identify the authoritative entry and park only the other one at a vacant backup path. Keep both copies.`,
-        `From the project root (use Git Bash on Windows): cd -- '${root}'`,
+        `both ${current} and ${old} exist. Identify the authoritative entry and park only the other one at a vacant backup path. Keep both copies.`,
+        'Run these commands from the project root of this session (Git Bash on Windows).',
         ...(current === state[0] ? ['Confirm the entry belongs to this project and confirm both source and destination are separate from the user store (HB_HOME or your home, including through links). If you cannot confirm separation, resolve it before moving anything. Pause admissions and settle runs and launches before moving project state.'] : []),
         'Confirm the backup destination is vacant, including dangling links. If occupied, stop and resolve it before moving.',
         park(old),

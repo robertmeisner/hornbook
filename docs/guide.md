@@ -84,6 +84,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
 - [`guide/updating.md`](guide/updating.md): keeping the harness up to date and behaviour probes.
   - [Keeping the harness up to date](guide/updating.md#keeping-the-harness-up-to-date)
   - [Move an existing project to the Hornbook names](guide/updating.md#move-an-existing-project-to-the-hornbook-names)
+  - [Restore a missing rollback payload](guide/updating.md#restoring-a-missing-rollback-payload)
   - [Behaviour probes](guide/updating.md#behaviour-probes)
 - [`guide/uninstall.md`](guide/uninstall.md): taking it out again and removing it.
   - [Taking it out again](guide/uninstall.md#taking-it-out-again)

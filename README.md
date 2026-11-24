@@ -68,7 +68,9 @@ The project-root moves are `harness.json` → `hornbook.json`, `harness.lock.jso
 
 Record each move. Run `hb upgrade --bump patch` to activate and reconcile the moved state, or add `--locked` to keep matching pins. Verify with `hb doctor` and save the setup from the selected paths. To restore the starting layout, reverse only the moves you recorded, in reverse order, then run `hb rollback --to <saved-release>` and verify again. Review settings and pins separately. See the [full move and rollback procedure](docs/guide/updating.md#move-an-existing-project-to-the-hornbook-names).
 
-The shared user store is separate. Hornbook reads `.dev-harness` in place when it is the only store in the selected parent (`HB_HOME` or the OS home). Its owner can rename it by hand to `.hornbook` in that parent once older releases have stopped using it and the destination is vacant, including dangling links. See [User store](#user-store).
+The shared user store is separate. Hornbook reads `.dev-harness` in place when it is the only store in the selected parent (`HB_HOME` or the OS home). Before its owner renames it by hand to `.hornbook` in that parent, pause new activity and let all store users finish across projects, including runs, checks and background services. Confirm older releases have stopped using it and the destination is vacant, including dangling links. See [User store](#user-store).
+
+After the rename, use `git remote -v` in affected checkouts to find local `origin` URLs that still point into the old store. Confirm the corresponding path under the new store holds the same bare repository, then use `git remote set-url origin <new-bare-path>`. Update any separately configured push URL that pointed to the moved repository with `git remote set-url --push origin <new-bare-path>`. Check the URLs again and run `git ls-remote origin` to verify that the expected refs are reachable. Run `hb sync` in each affected project with the current builder to refresh managed Codex RTK hooks and check its output before resuming activity.
 
 ### Setup, checks and limits
 

@@ -50,7 +50,6 @@ const allowances = {
     /(?<=^- \*\*test\/test-root\.mjs\*\* .*?)The root sits inside `~\/\.dev-harness`,/,
     /^- \*\*The count:\*\* each `npm test` run keeps an entry in the `running-suites` folder under the test root \(`HB_TEST_TMP`, or `~\/\.dev-harness\/test-tmp`\)\./,
     /(?<=^- \*\*Where dumps go\.\*\* .*?the helper uses `stall-dumps` under the test root \()`~\/\.dev-harness\/test-tmp\/stall-dumps`, see Helpers\)/,
-    /copies the task script into `\.harness\/bin`/,
     /(?<=^Measured with DH-68, .*?Defender exclusion of )`~\/\.dev-harness`/,
   ],
   'components/authoring/hb-archon/SKILL.md': [
@@ -85,6 +84,9 @@ test('shipped names use the current project and store layout', () => {
       if (heading && legacySections[file]?.includes(heading[2])) block = heading[1].length;
       if (block) return;
       if (section && section === storeSections[file]) line = line.replace(storeSelection, '');
+      if (file === 'docs/testing.md' && section === 'Helpers') {
+        line = line.replace(/^  - `clone\(root, remote, name\)` clones the remote, sets a test identity and copies the task script into `\.harness\/bin`\.$/, '');
+      }
       for (const allowed of allowances[file] ?? []) line = line.replace(allowed, '');
       for (const match of line.matchAll(legacy)) unexpected.push(`${file}:${index + 1}: ${match[0]}`);
     });

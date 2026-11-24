@@ -1,0 +1,1522 @@
+// Backlog model, receipt validation and derived state. Gates read only the model and the git objects receipts name.
+import { NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, normativeValues, openQuestions, parseTask, parseYaml, sectionHashes, sha256, taskVersion } from './format.mjs';
+import { isId } from './cache.mjs';
+import { HANDOVER_ROLES, handoverProblems } from './handover.mjs';
+import { git } from './ledger.mjs';
+import { fastLaneDiff, fastLaneSettings } from './fast-lane.mjs';
+
+export const STAGE = Object.fromEntries(STATUSES.map((s, i) => [s, i]));
+// CLOSED is a terminal stage outside the flow: the PO closes a task with a reason and may reopen it. It ranks after
+// DONE, so every "at this stage or later" comparison reads a closed task as ended; STATUSES stays the flow itself.
+export const CLOSED = 'CLOSED';
+STAGE[CLOSED] = STATUSES.length;
+export const CLOSE_KINDS = ['declined', 'duplicate', 'obsolete', 'not-a-fit'];
+export const ended = (stage) => stage === 'DONE' || stage === CLOSED;
+const TYPE_STAGE = {
+  draft: 'REFINING', grill: 'REFINING', 'po-decision': 'READY', claim: 'IMPLEMENTING', heartbeat: 'IMPLEMENTING', run: 'IMPLEMENTING',
+  review: 'REVIEW', verify: 'VERIFY', 'owner-decision': 'ACCEPTANCE',
+  // A delivery outside the workflows (hb task direct) stands where a verify stands, so what clears a verify clears it.
+  direct: 'VERIFY',
+};
+const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'appointment', 'handover', 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'goal-fit', 'answer', 'landing']);
+export const TYPES = new Set([...Object.keys(TYPE_STAGE), 'adjudication', 'recheck', ...CONTROL]);
+const MATERIAL = new Set(['blocker', 'should']);
+// The four role fields: a save that changes only these keeps the task's version evidence through a role-change receipt.
+export const ROLE_FIELDS = ['po', 'owner', 'coordinator', 'implementer'];
+export const DISPOSITIONS = ['accepted', 'rejected', 'deferred'];
+
+export function receiptStage(r) {
+  if (r.type === 'adjudication' || r.type === 'recheck') return r.subject === 'code' ? 'REVIEW' : 'REFINING';
+  return TYPE_STAGE[r.type] ?? null;
+}
+
+const REQUIRED = {
+  draft: ['taskVersion'], grill: ['taskVersion', 'findings'], adjudication: ['subject', 'dispositions'], recheck: ['subject', 'findings'],
+  'po-decision': ['outcome', 'taskVersion', 'channel'], claim: ['taskVersion', 'branch', 'baseline'], heartbeat: [], run: ['run', 'head', 'verdict'],
+  review: ['base', 'head', 'findings'], verify: ['integrated', 'integration', 'range', 'reviewedHead', 'checks'],
+  'owner-decision': ['outcome', 'channel'], 'scope-change': ['reason'], checkpoint: ['condition', 'reason'], resume: ['channel'],
+  handover: ['scope', 'authorization', 'selection'], release: ['reason'], delegation: ['role', 'delegate', 'scope', 'channel'], appointment: ['delegate', 'scope', 'channel', 'owner'], 'dependency-override': ['dependency', 'reason'],
+  migrated: ['legacyStage', 'history'], 'fast-lane': ['taskVersion', 'attestation'], 'fast-lane-diff': ['taskVersion', 'selection', 'base', 'head', 'digest', 'attestation'],
+  'path-change': ['from', 'to', 'paths', 'attestation'], 'role-change': ['from', 'to', 'roles', 'attestation'],
+  interpretation: ['taskVersion', 'run', 'question'],
+  close: ['kind', 'reason'], reopen: ['channel'], 'goal-fit': ['verdict', 'reason'], answer: ['receipt', 'finding'],
+  landing: ['branch', 'commit', 'verify', 'integrated', 'channel'],
+  direct: ['route', 'taskVersion', 'integrated', 'integration', 'range', 'files', 'implementers', 'review', 'checks', 'checksCommit', 'channel'],
+};
+
+export function validateReceipt(r) {
+  const problems = [];
+  if (!TYPES.has(r.type)) return [`unknown receipt type ${r.type}`];
+  for (const k of ['task', 'type', 'at', 'actor', 'role', 'harness']) if (r[k] === undefined) problems.push(`missing ${k}`);
+  for (const k of ['id', 'kind', 'host', 'session', 'model']) if (!r.actor?.[k]) problems.push(`missing actor.${k}`);
+  for (const k of REQUIRED[r.type]) if (r[k] === undefined || r[k] === '') problems.push(`missing ${k}`);
+  if (r.type === 'handover') problems.push(...handoverProblems(r));
+  if (r.type === 'delegation' && (typeof r.channel !== 'string' || !r.channel.trim())) problems.push('invalid delegation channel');
+  if (r.type === 'appointment' && (![r.delegate, r.scope, r.channel, r.owner].every((x) => typeof x === 'string' && x.trim()) || !/^human:\S+$/.test(r.owner) || !/^[a-z]+:\S+$/.test(r.delegate))) problems.push('invalid appointment');
+  if ((r.type === 'adjudication' || r.type === 'recheck') && !['task', 'code'].includes(r.subject)) problems.push('subject must be task or code');
+  if (r.type === 'recheck' && r.subject === 'task' && !r.taskVersion) problems.push('missing taskVersion');
+  if (r.type === 'recheck' && r.subject === 'code' && !r.head) problems.push('missing head');
+  if (r.type === 'fast-lane-diff' && (r.attestation !== 'eligible' || !/^[0-9a-f]{64}$/.test(r.digest ?? ''))) problems.push('invalid diff attestation');
+  if (r.type === 'path-change') {
+    if (!/^[0-9a-f]{64}$/.test(r.from ?? '') || !/^[0-9a-f]{64}$/.test(r.to ?? '')) problems.push('from and to must be full task versions');
+    if (r.attestation !== 'paths-only') problems.push('invalid path-change attestation');
+    if (!Array.isArray(r.paths) || !r.paths.length || r.paths.some((p) => typeof p !== 'string' || !p.trim())) problems.push('paths must be a nonempty list of paths');
+    else if (r.from === r.to) problems.push('from and to must differ');
+  }
+  if (r.type === 'role-change') {
+    if (!/^[0-9a-f]{64}$/.test(r.from ?? '') || !/^[0-9a-f]{64}$/.test(r.to ?? '')) problems.push('from and to must be full task versions');
+    if (r.attestation !== 'roles-only') problems.push('invalid role-change attestation');
+    // A role may be empty (a cleared role), so `roles` is checked here rather than through REQUIRED's no-empty rule.
+    const roles = r.roles;
+    if (!roles || typeof roles !== 'object' || Array.isArray(roles) || Object.keys(roles).sort().join('\0') !== [...ROLE_FIELDS].sort().join('\0')
+      || ROLE_FIELDS.some((k) => typeof roles[k] !== 'string')) problems.push(`roles must name ${ROLE_FIELDS.slice(0, -1).join(', ')} and ${ROLE_FIELDS.at(-1)} as text`);
+    else if (r.from === r.to) problems.push('from and to must differ');
+    // The owner in force at the from version, and the effective owner after the edit, pinned when the change was
+    // recorded: a later role default cannot move either.
+    if (typeof r.ownerInForce !== 'string') problems.push('ownerInForce must name the owner in force at the from version as text');
+    if (typeof r.ownerAfter !== 'string') problems.push('ownerAfter must name the owner in force after the edit as text');
+  }
+  if (r.type === 'fast-lane' && !['observable', 'full'].includes(r.attestation)) problems.push('fast lane requires observability attestation');
+  if (r.type === 'interpretation' && (!/^[0-9a-f]{64}$/.test(r.taskVersion ?? '') || !['run', 'question'].every((k) => typeof r[k] === 'string' && r[k].trim()) || !(Number.isInteger(r.criterion) && r.criterion > 0 && typeof r.answer === 'string' && r.answer.trim() && r.done === undefined || r.criterion === undefined && r.answer === undefined && typeof r.done === 'string' && r.done.trim()))) problems.push('invalid interpretation');
+  if (r.type === 'answer' && [r.receipt, r.finding].some((x) => typeof x !== 'string' || !x.trim())) problems.push('an answer names the finding receipt and id');
+  if (r.type === 'landing') {
+    // A model entry's `commit` is the ledger commit that wrote it, so the entry is judged by `landed`, the receipt's own commit
+    // (always present on an entry, empty when the receipt names none); a raw receipt by its `commit`.
+    if (!/^[0-9a-f]{40}$/.test(('landed' in r ? r.landed : r.commit) ?? '') || !/^[0-9a-f]{40}$/.test(r.integrated ?? '')) problems.push('commit and integrated must be full 40-character commit ids');
+    if (['branch', 'verify', 'channel'].some((k) => typeof r[k] !== 'string' || !r[k].trim())) problems.push('branch, verify and channel must be text');
+    if (r.pr !== undefined && !/^https?:\/\/\S+$/.test(r.pr)) problems.push('pr must be an http or https URL');
+  }
+  if (r.type === 'po-decision' && !['approve', 'decline'].includes(r.outcome)) problems.push('outcome must be approve or decline');
+  if (r.type === 'owner-decision' && !['accept', 'reject'].includes(r.outcome)) problems.push('outcome must be accept or reject');
+  if (r.type === 'owner-decision' && r.outcome === 'accept' && !r.verify) problems.push('accept must name the verify receipt');
+  if (r.type === 'owner-decision' && r.outcome === 'reject' && !STATUSES.slice(1).includes(r.returnTo)) problems.push('reject needs returnTo');
+  if (r.type === 'migrated' && !STATUSES.includes(r.legacyStage)) problems.push('legacyStage must be a status');
+  if (r.type === 'close' && !CLOSE_KINDS.includes(r.kind)) problems.push(`kind must be one of ${CLOSE_KINDS.join(', ')}`);
+  if (r.type === 'close' && r.kind === 'duplicate' && !r.duplicateOf) problems.push('a duplicate names the task it duplicates in duplicateOf');
+  if (r.type === 'direct') {
+    const text = (v) => typeof v === 'string' && v.trim() !== '';
+    const sha = (v) => /^[0-9a-f]{40,64}$/.test(v ?? '');
+    if (r.route !== 'direct') problems.push('route must be direct');
+    if (!sha(r.range?.base) || !sha(r.range?.head) || r.range.base === r.range.head || r.integrated !== r.range.head) problems.push('range must name two different full commits, its head the integrated one');
+    if (!Array.isArray(r.files) || r.files.some((f) => !text(f))) problems.push('files must be a list of paths');
+    if (!Array.isArray(r.implementers) || !r.implementers.length || r.implementers.some((a) => !/^[a-z]+:\S+$/.test(a ?? ''))) problems.push('implementers must name at least one actor');
+    if (!text(r.review?.receipt) || !text(r.review?.reviewer) || r.review.reviewer === r.actor?.id || r.implementers?.includes?.(r.review.reviewer)) problems.push('review must name a review receipt by someone other than the actor and the implementers');
+    if (!sha(r.checksCommit) || !Array.isArray(r.checks) || !r.checks.length || r.checks.some((c) => !text(c?.name) || !text(c?.command) || c.exitCode !== 0)) problems.push('checks must be passed checks with name, command and exit code 0, on a full commit');
+  }
+  for (const f of r.findings ?? []) if (!f.id || !f.severity) problems.push('each finding needs id and severity');
+  // The task section a finding cites, and a hash of each section the reviewed version had (DH-727).
+  const reviews = r.type === 'grill' || (r.type === 'recheck' && r.subject === 'task');
+  if ((r.findings ?? []).some((f) => f.section !== undefined && (!reviews || !NORMATIVE_SECTIONS.includes(f.section)))) problems.push(`a finding section must be one of ${NORMATIVE_SECTIONS.join(', ')}, on a task grill or recheck`);
+  if (r.sections !== undefined && (!reviews || !r.sections || typeof r.sections !== 'object' || Array.isArray(r.sections) || Object.entries(r.sections).some(([k, h]) => !NORMATIVE_SECTIONS.includes(k) || !/^[0-9a-f]{64}$/.test(h)))) problems.push('malformed sections: each key one of the six normative sections, each value a 64-hex hash');
+  // A reviewer's mechanical observations, recorded beside the findings of a task grill or task recheck.
+  if (r.observations !== undefined && (!(r.type === 'grill' || (r.type === 'recheck' && r.subject === 'task')) || !Array.isArray(r.observations) || r.observations.some((o) => !o || !['change', 'prerequisite'].includes(o.intent) || !['pass', 'fail', 'untestable'].includes(o.result) || ![o.criterion, o.evidence].every((x) => typeof x === 'string' && x.trim())))) problems.push('malformed observations');
+  // The full references of the earlier findings a reviewer checked and found resolved, on a task grill or task recheck.
+  if (r.rechecked !== undefined && (!(r.type === 'grill' || (r.type === 'recheck' && r.subject === 'task')) || !Array.isArray(r.rechecked) || r.rechecked.some((id) => typeof id !== 'string' || !id.trim()))) problems.push('malformed rechecked list');
+  if (r.advice !== undefined && (!(r.type === 'review' || (r.type === 'recheck' && r.subject === 'code')) || r.policy !== 'defects-only-v1' || !Array.isArray(r.advice) || r.advice.some((f) => !f || typeof f.id !== 'string' || !f.id.trim() || typeof f.text !== 'string' || !f.text.trim()))) problems.push('malformed code review advice');
+  if (r.policy !== undefined && (r.policy !== 'defects-only-v1' || !(r.type === 'review' || (r.type === 'recheck' && r.subject === 'code')) || !Array.isArray(r.advice) || (r.findings ?? []).some((f) => f.severity !== 'blocker'))) problems.push('invalid code review policy');
+  if (r.coverage !== undefined && (!Array.isArray(r.coverage) || r.coverage.some((c) => !c?.receipt || !c.finding || !['resolved', 'unresolved'].includes(c.result) || !c.sourceHead || !c.head || c.head !== r.head || (c.evidence !== undefined && !evidenceShape(c.evidence))))) problems.push('malformed coverage attestation');
+  if (r.type === 'recheck' && r.branch !== undefined && typeof r.branch !== 'boolean') problems.push('malformed branch attestation');
+  if (r.type === 'verify' && r.repairedTaskHeads !== undefined && (!Array.isArray(r.repairedTaskHeads) || r.repairedTaskHeads.some((h) => typeof h !== 'string' || !/^[0-9a-f]{40,64}$/.test(h)))) problems.push('malformed repaired task heads');
+  if (r.type === 'verify' && r.repairedIntegrationHeads !== undefined && (!Array.isArray(r.repairedIntegrationHeads) || r.repairedIntegrationHeads.some((h) => typeof h !== 'string' || !/^[0-9a-f]{40,64}$/.test(h)))) problems.push('malformed repaired integration heads');
+  if (r.type === 'adjudication') {
+    if (!Array.isArray(r.dispositions)) problems.push('dispositions must be a list');
+    else if (r.dispositions.some((d) => !d?.receipt || !d.finding || !DISPOSITIONS.includes(d.disposition))) problems.push(`each disposition needs receipt, finding and one of ${DISPOSITIONS.join(', ')}`);
+  }
+  return problems;
+}
+
+// --- model ---
+
+export function buildModel(files, order) {
+  const tasks = new Map();
+  const receipts = new Map();
+  const errors = [];
+  const taskErrors = [];
+  const newer = [];
+  const versions = new Set();
+  // Snapshot text, kept by version and parsed only when a path-change receipt needs values for a version no task file
+  // holds any more. A large ledger reads with the same cost as before.
+  const versionRaw = new Map();
+  let config = {}, hb = {}, hbError = [...files.keys()].some((name) => name.startsWith('hb.json/')) ? 'hb.json must be a file containing an object' : null;
+  let seq = order.size;
+  for (const [name, text] of [...files].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    try {
+      if (name === 'config.yml') config = parseYaml(text.replace(/\r\n/g, '\n'));
+      else if (name === 'hb.json') {
+        if (text.startsWith('\0hb.json: ')) throw new Error(text.slice('\0hb.json: '.length));
+        const value = JSON.parse(text);
+        if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('must contain an object');
+        hb = value;
+      }
+      else if (/^versions\/[0-9a-f]{64}\.json$/.test(name)) {
+        const version = name.slice(9, -5);
+        versions.add(version);
+        versionRaw.set(version, text);
+      }
+      else if (/^tasks\/[^/]+\.md$/.test(name)) {
+        const task = parseTask(text);
+        const id = task.meta.id;
+        if (!id) throw new Error('no id');
+        if (tasks.has(id)) errors.push(`duplicate id ${id}: ${tasks.get(id).file}, ${name}`);
+        else tasks.set(id, { id, file: name, raw: text, ...task, version: taskVersion(task) });
+      } else if (/^receipts\/[^/]+\/[^/]+\.json$/.test(name)) {
+        const data = JSON.parse(text);
+        // A type this hb does not know was written by a newer hb (a rollback across the release that added it): the receipt
+        // is left out of the model, so it never counts for a gate, and hb task verify names it as a warning, not an error.
+        if (typeof data.type === 'string' && /^[a-z][a-z-]*$/.test(data.type) && !TYPES.has(data.type)) {
+          newer.push(`${name}: receipt type ${data.type} is not known to this hb (written by a newer hb); it is not counted`);
+          continue;
+        }
+        const problems = validateReceipt(data);
+        if (problems.length) errors.push(`${name}: ${problems.join(', ')}`);
+        const pos = order.get(name) ?? { index: seq++, commit: null };
+        const list = receipts.get(data.task) ?? [];
+        // hash is the sha256 of the receipt blob, so an adjudication can bind the exact findings it weighed.
+        // `commit` of an entry is the ledger commit that wrote the receipt, so the commit a landing names is kept as `landed`
+        // (empty when it names none, so the ledger commit is never taken for it).
+        list.push({ ...data, ...(data.type === 'landing' && { landed: data.commit ?? '' }), file: name, order: pos.index, commit: pos.commit, hash: sha256(text) });
+        receipts.set(data.task, list);
+      }
+    } catch (e) {
+      const diagnostic = `${name}: ${e.message}`;
+      errors.push(diagnostic);
+      if (name === 'hb.json') hbError = diagnostic;
+      if (/^tasks\/[^/]+\.md$/.test(name)) taskErrors.push(diagnostic);
+    }
+  }
+  for (const list of receipts.values()) list.sort((a, b) => a.order - b.order);
+  let defaults = {};
+  try { defaults = roleDefaults(files); } catch { /* an invalid setting names nobody */ }
+  return { tasks, receipts, errors, taskErrors, newer, versions, versionRaw, config, hb, hbError, defaults, pointState: newPointState(receipts), ...linkTasks(tasks) };
+}
+
+export function admissionSetting(model) {
+  if (model.hbError) throw new Error(model.hbError);
+  const value = model.hb.admission;
+  if (value === undefined) return { value: 'auto', source: 'default' };
+  if (!['auto', 'declared'].includes(value)) throw new Error('hb.json admission must be declared or auto');
+  return { value, source: 'stored' };
+}
+
+// pumpConfirm is on when absent from a readable hb.json (or when the ledger has none). It never throws, since receipts
+// are counted on every read: a damaged hb.json, a model that read no settings, or a stored value that is not a boolean
+// reports a problem and stays off.
+export function pumpConfirmSetting(model) {
+  if (model.hbError || !model.hb) return { value: false, source: 'invalid', problem: model.hbError ?? 'settings were not read' };
+  const value = model.hb.pumpConfirm;
+  if (value === undefined) return { value: true, source: 'default' };
+  if (typeof value !== 'boolean') return { value: false, source: 'invalid', problem: 'hb.json pumpConfirm must be true or false' };
+  return { value, source: 'stored' };
+}
+
+// Why a task at ACCEPTANCE cannot be accepted yet: no person is named to accept it.
+export const NO_OWNER = 'no owner is named yet: the coordinator asks the person "Under what name do you accept the work?" and records it once: hb task role-default owner=human:<name> --channel "<their words and where>" --as <the coordinator>';
+
+// The roles new tasks get, from config.yml's role_defaults.
+export const ROLE_DEFAULTS = ['po', 'owner', 'coordinator', 'implementer'];
+export function roleDefaults(files) {
+  const text = files.get('config.yml') ?? '';
+  const match = text.match(/^role_defaults:\s*\n((?:[ \t]+[^\n]*\n?)*)/m);
+  if (!match) {
+    if (/^role_defaults:/m.test(text)) throw new Error('invalid role_defaults');
+    return {};
+  }
+  const defaults = parseYaml(match[1].split('\n').filter(Boolean).map((line) => line.replace(/^  /, '')).join('\n'));
+  if (Object.entries(defaults).some(([key, value]) => !ROLE_DEFAULTS.includes(key) || typeof value !== 'string' || !value.trim() || /[\r\n]/.test(value))) throw new Error('invalid role_defaults');
+  return defaults;
+}
+
+// A task's owner: its owner field, or, while that is empty, the owner the project records for new tasks. The owner is
+// a person often named after the first tasks exist; reading the default here spares those tasks a new version (the
+// owner field is normative) and keeps their approvals. Used for authority only; the task file is never rewritten.
+// A decision of the owner stays judged by the owner in force when it was made: hb task accept and reject write that
+// owner into the receipt (`owner`) when the task's field is empty, so a later hand-over of the default applies only to
+// what is not decided yet. A receipt without it (written before, or for a task whose field is set) reads as today.
+export const ownerOf = (model, task, receipt = null) => receipt?.owner || task?.meta?.owner || model?.defaults?.owner || '';
+export const withOwner = (model, task, receipt = null) => {
+  const owner = ownerOf(model, task, receipt);
+  return task && owner !== (task.meta.owner ?? '') ? { ...task, meta: { ...task.meta, owner } } : task;
+};
+
+// Parent links from `parent_task_id`. A link to a missing task, a link on a parent loop and a link into one are dropped,
+// so loop members stay leaves; each is a problem for groom. `parentLoops` maps every task of a strongly connected
+// component of the leaf-dependency and parent-child graph that has more than one task and contains a parent to that
+// component's sorted ids (one shared array): dependencies inside it are cycles, whatever task derivation starts from.
+function linkTasks(tasks) {
+  const linkProblems = [];
+  const link = new Map();
+  for (const t of tasks.values()) {
+    const p = String(t.meta.parent_task_id ?? '').trim();
+    if (!p) continue;
+    if (tasks.has(p)) link.set(t.id, p);
+    else linkProblems.push({ task: t.id, message: `parent ${p} does not exist` });
+  }
+  // Each task has one parent at most, so a walk along the links either ends or runs into exactly one loop.
+  const onLoop = new Set();
+  const seen = new Set();
+  for (const start of [...link.keys()].sort()) {
+    const walk = [];
+    let x = start;
+    while (link.has(x) && !seen.has(x)) { seen.add(x); walk.push(x); x = link.get(x); }
+    if (walk.includes(x)) for (const m of walk.slice(walk.indexOf(x))) onLoop.add(m);
+  }
+  for (const m of [...onLoop].sort()) {
+    const loop = [m];
+    for (let x = link.get(m); x !== m; x = link.get(x)) loop.push(x);
+    linkProblems.push({ task: m, message: `parent cycle: ${[...loop, m].join(' -> ')}` });
+  }
+  const parents = new Map();
+  for (const [child, parent] of link) {
+    if (onLoop.has(child)) continue;
+    if (onLoop.has(parent)) linkProblems.push({ task: child, message: `parent ${parent} is in a parent cycle; the link is ignored` });
+    else parents.set(child, parent);
+  }
+  const children = new Map();
+  const ordinal = (id) => tasks.get(id).meta.ordinal ?? 1e9;
+  for (const [child, parent] of parents) children.set(parent, [...(children.get(parent) ?? []), child]);
+  for (const list of children.values()) list.sort((a, b) => ordinal(a) - ordinal(b) || (a < b ? -1 : 1));
+
+  // Tarjan's algorithm without recursion: a parent's edges go to its children, a leaf's to its existing dependencies.
+  const edges = (id) => children.get(id) ?? (tasks.get(id).meta.dependencies ?? []).filter((d) => tasks.has(d));
+  const parentLoops = new Map();
+  const index = new Map(), low = new Map(), onStack = new Set(), stack = [];
+  for (const root of [...tasks.keys()].sort()) {
+    if (index.has(root)) continue;
+    const work = [[root, 0]];
+    while (work.length) {
+      const frame = work[work.length - 1];
+      const [v, i] = frame;
+      if (i === 0) { index.set(v, index.size); low.set(v, index.get(v)); stack.push(v); onStack.add(v); }
+      const next = edges(v)[i];
+      if (next !== undefined) {
+        frame[1]++;
+        if (!index.has(next)) work.push([next, 0]);
+        else if (onStack.has(next)) low.set(v, Math.min(low.get(v), index.get(next)));
+        continue;
+      }
+      work.pop();
+      if (work.length) { const u = work[work.length - 1][0]; low.set(u, Math.min(low.get(u), low.get(v))); }
+      if (low.get(v) !== index.get(v)) continue;
+      const comp = [];
+      for (let w; w !== v;) { w = stack.pop(); onStack.delete(w); comp.push(w); }
+      if (comp.length > 1 && comp.some((c) => children.has(c))) { comp.sort(); for (const c of comp) parentLoops.set(c, comp); }
+    }
+  }
+  return { parents, children, linkProblems, parentLoops };
+}
+
+// --- identity ---
+
+export function makeActor(opts, env = process.env) {
+  const id = opts.as || env.HB_ACTOR;
+  if (!id || !/^[a-z]+:\S+$/.test(id)) throw new Error('name the actor with --as <host:name> or HB_ACTOR');
+  const [prefix] = id.split(':');
+  const kind = opts.kind || (prefix === 'human' ? 'human' : prefix === 'archon' ? 'workflow-node' : 'agent');
+  const host = opts.host || (prefix === 'archon' ? env.HB_PROVIDER || 'unknown' : prefix);
+  const session = opts.session || env.HB_SESSION || (prefix === 'archon' ? id.split(':').slice(1).join(':') : 'unknown');
+  return { kind, id, host, model: opts.model || env.HB_MODEL || 'unknown', session };
+}
+
+export const matchesResponsibility = (actor, field) => {
+  if (!field) return false;
+  if (field === 'pool:any') return true;
+  if (field === 'pool:agents') return actor.kind !== 'human';
+  return field.split(',').map((s) => s.trim()).includes(actor.id);
+};
+
+// --- derivation ---
+
+function invalidate(valid, from, { regrill = false, readyToo = false } = {}) {
+  return valid.filter((r) => {
+    const s = receiptStage(r);
+    if (s === null) return true;
+    if (readyToo && s === 'READY') return false;
+    if (regrill && s === 'REFINING' && r.type !== 'draft') return false;
+    return STAGE[s] < STAGE[from];
+  });
+}
+
+// A delegation counts only when the role's current holder, a human, made it.
+// The owner's own delegation of the owner role for every task, from the owner, a person.
+export const ownerWide = (delegations, actor, task, before = Infinity) => delegations.some((r) => (delegationLimit(delegations, 'owner', task, before) === Infinity || r.order < delegationLimit(delegations, 'owner', task, before)) && r.type === 'delegation' && r.role === 'owner' && r.scope === '*'
+  && r.delegate === actor.id && r.actor.kind === 'human' && r.actor.id === task.meta.owner);
+
+// An adjudication that rejects every finding it weighs, and weighs at least one.
+export const rejectsAll = (r) => Array.isArray(r.dispositions) && r.dispositions.length > 0 && r.dispositions.every((d) => d?.disposition === 'rejected');
+
+// Only an earlier task-bound handover changes a role. The task contract itself stays intact.
+const handoverAt = (receipts, role, task, before = Infinity) => receipts.filter((r) => r.type === 'handover' && !validateReceipt(r).length
+  && r.task === task.id && r.order < before && r.authorization.roles.includes(role)).sort((a, b) => a.order - b.order).at(-1);
+export const roleHolder = (receipts, role, task, before = Infinity) => handoverAt(receipts, role, task, before)?.authorization.delegate ?? task.meta[role] ?? '';
+
+// Legacy human delegations could authorize an earlier decision. Preserve the authority already established when
+// that role is handed over; a grant by the retired holder after that boundary cannot repair an old decision.
+const delegationLimit = (receipts, role, task, before) => receipts.filter((r) => r.type === 'handover' && !validateReceipt(r).length
+  && r.task === task.id && r.order >= before && r.authorization.roles.includes(role)).reduce((limit, r) => Math.min(limit, r.order), Infinity);
+
+export function delegationHolds(delegations, r, role, actor, task, before = Infinity) {
+  if (validateReceipt(r).length) return false;
+  const handover = handoverAt(delegations, role, task, before);
+  if (handover && r.order <= handover.order) return false;
+  const limit = r.type === 'appointment' ? before : delegationLimit(delegations, role, task, before);
+  if ((limit !== Infinity && !(r.order < limit)) || r.delegate !== actor.id || !(r.scope === '*' || r.scope === task.id)) return false;
+  if (r.type === 'delegation') return r.role === role && r.actor.kind === 'human' && r.actor.id === roleHolder(delegations, role, task, before);
+  // An owner handover leaves an established coordinator appointment intact; only handing over coordinator retires it.
+  if (role !== 'coordinator' || r.type !== 'appointment' || r.owner !== roleHolder(delegations, 'owner', task, r.order) || typeof r.channel !== 'string' || !r.channel.trim()) return false;
+  if (r.actor.kind === 'human') return r.actor.id === r.owner;
+  return r.actor.id === r.delegate && delegations.some((d) => !validateReceipt(d).length && d.file === r.proof && d.order < r.order && d.type === 'delegation'
+    && d.role === 'owner' && d.delegate === r.delegate && d.actor.kind === 'human' && d.actor.id === r.owner
+    && (d.scope === '*' || d.scope === r.scope));
+}
+export const delegated = (receipts, role, actor, task, before = Infinity) => receipts.some((r) => delegationHolds(receipts, r, role, actor, task, before));
+
+export function roleEvidence(receipts, role, actor, task, before = Infinity) {
+  const appointment = handoverAt(receipts, role, task, before);
+  if (appointment?.authorization.delegate === actor.id) return appointment;
+  return receipts.filter((r) => delegationHolds(receipts, r, role, actor, task, before)).sort((a, b) => a.order - b.order).at(-1) ?? null;
+}
+
+export const holdsRole = (receipts, role, actor, task, before = Infinity) => !!actor && (role === 'implementer'
+  ? matchesResponsibility(actor, roleHolder(receipts, role, task, before))
+  : actor.id === roleHolder(receipts, role, task, before) || delegated(receipts, role, actor, task, before));
+
+// A named human owner remains the authority even after appointing an agent as the task's owner.
+export function handoverAuthority(receipts, task, authorization, before = Infinity) {
+  const earlier = receipts.filter((r) => r.type === 'handover' && r.task === task.id && r.order < before && !validateReceipt(r).length).sort((a, b) => a.order - b.order).at(-1);
+  const human = /^human:/.test(task.meta.owner ?? '') ? task.meta.owner : earlier?.authorization.owner;
+  return !human || human === authorization.owner;
+}
+
+// The human owner an accepted handover names, when an agent holds both the task's po and owner in force: only then does
+// the handover leave no person able to lift a pause (DH-1021). The handover counts only from the accepted receipts the
+// caller already holds, and only when it changes po or owner.
+export function handoverResumeOwner(valid, task, before = Infinity) {
+  const meta = task?.meta ?? {};
+  if (/^human:/.test(meta.po ?? '') || /^human:/.test(meta.owner ?? '')) return null;
+  const handover = valid.filter((r) => r.type === 'handover' && r.task === task?.id && r.order < before
+    && (r.authorization?.roles ?? []).some((role) => role === 'po' || role === 'owner'))
+    .sort((a, b) => a.order - b.order).at(-1);
+  return handover?.authorization.owner ?? null;
+}
+
+export function roleProjection(receipts, task) {
+  return Object.fromEntries(HANDOVER_ROLES.map((role) => {
+    const holder = roleHolder(receipts, role, task);
+    const candidates = [...new Set([...holder.split(',').map((id) => id.trim()), ...receipts.map((r) => r.delegate)].filter(Boolean))];
+    const actors = candidates.filter((id) => holdsRole(receipts, role, { id, kind: id.startsWith('human:') ? 'human' : 'agent' }, task));
+    const via = Object.fromEntries(actors.map((id) => [id, roleEvidence(receipts, role, { id }, task)?.file ?? null]));
+    return [role, { holder, actors, via }];
+  }));
+}
+
+export function effectiveRoles(model, task) {
+  return roleProjection([...(model.receipts.get('*') ?? []), ...countedReceipts(model, task.id).valid], withOwner(model, task));
+}
+
+// Receipts that count, in ledger order. Invalid, unauthorised and paused-period receipts are ignored and reported.
+// `globals` holds ledger-wide receipts such as delegations with scope "*". `finished(release)` says whether a release
+// ended finished work; such a release only ends the claim and keeps everything recorded before it.
+// `rejection` is the latest authorized rejection no later acceptance has cleared: its receipt, return stage and reason.
+export function validReceipts(list, task, globals = [], { finished = () => false, pumpConfirm = false, ownerAt = () => task?.meta?.owner, handoverSelection = () => false, valuesAt = () => null } = {}) {
+  let valid = [];
+  let legacy = null;
+  let paused = false;
+  let closed = null;
+  let rejection = null;
+  const ignored = [];
+  const meta = task?.meta ?? {};
+  const delegations = () => [...globals, ...valid].filter((r) => r.type === 'delegation' || r.type === 'appointment' || r.type === 'handover');
+  // An owner decision is judged by the owner its receipt names, when it names one (ownerOf). po, coordinator and
+  // implementer authority is judged by the version the receipt names, and a role-change's owner and other roles by its
+  // `from` version, so a role moved later does not unseat the holder who decided or made the change. A role change pins
+  // the owner in force at that version into its receipt, so a later project default owner cannot unseat it either; the
+  // pin is not read from a receipt or version the ledger cannot verify, which keeps today's fields. Owner decisions keep
+  // their own rule (the owner the receipt names, else the owner in force).
+  const holds = (role, r) => {
+    let t = role === 'owner' && r.owner ? { ...(task ?? { id: null }), meta: { ...meta, owner: r.owner } } : task ?? { id: null, meta };
+    const v = valuesAt(r);
+    if (v && (r.type === 'role-change' || role === 'po' || role === 'coordinator' || role === 'implementer')) {
+      const value = r.type === 'role-change' && role === 'owner' ? r.ownerInForce : v[role] ?? '';
+      t = { ...t, meta: { ...t.meta, [role]: value } };
+    }
+    if (role === 'coordinator' && delegations().some((a) => a.type === 'appointment' && a.delegate === r.actor.id && (a.scope === '*' || a.scope === t.id) && a.order < r.order)) {
+      t = { ...t, meta: { ...t.meta, owner: ownerAt(r) } };
+    }
+    return holdsRole(delegations(), role, r.actor, t, r.order);
+  };
+  const drop = (stage) => { if (legacy && STAGE[legacy.legacyStage] >= STAGE[stage]) legacy = { ...legacy, legacyStage: STATUSES[STAGE[stage] - 1] }; };
+  const skip = (r, reason) => ignored.push({ receipt: r.file, reason });
+  for (const r of list) {
+    if (validateReceipt(r).length) { skip(r, 'invalid receipt'); continue; }
+    if (r.type === 'handover') {
+      if (!handoverSelection(r)) { skip(r, 'handover selection is not a verified earlier task snapshot'); continue; }
+      const historical = { ...task, meta: { ...meta, owner: ownerAt(r) } };
+      if (!handoverAuthority(delegations(), historical, r.authorization, r.order)) { skip(r, 'handover does not name the human owner'); continue; }
+      valid.push(r);
+      continue; // Changing roles neither resumes a pause nor reopens a closed task.
+    }
+    // Only the PO or a delegate closes and reopens a task, paused or not. While it is closed nothing else counts but
+    // a delegation, so a closed task takes no draft, grill, approval, claim or run.
+    if (r.type === 'close' || r.type === 'reopen') {
+      if ((r.type === 'close') === !!closed) { skip(r, closed ? 'the task is already closed' : 'the task is not closed'); continue; }
+      if (!holds('po', r)) { skip(r, `${r.actor.id} is not the PO or a delegate`); continue; }
+      closed = r.type === 'close' ? r : null;
+      valid.push(r);
+      continue;
+    }
+    if (closed && r.type !== 'delegation') { skip(r, 'written while the task was closed'); continue; }
+    if (r.type === 'resume') {
+      // Only a person may lift a pause: the PO, the owner (the one in force when it was written, as for a decision), a
+      // human delegate of the PO, or the human owner an accepted handover names while agents hold po and owner.
+      if (r.actor.kind !== 'human' || !(r.actor.id === meta.po || r.actor.id === (r.owner || meta.owner) || holds('po', r)
+        || r.actor.id === handoverResumeOwner(valid, task, r.order))) { skip(r, `${r.actor.id} may not resume`); continue; }
+      paused = false;
+    // A release only ends the claim and the pause stays, so a stopped claimant cannot hold a paused task for ever.
+    } else if (paused && !['checkpoint', 'delegation', 'release'].includes(r.type)) { skip(r, 'written while the task was paused'); continue; }
+    if ((r.type === 'interpretation' || r.type === 'answer') && !holds('po', r)) { skip(r, `${r.actor.id} is not the PO or a delegate`); continue; }
+    // The goal fit is the coordinator's, as the command checks; a task that names no coordinator takes it from anyone.
+    if (r.type === 'goal-fit' && meta.coordinator && !holds('coordinator', r)) { skip(r, `${r.actor.id} is not the coordinator or a delegate`); continue; }
+    if (r.type === 'fast-lane' && activeClaim(valid, legacy).claim?.actor.id === r.actor.id) { skip(r, 'the implementer cannot select the fast lane'); continue; }
+    if (r.type === 'fast-lane' && r.attestation === 'observable' && (activeClaim(valid, legacy).claim || activeClaim(valid, legacy).released)) { skip(r, 'fast lane must be selected before the task is claimed or implemented'); continue; }
+    if (['fast-lane', 'fast-lane-diff'].includes(r.type) && !(holds('coordinator', r) || holds('po', r))) { skip(r, `${r.actor.id} is not the coordinator or PO`); continue; }
+    if (r.type === 'fast-lane' && r.attestation === 'full') {
+      valid = invalidate(valid, 'READY'); drop('READY');
+    }
+    // A path correction is a decision about approved scope, so only the coordinator or PO (or a delegate) may make it.
+    if (r.type === 'path-change' && !(holds('coordinator', r) || holds('po', r))) { skip(r, `${r.actor.id} is not the coordinator or PO`); continue; }
+    // A role change keeps earlier evidence across a decision about approved work: the coordinator, the PO, the owner in
+    // force before or after the edit, or a delegate they recorded records one. The owner after the edit is the receipt's
+    // pin (ownerAfter), so a later project default change cannot unseat the holder who recorded it.
+    if (r.type === 'role-change') {
+      const asNamedOwner = holdsRole(delegations(), 'owner', r.actor, { ...(task ?? { id: null }), meta: { ...meta, owner: r.ownerAfter } }, r.order);
+      if (!(holds('coordinator', r) || holds('po', r) || holds('owner', r) || asNamedOwner)) { skip(r, `${r.actor.id} is not the coordinator, the PO, the owner or a delegate`); continue; }
+    }
+    // A delivery outside the workflows stands for approval, review and verification at once: only the PO or owner (or a delegate) records it.
+    if (r.type === 'direct' && !(holds('po', r) || holds('owner', r))) { skip(r, `${r.actor.id} is not the PO, the owner or a delegate`); continue; }
+    // A landing records where an accepted task's change later arrived: the coordinator's or PO's (or a delegate's), after an
+    // owner accepted the verify or direct receipt it names. It has no stage, so it never moves the task.
+    if (r.type === 'landing') {
+      if (!(holds('coordinator', r) || holds('po', r))) { skip(r, `${r.actor.id} is not the coordinator, the PO or a delegate`); continue; }
+      const evidence = valid.some((x) => (x.type === 'verify' || x.type === 'direct') && x.file === r.verify && x.integrated === r.integrated);
+      if (!evidence || !valid.some((x) => x.type === 'owner-decision' && x.outcome === 'accept' && x.verify === r.verify && x.order < r.order && holds('owner', x))) { skip(r, 'no owner acceptance of the verify it names came before it'); continue; }
+    }
+    if (r.type === 'owner-decision' && r.outcome === 'reject') {
+      if (!holds('owner', r)) { skip(r, `${r.actor.id} is not the owner or a delegate`); continue; }
+      // A rejection outlives the later scope changes and releases that empty `valid`, until an acceptance clears it.
+      rejection = { receipt: r.file, returnTo: r.returnTo, reason: r.reason || null };
+      valid = invalidate(valid, r.returnTo); drop(r.returnTo);
+    } else if (r.type === 'owner-decision' && r.outcome === 'accept') {
+      // Only an owner's or delegate's acceptance of the verify counting at that moment clears it; a stale or
+      // unauthorized acceptance leaves the rejection standing.
+      const verify = valid.filter((x) => x.type === 'verify' || x.type === 'direct').at(-1);
+      if (rejection && r.verify === verify?.file && holds('owner', r)) rejection = null;
+    } else if (r.type === 'scope-change') {
+      if (!holds('po', r)) { skip(r, `${r.actor.id} is not the PO or a delegate`); continue; }
+      valid = invalidate(valid, 'READY', { regrill: r.regrill }).filter((item) => item.type !== 'interpretation'); drop('READY');
+    } else if (r.type === 'adjudication') {
+      // Only the coordinator weighs findings; an AI proposal or an implementer's note is not a decision. Under the
+      // ledger setting pumpConfirm alone, the PO (or a delegate the PO recorded) may also confirm a task adjudication
+      // that rejects every finding, as hb pump does.
+      if (!holds('coordinator', r) && !(pumpConfirm && r.subject === 'task' && holds('po', r) && rejectsAll(r))) { skip(r, `${r.actor.id} is not the coordinator or a delegate`); continue; }
+    } else if (r.type === 'release') {
+      const holder = activeClaim(valid, legacy).claim?.actor.id;
+      if (r.actor.id !== holder && !holds('po', r) && !holds('coordinator', r)) { skip(r, `${r.actor.id} may not release`); continue; }
+      if (finished(r)) { valid.push({ ...r, finished: true }); continue; }
+      valid = invalidate(valid, 'IMPLEMENTING', { readyToo: true }); drop('READY');
+    } else if (r.type === 'checkpoint' && r.condition === 'PAUSED') paused = true;
+    if (r.type === 'migrated') legacy = r;
+    valid.push(r);
+  }
+  return { valid, legacy, ignored, paused, rejection, closed };
+}
+
+// A release is finished when the task, derived from the ledger facts recorded before it, is at VERIFY or later.
+// Refs and the repository are not read, so a later push, a deleted branch or a missing object cannot change it.
+// Each prefix is strictly shorter, so nested classification ends; prefixes share the parent's cache.
+function classifyRelease(model, id, release) {
+  const cache = (model.releaseClass ??= new Map());
+  if (cache.has(release.file)) return cache.get(release.file);
+  const before = (l) => (l ?? []).filter((r) => r.order < release.order);
+  const prefix = { ...model, refs: new Map(), releaseClass: cache, receipts: new Map([[id, before(model.receipts.get(id))], ['*', before(model.receipts.get('*'))]]) };
+  const { stage } = deriveTask(prefix, id, { repo: null, memo: new Map(), stack: new Set(), ledgerOnly: true });
+  const finished = STAGE[stage] >= STAGE.VERIFY;
+  cache.set(release.file, finished);
+  return finished;
+}
+
+// --- historical lookups ---
+
+// Who owned a task ('o': its owner field, else config.yml's role_defaults.owner, else nobody) and what its version was
+// ('v': a hash or null) at a ledger commit, read as that commit's task file and config.yml through model.point (a
+// point reader, ledger.mjs) and kept for good in the model's answers store: both depend only on the commit. A commit
+// that cannot be read throws, naming it; a task file or config.yml absent at a readable commit gives no owner and no
+// version, never today's. Both answers of a pair come from the same read.
+const pointKey = (kind, commit, id, file) => `${kind}:${commit}:${sha256(`${id}\0${file ?? ''}`)}`;
+// The state is shared by a model's copies (classifyRelease makes some) and holds the model's own receipts, so a copy
+// with fewer receipts never prefetches for the whole.
+const newPointState = (receipts) => ({ memo: new Map(), prefetched: false, receipts });
+const pointState = (model) => (model.pointState ??= newPointState(model.receipts));
+const pointKnown = (model, q) => {
+  const key = pointKey(q.kind, q.commit, q.id, q.file);
+  const { memo } = pointState(model);
+  return memo.has(key) ? memo.get(key) : model.ask?.store?.answer(key);
+};
+
+function pointRead(model, requests, lenient) {
+  const { memo } = pointState(model);
+  const keep = (key, value) => { memo.set(key, value); model.ask?.store?.remember(key, value); };
+  const todo = [...new Map(requests.filter((q) => pointKnown(model, q) === undefined).map((q) => [pointKey(q.kind, q.commit, q.id, q.file), q])).values()];
+  const results = todo.length ? model.point.read(todo, { lenient }) : [];
+  todo.forEach((q, i) => {
+    const res = results[i];
+    if (!res) return;
+    // A task file that does not parse: the version is none, as always; the owner is unknown, so a strict read throws.
+    if (res.broken) {
+      keep(pointKey('v', q.commit, q.id, q.file), null);
+      if (lenient || q.kind === 'v') return;
+      throw new Error(`cannot parse the task file of ${q.id} at ledger commit ${q.commit}`);
+    }
+    let defaults = {};
+    try { defaults = roleDefaults(new Map([['config.yml', res.config ?? '']])); } catch { /* invalid defaults confer no authority */ }
+    keep(pointKey('o', q.commit, q.id, q.file), res.task ? ownerOf({ defaults }, res.task) : '');
+    keep(pointKey('v', q.commit, q.id, q.file), res.task ? taskVersion(res.task) : null);
+  });
+}
+
+// Reads every pair holds() or binds() could ask about in this model in chunks, before the first one is asked for, so
+// the git processes do not grow with the number of old decisions. The set is a superset (every receipt after an
+// appointment of its actor, every versionless accepted decision, valid or not); a pair git cannot answer is left for
+// its own strict read, so a receipt nobody asks about never fails a command.
+function pointPrefetch(model) {
+  const state = pointState(model);
+  if (state.prefetched) return;
+  state.prefetched = true;
+  const globals = state.receipts.get('*') ?? [];
+  const requests = new Map();
+  for (const [id, list] of state.receipts) {
+    const task = model.tasks.get(id);
+    if (!task) continue;
+    const appointments = [...globals, ...list].filter((a) => a.type === 'appointment');
+    for (const r of list) {
+      if (!r.commit) continue;
+      const owner = appointments.some((a) => a.delegate === r.actor?.id && (a.scope === '*' || a.scope === id) && a.order < r.order);
+      const version = r.type === 'owner-decision' && r.outcome === 'accept' && r.taskVersion === undefined;
+      if (owner || version) requests.set(`${r.commit}:${id}`, { kind: owner ? 'o' : 'v', commit: r.commit, id, file: task.file });
+    }
+  }
+  pointRead(model, [...requests.values()], true);
+}
+
+function pointAnswer(model, q) {
+  if (pointKnown(model, q) === undefined) {
+    pointPrefetch(model);
+    if (pointKnown(model, q) === undefined) pointRead(model, [q], false);
+  }
+  return pointKnown(model, q);
+}
+
+// The task's version at a ledger commit, null when the task has no file there.
+export function versionAt(model, commit, id) {
+  if (!commit) return null;
+  if (model.point) return pointAnswer(model, { kind: 'v', commit, id, file: model.tasks.get(id)?.file });
+  // The snapshot path, for a driver that supplies no point reader: task versions of one commit, read once per commit.
+  const cache = (model.versionsAt ??= new Map());
+  if (!cache.has(commit)) {
+    const versions = new Map();
+    for (const [p, , c] of model.history(commit).files) {
+      if (!/^tasks\/[^/]+\.md$/.test(p)) continue;
+      try { const task = parseTask(c); versions.set(task.meta.id, taskVersion(task)); } catch { /* not a task file */ }
+    }
+    cache.set(commit, versions);
+  }
+  return cache.get(commit).get(id) ?? null;
+}
+
+function handoverSelectionHolds(model, r) {
+  if (!(model.point || model.history)) return false;
+  const cache = (model.handoverSelections ??= new Map());
+  const key = canonical(r.selection);
+  try {
+    if (r.commit && (!model.ask || model.ask.isAncestor(r.selection.ledger, r.commit) !== true)) return false;
+    if (!cache.has(key)) {
+      if (model.point) pointRead(model, r.selection.tasks.map((id) => ({ kind: 'v', commit: r.selection.ledger, id, file: model.tasks.get(id)?.file })), true);
+      cache.set(key, r.selection.tasks.every((id) => versionAt(model, r.selection.ledger, id) !== null));
+    }
+    return cache.get(key);
+  } catch { cache.set(key, false); return false; }
+}
+
+// The receipts that count for one task, with each release classified and appointment authority checked at the time.
+export function countedReceipts(model, id) {
+  const task = model.tasks.get(id);
+  const ownerAt = (r) => {
+    if (!r.commit || !(model.point || model.history)) return ownerOf(model, task);
+    if (model.point) return pointAnswer(model, { kind: 'o', commit: r.commit, id, file: task?.file });
+    const cached = (model.ownerHistory ??= new Map());
+    const key = `${r.commit}:${id}`;
+    if (!cached.has(key)) {
+      const files = new Map(model.history(r.commit).files.map(([name, , text]) => [name, text]));
+      const raw = files.get(task?.file);
+      const historical = raw ? parseTask(raw) : [...files].filter(([name]) => /^tasks\/[^/]+\.md$/.test(name)).map(([, text]) => parseTask(text)).find((t) => t.meta.id === id);
+      let defaults = {};
+      try { defaults = roleDefaults(files); } catch { /* invalid defaults confer no authority */ }
+      cached.set(key, historical ? ownerOf({ defaults }, historical) : '');
+    }
+    return cached.get(key);
+  };
+  const res = validReceipts(model.receipts.get(id) ?? [], withOwner(model, task), model.receipts.get('*') ?? [], { finished: (r) => classifyRelease(model, id, r), pumpConfirm: pumpConfirmSetting(model).value, ownerAt, handoverSelection: (r) => handoverSelectionHolds(model, r), valuesAt: (r) => roleValuesFor(model, task, r) });
+  return { ...res, finished: new Set(res.valid.filter((r) => r.finished).map((r) => r.file)) };
+}
+
+// --- path-only version continuity ---
+
+// A version snapshot as the ledger holds it: { present, values }. Values count only when the file names its version and
+// hashes to it, so a truncated or hand-edited snapshot cannot bridge a path change.
+export function versionSnapshot(model, version) {
+  const text = model.versionRaw?.get(version);
+  if (text === undefined) return { present: false, values: null };
+  try {
+    const data = JSON.parse(text);
+    if (data?.version === version && data.values && sha256(canonical(data.values)) === version) return { present: true, values: data.values };
+  } catch {}
+  return { present: true, values: null };
+}
+
+// Verified snapshot values, parsed once per model. Null when the ledger has no usable snapshot for the version.
+export function versionValues(model, version) {
+  const cache = (model.versionValues ??= new Map());
+  if (cache.has(version)) return cache.get(version);
+  const { values } = versionSnapshot(model, version);
+  cache.set(version, values);
+  return values;
+}
+
+// The normative values of one version as the gates read them. The task file is the authority for its own version, which
+// is also the version a write is creating before its snapshot has joined the change set.
+const valuesFor = (model, task, version) => (task && version === task.version ? normativeValues(task) : versionValues(model, version));
+
+const sameBut = (a, b, exempt) => {
+  if (!a || !b) return false;
+  const keys = Object.keys(a).sort();
+  if (keys.join('\0') !== Object.keys(b).sort().join('\0')) return false;
+  return keys.every((k) => exempt.includes(k) || canonical(a[k]) === canonical(b[k]));
+};
+const sameButPaths = (a, b) => sameBut(a, b, ['paths']);
+const sameButRoles = (a, b) => sameBut(a, b, ROLE_FIELDS);
+
+// A path-change receipt bridges its two versions only when both values are known and differ in nothing but the paths,
+// which the receipt repeats exactly: a receipt that merely claims "paths-only" does not count.
+export function pathChangeHolds(model, task, r) {
+  if (r.type !== 'path-change' || r.attestation !== 'paths-only') return false;
+  const before = valuesFor(model, task, r.from);
+  const after = valuesFor(model, task, r.to);
+  if (!sameButPaths(before, after)) return false;
+  return canonical(after.paths) === canonical((r.paths ?? []).map((p) => String(p).trim()));
+}
+
+// A role-change receipt bridges its two versions only when both values are known, differ in nothing but the four role
+// fields, and it repeats the resulting four values exactly: a receipt that merely claims "roles-only" does not count.
+export function roleChangeHolds(model, task, r) {
+  if (r.type !== 'role-change' || r.attestation !== 'roles-only') return false;
+  const before = valuesFor(model, task, r.from);
+  const after = valuesFor(model, task, r.to);
+  if (!sameButRoles(before, after)) return false;
+  return ROLE_FIELDS.every((k) => typeof r.roles?.[k] === 'string' && canonical(r.roles[k]) === canonical(after[k]));
+}
+
+// Either kind of continuity receipt; `claimPaths` stays path-change only, because a role change moves no paths.
+const continuityHolds = (model, task, r) => pathChangeHolds(model, task, r) || roleChangeHolds(model, task, r);
+
+// The versions a counted chain of held continuity receipts reaches from `from`, that version included. Direction
+// follows the receipts, so evidence about a newer version is not evidence about an older one.
+function pathReachable(model, task, valid, from) {
+  const seen = new Set([from]);
+  const queue = [from];
+  const edges = valid.filter((r) => continuityHolds(model, task, r));
+  while (queue.length) {
+    const at = queue.shift();
+    for (const r of edges) if (r.from === at && !seen.has(r.to)) { seen.add(r.to); queue.push(r.to); }
+  }
+  return seen;
+}
+
+// Versions joined to `version` by held continuity receipts in either direction: the versions of one drafting history,
+// whose drafters a recheck must therefore be independent of.
+function pathConnected(model, task, valid, version) {
+  const seen = new Set([version]);
+  const queue = [version];
+  const edges = valid.filter((r) => continuityHolds(model, task, r));
+  while (queue.length) {
+    const at = queue.shift();
+    for (const r of edges) for (const next of [r.from, r.to]) if ((r.from === at || r.to === at) && !seen.has(next)) { seen.add(next); queue.push(next); }
+  }
+  return seen;
+}
+
+// The version a receipt's role authority is judged by: the one it names, or a bridging change's `from`.
+const receiptVersion = (r) => (r.type === 'path-change' || r.type === 'role-change' ? r.from : r.taskVersion);
+// The values of that version, or null when the receipt names none or the ledger cannot verify the snapshot, so today's
+// fields judge it.
+function roleValuesFor(model, task, r) {
+  const version = receiptVersion(r);
+  return version ? valuesFor(model, task, version) : null;
+}
+
+// Whether `to`, the task's version by default, holds the same normative content as `from` apart from paths and the four
+// roles, across counted path-change and role-change receipts.
+export function versionContinues(model, id, from, to = model.tasks.get(id)?.version) {
+  const task = model.tasks.get(id);
+  if (!task || !from || !to) return false;
+  if (from === to) return true;
+  return pathReachable(model, task, countedReceipts(model, id).valid, from).has(to);
+}
+
+// The reviewers' mechanical observations a person reads before deciding READY: those of the last Grill's version and of
+// every task recheck of the current version, each with what it means. They are information and never block.
+export function taskObservations(model, id) {
+  const { valid } = countedReceipts(model, id);
+  const grilled = valid.filter((r) => r.type === 'grill').at(-1)?.taskVersion;
+  const outcome = (o) => (o.result === 'untestable' ? 'untestable' : o.intent === 'change'
+    ? (o.result === 'pass' ? 'potentially delivered: it already passes at the baseline' : 'expected failure before the change')
+    : (o.result === 'fail' ? 'contradicted prerequisite or invariant' : 'prerequisite satisfied'));
+  return valid.filter((r) => (r.type === 'grill' && r.taskVersion === grilled) || (r.type === 'recheck' && r.subject === 'task' && versionContinues(model, id, r.taskVersion)))
+    .flatMap((r) => (Array.isArray(r.observations) ? r.observations : []).map((o) => ({ receipt: r.file, criterion: o.criterion, outcome: outcome(o), evidence: o.evidence })));
+}
+
+// Open material findings as selection entries. The last disposition of a finding wins; deferred never resolves it.
+function materialUnresolved(sources, adjudications, evidence = [], implementers = new Set(), includeAdvice = false) {
+  const last = new Map();
+  for (const a of adjudications) for (const d of a.dispositions) last.set(`${d.receipt}#${d.finding}`, d.disposition);
+  const seen = new Set();
+  return sources.flatMap((r) => [...(r.findings ?? []).filter((f) => MATERIAL.has(f.severity) || (includeAdvice && f.severity === 'nit')), ...(includeAdvice ? (r.advice ?? []).map((f) => ({ ...f, severity: 'advice' })) : [])].map((f) => ({
+    receipt: r.file, hash: r.hash, finding: f.id, severity: f.severity, text: f.text ?? '', head: r.head ?? null, taskVersion: r.taskVersion ?? null,
+    deferred: last.get(`${r.file}#${f.id}`) === 'deferred',
+  })).filter((e) => {
+    const k = `${e.receipt}#${e.finding}`;
+    const resolved = e.severity !== 'advice' && e.severity !== 'nit' && r.policy === 'defects-only-v1' && !last.has(k) && coverageResult(r, e.finding, evidence, implementers)?.result === 'resolved';
+    const open = !seen.has(k) && (!last.has(k) || e.deferred) && !resolved;
+    seen.add(k);
+    return open;
+  }));
+}
+
+// A task finding (a grill or task recheck) blocks only as a blocker; its should findings are advice (DH-726). Code
+// receipts keep both severities, so this narrows task sources only.
+const taskSource = (r) => r.type === 'grill' || (r.type === 'recheck' && r.subject === 'task');
+const blockersOf = (r) => (taskSource(r) ? { ...r, findings: (r.findings ?? []).filter((f) => f.severity === 'blocker') } : r);
+
+// Coverage at the finding's own head counts only with record evidence (DH-884): a receipt of the task, by path and
+// sha256, that the counted receipts hold exactly and that was recorded after the finding's accepting adjudication
+// (`after`, its order) and, when given, before the recheck (`before`, its order). Returns why it does not, or null.
+const evidenceShape = (e) => typeof e?.path === 'string' && /^[0-9a-f]{64}$/.test(e.sha256 ?? '');
+export function recordEvidenceProblem(valid, evidence, after, before = Infinity) {
+  if (after === undefined) return 'the finding has no accepting adjudication';
+  if (!evidenceShape(evidence)) return 'none is named: a receipt of the task, by path and sha256';
+  const held = valid.find((r) => r.file === evidence.path);
+  if (!held) return `${evidence.path} is not a receipt the ledger holds for this task`;
+  if (held.hash !== evidence.sha256) return `the sha256 of ${evidence.path} differs from the ledger's content`;
+  if (held.order <= after) return `${evidence.path} was recorded before the accepting adjudication`;
+  return held.order < before ? null : `${evidence.path} was recorded after the recheck`;
+}
+
+// Coverage is already validated when recorded; retain exact identity and the latest applicable result. `accepted` is
+// the order of the finding's accepting adjudication and `held` the counted receipts, which a same-head entry needs;
+// `lane` holds the sources that origin does not hold (a dropped lane candidate), whose repair is only a descendant (DH-883).
+function coverageResult(source, finding, evidence, implementers, accepted, { held = [], lane } = {}) {
+  return evidence.flatMap((r) => r.order > source.order && !implementers.has(r.actor.id) ? (r.coverage ?? []).filter((c) => c.receipt === source.file && c.finding === finding && c.sourceHead === source.head && c.head === r.head && (c.head !== c.sourceHead || (r.type === 'recheck' && !lane?.has(source) && !recordEvidenceProblem(held, c.evidence, accepted, r.order)))).map((c) => ({ receipt: r, result: c.result, branch: !!c.branch })) : []).at(-1);
+}
+
+// Accepted code findings remain obligations until an independent later receipt attests a repair.
+function codeRepairs(sources, adjudications, evidence, implementers, same) {
+  const dispositions = new Map();
+  for (const a of adjudications) for (const d of a.dispositions) dispositions.set(`${d.receipt}#${d.finding}`, { disposition: d.disposition, rule: a.repairEvidenceRule, order: a.order });
+  return sources.flatMap((source) => (source.findings ?? []).filter((f) => MATERIAL.has(f.severity) && dispositions.get(`${source.file}#${f.id}`)?.disposition === 'accepted' && dispositions.get(`${source.file}#${f.id}`)?.rule === 1).map((f) => {
+    const result = coverageResult(source, f.id, evidence, implementers, dispositions.get(`${source.file}#${f.id}`).order, same);
+    const repair = result?.result === 'resolved' ? result.receipt : null;
+    return { receipt: source.file, hash: source.hash, finding: f.id, severity: f.severity, text: f.text ?? '', head: source.head, taskVersion: source.taskVersion ?? null, repair: repair ? { receipt: repair.file, head: repair.head, order: repair.order, branch: result.branch } : null };
+  }));
+}
+
+// Names the way out for an accepted finding whose repair is evidence, not code: weigh it again and reject it with evidence.
+const REPAIR_ROUTE = (id) => `; if the repair is not code, run hb run hornbook-adjudicate --task ${id} --subject code --as <coordinator>`;
+
+const openText = (open) => open.map((e) => `${e.receipt}#${e.finding}${e.deferred ? ' (deferred)' : ''}`).join(', ');
+
+// Counted PO answers settle only task findings, in the same order as task adjudications.
+const taskFindingDecisions = (valid) => [...valid.filter((r) => r.type === 'adjudication' && r.subject === 'task'),
+  ...valid.filter((r) => r.type === 'answer').map((a) => ({ order: a.order, dispositions: [{ receipt: a.receipt, finding: a.finding, disposition: 'answered' }] }))].sort((a, b) => a.order - b.order);
+
+// What a direct delivery (hb task direct) of a task still lacks, from the receipts that count: a Description, a
+// decision on every material finding of every groom, review and recheck, and independent repair evidence for every
+// accepted code finding, as the VERIFY gate asks. Empty when nothing is missing.
+export function directGaps(task, valid, implementers = new Set()) {
+  const gaps = [];
+  if (!task.sections.description) gaps.push('its Description is empty');
+  const sources = valid.filter((r) => ['grill', 'review', 'recheck'].includes(r.type)).map(blockersOf);
+  const taskDecisions = taskFindingDecisions(valid);
+  const adjudications = valid.filter((r) => r.type === 'adjudication');
+  const open = sources.flatMap((r) => materialUnresolved([r], taskSource(r) ? taskDecisions : adjudications));
+  if (open.length) gaps.push(`unadjudicated material findings ${openText(open)}; adjudicate them (hb run hornbook-adjudicate --task ${task.id} --as <coordinator>) or repair them first`);
+  const code = valid.filter((r) => r.type === 'review' || (r.type === 'recheck' && r.subject === 'code')).sort((a, b) => a.order - b.order);
+  const owed = codeRepairs(code, valid.filter((r) => r.type === 'adjudication' && r.subject === 'code'), code, implementers, { held: valid }).filter((r) => !r.repair);
+  if (owed.length) gaps.push(`accepted findings need independent repair evidence: ${openText(owed)}${REPAIR_ROUTE(task.id)}`);
+  return gaps;
+}
+
+// An approving review: a review or code recheck with no material finding and only approve (case-insensitive) or no verdict.
+export const approves = (r) => (r.type === 'review' || (r.type === 'recheck' && r.subject === 'code'))
+  && (r.verdict == null || typeof r.verdict === 'string' && r.verdict.toLowerCase() === 'approve')
+  && !(r.findings ?? []).some((f) => MATERIAL.has(f.severity));
+
+function gitSha(model, ref) {
+  return model.refs?.get(ref) ?? null;
+}
+
+// A task's integration branch tip as the gates compare commits against it. Once the legacy branch's frozen head is
+// recorded, its name reads as the integration branch's tip while the frozen head is an ancestor of it, so finished work
+// that named the old branch keeps its stage without rewriting its receipts; every other name reads as before (DH-890).
+function integrationSha(model, ask, branch) {
+  const hb = model.hb ?? {};
+  const retired = typeof hb.legacyRetiredHead === 'string' ? hb.legacyRetiredHead : null;
+  const mapped = retired && hb.legacyIntegration === branch && typeof hb.integration === 'string' && hb.integration ? hb.integration : branch;
+  const tip = gitSha(model, `refs/remotes/origin/${mapped}`) ?? gitSha(model, `refs/heads/${mapped}`);
+  return mapped !== branch && !(tip && ask().isAncestor(retired, tip)) ? null : tip;
+}
+
+// The gates' questions about commits. Answers about full object ids never change, so each is kept in `store` the first
+// time git gives it; a question with another argument, or one git could not answer (a missing object), is asked again.
+const memoryStore = () => { const m = new Map(); return { answer: (k) => m.get(k), remember: (k, v) => m.set(k, v) }; };
+export function asker(repo, store = memoryStore()) {
+  const ask = (kind, a, b, query) => {
+    const key = isId(a) && isId(b) ? `${kind}:${a}:${b}` : null;
+    const known = key ? store.answer(key) : undefined;
+    if (known !== undefined) return known;
+    const { value, keep } = query();
+    if (key && keep) store.remember(key, value);
+    return value;
+  };
+  return {
+    store,
+    isAncestor: (a, b) => ask('a', a, b, () => {
+      const res = git(repo, ['merge-base', '--is-ancestor', a, b], { allowFail: true });
+      return { value: res.ok, keep: res.status === 0 || res.status === 1 };
+    }),
+    mergeBase: (a, b) => ask('m', a, b, () => {
+      const res = git(repo, ['merge-base', a, b], { allowFail: true });
+      return { value: res.ok ? res.out.trim() : null, keep: res.status === 0 || res.status === 1 };
+    }),
+    // The number of commits in a..b, or null when git cannot count them.
+    revCount: (a, b) => ask('c', a, b, () => {
+      const res = git(repo, ['rev-list', '--count', `${a}..${b}`], { allowFail: true });
+      return { value: res.ok ? Number(res.out) : null, keep: res.ok };
+    }),
+    patchId: (a, b) => ask('p', a, b, () => {
+      const diff = git(repo, ['diff', '--no-color', '--binary', a, b, '--', '.', ':(exclude)backlog'], { allowFail: true });
+      if (!diff.ok) return { value: null, keep: false };
+      if (!diff.out) return { value: 'empty', keep: true };
+      const res = git(repo, ['patch-id', '--stable'], { input: `${diff.out}\n`, allowFail: true });
+      return { value: res.out.split(' ')[0] || 'empty', keep: res.ok };
+    }),
+  };
+}
+
+// The first claim since the last release wins; a later claim by another actor is superseded. The holder's own later
+// claim renews it: made after a new task version was approved, it is the claim that counts for that version. The holder
+// stays as first recorded, so the session guard names the same session. The batch baseline stays the first claim's, and
+// `hb task claim` gives a renewing claim the same baseline.
+// A finished release ends the claim but keeps it as `released`, which only the IMPLEMENTING gate reads.
+export function activeClaim(valid, legacy) {
+  let claim = null;
+  let superseded = [];
+  let released = null;
+  let lastRelease = null;
+  for (const r of valid) {
+    if (r.type === 'release') { released = r.finished ? claim ?? released : null; claim = null; superseded = []; lastRelease = r; }
+    if (r.type !== 'claim') continue;
+    if (!claim) { claim = r; released = null; }
+    else if (r.actor.id !== claim.actor.id) superseded.push(r.file);
+    else claim = { ...r, actor: claim.actor };
+  }
+  if (!claim && legacy?.claim && STAGE[legacy.legacyStage] >= STAGE.IMPLEMENTING) {
+    const old = { ...legacy.claim, type: 'claim', actor: { id: legacy.claim.implementer }, file: legacy.file, order: legacy.order, at: legacy.at, taskVersion: legacy.taskVersion, legacy: true };
+    if (!lastRelease || lastRelease.order < legacy.order) claim = old;
+    else if (lastRelease.finished) released ??= old;
+  }
+  return { claim, superseded, released };
+}
+
+// The ACCEPTANCE conditions that do not depend on the verify receipt being recorded, shared with integration-check.
+// Reachability: the integrated commit is on the target and contains the compared range head.
+function reachReasons(ctx, target, { integration, integrated, range }) {
+  const { isAncestor } = ctx.ask();
+  const reasons = [];
+  if (!target || !isAncestor(integrated, target)) reasons.push(`${integrated} is not reachable from ${integration}`);
+  if (!isAncestor(range.head, integrated)) reasons.push(`the compared range head ${range.head} is not part of ${integrated}`);
+  return reasons;
+}
+
+// The range: it names the last reviewed head, its base is an ancestor of its head, and its patch is the reviewed one,
+// or a non-implementer rechecked its head and every material finding of that recheck is adjudicated.
+export function rangeReasons(ctx, { reviewedHead: named, range }) {
+  const { isAncestor, patchId, mergeBase } = ctx.ask();
+  const reasons = [];
+  let open = [];
+  if (!isAncestor(range.base, range.head)) reasons.push('the compared range base is not an ancestor of its head');
+  const reviewedBase = mergeBase(range.base, named) ?? ctx.batchBaseline;
+  const reviewed = patchId(reviewedBase, named);
+  const integrated = patchId(range.base, range.head);
+  if (named !== ctx.reviewedHead) reasons.push(`verify must name the last reviewed task-branch head ${ctx.reviewedHead?.slice(0, 12)}, not ${named?.slice(0, 12)}; keep it even after an integration recheck`);
+  // A patch git cannot compute is not a difference: it blocks by name, and no recheck can settle it.
+  if (reviewed === null) reasons.push(`cannot compute the patch of the reviewed range ${reviewedBase?.slice(0, 12) ?? 'none'}..${named?.slice(0, 12) ?? 'none'}`);
+  if (integrated === null) reasons.push(`cannot compute the patch of the integrated range ${range.base?.slice(0, 12) ?? 'none'}..${range.head?.slice(0, 12) ?? 'none'}`);
+  const samePatch = reviewed !== null && reviewed === integrated;
+  if (reviewed !== null && integrated !== null && !samePatch) {
+    // A recheck of the integrated head counts only when its material findings are adjudicated.
+    const covering = ctx.codeRechecks.filter((r) => r.head === range.head && !ctx.implementers.has(r.actor.id));
+    if (!covering.length) reasons.push(`the integrated change differs from the reviewed one and has no recheck; candidate ${range.head}; run hb task record ${ctx.id} recheck --file <recheck.json> --as <reviewer>`);
+    else {
+      open = materialUnresolved(covering, ctx.codeAdjudications, covering, ctx.implementers, ctx.fastSelected);
+      if (open.length) reasons.push(`unadjudicated material findings in the integration recheck: ${openText(open)}; run hb run hornbook-adjudicate --task ${ctx.id} --subject code --as <coordinator>`);
+    }
+  }
+  return { reasons, open, samePatch };
+}
+
+// Returns { stage, condition, gates, claim, released, inputs } for one task.
+// `ledgerOnly` derives from receipts alone (release classification): dependencies are not checked, the task head is the
+// last run's head (or the last reviewed head without runs), and VERIFY does not compare that head with the reviewed one.
+export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(), ledgerOnly = false, probe = null } = {}) {
+  if (memo.has(id)) return memo.get(id);
+  const task = model.tasks.get(id);
+  if (!task) throw new Error(`no task ${id}`);
+  if (stack.has(id)) return { stage: 'REFINING', cycle: true, gates: [] };
+  stack.add(id);
+  const parent = model.parents.get(id) ?? null;
+  const kids = model.children.get(id);
+  // A parent's stage is its earliest child's; its own dependencies and receipts do not move it.
+  if (kids) {
+    const children = kids.map((c) => ({ id: c, stage: deriveTask(model, c, { repo, memo, stack, ledgerOnly }).stage }));
+    const { ignored, paused, rejection } = countedReceipts(model, id);
+    // A closed child does not hold its parent back; a parent whose children are all closed is closed.
+    const stage = children.every((c) => c.stage === CLOSED) ? CLOSED : children.reduce((s, c) => (STAGE[c.stage] < STAGE[s] ? c.stage : s), 'DONE');
+    const result = { id, stage, condition: paused ? 'PAUSED' : task.meta.condition || null, version: task.version, gates: [], claim: null, released: null, superseded: [], ignored,
+      batchBaseline: null, reviewedHead: null, inputs: {}, open: { task: [], code: [], owed: [] }, parent, children, ...(rejection && { rejection }) };
+    stack.delete(id);
+    memo.set(id, result);
+    return result;
+  }
+  const ask = () => (model.ask ??= asker(repo));
+  const list = model.receipts.get(id) ?? [];
+  const globals = model.receipts.get('*') ?? [];
+  const { valid, legacy, ignored, paused, rejection, closed } = countedReceipts(model, id);
+  const delegations = [...globals, ...valid].filter((r) => r.type === 'delegation' || r.type === 'appointment' || r.type === 'handover');
+  const V = task.version;
+  const gates = [];
+  const inputs = {};
+  const open = { task: [], code: [], owed: [] };
+  const gate = (into, reasons, extra = {}) => { gates.push({ into, ok: reasons.length === 0, reasons, ...extra }); return reasons.length === 0; };
+  const of = (type, pred = () => true) => valid.filter((r) => r.type === type && pred(r));
+  const last = (arr) => arr[arr.length - 1];
+
+  // The versions counted path or role changes bridge, in either direction, and the ones `ver` reaches forward. Such a
+  // change keeps the content of the approved task, so evidence about a bridged version still counts for the current one.
+  const edges = valid.filter((r) => continuityHolds(model, task, r));
+  const classes = new Map();
+  const linked = (a, b) => {
+    if (!a || !b) return false;
+    if (a === b) return true;
+    if (!classes.has(a)) classes.set(a, pathConnected(model, task, valid, a));
+    return classes.get(a).has(b);
+  };
+  const reaches = (ver) => {
+    if (!ver) return false;
+    const seen = new Set([ver]);
+    const queue = [ver];
+    while (queue.length) {
+      const cur = queue.shift();
+      for (const r of edges) if (r.from === cur && !seen.has(r.to)) { seen.add(r.to); queue.push(r.to); }
+    }
+    return seen.has(V);
+  };
+  // The task with the po, coordinator and implementer a receipt's own version saw, so a role moved later does not
+  // unseat the holder who recorded the decision. A receipt naming no readable version keeps today's fields.
+  const at = (r) => {
+    const v = roleValuesFor(model, task, r);
+    return v ? { ...task, meta: { ...task.meta, po: v.po ?? '', coordinator: v.coordinator ?? '', implementer: v.implementer ?? '' } } : task;
+  };
+
+  // A migrated stage belongs to the version the migration imported, and a fast-lane selection to the version it
+  // inspected; both must keep counting across a verified path-only or role-only chain, as the READY approval and the
+  // claim do.
+  const legacyAt = (stage) => legacy && STAGE[legacy.legacyStage] >= STAGE[stage] && (!legacy.taskVersion || reaches(legacy.taskVersion));
+  const selected = last(of('fast-lane', (r) => reaches(r.taskVersion)));
+  const fastSelected = selected?.attestation === 'observable' && fastLaneSettings(model.hb).enabled;
+
+  // READY
+  const drafts = of('draft');
+  // A version's drafters are those whose draft receipts wrote it or a version a path-only or role-only chain joins to
+  // it, and a migration's actor for a version imported without one, so a migrated task can still be reviewed by someone
+  // else.
+  const draftActors = (ver) => [...drafts, ...of('migrated')].filter((d) => d.taskVersion === ver || linked(d.taskVersion, ver)).map((d) => d.actor);
+  // A review by a drafter of the version it covers does not count.
+  const independent = (r, ver) => draftActors(ver).length > 0 && draftActors(ver).every((a) => a.id !== r.actor.id && (a.session === 'unknown' || a.session !== r.actor.session));
+  const taskAdjudications = of('adjudication', (r) => r.subject === 'task');
+  // A PO's answer settles its finding like an adjudication that decides it, at any version, but it is not one: the
+  // approval check and advice below keep reading taskAdjudications alone (DH-728).
+  const taskDecisions = taskFindingDecisions(valid);
+  // A counted task recheck of the current version, or of a version a path-only or role-only chain reaches it from,
+  // reviews it.
+  const versionRechecks = of('recheck', (r) => r.subject === 'task' && reaches(r.taskVersion)).filter((r) => independent(r, V));
+  // Which task findings are open (DH-684). Every material finding a counted Grill or task recheck recorded, at any version
+  // and in any run, is open until an adjudication decides it or it is settled: a later reviewer result of a workflow round
+  // (a receipt with a run and a node <name>-r<n>), recorded for the current version or one a path-only chain joins to it,
+  // names it in `rechecked` by its full reference and does not report its id again. A finding's references are
+  // "<receipt file>#<id>" and, for a run's receipt, "run:<run>:<node>#<id>", the name the gate gives it inside its own run.
+  // Nothing else settles one: not silence, a new run, the versions since, a draft back at earlier text, a hand recheck.
+  const findingSources = valid.filter((r) => (r.type === 'grill' || (r.type === 'recheck' && r.subject === 'task')) && independent(r, r.taskVersion));
+  const refsOf = (r, id) => [`${r.file}#${id}`, ...(r.run && r.node ? [`run:${r.run}:${r.node}#${id}`] : [])];
+  // A round's result is bound to its node's own actor, as record-batch requires; run and node fields typed by hand are not.
+  const namers = findingSources.filter((c) => c.run && /^.+-r[1-9]\d*$/.test(c.node ?? '') && c.actor?.id === `archon:${c.run}:${c.node}` && Array.isArray(c.rechecked));
+  // A naming receipt of another version still settles a finding that cites a section whose hash it recorded and the
+  // current text has unchanged; a finding with no section, or a receipt without that hash, needs the current version (DH-727).
+  const sectionNow = sectionHashes(task);
+  const settled = (r, f) => namers.some((c) => c.order > r.order && refsOf(r, f.id).some((x) => c.rechecked.includes(x)) && !(c.findings ?? []).some((g) => g.id === f.id)
+    && (reaches(c.taskVersion) || (f.section !== undefined && c.sections?.[f.section] === sectionNow[f.section])));
+  // An approval of the current version was given with nothing listed, so what was recorded before it is not listed again
+  // while it stands; this keeps the approvals given under the earlier rule. hb task ready needs an empty list first. It
+  // stands only when the PO or a delegate gave it and no adjudication came after it.
+  const standing = last(of('po-decision', (r) => reaches(r.taskVersion)));
+  const stands = standing?.outcome === 'approve' && holdsRole(delegations, 'po', standing.actor, at(standing), standing.order)
+    && standing.order > (last(taskAdjudications)?.order ?? -1);
+  const since = stands ? standing.order : -1;
+  const taskOpen = materialUnresolved(findingSources.filter((r) => r.order > since).map((r) => blockersOf({ ...r, findings: (r.findings ?? []).filter((f) => !settled(r, f)) })), taskDecisions);
+  // Should findings of those sources, still unsettled and undecided, are advice: shown, never a stop (DH-726).
+  const taskAdvice = findingSources.flatMap((r) => (r.findings ?? []).filter((f) => f.severity === 'should' && !settled(r, f)).map((f) => ({ receipt: r.file, id: f.id, severity: 'should', text: f.text ?? '' })))
+    .filter((f) => !taskAdjudications.some((a) => a.dispositions.some((d) => d.receipt === f.receipt && d.finding === f.id)));
+  // What a groom's reviewers recheck: every finding no adjudication decided, settled or not, as a new draft is a new version.
+  const toRecheck = materialUnresolved(findingSources.map(blockersOf), taskDecisions).map(({ deferred, ...e }) => {
+    const r = findingSources.find((x) => x.file === e.receipt);
+    return { ...e, ref: `${e.receipt}#${e.finding}`, run: r.run ?? null, node: r.node ?? null };
+  });
+  // A version the PO or a recorded PO delegate drafted, with no blocker open, needs no recheck: nothing is left to
+  // check (DH-727). Any other drafter's version still needs an independent one.
+  const recheckExempt = draftActors(V).length > 0 && !taskOpen.length && [...drafts, ...of('migrated')].filter((r) => r.taskVersion === V || linked(r.taskVersion, V)).every((r) => holdsRole(delegations, 'po', r.actor, at(r), r.order));
+  let ok;
+  if (legacyAt('READY') && !taskOpen.length) ok = gate('READY', [], { legacy: true });
+  else {
+    const reasons = [];
+    for (const k of fastSelected ? ['description', 'scope', 'acceptance'] : NORMATIVE_SECTIONS) {
+      const v = task.sections[k];
+      if (SECTIONS[k].list ? !v.length : !v) reasons.push(`section ${SECTIONS[k].title} is empty`);
+    }
+    // The owner is not asked here: the work up to acceptance goes on while the person who accepts is still to be named.
+    for (const k of ['po', 'coordinator', 'implementer', 'baseline', 'integration', 'environment', 'permissions']) if (!task.meta[k]) reasons.push(`field ${k} is empty`);
+    if (!task.meta.paths?.length) reasons.push('field paths is empty');
+    const material = openQuestions(task).filter((q) => q.material);
+    if (material.length) reasons.push(`${material.length} material question(s) open`);
+    if (fastSelected) {
+      open.task = taskOpen;
+      if (taskOpen.length) reasons.push(`unadjudicated material findings: ${openText(taskOpen)}`);
+      const decision = last(of('po-decision', (r) => reaches(r.taskVersion)));
+      if (!decision || decision.outcome !== 'approve') reasons.push(decision ? 'the PO declined this version' : 'no PO approval for the current version');
+      else {
+        if (decision.order < (last(taskAdjudications)?.order ?? -1)) reasons.push('the PO approval predates the last adjudication');
+        if (!holdsRole(delegations, 'po', decision.actor, at(decision), decision.order)) reasons.push(`${decision.actor.id} is not the PO (${task.meta.po}) or a delegate`);
+      }
+    } else {
+      const grills = of('grill');
+      const counted = grills.filter((g) => independent(g, g.taskVersion));
+      const grill = last(counted);
+      open.task = taskOpen;
+      if (!grills.length) reasons.push('no grill receipt');
+      else if (!grill) reasons.push(draftActors(last(grills).taskVersion).length ? 'no independent grill: grill by the drafter' : 'no draft receipt for the grilled version');
+      else {
+        if (!reaches(grill.taskVersion)) {
+          if (!draftActors(V).length) reasons.push('no draft receipt for the current version');
+          const rechecks = of('recheck', (r) => r.subject === 'task' && reaches(r.taskVersion));
+          if (recheckExempt) { /* nothing is left to check */ }
+          else if (!rechecks.length) reasons.push('the current version differs from the grilled one and has no recheck');
+          else if (!versionRechecks.length) reasons.push('no independent recheck: recheck by the drafter');
+        }
+        if (open.task.length) reasons.push(`unadjudicated material findings: ${openText(open.task)}`);
+        const lastAdj = last(taskAdjudications)?.order ?? -1;
+        const decision = standing;
+        if (!decision || decision.outcome !== 'approve') reasons.push(decision ? 'the PO declined this version' : 'no PO approval for the current version');
+        else {
+          if (decision.order < lastAdj) reasons.push('the PO approval predates the last adjudication');
+          if (!holdsRole(delegations, 'po', decision.actor, at(decision), decision.order)) reasons.push(`${decision.actor.id} is not the PO (${task.meta.po}) or a delegate`);
+        }
+      }
+    }
+    ok = gate('READY', reasons);
+  }
+
+  // IMPLEMENTING
+  const { claim, superseded, released } = activeClaim(valid, legacy);
+  // The claim a finished release ended still shows the work was implemented.
+  const held = claim ?? released;
+  const claims = of('claim');
+  const batchBaseline = legacy?.claim?.baseline ?? claims[0]?.baseline ?? null;
+  // Every dependency not overridden must be DONE; a direct delivery is held to it as well.
+  const dependencyReasons = () => {
+    const reasons = [];
+    for (const dep of ledgerOnly ? [] : task.meta.dependencies ?? []) {
+      if (of('dependency-override', (r) => r.dependency === dep).length) continue;
+      if (!model.tasks.has(dep)) { reasons.push(`dependency ${dep} does not exist`); continue; }
+      if (model.parentLoops.has(id) && model.parentLoops.get(dep) === model.parentLoops.get(id)) { reasons.push(`dependency ${dep} is in a cycle`); continue; }
+      const d = deriveTask(model, dep, { repo, memo, stack });
+      if (d.stage !== 'DONE') reasons.push(`dependency ${dep} is ${d.cycle ? 'in a cycle' : d.stage}`);
+    }
+    return reasons;
+  };
+  if (ok) {
+    if (legacyAt('IMPLEMENTING') && held) ok = gate('IMPLEMENTING', [], { legacy: true });
+    else {
+      const reasons = dependencyReasons();
+      if (!held) reasons.push('no active claim');
+      else {
+        if (!held.legacy && !reaches(held.taskVersion)) reasons.push('the claim is for another version');
+        if (held.branch !== `hb/task/${id}`) reasons.push(`the claim names branch ${held.branch}, not hb/task/${id}`);
+        if (!held.legacy && !holdsRole(delegations, 'implementer', held.actor, at(held), held.order)) reasons.push(`${held.actor.id} does not match implementer ${task.meta.implementer}`);
+      }
+      ok = gate('IMPLEMENTING', reasons);
+    }
+  }
+
+  // REVIEW
+  const branchRef = `refs/remotes/origin/hb/task/${id}`;
+  const runHead = last(of('run'))?.head ?? null;
+  const reviewedHeads = () => [...of('review'), ...of('recheck', (r) => r.subject === 'code')].sort((a, b) => a.order - b.order);
+  const taskHead = ledgerOnly ? runHead ?? last(reviewedHeads())?.head ?? null : gitSha(model, branchRef) || runHead;
+  inputs.taskBranch = taskHead;
+  if (ok) {
+    const reasons = [];
+    if (!batchBaseline) reasons.push('no batch baseline');
+    else if (!taskHead) reasons.push('no task branch head');
+    else if (repo) {
+      const count = ask().revCount(batchBaseline, taskHead);
+      if (count === null) reasons.push(`cannot compare ${batchBaseline}..${taskHead}`);
+      else if (count === 0) reasons.push('no commits after the batch baseline');
+    }
+    ok = gate('REVIEW', reasons);
+  }
+
+  // VERIFY
+  const verify = last(of('verify'));
+  const implementers = new Set([held?.actor?.id, ...claims.map((c) => c.actor.id), ...of('run').flatMap((r) => [r.claimant, ...(r.implementers ?? [])])].filter(Boolean));
+  // Every independent review of the whole batch counts, so a second reviewer's findings are adjudicated too.
+  const batchReviews = of('review', (r) => r.base === batchBaseline);
+  const reviews = batchReviews.filter((r) => !implementers.has(r.actor.id));
+  const review = last(reviews);
+  const codeRechecks = of('recheck', (r) => r.subject === 'code');
+  // Only reviews of commits on the task branch cover it; a recheck of an integrated commit serves ACCEPTANCE.
+  // Ledger-only, require a recorded branch head or a Git-verified recheck attestation.
+  const branchHeads = new Set([...of('run'), ...of('review')].map((r) => r.head).concat(of('verify').map((v) => v.reviewedHead)));
+  const onBranch = (h) => (ledgerOnly ? branchHeads.has(h)
+    : !repo || !taskHead || h === taskHead || ask().isAncestor(h, taskHead));
+  const branchRechecks = codeRechecks.filter((r) => onBranch(r.head) || (ledgerOnly && (r.branch === true || (r.coverage ?? []).some((c) => c.branch === true && c.head === r.head))));
+  const reviewedHead = last([...reviews, ...branchRechecks].sort((a, b) => a.order - b.order))?.head ?? null;
+  const codeAdjudications = of('adjudication', (r) => r.subject === 'code');
+  const independentRechecks = codeRechecks.filter((r) => !implementers.has(r.actor.id));
+  const branchSources = [...reviews, ...branchRechecks.filter((r) => !implementers.has(r.actor.id))];
+  const branchEvidence = branchSources.filter((r) => onBranch(r.head) || (ledgerOnly && branchRechecks.includes(r))).sort((a, b) => a.order - b.order);
+  // A branch-raised accepted finding may be repaired after its task was integrated: an independent recheck on the task's
+  // integration branch that records the finding resolved closes it at VERIFY (DH-771). Only resolved results count here,
+  // so an unresolved integration recheck still reopens the finding at ACCEPTANCE, never at VERIFY.
+  const integrationBranch = task.meta.integration || model.hb?.integration || 'main';
+  const integrationTip = integrationSha(model, ask, integrationBranch);
+  // Without Git, the last verify's recorded ancestry attestation stands in for membership of the integration branch.
+  const onIntegration = (h) => (ledgerOnly ? !!(verify && verify.repairedIntegrationHeads?.includes(h))
+    : !!repo && !!integrationTip && ask().isAncestor(h, integrationTip));
+  const integrationRepairEvidence = independentRechecks.filter((r) => !branchRechecks.includes(r) && onIntegration(r.head))
+    .map((r) => ({ ...r, coverage: (r.coverage ?? []).filter((c) => c.result === 'resolved') })).filter((r) => r.coverage.length);
+  // An independent code recheck that neither the task branch nor origin's integration branch holds is a lane candidate
+  // left by `hb lane drop`: no later head descends from it, so only a descendant of its reviewed head repairs its findings
+  // and record evidence at its own head never does (DH-883, DH-884).
+  const laneRechecks = new Set(independentRechecks.filter((r) => !branchRechecks.includes(r) && !onIntegration(r.head)));
+  const same = { held: valid, lane: laneRechecks };
+  const allRepairs = codeRepairs([...reviews, ...independentRechecks], codeAdjudications, [...reviews, ...independentRechecks].sort((a, b) => a.order - b.order), implementers, same);
+  const branchRepairs = codeRepairs(branchSources, codeAdjudications, [...branchSources, ...integrationRepairEvidence].sort((a, b) => a.order - b.order), implementers, same);
+  const repairs = allRepairs;
+  // A lane candidate with an accepted finding still owed repair evidence keeps that finding applicable to every
+  // integration check until the evidence exists (DH-883). Only its owed findings: its unadjudicated ones still do not
+  // block once a verify exists.
+  const owedOffIntegration = [...laneRechecks].filter((r) => allRepairs.some((x) => x.receipt === r.file && !x.repair));
+  // Offer every finding still owed by either gate; off-branch coverage may resolve allRepairs but not branchRepairs.
+  const owed = [...allRepairs, ...branchRepairs].filter((r) => !r.repair);
+  open.owed = [...new Map(owed.map(({ repair, ...e }) => [`${e.receipt}#${e.finding}`, { ...e, accepted: true }])).values()];
+  if (review) open.code = materialUnresolved(branchSources, codeAdjudications, branchEvidence, implementers, fastSelected);
+  if (ok) {
+    const reasons = [];
+    if (!review) reasons.push(batchReviews.length ? `${batchReviews.map((r) => r.file).join(', ')}: review by an implementer` : `no review covering the batch from ${batchBaseline}`);
+    else {
+      for (const r of branchRechecks) if (implementers.has(r.actor.id)) reasons.push(`${r.file}: recheck by an implementer`);
+      if (open.code.length) reasons.push(`unadjudicated material findings: ${openText(open.code)}`);
+      if (ledgerOnly) {
+        const unknown = independentRechecks.filter((r) => r.branch !== false && !branchRechecks.includes(r));
+        const unresolved = materialUnresolved(unknown, codeAdjudications, [], implementers, fastSelected);
+        open.code.push(...unresolved);
+        const outstanding = allRepairs.filter((r) => !r.repair && unknown.some((s) => s.file === r.receipt));
+        if (unresolved.length || outstanding.length) reasons.push(`unassigned recheck findings need adjudication or repair: ${openText([...unresolved, ...outstanding])}`);
+      }
+      const outstanding = branchRepairs.filter((r) => !r.repair);
+      if (outstanding.length) reasons.push(`accepted findings need independent repair evidence: ${openText(outstanding)}${REPAIR_ROUTE(id)}`);
+      if (!ledgerOnly && taskHead && reviewedHead !== taskHead) reasons.push(`task branch head ${taskHead.slice(0, 12)} is not covered by a review or recheck`);
+    }
+    ok = gate('VERIFY', reasons);
+  }
+
+  // ACCEPTANCE
+  const ctx = { ask, batchBaseline, reviewedHead, codeRechecks, implementers, codeAdjudications, fastSelected, id };
+  if (ok) {
+    const reasons = [];
+    // Before the verify receipt, every independent recheck off the task branch is a candidate recheck (range-differs)
+    // whose material findings integrate refuses until adjudicated; they are open here, or nothing could weigh them.
+    const integrationHead = verify && integrationSha(model, ask, verify.integration);
+    const relevantIntegration = (r) => !verify || (r.head === verify.range.head || r.head === verify.integrated || (ledgerOnly && r.order > of('verify')[0].order) || (!ledgerOnly && repo && (ask().isAncestor(r.head, verify.integrated) || (integrationHead && ask().isAncestor(verify.integrated, r.head) && ask().isAncestor(r.head, integrationHead)))) || (r.coverage ?? []).some((c) => c.head === verify.integrated || c.head === verify.range.head));
+    const integrationSources = independentRechecks.filter((r) => !branchRechecks.includes(r) && relevantIntegration(r));
+    const integrationRepairs = repairs.filter((r) => [...integrationSources, ...owedOffIntegration].some((s) => s.file === r.receipt || (s.coverage ?? []).some((c) => c.receipt === r.receipt && c.finding === r.finding)) || (r.repair && (r.repair.head === verify?.integrated || r.repair.head === verify?.range.head)));
+    const applicable = verify ? [...branchSources, ...integrationSources].sort((a, b) => a.order - b.order) : integrationSources;
+    const evidence = [...branchEvidence, ...integrationSources.filter((r) => !ledgerOnly || !verify || r.head === verify.range.head || r.head === verify.integrated || verify.repairedIntegrationHeads?.includes(r.head))].sort((a, b) => a.order - b.order);
+    const unresolved = materialUnresolved(applicable, codeAdjudications, evidence, implementers, fastSelected);
+    if (unresolved.length) reasons.push(`unadjudicated material findings in integration rechecks: ${openText(unresolved)}`);
+    const knownOpen = new Set(open.code.map((e) => `${e.receipt}#${e.finding}`));
+    open.code.push(...unresolved.filter((e) => !knownOpen.has(`${e.receipt}#${e.finding}`)));
+    const outstanding = integrationRepairs.filter((r) => !r.repair);
+    if (outstanding.length) reasons.push(`accepted integration findings need independent repair evidence: ${openText(outstanding)}${REPAIR_ROUTE(id)}`);
+    if (!verify) reasons.push('no verify receipt');
+    else {
+      for (const r of [...branchRepairs, ...integrationRepairs].filter((x) => x.repair)) if (verify.order <= r.repair.order) reasons.push(`verify must follow repair evidence ${r.repair.receipt}`);
+      // A branch finding repaired on the integration branch is covered by a verify whose integrated head contains the
+      // repaired head; a task-branch repair keeps needing the verify's reviewed head or a descendant of it (DH-771).
+      for (const r of branchRepairs.filter((x) => x.repair)) {
+        const head = r.repair.head;
+        const covered = r.repair.branch
+          ? verify.reviewedHead === head || (ledgerOnly && verify.repairedTaskHeads?.includes(head)) || (repo && ask().isAncestor(head, verify.reviewedHead))
+          : verify.range.head === head || verify.integrated === head || (ledgerOnly && verify.repairedIntegrationHeads?.includes(head)) || (repo && ask().isAncestor(head, verify.integrated));
+        if (!covered) reasons.push(`verify must cover repaired head ${head}`);
+      }
+      for (const r of integrationRepairs.filter((x) => x.repair)) if (verify.range.head !== r.repair.head && verify.integrated !== r.repair.head && !(ledgerOnly && verify.repairedIntegrationHeads?.includes(r.repair.head)) && (!repo || !ask().isAncestor(r.repair.head, verify.integrated))) reasons.push(`verify must cover repaired integration head ${r.repair.head}`);
+      if (verify.reviewedHead !== reviewedHead) reasons.push(`verify must name the last reviewed task-branch head ${reviewedHead?.slice(0, 12)}`);
+    }
+    if (verify && repo) {
+      const target = integrationSha(model, ask, verify.integration);
+      inputs.integration = target;
+      reasons.push(...reachReasons(ctx, target, verify));
+      const range = rangeReasons(ctx, verify);
+      reasons.push(...range.reasons);
+      const known = new Set(open.code.map((e) => `${e.receipt}#${e.finding}`));
+      open.code.push(...range.open.filter((e) => !known.has(`${e.receipt}#${e.finding}`)));
+    }
+    ok = gate('ACCEPTANCE', reasons);
+  }
+  // A read-only question for an integration that has not happened yet: would a verify receipt for this range pass?
+  let probeResult;
+  if (probe) {
+    // A gate is evaluated only after every earlier gate passed, so an ok VERIFY gate means the task passed VERIFY.
+    if (!gates.find((g) => g.into === 'VERIFY')?.ok || !repo) probeResult = { ok: false, problems: [`${id} has not passed VERIFY`], samePatch: null };
+    else {
+      const range = rangeReasons(ctx, { reviewedHead, range: probe });
+      const sources = independentRechecks.filter((r) => !branchRechecks.includes(r) &&
+        (r.head === probe.head || ask().isAncestor(r.head, probe.head) || (r.coverage ?? []).some((c) => c.head === probe.head)));
+      const applicable = [...branchSources, ...sources].sort((a, b) => a.order - b.order);
+      const evidence = [...branchEvidence, ...sources].sort((a, b) => a.order - b.order);
+      const unresolved = materialUnresolved(applicable, codeAdjudications, evidence, implementers, fastSelected);
+      if (unresolved.length) range.reasons.push(`unadjudicated material findings in integration rechecks: ${openText(unresolved)}; run hb run hornbook-adjudicate --task ${id} --subject code --as <coordinator>`);
+      const relevant = repairs.filter((r) => [...sources, ...owedOffIntegration].some((s) => s.file === r.receipt || (s.coverage ?? []).some((c) => c.receipt === r.receipt && c.finding === r.finding)) || r.repair?.head === probe.head);
+      const outstanding = relevant.filter((r) => !r.repair);
+      if (outstanding.length) range.reasons.push(`accepted integration findings need independent repair evidence: ${openText(outstanding)}${REPAIR_ROUTE(id)}`);
+      for (const r of relevant.filter((x) => x.repair)) if (r.repair.head !== probe.head && !ask().isAncestor(r.repair.head, probe.head)) range.reasons.push(`verify must cover repaired integration head ${r.repair.head}`);
+      probeResult = { ok: !range.reasons.length, problems: range.reasons, samePatch: range.samePatch };
+    }
+  }
+
+  // DONE
+  if (ok) {
+    if (legacyAt('DONE')) ok = gate('DONE', [], { legacy: true });
+    else {
+      const reasons = [];
+      const decision = last(of('owner-decision', (r) => r.outcome === 'accept'));
+      // The decision's own owner when its receipt names one; otherwise the owner in force now.
+      const judge = withOwner(model, task, decision);
+      if (!roleHolder(delegations, 'owner', judge, decision?.order)) reasons.push(NO_OWNER);
+      if (!decision) reasons.push('no owner acceptance');
+      else {
+        if (decision.order <= verify?.order) reasons.push('the acceptance must follow its verify receipt');
+        if (decision.verify !== verify?.file) reasons.push('the acceptance does not bind the current verify receipt');
+        if (!holdsRole(delegations, 'owner', decision.actor, judge, decision.order)) reasons.push(`${decision.actor.id} is not the owner (${judge.meta.owner || 'none named'}) or a delegate`);
+      }
+      ok = gate('DONE', reasons);
+    }
+  }
+  // Legacy DONE skips the code gates it predates.
+  if (legacyAt('DONE') && !gates.every((g) => g.ok)) {
+    gates.length = 0;
+    for (const s of STATUSES.slice(2)) gates.push({ into: s, ok: true, reasons: [], legacy: true });
+  }
+  // A task delivered outside the workflows (hb task direct) skips the groom, the separate READY approval, the claim and
+  // the run on its direct record, marked direct, while it still has a Description, a decision on every material finding,
+  // repair evidence for every accepted one, its counted approving review, its dependencies DONE and its head on the
+  // integration branch; otherwise its READY gate names what is missing. A later verify takes its place.
+  const direct = last(of('direct', (r) => reaches(r.taskVersion)));
+  const directOn = !!direct && !(verify && verify.order > direct.order);
+  const directTarget = directOn && repo ? integrationSha(model, ask, direct.integration) : null;
+  const directMissing = !directOn ? [] : [...directGaps(task, valid, new Set([...direct.implementers, ...implementers])), ...dependencyReasons(),
+    ...(valid.some((r) => r.file === direct.review.receipt && approves(r)) ? [] : [`the review ${direct.review.receipt} no longer counts`]),
+    ...(repo ? reachReasons({ ask }, directTarget, direct) : [])];
+  const directed = directOn && !directMissing.length;
+  if (directOn) gates.length = 0;
+  if (directOn && !directed) gates.push({ into: 'READY', ok: false, reasons: directMissing.map((m) => `direct record ${direct.file}: ${m}`), direct: true });
+  if (directed) {
+    for (const s of ['READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE']) gates.push({ into: s, ok: true, reasons: [], direct: true });
+    const decision = last(of('owner-decision', (r) => r.outcome === 'accept'));
+    const judge = withOwner(model, task, decision);
+    const reasons = [...(roleHolder(delegations, 'owner', judge, decision?.order) ? [] : [NO_OWNER]), ...(!decision ? ['no owner acceptance'] : [
+      ...(decision.order <= direct.order ? ['the acceptance must follow its direct record'] : []),
+      ...(decision.verify !== direct.file ? ['the acceptance does not bind the current direct record'] : []),
+      ...(!holdsRole(delegations, 'owner', decision.actor, judge, decision.order) ? [`${decision.actor.id} is not the owner (${judge.meta.owner || 'none named'}) or a delegate`] : []),
+      // Who recorded the delivery accepts it only as the owner or the owner's ledger-wide delegate.
+      ...(decision.actor.id === direct.actor.id && decision.actor.id !== roleHolder(delegations, 'owner', judge, decision.order) && !ownerWide(delegations, decision.actor, judge, decision.order) ? [`${decision.actor.id} recorded the direct delivery and may not also accept it`] : []),
+    ])];
+    gates.push({ into: 'DONE', ok: !reasons.length, reasons, direct: true });
+  }
+
+  const passed = gates.filter((g, i) => gates.slice(0, i + 1).every((x) => x.ok));
+  // Changing role holders is administrative and does not start refinement of an idea.
+  const worked = list.some((r) => !['migrated', 'handover', 'role-change'].includes(r.type)) || (legacy && legacy.legacyStage !== 'IDEA');
+  const stage = passed.length ? passed[passed.length - 1].into : worked || (!legacy && task.meta.status !== 'IDEA') ? 'REFINING' : 'IDEA';
+  let fastLane = null;
+  if (selected?.attestation === 'observable' && fastLaneSettings(model.hb).enabled) {
+    const diff = repo ? fastLaneDiff(repo, batchBaseline, reviewedHead, fastLaneSettings(model.hb)) : { reason: 'diff unavailable' };
+    const attestation = last(of('fast-lane-diff', (r) => r.taskVersion === V && r.selection === selected.file && r.base === batchBaseline && r.head === reviewedHead && r.digest === diff.digest && r.attestation === 'eligible'));
+    fastLane = { selected: true, eligible: !!attestation && !diff.reason && reviewedHead === taskHead, reason: diff.reason ?? (!attestation ? 'diff attestation missing or stale' : reviewedHead !== taskHead ? 'revision changed after review' : null), ...(!diff.reason && { digest: diff.digest }) };
+  }
+  // A claim's paths follow the counted path changes recorded after it; a role change moves no paths but still joins the
+  // versions the walk crosses, so a path change after a role-only save is found. Every reader of the claim (who,
+  // path-ownership, a later claim's overlap check, the shared-path notes) therefore sees the claim's current snapshot.
+  const claimPaths = (c) => {
+    let version = c.taskVersion;
+    let paths = c.paths ?? [];
+    if (!version) return paths;
+    const seen = new Set([version]);
+    for (;;) {
+      const edge = [...valid].reverse().find((r) => continuityHolds(model, task, r) && r.order > c.order && r.from === version && !seen.has(r.to));
+      if (!edge) return paths;
+      version = edge.to;
+      if (edge.type === 'path-change') paths = edge.paths;
+      seen.add(version);
+    }
+  };
+  // A closed task is at CLOSED, keeps the stage it had for its reopening, and has no open gate while it is closed.
+  const closure = closed && { kind: closed.kind, reason: closed.reason, ...(closed.duplicateOf && { duplicateOf: closed.duplicateOf }), from: stage, by: closed.actor.id, at: closed.at, receipt: closed.file };
+  if (closed) for (const g of gates) Object.assign(g, { ok: false, reasons: [`${id} is closed (${closed.kind}); its PO reopens it with hb task reopen ${id} --channel "<words>" --as <po>`] });
+  // The time of the latest counting scope-change when it asked for a regrill; a later one without --regrill ends the request.
+  const scopeChange = valid.findLast((r) => r.type === 'scope-change');
+  const regrill = scopeChange?.regrill ? scopeChange.at : null;
+  const result = { id, roles: roleProjection(delegations, withOwner(model, task)), stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, advice: taskAdvice, toRecheck, recheckExempt, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }) };
+  stack.delete(id);
+  memo.set(id, result);
+  return result;
+}
+
+function summarizeClaim(c, paths = c.paths ?? []) {
+  return { actor: c.actor, branch: c.branch, baseline: c.baseline, paths, at: c.at, receipt: c.file, legacy: !!c.legacy };
+}
+
+export function lastActivity(list, actorId) {
+  let at = null;
+  for (const r of list) if (r.actor?.id === actorId || r.claimant === actorId) at = r.at;
+  return at;
+}
+
+export function snapshotFile(task) {
+  return [`versions/${task.version}.json`, `${JSON.stringify({ version: task.version, values: normativeValues(task) }, null, 2)}\n`];
+}
+
+// --- regression guard ---
+
+// The explicit reopens a write may make for one task, in order of precedence.
+const reopenReason = (id, own, versionChanged) => (own.some((a) => a.type === 'reopen' && a.counted) ? 'reopened by the PO'
+  : own.some((a) => a.type === 'owner-decision' && a.outcome === 'reject' && a.counted) ? 'owner reject'
+  : own.some((a) => (['adjudication', 'recheck'].includes(a.type) && a.subject === 'code') && a.counted) ? 'code review evidence'
+  : own.some((a) => a.type === 'fast-lane' && a.attestation === 'full' && a.counted) ? 'return to full route'
+  : own.some((a) => a.type === 'scope-change' && a.counted) ? 'scope-change'
+  : own.some((a) => a.type === 'recheck' && a.subject === 'task' && a.counted) ? 'task recheck'
+  : versionChanged.has(id) ? 'new task version'
+  : own.some((a) => a.type === 'release' && a.counted && !a.finished) ? 'unfinished release' : null);
+
+// Decides which stage changes a write may make. `before` and `after` map task ids to stages; tasks missing from
+// either side are new or gone and not compared. `children` holds each compared task's child ids before and after.
+// Returns every change with its reason (null when forward) and the refused ones.
+export function stageGuard({ before, after, ids, added, versionChanged = new Set(), dependencies = new Map(), children = { before: new Map(), after: new Map() } }) {
+  const changes = [];
+  const kids = (id) => [...new Set([...(children.before.get(id) ?? []), ...(children.after.get(id) ?? [])])];
+  const sameKids = (id) => [...(children.before.get(id) ?? [])].sort().join() === [...(children.after.get(id) ?? [])].sort().join();
+  for (const id of [...ids].sort()) {
+    const [from, to] = [before.get(id), after.get(id)];
+    if (!from || !to || from === to) continue;
+    const back = STAGE[to] < STAGE[from];
+    const reason = !back ? null : reopenReason(id, added.filter((a) => a.task === id), versionChanged) ?? (sameKids(id) ? null : 'children changed');
+    changes.push({ task: id, from, to, reason, back });
+  }
+  // A task that moved back because a child or a (transitive) dependency was explicitly reopened is allowed too; each
+  // allowed reopen can allow another, up nested parents and along dependencies.
+  for (let grew = true; grew;) {
+    grew = false;
+    const reopened = new Set(changes.filter((c) => c.back && c.reason).map((c) => c.task));
+    const dependsOnReopened = (id, seen = new Set()) => (dependencies.get(id) ?? []).some((d) => !seen.has(d) && (seen.add(d), reopened.has(d) || dependsOnReopened(d, seen)));
+    for (const c of changes) {
+      if (!c.back || c.reason) continue;
+      c.reason = kids(c.task).some((k) => reopened.has(k)) ? 'child reopened' : dependsOnReopened(c.task) ? 'dependency reopened' : null;
+      if (c.reason) grew = true;
+    }
+  }
+  const types = [...new Set(added.map((a) => a.type))].sort();
+  return {
+    changes: changes.map(({ back, ...c }) => c),
+    refused: changes.filter((c) => c.back && !c.reason).map(({ task, from, to }) => ({ task, from, to, types })),
+  };
+}
+
+// What stageGuard compares for one write: the tasks it touches, their ancestors before and after it and their
+// dependents, until that set stops growing (every task for a "*" receipt other than a delegation),
+// the receipts it adds, as counted in the model after it, and the tasks whose version it changes.
+// `derive(model, id)` gives the derived task; write() passes the models' own derivation.
+export function guardInput(before, after, changes, derive = (m, id) => (m.derived ? m.derived(id) : deriveTask(m, id))) {
+  const added = [];
+  const touched = new Set();
+  let everyTask = false;
+  for (const [f, c] of changes) {
+    if (f.startsWith('receipts/') && c !== null) {
+      const r = JSON.parse(c);
+      if (r.task === '*') {
+        added.push({ task: '*', type: r.type, outcome: r.outcome ?? null, file: f, counted: false, finished: false });
+        // A delegation counts only for tasks whose role holder, a human, made it, and changes only those with receipts by the delegate.
+        if (r.type !== 'delegation') everyTask = true;
+        else if (r.actor?.kind === 'human') {
+          for (const m of [before, after]) for (const t of m.tasks.values()) {
+            if (t.meta[r.role] === r.actor.id && (m.receipts.get(t.id) ?? []).some((x) => x.actor?.id === r.delegate)) touched.add(t.id);
+          }
+        }
+        continue;
+      }
+      touched.add(r.task);
+      const counted = after.tasks.has(r.task) ? countedReceipts(after, r.task) : { valid: [], finished: new Set() };
+      added.push({ task: r.task, type: r.type, outcome: r.outcome ?? null, attestation: r.attestation ?? null, subject: r.subject ?? null, file: f, counted: counted.valid.some((v) => v.file === f), finished: counted.finished.has(f) });
+    }
+    for (const m of [before, after]) for (const t of m.tasks.values()) if (t.file === f) touched.add(t.id);
+  }
+  // A parent's own dependencies do not move it.
+  const dependencies = new Map([...after.tasks.values()].map((t) => [t.id, after.children.has(t.id) ? [] : t.meta.dependencies ?? []]));
+  const ids = new Set(everyTask ? [...before.tasks.keys(), ...after.tasks.keys()] : touched);
+  for (let grew = !everyTask; grew;) {
+    grew = false;
+    const add = (id) => { if (id && !ids.has(id)) { ids.add(id); grew = true; } };
+    for (const id of [...ids]) { add(before.parents.get(id)); add(after.parents.get(id)); }
+    for (const [id, deps] of dependencies) if (deps.some((d) => ids.has(d))) add(id);
+  }
+  const stages = (m) => new Map([...ids].filter((id) => m.tasks.has(id)).map((id) => [id, derive(m, id).stage]));
+  const kids = (m) => new Map([...ids].map((id) => [id, m.children.get(id) ?? []]));
+  const versionChanged = new Set([...ids].filter((id) => before.tasks.has(id) && after.tasks.has(id) && before.tasks.get(id).version !== after.tasks.get(id).version));
+  return { before: stages(before), after: stages(after), ids, added, versionChanged, dependencies, children: { before: kids(before), after: kids(after) } };
+}

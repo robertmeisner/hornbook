@@ -1,9 +1,9 @@
 # Hornbook guide
 
-`hb brief` (also `--json`) shows evidence and guidance for the active release’s harness-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
+`hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.236.
+Applies to builder 0.12.237.
 
 The Hornbook builder repository keeps its [logo](assets/logo.png), [hero](assets/hero.png), [social preview](assets/social-preview.png) and [image prompts](assets/prompts.md) under `docs/assets/`. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -12,6 +12,8 @@ The Hornbook builder repository keeps its [logo](assets/logo.png), [hero](assets
 The project-root moves are `harness.json` → `hornbook.json`, `harness.lock.json` → `hornbook.lock.json` and `.harness/` → `.hornbook/`. From the project root, use a current `hb` and run `hb version` for the notice. Pause admissions and settle runs and launches before moving project state. Check that both ends of a state move are separate from the user store, including through links. Record the active release from `hb doctor` before you move anything. Until you move them, use the existing manifest and state folder for maintenance. Follow the notice for the entries still using legacy names. It gives `git mv` for tracked paths and `mv` for untracked ones after checking that the destination is vacant, including dangling links. Fix or park a conflicting entry as directed before retrying.
 
 Record each move. Run `hb upgrade --bump patch` to activate and reconcile the moved state, or add `--locked` to keep matching pins. Verify with `hb doctor` and save the setup from the selected paths. To restore the starting layout, reverse only the moves you recorded, in reverse order, then run `hb rollback --to <saved-release>` and verify again. Review settings and pins separately. See the [full move and rollback procedure](guide/updating.md#move-an-existing-project-to-the-hornbook-names).
+
+A release that prints “Workflow rename” moves the built-in workflows to `.archon/workflows/hornbook`. Follow the [workflow cutover and rollback steps](guide/updating.md#rename-the-built-in-workflows) before resuming admissions. Use the previous builder’s `hb pump` when running on the restored workflow layout.
 
 The shared user store is separate. Hornbook reads `.dev-harness` in place when it is the only store in the selected parent (`HB_HOME` or the OS home). Before its owner renames it by hand to `.hornbook` in that parent, pause new activity and let all store users finish across projects, including runs, checks and background services. Confirm older releases have stopped using it and the destination is vacant, including dangling links. Compare the destination with each affected project’s current and future state paths, resolving symlinks in the parent paths. If it would overlap either state path, leave the legacy store in place. This can happen when `HB_HOME` is a project root. See [User store](guide/overview.md#user-store).
 
@@ -96,6 +98,7 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
   - [Decisions in the Backlog.md browser](guide/roles.md#decisions-in-the-backlogmd-browser)
 - [`guide/updating.md`](guide/updating.md): updates, project name migration, repair of dangling settings or pin links, rollback, and behaviour probes.
   - [Keeping the harness up to date](guide/updating.md#keeping-the-harness-up-to-date)
+  - [Rename the built-in workflows](guide/updating.md#rename-the-built-in-workflows)
   - [Upgrading the Claude guards](guide/updating.md#upgrading-the-claude-guards)
   - [Move an existing project to the Hornbook names](guide/updating.md#move-an-existing-project-to-the-hornbook-names)
   - [Restoring a missing rollback payload](guide/updating.md#restoring-a-missing-rollback-payload)

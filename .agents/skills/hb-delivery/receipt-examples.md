@@ -39,7 +39,7 @@ Use supported workflows first. These examples are only for unavailable workflows
 The supported adjudication workflow produces the proposal; inspect its actual dispositions, reasons and evidence before confirming its displayed digest:
 
 ```sh
-hb run harness-adjudicate --task APP-1 --as <coordinator>
+hb run hornbook-adjudicate --task APP-1 --as <coordinator>
 hb run --check <run-id> --as <coordinator>
 hb run --check <run-id> --as <coordinator> --digest <displayed-sha256>
 ```

@@ -838,7 +838,7 @@ function codeRepairs(sources, adjudications, evidence, implementers, same) {
 }
 
 // Names the way out for an accepted finding whose repair is evidence, not code: weigh it again and reject it with evidence.
-const REPAIR_ROUTE = (id) => `; if the repair is not code, run hb run harness-adjudicate --task ${id} --subject code --as <coordinator>`;
+const REPAIR_ROUTE = (id) => `; if the repair is not code, run hb run hornbook-adjudicate --task ${id} --subject code --as <coordinator>`;
 
 const openText = (open) => open.map((e) => `${e.receipt}#${e.finding}${e.deferred ? ' (deferred)' : ''}`).join(', ');
 
@@ -856,7 +856,7 @@ export function directGaps(task, valid, implementers = new Set()) {
   const taskDecisions = taskFindingDecisions(valid);
   const adjudications = valid.filter((r) => r.type === 'adjudication');
   const open = sources.flatMap((r) => materialUnresolved([r], taskSource(r) ? taskDecisions : adjudications));
-  if (open.length) gaps.push(`unadjudicated material findings ${openText(open)}; adjudicate them (hb run harness-adjudicate --task ${task.id} --as <coordinator>) or repair them first`);
+  if (open.length) gaps.push(`unadjudicated material findings ${openText(open)}; adjudicate them (hb run hornbook-adjudicate --task ${task.id} --as <coordinator>) or repair them first`);
   const code = valid.filter((r) => r.type === 'review' || (r.type === 'recheck' && r.subject === 'code')).sort((a, b) => a.order - b.order);
   const owed = codeRepairs(code, valid.filter((r) => r.type === 'adjudication' && r.subject === 'code'), code, implementers, { held: valid }).filter((r) => !r.repair);
   if (owed.length) gaps.push(`accepted findings need independent repair evidence: ${openText(owed)}${REPAIR_ROUTE(task.id)}`);
@@ -976,7 +976,7 @@ export function rangeReasons(ctx, { reviewedHead: named, range }) {
     if (!covering.length) reasons.push(`the integrated change differs from the reviewed one and has no recheck; candidate ${range.head}; run hb task record ${ctx.id} recheck --file <recheck.json> --as <reviewer>`);
     else {
       open = materialUnresolved(covering, ctx.codeAdjudications, covering, ctx.implementers, ctx.fastSelected);
-      if (open.length) reasons.push(`unadjudicated material findings in the integration recheck: ${openText(open)}; run hb run harness-adjudicate --task ${ctx.id} --subject code --as <coordinator>`);
+      if (open.length) reasons.push(`unadjudicated material findings in the integration recheck: ${openText(open)}; run hb run hornbook-adjudicate --task ${ctx.id} --subject code --as <coordinator>`);
     }
   }
   return { reasons, open, samePatch };
@@ -1322,7 +1322,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       const applicable = [...branchSources, ...sources].sort((a, b) => a.order - b.order);
       const evidence = [...branchEvidence, ...sources].sort((a, b) => a.order - b.order);
       const unresolved = materialUnresolved(applicable, codeAdjudications, evidence, implementers, fastSelected);
-      if (unresolved.length) range.reasons.push(`unadjudicated material findings in integration rechecks: ${openText(unresolved)}; run hb run harness-adjudicate --task ${id} --subject code --as <coordinator>`);
+      if (unresolved.length) range.reasons.push(`unadjudicated material findings in integration rechecks: ${openText(unresolved)}; run hb run hornbook-adjudicate --task ${id} --subject code --as <coordinator>`);
       const relevant = repairs.filter((r) => [...sources, ...owedOffIntegration].some((s) => s.file === r.receipt || (s.coverage ?? []).some((c) => c.receipt === r.receipt && c.finding === r.finding)) || r.repair?.head === probe.head);
       const outstanding = relevant.filter((r) => !r.repair);
       if (outstanding.length) range.reasons.push(`accepted integration findings need independent repair evidence: ${openText(outstanding)}${REPAIR_ROUTE(id)}`);

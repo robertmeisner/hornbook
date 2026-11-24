@@ -52,7 +52,7 @@ function builderProject(extra = {}, base = repoRoot) {
       up: { kind: 'skills', source: { type: 'git', url: path.join(tmp, 'up'), path: 'skills', constraint: '1' } },
       mine: { kind: 'skills', source: { type: 'local', path: 'mine' } },
       core: { kind: 'plugin', source: { type: 'local', path: at('core') } },
-      'read-guard': { kind: 'plugin', source: { type: 'local', path: at('read-guard') } },
+      'read-guard': { kind: 'plugin', source: { type: 'local', path: at('hb-read-guard') } },
       policy: { kind: 'policy', source: { type: 'local', path: at('policy') } },
       workflows: { kind: 'workflows', source: { type: 'local', path: at('workflows') }, include: ['.shared', 'harness-selftest'] },
       ...extra,
@@ -374,7 +374,7 @@ test('read-guard denies unbounded reads of large files only', () => {
   fs.writeFileSync(big, 'x\n'.repeat(600));
   const small = path.join(tmp, 'small.txt');
   fs.writeFileSync(small, 'x\n');
-  const hook = (input) => spawnSync(process.execPath, [path.join(components('read-guard'), 'hooks/guard.mjs')], { input: JSON.stringify({ tool_input: input }), encoding: 'utf8', windowsHide: true });
+  const hook = (input) => spawnSync(process.execPath, [path.join(components('hb-read-guard'), 'hooks/guard.mjs')], { input: JSON.stringify({ tool_input: input }), encoding: 'utf8', windowsHide: true });
   assert.match(hook({ file_path: big }).stdout, /"deny"/);
   assert.equal(hook({ file_path: big, offset: 1, limit: 10 }).stdout, '');
   assert.equal(hook({ file_path: small }).stdout, '');

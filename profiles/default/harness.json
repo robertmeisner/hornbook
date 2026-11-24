@@ -59,8 +59,8 @@
       "license": "Apache-2.0"
     },
     "core": { "kind": "plugin", "source": { "type": "local", "path": "../../components/core" } },
-    "read-guard": { "kind": "plugin", "source": { "type": "local", "path": "../../components/read-guard" } },
-    "shell-guard": { "kind": "plugin", "enabled": false, "source": { "type": "local", "path": "../../components/shell-guard" } },
+    "read-guard": { "kind": "plugin", "source": { "type": "local", "path": "../../components/hb-read-guard" } },
+    "shell-guard": { "kind": "plugin", "enabled": false, "source": { "type": "local", "path": "../../components/hb-shell-guard" } },
     "policy": { "kind": "policy", "source": { "type": "local", "path": "../../components/policy" } },
     "backlog": { "kind": "backlog", "source": { "type": "local", "path": "../../components/backlog" } },
     "delivery": { "kind": "plugin", "source": { "type": "local", "path": "../../components/delivery" }, "codexSkills": ["hb-delivery", "hb-testing", "hb-report", "hb-coordinator", "hb-batch", "hb-review", "hb-po", "hb-owner", "hb-implementer", "hb-engineering"] },

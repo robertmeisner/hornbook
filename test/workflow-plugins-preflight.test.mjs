@@ -40,11 +40,11 @@ function fixture({ list = ['read-guard'], provider = 'claude' } = {}) {
   ].join('\n'));
   if (process.platform === 'win32') writeFile(path.join(bin, 'claude.cmd'), '@"' + process.execPath + '" "' + script + '" %*\r\n');
   else { fs.copyFileSync(script, path.join(bin, 'claude')); fs.chmodSync(path.join(bin, 'claude'), 0o755); }
-  writeJson(response, [{ id: 'read-guard@skills-dir', enabled: true }]);
+  writeJson(response, [{ id: 'hb-read-guard@skills-dir', enabled: true }]);
   const env = { ...process.env, PATH: bin + path.delimiter + process.env.PATH, HB_CLAUDE_CONFIG_DIR: config,
     ANTHROPIC_BASE_URL: 'https://invalid.test', PLUGIN_CALLS: calls, PLUGIN_RESPONSE: response };
   const release = { id: 'fixture', files: {}, archon: { provider, model: 'test', ...(list !== undefined && { workflowPlugins: list }) },
-    plugins: [{ id: 'read-guard', name: 'read-guard', dir: 'guard-dir' }] };
+    plugins: [{ id: 'read-guard', name: 'hb-read-guard', dir: 'guard-dir' }] };
   const install = (dir) => {
     writeJson(path.join(dir, '.harness/active.json'), { release: 'fixture', history: [] });
     writeJson(path.join(dir, '.harness/ledger.json'), { release: 'fixture', files: {} });
@@ -65,7 +65,7 @@ function fixture({ list = ['read-guard'], provider = 'claude' } = {}) {
 function refused(f, options = {}) {
   assert.throws(() => preflightRun(f.project, 'demo', '', { env: f.env, ...options }), (err) => {
     assert.equal(err.refusal, 'workflow-plugins');
-    for (const text of ['read-guard@skills-dir', f.config, 'trust', 'CLAUDE_CONFIG_DIR', 'Commit', 'push', 'archon.workflowPlugins', '[]']) assert.ok(err.message.includes(text), text + ': ' + err.message);
+    for (const text of ['hb-read-guard@skills-dir', f.config, 'trust', 'CLAUDE_CONFIG_DIR', 'Commit', 'push', 'archon.workflowPlugins', '[]']) assert.ok(err.message.includes(text), text + ': ' + err.message);
     return true;
   });
 }
@@ -73,7 +73,7 @@ function refused(f, options = {}) {
 test('missing and disabled plugins refuse with one useful coded message in the actual Claude folder', () => {
   const f = fixture();
   f.push();
-  for (const rows of [[], [{ id: 'read-guard@skills-dir', enabled: false }]]) {
+  for (const rows of [[], [{ id: 'hb-read-guard@skills-dir', enabled: false }]]) {
     writeJson(f.response, rows);
     refused(f);
   }
@@ -84,6 +84,16 @@ test('missing and disabled plugins refuse with one useful coded message in the a
     assert.equal(call.config, f.config);
     assert.equal(call.routing, undefined);
   }
+});
+
+test('a legacy release still requires its unprefixed Claude plugin ID', () => {
+  const f = fixture();
+  f.release.plugins[0].name = 'read-guard';
+  f.install(f.project);
+  f.push();
+  assert.throws(() => preflightRun(f.project, 'demo', '', { env: f.env }), /read-guard \(read-guard@skills-dir\) is missing/);
+  writeJson(f.response, [{ id: 'read-guard@skills-dir', enabled: true }]);
+  assert.doesNotThrow(() => preflightRun(f.project, 'demo', '', { env: f.env }));
 });
 
 test('the default and an ambient Claude folder leave the run environment as it is; only a named folder is added and printed', () => {
@@ -98,7 +108,7 @@ test('the default and an ambient Claude folder leave the run environment as it i
   const message = (env) => { try { preflightRun(f.project, 'demo', '', { env }); } catch (err) { assert.equal(err.refusal, 'workflow-plugins'); return err.message; } throw new Error('no refusal'); };
   const fix = message(base);
   // Default folder: the list command gets the run's environment unchanged, so it carries no CLAUDE_CONFIG_DIR and the Anthropic routing stays.
-  assert.ok(fix.includes('read-guard@skills-dir') && fix.includes('Commit') && fix.includes('archon.workflowPlugins'));
+  assert.ok(fix.includes('hb-read-guard@skills-dir') && fix.includes('Commit') && fix.includes('archon.workflowPlugins'));
   assert.ok(!fix.includes('CLAUDE_CONFIG_DIR'), fix);
   // An ambient folder is the person's own: kept as they set it, and named in the fix.
   assert.ok(message({ ...base, CLAUDE_CONFIG_DIR: ambient }).includes('CLAUDE_CONFIG_DIR=' + ambient));
@@ -159,7 +169,7 @@ test('unreadable lists and missing base refs fail closed, and all failing listed
   refused(f, { noWorktree: true, pluginList: () => ({ ok: false, error: new Error('claude ENOENT') }) });
   f.release.archon.workflowPlugins = ['read-guard'];
   f.install(f.project);
-  writeJson(f.response, [{ id: 'read-guard@skills-dir', enabled: true }]);
+  writeJson(f.response, [{ id: 'hb-read-guard@skills-dir', enabled: true }]);
   git(f.project, 'update-ref', '-d', 'refs/remotes/origin/main');
   assert.throws(() => preflightRun(f.project, 'demo', '', { env: f.env }), /origin\/main/);
 });
@@ -169,10 +179,10 @@ test('preflight report and real CLI print unmet and stop before Archon; prepareR
   writeJson(f.response, []);
   const report = preflightReport(f.project, 'demo', { env: f.env, auth: () => ({ claude: true }) });
   assert.equal(report.ok, false);
-  assert.ok(report.lines.some((line) => line.startsWith('unmet:') && line.includes('read-guard@skills-dir')));
+  assert.ok(report.lines.some((line) => line.startsWith('unmet:') && line.includes('hb-read-guard@skills-dir')));
   const result = spawnSync(process.execPath, [cli, 'run', 'demo', '--preflight'], { cwd: f.project, env: f.env, encoding: 'utf8', windowsHide: true });
   assert.equal(result.status, 1, result.stderr);
-  assert.match(result.stdout, /unmet:.*read-guard@skills-dir/);
+  assert.match(result.stdout, /unmet:.*hb-read-guard@skills-dir/);
   // A real launch must refuse before looking for or starting Archon, not merely in the report.
   const old = { ...process.env };
   try {
@@ -197,7 +207,7 @@ test('the plugin list call ends after a fixed limit and a timeout is an unreadab
   // A Claude CLI that never answers is ended at the limit instead of blocking, and nothing listed counts as ready.
   const message = problem({ env: { ...f.env, PLUGIN_STALL_MS: '20000' }, timeoutMs: 300 });
   assert.match(message, /claude plugin list --json is unreadable: timed out after 0\.3 s;/);
-  assert.match(message, /read-guard \(read-guard@skills-dir\) is missing, disabled or reports errors/);
+  assert.match(message, /read-guard \(hb-read-guard@skills-dir\) is missing, disabled or reports errors/);
 });
 
 test('an unusable Claude config folder is printed once by the preflight', () => {

@@ -277,11 +277,12 @@ export function workflowPluginWarnings(project, release) {
   const base = listed.length && hasClaudeStep(release.archon) ? originBase(project).base : '';
   if (!base) return [];
   return listed.flatMap((id) => {
-    const dir = release.plugins.find((p) => p.id === id)?.dir;
+    const { dir, name } = release.plugins.find((p) => p.id === id) ?? {};
     if (!dir) return [];
+    const pluginId = name ? `${name}@skills-dir` : id;
     const tree = git(project, 'ls-tree', '-r', '--name-only', base, '--', `.claude/skills/${dir}/`);
     if (!tree.ok) return []; // a base ref that cannot be read is reported by pushState
-    return tree.stdout.trim() ? [] : [`workflow plugin ${id} is not on ${base}: commit and push .claude/skills/${dir}; Claude workflow steps run in worktrees made from ${base}, whose own .claude/skills Claude Code reads, and a step naming a plugin missing there fails with "Claude plugin not installed: ${id}"`];
+    return tree.stdout.trim() ? [] : [`workflow plugin ${pluginId} is not on ${base}: commit and push .claude/skills/${dir}; Claude workflow steps run in worktrees made from ${base}, whose own .claude/skills Claude Code reads, and a step naming a plugin missing there fails with "Claude plugin not installed: ${pluginId}"`];
   });
 }
 
@@ -799,7 +800,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
       const seen = pluginList?.find((p) => p.id === `${plugin.name}@skills-dir`);
       row.active = pluginList === null ? 'unknown' : seen ? (seen.errors?.length ? `error: ${seen.errors[0]}` : `claude: ${seen.enabled ? 'loaded' : 'disabled'}`) : 'claude: not loaded';
       const other = pluginList?.find((p) => p.id.startsWith(`${plugin.name}@`) && !p.id.endsWith('@skills-dir'));
-      if (other) report.warnings.push(`${other.id} has the same name as hb-${id} and takes precedence over it`);
+      if (other) report.warnings.push(`${other.id} has the same name as ${plugin.name}@skills-dir and takes precedence over it`);
     } else if (c.kind === 'skills' && c.enabled) {
       const names = Object.keys(release.skills).filter((s) => release.skills[s].component === id);
       const reused = Object.keys(ledger.reused).length;

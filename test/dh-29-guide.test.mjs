@@ -56,7 +56,7 @@ function guideProject({ include = ['.shared', 'harness-selftest'], workflowsPath
     components: {
       mine: { kind: 'skills', source: { type: 'local', path: 'mine' } },
       core: { kind: 'plugin', source: { type: 'local', path: components('core') } },
-      'read-guard': { kind: 'plugin', source: { type: 'local', path: components('read-guard') } },
+      'read-guard': { kind: 'plugin', source: { type: 'local', path: components('hb-read-guard') } },
       policy: { kind: 'policy', source: { type: 'local', path: components('policy') } },
       ...(workflows ? { workflows: { kind: 'workflows', source: { type: 'local', path: flows ?? components('workflows') }, include } } : {}),
       ...extras,
@@ -302,7 +302,7 @@ test('AC6: the map sends the reader to hb help instead of copying the usage text
   assert.equal(first.includes(usage.split('\n').find((l) => l.startsWith('  upgrade '))), false, 'no usage line is copied');
   const second = skillOf(await buildRelease(guideProject({
     checks: { lint: 'npm run lint' },
-    extra: { 'read-guard': { kind: 'plugin', source: { type: 'local', path: components('read-guard') }, enabled: false } },
+    extra: { 'read-guard': { kind: 'plugin', source: { type: 'local', path: components('hb-read-guard') }, enabled: false } },
   })));
   assert.notEqual(second, first);
   assert.ok(second.includes('- `lint`: `npm run lint`'));

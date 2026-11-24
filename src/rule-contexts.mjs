@@ -81,12 +81,10 @@ function holds(node, byId, own) {
   }
   return false;
 }
-const guardNode = (plugin) => (n) => !n.loop && n.plugins.includes(`${plugin}@skills-dir`);
+const guardName = (f, rule) => f.release?.plugins?.find((p) => p.id === rule)?.name;
 
 const NODE_RULES = {
   policy: { state: 'advisory', has: (n, byId) => holds(n, byId, (x) => x.policy), what: 'the policy text (a systemPrompt: line on a node that is not a loop, or a prompt that names .shared/policy.md or holds the node core)' },
-  'read-guard': { state: 'enforced', has: guardNode('read-guard'), what: 'read-guard@skills-dir in its plugins: list' },
-  'shell-guard': { state: 'enforced', has: guardNode('shell-guard'), what: 'shell-guard@skills-dir in its plugins: list' },
   ponytail: { state: 'advisory', has: (n, byId) => holds(n, byId, (x) => x.ponytail), what: "Ponytail's rules (the # Ponytail heading) in the prompt (its hooks are not checked in steps)" },
 };
 
@@ -108,7 +106,13 @@ function stepCell(rule, provider, f, nodes) {
     const read = Object.entries(CODEX_SYSTEM_PROMPT_READ).map(([version, result]) => `${version} ${result}`).join(', ');
     return cell('unmeasured', `Archon's Codex provider was read for systemPrompt in ${read}; the release pins ${pinned ?? 'no Archon version'}, which has no reading that prepends`);
   }
-  const { state, has, what } = NODE_RULES[rule];
+  const name = guardName(f, rule);
+  const pluginId = name && `${name}@skills-dir`;
+  const config = NODE_RULES[rule] ?? (pluginId && {
+    state: 'enforced', has: (n) => !n.loop && n.plugins.includes(pluginId), what: `${pluginId} in its plugins: list`,
+  });
+  if (!config) return cell('absent', `the release installs no ${rule} plugin`);
+  const { state, has, what } = config;
   const byId = new Map(nodes.map((n) => [`${n.workflow}.${n.id}`, n]));
   const without = mine.filter((n) => !has(n, byId)).map((n) => `${n.workflow}.${n.id}`);
   if (!without.length) return cell(state, `every ${label} AI node (${mine.length}) has ${what}`);
@@ -168,7 +172,7 @@ function rtkCodex(f) {
   return !status || /unknown/.test(status) ? cell('unmeasured', status ?? 'hook state not read') : cell('absent', status);
 }
 
-// `facts`: release (release.json: agents, skills, tools.archon.version), workflows ({ name: yaml text } of the installed
+// `facts`: release (release.json: agents, plugins, skills, tools.archon.version), workflows ({ name: yaml text } of the installed
 // files, null when none was read), plugins (claude plugin list rows, null when unreadable), claudeError (an unusable Claude
 // config folder), claudeRtk (null, { unreadable: true } or the hook), codexEntries (local.json entries), codexTrusted (true,
 // false, or null when the Codex config file exists but cannot be read), codexHook (codexHookStatus), blockSkips (live skips
@@ -178,17 +182,22 @@ export function ruleContexts(f) {
   const step = (rule) => (rule === 'rtk'
     ? { claudeStep: rtkStepCell('claude', f, nodes), codexStep: rtkStepCell('codex', f, nodes) }
     : { claudeStep: stepCell(rule, 'claude', f, nodes), codexStep: stepCell(rule, 'codex', f, nodes) });
+  const guard = (rule, behavior) => {
+    const name = guardName(f, rule);
+    const claudeSession = name ? claudePlugin(f, name, 'enforced', `the ${name} hook ${behavior}`) : cell('absent', `the release installs no ${rule} plugin`);
+    return { rule, claudeSession, codexSession: cell('absent', GUARD_CODEX), ...step(rule) };
+  };
   const ponytailCodex = Object.values(f.release?.skills ?? {}).some((s) => s.component === 'ponytail' && s.surfaces?.includes('codex'));
   return [
     { rule: 'policy', claudeSession: claudePlugin(f, 'hb-core', 'advisory', 'the hb-core session hook adds the policy text, which a model may ignore'), codexSession: codexPolicy(f), ...step('policy') },
-    { rule: 'read-guard', claudeSession: claudePlugin(f, 'read-guard', 'enforced', 'the read-guard hook refuses an unbounded read of a large file'), codexSession: cell('absent', GUARD_CODEX), ...step('read-guard') },
+    guard('read-guard', 'refuses an unbounded read of a large file'),
     {
       rule: 'ponytail',
       claudeSession: claudePlugin(f, 'ponytail', 'advisory', "Ponytail's lean-code guidance is loaded; its hooks are not checked"),
       codexSession: ponytailCodex ? cell('advisory', "the release installs Ponytail's skill for Codex, which a model may ignore; its hooks are not checked") : cell('absent', 'the release installs no Ponytail skill for the Codex surface'),
       ...step('ponytail'),
     },
-    { rule: 'shell-guard', claudeSession: claudePlugin(f, 'shell-guard', 'enforced', 'the shell-guard hook refuses the clearest unsafe shell commands'), codexSession: cell('absent', GUARD_CODEX), ...step('shell-guard') },
+    guard('shell-guard', 'refuses the clearest unsafe shell commands'),
     { rule: 'rtk', claudeSession: rtkClaude(f), codexSession: rtkCodex(f), ...step('rtk') },
   ];
 }

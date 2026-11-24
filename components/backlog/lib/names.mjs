@@ -35,12 +35,18 @@ const moveHelp = (source, dest) => [
 const retryMove = 'Retry with hb upgrade --bump patch (add --locked to keep the pinned components), then verify with hb doctor.';
 
 function collision(dir, kind, current, old) {
+  const park = (source) => {
+    const base = `${source}.backup`;
+    let dest = base;
+    for (let n = 1; has(dir, dest); n++) dest = `${base}.${n}`;
+    return moveHelp(source, dest);
+  };
   return [
     `both ${current} and ${old} exist in ${path.resolve(dir)}. Identify the authoritative entry and park only the other one at a vacant backup path. Keep both copies.`,
     fromRoot(dir),
     ...(kind === 'state' ? [stateMoveSafety] : []),
-    moveHelp(old, `${old}.backup`),
-    moveHelp(current, `${current}.backup`),
+    park(old),
+    park(current),
     retryMove,
   ].join('\n');
 }

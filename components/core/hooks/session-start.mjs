@@ -102,7 +102,9 @@ function stateFolder(project) {
     if (has(join(project, current)) && has(join(project, old))) {
       const root = resolve(project).split(sep).join('/').replaceAll("'", "'\\''");
       const park = (source) => {
-        const dest = `${source}.backup`;
+        const base = `${source}.backup`;
+        let dest = base;
+        for (let n = 1; has(join(project, dest)); n++) dest = `${base}.${n}`;
         const vacant = `test ! -e ${dest} && test ! -L ${dest}`;
         return `Check tracking: git ls-files -- ${source}\nFor tracked paths: ${vacant} && git mv -- ${source} ${dest}\nOtherwise: ${vacant} && mv -- ${source} ${dest}`;
       };

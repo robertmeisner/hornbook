@@ -91,6 +91,8 @@ test('AC4: hb, the task script and the session hook refuse occupied file pairs b
   ]) {
     const dir = project(...new Set(['harness.json', legacy, ...(!dangling ? [current] : [])]));
     if (dangling) fs.symlinkSync(path.join(dir, 'missing'), path.join(dir, current), process.platform === 'win32' ? 'junction' : 'file');
+    fs.mkdirSync(path.join(dir, `${current}.backup`));
+    const backup = `${current}.backup.1`;
     const before = fs.readdirSync(dir).sort();
     const original = fs.readFileSync(path.join(dir, legacy));
     const { HB_READONLY: _readonly, ...env } = cleanEnv;
@@ -104,7 +106,7 @@ test('AC4: hb, the task script and the session hook refuse occupied file pairs b
     ]) {
       assert.ok(text.includes(`both ${current} and ${legacy} exist`), `${what}: ${text}`);
       assert.match(text, /authoritative entry.*vacant backup path/);
-      assert.ok(text.includes(`test ! -e ${current}.backup && test ! -L ${current}.backup && git mv -- ${current} ${current}.backup`), text);
+      assert.ok(text.includes(`test ! -e ${backup} && test ! -L ${backup} && git mv -- ${current} ${backup}`), text);
       assert.ok(text.includes(`mv -- ${legacy} ${legacy}.backup`), text);
       assert.match(text, /hb upgrade --bump patch .*hb doctor/);
     }

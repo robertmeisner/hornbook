@@ -24,17 +24,26 @@ const storeSections = {
   'docs/readme-reference.md': 'Shared prerequisites',
   'docs/guide/overview.md': 'User store',
 };
-const legacyRecords = /(?:under|inside) `\.hornbook\/` (?:\(or legacy `\.harness\/`\)|or legacy `\.harness\/`)/gi;
+const legacyRecordRemoval = /`hb uninstall --remove-records` (?:also )?removes the kept records under `\.hornbook\/` or legacy `\.harness\/`/;
+const legacyNestedWorkspace = /the later records sweep can still delete a workspace nested inside `\.hornbook\/` or legacy `\.harness\/`,/;
 const scratch = /~\/\.dev-harness\/test-tmp(?![\w.-])/g;
 const allowances = {
-  'README.md': [legacyRecords],
-  'docs/readme-reference.md': [legacyRecords],
+  'README.md': [legacyRecordRemoval],
+  'docs/readme-reference.md': [
+    /`hb uninstall` removes harness-owned content and the state files under `\.hornbook\/` \(or legacy `\.harness\/`\),/,
+    legacyRecordRemoval,
+    legacyNestedWorkspace,
+  ],
   'docs/guide/overview.md': [scratch],
   'docs/guide/getting-started.md': [
     /(?<=^\*\*Legacy setup transcript\.\*\* .*?the extra five being )`harness\.json`, `harness\.lock\.json`, `\.harness\/\.gitignore`, `\.harness\/active\.json` and `\.harness\/ledger\.json`,/,
     /^- Lock fingerprint \(`lockFingerprint` in `\.harness\/active\.json`\): `[0-9a-f]{64}`, the same in every copy and repository G\.$/,
   ],
-  'docs/guide/uninstall.md': [legacyRecords],
+  'docs/guide/uninstall.md': [
+    /^Under `\.hornbook\/` \(or legacy `\.harness\/`\) it removes `ledger\.json`/,
+    legacyRecordRemoval,
+    legacyNestedWorkspace,
+  ],
   'docs/testing.md': [
     scratch,
     /The root sits inside `~\/\.dev-harness`,/,

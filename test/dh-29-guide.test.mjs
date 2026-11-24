@@ -342,7 +342,7 @@ const RECOVERY = [
   ['Activating a release while runs are in flight', ['each run is checked against the release it started on', 'wait for the runs']],
   ['A task split into children', ['rounds/<last>/split/', 'hb task split <parent> --run <exact run id>', 'parent_task_id: <parent id>', 'real id', '`draft`', '`grill`', 'REFINING', 'hb task ready', 'refuses, writing nothing', 'completed, passed', 'run-record.json.outputs', 'names another task', 'last round holds no drafts', 'rounds/<last>/round.json.version', 'already has children', 'PO, coordinator or a delegate', 'Never claim the parent', 'its own `dependencies` do not move it', 'put each dependency on each child that needs it', 'waits on its children\'s dependencies']],
   ['A criterion quotes text that later changed', ['hb task scope-change', '--regrill', 'PO or recorded PO delegate changes scope']],
-  ['Reading a failed run when the shell log is gone', ['.hornbook/last-run-<pid>.log', 'hb ui', 'run-record.json', 'provenance.json', 'logs/<run-id>.jsonl', 'workflow get <run-id> --json', 'the node logs the nodes wrote there', '`checks.json`', '`check-<name>.log`']],
+  ['Reading a failed run when the shell log is gone', ['the selected state folder lacks `last-run-<pid>.log`', 'hb ui', 'run-record.json', 'provenance.json', 'logs/<run-id>.jsonl', 'workflow get <run-id> --json', 'the node logs the nodes wrote there', '`checks.json`', '`check-<name>.log`']],
   ['A request for paid spend or a new data recipient', ['paid heavy run', 'data to a new service', 'Ask the person']],
 ];
 

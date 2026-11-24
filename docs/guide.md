@@ -136,5 +136,6 @@ The guide is this index and the topic files under `guide/`. Each topic file hold
 - [docs/decision-record.md](decision-record.md): why it is built this way.
 - [docs/designs/DH-2-backlog.md](designs/DH-2-backlog.md): how the backlog and its gates work in detail.
 - [docs/testing.md](testing.md): working on this repository's tests. Its `npm test` runs the files named `*.test.mjs` under `test/`, and `npm test -- <file>...` only the existing `*.test.mjs` files it names, wherever they are; helpers and fixtures may live there too. Each test may run for at most 30 minutes; a test that does not settle by then fails, and its file's other tests still run.
+- [Python and Go fixture checks](guide/getting-started.md#python-and-go-fixture-checks) exercise native test commands through installed Hornbook check gates.
 - This repository's `npm test -- test/<file>.test.mjs` runs only the files it names, and the whole suite runs its quick source scans first and stops when one fails. A launch is confirmed within 5 minutes and a status read is given 60 seconds, because the machine is busy as a rule; [docs/testing.md](testing.md#time-limits-on-a-busy-machine) gives the rules for time limits.
 - The tool itself explains what is missing: run `hb task status <id>`, `hb doctor`, or `hb` with no arguments.

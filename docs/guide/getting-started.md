@@ -179,6 +179,12 @@ In the test copy, both commands exited 0. After `hb build --bump patch` and `hb 
 
 The gate then fails with `GATE FAILED: checks cannot start (<check>): <cause>`, runs no later check, and writes `checks-blocked.json` to the run's artifacts; `hb run` reports the problem `checks cannot start at <step> (check <name>): <cause>`. At `verify`, after a fix and at the final gate the run stops at once: no further review round starts, and the final gate runs no check again for that commit. In the implement step a cause your check declares ends the tries at once; a missing command goes back to the implementer once, because its own change may have caused it (a renamed script, for example), and ends the tries when the same cause comes back. A declared reason is repeated only when it is short plain text (letters, digits, spaces and `_ . , : ( ) ' " / -`, at most 160 characters) that names no secret; otherwise the message points to the check's log. Fix the cause, then start the run again; a run stopped at `verify` or after a fix can also be continued with `hb run --resume <run-id> --as <claimant>`, which runs that step's checks again. This is not a coordinator stop, so the next run needs no recorded decision.
 
+### Python and Go fixture checks
+
+The Hornbook repository includes [Python](../../fixtures/python-checks/harness.json) and [Go](../../fixtures/go-checks/harness.json) examples of native test commands in a project manifest. The canaries build and install a local release for each fixture, then run pytest or `go test` through its required check gate. The Python canary also changes its assertion in a disposable copy to check that a native failure fails the gate.
+
+Run `npm test -- test/fixtures-build.test.mjs` from the Hornbook checkout. The canaries run offline and report missing tools as skips. See [fixture prerequisites and skip output](../testing.md#python-and-go-fixture-checks).
+
 ### Commit and push
 
 ```bash

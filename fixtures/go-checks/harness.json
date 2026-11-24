@@ -1,0 +1,16 @@
+{
+  "name": "go-checks",
+  "version": "1.0.0",
+  "agents": ["codex"],
+  "archon": { "provider": "codex", "model": "gpt-6.2-sol", "workflowSkills": [] },
+  "checks": { "go-test": "go test -count=1 -v ./..." },
+  "checkLimitSeconds": 90,
+  "components": {
+    "policy": { "kind": "policy", "source": { "type": "local", "path": "../../components/policy" } },
+    "workflows": {
+      "kind": "workflows",
+      "source": { "type": "local", "path": "../../components/workflows" },
+      "include": [".shared", "harness-selftest"]
+    }
+  }
+}

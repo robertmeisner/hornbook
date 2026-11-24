@@ -78,14 +78,6 @@ Notes:
 
 A `git:` base (see [Making it yours](customising.md#making-it-yours)) follows the same steps: `hb update` re-resolves it and prints `~ <reference> <old> -> <new>` when it moves, `hb update <component>` leaves it at its pin, and `hb upgrade` moves it into a new release, even when no installed file changes, because the pin is written into the release as `bases.json`.
 
-## Upgrading the Claude guards
-
-`hb upgrade` prints one migration line for each installed guard whose Claude name changes. With `--json` the lines are in `pluginMigrations`. If you stage the upgrade with `--no-activate`, wait for the new release to be active before editing workflow IDs.
-
-In your own workflows' `plugins:` entries, replace `read-guard@skills-dir` with `hb-read-guard@skills-dir` and, if you use the optional shell guard, replace `shell-guard@skills-dir` with `hb-shell-guard@skills-dir`. The component keys in `hb component` commands and `archon.workflowPlugins` stay `read-guard` and `shell-guard`.
-
-Activation refreshes the managed plugin manifests in their existing folders. Commit and push your workflow edits and the activation files, including the refreshed `.claude-plugin/plugin.json` in each renamed guard's managed folder, to the run's actual `origin/<base>`. Before a worktree run, use `claude plugin list --json` under that run's Claude configuration to confirm the new IDs are enabled.
-
 A move to another version of an outside component, even within the same minor line, is an edit to its pin, as above. No outside component moves on its own.
 
 A verified retained execution host is compared using the selected release’s recorded builder identity, so its intentionally sparse files do not produce an uncommitted-source notice. Unverified or changed hosts are not treated as current.
@@ -97,6 +89,14 @@ The check is explicit and read-only; no background refresh or persistent update 
 At least once a week, run the explicit read-only `hb outdated` check and check Hornbook builder and base updates through the ordinary source update procedure. Read release notes, create or use an applicable tracked normal task, run its checks, and activate after active runs drain in a consumer project (or at an announced time); in the Hornbook repository itself, activate right after the batch lands, with runs in flight, waiting only for a landing integration run or a `--no-worktree` run (DH-663, DH-746). Agents read the relevant update delta and changelog; record the date and outcome in existing task Implementation Notes. Recorded spend limits and publication or new-recipient authority stay binding; never automatically change pins or install global host software.
 
 **Bringing a task branch up to date after a release:** `hb task refresh <id> --as <actor>` compares the release named by the fetched `hb/task/<id>` with the release this checkout activated (`.harness/active.json`) and with origin's task-specific integration target, the task's `integration` field or `main` when it is empty. At IMPLEMENTING or REVIEW it refuses, naming the branch release, the active release and the target's release, when the target does not carry the active release, because the merge would not update the branch; nothing is merged. Otherwise it merges the target into the branch in a temporary worktree outside your checkout and pushes the result without force, so the branch only moves forward. Only the actor holding the branch's active claim, its coordinator or its PO may push; another actor is refused before anything is merged. `--no-push` performs the merge, keeps the temporary worktree and prints its path, the push command and the command that removes it, which is how to inspect the result first. A conflict changes no branch and no ledger: the command removes the temporary worktree, names every conflicting file and prints the commands that redo the merge by hand from origin's branch. A task at VERIFY or later is unchanged: it integrates as it is, and a merge would send it back to REVIEW, so its branch is refreshed only at IMPLEMENTING or REVIEW. A task before IMPLEMENTING, a parent task, a missing active release and a branch without a readable `.harness/ledger.json` are reported without a merge. The caller's checkout, working tree, worktrees and the ledger tip are not touched; only `origin/hb/task/<id>` moves.
+
+### Upgrading the Claude guards
+
+`hb upgrade` prints one migration line for each installed guard whose Claude name changes. With `--json` the lines are in `pluginMigrations`. If you stage the upgrade with `--no-activate`, wait for the new release to be active before editing workflow IDs.
+
+In your own workflows' `plugins:` entries, replace `read-guard@skills-dir` with `hb-read-guard@skills-dir` and, if you use the optional shell guard, replace `shell-guard@skills-dir` with `hb-shell-guard@skills-dir`. The component keys in `hb component` commands and `archon.workflowPlugins` stay `read-guard` and `shell-guard`.
+
+Activation refreshes the managed plugin manifests in their existing folders. Commit and push your workflow edits and the activation files, including the refreshed `.claude-plugin/plugin.json` in each renamed guard's managed folder, to the run's actual `origin/<base>`. Before a worktree run, use `claude plugin list --json` under that run's Claude configuration to confirm the new IDs are enabled.
 
 ### Move an existing project to the Hornbook names
 

@@ -65,8 +65,7 @@ const REFUSAL_REPRO = {
   'stop-unanswered': 'Let a managed harness-task run stop on a coordinator: item, then start the same task again without answering it in the task notes or in the rerun message. hb refuses the rerun before any paid work.',
 };
 
-function workflowPluginsRepro(release) {
-  const name = release.archon?.workflowPlugins?.map((id) => release.plugins?.find((plugin) => plugin.id === id)?.name).find(Boolean);
+function workflowPluginsRepro(name) {
   const plugin = name ? `${oneLine(name)}@skills-dir` : 'a configured workflow plugin';
   return `With a release configured to load plugins in a Claude AI step, disable or omit ${plugin} in the run Claude folder, or leave its folder off origin/<base>. hb run and --preflight refuse before Archon starts, naming the plugin, folder and fixes.`;
 }
@@ -398,7 +397,7 @@ export function recordRefusal(project, err, { workflow, task, runTask, now = () 
     const detail = oneLine(err.message);
     appendFriction(project, [{ kind: 'refusal', cause, evidence: `${oneLine(task ?? workflow)}@${at}`, at, detail }]);
     const finding = { detector: 'refusal', cause, title: `A run was refused before it started: ${code}`, summary: `hb run refused to start a run with ${code}.`, detail,
-      repro: code === 'workflow-plugins' ? workflowPluginsRepro(found.release) : REFUSAL_REPRO[code] };
+      repro: code === 'workflow-plugins' ? workflowPluginsRepro(err.workflowPluginName) : REFUSAL_REPRO[code] };
     const res = fileImprovements(project, { findings: [finding], config, jev: releaseJev(found.dir, found.release), runTask });
     return { line: summaryLine([finding], res), findings: [finding], filed: res.filed, alreadyOpen: res.alreadyOpen, upstream: res.upstream, busy: res.busy, ...(res.errors.length && { errors: res.errors }) };
   } catch (e) {

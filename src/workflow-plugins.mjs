@@ -7,7 +7,7 @@ const LIST_TIMEOUT_MS = 30000;
 const listPlugins = (cwd, env, timeout) => run('claude', ['plugin', 'list', '--json'], { cwd, env, timeout, allowFail: true });
 
 // One offline list in the main checkout, under the same configuration the run hands to Archon.
-// Return one refusal for every unmet listed plugin; this never installs, enables or trusts anything.
+// Report every unmet plugin and the first known failing name for the refusal reproduction.
 export function workflowPluginsProblem(project, release, steps, { base, noWorktree, env = process.env, timeoutMs = LIST_TIMEOUT_MS, list = (cwd, chosenEnv) => listPlugins(cwd, chosenEnv, timeoutMs) } = {}) {
   const ids = release.archon?.workflowPlugins;
   if (!Array.isArray(ids) || !ids.length || !steps.some((step) => step.provider === 'claude')) return null;
@@ -18,6 +18,7 @@ export function workflowPluginsProblem(project, release, steps, { base, noWorktr
   const common = git(project, 'rev-parse', '--path-format=absolute', '--git-common-dir');
   const checkout = common.ok ? path.dirname(common.stdout.trim()) : project;
   const problems = [];
+  let pluginName;
   let rows;
   try {
     const result = list(checkout, chosen);
@@ -33,19 +34,24 @@ export function workflowPluginsProblem(project, release, steps, { base, noWorktr
     const plugin = release.plugins?.find((entry) => entry.id === id);
     if (!plugin?.name || !plugin?.dir) { problems.push(id + ': release plugin name or folder is missing'); continue; }
     const name = plugin.name + '@skills-dir';
+    const fail = (message) => {
+      problems.push(id + ' (' + name + ')' + message);
+      pluginName ??= plugin.name;
+    };
     const entry = rows?.find((row) => row?.id === name);
-    if (!entry || entry.enabled !== true || entry.errors?.length) problems.push(id + ' (' + name + ') is missing, disabled or reports errors');
+    if (!entry || entry.enabled !== true || entry.errors?.length) fail(' is missing, disabled or reports errors');
     if (!noWorktree) {
       const ref = 'origin/' + (base || '<no base branch>');
       const tree = base && git(project, 'ls-tree', '-r', '--name-only', ref, '--', ':(literal).claude/skills/' + plugin.dir + '/');
-      if (!tree?.ok || !tree.stdout.trim()) problems.push(id + ' (' + name + '): .claude/skills/' + plugin.dir + '/ has no readable files on ' + ref);
+      if (!tree?.ok || !tree.stdout.trim()) fail(': .claude/skills/' + plugin.dir + '/ has no readable files on ' + ref);
     }
   }
   if (!problems.length) return null;
   const folders = ids.map((id) => release.plugins?.find((entry) => entry.id === id)?.dir).filter(Boolean);
-  return 'Workflow plugins are not ready: ' + problems.join('; ') + '. Claude config folder: ' + (config?.dir ?? 'default') + '. '
+  const message = 'Workflow plugins are not ready: ' + problems.join('; ') + '. Claude config folder: ' + (config?.dir ?? 'default') + '. '
     + 'Accept Claude Code workspace trust once in the main checkout ' + JSON.stringify(checkout) + ' under this folder: start '
     + (named ? 'CLAUDE_CONFIG_DIR=' + shellFolder(named) + ' ' : '') + 'claude there and accept its trust dialog. '
     + 'Commit and push ' + folders.map((dir) => '.claude/skills/' + dir + '/').join(', ') + ' to the run base branch ' + JSON.stringify(base || '(none; choose a branch)') + '. '
     + 'Or opt out with archon.workflowPlugins: []. Nothing launched.';
+  return { message, pluginName };
 }

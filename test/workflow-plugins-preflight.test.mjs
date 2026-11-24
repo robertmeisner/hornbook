@@ -199,7 +199,7 @@ test('the plugin list call ends after a fixed limit and a timeout is an unreadab
   const f = fixture();
   f.push();
   const steps = [{ provider: 'claude' }];
-  const problem = (options) => workflowPluginsProblem(f.project, f.release, steps, { base: 'main', env: f.env, ...options });
+  const problem = (options) => workflowPluginsProblem(f.project, f.release, steps, { base: 'main', env: f.env, ...options })?.message;
   // The refusal names the 30 s limit when the list result reports a timeout, as run() does for a call that was ended.
   const timedOut = () => ({ ok: false, status: null, stdout: '', stderr: '', error: Object.assign(new Error('spawnSync claude ETIMEDOUT'), { code: 'ETIMEDOUT' }) });
   assert.match(problem({ list: timedOut }), /^Workflow plugins are not ready: claude plugin list --json is unreadable: timed out after 30 s;/);

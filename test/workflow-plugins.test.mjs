@@ -119,7 +119,7 @@ test('a disabled plugin component is left out of every node and out of release.j
   const rel = await built('disabled', () => project({ list: ['read-guard', 'core'], extra: { 'read-guard': { ...local(components('hb-read-guard')), enabled: false } } }));
   for (const w of WORKFLOWS) {
     const text = rendered(rel, w);
-    assert.ok(!text.includes('hb-read-guard@skills-dir'), w);
+    assert.doesNotMatch(text, /(?:hb-)?read-guard@skills-dir/, w);
     assert.match(text, /^ {4}plugins: \["hb-core@skills-dir"\]$/m);
   }
   assert.deepEqual(released(rel).archon.workflowPlugins, ['core']);

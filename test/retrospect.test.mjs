@@ -9,13 +9,14 @@ import { tmp } from './backlog-helpers.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease, recoverRelease } from '../src/build.mjs';
+import { preflightRun } from '../src/archon.mjs';
 import {
   DEFAULT_IMPROVEMENT, REVIEW_ROUNDS, afterRun as afterRunOnly, appendFriction, detect, fileImprovements, groups, history, improvementConfig, normalizeCause, processStart,
   readFriction, recordRefusal, recordSteps, safeCause, underRecordLockSync,
 } from '../src/retrospect.mjs';
 import { LEASE_MARGIN_MS, judgeCause, judgementPath, leasePath } from '../components/backlog/lib/jev.mjs';
 import { JEV_MARKER, SETTINGS_FILE, readRelease, releaseJev } from '../src/project.mjs';
-import { treeHash, walk, writeJson } from '../src/util.mjs';
+import { treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 // The real path writes a run's step rows under its record lock, inside the verdict, and then calls afterRun (archon.mjs
@@ -662,6 +663,37 @@ test('caller-step refusals never record or file, even on a third repeat', () => 
   }
   assert.ok(!fs.existsSync(path.join(p, '.harness/friction.jsonl')));
   assert.deepEqual(task.calls, []);
+});
+
+test('a workflow plugin refusal reproduces the failing Claude ID of the active release', () => {
+  for (const name of ['hb-read-guard', 'read-guard']) {
+    const p = project();
+    withRelease(p, { retrospective: 'always', file_to: 'upstream' }, {
+      archon: { workflowPlugins: ['core', 'read-guard'] },
+      plugins: [{ id: 'core', name: 'hb-core', dir: 'hb-core' }, { id: 'read-guard', name, dir: 'hb-read-guard' }],
+    });
+    writeFile(path.join(p, '.archon/workflows/harness/demo/demo.yaml'),
+      'name: demo\nprovider: claude\nmodel: test\nnodes:\n  - id: work\n    type: ai\n    prompt: "do nothing"\n');
+    const task = runner();
+    const code = 'workflow-plugins';
+    const opts = { workflow: 'demo', runTask: task, now: at('2026-11-05T10:00:00.000Z') };
+    let err;
+    assert.throws(() => preflightRun(p, 'demo', '', {
+      noWorktree: true,
+      pluginList: () => ({ ok: true, stdout: JSON.stringify([{ id: 'hb-core@skills-dir', enabled: true }]) }),
+    }), (error) => {
+      err = error;
+      assert.equal(err.refusal, code);
+      assert.ok(err.message.includes(`read-guard (${name}@skills-dir) is missing`), err.message);
+      return true;
+    });
+    const first = recordRefusal(p, err, opts);
+    const want = `disable or omit ${name}@skills-dir in the run Claude folder`;
+    assert.ok(first.findings[0].repro.includes(want), first.findings[0].repro);
+    recordRefusal(p, err, { ...opts, now: at('2026-11-05T10:05:00.000Z') });
+    const draft = fs.readFileSync(path.join(p, '.harness/upstream/refusal-workflow-plugins.md'), 'utf8');
+    assert.ok(draft.split('## Minimal reproduction\n\n')[1].includes(want), draft);
+  }
 });
 
 test('a refusal writes nothing when the setting is off, the error has no code, or the active release has no release.json', () => {

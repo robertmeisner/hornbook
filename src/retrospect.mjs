@@ -60,11 +60,15 @@ const REPRO = {
   'slow-step': 'Add three earlier rows for the workflow and node named in the cause to steps.jsonl in the state folder of the project, each with a 10-minute duration, 200000 input tokens and an earlier start time. Then check a run of that workflow in which that node takes 40 minutes; retrospective.json then lists the cause.',
 };
 const REFUSAL_REPRO = {
-  'workflow-plugins': 'With a release listing read-guard and a Claude AI step, disable or omit read-guard@skills-dir in the run Claude folder, or leave its folder off origin/<base>. hb run and --preflight refuse before Archon starts, naming the plugin, folder and fixes.',
   'stale-task-branch': 'Claim a task whose hb/task/<id> branch on origin holds an older harness release than the active one, then start a run of that task with --task. hb refuses the run before any paid work.',
   'message-too-long': 'Start a run whose message is longer than its installed workflow accepts: over 24000 characters on the command-line route, or over 200000 through a message file. hb refuses the run before any paid work.',
   'stop-unanswered': 'Let a managed harness-task run stop on a coordinator: item, then start the same task again without answering it in the task notes or in the rerun message. hb refuses the rerun before any paid work.',
 };
+
+function workflowPluginsRepro(name) {
+  const plugin = name ? `${oneLine(name)}@skills-dir` : 'a configured workflow plugin';
+  return `With a release configured to load plugins in a Claude AI step, disable or omit ${plugin} in the run Claude folder, or leave its folder off origin/<base>. hb run and --preflight refuse before Archon starts, naming the plugin, folder and fixes.`;
+}
 
 // [{ detector, cause, title, summary, detail, repro }] for one finished run. Every free-text value passes oneLine first,
 // so no finding, event, file or model request carries a secret, an absolute path or an e-mail address.
@@ -393,7 +397,7 @@ export function recordRefusal(project, err, { workflow, task, runTask, now = () 
     const detail = oneLine(err.message);
     appendFriction(project, [{ kind: 'refusal', cause, evidence: `${oneLine(task ?? workflow)}@${at}`, at, detail }]);
     const finding = { detector: 'refusal', cause, title: `A run was refused before it started: ${code}`, summary: `hb run refused to start a run with ${code}.`, detail,
-      repro: REFUSAL_REPRO[code] };
+      repro: code === 'workflow-plugins' ? workflowPluginsRepro(err.workflowPluginName) : REFUSAL_REPRO[code] };
     const res = fileImprovements(project, { findings: [finding], config, jev: releaseJev(found.dir, found.release), runTask });
     return { line: summaryLine([finding], res), findings: [finding], filed: res.filed, alreadyOpen: res.alreadyOpen, upstream: res.upstream, busy: res.busy, ...(res.errors.length && { errors: res.errors }) };
   } catch (e) {

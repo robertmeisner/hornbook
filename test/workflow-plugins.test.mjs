@@ -34,7 +34,7 @@ function project({ list, extra = {}, models = false, workflows = components('wor
     components: {
       policy: { kind: 'policy', source: { type: 'local', path: components('policy') } },
       skills: skillsComponent(path.join(dir, 'skills')),
-      'read-guard': local(components('read-guard')),
+      'read-guard': local(components('hb-read-guard')),
       core: local(components('core')),
       extra: local(fixture('extra-plugin')),
       workflows: { kind: 'workflows', source: { type: 'local', path: workflows }, include: ['.shared', ...WORKFLOWS] },
@@ -80,7 +80,7 @@ test('every Claude AI node of the three workflows loads read-guard, except the l
     assert.ok(nodes.some((n) => n.ai), `${w} has AI nodes`);
     for (const n of nodes) {
       // implement is a loop node: Archon ignores plugins there and warns, so criterion 8 leaves the line off it.
-      const want = n.ai && !n.loop ? [`${n.indent}plugins: ["read-guard@skills-dir"]`] : [];
+      const want = n.ai && !n.loop ? [`${n.indent}plugins: ["hb-read-guard@skills-dir"]`] : [];
       assert.deepEqual(n.plugins, want, `${w}: ${n.id}`);
     }
   }
@@ -93,10 +93,10 @@ test('every Claude AI node of the three workflows loads read-guard, except the l
 
 test('several listed plugins render in the listed order, by plugin name and not by component id', async () => {
   const rel = await built('two', () => project({ list: ['read-guard', 'core', 'extra'] }));
-  const want = 'plugins: ["read-guard@skills-dir", "hb-core@skills-dir", "extra-tool@skills-dir"]';
+  const want = 'plugins: ["hb-read-guard@skills-dir", "hb-core@skills-dir", "extra-tool@skills-dir"]';
   assert.match(rendered(rel, 'harness-adjudicate'), new RegExp(`^    ${want.replace(/[[\]]/g, '\\$&')}$`, 'm'));
   const reversed = await built('reversed', () => project({ list: ['core', 'read-guard'] }));
-  assert.match(rendered(reversed, 'harness-adjudicate'), /^ {4}plugins: \["hb-core@skills-dir", "read-guard@skills-dir"\]$/m);
+  assert.match(rendered(reversed, 'harness-adjudicate'), /^ {4}plugins: \["hb-core@skills-dir", "hb-read-guard@skills-dir"\]$/m);
   assert.deepEqual(released(rel).archon.workflowPlugins, ['read-guard', 'core', 'extra']);
 });
 
@@ -116,10 +116,10 @@ test('in a mixed release only the Claude-bound AI nodes carry the line', async (
 });
 
 test('a disabled plugin component is left out of every node and out of release.json', async () => {
-  const rel = await built('disabled', () => project({ list: ['read-guard', 'core'], extra: { 'read-guard': { ...local(components('read-guard')), enabled: false } } }));
+  const rel = await built('disabled', () => project({ list: ['read-guard', 'core'], extra: { 'read-guard': { ...local(components('hb-read-guard')), enabled: false } } }));
   for (const w of WORKFLOWS) {
     const text = rendered(rel, w);
-    assert.ok(!text.includes('read-guard@skills-dir'), w);
+    assert.doesNotMatch(text, /(?:hb-)?read-guard@skills-dir/, w);
     assert.match(text, /^ {4}plugins: \["hb-core@skills-dir"\]$/m);
   }
   assert.deepEqual(released(rel).archon.workflowPlugins, ['core']);
@@ -166,9 +166,12 @@ const make = (own = {}, drop = {}) => {
 };
 
 test('the shipped default profile lists read-guard, and a project can opt out', async () => {
-  const rel = await build(make());
+  const rel = await build(make({ archon: { provider: 'claude', model: 'opus' } }));
   assert.deepEqual(released(rel).archon.workflowPlugins, ['read-guard']);
   assert.ok(released(rel).plugins.some((p) => p.id === 'read-guard'), 'read-guard is built and listed by default');
+  const propose = nodesOf(rel, 'harness-adjudicate').find((node) => node.id === 'propose');
+  assert.equal(propose.provider, 'claude');
+  assert.deepEqual(propose.plugins, ['    plugins: ["hb-read-guard@skills-dir"]']);
   assert.deepEqual(released(await build(make({ archon: { workflowPlugins: [] } }))).archon.workflowPlugins, []);
 });
 
@@ -210,12 +213,14 @@ function repo() {
 }
 
 test('doctor warns while a listed plugin folder is missing from the origin base branch', () => {
-  const release = { archon: { provider: 'claude', workflowPlugins: ['read-guard'] }, plugins: [{ id: 'read-guard', dir: 'hb-read-guard', name: 'read-guard' }] };
+  const release = { archon: { provider: 'claude', workflowPlugins: ['read-guard'] }, plugins: [{ id: 'read-guard', dir: 'hb-read-guard', name: 'hb-read-guard' }] };
   const p = repo();
   const dir = '.claude/skills/hb-read-guard';
-  const warning = 'workflow plugin read-guard is not on origin/main: commit and push .claude/skills/hb-read-guard; Claude workflow steps run in worktrees made from origin/main, whose own .claude/skills Claude Code reads, and a step naming a plugin missing there fails with "Claude plugin not installed: read-guard"';
-  writeFile(path.join(p, dir, '.claude-plugin/plugin.json'), '{"name":"read-guard"}\n');
+  const warning = 'workflow plugin hb-read-guard@skills-dir is not on origin/main: commit and push .claude/skills/hb-read-guard; Claude workflow steps run in worktrees made from origin/main, whose own .claude/skills Claude Code reads, and a step naming a plugin missing there fails with "Claude plugin not installed: hb-read-guard@skills-dir"';
+  writeFile(path.join(p, dir, '.claude-plugin/plugin.json'), '{"name":"hb-read-guard"}\n');
   assert.deepEqual(workflowPluginWarnings(p, release), [warning], 'not committed');
+  const legacy = { ...release, plugins: [{ ...release.plugins[0], name: 'read-guard' }] };
+  assert.deepEqual(workflowPluginWarnings(p, legacy), [warning.replaceAll('hb-read-guard@skills-dir', 'read-guard@skills-dir')]);
   git(p, 'add', '-A');
   git(p, 'commit', '-qm', 'plugin');
   assert.deepEqual(workflowPluginWarnings(p, release), [warning], 'committed but not pushed');

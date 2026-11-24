@@ -10,7 +10,7 @@ import { setComponent } from '../src/edit.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
-const GUARD = path.join(repoRoot, 'components/shell-guard/hooks/guard.mjs');
+const GUARD = path.join(repoRoot, 'components/hb-shell-guard/hooks/guard.mjs');
 const WINDOWS = process.platform === 'win32';
 const realTmp = fs.realpathSync.native(os.tmpdir());
 const END = 'If the person asked for this exact command, they run it in their own shell.';
@@ -201,7 +201,7 @@ function project() {
     agents: ['claude'],
     components: {
       policy: { kind: 'policy', source: { type: 'local', path: path.join(repoRoot, 'components/policy') } },
-      'shell-guard': { kind: 'plugin', source: { type: 'local', path: path.join(repoRoot, 'components/shell-guard') } },
+      'shell-guard': { kind: 'plugin', source: { type: 'local', path: path.join(repoRoot, 'components/hb-shell-guard') } },
     },
   });
   return dir;
@@ -234,7 +234,7 @@ test('disabling shell-guard removes it from the next build', async () => {
 test('the default profile ships shell-guard disabled, and an explicit enable builds it', async () => {
   const shipped = readJson(path.join(repoRoot, 'profiles/default/harness.json')).components['shell-guard'];
   assert.equal(shipped.kind, 'plugin');
-  assert.deepEqual(shipped.source, { type: 'local', path: '../../components/shell-guard' });
+  assert.deepEqual(shipped.source, { type: 'local', path: '../../components/hb-shell-guard' });
   assert.equal(shipped.enabled, false);
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'guard-default-'));
   writeJson(path.join(dir, 'harness.json'), {

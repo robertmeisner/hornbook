@@ -115,6 +115,23 @@ function readiness(project, actor) {
   return { setup, lines: [allow.line, pushReadiness(project, setup), ...readyIntegrations(project)] };
 }
 
+function guardPluginMigrations(project, previousId, candidate, activateNow) {
+  if (!previousId) return [];
+  let previous;
+  try { previous = readJson(path.join(releasePath(project, previousId), 'release.json'), null); }
+  catch { return []; } // A missing migration notice must not block recovery by upgrade.
+  if (!Array.isArray(previous?.plugins)) return [];
+  const notices = [];
+  for (const id of ['read-guard', 'shell-guard']) {
+    const old = previous.plugins.find((plugin) => plugin?.id === id);
+    const next = candidate?.plugins?.find((plugin) => plugin.id === id);
+    if (old?.name !== id || next?.name !== `hb-${id}`) continue;
+    const when = activateNow ? 'With the new release active, replace' : 'Wait until the new release is active, then replace';
+    notices.push(`Claude plugin migration: ${when} ${old.name}@skills-dir with ${next.name}@skills-dir in your workflow plugins: entries. Commit and push the activation files, including .claude/skills/${next.dir}/.claude-plugin/plugin.json, to the run's actual origin/<base>. Before a worktree run, confirm the new ID is enabled with claude plugin list --json under that run's Claude configuration.`);
+  }
+  return notices;
+}
+
 // One step from "is there anything newer?" to an activated, validated release. Nothing is activated
 // unless validation passes, a failed upgrade leaves the manifest and the lock as they were, and the
 // previous release stays one `hb rollback` away.
@@ -180,8 +197,9 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
         message: `${built.id} failed validation; nothing was activated, ${active.release ?? 'no release'} stays active, and the original manifest, lock and package metadata are unchanged; the candidate remains built` };
     }
     await checkLedger(project, active, built.dir);
+    const candidate = readJson(path.join(built.dir, 'release.json'), null);
+    const pluginMigrations = guardPluginMigrations(project, active.release, candidate, activateNow);
     const result = install(project, built.dir, { activateNow, ignoreUnreadableRuns, onSwitch: (id) => { switched = true; switchedId = id; } });
-    const builtPin = readJson(path.join(built.dir, 'release.json'), null)?.tools?.archon?.version ?? null;
     const ui = await observeUi(project, { health });
     const out = {
       release: built.id, lockDiff: diff, activated: activateNow, previous: active.release ?? null, written: result.written ?? 0,
@@ -189,6 +207,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
       message: activateNow
         ? `${why ?? ''}${built.id} is active. Review the changes, commit and push them; hb rollback returns to ${active.release ?? 'nothing'}.`
         : `${why ?? ''}${built.id} is installed but not active; hb activate ${built.id} switches to it (direct activation is outside the source version-record guarantee).`,
+      ...(pluginMigrations.length && { pluginMigrations }),
     };
     // The files the person still has to save, as hb apply lists them, and what an upgrade leaves ready beside the
     // release; a folder that is not a Git work tree, and --no-activate, add neither.
@@ -198,7 +217,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
       out.readiness = ready.lines;
     }
     // The installed release is not the active one: its pin is a plan, never the pinned CLI this project runs.
-    if (!activateNow) out.planned = { status: 'planned', release: built.id, pin: builtPin, activated: false };
+    if (!activateNow) out.planned = { status: 'planned', release: built.id, pin: candidate?.tools?.archon?.version ?? null, activated: false };
     return out;
   } catch (err) {
     if (restorationAttempted) throw err;
@@ -218,6 +237,7 @@ export function formatUpgrade(result) {
   if (result.planned) lines.push(`planned release: ${result.planned.release} with Archon ${result.planned.pin ?? 'none'} (installed, not active)`);
   lines.push(uiLine(result.ui));
   lines.push(result.message);
+  lines.push(...(result.pluginMigrations ?? []));
   if (result.setup) lines.push(...setupLines(result.setup));
   for (const line of result.readiness ?? []) lines.push(line);
   return lines.join('\n');

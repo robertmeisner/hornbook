@@ -11,7 +11,7 @@ import { doctor, doctorProbe, printDoctor } from '../src/doctor.mjs';
 import { CODEX_SYSTEM_PROMPT_READ, CONTEXTS, RULES, STATES, codexPolicyText, ruleContexts } from '../src/rule-contexts.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 
-const GUARD = 'plugins: ["read-guard@skills-dir"]';
+const GUARD = 'plugins: ["hb-read-guard@skills-dir"]';
 const POLICY = 'systemPrompt: "# Effective harness policy"';
 // A workflow file: the top-level provider, then the nodes. `node` is an AI node with a prompt; `loop` has its prompt under loop:.
 const file = (nodes, provider = 'claude') => `name: demo\nprovider: ${provider}\nnodes:\n${nodes.join('')}`;
@@ -22,11 +22,12 @@ const PONYTAIL_RULES = '|\n      # Ponytail\n      You are a lazy senior develop
 const bash = (id) => `  - id: ${id}\n    bash: |\n      true\n`;
 
 const plugin = (name, over = {}) => ({ id: `${name}@skills-dir`, enabled: true, ...over });
-const ALL_PLUGINS = ['hb-core', 'read-guard', 'ponytail', 'shell-guard'].map((n) => plugin(n));
+const ALL_PLUGINS = ['hb-core', 'hb-read-guard', 'ponytail', 'hb-shell-guard'].map((n) => plugin(n));
+const GUARDS = ['read-guard', 'shell-guard'].map((id) => ({ id, name: `hb-${id}`, dir: `hb-${id}` }));
 const RTK = { version: '1.1.0' };
 // The shipped profile's Archon pin, whose Codex provider was read to prepend systemPrompt (docs/evidence.md, DH-910).
 const READ = '0.14.0';
-const release = (over = {}) => ({ agents: ['claude', 'codex'], skills: {}, tools: { archon: { version: READ }, rtk: RTK }, ...over });
+const release = (over = {}) => ({ agents: ['claude', 'codex'], plugins: GUARDS, skills: {}, tools: { archon: { version: READ }, rtk: RTK }, ...over });
 // Facts where every session cell is measured and enforcing; a case overrides what it tests.
 const facts = (over = {}) => ({
   release: release(), workflows: { demo: file([node('a', [GUARD, POLICY])]) }, plugins: ALL_PLUGINS, claudeRtk: { exe: 'rtk' },
@@ -66,26 +67,42 @@ test('AC 2: read guard is partial and names exactly the loop node and the node w
 
 test('AC 2: a guard counts only as an exact <plugin>@skills-dir entry of the node\'s own plugins: list, never a comment or another id', () => {
   const state = (rule, ...keys) => row(rule, { workflows: { demo: file([node('a', keys)]) } }).claudeStep.state;
-  for (const plugins of ['plugins: [] # read-guard', 'plugins: ["read-guard@elsewhere"]', 'plugins: ["read-guard"]', 'plugins: ["my-read-guard@skills-dir"]', 'plugins: ["sample9@example.invalid"]', "plugins: ['x # read-guard@skills-dir']"]) {
+  for (const plugins of ['plugins: [] # hb-read-guard', 'plugins: ["hb-read-guard@elsewhere"]', 'plugins: ["hb-read-guard"]', 'plugins: ["read-guard@skills-dir"]', 'plugins: ["my-hb-read-guard@skills-dir"]', 'plugins: ["sample11@example.invalid"]', "plugins: ['x # hb-read-guard@skills-dir']"]) {
     assert.equal(state('read-guard', plugins), 'absent', plugins);
   }
   // Inline or block form, bare or quoted entries, comments ignored: the exact entry counts.
-  for (const plugins of ['plugins: [read-guard@skills-dir]', "plugins: ['shell-guard@skills-dir', 'read-guard@skills-dir'] # ok", 'plugins:\n      # the guards\n      - "shell-guard@skills-dir" # one\n      - read-guard@skills-dir']) {
+  for (const plugins of ['plugins: [hb-read-guard@skills-dir]', "plugins: ['hb-shell-guard@skills-dir', 'hb-read-guard@skills-dir'] # ok", 'plugins:\n      # the guards\n      - "hb-shell-guard@skills-dir" # one\n      - hb-read-guard@skills-dir']) {
     assert.equal(state('read-guard', plugins), 'enforced', plugins);
   }
 });
 
-test('shell guard in steps: enforced when every Claude AI node lists shell-guard@skills-dir, partial when some do not, absent when none does', () => {
-  const SHELL = 'plugins: ["read-guard@skills-dir", "shell-guard@skills-dir"]';
+test('guard diagnostics use the names of the installed release, including legacy releases', () => {
+  for (const { id, dir } of GUARDS) {
+    const guard = row(id, {
+      release: release({ plugins: [{ id, dir, name: id }] }),
+      plugins: [plugin(id)],
+      workflows: { demo: file([node('a', [`plugins: ["${id}@skills-dir"]`])]) },
+    });
+    assert.equal(guard.claudeSession.state, 'enforced');
+    assert.equal(guard.claudeStep.state, 'enforced');
+    assert.ok(guard.claudeStep.reason.includes(`has ${id}@skills-dir`));
+  }
+  const absent = row('read-guard', { release: release({ plugins: [] }) });
+  assert.equal(absent.claudeStep.state, 'absent');
+  assert.equal(absent.claudeSession.state, 'absent');
+});
+
+test('shell guard in steps: enforced when every Claude AI node lists hb-shell-guard@skills-dir, partial when some do not, absent when none does', () => {
+  const SHELL = 'plugins: ["hb-read-guard@skills-dir", "hb-shell-guard@skills-dir"]';
   const cell = (nodes) => row('shell-guard', { workflows: { demo: file(nodes) } }).claudeStep;
   const all = cell([node('a', [SHELL]), node('b', [SHELL]), bash('gate'), node('x', ['provider: codex'])]);
   assert.equal(all.state, 'enforced');
-  assert.match(all.reason, /every Claude AI node \(2\) has shell-guard@skills-dir/);
+  assert.match(all.reason, /every Claude AI node \(2\) has hb-shell-guard@skills-dir/);
   const some = cell([node('a', [SHELL]), node('b', [GUARD])]);
   assert.deepEqual([some.state, some.without], ['partial', ['demo.b']]);
   assert.equal(cell([node('a', [GUARD])]).state, 'absent');
   // The guard is its own rule: a node that lists only shell-guard is not read-guarded.
-  assert.equal(row('read-guard', { workflows: { demo: file([node('a', ['plugins: ["shell-guard@skills-dir"]'])]) } }).claudeStep.state, 'absent');
+  assert.equal(row('read-guard', { workflows: { demo: file([node('a', ['plugins: ["hb-shell-guard@skills-dir"]'])]) } }).claudeStep.state, 'absent');
 });
 
 test('AC 2: in a fixture shaped like harness-task the policy cell is advisory although the fix nodes carry no systemPrompt', () => {
@@ -229,7 +246,7 @@ test('AC 3: Claude-session cells follow the plugin list: loaded, unlisted, disab
   const cells = (plugins, over) => Object.fromEntries(['policy', 'read-guard', 'ponytail', 'shell-guard'].map((r) => [r, row(r, { plugins, ...over }).claudeSession]));
   const loaded = cells(ALL_PLUGINS);
   assert.deepEqual(Object.values(loaded).map((c) => c.state), ['advisory', 'enforced', 'advisory', 'enforced']);
-  const names = { policy: 'hb-core', 'read-guard': 'read-guard', ponytail: 'ponytail', 'shell-guard': 'shell-guard' };
+  const names = { policy: 'hb-core', 'read-guard': 'hb-read-guard', ponytail: 'ponytail', 'shell-guard': 'hb-shell-guard' };
   for (const [rule, name] of Object.entries(names)) {
     const without = ALL_PLUGINS.filter((p) => p.id !== `${name}@skills-dir`);
     assert.deepEqual([cells(without)[rule].state, cells(without)[rule].reason], ['absent', `${name}: not loaded`]);
@@ -288,7 +305,7 @@ async function renderedWorkflows() {
     name: 'fixture', version: '1.0.0', agents: ['claude'],
     archon: { provider: 'claude', model: 'm', effort: 'low', workflowSkills: ['ponytail', 'hb-engineering', 'hb-testing'], workflowPlugins: ['read-guard'] },
     components: {
-      skills: local(skills, 'skills'), 'read-guard': local(path.join(root, 'components/read-guard'), 'plugin'),
+      skills: local(skills, 'skills'), 'read-guard': local(path.join(root, 'components/hb-read-guard'), 'plugin'),
       policy: local(path.join(root, 'components/policy'), 'policy'), workflows: local(path.join(root, 'components/workflows'), 'workflows'),
     },
   });
@@ -331,7 +348,7 @@ fs.mkdirSync(DIR, { recursive: true });
 let n = 0;
 const pick = (provider) => ({ provider, model: 'm', effort: 'high' });
 const doctorRelease = () => ({
-  id: 'fixture-1.0.0', components: { policy: { kind: 'policy', enabled: true, version: '1' } }, plugins: [], skills: {}, tools: {}, agents: ['claude', 'codex'],
+  id: 'fixture-1.0.0', components: { policy: { kind: 'policy', enabled: true, version: '1' } }, plugins: GUARDS, skills: {}, tools: {}, agents: ['claude', 'codex'],
   archon: { provider: 'claude', providers: ['claude', 'codex'], models: { 'harness-task': { implement: pick('codex') } } },
 });
 function scratch(rel = doctorRelease()) {

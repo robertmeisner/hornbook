@@ -1231,7 +1231,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
   if (release?.archon?.workflowPlugins?.length) {
     try { steps = workflowSteps(project, workflow); } catch { /* not a rendered harness workflow */ }
     const problem = workflowPluginsProblem(project, release, steps, { base, noWorktree, env, list: pluginList });
-    if (problem) throw refused(problem, 'workflow-plugins');
+    if (problem) throw Object.assign(refused(problem.message, 'workflow-plugins'), { workflowPluginName: problem.pluginName });
   }
   return { message, base, integration, sourceFacts, warnings, ...(effortCard !== undefined && { effortCard }), ...(recovery && { recovery }) };
 }

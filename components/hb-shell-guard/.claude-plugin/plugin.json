@@ -1,5 +1,5 @@
 {
-  "name": "shell-guard",
+  "name": "hb-shell-guard",
   "version": "1.0.0",
   "description": "Stops the clearest unsafe shell commands before they run, and names the safer call: ending processes by name, rewriting git state, and recursive deletes outside task scratch.",
   "author": { "name": "Hornbook" }

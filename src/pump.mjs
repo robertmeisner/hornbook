@@ -14,7 +14,7 @@ import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { priorityRank, runningTasks } from '../components/backlog/lib/groom.mjs';
 import { ACTIVE, archonJson, gone, taskScript } from './archon.mjs';
 import { run } from './util.mjs';
-import { statePath, currentWorkflow } from './names.mjs';
+import { statePath, currentWorkflow, manifestName, OLD_WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
 
 const HB = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
 const TASK_ID = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
@@ -380,6 +380,10 @@ export async function pump(project, actor, {
   // A workflow node performs its own assignment; it starts no runs and claims nothing.
   if (env.HB_READONLY) throw new Error('hb pump cannot run inside a workflow run (HB_READONLY is set)');
   if (!/^[a-z]+:\S+$/.test(actor ?? '')) throw new Error('pump needs --as <host>:<name>: the coordinator its claims and runs are recorded as');
+  if (workflowLayout(project, 'installed') === OLD_WORKFLOW_LAYOUT) throw new Error([
+    'hb pump requires the current workflow layout before it can claim tasks. To keep the rolled-back release, run pump with the Hornbook version that built it.',
+    ...workflowMigration(manifestName(project)),
+  ].join('\n'));
   const release = await lock(project);
   try {
     // The ledger's parallel.max is the number of builds unless the command names one.

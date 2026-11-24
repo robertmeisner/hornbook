@@ -159,7 +159,7 @@ function selectFiles(root, include, id, kind) {
       const current = currentWorkflow(name);
       if (current === name || (rest.length && rest.join('/') !== `${name}.yaml`) || exists(path.join(root, entry))) continue;
       const replacement = rest.length ? `${current}/${current}.yaml` : current;
-      if (files.some((file) => file === replacement || file.startsWith(`${replacement}/`))) throw new Error([
+      if (files.includes(`${current}/${current}.yaml`)) throw new Error([
         `components.${id}.include: replace ${entry} with ${replacement} in the project manifest.`,
         ...workflowMigration(),
       ].join('\n'));

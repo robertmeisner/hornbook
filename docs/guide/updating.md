@@ -107,9 +107,9 @@ A release crossing to `.archon/workflows/hornbook` prints **Workflow rename** du
    | `harness-task` | `hornbook-task` |
 
 3. In `workflow-models.yaml`, change the workflow qualifier and keep the step and value. For example, `harness-task.implement` becomes `hornbook-task.implement`. In the project manifest, update affected `components.<id>.include` entries for directories and YAML files. For example, `harness-task` becomes `hornbook-task`, and `harness-task/harness-task.yaml` becomes `hornbook-task/hornbook-task.yaml`. In custom workflows, replace `.archon/workflows/harness/.shared/` with `.archon/workflows/hornbook/.shared/` in shared gate paths.
-4. Run or retry `hb upgrade --bump patch` if the new release is pending. Activation switches the managed workflow layout and removes stale owned files. Run `hb doctor`, save the activation and project edits with the usual setup steps, then resume admissions.
+4. If the integration branch already carries the cutover, follow the merge instruction and update this branch’s project-owned references. Otherwise run or retry `hb upgrade --bump patch` when the new release is pending. A build that names a pre-cutover workflow source needs a source or base revision that ships the renamed workflows and shared gates. Activation switches the managed workflow layout and removes stale owned files. Run `hb doctor`, save the activation and project edits with the usual setup steps, then resume admissions.
 
-To roll back, pause admissions and settle affected runs again. Restore the project-owned command, CI, model, include and shared gate references that match the release you are restoring. Run `hb rollback --to <saved-release>` and `hb doctor`. Rollback restores that release's managed workflow files. Retained runs are checked against the workflows and gates of the release they started on.
+To roll back, pause admissions and settle affected runs again. Restore the project-owned command, CI, model, include and shared gate references that match the release you are restoring. Run `hb rollback --to <saved-release>` and `hb doctor`. Rollback restores that release's managed workflow files. To use `hb pump` on the previous layout, use the Hornbook version that built the restored release. Retained runs are checked against the workflows and gates of the release they started on.
 
 ### Upgrading the Claude guards
 

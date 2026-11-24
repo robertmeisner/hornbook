@@ -3,11 +3,13 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { builderIdentity } from '../src/build.mjs';
+import { buildRelease, builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { resolveModels } from '../src/models.mjs';
 import { OLD_WORKFLOW_LAYOUT, WORKFLOW_LAYOUT, WORKFLOW_RENAMES, statePath, workflowMigration } from '../src/names.mjs';
 import { install, readLedger, releasePath, rollback, surfaceDrift } from '../src/project.mjs';
+import { pump } from '../src/pump.mjs';
+import { componentContent } from '../src/resolve.mjs';
 import { releaseGate } from '../src/session.mjs';
 import { formatUpgrade, upgrade } from '../src/upgrade.mjs';
 import { readJson, walk, writeFile, writeJson } from '../src/util.mjs';
@@ -64,6 +66,20 @@ test('upgrade, staged upgrade and rollback switch the owned pack and explain the
   assert.equal(behind.refuse, true);
   notices(behind.lines.join('\n'));
 
+  saveMain(project, 'legacy activation');
+  git(project, 'switch', '-c', 'cutover');
+  const currentBuilder = { version: '2.0.0', fingerprint: 'a'.repeat(64) };
+  writeJson(statePath(project, 'active.json'), { release: 'rename-2.0.0', builder: currentBuilder });
+  writeFile(path.join(project, newFiles[0]), 'cutover workflow\n');
+  git(project, 'add', '-A');
+  git(project, 'commit', '-m', 'cutover on integration');
+  git(project, 'switch', 'main');
+  const branch = releaseGate({ project, active: { release: legacy.id, builder: { version: '1.0.0' } },
+    me: currentBuilder, cmd: 'run', env: { HB_INTEGRATION_BRANCH: 'cutover' } });
+  assert.equal(branch.state, 'branch');
+  assert.match(branch.lines.join('\n'), /git merge cutover/);
+  for (const line of workflowMigration('hornbook.json').slice(0, -1)) assert.ok(branch.lines.includes(line));
+
   const skills = path.join(project, 'fixture-skills');
   writeFile(path.join(skills, 'ponytail/SKILL.md'), 'Keep the change small.\n');
   const manifest = {
@@ -88,7 +104,15 @@ test('upgrade, staged upgrade and rollback switch the owned pack and explain the
     });
   }
   writeJson(manifestPath, manifest);
-  const staged = await upgrade(project, { ...validation, activateNow: false });
+  const legacyDir = releasePath(project, legacy.id);
+  const parked = path.join(tmp(), 'retained-payload');
+  fs.renameSync(legacyDir, parked);
+  let staged;
+  try {
+    staged = await upgrade(project, { ...validation, activateNow: false });
+  } finally {
+    fs.renameSync(parked, legacyDir);
+  }
   assert.equal(staged.activated, false);
   notices(formatUpgrade(staged));
   assert.deepEqual(JSON.parse(JSON.stringify(staged)).workflowMigrations, workflowMigration('hornbook.json'));
@@ -119,12 +143,36 @@ test('upgrade, staged upgrade and rollback switch the owned pack and explain the
 
   const unowned = path.join(project, WORKFLOW_LAYOUT.installed, 'project-owned.txt');
   writeFile(unowned, 'keep this file\n');
+  fs.mkdirSync(path.join(legacyDir, WORKFLOW_LAYOUT.release, '.shared/empty'), { recursive: true });
   rollback(project, { to: legacy.id });
+  await assert.rejects(pump(project, 'ci:smoke', { env: {}, lock: () => assert.fail('rollback pump must stop before acquiring a lock') }),
+    /hb pump requires the current workflow layout before it can claim tasks/);
   assert.equal(fs.readFileSync(unowned, 'utf8'), 'keep this file\n');
   assert.ok(surfaceDrift(project).every((item) => !item.rel.startsWith(WORKFLOW_LAYOUT.installed)));
   assert.deepEqual(Object.keys(readLedger(project).files).filter((f) => f.endsWith('.yaml')).sort(), oldFiles);
   assert.ok(oldFiles.every((f) => fs.existsSync(path.join(project, f))));
   assert.ok(newFiles.every((f) => !fs.existsSync(path.join(project, f))));
+});
+
+test('workflow selection ignores an unrelated directory and refuses a pre-cutover workflow source at build', async () => {
+  const project = tmp();
+  const source = { type: 'local', path: path.join(project, 'workflow-source') };
+  writeFile(path.join(source.path, '.shared/readme.md'), 'shared');
+  writeFile(path.join(source.path, 'hornbook-task/README.md'), 'not a workflow');
+  const component = { kind: 'workflows', source, include: ['.shared', oldTask] };
+  assert.deepEqual(componentContent('workflows', { ...component, source: { ...source, baseDir: project } }).files, ['.shared/readme.md']);
+  writeFile(path.join(source.path, oldTask, `${oldTask}.yaml`), gateWorkflow(['done'], { name: oldTask }));
+  writeJson(path.join(project, 'hornbook.json'), {
+    name: 'old-source', version: '1.0.0', agents: ['codex'], checks: { test: 'true' },
+    archon: { provider: 'codex', model: 'test', effort: 'high' },
+    components: { workflows: component, policy: { kind: 'policy', source: { type: 'local', path: path.join(ROOT, 'components/policy') } } },
+  });
+  await assert.rejects(buildRelease(project), (error) => {
+    assert.ok(error.message.includes(`components.workflows: ${oldTask}/${oldTask}.yaml uses the old workflow layout`), error.message);
+    assert.match(error.message, /source or base revision/);
+    notices(error.message);
+    return true;
+  });
 });
 
 test('qualified stale model keys name the exact replacement and leave other missing-workflow errors intact', () => {

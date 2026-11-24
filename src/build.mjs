@@ -4,7 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { checkLimitSeconds, loadManifest, PROTOTYPE_KEYS, readProjectManifest, writeProjectManifest } from './manifest.mjs';
-import { assertStoreSeparate, DIGEST_STATE, lockPath, manifestName, RELEASE_LOCK, statePath, WORKFLOW_LAYOUT, workflowLayout, currentWorkflow } from './names.mjs';
+import { assertStoreSeparate, DIGEST_STATE, lockPath, manifestName, RELEASE_LOCK, statePath, OLD_WORKFLOW_LAYOUT, WORKFLOW_LAYOUT, workflowLayout, currentWorkflow, workflowMigration } from './names.mjs';
 import { componentContent, diffLocks, lockFingerprint, resolveComponent, sourceKey } from './resolve.mjs';
 import { LIMITS_FILE, capStoppedNode, capStopSample, recordSamples, resolveLimits, stepCaps as capsForSteps, STEP_CAP_RUNS } from './limits.mjs';
 import { MODELS_FILE, applyModels, parseNodes, providerTable, readModelSet, readModels, resolveModels, writeEffortHints } from './models.mjs';
@@ -813,6 +813,13 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
         skills[s] = { surfaces: agents, component: cid, reuse: c.reuse === 'user-if-identical' };
       }
     } else if (c.kind === 'workflows') {
+      const oldWorkflow = content.files.find((f) => f.endsWith('.yaml') && currentWorkflow(path.basename(f, '.yaml')) !== path.basename(f, '.yaml'));
+      const oldGate = content.files.includes('.shared/gate.mjs') &&
+        fs.readFileSync(path.join(content.root, '.shared/gate.mjs'), 'utf8').includes(`const SHARED = '${OLD_WORKFLOW_LAYOUT.installed}/.shared'`);
+      if (oldWorkflow || oldGate) throw new Error([
+        `components.${cid}: ${oldWorkflow ?? '.shared/gate.mjs'} uses the old workflow layout. Select a workflow component source or base revision that ships the renamed workflows and shared gates.`,
+        ...workflowMigration(manifestName(dir)),
+      ].join('\n'));
       // A second workflows component may add workflows but not silently replace one.
       for (const f of content.files) {
         if (exists(path.join(tmp, 'archon/hornbook', f))) throw new Error(`${cid}: ${f} is already provided by another workflows component; choose another path for the new component`);

@@ -27,8 +27,20 @@ const layout = (pack) => ({ pack, release: `archon/${pack}`, installed: `.archon
 export const WORKFLOW_LAYOUT = layout('hornbook');
 export const OLD_WORKFLOW_LAYOUT = layout('harness');
 
+// Match the files counted by the release tree hash, including nested shared files.
+function hasWorkflowFiles(dir) {
+  if (!fs.existsSync(dir)) return false;
+  return fs.readdirSync(dir, { withFileTypes: true }).some((entry) =>
+    entry.name !== '.git' && entry.name !== 'node_modules' &&
+    (!entry.isDirectory() || hasWorkflowFiles(path.join(dir, entry.name))));
+}
+
 // Layout is part of a release's hashed tree. Even a release with only .shared files identifies its layout.
 export function workflowLayout(dir, root = 'release') {
+  if (root === 'release') {
+    return hasWorkflowFiles(path.join(dir, OLD_WORKFLOW_LAYOUT.release)) && !hasWorkflowFiles(path.join(dir, WORKFLOW_LAYOUT.release))
+      ? OLD_WORKFLOW_LAYOUT : WORKFLOW_LAYOUT;
+  }
   if (!has(dir, OLD_WORKFLOW_LAYOUT[root])) return WORKFLOW_LAYOUT;
   if (!has(dir, WORKFLOW_LAYOUT[root])) return OLD_WORKFLOW_LAYOUT;
   if (root === 'installed') {

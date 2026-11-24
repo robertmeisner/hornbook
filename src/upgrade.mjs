@@ -199,7 +199,8 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
     await checkLedger(project, active, built.dir);
     const candidate = readJson(path.join(built.dir, 'release.json'), null);
     const pluginMigrations = guardPluginMigrations(project, active.release, candidate, activateNow);
-    const workflowMigrations = active.release && workflowLayout(releasePath(project, active.release)) === OLD_WORKFLOW_LAYOUT &&
+    const workflowMigrations = active.release && (workflowLayout(releasePath(project, active.release)) === OLD_WORKFLOW_LAYOUT ||
+      workflowLayout(project, 'installed') === OLD_WORKFLOW_LAYOUT) &&
       workflowLayout(built.dir) === WORKFLOW_LAYOUT && exists(path.join(built.dir, WORKFLOW_LAYOUT.release))
       ? workflowMigration(manifestName(project)) : [];
     const result = install(project, built.dir, { activateNow, ignoreUnreadableRuns, onSwitch: (id) => { switched = true; switchedId = id; } });
